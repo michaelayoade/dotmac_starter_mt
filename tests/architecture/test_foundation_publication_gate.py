@@ -1407,6 +1407,29 @@ RECORDER_STEPS = {
     "Mint the narrow release-recorder App token",
     "Open the post-release record",
 }
+GUARD_JOBS = {
+    "Assert run is on the current protected main SHA": "build",
+    "Resolve the allowlisted module": "build",
+    "Re-assert the run SHA is still the current protected main": "publish",
+    "Re-assert the target is allowlisted": "publish",
+    "Recheck build-once bytes and current main before publication": "publish",
+    PUBLISH_STEP[1]: "publish",
+    "Mint the narrow release-recorder App token": "verify",
+    "Open the post-release record": "verify",
+}
+#: Only the baseline `curl -sf "$IDX"` shape is allowed: read-only flags only.
+CURL_SHORT_RE = re.compile(r"-[sfSL]+")
+CURL_LONG = {"--silent", "--fail", "--show-error", "--location"}
+CURL_VALUED = {"--retry", "--max-time"}
+NETWORK_CODE_RE = re.compile(
+    r"urlopen|urllib\.request|http\.client|\brequests\b|httpx|aiohttp", re.IGNORECASE
+)
+SCRIPT_TOKEN_RE = re.compile(r"[\w./$-]+\.(?:py|sh)\b|-m\s+scripts\.\w+")
+#: files named in `run:` text that are not release scripts but are part of the baseline.
+RUN_REFERENCED = {"tests/unit/test_module_release_dependency_closure.py"}
+SECRET_ALLOWED_RE = re.compile(
+    r"\.(FORGEJO_PUBLISH_TOKEN|GITHUB_TOKEN|RELEASE_RECORDER_PRIVATE_KEY)\b"
+)
 TERMINAL_RE = re.compile(r"\b(always|failure|cancelled)\s*\(")
 SHELL = "bash --noprofile --norc -eo pipefail {0}"
 
@@ -1418,6 +1441,50 @@ def _as_list(value) -> list:
 def _env_name(job: dict):
     environment = job.get("environment")
     return environment.get("name") if isinstance(environment, dict) else environment
+
+
+def _curl_violations(run: str) -> list[str]:
+    bad: list[str] = []
+    for line in run.replace("\\\n", " ").splitlines():
+        for match in re.finditer(r"\bcurl\b([^|;&)]*)", line):
+            for token in match.group(1).split():
+                if not token.startswith("-"):
+                    continue
+                if (
+                    CURL_SHORT_RE.fullmatch(token)
+                    or token in CURL_LONG
+                    or token in CURL_VALUED
+                ):
+                    continue
+                bad.append(token)
+    return bad
+
+
+def _secret_reference_violations(document: dict) -> list[str]:
+    """Every `secrets` word in an expression (or in an `if:`) must be followed by
+    `.<an allowed name>`: no bracket access, no toJSON(secrets), no `secrets` alone."""
+    bad: list[str] = []
+
+    def scan(text: str) -> None:
+        for match in re.finditer(r"\bsecrets\b", text):
+            if not SECRET_ALLOWED_RE.match(text[match.end() :]):
+                bad.append(text.strip()[:60])
+
+    def walk(value, key=None) -> None:
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(v, k)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, key)
+        elif isinstance(value, str):
+            if key == "if":
+                scan(value)
+            for body in re.findall(r"\$\{\{(.*?)\}\}", value, re.DOTALL):
+                scan(body)
+
+    walk(document)
+    return bad
 
 
 def _module_lane_violations(document: dict, modules: dict) -> list[str]:
@@ -1470,6 +1537,15 @@ def _module_lane_violations(document: dict, modules: dict) -> list[str]:
     for name in ("publish", "verify"):
         if "if" in jobs[name]:
             bad.append(f"{name}: job-level if is refused")
+    for name, job_name in GUARD_JOBS.items():
+        found = [
+            (j, step.get("name"))
+            for j, body in jobs.items()
+            for step in body.get("steps", [])
+            if step.get("name") == name
+        ]
+        if found != [(job_name, name)]:
+            bad.append(f"guard step {name!r} must occur exactly once in {job_name}")
     hits: list[tuple[str, str]] = []
     scripts: set[str] = set()
     for jname, job in jobs.items():
@@ -1492,16 +1568,32 @@ def _module_lane_violations(document: dict, modules: dict) -> list[str]:
             run = re.sub(r"\s+", " ", step.get("run", ""))
             if UPLOAD_RE.search(run):
                 hits.append((jname, sname))
-            scripts |= set(re.findall(r"scripts/[\w./-]+", run))
+            scripts |= set(SCRIPT_TOKEN_RE.findall(step.get("run", "")))
+            for flag in _curl_violations(step.get("run", "")):
+                bad.append(f"{jname}/{sname}: curl flag {flag} is refused")
+            if NETWORK_CODE_RE.search(run):
+                bad.append(f"{jname}/{sname}: inline network code is refused")
+            if (
+                re.search(r"\btwine\b", run, re.IGNORECASE)
+                and (jname, sname) != PUBLISH_STEP
+            ):
+                bad.append(f"{jname}/{sname}: twine outside the publish step")
     if hits != [PUBLISH_STEP]:
         bad.append(f"exactly one publish step expected, found {hits}")
-    if scripts != MODULE_SCRIPTS:
-        bad.append(f"the scripts invoked changed: {sorted(scripts ^ MODULE_SCRIPTS)}")
+    if scripts != MODULE_SCRIPTS | RUN_REFERENCED:
+        bad.append(
+            "the files run changed: "
+            f"{sorted(scripts ^ (MODULE_SCRIPTS | RUN_REFERENCED))}"
+        )
     dumped = yaml.safe_dump(document)
     if set(re.findall(r"secrets\.(\w+)", dumped)) != MODULE_SECRETS:
         bad.append("the set of secrets referenced changed")
     if "FORGEJO_PUBLISH_TOKEN" in yaml.safe_dump(jobs["build"]):
         bad.append("build: must not hold the publish token")
+    for reference in _secret_reference_violations(document):
+        bad.append(f"secrets referenced other than by an allowed name: {reference}")
+    if FOUNDATION_RE.search(json.dumps(modules)):
+        bad.append("the foundation appears in .github/release-modules.json")
     if FOUNDATION_RE.search(dumped):
         bad.append("names the deployment foundation")
     marker = GATE_MARKER_RE.search(dumped)
@@ -1591,6 +1683,50 @@ MODULE_LANE_MUTATIONS = [
     lambda d: _step(d, "build", "Upload built artifacts").update(**{"if": "failure()"}),
     lambda d: d["defaults"]["run"].update(**{"shell": "bash"}),
     lambda d: _step(d, "build", "Inspect artifacts").update(**{"shell": "bash {0}"}),
+    # r2-M1: a renamed guard with if: false, a deleted guard, a moved guard
+    lambda d: _step(
+        d, "publish", "Re-assert the run SHA is still the current protected main"
+    ).update(**{"name": "Check tip", "if": "false"}),
+    lambda d: _step(d, "build", "Resolve the allowlisted module").update(
+        **{"name": "Resolve", "continue-on-error": True}
+    ),
+    lambda d: _add_step(
+        d, "verify", run="true", **{"name": "Re-assert the target is allowlisted"}
+    ),
+    # r2-M2: other secret-reference forms
+    lambda d: _add_step(
+        d, "build", run="true", env={"T": "${{ secrets['CANDIDATE_SOURCE_TOKEN'] }}"}
+    ),
+    lambda d: _add_step(d, "build", run="true", env={"T": "${{ toJSON(secrets) }}"}),
+    lambda d: _add_step(
+        d, "build", run="true", env={"T": "${{ secrets['FORGEJO_PUBLISH_TOKEN'] }}"}
+    ),
+    lambda d: _add_step(d, "build", run="true", **{"if": "secrets"}),
+    # r2-L1: further upload routes
+    lambda d: _add_step(d, "verify", run='curl --json @w "$INDEX"'),
+    lambda d: _add_step(d, "verify", run='curl -sfT w "$INDEX"'),
+    lambda d: _add_step(d, "verify", run='curl --request PUT "$INDEX"'),
+    lambda d: _add_step(d, "verify", run='curl -X PUT "$INDEX"'),
+    lambda d: _add_step(d, "verify", run='curl -sf \\\n  -T w "$INDEX"'),
+    lambda d: _add_step(
+        d,
+        "verify",
+        run=(
+            "python - <<EOF\nimport urllib.request as u\n"
+            "u.urlopen(u.Request('x', method='POST'))\nEOF"
+        ),
+    ),
+    lambda d: _add_step(d, "verify", run="python -c 'import requests'"),
+    lambda d: _add_step(
+        d,
+        "verify",
+        run="python -c 'from twine.commands import upload; upload.main([])'",
+    ),
+    lambda d: _add_step(d, "build", run="python -m twine check dist/*"),
+    # r2-L2: other invocation path forms
+    lambda d: _add_step(d, "build", run="python -m scripts.release_module"),
+    lambda d: _add_step(d, "build", run="python tools/x.py"),
+    lambda d: _add_step(d, "build", run="bash .github/x.sh"),
     # M2: secrets
     lambda d: _add_step(
         d, "build", run="true", env={"T": "${{ secrets.CANDIDATE_SOURCE_TOKEN }}"}
@@ -1639,10 +1775,26 @@ def test_the_module_lane_check_refuses_a_foundation_in_the_module_registry():
     )
 
 
+def test_the_module_lane_check_refuses_a_foundation_anywhere_in_the_registry_json():
+    document, modules = _module_lane()
+    modules = copy.deepcopy(modules)
+    row = next(iter(modules["modules"]))
+    modules["modules"][row] = {"package_dir": "packages/dotmac-deployment-foundation"}
+    assert any(
+        "release-modules.json" in v for v in _module_lane_violations(document, modules)
+    )
+
+
 @pytest.mark.parametrize(
     "edit",
     [
         lambda d: d["jobs"]["publish"].update(needs=["build"]),
+        lambda d: d["jobs"]["publish"].update(**{"timeout-minutes": 30}),
+        lambda d: d.update(concurrency={"group": "release"}),
+        lambda d: d["jobs"]["build"]["steps"].append(
+            {"name": "extra", "if": "inputs.module != ''", "run": "echo ok"}
+        ),
+        lambda d: d["jobs"]["build"].update(**{"runs-on": "ubuntu-24.04"}),
         lambda d: d["jobs"]["publish"].update(environment={"name": "registry-release"}),
         lambda d: d.update(jobs=dict(reversed(list(d["jobs"].items())))),
     ],
