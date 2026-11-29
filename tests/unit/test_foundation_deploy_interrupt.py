@@ -487,6 +487,44 @@ def test_u9_a_cleanup_failure_leaves_the_evidence_intact() -> None:
     assert any("interrupt cleanup failed" in note for note in outcome.notes)
 
 
+class DelegatingEffects:
+    """Shaped like CP's self-deploy effects: a `__getattr__` delegating proxy."""
+
+    def __init__(self, inner: object) -> None:
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(object.__getattribute__(self, "_inner"), name)
+
+
+def test_u9b_cleanup_runs_through_a_delegating_effects_wrapper() -> None:
+    inner = InterruptibleEffects(spec=load())
+    inner.on_migrate = die_in_migrate()
+    wrapper = DelegatingEffects(inner)
+    # The failure the review found: a runtime-Protocol check sees no
+    # `stop_run_containers` on the wrapper's type (static lookup on 3.12).
+    if sys.version_info[:2] == (3, 12):
+        assert not isinstance(wrapper, InterruptCleanupEffects)
+    spec = load()
+    plan = build_plan(spec)
+    clock = FakeClock()
+    grant, execution_plan = _bound(spec, plan, effects=wrapper)
+    outcome = Executor(
+        spec,
+        wrapper,  # type: ignore[arg-type]
+        grant,
+        execution_plan=execution_plan,
+        sleep=clock.sleep,
+        clock=clock.read,
+        evidence_policy=evidence_policy(),
+        evidence_verifier=AcceptingVerifier(),
+        **valid_host_source_kwargs(),
+    ).run(plan, lock=held_lock(spec.product))
+    assert outcome.standing is RunStanding.INTERRUPTED
+    assert inner.order.count("stop_run_containers") == 1
+    assert inner.order[-2:] == ["write_evidence", "stop_run_containers"]
+
+
 def test_u9_cleanup_is_not_called_when_no_signal_fired() -> None:
     effects = InterruptibleEffects(spec=load())
     assert run_it(effects).succeeded
@@ -702,17 +740,39 @@ def test_u13_the_cleanup_filter_needs_all_three_labels_and_stops_then_removes(
     ]
 
 
-def test_u13_cleanup_skips_containers_once_the_budget_is_nearly_spent(
+def test_u13_cleanup_respects_the_remaining_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runner = _cleanup_runner("aaaaaaaaaaaa\nbbbbbbbbbbbb\n")
+    timeouts: list[int] = []
+
+    class Recording(ScriptedRunner):
+        def __call__(self, argv, *, timeout, env=None, capture=True):  # type: ignore[no-untyped-def]
+            timeouts.append(timeout)
+            return super().__call__(argv, timeout=timeout, env=env, capture=capture)
+
+    runner = Recording()
+    runner.when(lambda a: "ps" in a, CommandResult(0, "aaaaaaaaaaaa\nbbbbbbbbbbbb\n"))
+    runner.when(lambda a: "stop" in a or "rm" in a, CommandResult(0, ""))
     effects = make_effects(tmp_path, runner=runner)
     assert INTERRUPT_MIN_CLEANUP_SECONDS == 15
-    clock = iter([0.0, 30.0])  # plenty left, then 10 s left
-    monkeypatch.setattr(compose_host.time, "monotonic", lambda: next(clock))
-    removed = effects.stop_run_containers(stop_seconds=10, deadline=40.0)
-    assert removed == 1
-    assert [c[1] for c in runner.calls] == ["ps", "stop", "rm"]
+    now = [0.0]
+    monkeypatch.setattr(compose_host.time, "monotonic", lambda: now[0])
+    # 100 s left: defaults are kept (ps 30, stop 10+5, rm 30).
+    assert effects.stop_run_containers(stop_seconds=10, deadline=100.0) == 2
+    assert timeouts == [30, 15, 30, 15, 30]
+    # 20 s left for the first container: every timeout is capped at 20 ...
+    timeouts.clear()
+    runner.calls.clear()
+    now[0] = 80.0
+    assert effects.stop_run_containers(stop_seconds=10, deadline=100.0) == 2
+    assert max(timeouts) <= 20 and min(timeouts) >= 1
+    # ... and with 10 s left (< 15) nothing is stopped at all.
+    timeouts.clear()
+    runner.calls.clear()
+    now[0] = 90.0
+    assert effects.stop_run_containers(stop_seconds=10, deadline=100.0) == 0
+    assert [c[1] for c in runner.calls] == ["ps"]
+    assert timeouts == [10]
 
 
 def test_u13_the_cleanup_capability_is_a_separate_runtime_protocol(

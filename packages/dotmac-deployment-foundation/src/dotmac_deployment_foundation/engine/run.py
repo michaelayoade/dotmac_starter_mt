@@ -66,7 +66,6 @@ from ..deploy_interrupt import (
     INTERRUPT_STOP_SECONDS,
     DeployInterruptTrap,
     DeploymentInterrupted,
-    InterruptCleanupEffects,
 )
 from ..deployment_evidence import (
     DeploymentEvidenceV1,
@@ -985,12 +984,18 @@ class Executor:
                 # on success is evidence that is absent exactly when it is
                 # wanted.
                 self._persist_evidence(outcome)
-                if trap.fired and isinstance(self._effects, InterruptCleanupEffects):
+                # Resolved by NAME, not `isinstance`: a delegating wrapper
+                # (`__getattr__`, as CP's self-deploy effects) fails a
+                # runtime-Protocol check on Python 3.12 yet reaches the
+                # delegate's `stop_run_containers`. Same name-only contract as
+                # `InterruptCleanupEffects`, which stays the documented type.
+                stop = getattr(self._effects, "stop_run_containers", None)
+                if trap.fired and callable(stop):
                     # AFTER the evidence, best effort: stop this run's one-off
                     # containers so nothing mutates after a receipt that says
                     # "interrupted". Bounded by the budget from the signal.
                     try:
-                        self._effects.stop_run_containers(
+                        stop(
                             stop_seconds=INTERRUPT_STOP_SECONDS,
                             deadline=trap.fired_at + INTERRUPT_BUDGET_SECONDS,
                         )

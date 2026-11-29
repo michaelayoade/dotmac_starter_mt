@@ -27,6 +27,9 @@ from dotmac_deployment_foundation.spec import ProductDeploymentSpec
 from tests.unit.test_deployment_foundation_compose_host import DESCRIPTOR
 
 IMAGE = "busybox:1.36"
+#: The `foundation-operator-job-docker` CI job sets this: a missing daemon, a
+#: failed pull or an unavailable compose then FAILS instead of skipping.
+REQUIRED = os.environ.get("DOTMAC_REQUIRE_DOCKER") == "1"
 DOCKER = shutil.which("docker")
 
 
@@ -53,14 +56,18 @@ def _docker_usable() -> bool:
 
 
 pytestmark = pytest.mark.skipif(
-    not _docker_usable(), reason="no usable Docker daemon / compose in this environment"
+    not REQUIRED and not _docker_usable(),
+    reason="no usable Docker daemon / compose in this environment",
 )
 
 
 def test_r3_the_run_label_finds_and_removes_the_one_off_and_spares_the_service(
     tmp_path: Path,
 ) -> None:
+    if REQUIRED:
+        assert _docker_usable(), "DOTMAC_REQUIRE_DOCKER=1 but no usable Docker"
     if _ok("pull", IMAGE, timeout=300).returncode != 0:
+        assert not REQUIRED, f"cannot pull {IMAGE}"
         pytest.skip(f"cannot pull {IMAGE}")
     product = "fdnint" + uuid.uuid4().hex[:8]
     spec = ProductDeploymentSpec.loads(
@@ -108,6 +115,7 @@ def test_r3_the_run_label_finds_and_removes_the_one_off_and_spares_the_service(
     try:
         up = compose_cmd("up", "-d", "serving")
         if up.returncode != 0:
+            assert not REQUIRED, f"compose up failed: {up.stderr[-200:]}"
             pytest.skip(f"compose up unavailable here: {up.stderr[-200:]}")
         serving = compose_cmd("ps", "-q", "serving").stdout.split()
         assert len(serving) == 1

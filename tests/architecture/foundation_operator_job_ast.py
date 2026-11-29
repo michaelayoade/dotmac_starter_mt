@@ -364,7 +364,7 @@ def deploy_interrupt_fingerprint(src: Path) -> dict[str, object]:
 DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
     "engine/run.py": {
         "Executor._run_consuming": (
-            "04c5adcaab4d03b7778b2a94a74d851605596c27833e6aaaa08006d61c8d743d"
+            "009cb37f607263ad8aa11e9b2308472c4d62557a8da627932d20a3194a965eb7"
         ),
         "Executor._run_steps": (
             "9f91e06a4be058cfae9609b22dd48e60b72ec4015fb6fcb518dc62ed471e055c"
@@ -395,8 +395,8 @@ DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
 #: New nodes allowed to appear, each pinned the same way.
 DEPLOY_INTERRUPT_NEW: dict[str, dict[str, str]] = {
     "engine/run.py": {
-        "ImportFrom:..deploy_interrupt:DeployInterruptTrap,DeploymentInterrupted,INTERRUPT_BUDGET_SECONDS,INTERRUPT_STOP_SECONDS,InterruptCleanupEffects": (  # noqa: E501
-            "1833a054f94efe295c604b58f87fa36460e1d02c2b93d161ac02b720474f544b"
+        "ImportFrom:..deploy_interrupt:DeployInterruptTrap,DeploymentInterrupted,INTERRUPT_BUDGET_SECONDS,INTERRUPT_STOP_SECONDS": (  # noqa: E501
+            "18863859d14604c36e2eed211e653cb4d280b8587a7814a7224080d10bfa4d38"
         ),
         "Executor._mark_interrupted": (
             "beb78f8c8af6a44ce0e993655577d2cf3f2f29acc76c8394becda3b343777966"
@@ -407,7 +407,7 @@ DEPLOY_INTERRUPT_NEW: dict[str, dict[str, str]] = {
             "b7e58a679c8ae4e2ac98f8747b4058183372cf94db1b8d7f6878a904a711e3be"
         ),
         "ComposeHostEffects.stop_run_containers": (
-            "945d8be38b16682249de75e3bcaa4d9db8acdda21e07f886994724ca1c2c6c04"
+            "8e67c717355d7974658747b0a7e4c31e59fc59e791459f645df4a6239e717162"
         ),
     },
 }

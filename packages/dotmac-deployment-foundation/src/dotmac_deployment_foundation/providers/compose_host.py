@@ -2177,8 +2177,14 @@ class ComposeHostEffects:
         project and the compose one-off marker. Serving containers (`up`),
         volumes, networks and images are never touched. A container is skipped
         once fewer than `INTERRUPT_MIN_CLEANUP_SECONDS` of the budget remain.
-        `deadline` is on `time.monotonic()`.
+        `deadline` is on `time.monotonic()`. Every subprocess timeout is also
+        bounded by what remains of that budget, so a slow daemon cannot carry
+        the cleanup past the agent's SIGKILL.
         """
+
+        def bound(default: int) -> int:
+            return min(default, max(1, int(deadline - time.monotonic())))
+
         listed = self._run(
             [
                 self._docker_bin,
@@ -2191,7 +2197,7 @@ class ComposeHostEffects:
                 "--filter",
                 "label=com.docker.compose.oneoff=True",
             ],
-            timeout_seconds=self._inspect_timeout_seconds,
+            timeout_seconds=bound(self._inspect_timeout_seconds),
         )
         if not listed.ok:
             return 0
@@ -2203,11 +2209,11 @@ class ComposeHostEffects:
                 break
             self._run(
                 [self._docker_bin, "stop", "-t", str(stop_seconds), container],
-                timeout_seconds=stop_seconds + 5,
+                timeout_seconds=bound(stop_seconds + 5),
             )
             gone = self._run(
                 [self._docker_bin, "rm", "-f", container],
-                timeout_seconds=self._inspect_timeout_seconds,
+                timeout_seconds=bound(self._inspect_timeout_seconds),
             )
             if gone.ok:
                 removed += 1

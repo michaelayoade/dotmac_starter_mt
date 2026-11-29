@@ -33,6 +33,13 @@ agent's `runner_timeout` stays the agent's outcome.
   from the base commit); the operator-job baseline is not regenerated.
 - No descriptor, signed-descriptor or execution-plan digest changes; `spec.py`,
   `document.py`, `engine/plan.py`, `cli.py` and the agent are untouched.
+- `failed_step` names the phase that was active when the signal arrived, which
+  may itself have completed (its own step record is then `ok`); the receipt says
+  `interrupted` because success was never declared.
+- No receipt is written if the signal precedes the first step: the trap is
+  installed after the Control consume (the consumption-ordering guards pin that
+  prefix), so host admission, the consume and the start annotation keep the
+  default disposition; such a run is recovered from Control's ledger.
 - Residuals: rollback and recovery have the same gap (the trap is installed in
   deploy only); the exit code stays 1; a labelled leftover is not refused at the
   next deploy; an interrupt mid-migrate can leave non-transactional DDL
