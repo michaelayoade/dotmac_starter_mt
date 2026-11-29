@@ -177,10 +177,13 @@ def test_record_read_foreign_tenant_gets_not_found(scratch):
             session, account.id, invoice.id, scope=owner, suffix="foreign"
         )
         row = accept_withholding_discharge(session, scope=owner, command=command)
+        discharge_id = row.id
         session.commit()
     with billing._session(tenant_url, other) as session:
         with pytest.raises(BillingRuleViolation) as missing:
-            get_withholding_discharge_record(session, scope=other, discharge_id=row.id)
+            get_withholding_discharge_record(
+                session, scope=other, discharge_id=discharge_id
+            )
         assert missing.value.code == "billing.not_found"
 
 
