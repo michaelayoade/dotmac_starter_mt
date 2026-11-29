@@ -13,10 +13,10 @@ include = [
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-# Floor note: JobSpec / ModuleManifest.jobs (dotmac_kernel.jobs) ship in the
-# kernel allocation after a110. This floor stays at the ledger allocation (a72)
-# until that kernel is published; the release change then raises it to it.
-dotmac-kernel = ">=0.1.0a72"
+# Floor note: JobSpec / ModuleManifest.jobs (dotmac_kernel.jobs) were first
+# published in a111; the job runner and its manifest import them, and a110
+# refuses the manifest at import. The ledger allocation stays a72.
+dotmac-kernel = ">=0.1.0a111"
 fastapi = ">=0.111,<0.116"
 sqlalchemy = "^2.0"
 

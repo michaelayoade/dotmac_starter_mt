@@ -48,10 +48,10 @@ immutable, so the runner cannot be folded into it.
   control EVERY module's scheduled jobs in the tenant.
 - Adoption gate: a consumer must set an explicit `surface_selection` before
   adopting a3 (the staff routes and page are new). Release gate: the kernel floor
-  rises to the kernel that ships `dotmac_kernel.jobs` and durable-timers joins
-  `module_floor_check` before release.
+  rises to `>=0.1.0a111`, the kernel that first ships `dotmac_kernel.jobs`
+  (done; proven by `module_floor_check`).
 - The manifest is now contract 2 and declares `fastapi` as a dependency; the
-  kernel floor needs the allocation that publishes `dotmac_kernel.jobs`.
+  kernel floor is `>=0.1.0a111`, the release that publishes `dotmac_kernel.jobs`.
 
 ## UNRELEASED - 0.1.0a2 proposal
 
@@ -60,7 +60,8 @@ lane, for the cutover-release-1 aggregate. This version has not been built or
 published.
 
 - Runtime behavior, public API and migrations remain unchanged from the
-  published a1 source; the Kernel floor remains `>=0.1.0a72`.
+  published a1 source; the Kernel floor remains `>=0.1.0a72` for that
+  candidate only (the a3 candidate above raises it to `>=0.1.0a111`).
 - Declare a new `0.1.0a2` candidate identity rather than reissue a1 or relabel
   its tag. The three version surfaces, the catalogue row and the
   declared-publication baseline change; the a1 tag and its historical evidence

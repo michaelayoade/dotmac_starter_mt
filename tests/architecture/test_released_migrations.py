@@ -2082,6 +2082,75 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-billing ──
+    "dotmac-billing-v0.1.0a15": (
+        "dotmac-billing",
+        "b2a20ba8a0a01f7b55d6892fb60e74ac97009bf8",
+        {
+            "bi_0001_billing.py": (
+                "f82a962e7c0745cf11e2c8187042a5af412dd80a254be5b2e0975d0c7aa36373"
+            ),
+            "bi_0002_multiline.py": (
+                "08fd8d9e2c4f5586180066a831df93dc61b153178e61b7c07aa41aac8ea019c9"
+            ),
+            "bi_0003_issued_line_freeze.py": (
+                "ffcd0231cce9a4c7a0b1db668b258e8728d44e74a63d876ff5bbd9c574ed6f8f"
+            ),
+            "bi_0004_withholding_discharge.py": (
+                "348eb9a16c9eb84dca542a3ab004445d1ff52c3a74f5ef4427d073cdfb9fc9a3"
+            ),
+            "bi_0005_non_cash_credit.py": (
+                "2179d2fc20f2ea24378255f70d4da21223dcf9d2b3dc12b738334c483c338c3f"
+            ),
+            "bi_0006_cash_source_claim.py": (
+                "a9d26132d0825532831d463e5f0a661a866780c68ec6f69c7b307e4b7f0acff5"
+            ),
+            "bi_0007_opening_cash.py": (
+                "5e1cba7a3674fb03d6ed0b349c04a992e03a1bc9230ddcd44c004484b172f654"
+            ),
+            "bi_0008_opening_receivables.py": (
+                "d9b70b73c1265e1f9713c0751bbedbade65b0a26702ec1c162149f4e0d133ba1"
+            ),
+            "bi_0009_opening_window.py": (
+                "04e32fd5fa1e90ebf98c50d577349aa82feb4bf2453cd3b3dcc79ad3d9cd7f47"
+            ),
+            "bi_0010_line_source_key.py": (
+                "1ebbc2ef6ffc34abfb9789f51230321dc2ca977f1643f58de4cf2203c8d8a4fe"
+            ),
+            "bi_0011_settlement_earmarks.py": (
+                "0ce8eea45e33d38267884a860ae9550cc72f170dd71972385d2fe549e9bb1913"
+            ),
+            "bi_0012_tax_evidence.py": (
+                "47b6becfaa74ce741d31e453a036f54734f737284aadee8ec2aadca709d00ab8"
+            ),
+            "bi_0013_opening_hold_admission.py": (
+                "b4aee71233f5469ddc4a8f426e550b4febb7422a441bb4c4d07d4e98c12e8671"
+            ),
+            "bi_0014_opening_variance_ledger.py": (
+                "3e9ee0f6297b1449f93eb4208e66862ada215a16615ff35cbee286a0e6b7b6d9"
+            ),
+            "bi_0015_line_price_version_fk.py": (
+                "fef1c8a13b40955afa128c5c0c3896a1e2a8ae2fcdcff4acc94391609723348b"
+            ),
+            "bi_0016_withholding_components.py": (
+                "7f19b4fed9ae6f922c80afc7530d4ccdfd81432faf53d9d12034630842b2ab54"
+            ),
+            "bi_0017_open_documents_index.py": (
+                "f8fc37a43af6315e007630d4acdadad27f6e1036bbad9ea2e6d1db88964b3679"
+            ),
+            "bi_0018_account_terms.py": (
+                "b4ff57dae90c0e9ace5cad345066d48e06c88f051fcf26bf748b7c2383d385b0"
+            ),
+            "bi_0019_opening_dual_control.py": (
+                "7d992490cd879f7ca10c26d2c005455a1cec55d21d55d394dc6f754782d63033"
+            ),
+            "bi_0020_withholding_releases.py": (
+                "ec003339e6a127fa59db03add0407c8a9c5c19aee777e75c0b06118885d9f25b"
+            ),
+            "bi_0021_opening_late_items.py": (
+                "d8fc6cf757aa956c933745084e8939856b210c948b5379778264574308ecce6f"
+            ),
+        },
+    ),
     "dotmac-billing-v0.1.0a14": (
         "dotmac-billing",
         "f3bd5a8a222ca849d60741d62c1e181d0644724b",
@@ -2407,6 +2476,18 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-collections ──
+    "dotmac-collections-v0.1.0a4": (
+        "dotmac-collections",
+        "1906b5dfc83ce30c9b7d7a51d3281ff814e06d77",
+        {
+            "cl_0001_collections.py": (
+                "f718c94d4044bb925da92aa9e186ee1c0765d4e5d67b1bbc6bc66ccf161d86f4"
+            ),
+            "cl_0002_collection_holds.py": (
+                "f2e68d13f5eedac9c77599682904bc7e21afa78e42cdf0416973746210629009"
+            ),
+        },
+    ),
     "dotmac-collections-v0.1.0a3": (
         "dotmac-collections",
         "55efe2112a97993474fde20d7b32b8577f55bec6",
@@ -2791,6 +2872,120 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
     # fleet pins one, so an in-place edit to any file here reaches more
     # databases this repository cannot inspect than every module lineage
     # combined.
+    "dotmac-kernel-v0.1.0a111": (
+        "dotmac-kernel",
+        "a2eafd0a6722531d3768d4277e4e45d82f7ee6f9",
+        {
+            "20260504_0001_initial_tenant_schema.py": (
+                "f7dbbf89ea2c4fe0526b77c390dc72942ea04b39e68aff62c635069ecb00746b"
+            ),
+            "20260717_0002_settings_table.py": (
+                "19bde6949e5b227278de6d0b32c83fce9b0fb9d492097ec354bc76cfaf0b08db"
+            ),
+            "20260717_0003_party_identity.py": (
+                "5c7774f57391c7cc86e934e1ebcb48ff95169ae0681e6c3f1e5ffa30746ae2b2"
+            ),
+            "20260717_0004_custom_fields.py": (
+                "79750341f1ddd65c86a1e51896154857d4e2add726c220e97c17dd5c8bd1a27f"
+            ),
+            "20260718_0005_single_email_authority.py": (
+                "4515c454bff012df792be0deb00df3a96d90220e8a97c672eaf46d55746260e0"
+            ),
+            "20260718_0006_display_setting_domain.py": (
+                "99fa5abcb2bbf48f0a808ab7e3c321ffad36c47550b5e57f7205228e45815c5c"
+            ),
+            "20260730_0007_platform_identity.py": (
+                "b70d3cb83f40420f2b269df133d082fcfc8496c88041799a902edf12352001be"
+            ),
+            "20260730_0008_outbox_inbox.py": (
+                "86722eca15bc1a44a0e2bca5da2fc7198989603f595557405d65354872328043"
+            ),
+            "20260730_0009_platform_audit_inbox.py": (
+                "b68ed88472f4e5b44478b51a25ed87a9ba93e0915233f81935bc6afbff22984a"
+            ),
+            "20260731_0010_tenant_entitlements.py": (
+                "41ab63a8a765811f08fdcc68a87ce7df0b9f4c58eebb3aaa50cddd42b5761fcd"
+            ),
+            "20260731_0011_outbox_relay_leasing.py": (
+                "b1ac5cd7aab8cd80ad96fb2c98d319c85f027cf519230bfe6409082bce2006f6"
+            ),
+            "20260731_0012_platform_outbox.py": (
+                "00a54b8c94a9b297b502c32af6562d9eeba56ab9dfeb8cc11663b011d7fcf085"
+            ),
+            "20260807_0013_feature_flag_overrides.py": (
+                "0b0e3602ee1bf363d34e93925bbceee6783c3966dbb2f08b996880bfb9aad4c2"
+            ),
+            "20260807_0014_open_setting_domains.py": (
+                "e410b0b05e71768498cb65c83ed44fe4a93aba59e4325391cf6da7f9cf3d09fb"
+            ),
+            "20260808_0015_open_value_types.py": (
+                "d866b7c09050e45cb153071bde951e1988c8d73c42dff4c398c7ca947ead4627"
+            ),
+            "20260808_0016_setting_scope_depth.py": (
+                "fc4ac2f104b12a2d7e08d49530379a2fd4071b41968aadf83436373f294d2599"
+            ),
+            "20260808_0017_history_actor.py": (
+                "cad05a8a96df3999c3acd6f7bc259745e1b8ce0070f358a46f9bf0e4f849da17"
+            ),
+            "20260810_0018_idempotency_one_owner.py": (
+                "8e4776b6a1528a4ddf7fde07d6af2c9a3adf44ba5e8d52795f9715fbe108779e"
+            ),
+            "20260810_0019_communication_consent.py": (
+                "d88619f7cd4f7cf464113e25a05354b317a15aa06f9823c016ec97cae30cd687"
+            ),
+            "20260810_0020_delivery_receipts.py": (
+                "e4b497623a50c733e8a0b3c97b2aa539c0b3a07a29f0f441d3cb2a43985b4ae0"
+            ),
+            "20260811_0021_setting_scope_alignment.py": (
+                "36d223b100554c2b485281fb2cae7ee54af07b582af08618d84a964ec1710a15"
+            ),
+            "20260812_0022_party_role_grants.py": (
+                "69b525286e71ea76d2a51a5f5482d29cd511448a0ea939be0955c3f2b89b3fc6"
+            ),
+            "20260812_0023_audit_actor_and_forensics.py": (
+                "2b72e48ebeec9cce92b4d8d96b0da6052a99301d247db40b617e370379eb8444"
+            ),
+            "20260814_0024_external_identity_bindings.py": (
+                "fa7875d51524b3bd1a01b2e27b0f32a3521fdd1316b96b08f3cea09c738d3bef"
+            ),
+            "20260816_0025_session_provenance.py": (
+                "179d452235332892efb078fd14b2e84ab13709c797515b6681c41a25d7cd8083"
+            ),
+            "20260816_0026_platform_audit_log.py": (
+                "6d54d2f910509015481e9322abae2fa669a0fb260406d2845979ed8ea5218d18"
+            ),
+            "20260822_0027_machine_credential.py": (
+                "2b6511e955f947203a838c3a1b57c967da149b1f238a9aef4f17ccf900a636ea"
+            ),
+            "20260824_0028_machine_attribution.py": (
+                "baa27e0134ae97ac5b6f10c7d0f47e391187589fa8a7cb8ee70f81eaa8b3e01c"
+            ),
+            "20261017_0029_audit_history_shape.py": (
+                "142f59aab75517a1f4ca19fc614a4877fbf80e81fcf372351cb547245e86cb20"
+            ),
+            "20261017_0030_credential_tenant_key.py": (
+                "053b6a7e15df5da43e185e84e921878ab8f93d8503fee825c24cacff3a8cc9a0"
+            ),
+            "20261109_0031_rate_limit_buckets.py": (
+                "6abbbf72b7fefbc9c9a6ace62edbdc2edda6451967b2ab25216b9acc21dbdebd"
+            ),
+            "20261118_0032_communication_dispatches.py": (
+                "251281761b4e750c6d27c1df5d3cc9e802dc9f87883d9fc9015f4eba4463513c"
+            ),
+            "20261119_0033_receipts_append_only.py": (
+                "17ee311f28fda9386a350176c4ba7509815cc3abeced9b00bd268c8c39ed5094"
+            ),
+            "20261119_0034_receipts_platform_append_only.py": (
+                "390bdbeb8a27d0567bd9fba958af18c02dc8c389a65f46187151a5bad9b56e50"
+            ),
+            "20261125_0035_outbox_typed_claim.py": (
+                "37a4413a84dfa9bc9ccd1f183e5fa518eb097da29ad61a06c311d11b20db1594"
+            ),
+            "20261125_0036_typed_claim_grant.py": (
+                "aa258085e927529a0bbbc8b5f23b2bdd6df9324258f77beb6cf70f947724995f"
+            ),
+        },
+    ),
     "dotmac-kernel-v0.1.0a110": (
         "dotmac-kernel",
         "4746829764e6b15ba9f733fb217246b43bf365f2",
@@ -9004,6 +9199,21 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-money-flows ──
+    "dotmac-money-flows-v0.1.0a4": (
+        "dotmac-money-flows",
+        "36cc7016d89d27b01bcabab377d5ecbd90c3ec43",
+        {
+            "mf_0001_settle_instances.py": (
+                "fa10195f884f7e6d7404e03af52d90003d24b91b7813f6c93ee1ea0c2f3ea03e"
+            ),
+            "mf_0002_funded_charge_instances.py": (
+                "f33b75e1ce84a3cfea69bd535067ea640dc614da4d61a575eb6c89c2f327842e"
+            ),
+            "mf_0003_settle_discharge_list.py": (
+                "9a9da4c71ced5f586806f965936113616701f5aa7caaba5a8aa0bf798b120a88"
+            ),
+        },
+    ),
     "dotmac-money-flows-v0.1.0a3": (
         "dotmac-money-flows",
         "7e6ef54c9bab444db6327485f6997f254b152bdb",
@@ -9218,7 +9428,7 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # two-person policy) shipped in a13 (tagged) and are frozen. `bi_0020` (Q-F
     # withholding releases) shipped in a14 (tagged) and is frozen. `bi_0021`
     # (R8 opening late items) is a15's, editable until a15 is tagged.
-    "dotmac-billing": frozenset({"bi_0021_opening_late_items.py"}),
+    "dotmac-billing": frozenset(),
     # `cl_0002` adds the per-account access hold (a3); editable until a3 is tagged.
     "dotmac-collections": frozenset(),
     "dotmac-fulfillment": frozenset(),
@@ -9250,12 +9460,7 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # `0035_outbox_typed_claim` (event-type-filtered claim function) and
     # `0036_typed_claim_grant` (its one EXECUTE grant to `outbox_dispatcher`)
     # are editable until a verified published tag carries them.
-    "dotmac-kernel": frozenset(
-        {
-            "20261125_0035_outbox_typed_claim.py",
-            "20261125_0036_typed_claim_grant.py",
-        }
-    ),
+    "dotmac-kernel": frozenset(),
     "dotmac-accounting": frozenset(),
     "dotmac-analytics": frozenset(),
     "dotmac-application-directory": frozenset(),
