@@ -2476,6 +2476,18 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-collections ──
+    "dotmac-collections-v0.1.0a4": (
+        "dotmac-collections",
+        "1906b5dfc83ce30c9b7d7a51d3281ff814e06d77",
+        {
+            "cl_0001_collections.py": (
+                "f718c94d4044bb925da92aa9e186ee1c0765d4e5d67b1bbc6bc66ccf161d86f4"
+            ),
+            "cl_0002_collection_holds.py": (
+                "f2e68d13f5eedac9c77599682904bc7e21afa78e42cdf0416973746210629009"
+            ),
+        },
+    ),
     "dotmac-collections-v0.1.0a3": (
         "dotmac-collections",
         "55efe2112a97993474fde20d7b32b8577f55bec6",
@@ -9187,6 +9199,21 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-money-flows ──
+    "dotmac-money-flows-v0.1.0a4": (
+        "dotmac-money-flows",
+        "36cc7016d89d27b01bcabab377d5ecbd90c3ec43",
+        {
+            "mf_0001_settle_instances.py": (
+                "fa10195f884f7e6d7404e03af52d90003d24b91b7813f6c93ee1ea0c2f3ea03e"
+            ),
+            "mf_0002_funded_charge_instances.py": (
+                "f33b75e1ce84a3cfea69bd535067ea640dc614da4d61a575eb6c89c2f327842e"
+            ),
+            "mf_0003_settle_discharge_list.py": (
+                "9a9da4c71ced5f586806f965936113616701f5aa7caaba5a8aa0bf798b120a88"
+            ),
+        },
+    ),
     "dotmac-money-flows-v0.1.0a3": (
         "dotmac-money-flows",
         "7e6ef54c9bab444db6327485f6997f254b152bdb",

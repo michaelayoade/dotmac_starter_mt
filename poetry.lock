@@ -1192,7 +1192,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a72"
+dotmac-kernel = ">=0.1.0a111"
 fastapi = ">=0.111,<0.116"
 sqlalchemy = "^2.0"
 
