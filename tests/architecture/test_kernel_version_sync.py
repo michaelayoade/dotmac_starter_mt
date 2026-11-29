@@ -152,9 +152,9 @@ LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
     # ADR-0026 allocated `mod_approvals` in a59; the corrected explicit
     # plane-selection contract lands in a61, so its row lives in
     # CAPABILITY_RAISED_FLOORS below rather than here.
-    # Durable timers consumes a67's relay contract, but its own namespace is
-    # allocated later, so the allocation remains the effective floor.
-    "dotmac-durable-timers": "0.1.0a72",
+    # Durable timers' ledger row (a72) is its allocation; its floor was raised
+    # by the job runner's `dotmac_kernel.jobs` and so lives in
+    # CAPABILITY_RAISED_FLOORS below.
     # Brand profiles is the ordinary case for a fourth time: `BRAND_PROFILES_
     # MIGRATION_OWNER` and this module landed in the same a77 change, and every
     # capability it consumes — `platform_tables` (a53), the prerequisite
@@ -291,6 +291,14 @@ CAPABILITY_RAISED_FLOORS = {
     # The tenant-audit prerequisite raises the highest consumed capability
     # again to published a106; a13 still records the namespace allocation.
     "dotmac-template-studio": ("0.1.0a106", "0.1.0a13"),
+    # Stateless (no namespace), so the second value is only the first tag that
+    # ships the `transactions` surface it consumes. a111 is the first published
+    # kernel shipping `dotmac_kernel.identity_admin` (imported by the service)
+    # and `ModuleManifest.runtime_requires` with the `identity_admin.v1`
+    # prerequisite (declared by the manifest); an earlier kernel fails at import
+    # with ModuleNotFoundError for `dotmac_kernel.identity_admin` (proven at a110
+    # by scripts/module_floor_check.sh). See LATER_SURFACES_RAISING_THE_FLOOR.
+    "dotmac-access-admin": ("0.1.0a111", "0.1.0a98"),
     # ADR-0023 dual-plane (`platform_tables`, a53) raised this one first; the
     # prerequisite contract raises it again. The floor is always the highest
     # capability the module actually consumes, not the first one that moved it.
@@ -312,6 +320,10 @@ CAPABILITY_RAISED_FLOORS = {
     # so a100 still suffices — no further move.
     "dotmac-release-catalog": ("0.1.0a100", "0.1.0a44"),
     "dotmac-ticketing": ("0.1.0a61", "0.1.0a39"),
+    # The job runner and the manifest's `jobs=` import `dotmac_kernel.jobs`
+    # (JobSpec, resolve_job_handler), first published in a111; a110 has no such
+    # module and refuses the manifest at import. a72 allocated mod_timers.
+    "dotmac-durable-timers": ("0.1.0a111", "0.1.0a72"),
     # a61 (`supported_plane_sets`) held until a67 published `outbox_relay.v1`,
     # which this module's `ap_0002` verifies and its manifest declares. The
     # floor is always the HIGHEST capability actually consumed.
@@ -808,6 +820,11 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
     # `dotmac_kernel.product_database_catalog` (first published in a100).
     "dotmac-approvals": (
         "packages/dotmac-kernel/src/dotmac_kernel/product_database_catalog.py",
+    ),
+    # The service imports `dotmac_kernel.identity_admin`, first published in
+    # a111 together with `ModuleManifest.runtime_requires`.
+    "dotmac-access-admin": (
+        "packages/dotmac-kernel/src/dotmac_kernel/identity_admin.py",
     ),
 }
 

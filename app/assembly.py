@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+import dotmac_access_admin
 import dotmac_settings_admin
 import dotmac_template_studio
 import dotmac_ticketing
@@ -181,6 +182,7 @@ assembly = ProductAssemblySpec(
         dotmac_settings_admin.module,
         dotmac_template_studio.module,
         dotmac_ticketing.module,
+        dotmac_access_admin.module,
     ],
     role_definitions=(RoleDefinition("admin"),),
     # Exact compatibility shadow of today's PermissionSpec.default_roles
@@ -194,10 +196,13 @@ assembly = ProductAssemblySpec(
             version=1,
             grants=(
                 RoleGrant("admin", "web.portal.staff.access"),
-                RoleGrant("admin", "rbac.roles.read"),
-                RoleGrant("admin", "rbac.roles.manage"),
-                RoleGrant("admin", "rbac.grants.manage"),
                 RoleGrant("admin", "rbac.audit.read"),
+                RoleGrant("admin", "access_admin.users.read"),
+                RoleGrant("admin", "access_admin.users.manage"),
+                RoleGrant("admin", "access_admin.users.revoke"),
+                RoleGrant("admin", "access_admin.roles.read"),
+                RoleGrant("admin", "access_admin.roles.manage"),
+                RoleGrant("admin", "access_admin.grants.manage"),
                 RoleGrant("admin", "settings_admin.read"),
                 RoleGrant("admin", "settings_admin.manage"),
                 RoleGrant("admin", "settings_admin.approve"),
