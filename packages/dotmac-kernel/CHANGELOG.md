@@ -11,6 +11,40 @@ here.
 No version is bumped or allocated here; kernel releases are owned by the release
 allocation (this ships with the next allocated release).
 
+## 0.1.0a111 — Release inventory
+
+This inventories source after the published and tagged `0.1.0a110` (source
+marker `0.1.0a110+dev`). It allocates no version and proves no publication;
+protected release authorization remains required.
+
+### Migrations
+
+Two new kernel migrations ship in this release, in order:
+
+- `0035_outbox_typed_claim` (file `20261125_0035_outbox_typed_claim.py`)
+- `0036_typed_claim_grant` (file `20261125_0036_typed_claim_grant.py`)
+
+### Breaking
+
+- Inactive parties can no longer authenticate. `deps.authenticate_request`
+  returns `None` for a party with `Party.is_active` false (bearer and cookie
+  alike), and `authorize_party` is false for an inactive party even if it still
+  holds grant rows. The reference login sends an inactive party down the
+  constant-work miss path (`Invalid credentials`).
+- `ProductAssemblySpec.surface_selection=None` is a FATAL startup error in
+  production (a warning elsewhere). Every production assembly must state its
+  selection explicitly (`SELECT_ALL` says "everything").
+- Migration `0036_typed_claim_grant` grants EXECUTE on
+  `public.claim_outbox_batch_by_type(text, integer, integer, text[])` to
+  `outbox_dispatcher`. This is a new privilege grant, narrower than the
+  all-types claim that role already holds; no table or column privilege is
+  granted and PUBLIC has no EXECUTE.
+- Release note for migration `0035_outbox_typed_claim`: it builds
+  `ix_outbox_events_type_available` without CONCURRENTLY, so the build briefly
+  blocks writes to `outbox_events`. Run the upgrade in a quiet window.
+
+### Added
+
 - Pre-tag follow-up to the surface contract (R0 delta). `surface_selection=None`
   is a warning in development and a FATAL startup error in production; every
   consumer adds an explicit selection in the PR that bumps its kernel pin (census:
@@ -73,11 +107,11 @@ allocation (this ships with the next allocated release).
   and handlers must be plain synchronous functions in the declaring module's own
   package (not coroutines, classes, the kernel, the stdlib or another module).
   Ledger rows added for `notifications`, `reporting` and `custom_fields`.
-- NOTE: `surface_selection=None` (pre-selection behaviour) is accepted for the
-  integration merge only. It becomes a fatal startup error in production before
-  the Wave 0 kernel release is tagged, and refuses everywhere at the next
-  contract generation; every `ProductAssemblySpec` consumer adds an explicit
-  selection in the PR that bumps its kernel pin.
+- NOTE: `surface_selection=None` is a warning outside production and already a
+  fatal startup error in production (see the R0 delta entry above); it is
+  expected to refuse everywhere at the next contract generation. Every
+  `ProductAssemblySpec` consumer adds an explicit selection in the PR that bumps
+  its kernel pin.
 - `dotmac_kernel.delivery_providers` publishes the `email.send.v1` payload
   contract for the delivery domain: `EMAIL_SEND_CAPABILITY_ID` and
   `EMAIL_SEND_COMMAND_SCHEMA` (one rendered message: `dispatch_id`, `address`,
