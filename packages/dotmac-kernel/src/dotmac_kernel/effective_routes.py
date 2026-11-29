@@ -43,16 +43,19 @@ class EffectiveRoute:
         # routes, websockets, mounts); API routes match through the context.
         return getattr(self.effective, "starlette_route", None) or self.effective
 
+    # ``path``/``name``/``methods`` are ``None`` only for a route that has no
+    # such attribute (a lazy entry, a bare ``Host``); typed ``Any`` so the
+    # APIRoute-narrowed callers keep the typing they had on ``APIRoute``.
     @property
-    def path(self) -> str | None:
+    def path(self) -> Any:
         return getattr(self._matcher, "path", None)
 
     @property
-    def name(self) -> str | None:
+    def name(self) -> Any:
         return getattr(self._matcher, "name", None)
 
     @property
-    def methods(self) -> set[str] | None:
+    def methods(self) -> Any:
         return getattr(self._matcher, "methods", None)
 
     @property
