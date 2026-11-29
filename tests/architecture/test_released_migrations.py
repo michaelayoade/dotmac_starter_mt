@@ -2476,6 +2476,18 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-collections ──
+    "dotmac-collections-v0.1.0a4": (
+        "dotmac-collections",
+        "1906b5dfc83ce30c9b7d7a51d3281ff814e06d77",
+        {
+            "cl_0001_collections.py": (
+                "f718c94d4044bb925da92aa9e186ee1c0765d4e5d67b1bbc6bc66ccf161d86f4"
+            ),
+            "cl_0002_collection_holds.py": (
+                "f2e68d13f5eedac9c77599682904bc7e21afa78e42cdf0416973746210629009"
+            ),
+        },
+    ),
     "dotmac-collections-v0.1.0a3": (
         "dotmac-collections",
         "55efe2112a97993474fde20d7b32b8577f55bec6",
