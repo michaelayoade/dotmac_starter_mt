@@ -5,9 +5,9 @@ All notable changes follow Semantic Versioning.
 ## 0.1.0a16 — UNRELEASED
 
 Withholding transaction-side refusal and a discharge record read (W04 follow-ups;
-Michael's rulings 2026-11-28). Allocated on top of the unreleased a15; it changes no
-DDL, grant or migration (`bi_0021` is still the head) and must merge only after the
-`dotmac-billing-v0.1.0a15` tag exists.
+Michael's rulings 2026-11-28). Allocated after the published a15; it changes no
+DDL, grant or migration (`bi_0021` is still the head). a15 is published and tagged
+(`dotmac-billing-v0.1.0a15`); a16 chains after it.
 
 - Expected-withholding Tax evidence must carry the Tax transaction side
   `withholding`. New writes that carry another side are refused with

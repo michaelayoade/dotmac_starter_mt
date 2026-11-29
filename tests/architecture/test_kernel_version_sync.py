@@ -152,9 +152,9 @@ LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
     # ADR-0026 allocated `mod_approvals` in a59; the corrected explicit
     # plane-selection contract lands in a61, so its row lives in
     # CAPABILITY_RAISED_FLOORS below rather than here.
-    # Durable timers consumes a67's relay contract, but its own namespace is
-    # allocated later, so the allocation remains the effective floor.
-    "dotmac-durable-timers": "0.1.0a72",
+    # Durable timers' ledger row (a72) is its allocation; its floor was raised
+    # by the job runner's `dotmac_kernel.jobs` and so lives in
+    # CAPABILITY_RAISED_FLOORS below.
     # Brand profiles is the ordinary case for a fourth time: `BRAND_PROFILES_
     # MIGRATION_OWNER` and this module landed in the same a77 change, and every
     # capability it consumes — `platform_tables` (a53), the prerequisite
@@ -312,6 +312,10 @@ CAPABILITY_RAISED_FLOORS = {
     # so a100 still suffices — no further move.
     "dotmac-release-catalog": ("0.1.0a100", "0.1.0a44"),
     "dotmac-ticketing": ("0.1.0a61", "0.1.0a39"),
+    # The job runner and the manifest's `jobs=` import `dotmac_kernel.jobs`
+    # (JobSpec, resolve_job_handler), first published in a111; a110 has no such
+    # module and refuses the manifest at import. a72 allocated mod_timers.
+    "dotmac-durable-timers": ("0.1.0a111", "0.1.0a72"),
     # a61 (`supported_plane_sets`) held until a67 published `outbox_relay.v1`,
     # which this module's `ap_0002` verifies and its manifest declares. The
     # floor is always the HIGHEST capability actually consumed.
