@@ -12,7 +12,7 @@ from dotmac_fulfillment.models import TENANT_TABLES
 
 module = ModuleManifest(
     code="fulfillment",
-    version="0.1.0a2",
+    version="0.1.0a3",
     core=False,
     dependencies=("durable_timers",),
     short_code="fulfillment",
