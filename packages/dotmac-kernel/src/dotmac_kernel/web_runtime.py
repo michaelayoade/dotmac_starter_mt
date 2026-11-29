@@ -39,6 +39,7 @@ from dotmac_kernel.web_surfaces import (
     WebSurfaceRegistry,
     _ResolvedBrowserDocumentPolicy,
     qualified_route_name,
+    surface_router_routes,
 )
 
 
@@ -372,7 +373,7 @@ def mount_web_surfaces(
     for surface in registry.surfaces:
         facet = registry.facet(surface.contribution.facet)
         for source_router in surface.contribution.routers:
-            for source_route in source_router.routes:
+            for source_route in surface_router_routes(source_router):
                 if not isinstance(source_route, APIRoute):
                     continue
                 route = copy(source_route)

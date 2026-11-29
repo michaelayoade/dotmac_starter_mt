@@ -31,6 +31,7 @@ from starlette.convertors import (
     UUIDConvertor,
 )
 
+from dotmac_kernel.effective_routes import includes_unflattened_router
 from dotmac_kernel.route_metadata import CAPABILITY_CODE_ATTR, PERMISSION_CODE_ATTR
 
 if TYPE_CHECKING:
@@ -656,10 +657,28 @@ def _dependency_codes(route: APIRoute, attribute: str) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
+def surface_router_routes(router: APIRouter) -> list[Any]:
+    """The routes of a surface router, refusing a lazy included router.
+
+    FastAPI 0.140 stores ``router.include_router(...)`` as one lazy entry that
+    is not an ``APIRoute``; the surface checks and the web runtime copy
+    ``APIRoute`` objects one by one, so such an entry would be silently skipped
+    (never validated, never mounted). Fail closed: a surface router must hold
+    its routes directly.
+    """
+    if includes_unflattened_router(router.routes):
+        raise RouteCompositionError(
+            "a web surface router may not use include_router; declare its "
+            "routes directly on the router (an included router is invisible to "
+            "the surface checks)"
+        )
+    return list(router.routes)
+
+
 def _routes(contribution: WebSurfaceContribution) -> dict[str, APIRoute]:
     routes: dict[str, APIRoute] = {}
     for router in contribution.routers:
-        for route in router.routes:
+        for route in surface_router_routes(router):
             if not isinstance(route, APIRoute):
                 continue
             if not route.name:
@@ -740,7 +759,7 @@ def _legacy_surface(
     route_list = [
         route
         for router in contribution.routers
-        for route in router.routes
+        for route in surface_router_routes(router)
         if isinstance(route, APIRoute)
     ]
     navigation: list[RegisteredWebNavItem] = []
@@ -1121,7 +1140,7 @@ class WebSurfaceRegistry:
                 seen[package.namespace] = surface.identity
             facet = self._facets[surface.contribution.facet]
             for router in surface.contribution.routers:
-                for route in router.routes:
+                for route in surface_router_routes(router):
                     if not isinstance(route, APIRoute):
                         continue
                     # The kernel's own platform surface predates this rule and is
