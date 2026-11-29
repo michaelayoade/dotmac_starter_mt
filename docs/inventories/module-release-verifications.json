@@ -1633,6 +1633,28 @@
           "sha256": "e500034480ba113a0329a1deee860d48c2bf0e7145c6cbc1f438f224a813c692"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-billing",
+      "version": "0.1.0a15",
+      "tag": "dotmac-billing-v0.1.0a15",
+      "tag_object": "d2b5dfc978ff537eda6142b583b6ebfaddd67b4b",
+      "peeled_commit": "b2a20ba8a0a01f7b55d6892fb60e74ac97009bf8",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_billing-0.1.0a15-py3-none-any.whl": "3927bb5612e5011cdc4dcb4765d43cb6d645014b2e452e6d0ffea720180bddbf"
+      },
+      "verification_run_id": "46253765165",
+      "source_run_id": "46253765165",
+      "release_authority_digest": "sha256:76052a89e5cd84c01220215216a589170dbb1c6da447e70e318646a4539b2904",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a111-py3-none-any.whl",
+          "sha256": "2b57acf636a182e616f8ed5a3c70c46d6fb0109373c828b4b2c8b2bbc8e20a66"
+        }
+      ]
     }
   ]
 }
