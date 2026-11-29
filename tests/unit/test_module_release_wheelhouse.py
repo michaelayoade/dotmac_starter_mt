@@ -280,7 +280,7 @@ def test_smoke_refusal_happens_before_any_install(release, monkeypatch, tmp_path
     target = wheel(
         tmp_path / "target",
         "dotmac-fulfillment",
-        "0.1.0a2",
+        "0.1.0a3",
         requires=["vendor @ https://unapproved.invalid/source.tar.gz"],
     )
     kernel = wheel(tmp_path / "kernel", "dotmac-kernel", _source_kernel_version())
