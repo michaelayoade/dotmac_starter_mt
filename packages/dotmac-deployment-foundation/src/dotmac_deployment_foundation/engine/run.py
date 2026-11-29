@@ -61,6 +61,12 @@ from ..authorization_v3 import (
 )
 from ..backup import BackupRecord
 from ..canonical_plan import EXECUTION_PLAN_WRONG_TYPE
+from ..deploy_interrupt import (
+    INTERRUPT_BUDGET_SECONDS,
+    INTERRUPT_STOP_SECONDS,
+    DeployInterruptTrap,
+    DeploymentInterrupted,
+)
 from ..deployment_evidence import (
     DeploymentEvidenceV1,
     DeploymentEvidenceV2,
@@ -839,6 +845,15 @@ class Executor:
         # position — right after the lock, ahead of the grant — is the ruling
         # rather than a preference.
         self._verify_host_source()
+        # The raise-once SIGTERM/SIGINT/SIGHUP trap (see `deploy_interrupt`). It
+        # is only CONSTRUCTED here; it is installed and armed as the first act
+        # inside the `try` below, so every path that installs it also restores
+        # it, and nothing before the consume changes shape (the executor-wrapper
+        # and consumption-order guards pin this prefix).
+        trap = DeployInterruptTrap()
+        self._interrupt_trap: DeployInterruptTrap = trap
+        self._interrupt_outcome: DeploymentOutcome | None = None
+        self._active_step: tuple[StepKind, str, int, float] | None = None
         self._snapshot_spec()
         # Re-checked here, not merely at construction: the grant names a
         # descriptor, and this asserts the plan in hand is that descriptor's.
@@ -860,6 +875,7 @@ class Executor:
             attempt_no=int(self._grant.attempt_no),
             operation="deploy",
         )
+        self._interrupt_outcome = outcome
         if self._spec.descriptor_schema == SCHEMA_V5:
             self._preflight_startup_observation()
         digest, consumption_ref = self._require_execution_plan("deploy")
@@ -872,24 +888,55 @@ class Executor:
         # case with no marker at all.
         self._annotate("deployment.start", plan)
         try:
+            trap.install()
+            trap.arm()
             if self._spec.descriptor_schema in (SCHEMA_V4, SCHEMA_V5):
                 boundary = next(
                     (index for index, step in enumerate(plan.steps) if step.mutates),
                     len(plan.steps),
                 )
                 self._run_steps(plan.steps[:boundary], plan, outcome)
+                self._active_step = (
+                    StepKind.BOOTSTRAP_PRINCIPALS,
+                    self._spec.product,
+                    len(outcome.records),
+                    self._clock(),
+                )
                 self._bootstrap_principals(outcome)
                 self._run_steps(plan.steps[boundary:], plan, outcome)
             else:
+                self._active_step = (
+                    StepKind.BOOTSTRAP_PRINCIPALS,
+                    self._spec.product,
+                    len(outcome.records),
+                    self._clock(),
+                )
                 self._bootstrap_principals(outcome)
                 self._run_steps(plan.steps, plan, outcome)
             # AFTER the steps, and the ordering is the act's rather than a
             # preference: the rules published here point at containers that
             # `_do_switch` has already recreated, so reconciling before the
             # switch would open ports onto the outgoing image.
-            self._reconcile_exposure(outcome)
+            self._active_step = (
+                StepKind.APPLY_EXPOSURE,
+                self._spec.product,
+                len(outcome.records),
+                self._clock(),
+            )
+            # Firewall apply, verify and compensation are never split by
+            # Foundation's own raise; a pending interrupt surfaces on exit.
+            with trap.defer():
+                self._reconcile_exposure(outcome)
             if self._spec.descriptor_schema == SCHEMA_V5:
+                self._active_step = (
+                    StepKind.VERIFY_ROLES,
+                    self._spec.product,
+                    len(outcome.records),
+                    self._clock(),
+                )
                 self._collect_startup_observations(outcome)
+            # A signal after this point cannot un-succeed the run.
+            trap.disarm()
             outcome.succeeded = True
             outcome.standing = RunStanding.SUCCEEDED
         except DeploymentError:
@@ -898,27 +945,96 @@ class Executor:
             # boundary was — and an exception carries only the last line of it.
             # `_run_steps` re-raises so that `rollback()` gets the same shape.
             pass
+        except DeploymentInterrupted:
+            # A trapped signal. Nothing is lost: the `finally` below records it
+            # (the trap raises at most once, so it cannot recur) and the run is
+            # returned with standing `interrupted`.
+            pass
         finally:
-            self._annotate(
-                "deployment.success" if outcome.succeeded else "deployment.failure",
-                plan,
-                # The STANDING, never `outcome.failure`. That field is
-                # `str(exc)`, and sending it here put raw exception text — a DSN
-                # from a connection error, a fragment of SQL, whatever a driver
-                # wrote — on the wire to the observability platform, on the
-                # failure path, which is the one least exercised.
-                detail=outcome.standing.value,
-            )
-            outcome.notes.extend(self._notes_sink)
-            self._notes_sink.clear()
-            # Evidence is written on EVERY path, including the failing ones.
-            # An earlier version made `record_evidence` an ordinary step near the
-            # end of the plan, so a deployment that died at `migrate` — the case
-            # where an operator most needs to know what ran — left no record at
-            # all. Evidence that exists only on success is evidence that is
-            # absent exactly when it is wanted.
-            self._persist_evidence(outcome)
+            try:
+                trap.disarm()
+            except DeploymentInterrupted:
+                # The one raise landed on this very call, before the disarm
+                # took effect. It cannot recur, so nothing is lost by going on.
+                pass
+            try:
+                if trap.fired and not outcome.succeeded:
+                    self._mark_interrupted(outcome)
+                else:
+                    self._annotate(
+                        "deployment.success"
+                        if outcome.succeeded
+                        else "deployment.failure",
+                        plan,
+                        # The STANDING, never `outcome.failure`. That field is
+                        # `str(exc)`, and sending it here put raw exception text
+                        # — a DSN from a connection error, a fragment of SQL,
+                        # whatever a driver wrote — on the wire to the
+                        # observability platform, on the failure path, which is
+                        # the one least exercised.
+                        detail=outcome.standing.value,
+                    )
+                outcome.notes.extend(self._notes_sink)
+                self._notes_sink.clear()
+                # Evidence is written on EVERY path, including the failing
+                # ones. An earlier version made `record_evidence` an ordinary
+                # step near the end of the plan, so a deployment that died at
+                # `migrate` — the case where an operator most needs to know
+                # what ran — left no record at all. Evidence that exists only
+                # on success is evidence that is absent exactly when it is
+                # wanted.
+                self._persist_evidence(outcome)
+                # Resolved by NAME, not `isinstance`: a delegating wrapper
+                # (`__getattr__`, as CP's self-deploy effects) fails a
+                # runtime-Protocol check on Python 3.12 yet reaches the
+                # delegate's `stop_run_containers`. Same name-only contract as
+                # `InterruptCleanupEffects`, which stays the documented type.
+                stop = getattr(self._effects, "stop_run_containers", None)
+                if trap.fired and callable(stop):
+                    # AFTER the evidence, best effort: stop this run's one-off
+                    # containers so nothing mutates after a receipt that says
+                    # "interrupted". Bounded by the budget from the signal.
+                    try:
+                        stop(
+                            stop_seconds=INTERRUPT_STOP_SECONDS,
+                            deadline=trap.fired_at + INTERRUPT_BUDGET_SECONDS,
+                        )
+                    except Exception as exc:
+                        outcome.notes.append(f"interrupt cleanup failed: {exc}")
+            finally:
+                trap.restore()
         return outcome
+
+    def _mark_interrupted(self, outcome: DeploymentOutcome) -> None:
+        """Record that a trapped signal ended the run. Idempotent.
+
+        A run that already succeeded keeps SUCCEEDED: the evidence records the
+        work, the agent's `runner_timeout` records the process.
+        """
+        if outcome.succeeded:
+            return
+        trap = self._interrupt_trap
+        outcome.standing = RunStanding.INTERRUPTED
+        outcome.succeeded = False
+        if not outcome.failure:
+            outcome.failure = f"interrupted by signal {trap.signum}"
+        active = self._active_step
+        if active is None:
+            return
+        kind, target, recorded, started = active
+        if outcome.failed_step is None:
+            outcome.failed_step = kind
+        if len(outcome.records) <= recorded:
+            outcome.records.append(
+                StepRecord(
+                    kind,
+                    target,
+                    False,
+                    f"interrupted by signal {trap.signum}",
+                    max(0.0, self._clock() - started),
+                    StepStanding.INTERRUPTED,
+                )
+            )
 
     def _snapshot_spec(self) -> None:
         try:
@@ -1685,6 +1801,7 @@ class Executor:
     ) -> None:
         for step in steps:
             started = self._clock()
+            self._active_step = (step.kind, step.target, len(outcome.records), started)
             if step.mutates:
                 # Claimed BEFORE the call, not after it. A step that fails
                 # PARTWAY — a migration that applied three revisions of five, a

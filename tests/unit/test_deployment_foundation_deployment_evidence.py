@@ -279,8 +279,14 @@ def test_the_standing_vocabulary_is_closed_and_small() -> None:
         "refused",
         "failed",
         "non_fatal",
+        "interrupted",
     }
-    assert {s.value for s in RunStanding} == {"succeeded", "refused", "failed"}
+    assert {s.value for s in RunStanding} == {
+        "succeeded",
+        "refused",
+        "failed",
+        "interrupted",
+    }
 
 
 # ── the leaf binding to StepKind, proved without importing it ──────────────
