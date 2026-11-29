@@ -1715,6 +1715,28 @@
           "sha256": "e500034480ba113a0329a1deee860d48c2bf0e7145c6cbc1f438f224a813c692"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-durable-timers",
+      "version": "0.1.0a3",
+      "tag": "dotmac-durable-timers-v0.1.0a3",
+      "tag_object": "67fd3bc577858304ab33638763e7ede1f62019bf",
+      "peeled_commit": "5b73b6d1ec405d850dce7f2fd145b1a2c642fbec",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_durable_timers-0.1.0a3-py3-none-any.whl": "44ce0cd6d0ea845c1ed94968b378b456131fb43616715f048ac8aa40e1bff56a"
+      },
+      "verification_run_id": "46310595427",
+      "source_run_id": "46310595427",
+      "release_authority_digest": "sha256:72c9bb5a759a6f55ee1dd35092d73a87ce68ae5ce66c204026b1ee65569c46a9",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a111-py3-none-any.whl",
+          "sha256": "2b57acf636a182e616f8ed5a3c70c46d6fb0109373c828b4b2c8b2bbc8e20a66"
+        }
+      ]
     }
   ]
 }
