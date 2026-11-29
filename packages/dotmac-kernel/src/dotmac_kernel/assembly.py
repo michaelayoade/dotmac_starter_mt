@@ -35,6 +35,7 @@ from dotmac_kernel.planes import (
 from dotmac_kernel.prerequisites import PrerequisiteBinding
 from dotmac_kernel.request_evidence import TrustedProxyPolicy
 from dotmac_kernel.session_runtime import DatabaseRuntime
+from dotmac_kernel.surface_selection import SurfaceSelection
 from dotmac_kernel.web_surfaces import (
     AuthenticationProfileBinding,
     BrowserCapabilityProvision,
@@ -234,6 +235,13 @@ class ProductAssemblySpec:
     web_facets: Sequence[WebFacetMount] = ()
     authentication_profiles: Sequence[AuthenticationProfileBinding] = ()
     browser_capabilities: Sequence[BrowserCapabilityProvision] = ()
+    # Which module API routers and web surfaces this assembly SERVES.  Set it
+    # and the assembly is fail-closed: unselected surfaces/routers are never
+    # mounted, and an entry naming something absent refuses the boot.  Use
+    # `SELECT_ALL` to say "everything installed" explicitly.  None keeps the
+    # pre-selection behaviour (every enabled module's API routers and surfaces)
+    # for assemblies that have not adopted the contract; `create_app` logs it.
+    surface_selection: SurfaceSelection | None = field(default=None, kw_only=True)
     # Product-specific configuration checks. Each returns human-readable
     # errors and follows the kernel's existing environment policy: warnings in
     # development, fatal startup errors in production.
@@ -306,6 +314,13 @@ class ProductAssemblySpec:
         default=(), kw_only=True
     )
 
+    # `/platform` is the operator plane. A module's `api_routers` may enter it
+    # only when the assembly lists the module here, every such route carries
+    # `require_platform_admin`, and the path starts with a static first segment
+    # the kernel's own platform routes do not use. `create_app` refuses the boot
+    # otherwise, and refuses a code that is not an installed module.
+    platform_api_modules: frozenset[str] = field(default=frozenset(), kw_only=True)
+
     def __post_init__(self) -> None:
         if self.request_evidence is not None and not isinstance(
             self.request_evidence, RequestEvidenceConfigurationV1
@@ -313,6 +328,10 @@ class ProductAssemblySpec:
             raise TypeError(
                 "request_evidence must be RequestEvidenceConfigurationV1 or None"
             )
+        if self.surface_selection is not None and not isinstance(
+            self.surface_selection, SurfaceSelection
+        ):
+            raise TypeError("surface_selection must be a SurfaceSelection or None")
         object.__setattr__(self, "modules", tuple(self.modules))
         object.__setattr__(self, "role_definitions", tuple(self.role_definitions))
         object.__setattr__(self, "role_grant_profiles", tuple(self.role_grant_profiles))
@@ -326,6 +345,9 @@ class ProductAssemblySpec:
         )
         object.__setattr__(self, "providers", MappingProxyType(dict(self.providers)))
         object.__setattr__(self, "disabled_modules", frozenset(self.disabled_modules))
+        object.__setattr__(
+            self, "platform_api_modules", frozenset(self.platform_api_modules)
+        )
         object.__setattr__(self, "startup_checks", tuple(self.startup_checks))
         object.__setattr__(self, "startup_hooks", tuple(self.startup_hooks))
         object.__setattr__(self, "web_facets", tuple(self.web_facets))

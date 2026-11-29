@@ -1308,7 +1308,7 @@ UNCHANGED = {
         "8f94a69f8f44540c12881f020036f32ca3fd328d88ae4d49cfeac43f98af9e1b"
     ),
     ".github/workflows/release-module.yml": (
-        "b33ffa5314ca26076297afd48836852804c23f207ba6f55e8e793d05d5e78be1"
+        "e875864e06bacb45d78a6987a94a0e1c43aa5669765b5360440ae35ab60792fb"
     ),
     ".github/workflows/release-ui.yml": (
         "02882ce5e449984c2b3ed4be2edda5a851c3daa6ac0360b0560f1a43e24bf58b"

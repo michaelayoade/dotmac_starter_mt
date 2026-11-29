@@ -221,6 +221,11 @@ CAPABILITY_RAISED_FLOORS = {
     # claim_conflict_savepoint_commit, conflict_savepoint_requires_rollback
     # and current_conflict_savepoint, first published together in a105.
     "dotmac-delivery-resend": ("0.1.0a105", "0.1.0a88"),
+    # Settings admin owns no lineage and no namespace allocation; it registers a
+    # stateless contract-2 ModuleManifest (supported since a88, the config-layers
+    # coordinate) and consumes the settings history writer, `stored_at` and
+    # contract-2 web surfaces, matching its declared dependency floor of a110.
+    "dotmac-settings-admin": ("0.1.0a110", "0.1.0a88"),
     # Files has been raised three times and the table records only the highest:
     # mod_files was ALLOCATED in a54, a56 made fi_0001's prerequisite
     # declarations installable, a61 carried ADR-0028's `supported_plane_sets`
@@ -287,14 +292,12 @@ CAPABILITY_RAISED_FLOORS = {
     # again to published a106; a13 still records the namespace allocation.
     "dotmac-template-studio": ("0.1.0a106", "0.1.0a13"),
     # Stateless (no namespace), so the second value is only the first tag that
-    # ships the `transactions` surface it consumes. The floor a107 is a
-    # PLACEHOLDER and is FALSE: `dotmac_kernel.identity_admin` and
-    # `ModuleManifest.runtime_requires` first ship in the Wave 0 kernel release,
-    # so the module cannot import on a107. Merge waits for that tag; then move
-    # the floor to it, add identity_admin.py to
-    # LATER_SURFACES_RAISING_THE_FLOOR and add the package to
-    # scripts/module_floor_check.sh.
-    "dotmac-access-admin": ("0.1.0a107", "0.1.0a98"),
+    # ships the `transactions` surface it consumes. a111 is the first published
+    # kernel shipping `dotmac_kernel.identity_admin` (imported by the service)
+    # and `ModuleManifest.runtime_requires` with the `identity_admin.v1`
+    # prerequisite (declared by the manifest); an earlier kernel raises
+    # TypeError at manifest import. See LATER_SURFACES_RAISING_THE_FLOOR.
+    "dotmac-access-admin": ("0.1.0a111", "0.1.0a98"),
     # ADR-0023 dual-plane (`platform_tables`, a53) raised this one first; the
     # prerequisite contract raises it again. The floor is always the highest
     # capability the module actually consumes, not the first one that moved it.
@@ -812,6 +815,11 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
     # `dotmac_kernel.product_database_catalog` (first published in a100).
     "dotmac-approvals": (
         "packages/dotmac-kernel/src/dotmac_kernel/product_database_catalog.py",
+    ),
+    # The service imports `dotmac_kernel.identity_admin`, first published in
+    # a111 together with `ModuleManifest.runtime_requires`.
+    "dotmac-access-admin": (
+        "packages/dotmac-kernel/src/dotmac_kernel/identity_admin.py",
     ),
 }
 
