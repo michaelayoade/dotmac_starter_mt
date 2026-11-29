@@ -295,8 +295,9 @@ CAPABILITY_RAISED_FLOORS = {
     # ships the `transactions` surface it consumes. a111 is the first published
     # kernel shipping `dotmac_kernel.identity_admin` (imported by the service)
     # and `ModuleManifest.runtime_requires` with the `identity_admin.v1`
-    # prerequisite (declared by the manifest); an earlier kernel raises
-    # TypeError at manifest import. See LATER_SURFACES_RAISING_THE_FLOOR.
+    # prerequisite (declared by the manifest); an earlier kernel fails at import
+    # with ModuleNotFoundError for `dotmac_kernel.identity_admin` (proven at a110
+    # by scripts/module_floor_check.sh). See LATER_SURFACES_RAISING_THE_FLOOR.
     "dotmac-access-admin": ("0.1.0a111", "0.1.0a98"),
     # ADR-0023 dual-plane (`platform_tables`, a53) raised this one first; the
     # prerequisite contract raises it again. The floor is always the highest
