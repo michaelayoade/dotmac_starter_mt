@@ -24,6 +24,13 @@ unless it is in `NEW_MODULES`. The three files get structured checks:
   one whose `ast.dump` sha256 equals `DOCUMENT_CLAUSE_SHA`
   (`canonical_omit_when_none`). The removal count must be exactly 1, so a
   second clause, a changed clause or a missing clause all fail.
+* **Deploy SIGTERM handler (WIDENING W-T14)** - three further files are no
+  longer whole-file hashed, see the `DEPLOY_INTERRUPT_*` section at the foot:
+  `deployment_evidence.py` is hashed after removing exactly the two
+  `INTERRUPTED` enum members (and must equal the UNCHANGED whole-file baseline);
+  `engine/run.py` and `providers/compose_host.py` are compared node by node
+  against `foundation_deploy_interrupt_baseline.json` (taken from the base
+  commit), with every changed or new node pinned to an exact `ast.dump` sha256.
 * **cli.py** - every top-level definition except `build_parser` is unchanged;
   `build_parser` is compared after removing the statements that mention
   `run_job`; only `cmd_run_job` may be added.
@@ -45,6 +52,7 @@ NEW_MODULES: frozenset[str] = frozenset(
         "operator_job.py",
         "operator_job_contract.py",
         "providers/compose_operator_job.py",
+        "deploy_interrupt.py",
     }
 )
 
@@ -236,14 +244,19 @@ def fingerprint_tree(src: Path) -> dict[str, object]:
     """The whole guard payload for the package source directory `src`."""
     whole: dict[str, str] = {}
     for relative in package_files(src):
-        if relative in STRUCTURED_FILES or relative in NEW_MODULES:
+        if (
+            relative in STRUCTURED_FILES
+            or relative in NEW_MODULES
+            or relative in DEPLOY_INTERRUPT_NODE_FILES
+        ):
             continue
         text = (src / relative).read_text(encoding="utf-8")
-        whole[relative] = (
-            document_fingerprint(text)["whole"]
-            if relative == "document.py"
-            else whole_file_hash(text)
-        )
+        if relative == "document.py":
+            whole[relative] = document_fingerprint(text)["whole"]
+        elif relative == DEPLOY_INTERRUPT_EVIDENCE_FILE:
+            whole[relative] = evidence_fingerprint(text)["whole"]
+        else:
+            whole[relative] = whole_file_hash(text)
     read = lambda name: (src / name).read_text(encoding="utf-8")  # noqa: E731
     return {
         "whole_file": whole,
@@ -252,3 +265,181 @@ def fingerprint_tree(src: Path) -> dict[str, object]:
         "cli_py": cli_fingerprint(read("cli.py")),
         "document_py": document_fingerprint(read("document.py")),
     }
+
+
+# ── deploy SIGTERM handler (WIDENING W-T14) ─────────────────────────────────
+#
+# Michael accepted W-3 (2026-11-29): for three files the whole-file proof
+# becomes per-node exact pins, as #1149 did for document.py and cli.py. The
+# operator-job baseline JSON is NOT regenerated; the two node files are compared
+# with `foundation_deploy_interrupt_baseline.json` instead.
+
+#: Compared node by node against the deploy-interrupt baseline.
+DEPLOY_INTERRUPT_NODE_FILES: tuple[str, ...] = (
+    "engine/run.py",
+    "providers/compose_host.py",
+)
+#: Hashed after removing exactly the two `INTERRUPTED` members.
+DEPLOY_INTERRUPT_EVIDENCE_FILE = "deployment_evidence.py"
+DEPLOY_INTERRUPT_ENUMS: tuple[str, ...] = ("RunStanding", "StepStanding")
+DEPLOY_INTERRUPT_MEMBER = "INTERRUPTED"
+DEPLOY_INTERRUPT_MEMBERS_EXPECTED = 2
+
+
+def evidence_fingerprint(source: str) -> dict[str, object]:
+    """deployment_evidence.py minus the `INTERRUPTED` member of each enum."""
+    tree = ast.parse(source)
+    removed = 0
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name in DEPLOY_INTERRUPT_ENUMS:
+            kept = [
+                stmt
+                for stmt in node.body
+                if not _assigns_name(stmt, DEPLOY_INTERRUPT_MEMBER)
+            ]
+            removed += len(node.body) - len(kept)
+            node.body = kept
+    return {"whole": _digest(tree), "members_removed": removed}
+
+
+def _import_key(node: ast.ImportFrom | ast.Import) -> str:
+    if isinstance(node, ast.ImportFrom):
+        names = ",".join(sorted(alias.name for alias in node.names))
+        return f"ImportFrom:{'.' * node.level}{node.module or ''}:{names}"
+    return "Import:" + ",".join(sorted(alias.name for alias in node.names))
+
+
+def node_map(source: str) -> dict[str, str]:
+    """Every node of a module as `key -> ast.dump sha256`.
+
+    Methods are keyed `Class.method`; a class's header (bases, decorators) as
+    `Class#header`; any other class-body statement as `Class::<top key>`;
+    imports by their CONTENT (an inserted import cannot rename its neighbours);
+    anything else by `_top_key`.
+    """
+    tree = ast.parse(source)
+    nodes: dict[str, str] = {}
+
+    def put(key: str, node: ast.AST) -> None:
+        candidate = key
+        index = 1
+        while candidate in nodes:
+            index += 1
+            candidate = f"{key}#{index}"
+        nodes[candidate] = _digest(node)
+
+    seen: dict[str, int] = {}
+    for node in tree.body:
+        ordinal = seen.get(type(node).__name__, 0)
+        seen[type(node).__name__] = ordinal + 1
+        if isinstance(node, ast.ImportFrom | ast.Import):
+            put(_import_key(node), node)
+        elif isinstance(node, ast.ClassDef):
+            header = copy.deepcopy(node)
+            header.body = [ast.Pass()]
+            put(f"{node.name}#header", header)
+            inner: dict[str, int] = {}
+            for stmt in node.body:
+                position = inner.get(type(stmt).__name__, 0)
+                inner[type(stmt).__name__] = position + 1
+                if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef):
+                    put(f"{node.name}.{stmt.name}", stmt)
+                else:
+                    put(f"{node.name}::{_top_key(stmt, position)}", stmt)
+        else:
+            put(_top_key(node, ordinal), node)
+    return nodes
+
+
+def deploy_interrupt_fingerprint(src: Path) -> dict[str, object]:
+    """The baseline payload: the node map of each node-compared file."""
+    return {
+        relative: node_map((src / relative).read_text(encoding="utf-8"))
+        for relative in DEPLOY_INTERRUPT_NODE_FILES
+    }
+
+
+#: Existing nodes allowed to change, each pinned to its exact post-change
+#: `ast.dump` sha256. Any other changed byte in a pinned node fails.
+DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
+    "engine/run.py": {
+        "Executor._run_consuming": (
+            "04c5adcaab4d03b7778b2a94a74d851605596c27833e6aaaa08006d61c8d743d"
+        ),
+        "Executor._run_steps": (
+            "9f91e06a4be058cfae9609b22dd48e60b72ec4015fb6fcb518dc62ed471e055c"
+        ),
+    },
+    "providers/compose_host.py": {
+        "ComposeHostEffects.__init__": (
+            "01ec811d63afb64f2357410ecdc2d265d273c4f82f157581a721f2da6f267089"
+        ),
+        "ComposeHostEffects.probe_candidate_materials": (
+            "ed68b164ebb0f34ee7a7ccea6d4718846a96ad29c73c33cc7f413e46d70f7887"
+        ),
+        "ComposeHostEffects.run_migration_command": (
+            "4e8b33c4d06aaa7b7f3e66e5a13efc622981c135e334839a18404ebf460e6393"
+        ),
+        "ComposeHostEffects.run_support_job": (
+            "59816918c2ab8d68ec7add5368c345698e8070f133c42d7e55af36d7801f558c"
+        ),
+        "ComposeHostEffects.migration_heads": (
+            "55ab72e9f9312de6f85e8a6b1739608e6afd779da9f0fe1646dc1a46a793d523"
+        ),
+        "ComposeHostEffects.start_candidate": (
+            "a84b92f7b3ae1f1434adfde9160d7d6786a37ff9064c0ef2af92db2a30818662"
+        ),
+    },
+}
+
+#: New nodes allowed to appear, each pinned the same way.
+DEPLOY_INTERRUPT_NEW: dict[str, dict[str, str]] = {
+    "engine/run.py": {
+        "ImportFrom:..deploy_interrupt:DeployInterruptTrap,DeploymentInterrupted,INTERRUPT_BUDGET_SECONDS,INTERRUPT_STOP_SECONDS,InterruptCleanupEffects": (  # noqa: E501
+            "1833a054f94efe295c604b58f87fa36460e1d02c2b93d161ac02b720474f544b"
+        ),
+        "Executor._mark_interrupted": (
+            "beb78f8c8af6a44ce0e993655577d2cf3f2f29acc76c8394becda3b343777966"
+        ),
+    },
+    "providers/compose_host.py": {
+        "ImportFrom:..deploy_interrupt:INTERRUPT_MIN_CLEANUP_SECONDS,RUN_LABEL_KEY": (
+            "b7e58a679c8ae4e2ac98f8747b4058183372cf94db1b8d7f6878a904a711e3be"
+        ),
+        "ComposeHostEffects.stop_run_containers": (
+            "945d8be38b16682249de75e3bcaa4d9db8acdda21e07f886994724ca1c2c6c04"
+        ),
+    },
+}
+
+
+def deploy_interrupt_violations(
+    current: dict[str, str],
+    baseline: dict[str, str],
+    changed: dict[str, str],
+    new: dict[str, str],
+) -> list[str]:
+    """Why `current` is not `baseline` plus exactly the pinned changes."""
+    problems: list[str] = []
+    for key, digest in baseline.items():
+        if key not in current:
+            problems.append(f"removed: {key}")
+        elif key in changed:
+            if current[key] != changed[key]:
+                problems.append(f"pinned node differs from its pin: {key}")
+        elif current[key] != digest:
+            problems.append(f"changed without a pin: {key}")
+    for key in changed:
+        if key not in baseline:
+            problems.append(f"pinned as changed but absent from the baseline: {key}")
+    for key, digest in current.items():
+        if key in baseline:
+            continue
+        if key not in new:
+            problems.append(f"unlisted new node: {key}")
+        elif digest != new[key]:
+            problems.append(f"pinned new node differs from its pin: {key}")
+    for key in new:
+        if key not in current:
+            problems.append(f"pinned new node missing: {key}")
+    return problems

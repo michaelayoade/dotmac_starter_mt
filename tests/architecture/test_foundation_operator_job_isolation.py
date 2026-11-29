@@ -24,6 +24,14 @@ BASELINE = json.loads(
         encoding="utf-8"
     )
 )
+#: Taken from the integration tip BEFORE the deploy SIGTERM handler
+#: (`base_commit` inside it) with `deploy_interrupt_fingerprint`. The operator-job
+#: baseline above is deliberately NOT regenerated (W-3).
+INTERRUPT_BASELINE = json.loads(
+    (Path(__file__).parent / "foundation_deploy_interrupt_baseline.json").read_text(
+        encoding="utf-8"
+    )
+)
 
 #: The only top-level names the change may ADD to spec.py (keys as `_top_key`).
 ALLOWED_NEW_SPEC_KEYS = {
@@ -47,11 +55,21 @@ def test_t14_every_existing_module_is_byte_identical_except_the_three() -> None:
         "execution_plan.py",
         "authorization_v3.py",
     }
-    assert current["whole_file"] == BASELINE["whole_file"], (
+    # engine/run.py and providers/compose_host.py are compared node by node
+    # (the deploy-interrupt section below); deployment_evidence.py is hashed
+    # after removing exactly the two INTERRUPTED members and must still equal
+    # the UNCHANGED baseline entry.
+    expected = {
+        key: value
+        for key, value in BASELINE["whole_file"].items()
+        if key not in ast_guard.DEPLOY_INTERRUPT_NODE_FILES
+    }
+    assert current["whole_file"] == expected, (
         "an existing module changed, or a module outside the allow-list was "
-        "added. Only spec.py, engine/plan.py and cli.py may change, and only "
-        "operator_job.py, operator_job_contract.py and "
-        "providers/compose_operator_job.py may be added."
+        "added. Only spec.py, engine/plan.py and cli.py (operator job) and "
+        "engine/run.py, providers/compose_host.py and the two INTERRUPTED enum "
+        "members (deploy interrupt) may change, and only the allowed new "
+        "modules may be added."
     )
 
 
@@ -61,6 +79,7 @@ def test_t14_the_new_modules_are_exactly_the_allowed_ones() -> None:
     assert present - set(BASELINE["whole_file"]) - set(
         ast_guard.STRUCTURED_FILES
     ) == set(ast_guard.NEW_MODULES)
+    assert "deploy_interrupt.py" in ast_guard.NEW_MODULES
 
 
 def test_t14_plan_py_differs_only_by_the_one_step_kind_member() -> None:
@@ -285,3 +304,136 @@ def test_compose_job_operator_stays_semantic_and_is_the_only_flagged_field() -> 
         f.name for f in fields.values() if f.metadata.get("canonical_omit_when_none")
     ]
     assert others == ["operator"]
+
+
+# ── deploy SIGTERM handler: per-node pins (W-3) ──────────────────────────────
+
+
+def test_deploy_interrupt_baseline_is_taken_from_a_base_commit() -> None:
+    assert len(INTERRUPT_BASELINE["base_commit"]) == 40
+    assert set(INTERRUPT_BASELINE["nodes"]) == set(
+        ast_guard.DEPLOY_INTERRUPT_NODE_FILES
+    )
+    assert all(len(nodes) > 100 for nodes in INTERRUPT_BASELINE["nodes"].values())
+
+
+def test_deployment_evidence_differs_only_by_the_two_interrupted_members() -> None:
+    source = (SRC / "deployment_evidence.py").read_text(encoding="utf-8")
+    current = ast_guard.evidence_fingerprint(source)
+    assert current["members_removed"] == ast_guard.DEPLOY_INTERRUPT_MEMBERS_EXPECTED
+    # The whole-file baseline entry is the OLD one, never regenerated.
+    assert current["whole"] == BASELINE["whole_file"]["deployment_evidence.py"]
+    assert 'INTERRUPTED = "interrupted"' in source
+
+
+def _pinned(relative: str) -> list[str]:
+    current = ast_guard.node_map((SRC / relative).read_text(encoding="utf-8"))
+    return ast_guard.deploy_interrupt_violations(
+        current,
+        INTERRUPT_BASELINE["nodes"][relative],
+        ast_guard.DEPLOY_INTERRUPT_CHANGED[relative],
+        ast_guard.DEPLOY_INTERRUPT_NEW[relative],
+    )
+
+
+def test_run_py_differs_only_by_the_pinned_nodes() -> None:
+    assert _pinned("engine/run.py") == []
+
+
+def test_compose_host_differs_only_by_the_pinned_nodes() -> None:
+    assert _pinned("providers/compose_host.py") == []
+
+
+def test_the_pins_name_exactly_the_designed_nodes() -> None:
+    assert set(ast_guard.DEPLOY_INTERRUPT_CHANGED["engine/run.py"]) == {
+        "Executor._run_consuming",
+        "Executor._run_steps",
+    }
+    assert {
+        key
+        for key in ast_guard.DEPLOY_INTERRUPT_NEW["engine/run.py"]
+        if key.startswith("Executor.")
+    } == {"Executor._mark_interrupted"}
+    assert set(ast_guard.DEPLOY_INTERRUPT_CHANGED["providers/compose_host.py"]) == {
+        "ComposeHostEffects.__init__",
+        "ComposeHostEffects.probe_candidate_materials",
+        "ComposeHostEffects.run_migration_command",
+        "ComposeHostEffects.run_support_job",
+        "ComposeHostEffects.migration_heads",
+        "ComposeHostEffects.start_candidate",
+    }
+    assert {
+        key
+        for key in ast_guard.DEPLOY_INTERRUPT_NEW["providers/compose_host.py"]
+        if key.startswith("ComposeHostEffects.")
+    } == {"ComposeHostEffects.stop_run_containers"}
+
+
+def _planted(relative: str, old: str, new: str) -> list[str]:
+    source = (SRC / relative).read_text(encoding="utf-8")
+    assert source.count(old) >= 1, "the plant anchor is gone; this proves nothing"
+    current = ast_guard.node_map(source.replace(old, new, 1))
+    return ast_guard.deploy_interrupt_violations(
+        current,
+        INTERRUPT_BASELINE["nodes"][relative],
+        ast_guard.DEPLOY_INTERRUPT_CHANGED[relative],
+        ast_guard.DEPLOY_INTERRUPT_NEW[relative],
+    )
+
+
+def test_the_guard_bites_an_extra_statement_in_a_pinned_node() -> None:
+    problems = _planted(
+        "engine/run.py",
+        "self._interrupt_outcome = outcome\n",
+        "self._interrupt_outcome = outcome\n        self._extra = 1\n",
+    )
+    assert any("Executor._run_consuming" in problem for problem in problems)
+
+
+def test_the_guard_bites_an_unlisted_changed_method() -> None:
+    problems = _planted(
+        "engine/run.py",
+        "    def _annotate(self, event: str, plan: DeploymentPlan, *, detail: str = "
+        '"") -> None:',
+        "    def _annotate(self, event: str, plan: DeploymentPlan, *, detail: str = "
+        '"") -> None:\n        self._extra = 1',
+    )
+    assert problems == ["changed without a pin: Executor._annotate"]
+
+
+def test_the_guard_bites_an_unlisted_new_method_and_a_changed_pinned_new_one() -> None:
+    problems = _planted(
+        "providers/compose_host.py",
+        "    def candidate_ready(self, role: str) -> bool:",
+        "    def sneaky(self) -> None:\n        pass\n\n"
+        "    def candidate_ready(self, role: str) -> bool:",
+    )
+    assert problems == ["unlisted new node: ComposeHostEffects.sneaky"]
+    problems = _planted(
+        "providers/compose_host.py",
+        "        removed = 0\n        for container in listed.stdout.split():",
+        "        removed = 1\n        for container in listed.stdout.split():",
+    )
+    assert problems == [
+        "pinned new node differs from its pin: ComposeHostEffects.stop_run_containers"
+    ]
+
+
+def test_the_guard_bites_a_third_enum_member() -> None:
+    source = (SRC / "deployment_evidence.py").read_text(encoding="utf-8")
+    third = source.replace(
+        '    FAILED = "failed"\n    # A trapped',
+        '    FAILED = "failed"\n    OTHER = "other"\n    # A trapped',
+        1,
+    )
+    assert third != source
+    assert (
+        ast_guard.evidence_fingerprint(third)["whole"]
+        != BASELINE["whole_file"]["deployment_evidence.py"]
+    )
+    doubled = source.replace(
+        '    INTERRUPTED = "interrupted"\n',
+        '    INTERRUPTED = "interrupted"\n    INTERRUPTED = "interrupted"\n',
+        1,
+    )
+    assert ast_guard.evidence_fingerprint(doubled)["members_removed"] == 3

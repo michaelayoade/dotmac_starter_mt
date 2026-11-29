@@ -63,6 +63,7 @@ from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from typing import IO, Protocol, TypedDict, cast
 
+from ..deploy_interrupt import INTERRUPT_MIN_CLEANUP_SECONDS, RUN_LABEL_KEY
 from ..deployment_evidence import StepStanding
 from ..engine.run import BackupResult, CommandResult, RoleObservation
 from ..errors import PreconditionFailed, SpecError, StepFailed
@@ -492,6 +493,11 @@ class ComposeHostEffects:
         self._backup_dir = Path(backup_dir) / spec.product
         self._backup_chunk_bytes = backup_chunk_bytes
         self._migration_service = migration_service
+        # One token per instance. Every one-off `compose run` this instance
+        # launches carries it, so a leftover after an interrupt (or a SIGKILL)
+        # is discoverable and stoppable by this label alone.
+        self._run_token = uuid.uuid4().hex[:16]
+        self._run_label_args = ("--label", f"{RUN_LABEL_KEY}={self._run_token}")
         # The DESCRIPTOR answers this. An earlier version inferred it by
         # swapping the `upgrade` token in the migration command for `current`,
         # which is right for `alembic upgrade heads` and silently wrong for
@@ -1858,6 +1864,7 @@ class ComposeHostEffects:
                 argv = [
                     *compose,
                     "run",
+                    *self._run_label_args,
                     "--no-deps",
                     "--name",
                     name,
@@ -1929,6 +1936,7 @@ class ComposeHostEffects:
             argv = [
                 *compose,
                 "run",
+                *self._run_label_args,
                 "--rm",
                 "--no-deps",
                 self._migration_service,
@@ -1956,13 +1964,21 @@ class ComposeHostEffects:
         self._validate_v3_mounts()
         materials = self._materials_env(job.materials)
         with self._candidate_compose_argv(image) as compose:
-            argv = [*compose, "run", "--rm", "--no-deps", code]
+            argv = [
+                *compose,
+                "run",
+                *self._run_label_args,
+                "--rm",
+                "--no-deps",
+                code,
+            ]
             result = self._run(argv, timeout_seconds=timeout_seconds, env=materials)
             if not result.ok:
                 return CommandResult(result.exit_code, "", "support job failed")
             verify = [
                 *compose,
                 "run",
+                *self._run_label_args,
                 "--rm",
                 "--no-deps",
                 code,
@@ -2054,6 +2070,7 @@ class ComposeHostEffects:
             argv = [
                 *compose,
                 "run",
+                *self._run_label_args,
                 "--rm",
                 "--no-deps",
                 self._migration_service,
@@ -2130,6 +2147,7 @@ class ComposeHostEffects:
             argv = [
                 *compose,
                 "run",
+                *self._run_label_args,
                 "--no-deps",
                 "-d",
                 "--name",
@@ -2151,6 +2169,49 @@ class ComposeHostEffects:
                 f"`{' '.join(argv)}` failed: {_output(result)}",
             )
         return self._resolve_repo_digest(self._container_image_id(name))
+
+    def stop_run_containers(self, *, stop_seconds: int, deadline: float) -> int:
+        """Stop and remove THIS run's one-off containers; return how many went.
+
+        Scope is a triple label match: this instance's run token, this compose
+        project and the compose one-off marker. Serving containers (`up`),
+        volumes, networks and images are never touched. A container is skipped
+        once fewer than `INTERRUPT_MIN_CLEANUP_SECONDS` of the budget remain.
+        `deadline` is on `time.monotonic()`.
+        """
+        listed = self._run(
+            [
+                self._docker_bin,
+                "ps",
+                "-aq",
+                "--filter",
+                f"label={RUN_LABEL_KEY}={self._run_token}",
+                "--filter",
+                f"label=com.docker.compose.project={self._spec.product}",
+                "--filter",
+                "label=com.docker.compose.oneoff=True",
+            ],
+            timeout_seconds=self._inspect_timeout_seconds,
+        )
+        if not listed.ok:
+            return 0
+        removed = 0
+        for container in listed.stdout.split():
+            if not re.fullmatch(r"[0-9a-f]{12,64}", container):
+                continue
+            if deadline - time.monotonic() < INTERRUPT_MIN_CLEANUP_SECONDS:
+                break
+            self._run(
+                [self._docker_bin, "stop", "-t", str(stop_seconds), container],
+                timeout_seconds=stop_seconds + 5,
+            )
+            gone = self._run(
+                [self._docker_bin, "rm", "-f", container],
+                timeout_seconds=self._inspect_timeout_seconds,
+            )
+            if gone.ok:
+                removed += 1
+        return removed
 
     def candidate_ready(self, role: str) -> bool:
         """Polls the candidate's READINESS probe — never liveness, which by
