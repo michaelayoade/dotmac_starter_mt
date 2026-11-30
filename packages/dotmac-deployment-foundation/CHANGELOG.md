@@ -2,6 +2,51 @@
 
 ## Unreleased — successor not allocated
 
+### Added: deploy traps SIGTERM/SIGINT/SIGHUP and writes an `interrupted` receipt
+
+`Executor.run` (the deploy) installs a raise-once trap (new module
+`deploy_interrupt.py`, stdlib only; main thread only) after the host-source
+prerequisite and arms it once the Control consume has returned, so consume is
+never torn. A trapped signal raises `DeploymentInterrupted` (a
+`BaseException`), the `finally` persists the evidence with run standing
+`interrupted` (the interrupted step as a step record with step standing
+`interrupted`; `failed_step` names it, `""` before any phase began), no
+end-of-run annotation is sent, and then Foundation stops and removes ITS OWN
+one-off containers (`stop_run_containers`, best effort, after the evidence, at
+most 40 s from the signal). Exposure (firewall) apply/verify/compensation is
+never split by Foundation's own raise. A signal after the run succeeded keeps
+`succeeded`. Later signals never raise. The CLI exit code is unchanged (1); the
+agent's `runner_timeout` stays the agent's outcome.
+
+- **Closed vocabulary widened:** `RunStanding` and `StepStanding` each gain
+  `interrupted`. Schemas stay `DeploymentEvidence.v1`/`.v2` and every key set
+  and golden is unchanged; no reader of the standing exists outside Foundation
+  (CP main 754be1fb, CP a2-combined and Control a18 were searched).
+- **Every one-off `compose run` carries `--label dotmac.deploy_run=<token>`**
+  (token per `ComposeHostEffects` instance). `up` carries none. Cleanup lists
+  with ALL THREE of that label, `com.docker.compose.project=<product>` and
+  `com.docker.compose.oneoff=True`; serving containers, run_job containers,
+  volumes, networks and images are never touched.
+- **T14 widened (W-T14):** for `engine/run.py`, `providers/compose_host.py` and
+  `deployment_evidence.py` the whole-file proof is replaced by per-node
+  `ast.dump` pins against `foundation_deploy_interrupt_baseline.json` (taken
+  from the base commit); the operator-job baseline is not regenerated.
+- No descriptor, signed-descriptor or execution-plan digest changes; `spec.py`,
+  `document.py`, `engine/plan.py`, `cli.py` and the agent are untouched.
+- `failed_step` names the phase that was active when the signal arrived, which
+  may itself have completed (its own step record is then `ok`); the receipt says
+  `interrupted` because success was never declared.
+- No receipt is written if the signal precedes the first step: the trap is
+  installed after the Control consume (the consumption-ordering guards pin that
+  prefix), so host admission, the consume and the start annotation keep the
+  default disposition; such a run is recovered from Control's ledger.
+- Residuals: rollback and recovery have the same gap (the trap is installed in
+  deploy only); the exit code stays 1; a labelled leftover is not refused at the
+  next deploy; an interrupt mid-migrate can leave non-transactional DDL
+  half-applied, as a SIGKILL already can.
+
+Unpublished source change; `0.4.0a2` is still unallocated.
+
 ### Added: operator-job entry point (`dotmac-deploy run-job`)
 
 `dotmac-deploy run-job --execute --target <ref> --authorization <pair>` runs ONE
