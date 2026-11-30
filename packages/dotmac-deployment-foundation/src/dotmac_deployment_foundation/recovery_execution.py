@@ -259,12 +259,12 @@ class RecoveryOutcome:
     adjudication: Adjudication | None = None
     findings: tuple[str, ...] = ()
     destroyed: bool = False
+    proved: bool = False
+    failure: str = ""
     #: True when the target existed and `destroy_target` raised. A rehearsal
     #: whose target may still exist is never PROVED.
     destroy_failed: bool = False
     destroy_error: str = ""
-    proved: bool = False
-    failure: str = ""
 
     def as_evidence(self) -> dict[str, object]:
         return {
@@ -398,8 +398,14 @@ class RecoveryExecutor:
             # exception is re-raised; a failed destroy is attached to it.
             outcome.steps_completed = tuple(completed)
             self._destroy_created_target(outcome)
-            if outcome.destroy_failed:
-                exc.add_note(f"target NOT DESTROYED: {outcome.destroy_error}")
+            # Every exception exit says what became of the target, so a caller
+            # that only prints the exception still tells the operator.
+            if outcome.target is not None:
+                exc.add_note(
+                    f"target NOT DESTROYED: {outcome.destroy_error}"
+                    if outcome.destroy_failed
+                    else "target DESTROYED"
+                )
             raise
         outcome.steps_completed = tuple(completed)
         self._destroy_created_target(outcome)

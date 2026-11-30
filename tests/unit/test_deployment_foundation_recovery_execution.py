@@ -546,7 +546,7 @@ def test_an_effects_exception_destroys_the_target_then_reraises() -> None:
 
     assert effects.destroyed == ["recovery-1"]
     assert effects.calls[-1] == "destroy_target"
-    assert not getattr(caught.value, "__notes__", [])
+    assert getattr(caught.value, "__notes__", []) == ["target DESTROYED"]
 
 
 def test_a_keyboard_interrupt_destroys_the_target_then_reraises() -> None:
@@ -938,3 +938,61 @@ def test_a_session_with_no_product_image_is_refused_by_code() -> None:
     with pytest.raises(PreconditionFailed) as caught:
         _session(product_image="   ")
     assert caught.value.code == SESSION_IMAGE_MISSING
+
+
+def _main_via_cli(monkeypatch, tmp_path, effects):  # type: ignore[no-untyped-def]
+    """Drive the rehearsal through `cli.main`, as the installed command does."""
+    from dotmac_deployment_foundation import cli
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(_manifest().to_json(), encoding="utf-8")
+    from types import SimpleNamespace
+
+    bindings = SimpleNamespace(
+        build_recovery_session=lambda spec, manifest: _session(
+            effects=effects, source_evidence=_evidence()
+        )
+    )
+    monkeypatch.setattr(cli, "_load_bindings", lambda args: bindings)
+    monkeypatch.setattr(
+        cli,
+        "_restore_rehearsal_admission_provider",
+        lambda _bindings: accepting_admission_provider(),
+    )
+    monkeypatch.setattr(
+        cli,
+        "cmd_restore_rehearsal",
+        lambda args: cli._execute_restore_rehearsal(args, _spec()),
+    )
+    return cli.main(
+        ["restore-rehearsal", "--execute", "--manifest", str(manifest_path)]
+    )
+
+
+def test_the_cli_says_not_destroyed_when_an_oserror_and_the_destroy_both_fail(
+    monkeypatch, tmp_path, capsys
+) -> None:  # type: ignore[no-untyped-def]
+    effects = RecordingRecoveryEffects(
+        observe_error=OSError("docker socket gone"),
+        destroy_error=RuntimeError("rm refused"),
+    )
+    code = _main_via_cli(monkeypatch, tmp_path, effects)
+    err = capsys.readouterr().err
+
+    assert code != 0
+    assert "target NOT DESTROYED" in err
+    assert "rm refused" in err
+    assert "docker socket gone" in err
+
+
+def test_the_cli_says_destroyed_when_an_oserror_is_raised_and_the_destroy_works(
+    monkeypatch, tmp_path, capsys
+) -> None:  # type: ignore[no-untyped-def]
+    effects = RecordingRecoveryEffects(observe_error=OSError("docker socket gone"))
+    code = _main_via_cli(monkeypatch, tmp_path, effects)
+    err = capsys.readouterr().err
+
+    assert code != 0
+    assert "target DESTROYED" in err
+    assert "NOT DESTROYED" not in err
+    assert effects.destroyed == ["recovery-1"]

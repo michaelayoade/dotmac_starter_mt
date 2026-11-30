@@ -907,16 +907,25 @@ def _execute_restore_rehearsal(
             "is exactly what the type exists to refuse"
         )
 
-    outcome = RecoveryExecutor(
-        spec,
-        manifest,
-        session.effects,
-        source_evidence=session.source_evidence,
-        product_image=session.product_image,
-        # This isolated path reads only its own installation-fixed provider.
-        # Unwired assemblies still refuse before target creation or effects.
-        admission_provider=_restore_rehearsal_admission_provider(bindings),
-    ).run(session.bundle)
+    try:
+        outcome = RecoveryExecutor(
+            spec,
+            manifest,
+            session.effects,
+            source_evidence=session.source_evidence,
+            product_image=session.product_image,
+            # This isolated path reads only its own installation-fixed
+            # provider. Unwired assemblies still refuse before target creation
+            # or effects.
+            admission_provider=_restore_rehearsal_admission_provider(bindings),
+        ).run(session.bundle)
+    except BaseException as exc:
+        # `run` attaches "target DESTROYED" / "target NOT DESTROYED" to every
+        # exception that leaves it after a target existed; `main` prints only
+        # the message, so say it here before re-raising.
+        for note in getattr(exc, "__notes__", ()):
+            print(f"  {note}", file=sys.stderr)
+        raise
 
     print()
     for step in outcome.steps_completed:

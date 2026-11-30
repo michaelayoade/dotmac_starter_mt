@@ -464,7 +464,7 @@ RECOVERY_DESTROY_CHANGED: dict[str, dict[str, str]] = {
             "cc15bc0879617fbee792d9e3ca014eecede4b59917380ee43b7290e46467e392"
         ),
         "RecoveryExecutor.run": (
-            "41c9257dacace335486ddf7b85837f68d26a47c6ca80430901f6f9cea54864ab"
+            "d8b9de84b4f3efa3b588367b25042e149eb3234b4949c2f42559442249efb71f"
         ),
     },
 }
@@ -486,9 +486,25 @@ RECOVERY_DESTROY_NEW: dict[str, dict[str, str]] = {
 #: cli.py nodes allowed to differ from the operator-job baseline, each pinned.
 RECOVERY_DESTROY_CLI_NODES: dict[str, str] = {
     "FunctionDef:_execute_restore_rehearsal": (
-        "8c0e2ebe36fe8ea52e54656025923a8cbe1bd53f1c46e6665774a19d1e19e9ca"
+        "d001e78e4a29111269590958eafd13e762e21dd5112749ba03a472afd7568ff3"
     ),
 }
 RECOVERY_DESTROY_CLI_BUILD_PARSER = (
     "413fe3044fd0fc4828618d3662162df240b15065b5904750c62ad2bda477a41d"
 )
+
+
+def node_order_violations(
+    current: dict[str, str], baseline: dict[str, str]
+) -> list[str]:
+    """Nodes present in both must keep their relative order (`node_map` is
+    ordered), so swapping two dataclass fields or methods is a violation."""
+    kept_current = [key for key in current if key in baseline]
+    kept_baseline = [key for key in baseline if key in current]
+    if kept_current == kept_baseline:
+        return []
+    return [
+        f"reordered: {a} (baseline position {i}) now follows {b}"
+        for i, (a, b) in enumerate(zip(kept_baseline, kept_current, strict=True))
+        if a != b
+    ][:1]

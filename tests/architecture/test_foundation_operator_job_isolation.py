@@ -458,12 +458,17 @@ def test_the_guard_bites_a_third_enum_member() -> None:
 
 def _destroy_violations(source: str) -> list[str]:
     relative = "recovery_execution.py"
-    return ast_guard.deploy_interrupt_violations(
-        ast_guard.node_map(source),
-        RECOVERY_DESTROY_BASELINE["nodes"][relative],
-        ast_guard.RECOVERY_DESTROY_CHANGED[relative],
-        ast_guard.RECOVERY_DESTROY_NEW[relative],
-    )
+    current = ast_guard.node_map(source)
+    baseline = RECOVERY_DESTROY_BASELINE["nodes"][relative]
+    return [
+        *ast_guard.deploy_interrupt_violations(
+            current,
+            baseline,
+            ast_guard.RECOVERY_DESTROY_CHANGED[relative],
+            ast_guard.RECOVERY_DESTROY_NEW[relative],
+        ),
+        *ast_guard.node_order_violations(current, baseline),
+    ]
 
 
 def test_recovery_destroy_baseline_is_taken_from_a_base_commit() -> None:
@@ -510,3 +515,13 @@ def test_the_guard_bites_an_edit_inside_a_pinned_recovery_node() -> None:
     assert anchor in source
     problems = _destroy_violations(source.replace(anchor, "", 1))
     assert any("RecoveryExecutor._destroy_created_target" in p for p in problems)
+
+
+def test_the_guard_bites_a_swap_of_two_recovery_outcome_fields() -> None:
+    source = (SRC / "recovery_execution.py").read_text(encoding="utf-8")
+    a = "    target: RestoreTarget | None = None\n"
+    b = "    steps_completed: tuple[str, ...] = ()\n"
+    assert a + b in source, "the plant anchor is gone; this proves nothing"
+    planted = source.replace(a + b, b + a, 1)
+    problems = _destroy_violations(planted)
+    assert problems and all(p.startswith("reordered:") for p in problems), problems
