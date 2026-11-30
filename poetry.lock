@@ -1310,7 +1310,7 @@ url = "packages/dotmac-forms"
 
 [[package]]
 name = "dotmac-fulfillment"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "DotMac tenant-scoped fulfillment saga, participant attempt, outcome, compensation, and convergence ownership"
 optional = false
 python-versions = ">=3.11,<3.14"

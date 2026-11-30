@@ -65,7 +65,7 @@ def policy(release, monkeypatch, tmp_path):
 
 def test_real_fulfillment_closure_and_shared_root_are_deduplicated(release):
     closure = release._module_closure(
-        ["dotmac-fulfillment==0.1.0a2", "dotmac-durable-timers==0.1.0a3"]
+        ["dotmac-fulfillment==0.1.0a3", "dotmac-durable-timers==0.1.0a3"]
     )
     assert [entry["code"] for entry in closure] == ["durable_timers", "fulfillment"]
     assert closure[1]["dependencies"] == ("durable_timers",)
@@ -153,7 +153,7 @@ def test_registry_installs_same_exact_closure(release, monkeypatch, tmp_path):
     )
     release.cmd_verify_registry(
         argparse.Namespace(
-            pin=["dotmac-fulfillment==0.1.0a2"],
+            pin=["dotmac-fulfillment==0.1.0a3"],
             kernel="0.1.0a106",
             index="https://example.invalid/simple",
         )
@@ -198,7 +198,7 @@ def installed_release(tmp_path_factory):
     expected_versions = {
         "dotmac_kernel": "0.1.0a106",
         "dotmac_durable_timers": "0.1.0a1",
-        "dotmac_fulfillment": "0.1.0a2",
+        "dotmac_fulfillment": "0.1.0a3",
     }
     assert all(
         wheel.name.split("-")[1] == expected_versions[wheel.name.split("-")[0]]
@@ -218,7 +218,7 @@ def installed_release(tmp_path_factory):
     )
     release = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(release)
-    closure = release._module_closure(["dotmac-fulfillment==0.1.0a2"])
+    closure = release._module_closure(["dotmac-fulfillment==0.1.0a3"])
     permitted, owner_policy = release._module_wheel_policy(closure)
     pip = python.parent / ("pip.exe" if sys.platform == "win32" else "pip")
     staged = release._stage_wheels(
@@ -253,7 +253,7 @@ def test_genuine_installed_fulfillment_timer_closure(release, installed_release)
         cwd=directory,
         check=True,
     )
-    closure = release._module_closure(["dotmac-fulfillment==0.1.0a2"])
+    closure = release._module_closure(["dotmac-fulfillment==0.1.0a3"])
     release._verify_installed(python, release._installed_targets(closure))
 
 
@@ -273,7 +273,7 @@ def test_installed_manifest_must_independently_match_plan(
 
     python, directory, _ = installed_release
     targets = release._installed_targets(
-        release._module_closure(["dotmac-fulfillment==0.1.0a2"])
+        release._module_closure(["dotmac-fulfillment==0.1.0a3"])
     )
     targets[-1][field] = value
     result = subprocess.run(
@@ -292,7 +292,7 @@ def test_genuine_checkout_import_refused(release, installed_release):
 
     python, directory, _ = installed_release
     targets = release._installed_targets(
-        release._module_closure(["dotmac-fulfillment==0.1.0a2"])
+        release._module_closure(["dotmac-fulfillment==0.1.0a3"])
     )
     source = ROOT / "packages" / "dotmac-fulfillment" / "src"
     script = (
@@ -339,7 +339,7 @@ def test_registry_root_version_does_not_have_to_equal_checkout(release):
 def _smoke_wheels(release, tmp_path):
     import zipfile
 
-    closure = release._module_closure(["dotmac-fulfillment==0.1.0a2"])
+    closure = release._module_closure(["dotmac-fulfillment==0.1.0a3"])
     wheels = []
     for member in closure:
         name = member["distribution"].replace("-", "_")
@@ -408,7 +408,7 @@ def test_all_closure_native_expectations_reach_installed_check(
     monkeypatch.setattr(release, "_verify_installed", lambda *args: calls.append(args))
     release.cmd_verify_registry(
         argparse.Namespace(
-            pin=["dotmac-fulfillment==0.1.0a2"],
+            pin=["dotmac-fulfillment==0.1.0a3"],
             kernel="0.1.0a106",
             index="https://example.invalid/simple",
         )
