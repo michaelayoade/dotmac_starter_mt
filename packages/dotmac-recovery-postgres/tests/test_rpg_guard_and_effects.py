@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -429,3 +430,93 @@ def test_real_metadata_discovery_refuses_when_a_second_distribution_declares_the
     with pytest.raises(errors.RecoveryRefused) as guard_raised:
         require_dedicated_environment()
     assert guard_raised.value.code == errors.ENVIRONMENT_NOT_DEDICATED
+
+
+def test_destroy_is_idempotent_and_removes_nothing_the_second_time(rehearsal):
+    session = rehearsal.session()
+    target = session.effects.create_fresh_target(major_version=16)
+    session.effects.destroy_target(target)
+    removals_after_first = [
+        a for a in rehearsal.fake.argvs if a[0] == "rm" or a[:2] == ["volume", "rm"]
+    ]
+    assert removals_after_first  # the first call really removed things
+    session.effects.destroy_target(target)  # already destroyed: succeeds
+    session.effects.destroy_target(target)
+    removals_after_third = [
+        a for a in rehearsal.fake.argvs if a[0] == "rm" or a[:2] == ["volume", "rm"]
+    ]
+    assert removals_after_third == removals_after_first  # and removed nothing else
+    assert rehearsal.fake.containers == {} and rehearsal.fake.volumes == set()
+
+
+def test_destroy_on_a_partly_destroyed_target_finishes_the_job(rehearsal):
+    session = rehearsal.session()
+    target = session.effects.create_fresh_target(major_version=16)
+    rehearsal.fake.containers.pop(target.identifier)  # the container is already gone
+    assert rehearsal.fake.volumes  # its volume is not
+    session.effects.destroy_target(target)
+    assert rehearsal.fake.volumes == set()
+
+
+def test_destroy_sweeps_a_labelled_object_the_effects_never_tracked(rehearsal):
+    session = rehearsal.session()
+    target = session.effects.create_fresh_target(major_version=16)
+    stray = session.effects._guard.name("stray")
+    rehearsal.fake.containers[stray] = ["run"]
+    session.effects.destroy_target(target)
+    assert stray not in rehearsal.fake.containers
+
+
+def test_destroy_never_acts_for_a_target_outside_this_run(rehearsal):
+    from dotmac_deployment_foundation.recovery_execution import RestoreTarget
+
+    session = rehearsal.session()
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        session.effects.destroy_target(
+            RestoreTarget(identifier="serving-db", major_version=16)
+        )
+    assert raised.value.code == errors.OBJECT_NOT_OURS
+    assert rehearsal.fake.argvs == []
+
+
+def test_every_partial_creation_failure_cleans_up_before_raising(rehearsal):
+    """Foundation knows no target when creation fails midway, so the effects
+    must leave nothing labelled behind - at each point creation can fail."""
+    for failing in ("volume", "run", "ready", "major"):
+        fake = rehearsal.fake = FakeDocker(
+            local_images=set(rehearsal.fake.local_images)
+        )
+        if failing == "run":
+            fake.fail_run_for = "-db"
+        if failing == "major":
+            fake.major = "150002"
+        if failing == "volume":
+            original = fake.runner
+
+            def refuse_volume(argv, data, _o=original):
+                if list(argv[1:3]) == ["volume", "create"]:
+                    return subprocess.CompletedProcess(argv, 1, b"", b"no")
+                return _o(argv, data)
+
+            fake.runner = refuse_volume
+        if failing == "ready":
+            original_logs = fake.runner
+
+            def never_ready(argv, data, _o=original_logs):
+                if list(argv[1:2]) == ["logs"]:
+                    return subprocess.CompletedProcess(argv, 0, b"", b"")
+                return _o(argv, data)
+
+            fake.runner = never_ready
+        session = rehearsal.session()
+        session.effects._config = dataclasses.replace(
+            session.effects._config, ready_timeout_seconds=1
+        )
+        session.effects._sleep = lambda seconds: None
+        ticks = iter(range(10_000))
+        session.effects._clock = lambda ticks=ticks: float(next(ticks))
+        with pytest.raises(errors.RecoveryRefused):
+            session.effects.create_fresh_target(major_version=16)
+        assert fake.containers == {}, failing
+        assert fake.volumes == set(), failing
+        assert not list(rehearsal.env.config.run_dir.glob("*.env")), failing

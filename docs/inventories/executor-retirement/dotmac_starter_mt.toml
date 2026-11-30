@@ -279,6 +279,22 @@ infrastructure it uses. Checked: it names no declared production target.
 """
 
 [[entrypoint]]
+name = "workflow:recovery-postgres"
+family = "workflow"
+path = ".github/workflows/recovery-postgres.yml"
+trigger = "pull_request, workflow_dispatch"
+credential = "none"
+disposition = "non_production_executor"
+targets = ["github-hosted-runner"]
+premise = """
+Tests `dotmac-recovery-postgres` in a fresh virtualenv on the hosted runner, and
+its Docker job creates and removes a throwaway PostgreSQL container, a rehearsal
+target and an application container, all on the ephemeral runner that is
+destroyed with the job. Checked: it names no declared production target, has no
+`secrets:` block and its `permissions:` is `contents: read`.
+"""
+
+[[entrypoint]]
 name = "workflow:exposure-rehearsal"
 family = "workflow"
 path = ".github/workflows/exposure-rehearsal.yml"

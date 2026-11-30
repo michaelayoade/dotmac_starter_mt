@@ -468,10 +468,25 @@ class DockerRecoveryEffects:
     # ── step 4's actuator ───────────────────────────────────────────────────
 
     def destroy_target(self, target: RestoreTarget) -> None:
-        """Remove every object of this run. Raises if any survives."""
+        """Remove every object of this run. Raises if any survives.
+
+        IDEMPOTENT: calling it on a target that is already destroyed, or only
+        partly so, succeeds and removes nothing beyond this run's own labelled
+        objects. It also acts only on this run: a target naming anything outside
+        this run's prefix is refused, never "destroyed".
+        """
+        if not target.identifier.startswith(self._guard.prefix):
+            raise errors.refuse(errors.OBJECT_NOT_OURS, "that target is not this run's")
         self._destroy_everything()
 
     def _destroy_everything(self) -> None:
+        """Remove tracked objects, then sweep anything else carrying this label.
+
+        Used by `destroy_target` AND by `create_fresh_target` when creation fails
+        part-way: Foundation knows of no target then, so cleanup is this
+        class's own responsibility. Removing an object that is already gone is
+        not an error.
+        """
         for path in list(self._state.env_files):
             self._drop_env_file(path)
         for name in sorted(self._owned, reverse=True):
@@ -480,14 +495,28 @@ class DockerRecoveryEffects:
         for volume in sorted(self._volumes):
             self._docker(["volume", "rm", "-f", volume])
         self._volumes.clear()
+        label = f"label={self._guard.label}"
+        for name in self._listed(
+            ["ps", "-a", "--filter", label, "--format", "{{.Names}}"]
+        ):
+            self._docker(["rm", "-f", "-v", name])
+        for name in self._listed(
+            ["volume", "ls", "--filter", label, "--format", "{{.Name}}"]
+        ):
+            self._docker(["volume", "rm", "-f", name])
         leftovers = self.count_run_objects()
         self._state.passwords.clear()
+        self._state.target = None
         if any(leftovers.values()):
             raise errors.refuse(
                 errors.TARGET_FAILED,
                 f"objects of run {self._guard.run_id} survived destruction: "
                 f"{leftovers}",
             )
+
+    def _listed(self, argv: Sequence[str]) -> list[str]:
+        done = self._docker(argv)
+        return [x for x in done.stdout.decode("utf-8", errors="replace").split() if x]
 
     def count_run_objects(self) -> dict[str, int]:
         label = f"label={self._guard.label}"

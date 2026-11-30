@@ -173,3 +173,50 @@ def test_the_package_is_declared_unpublished_and_not_enrolled_in_any_release_lan
         path = ROOT / ".github" / lane
         if path.exists():
             assert NAME not in path.read_text(encoding="utf-8"), lane
+
+
+def test_the_two_repository_guards_exempt_exactly_this_package_from_installation() -> (
+    None
+):
+    """The lock and import guards each carry ONE exemption, and it is this one.
+
+    Both guards assume every package is installed in the repository environment.
+    This one must not be, so each names it in `DEDICATED_ENVIRONMENT_ONLY`. If
+    either set grows, a second package is escaping installation checks and this
+    test sends the reader here to justify it.
+    """
+    for name in (
+        "test_lockfile_path_packages",
+        "test_packages_import_without_a_database",
+    ):
+        tree = ast.parse((ROOT / "tests" / "architecture" / f"{name}.py").read_text())
+        values = [
+            ast.literal_eval(node.value.args[0])
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(t, ast.Name) and t.id == "DEDICATED_ENVIRONMENT_ONLY"
+                for t in node.targets
+            )
+            and isinstance(node.value, ast.Call)
+        ]
+        assert values == [{NAME}], name
+
+
+def test_the_exempt_package_still_imports_without_a_database_from_its_own_tree() -> (
+    None
+):
+    import os
+    import subprocess
+    import sys
+
+    env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    env["PYTHONPATH"] = str(PACKAGE / "src")
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", f"import {MODULE}"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
