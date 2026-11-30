@@ -304,8 +304,8 @@ def rehearse(rig: Rig, monkeypatch, capsys, *, manifest_path=None, **bind_args):
     started = time.time()
     code = foundation_cli.main(
         [
-            "restore-rehearsal",
             "--descriptor", str(rig.descriptor),
+            "restore-rehearsal",
             "--execute",
             "--manifest", str(manifest_path or rig.manifest_path),
         ]
@@ -346,7 +346,8 @@ def test_the_extension_owned_objects_are_not_source_evidence(rig):
 def test_recovery_bundle_prints_the_procedure_for_the_manifest(rig, capsys):
     code = foundation_cli.main(
         [
-            "recovery-bundle", "--descriptor", str(rig.descriptor),
+            "--descriptor", str(rig.descriptor),
+            "recovery-bundle",
             "--manifest", str(rig.manifest_path),
         ]
     )  # fmt: skip
