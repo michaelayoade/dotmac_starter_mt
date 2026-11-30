@@ -477,7 +477,7 @@ def capture_client_backup(
             if child is not None:
                 try:
                     child.kill()
-                except Exception:  # noqa: S110 - best effort
+                except Exception:  # nosec B110 -- best effort  # noqa: S110
                     pass
 
     def _on_timeout() -> None:
@@ -493,7 +493,7 @@ def capture_client_backup(
                 env=None,
                 capture=True,
             )
-        except Exception:  # noqa: S110 - best effort; the label finds leftovers
+        except Exception:  # nosec B110 -- best effort; the label finds leftovers  # noqa: S110
             pass
 
     watchdog = threading.Timer(max(1.0, float(timeout_seconds)), _on_timeout)
@@ -526,9 +526,9 @@ def capture_client_backup(
                 )
                 pump.start()
             else:
-                sink = tee  # type: ignore[assignment]
+                sink = tee
             try:
-                with gzip.GzipFile(fileobj=sink, mode="wb") as gz:  # type: ignore[arg-type]
+                with gzip.GzipFile(fileobj=sink, mode="wb") as gz:
                     while True:
                         chunk = proc.stdout.read(chunk_bytes)
                         if not chunk:
