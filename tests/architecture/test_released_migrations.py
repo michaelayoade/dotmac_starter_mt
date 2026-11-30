@@ -8273,6 +8273,21 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-durable-timers ──
+    "dotmac-durable-timers-v0.1.0a3": (
+        "dotmac-durable-timers",
+        "5b73b6d1ec405d850dce7f2fd145b1a2c642fbec",
+        {
+            "dt_0001_durable_timers.py": (
+                "12bdaad16e18a2dca53b989adb80b9c6c2873e2971ab4a8713ccbc1a2b8d4370"
+            ),
+            "dt_0002_job_states.py": (
+                "5411996cfe4808f0c05a2dfa4af19ec1ee28391061911894a96713ebe14fa13a"
+            ),
+            "dt_0003_typed_claim.py": (
+                "e0d2851754844c413ad795dfd9211a2b21815235dd698d8c9754ff2b62a3bbbb"
+            ),
+        },
+    ),
     "dotmac-durable-timers-v0.1.0a2": (
         "dotmac-durable-timers",
         "e223bd7e3b35e9fe9f89658d6534dbf3d998260f",
@@ -9472,9 +9487,7 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-documents": frozenset(),
     # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the
     # job runner; editable until `dotmac-durable-timers` 0.1.0a3 is tagged.
-    "dotmac-durable-timers": frozenset(
-        {"dt_0002_job_states.py", "dt_0003_typed_claim.py"}
-    ),
+    "dotmac-durable-timers": frozenset(),
     # `ex_0002` adds the claim liability lifecycle; editable until
     # `dotmac-expenses` 0.1.0a2 is tagged.
     "dotmac-expenses": frozenset(),
