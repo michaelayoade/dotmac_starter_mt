@@ -1,0 +1,31 @@
+schema_version = 1
+package = "dotmac-recovery-postgres"
+classification = "universal-facility"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+
+owner = "PostgreSQL recovery-bundle capture and rehearsal for any product whose descriptor declares a [database] contract: snapshot-consistent read-only capture into an age-encrypted PostgresRecoveryBundle.v1 with a custody record, a read-only verifier for a restored database, and the docker-CLI RecoveryEffects and RecoverySession that let Foundation's restore-rehearsal drive a disposable, network-less target."
+contract = "Produce the thirteen components Foundation's recovery contract requires (database dump, role closure, role attributes, memberships, ownership, default privileges, schema/object/column ACLs, row security, extensions, tablespace decision, migration heads) from one exported snapshot, derive the role closure through Foundation rather than re-implementing it, encrypt every component with age to a caller-supplied recipients file, and rehearse a restore only against objects of one labelled run. Deployment-specific values are typed parameters in a root-owned installation config, never package code. NOT a deployment capability, an authority, a key store or generator, a host-admission provider (the rehearsal admission provider is a separate security-reviewed slice), a production recovery of a failed system, or anything that writes to a serving database."
+
+source_repositories = ["dotmac_starter_mt"]
+source_revisions = ["dotmac_starter_mt:20e14366402b6f97a13583d1937aac9ed6d76f5a"]
+source_paths = [
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/recovery.py",
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/recovery_execution.py",
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/execution_bindings.py",
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/discovery.py",
+]
+source_mode_note = "Greenfield after inventory. The capture SQL is a generalised port of Vendor CP's capture_catalog.sql (read at dotmac_vendor_control_plane 754be1fb, recorded in the SQL file header) whose only product-shaped read is the migration version table, now a typed parameter. That CP code is frozen and was exercised once by a manual proved restore, not through restore-rehearsal --execute, and no repository holds a producer of PostgresRecoveryBundle.v1 or a build_recovery_session, so there is no qualifying production implementation to extract."
+preserved_tests = [
+  "dotmac_starter_mt:tests/unit/test_deployment_foundation_recovery_bundle.py",
+  "dotmac_starter_mt:tests/unit/test_deployment_foundation_discovery.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_starter_mt"]
+inventory_evidence = [
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/recovery.py",
+]
+first_cutover = "Unpublished and unadopted. A first use is an attended capture and a rehearsal on a dedicated rehearsal environment of one host, each step on its own explicit go, after the rehearsal admission provider exists."
+shadow_and_drift = "No parallel run. The capture catalogue and the restored-target observation use the same SQL and the same Foundation comparison, so a restore differing from its source differs for a reason that is the restore. CI proves it against a real PostgreSQL in Docker, including planted defects."
+local_copy_retirement = "Nothing to retire in this repository. A product-local copy of a capture script is replaced by this package's capture command when a product adopts it."
+next_action = "Land unpublished behind the integration branch; design and build the rehearsal admission provider (S4) before any real rehearsal; release only on a separate, authorised go."

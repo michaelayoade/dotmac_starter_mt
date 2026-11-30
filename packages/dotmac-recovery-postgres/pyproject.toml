@@ -1,0 +1,35 @@
+[tool.poetry]
+name = "dotmac-recovery-postgres"
+version = "0.1.0a1"
+description = "PostgreSQL recovery-bundle capture, custody and isolated restore rehearsal for Dotmac deployments"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_recovery_postgres", from = "src" }]
+include = [
+  { path = "src/dotmac_recovery_postgres/py.typed", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_recovery_postgres/catalog_facts.sql", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_recovery_postgres/catalog_effective.sql", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-deployment-foundation = ">=0.4.0a1"
+
+[tool.poetry.scripts]
+dotmac-recovery-postgres = "dotmac_recovery_postgres.cli:main"
+
+# ONE bindings declaration, and it must live ONLY in a dedicated rehearsal
+# environment. Foundation discovery refuses every deploy dispatch when two
+# distributions declare this group (`discovery.discover_one`, refusal 1), so
+# installing this distribution beside an agent's own bindings would take that
+# agent's deploys down. `tests/architecture/test_recovery_postgres_isolation.py`
+# pins that no other manifest in this repository depends on this package.
+[tool.poetry.plugins."dotmac_deployment_foundation.execution_bindings"]
+recovery-rehearsal = "dotmac_recovery_postgres.bindings:bindings"
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.0,<9.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

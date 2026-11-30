@@ -1,0 +1,153 @@
+# dotmac-recovery-postgres: the package's own tests, in a DEDICATED environment.
+#
+# The package declares the one Foundation execution-bindings entry point, and
+# Foundation discovery refuses every deploy dispatch when two distributions
+# declare that group. So it is NEVER installed into the repository's own Poetry
+# environment (`tests/architecture/test_recovery_postgres_isolation.py` pins
+# that no other manifest depends on it). This workflow builds a fresh virtualenv
+# holding exactly Foundation and this package, which is also what a host's
+# rehearsal environment is.
+#
+# Two jobs:
+#   * package-tests   - everything that needs no Docker daemon;
+#   * docker-rehearsal - a REAL rehearsal: a PostgreSQL 16 container is captured
+#     as the serving database, then Foundation's `restore-rehearsal --execute`
+#     drives a disposable `--network none` target to `RESTORE REHEARSAL PROVED`,
+#     and the negative paths refuse. A skipped test fails the job except the one
+#     named test that depends on Foundation S1, which the job names out loud.
+#
+# Hosted runners only; no secrets; no pull_request_target.
+name: Recovery postgres
+defaults:
+  run:
+    shell: bash --noprofile --norc -eo pipefail {0}
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovery-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install age
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q age
+          age --version
+      - name: Create the dedicated environment
+        run: |
+          python -m venv "$RUNNER_TEMP/rehearsal-env"
+          "$RUNNER_TEMP/rehearsal-env/bin/pip" install --quiet "pytest>=8,<9" \
+            ./packages/dotmac-deployment-foundation ./packages/dotmac-recovery-postgres
+      - name: Show this environment's single bindings declaration
+        run: |
+          "$RUNNER_TEMP/rehearsal-env/bin/python" - <<'PY'
+          import importlib.metadata as md
+          entries = md.entry_points(group="dotmac_deployment_foundation.execution_bindings")
+          print(sorted((e.dist.name, e.name) for e in entries))
+          assert [e.dist.name for e in entries] == ["dotmac-recovery-postgres"]
+          from dotmac_deployment_foundation.execution_bindings import discover_bindings
+          bound = discover_bindings()
+          print("build_recovery_session set:", bound.build_recovery_session is not None)
+          print("restore_rehearsal_admission_provider set:", bound.restore_rehearsal_admission_provider is not None)
+          PY
+      - name: Package tests (no Docker)
+        env:
+          RECOVERY_REQUIRE_TOOLS: "1"
+        run: |
+          "$RUNNER_TEMP/rehearsal-env/bin/python" -m pytest packages/dotmac-recovery-postgres/tests \
+            -m "not docker" -rA -p no:cacheprovider --junitxml=package-tests.xml
+      - name: Refuse any skipped or empty collection
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("package-tests.xml").getroot()
+          suite = root if root.tag == "testsuite" else root.find("testsuite")
+          tests, skipped = int(suite.get("tests", "0")), int(suite.get("skipped", "0"))
+          print(f"tests={tests} skipped={skipped} failures={suite.get('failures')} errors={suite.get('errors')}")
+          assert tests >= 50 and skipped == 0, "package tests must all run and never skip"
+          PY
+
+  docker-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Install age
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q age
+          age --version
+      - name: Create the dedicated environment
+        run: |
+          python -m venv "$RUNNER_TEMP/rehearsal-env"
+          "$RUNNER_TEMP/rehearsal-env/bin/pip" install --quiet "pytest>=8,<9" \
+            ./packages/dotmac-deployment-foundation ./packages/dotmac-recovery-postgres
+      # The fixture image is test PREPARATION. The package under test never
+      # pulls: it refuses when an image it needs is not already local.
+      - name: Load the PostgreSQL fixture image
+        run: |
+          docker pull postgres:16
+          docker image inspect --format 'fixture image {{.Id}}' postgres:16
+          docker version --format 'docker server {{.Server.Version}}'
+      - name: Real-Docker rehearsal (a skip fails the gate)
+        env:
+          RECOVERY_REQUIRE_DOCKER: "1"
+          RECOVERY_REQUIRE_TOOLS: "1"
+        run: |
+          "$RUNNER_TEMP/rehearsal-env/bin/python" -m pytest packages/dotmac-recovery-postgres/tests \
+            -m docker -rA -s -p no:cacheprovider --junitxml=docker-rehearsal.xml
+      - name: Refuse any skipped test except the one that depends on Foundation S1
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("docker-rehearsal.xml").getroot()
+          suite = root if root.tag == "testsuite" else root.find("testsuite")
+          tests, skipped = int(suite.get("tests", "0")), int(suite.get("skipped", "0"))
+          print(f"tests={tests} skipped={skipped} failures={suite.get('failures')} errors={suite.get('errors')}")
+          allowed = {"test_target_is_destroyed_on_success_once_foundation_destroys_on_every_exit"}
+          unexpected = [
+              c.get("name") for c in root.iter("testcase")
+              if c.find("skipped") is not None and c.get("name") not in allowed
+          ]
+          named = [c.get("name") for c in root.iter("testcase") if c.find("skipped") is not None]
+          if named:
+              print("SKIPPED (named, depends on Foundation S1 landing in this tree):", named)
+          assert tests >= 10 and not unexpected, f"unexpected skips: {unexpected}"
+          PY
+      - name: Retain the junit evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: recovery-postgres-docker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: docker-rehearsal.xml
+          if-no-files-found: error
+      - name: Leave nothing behind (idempotent)
+        if: always()
+        run: |
+          docker ps -aq --filter name=dr-rehearsal- | xargs -r docker rm -f -v
+          docker volume ls -q --filter name=dr-rehearsal- | xargs -r docker volume rm -f
+          docker ps -a --format '{{.Names}}' | grep -E '^(dr-rehearsal-|rpg-ci-)' || echo "no rehearsal objects remain"
