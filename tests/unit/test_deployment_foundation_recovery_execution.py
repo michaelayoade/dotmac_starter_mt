@@ -125,8 +125,14 @@ class RecordingRecoveryEffects:
         roles_attempt: RestoreAttempt = CLEAN,
         restored: CatalogEvidence | None = None,
         image_ready: bool = True,
+        destroy_error: BaseException | None = None,
+        observe_error: BaseException | None = None,
+        create_error: BaseException | None = None,
     ) -> None:
         self.calls: list[str] = []
+        self.destroy_error = destroy_error
+        self.observe_error = observe_error
+        self.create_error = create_error
         self.attempt = attempt
         self.roles_attempt = roles_attempt
         self.restored = restored if restored is not None else _evidence()
@@ -136,6 +142,8 @@ class RecordingRecoveryEffects:
 
     def create_fresh_target(self, *, major_version: int) -> RestoreTarget:
         self.calls.append("create_fresh_target")
+        if self.create_error is not None:
+            raise self.create_error
         self.created.append(major_version)
         return RestoreTarget(identifier="recovery-1", major_version=major_version)
 
@@ -153,6 +161,8 @@ class RecordingRecoveryEffects:
 
     def destroy_target(self, target: RestoreTarget) -> None:
         self.calls.append("destroy_target")
+        if self.destroy_error is not None:
+            raise self.destroy_error
         self.destroyed.append(target.identifier)
 
     def install_login_material(self, target: RestoreTarget) -> None:
@@ -160,6 +170,8 @@ class RecordingRecoveryEffects:
 
     def observe_catalog(self, target: RestoreTarget) -> CatalogEvidence:
         self.calls.append("observe_catalog")
+        if self.observe_error is not None:
+            raise self.observe_error
         return self.restored
 
     def observe_plane_isolation(self, target: RestoreTarget) -> Sequence[Any]:
@@ -342,7 +354,8 @@ def test_an_admitted_clean_restore_walks_every_step_of_the_declared_procedure() 
 
     assert outcome.failure == "", outcome.failure
     assert outcome.proved is True
-    assert outcome.destroyed is False
+    assert outcome.destroyed is True, "the rehearsal target is destroyed on success"
+    assert outcome.destroy_failed is False
     assert outcome.steps_completed == tuple(
         step.step.value for step in RESTORE_PROCEDURE
     ), "the executor walked a different procedure than the contract declares"
@@ -365,7 +378,9 @@ def test_an_admitted_clean_restore_walks_every_step_of_the_declared_procedure() 
         "observe_plane_isolation",
         "observe_catalog",
         "start_product_image",
+        "destroy_target",
     ]
+    assert effects.destroyed == ["recovery-1"]
     assert effects.created == [_manifest().postgres_major], (
         "the major version must come from the BUNDLE/manifest — a restore "
         "across majors is a migration wearing a recovery's clothes"
@@ -410,10 +425,12 @@ def test_an_admitted_catalog_mismatch_stops_at_prove_catalog_not_earlier_or_late
         "restore_objects",
         "install_login_material",
         "observe_catalog",
+        "destroy_target",
     ], (
         "the walk must stop exactly at prove_catalog's single observe_catalog "
         "call — an earlier stop means an earlier step is wrongly refusing, a "
-        "later one means the mismatch was not caught where it should be"
+        "later one means the mismatch was not caught where it should be — and "
+        "the target is then destroyed"
     )
     assert "observe_plane_isolation" not in effects.calls
     assert "start_product_image" not in effects.calls
@@ -455,6 +472,218 @@ def test_successful_roles_and_objects_restores_still_proceed() -> None:
     assert outcome.as_evidence()["exit_status"] == 0
     assert outcome.adjudication is not None
     assert outcome.adjudication.disposition is Disposition.PROCEED
+
+
+# ── the target is destroyed on EVERY exit once it was created (S1) ──────────
+
+
+def test_a_proved_rehearsal_destroys_its_target_and_says_so() -> None:
+    effects = RecordingRecoveryEffects()
+    outcome = _admitted_executor(effects).run(bundle={})
+
+    assert outcome.proved is True
+    assert outcome.destroyed is True
+    assert outcome.destroy_failed is False
+    assert effects.calls[-1] == "destroy_target"
+    assert effects.calls.count("destroy_target") == 1
+    evidence = outcome.as_evidence()
+    assert evidence["destroyed"] is True
+    assert evidence["destroy_failed"] is False
+    assert evidence["destroy_error"] == ""
+    assert evidence["proved"] is True
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "failed_after"),
+    [
+        (
+            {
+                "restored": CatalogEvidence(
+                    **{
+                        **{
+                            f: getattr(_evidence(), f)
+                            for f in _evidence().__dataclass_fields__
+                        },
+                        "roles": (),
+                    }
+                )
+            },
+            "install_login_material",
+        ),
+        ({"image_ready": False}, "prove_revocations"),
+    ],
+    ids=["prove_catalog", "start_product_image"],
+)
+def test_a_step_failure_after_creation_destroys_the_target(
+    kwargs: dict[str, Any], failed_after: str
+) -> None:
+    effects = RecordingRecoveryEffects(**kwargs)
+    outcome = _admitted_executor(effects).run(bundle={})
+
+    assert outcome.proved is False
+    assert outcome.failure
+    assert outcome.steps_completed[-1] == failed_after
+    assert outcome.destroyed is True
+    assert effects.destroyed == ["recovery-1"]
+    assert effects.calls.count("destroy_target") == 1
+    assert effects.calls[-1] == "destroy_target"
+    assert outcome.as_evidence()["destroyed"] is True
+
+
+def test_an_adjudicated_destroy_is_not_destroyed_a_second_time() -> None:
+    effects = RecordingRecoveryEffects(attempt=VENDOR_CP_PARTIAL)
+    outcome = _admitted_executor(effects).run(bundle={})
+
+    assert outcome.destroyed is True
+    assert outcome.proved is False
+    assert effects.calls.count("destroy_target") == 1
+
+
+def test_an_effects_exception_destroys_the_target_then_reraises() -> None:
+    effects = RecordingRecoveryEffects(observe_error=RuntimeError("docker exploded"))
+    with pytest.raises(RuntimeError, match="docker exploded") as caught:
+        _admitted_executor(effects).run(bundle={})
+
+    assert effects.destroyed == ["recovery-1"]
+    assert effects.calls[-1] == "destroy_target"
+    assert not getattr(caught.value, "__notes__", [])
+
+
+def test_a_keyboard_interrupt_destroys_the_target_then_reraises() -> None:
+    effects = RecordingRecoveryEffects(observe_error=KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        _admitted_executor(effects).run(bundle={})
+
+    assert effects.destroyed == ["recovery-1"]
+    assert effects.calls.count("destroy_target") == 1
+
+
+def test_a_failed_target_creation_has_nothing_to_destroy() -> None:
+    effects = RecordingRecoveryEffects(create_error=RuntimeError("no cluster"))
+    with pytest.raises(RuntimeError, match="no cluster"):
+        _admitted_executor(effects).run(bundle={})
+
+    assert effects.calls == ["create_fresh_target"]
+
+
+def test_a_destroy_failure_after_a_clean_run_is_never_proved() -> None:
+    effects = RecordingRecoveryEffects(destroy_error=RuntimeError("rm refused"))
+    outcome = _admitted_executor(effects).run(bundle={})
+
+    assert outcome.proved is False, "a target that may still exist is not a proof"
+    assert outcome.destroyed is False
+    assert outcome.destroy_failed is True
+    assert "NOT DESTROYED" in outcome.failure
+    assert "rm refused" in outcome.destroy_error
+    evidence = outcome.as_evidence()
+    assert evidence["proved"] is False
+    assert evidence["destroyed"] is False
+    assert evidence["destroy_failed"] is True
+    assert "rm refused" in str(evidence["destroy_error"])
+
+
+def test_a_destroy_failure_after_a_step_failure_keeps_both_reasons() -> None:
+    effects = RecordingRecoveryEffects(
+        image_ready=False, destroy_error=RuntimeError("rm refused")
+    )
+    outcome = _admitted_executor(effects).run(bundle={})
+
+    assert outcome.proved is False
+    assert outcome.destroy_failed is True
+    assert "did not become ready" in outcome.failure
+    assert "NOT DESTROYED" in outcome.failure
+
+
+def test_a_destroy_failure_during_an_exception_reraises_the_original() -> None:
+    effects = RecordingRecoveryEffects(
+        observe_error=RuntimeError("docker exploded"),
+        destroy_error=RuntimeError("rm refused"),
+    )
+    with pytest.raises(RuntimeError, match="docker exploded") as caught:
+        _admitted_executor(effects).run(bundle={})
+
+    notes = getattr(caught.value, "__notes__", [])
+    assert any("NOT DESTROYED" in note and "rm refused" in note for note in notes)
+
+
+def test_a_failed_adjudicator_destroy_is_retried_once_and_reported() -> None:
+    effects = RecordingRecoveryEffects(
+        attempt=VENDOR_CP_PARTIAL, destroy_error=RuntimeError("rm refused")
+    )
+    with pytest.raises(RuntimeError, match="rm refused") as caught:
+        _admitted_executor(effects).run(bundle={})
+
+    assert effects.calls.count("destroy_target") == 2
+    assert any(
+        "NOT DESTROYED" in note for note in getattr(caught.value, "__notes__", [])
+    )
+
+
+# ── the CLI reports it, and a failed destroy can never print PROVED ─────────
+
+
+def _drive_cli(monkeypatch, tmp_path, effects):  # type: ignore[no-untyped-def]
+    import argparse
+    from types import SimpleNamespace
+
+    from dotmac_deployment_foundation import cli
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(_manifest().to_json(), encoding="utf-8")
+    bindings = SimpleNamespace(
+        build_recovery_session=lambda spec, manifest: _session(
+            effects=effects, source_evidence=_evidence()
+        )
+    )
+    monkeypatch.setattr(cli, "_load_bindings", lambda args: bindings)
+    monkeypatch.setattr(
+        cli,
+        "_restore_rehearsal_admission_provider",
+        lambda _bindings: accepting_admission_provider(),
+    )
+    return cli._execute_restore_rehearsal(
+        argparse.Namespace(manifest=str(manifest_path)), _spec()
+    )
+
+
+def test_the_cli_reports_a_destroyed_target_on_a_proved_rehearsal(
+    monkeypatch, tmp_path, capsys
+) -> None:  # type: ignore[no-untyped-def]
+    effects = RecordingRecoveryEffects()
+    code = _drive_cli(monkeypatch, tmp_path, effects)
+    out = capsys.readouterr()
+
+    assert code == 0
+    assert "target DESTROYED" in out.out
+    assert "RESTORE REHEARSAL PROVED" in out.out
+    assert effects.destroyed == ["recovery-1"]
+
+
+def test_the_cli_refuses_and_never_prints_proved_when_destroy_fails(
+    monkeypatch, tmp_path, capsys
+) -> None:  # type: ignore[no-untyped-def]
+    effects = RecordingRecoveryEffects(destroy_error=RuntimeError("rm refused"))
+    code = _drive_cli(monkeypatch, tmp_path, effects)
+    out = capsys.readouterr()
+
+    assert code == 1
+    assert "target NOT DESTROYED" in out.err
+    assert "PROVED" not in out.out
+    assert "REFUSED" in out.err
+
+
+def test_the_cli_help_states_the_destroy_guarantee_truthfully() -> None:
+    from dotmac_deployment_foundation import cli
+
+    parser = cli.build_parser()
+    text = parser.format_help()
+    sub = next(a for a in parser._actions if getattr(a, "choices", None)).choices[
+        "restore-rehearsal"
+    ]
+    help_text = " ".join(sub.format_help().split())
+    assert "destroys it on every exit once created" in help_text
+    assert "failed destroy refuses" in help_text
+    assert text
 
 
 # ── the host-source gate: SAFETY-ONLY, unconditional, no admit path ─────────

@@ -248,6 +248,7 @@ def fingerprint_tree(src: Path) -> dict[str, object]:
             relative in STRUCTURED_FILES
             or relative in NEW_MODULES
             or relative in DEPLOY_INTERRUPT_NODE_FILES
+            or relative in RECOVERY_DESTROY_NODE_FILES
         ):
             continue
         text = (src / relative).read_text(encoding="utf-8")
@@ -443,3 +444,51 @@ def deploy_interrupt_violations(
         if key not in current:
             problems.append(f"pinned new node missing: {key}")
     return problems
+
+
+# ── rehearsal target destroyed on every exit (S1, WIDENING) ──────────────────
+#
+# `recovery_execution.py` is no longer whole-file hashed: it is compared node by
+# node against `foundation_recovery_destroy_baseline.json` (taken from the
+# integration tip before the change), reusing `deploy_interrupt_violations`.
+# The operator-job baseline JSON is NOT regenerated. In `cli.py` exactly two
+# nodes changed (the `--execute` help text in `build_parser`, and the result
+# printing in `_execute_restore_rehearsal`); each is pinned below to its exact
+# post-change digest and every other cli.py node must still equal the
+# operator-job baseline.
+RECOVERY_DESTROY_NODE_FILES: tuple[str, ...] = ("recovery_execution.py",)
+
+RECOVERY_DESTROY_CHANGED: dict[str, dict[str, str]] = {
+    "recovery_execution.py": {
+        "RecoveryOutcome.as_evidence": (
+            "cc15bc0879617fbee792d9e3ca014eecede4b59917380ee43b7290e46467e392"
+        ),
+        "RecoveryExecutor.run": (
+            "41c9257dacace335486ddf7b85837f68d26a47c6ca80430901f6f9cea54864ab"
+        ),
+    },
+}
+
+RECOVERY_DESTROY_NEW: dict[str, dict[str, str]] = {
+    "recovery_execution.py": {
+        "RecoveryOutcome::AnnAssign:destroy_failed": (
+            "78c53c2aa52d2d502d3e2c0d297ff556fe214e7ef93c9fe09bde27a07fadc874"
+        ),
+        "RecoveryOutcome::AnnAssign:destroy_error": (
+            "69e062f177b04fc1d60a67ea586a5bba16edd37435b77374e50d46c702d58041"
+        ),
+        "RecoveryExecutor._destroy_created_target": (
+            "50727ed21535b7f67b1d23cef79102d21bf83d21af03f7a53e344de20f5bf50e"
+        ),
+    },
+}
+
+#: cli.py nodes allowed to differ from the operator-job baseline, each pinned.
+RECOVERY_DESTROY_CLI_NODES: dict[str, str] = {
+    "FunctionDef:_execute_restore_rehearsal": (
+        "8c0e2ebe36fe8ea52e54656025923a8cbe1bd53f1c46e6665774a19d1e19e9ca"
+    ),
+}
+RECOVERY_DESTROY_CLI_BUILD_PARSER = (
+    "413fe3044fd0fc4828618d3662162df240b15065b5904750c62ad2bda477a41d"
+)
