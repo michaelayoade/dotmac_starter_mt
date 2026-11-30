@@ -606,3 +606,15 @@ process start. Control owns the subsequent expected-installation/version and
 committed-enrollment join. This section records source behavior only; no
 version allocation, release, production producer qualification or operational
 acceptance accompanies it.
+
+## Unreleased source contract — deploy interrupt handling
+
+The closed evidence vocabulary gains `interrupted`: `RunStanding.INTERRUPTED`
+and `StepStanding.INTERRUPTED`. A consumer that enumerates standings must accept
+it; the schemas (`DeploymentEvidence.v1`/`.v2`), their key sets and every
+success-path byte are unchanged. The deploy traps SIGTERM, SIGINT and SIGHUP
+(main thread only) and writes one evidence record with standing `interrupted`.
+Every one-off `compose run` container carries the label
+`dotmac.deploy_run=<per-instance token>`. The CLI exit code for an interrupted
+deploy remains 1. Source behavior only; no version allocation or release
+accompanies it.

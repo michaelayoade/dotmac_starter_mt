@@ -291,6 +291,14 @@ CAPABILITY_RAISED_FLOORS = {
     # The tenant-audit prerequisite raises the highest consumed capability
     # again to published a106; a13 still records the namespace allocation.
     "dotmac-template-studio": ("0.1.0a106", "0.1.0a13"),
+    # Stateless (no namespace), so the second value is only the first tag that
+    # ships the `transactions` surface it consumes. a111 is the first published
+    # kernel shipping `dotmac_kernel.identity_admin` (imported by the service)
+    # and `ModuleManifest.runtime_requires` with the `identity_admin.v1`
+    # prerequisite (declared by the manifest); an earlier kernel fails at import
+    # with ModuleNotFoundError for `dotmac_kernel.identity_admin` (proven at a110
+    # by scripts/module_floor_check.sh). See LATER_SURFACES_RAISING_THE_FLOOR.
+    "dotmac-access-admin": ("0.1.0a111", "0.1.0a98"),
     # ADR-0023 dual-plane (`platform_tables`, a53) raised this one first; the
     # prerequisite contract raises it again. The floor is always the highest
     # capability the module actually consumes, not the first one that moved it.
@@ -812,6 +820,11 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
     # `dotmac_kernel.product_database_catalog` (first published in a100).
     "dotmac-approvals": (
         "packages/dotmac-kernel/src/dotmac_kernel/product_database_catalog.py",
+    ),
+    # The service imports `dotmac_kernel.identity_admin`, first published in
+    # a111 together with `ModuleManifest.runtime_requires`.
+    "dotmac-access-admin": (
+        "packages/dotmac-kernel/src/dotmac_kernel/identity_admin.py",
     ),
 }
 

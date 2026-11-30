@@ -505,6 +505,26 @@ trio = ["trio (>=0.30)"]
 wmi = ["wmi (>=1.5.1) ; platform_system == \"Windows\""]
 
 [[package]]
+name = "dotmac-access-admin"
+version = "0.1.0a1"
+description = "DotMac access administration: users, roles, grants and leaver revoke over the kernel identity tables (stateless; contract-2 surfaces)"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-kernel = ">=0.1.0a111"
+fastapi = ">=0.111,<0.116"
+pydantic = ">=2.7.4,<3.0"
+sqlalchemy = "^2.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-access-admin"
+
+[[package]]
 name = "dotmac-accounting"
 version = "0.1.0a3"
 description = "Tenant chart, fiscal-period and immutable balanced-ledger authority"
@@ -1290,7 +1310,7 @@ url = "packages/dotmac-forms"
 
 [[package]]
 name = "dotmac-fulfillment"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "DotMac tenant-scoped fulfillment saga, participant attempt, outcome, compensation, and convergence ownership"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -4638,4 +4658,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.14"
-content-hash = "8e37e33d04100876b0701f5739b1b742d60cb2107f296b01e271bc86cdbfefee"
+content-hash = "2886a3b2c794ed9b7f782b52936e71d791890797f689ef7737ce3b254c491f77"
