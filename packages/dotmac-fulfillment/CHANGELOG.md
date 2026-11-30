@@ -2,6 +2,8 @@
 
 ## 0.1.0a3 — unreleased
 
+- HELD, unreleased: not to be published until its first named participant (the
+  Sub money refund leg) exists and a fresh release go is given (2026-11-30).
 - Adopt `dotmac-durable-timers` 0.1.0a3 (the durable-timers job runner): the
   manifest dependency on `durable_timers` is now pinned `==0.1.0a3` in
   `.github/release-modules.json`. Released only after the kernel 0.1.0a111 and

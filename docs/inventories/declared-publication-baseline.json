@@ -144,7 +144,7 @@
     },
     "dotmac-fulfillment": {
       "declared": "0.1.0a3",
-      "reason": "dotmac-fulfillment 0.1.0a3 is source preparation only (a2 is published and immutable); it adopts dotmac-durable-timers 0.1.0a3 (the job runner) with no schema change and is not to be built or published until the kernel a111 and durable-timers 0.1.0a3 tags exist (release gate K).",
+      "reason": "dotmac-fulfillment 0.1.0a3 is source preparation only (a2 is published and immutable); it adopts dotmac-durable-timers 0.1.0a3 (the job runner) with no schema change and is HELD: it is not to be built or published until its first named participant (the Sub money refund leg, ADR-0024 section 14.6) exists and Michael gives a fresh release go (ruling 2026-11-30). The kernel a111 and durable-timers 0.1.0a3 tags now exist, so that is no longer the gate.",
       "state": "declared-unpublished"
     },
     "dotmac-inbox-operations": {
