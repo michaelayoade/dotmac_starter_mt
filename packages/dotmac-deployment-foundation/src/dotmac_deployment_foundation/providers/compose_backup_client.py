@@ -282,7 +282,7 @@ def build_client_argv(
         f"{product.lower()}_{capture.network}",
         "--read-only",
         "--tmpfs",
-        "/tmp",  # noqa: S108 - the container's own tmpfs mount point
+        "/tmp",  # nosec B108 -- the container's own tmpfs mount  # noqa: S108
         "--cap-drop",
         "ALL",
         "--security-opt",
