@@ -111,6 +111,9 @@ GLOBALS = """\
 -- PostgreSQL database cluster dump
 --
 
+\\restrict Xk3Pq9ZtLmR2vB7nYc4Dw8HfJs1AeUg6oTi5KaMxN0
+
+
 SET default_transaction_read_only = off;
 
 SET client_encoding = 'UTF8';
@@ -141,6 +144,12 @@ ALTER ROLE app_user IN DATABASE otherdb SET search_path TO 'x';
 GRANT app_group TO app_user WITH INHERIT TRUE GRANTED BY postgres;
 GRANT app_group TO other_product_role WITH INHERIT TRUE GRANTED BY postgres;
 GRANT pg_monitor TO unrelated WITH INHERIT TRUE GRANTED BY postgres;
+
+\\unrestrict Xk3Pq9ZtLmR2vB7nYc4Dw8HfJs1AeUg6oTi5KaMxN0
+
+--
+-- PostgreSQL database cluster dump complete
+--
 """
 
 

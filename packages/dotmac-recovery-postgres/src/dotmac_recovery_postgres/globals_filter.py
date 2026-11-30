@@ -33,6 +33,7 @@ _ALTER: Final = re.compile(rf"^ALTER ROLE ({_IDENT})\s+(.*);$")
 _GRANT: Final = re.compile(
     rf"^GRANT ({_IDENT}) TO ({_IDENT})(.*?)(?: GRANTED BY {_IDENT})?;$"
 )
+_RESTRICT: Final = re.compile(r"^\\(?:un)?restrict [A-Za-z0-9]+$")
 _IN_DB: Final = re.compile(rf"^IN DATABASE ({_IDENT})\s")
 
 
@@ -61,6 +62,13 @@ def filter_globals(
             kept.append(raw)
             continue
         if line.startswith("SET "):
+            kept.append(raw)
+            continue
+        # PostgreSQL minors issued after CVE-2025-8714 frame a dump with
+        # `\restrict <key>` ... `\unrestrict <key>` psql meta-commands. They are
+        # the dump's own safe-mode guard and are fed back to the same psql, so
+        # they are kept verbatim (and the key is random per dump).
+        if _RESTRICT.match(line):
             kept.append(raw)
             continue
         match = _CREATE.match(line)
