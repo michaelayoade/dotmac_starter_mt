@@ -97,7 +97,13 @@ def test_t14_spec_py_existing_definitions_are_unchanged() -> None:
         for key, digest in baseline["nodes"].items()
         if current["nodes"].get(key) != digest
     ]
-    assert changed == []
+    # AB5-F: ComposeTopology gains the optional `compose_asset` field; it is
+    # the only non-ComposeJob node allowed to differ, and only to its pin.
+    assert changed == sorted(ast_guard.SPEC_CHANGED_NODES)
+    assert all(
+        current["nodes"][key] == pin
+        for key, pin in ast_guard.SPEC_CHANGED_NODES.items()
+    )
     assert set(current["nodes"]) - set(baseline["nodes"]) == ALLOWED_NEW_SPEC_KEYS
     assert current["compose_job"] == baseline["compose_job"], (
         "ComposeJob changed beyond the one optional `operator` field and its "
@@ -289,7 +295,11 @@ def _omit_flagged_fields() -> set[tuple[str, str]]:
 
 
 def test_only_compose_job_operator_may_omit_itself_when_none() -> None:
-    assert _omit_flagged_fields() == {("ComposeJob", "operator")}
+    # AB5-F adds ComposeTopology.compose_asset (ADR-0070 amendment 2026-11-30).
+    assert _omit_flagged_fields() == {
+        ("ComposeJob", "operator"),
+        ("ComposeTopology", "compose_asset"),
+    }
 
 
 def test_compose_job_operator_stays_semantic_and_is_the_only_flagged_field() -> None:
@@ -356,6 +366,7 @@ def test_the_pins_name_exactly_the_designed_nodes() -> None:
     } == {"Executor._mark_interrupted"}
     assert set(ast_guard.DEPLOY_INTERRUPT_CHANGED["providers/compose_host.py"]) == {
         "ComposeHostEffects.__init__",
+        "ComposeHostEffects._retained_v3_compose",
         "ComposeHostEffects.probe_candidate_materials",
         "ComposeHostEffects.run_migration_command",
         "ComposeHostEffects.run_support_job",

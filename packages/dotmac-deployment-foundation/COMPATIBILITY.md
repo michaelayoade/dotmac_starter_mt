@@ -30,6 +30,15 @@ verification set, identity and cadence/proof-age controls, checked before
 consumption and again at its execution step. Local backup verification must
 follow capture of the same declared local dataset.
 
+## Opt-in derived Compose asset (AB5-F)
+
+`compose_topology.compose_asset = "derived"` is an optional key whose only accepted
+value is `"derived"`; absent means a retained asset is required, as before. It is
+omitted from the canonical bytes while absent, so no existing descriptor, digest,
+render or plan step changes. Foundation older than this change refuses the unknown
+key. Derived bytes are bound by the plan, not witnessed by a second renderer
+(ADR-0070 amendment 2026-11-30).
+
 ## What is public
 
 - `ProductDeploymentSpec` and every type it exposes, plus the `SCHEMA` string.

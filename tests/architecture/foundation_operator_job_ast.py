@@ -97,6 +97,15 @@ def plan_hash(source: str) -> str:
     return _digest(tree)
 
 
+#: AB5-F (ADR-0070 amendment 2026-11-30): the one spec.py node outside
+#: ComposeJob that may differ from the baseline, pinned by its parsed hash.
+SPEC_CHANGED_NODES: dict[str, str] = {
+    "ClassDef:ComposeTopology": (
+        "f9113d311684ffee4c8099dbf23559aca3cdc0670d42d179c3c3194a34bfc6b1"
+    ),
+}
+
+
 def _top_key(node: ast.stmt, ordinal: int) -> str:
     if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
         return f"{type(node).__name__}:{node.name}"
@@ -372,7 +381,12 @@ DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
     },
     "providers/compose_host.py": {
         "ComposeHostEffects.__init__": (
-            "01ec811d63afb64f2357410ecdc2d265d273c4f82f157581a721f2da6f267089"
+            "beaf67f76afda22951355665510f0d2fe6d5c048260c87464d21cfc4c115c89c"
+        ),
+        # AB5-F: the opt-in derived Compose asset (constructor gate + the
+        # in-memory render). Re-pinned with ADR-0070's 2026-11-30 amendment.
+        "ComposeHostEffects._retained_v3_compose": (
+            "f1763415a4190ee2e6d68de922882cc2524c508be5fd58a05cddcba213945875"
         ),
         "ComposeHostEffects.probe_candidate_materials": (
             "ed68b164ebb0f34ee7a7ccea6d4718846a96ad29c73c33cc7f413e46d70f7887"

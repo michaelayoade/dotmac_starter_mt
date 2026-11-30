@@ -464,8 +464,17 @@ class ComposeHostEffects:
                 "a handwritten host file would be a second deployment writer"
             )
         self._retained_compose_assets = dict(retained_compose_assets or {})
+        # Opt-in "derived" asset (ADR-0070 amendment 2026-11-30): the bytes are
+        # built in memory from the validated snapshot, never read from disk.
+        self._derived_compose_digest: str | None = (
+            render_compose_digest(spec)
+            if spec.compose_topology is not None
+            and spec.compose_topology.derives_compose_asset
+            else None
+        )
         if (
             spec.compose_topology is not None
+            and self._derived_compose_digest is None
             and spec.image not in self._retained_compose_assets
         ):
             raise SpecError(
@@ -2001,6 +2010,15 @@ class ComposeHostEffects:
                 "descriptor and Compose asset; current topology cannot mint it"
             )
         asset = self._retained_compose_assets.get(image)
+        if asset is None and self._derived_compose_digest is not None:
+            text = render_compose(self._spec)
+            observed = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if observed != self._derived_compose_digest:
+                raise PreconditionFailed(
+                    "v3 derived Compose bytes differ from the validated "
+                    "descriptor render"
+                )
+            return self._compose_file, text
         if asset is None or not asset.path.is_absolute() or asset.path.is_symlink():
             raise PreconditionFailed("v3 retained Compose asset is absent or unsafe")
         try:

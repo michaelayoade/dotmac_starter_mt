@@ -516,6 +516,19 @@ jobs:
           print(f"deploy-interrupt tests={tests} skipped={skipped}")
           assert tests == 2 and skipped == 0, "R1 and R3 must both run, never skip"
           PY
+      - name: Derived Compose asset real-Docker end to end (AB5-F; a skip fails the gate)
+        env:
+          DOTMAC_REQUIRE_DOCKER: "1"
+        run: |
+          poetry run pytest tests/unit/test_foundation_compose_derived_docker.py -rA -p no:cacheprovider --junitxml=compose-derived-docker.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("compose-derived-docker.xml").getroot()
+          suite = root if root.tag == "testsuite" else root.find("testsuite")
+          skipped, tests = int(suite.get("skipped", "0")), int(suite.get("tests", "0"))
+          print(f"compose-derived tests={tests} skipped={skipped}")
+          assert tests == 1 and skipped == 0, "the derived-asset docker test must run, never skip"
+          PY
       - name: Refuse any skipped test
         if: always()
         run: |
