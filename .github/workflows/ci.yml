@@ -516,6 +516,33 @@ jobs:
           print(f"deploy-interrupt tests={tests} skipped={skipped}")
           assert tests == 2 and skipped == 0, "R1 and R3 must both run, never skip"
           PY
+      - name: Install checksum-pinned official age for the F2 capture proof
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          curl --fail --location --silent --show-error \
+            https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz \
+            --output "$work/age.tar.gz"
+          echo 'cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10  age.tar.gz' \
+            | (cd "$work" && sha256sum --check --strict)
+          tar -xzf "$work/age.tar.gz" -C "$work" age/age age/age-keygen
+          sudo install --owner=root --group=root --mode=0755 "$work/age/age" /usr/bin/age
+          sudo install --owner=root --group=root --mode=0755 "$work/age/age-keygen" /usr/bin/age-keygen
+      - name: Client-mode backup capture against real PG16 (a skip fails the gate)
+        env:
+          DOTMAC_REQUIRE_DOCKER: "1"
+        run: |
+          poetry run pytest tests/unit/test_foundation_backup_client_docker.py -q -rA -p no:cacheprovider --junitxml=backup-client-docker.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("backup-client-docker.xml").getroot()
+          suite = root if root.tag == "testsuite" else root.find("testsuite")
+          skipped, tests = int(suite.get("skipped", "0")), int(suite.get("tests", "0"))
+          print(f"backup-client tests={tests} skipped={skipped}")
+          assert tests == 1 and skipped == 0, "the F2 capture proof must run, never skip"
+          PY
       - name: Refuse any skipped test
         if: always()
         run: |

@@ -618,3 +618,17 @@ Every one-off `compose run` container carries the label
 `dotmac.deploy_run=<per-instance token>`. The CLI exit code for an interrupted
 deploy remains 1. Source behavior only; no version allocation or release
 accompanies it.
+
+## Unreleased source contract — client-mode backup capture
+
+`ProductDeploymentSpec` v3-v5 accept an optional `[backup.datasets.capture]`
+table (`mode = "client"`, `network`, `image`, `recipients_material`). It is
+inside the approved descriptor digest and omitted from the canonical bytes while
+absent, so a descriptor without it is byte-identical to one written before. A
+consumer that walks `BackupDataset` fields gains `capture: BackupCapture | None`.
+`ComposeHostEffects` runs a digest-pinned `pg_dump` client container on the
+declared internal network and, for `encryption = "age"`, pipes gzip through
+`/usr/bin/age -R <recipients file>`; the artefact is `<product>_<dataset>_<stamp>.sql.gz.age`.
+`age` is not a `DEFAULT_TOOLS` entry. `verify_backup` cannot prove an age
+artefact decryptable; only a restore rehearsal does. Source behavior only; no
+version allocation or release accompanies it.
