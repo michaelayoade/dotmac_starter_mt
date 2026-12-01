@@ -996,3 +996,37 @@ def test_the_cli_says_destroyed_when_an_oserror_is_raised_and_the_destroy_works(
     assert "target DESTROYED" in err
     assert "NOT DESTROYED" not in err
     assert effects.destroyed == ["recovery-1"]
+
+
+def test_the_cli_exits_1_and_reports_the_destroy_on_a_spec_error(
+    monkeypatch, tmp_path, capsys
+) -> None:  # type: ignore[no-untyped-def]
+    from dotmac_deployment_foundation.errors import SpecError
+
+    effects = RecordingRecoveryEffects(
+        observe_error=SpecError("bad descriptor"),
+        destroy_error=RuntimeError("rm refused"),
+    )
+    code = _main_via_cli(monkeypatch, tmp_path, effects)
+    err = capsys.readouterr().err
+
+    assert code == 1
+    assert "target NOT DESTROYED" in err
+
+    effects = RecordingRecoveryEffects(observe_error=SpecError("bad descriptor"))
+    code = _main_via_cli(monkeypatch, tmp_path, effects)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "target DESTROYED" in err
+    assert "NOT DESTROYED" not in err
+
+
+def test_the_cli_prints_only_target_notes(monkeypatch, tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
+    error = OSError("docker socket gone")
+    error.add_note("secret-looking effect note")
+    effects = RecordingRecoveryEffects(observe_error=error)
+    _main_via_cli(monkeypatch, tmp_path, effects)
+    err = capsys.readouterr().err
+
+    assert "target DESTROYED" in err
+    assert "secret-looking effect note" not in err

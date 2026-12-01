@@ -467,7 +467,9 @@ def _destroy_violations(source: str) -> list[str]:
             ast_guard.RECOVERY_DESTROY_CHANGED[relative],
             ast_guard.RECOVERY_DESTROY_NEW[relative],
         ),
-        *ast_guard.node_order_violations(current, baseline),
+        *ast_guard.node_order_violations(
+            current, baseline, ast_guard.RECOVERY_DESTROY_NEW_AFTER
+        ),
     ]
 
 
@@ -524,4 +526,20 @@ def test_the_guard_bites_a_swap_of_two_recovery_outcome_fields() -> None:
     assert a + b in source, "the plant anchor is gone; this proves nothing"
     planted = source.replace(a + b, b + a, 1)
     problems = _destroy_violations(planted)
-    assert problems and all(p.startswith("reordered:") for p in problems), problems
+    assert problems and all(p.startswith("reordered") for p in problems), problems
+
+
+def test_the_guard_bites_a_new_field_moved_into_the_middle() -> None:
+    source = (SRC / "recovery_execution.py").read_text(encoding="utf-8")
+    fields = "    destroy_failed: bool = False\n" '    destroy_error: str = ""\n'
+    anchor = "    proved: bool = False\n"
+    assert fields in source and anchor in source, "plant anchor gone"
+    planted = source.replace(fields, "", 1).replace(anchor, fields + anchor, 1)
+    problems = _destroy_violations(planted)
+    assert problems and all(p.startswith("reordered at") for p in problems), problems
+
+
+def test_the_pinned_order_names_every_new_node() -> None:
+    assert set(ast_guard.RECOVERY_DESTROY_NEW_AFTER) == set(
+        ast_guard.RECOVERY_DESTROY_NEW["recovery_execution.py"]
+    )

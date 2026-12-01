@@ -486,7 +486,7 @@ RECOVERY_DESTROY_NEW: dict[str, dict[str, str]] = {
 #: cli.py nodes allowed to differ from the operator-job baseline, each pinned.
 RECOVERY_DESTROY_CLI_NODES: dict[str, str] = {
     "FunctionDef:_execute_restore_rehearsal": (
-        "d001e78e4a29111269590958eafd13e762e21dd5112749ba03a472afd7568ff3"
+        "47536793f40e1f7b9fee91047b71ce6d062b604e92403ba1c8b9862b81699db5"
     ),
 }
 RECOVERY_DESTROY_CLI_BUILD_PARSER = (
@@ -494,17 +494,37 @@ RECOVERY_DESTROY_CLI_BUILD_PARSER = (
 )
 
 
-def node_order_violations(
-    current: dict[str, str], baseline: dict[str, str]
+#: Where each NEW recovery_execution.py node sits: directly after the named
+#: node. With the baseline order this pins the full order of the module.
+RECOVERY_DESTROY_NEW_AFTER: dict[str, str] = {
+    "RecoveryOutcome::AnnAssign:destroy_failed": "RecoveryOutcome::AnnAssign:failure",
+    "RecoveryOutcome::AnnAssign:destroy_error": (
+        "RecoveryOutcome::AnnAssign:destroy_failed"
+    ),
+    "RecoveryExecutor._destroy_created_target": "RecoveryExecutor.run",
+}
+
+
+def expected_node_order(
+    baseline: dict[str, str], new_after: dict[str, str]
 ) -> list[str]:
-    """Nodes present in both must keep their relative order (`node_map` is
-    ordered), so swapping two dataclass fields or methods is a violation."""
-    kept_current = [key for key in current if key in baseline]
-    kept_baseline = [key for key in baseline if key in current]
-    if kept_current == kept_baseline:
+    """The baseline key order with each new node inserted after its anchor."""
+    order = list(baseline)
+    for key, anchor in new_after.items():
+        order.insert(order.index(anchor) + 1, key)
+    return order
+
+
+def node_order_violations(
+    current: dict[str, str], baseline: dict[str, str], new_after: dict[str, str]
+) -> list[str]:
+    """Every node, base AND new, must sit at its pinned position (`node_map` is
+    ordered), so swapping or moving two dataclass fields or methods fails."""
+    expected = expected_node_order(baseline, new_after)
+    actual = list(current)
+    if actual == expected:
         return []
-    return [
-        f"reordered: {a} (baseline position {i}) now follows {b}"
-        for i, (a, b) in enumerate(zip(kept_baseline, kept_current, strict=True))
-        if a != b
-    ][:1]
+    for index, (want, got) in enumerate(zip(expected, actual, strict=False)):
+        if want != got:
+            return [f"reordered at {index}: expected {want}, found {got}"]
+    return [f"node count differs: expected {len(expected)}, found {len(actual)}"]
