@@ -278,12 +278,16 @@ def stage_release_drop(
 
 
 def governed_argv(
-    *, target_ref: str, deploy_dir: Path, runtime_root: Path, **replace: object
+    *,
+    target_ref: str,
+    deploy_dir: Path,
+    runtime_root: Path,
+    executable: str = "/usr/local/bin/dotmac-deploy",
 ) -> tuple[str, ...]:
     """The AB-14 shape for a test host (documentation paths only)."""
     product = target_ref.split("/")[0]
     argv = [
-        "/usr/local/bin/dotmac-deploy",
+        executable,
         "-f", str(deploy_dir / "deploy" / "product.toml"),
         "deploy", "--execute",
         "--provider", "dotmac-control-plane",
@@ -294,7 +298,12 @@ def governed_argv(
     return tuple(argv)
 
 
+def target_ref_default(_tmp: Path) -> str:
+    return TARGET
+
+
 def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
+    host_admission_path = overrides.pop("host_admission_path", None)
     tmp_path.mkdir(parents=True, exist_ok=True)
     root = tmp_path / "run"
     root.mkdir(exist_ok=True)
@@ -345,7 +354,18 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
             ),
             ("DISPATCH_VERIFICATION_IDENTITY", str(identity)),
             ("EXECUTION_CONTEXT_MATERIALS", "/etc/dotmac/bindings/context.json"),
-            ("HOST_ADMISSION_MATERIALS", "/etc/dotmac/bindings/admission.json"),
+            (
+                "HOST_ADMISSION_MATERIALS",
+                str(
+                    host_admission_path
+                    or root
+                    / str(
+                        overrides.get("target_ref", target_ref_default(tmp_path))
+                    ).split("/")[0]
+                    / "deploy"
+                    / "host-admission.json"
+                ),
+            ),
             ("RELEASE_EVIDENCE_REPOSITORY", EVIDENCE_REPOSITORY),
             (
                 "RELEASE_EVIDENCE_VERIFICATION_IDENTITY",
@@ -718,6 +738,14 @@ class FakeBaoTransport:
         self.deny_login = False  # the DELIVERY identity itself is refused
         self.deny_mint: str | None = None  # a substring of the mint path to 403
         self.revoked = False
+        #: AB10-A: the transit key behind the sign-only attester AppRole (None = no
+        #: such mount). `attester_log` records `(path, token)` of every call.
+        self.attester_key: Ed25519PrivateKey | None = None
+        self.attester_log: list[tuple[str, str]] = []
+        self.attester_revoked = False
+        self.attester_deny_login = False
+        self.attester_wrong_signature = False
+        self.attester_signed: list[bytes] = []
 
     def request(
         self, method: str, path: str, headers: Mapping[str, str], body: bytes
@@ -726,6 +754,11 @@ class FakeBaoTransport:
         payload = json.loads(body) if body else {}
         self.requests.append((method, path, dict(headers), payload))
         assert headers["X-Vault-Namespace"] == self.namespace
+        if self.attester_key is not None and (
+            path.startswith(("/v1/auth/approle-attester/", "/v1/transit/"))
+            or headers.get("X-Vault-Token") == "attester-token-1"
+        ):
+            return self._attester(path, headers, payload)
         if path == "/v1/auth/approle-delivery/login":
             if self.deny_login:
                 return Response(403, {}, b"{}")
@@ -765,6 +798,35 @@ class FakeBaoTransport:
             if self.fail_destroy:
                 return Response(500, {}, b"{}")
             return Response(204, {}, b"")
+        return Response(404, {}, b"{}")
+
+    def _attester(
+        self, path: str, headers: Mapping[str, str], payload: dict[str, object]
+    ) -> Response:
+        assert self.attester_key is not None
+        token = headers.get("X-Vault-Token", "")
+        self.attester_log.append((path, token))
+        if path == "/v1/auth/approle-attester/login":
+            if self.attester_deny_login:
+                return Response(403, {}, b"{}")
+            assert set(payload) == {"role_id", "secret_id"}
+            return self._ok({"auth": {"client_token": "attester-token-1"}})
+        if token != "attester-token-1":
+            return Response(403, {}, b"{}")
+        if path == "/v1/auth/token/revoke-self":
+            self.attester_revoked = True
+            return Response(204, {}, b"")
+        if path.startswith("/v1/transit/sign/"):
+            import base64
+
+            assert set(payload) == {"input"}  # nothing else is ever asked of transit
+            message = base64.b64decode(str(payload["input"]), validate=True)
+            self.attester_signed.append(message)
+            raw = self.attester_key.sign(message)
+            if self.attester_wrong_signature:
+                raw = Ed25519PrivateKey.generate().sign(message)
+            body = {"data": {"signature": "vault:v1:" + base64.b64encode(raw).decode()}}
+            return self._ok(body)
         return Response(404, {}, b"{}")
 
     @staticmethod

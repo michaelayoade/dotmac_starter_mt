@@ -134,6 +134,7 @@ CONFIG_FROM_IMPORTS = {
     "pathlib",
     "typing",
     "urllib.parse",
+    ".attester_config",
     ".refusal",
     ".wire",
 }

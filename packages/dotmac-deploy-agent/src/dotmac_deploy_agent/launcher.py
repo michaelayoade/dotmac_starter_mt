@@ -16,11 +16,11 @@ import shutil
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
-from . import authorization_inputs, release_inputs
+from . import authorization_inputs, host_attest, release_inputs
 from .client import Reply, TargetClient
 from .commands import Commands
 from .config import AgentConfig, refuse_db_environment
@@ -148,6 +148,9 @@ class Launcher:
         self._refusals_reported = SeenStore(config.state_dir, "refusals_reported")
         self._reconcile_posted = SeenStore(config.state_dir, "reconcile_posted")
         self._interrupted: str | None = None
+        #: `time.time` when the materials reply arrived: CP's signed `store_now` plus
+        #: the time since is the agent's reading of CP time (AB10 lifetimes).
+        self._fetched_epoch: float = 0.0
 
     # -- housekeeping ------------------------------------------------------
     def _prepare_dirs(self) -> None:
@@ -177,8 +180,15 @@ class Launcher:
         self.purge_stale_jobs()
 
     def _remove_authorization(self) -> None:
-        """The pair grants one execution: it never outlives the cycle."""
+        """The pair (and the host-admission document, AB10-A) grant one execution:
+        neither outlives the cycle."""
         remove_file(self.inputs.authorization)
+        owned = host_attest.owned_path(self.config)
+        if owned is not None:
+            remove_file(owned)
+
+    def _cp_now(self, store_now: datetime) -> datetime:
+        return store_now + timedelta(seconds=self.epoch() - self._fetched_epoch)
 
     def purge_stale_jobs(self) -> None:
         """A7, at agent start: a crash mid-job leaves a `secret_id` file and maybe
@@ -348,6 +358,7 @@ class Launcher:
         reply = self.client.materials()
         if reply is None:
             return CycleResult("idle")
+        self._fetched_epoch = self.epoch()
         try:
             materials = parse_materials(
                 reply.document,
@@ -519,6 +530,14 @@ class Launcher:
                 root_uid=self.root_uid,
             )
             authorization_inputs.check_target(self.config)
+            host_evidence = host_attest.prepare(
+                self.config,
+                dispatch_id=materials.dispatch_id,
+                environ=self.environ,
+                now=self._cp_now(reply.store_now),
+                root_uid=self.root_uid,
+            )
+            host_attest.check_target(self.config)
 
             # Order (DESIGN-rev3 2.6.2): acquire, transfer, render, deliver, run.
             lease = self.lease.acquire(
@@ -564,6 +583,21 @@ class Launcher:
                     run_dir=deploy_run_dir,
                 )
                 details["execution_plan_digest"] = materials.execution_plan_digest
+            # AB10-A, as late as possible (the presentation lives five minutes): the
+            # installed-host attestation for THIS dispatch, then the presentation.
+            if host_evidence is not None:
+                host_attest.install(
+                    self.config,
+                    host_attest.attest(
+                        self.config,
+                        host_evidence,
+                        dispatch_id=materials.dispatch_id,
+                        authorization_expires_at=authorization.expires_at,
+                        now=self._cp_now(reply.store_now),
+                        transport=self.bao_transport,
+                    ),
+                )
+                details["host_admission"] = host_evidence.as_details()
 
             legacy_file: Path | None = None
             if materials.legacy is not None:
@@ -750,6 +784,14 @@ class Launcher:
                 root_uid=self.root_uid,
             )
             authorization_inputs.check_target(self.config)
+            host_evidence = host_attest.prepare(
+                self.config,
+                dispatch_id=materials.dispatch_id,
+                environ=self.environ,
+                now=self._cp_now(store_now),
+                root_uid=self.root_uid,
+            )
+            host_attest.check_target(self.config)
 
             # R8-I2: the clock is read BEFORE the request, so the lease end is never
             # overestimated by the round trip.
@@ -770,6 +812,19 @@ class Launcher:
             details["release_inputs"] = release.as_details()
             authorization_inputs.install(self.config, authorization)
             details["authorization"] = authorization.as_details()
+            if host_evidence is not None:
+                host_attest.install(
+                    self.config,
+                    host_attest.attest(
+                        self.config,
+                        host_evidence,
+                        dispatch_id=materials.dispatch_id,
+                        authorization_expires_at=authorization.expires_at,
+                        now=self._cp_now(store_now),
+                        transport=self.bao_transport,
+                    ),
+                )
+                details["host_admission"] = host_evidence.as_details()
 
             self.executed.record(materials.dispatch_id, order)  # before the mint
             secrets_dir = deploy_run_dir

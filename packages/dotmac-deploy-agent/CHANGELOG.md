@@ -24,4 +24,14 @@
   Control CI on 708e726f was not green). The PoP-signed agent observation envelope
   (`target_api_version = 2`, default stays 1 until every v2 vector passes on CI), the
   `deploy_binding` split-lease, job and image-source checks, and kind `job`.
+- Execution inputs (WP10a sweep a32551c2, AB-6 f1b527e1; agent still unreleased):
+  the fixed governed `foundation_argv` (AB14: closed vocabulary, exactly one each of
+  `--target`, `--authorization`, `--provider dotmac-control-plane`, no
+  `--previous-image` or `--skip-backup`); the attended release drop verified before
+  any lease and installed atomically for Foundation (AB6-A); the read-only
+  `observe-prestate` subcommand and the pre-spend `execution-plan` digest check
+  (AB8-A/P); receive, verify and write the `--authorization` pair from
+  `dotmac.deploy_target_materials/2` (AB9-A, vectors pending Control a19); the
+  generic host attester and presentation through a sign-only OpenBao transit key
+  (AB10-A, optional `[attester]` config table).
 - Not published and not enrolled in any release lane.

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import urlparse
 
+from .attester_config import AttesterConfig
 from .refusal import Refusal
 from .wire import decode_b64url, is_denied_public_key
 
@@ -109,6 +110,9 @@ class AgentConfig:
     secrets_namespace: str
     secrets_environment: str
     cp_ca_file: Path | None = None
+    #: AB10-A, optional: the root-owned `[attester]` table. Absent: the agent writes
+    #: no host-admission document and Foundation refuses admission.
+    attester: AttesterConfig | None = None
     #: The agent's OWN runtime state (params.env, inbox, registry): its own
     #: RuntimeDirectory, so stopping the agent never deletes the per-role
     #: directories that tmpfiles.d owns under `secrets_root`.
@@ -336,7 +340,7 @@ class AgentConfig:
             "runtime_secret_id_ttl_seconds", "migrate_secret_id_ttl_seconds",
             "wrap_ttl_seconds", "secrets_namespace", "secrets_environment",
             "secrets_root", "dispatch_max_age_seconds", "settle_seconds", "job_roles",
-            "target_api_version", "job_work_root",
+            "target_api_version", "job_work_root", "attester",
         }  # fmt: skip
         if not set(values) <= known:
             raise Refusal("config_invalid")
@@ -397,6 +401,8 @@ class AgentConfig:
             extra["target_api_version"] = version
         if "job_work_root" in values:
             extra["job_work_root"] = Path(text("job_work_root"))
+        if "attester" in values:
+            extra["attester"] = AttesterConfig.from_mapping(values["attester"])
         if "job_roles" in values:
             extra["job_roles"] = texts("job_roles")
         return cls(
