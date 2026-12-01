@@ -48,8 +48,8 @@ VECTORS = (
     Path(__file__).resolve().parents[2]
     / "packages/dotmac-deploy-agent/src/dotmac_deploy_agent/contract/target_api_v3.json"
 )
-#: Control #78 at 0cf7f1a7: `target_api_v3.json`. Re-vendor and re-pin deliberately.
-PINNED_SHA256 = "b5ea82dd7b8064ce965c5f4cd2eb9d76a181bd3e214acf5dccc6df04e29dc768"
+#: Control #78 at b821bfb1: `target_api_v3.json`. Re-vendor and re-pin deliberately.
+PINNED_SHA256 = "7a69eb07227f1e8165997662f1375a50303c7e658d6a87fb36f315c65d80c3f7"
 UID = os.geteuid()
 
 
@@ -185,6 +185,9 @@ def test_materials_ok_and_idle(tmp_path: Path, allow_vector_identities) -> None:
     ok = m["ok"]
     materials = run_pipeline(config, ok, store_now=parse_stamp(ok["store_now"]))
     assert materials.authorization_envelope == ok["authorization_envelope"]
+    # the a19 split lease (ttl 900, max 3120) is read from the signed binding
+    assert (materials.lease_ttl_seconds, materials.lease_max_seconds) == (900, 3120)
+    assert len(ok["plan_snapshot"]["deploy_binding"]) == 16
 
 
 #: Control's refusal code -> the agent codes that realise it (the agent names refusals
