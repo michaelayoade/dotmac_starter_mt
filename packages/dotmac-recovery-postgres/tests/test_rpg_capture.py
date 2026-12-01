@@ -308,3 +308,63 @@ def test_stderr_is_scrubbed_of_copy_context_and_values():
     assert "CONTEXT" not in scrubbed and "Command was" not in scrubbed
     assert "SQLSTATE 08006" in scrubbed
     assert "ERROR" in scrubbed or "error" in scrubbed
+
+
+# ── review fixes (#1203): F3, F5, F9 ─────────────────────────────────────────
+
+
+def test_dump_and_session_carry_a_lock_wait_timeout(env):
+    env.capture()
+    dump = next(e for e in env.exec.log() if e["tool"] == "pg_dump")
+    assert "--lock-wait-timeout=60000" in dump["argv"]
+    statements = [e["statement"] for e in env.exec.log() if "statement" in e]
+    assert "SET lock_timeout = 60000;" in statements
+
+
+def test_the_lock_wait_timeout_is_typed_config(env):
+    import dataclasses
+
+    env.config = dataclasses.replace(env.config, capture_lock_wait_timeout_seconds=5)
+    env.capture()
+    dump = next(e for e in env.exec.log() if e["tool"] == "pg_dump")
+    assert "--lock-wait-timeout=5000" in dump["argv"]
+    with pytest.raises(errors.RecoveryRefused):
+        dataclasses.replace(env.config, capture_lock_wait_timeout_seconds=0)
+
+
+def test_the_custody_record_names_the_single_public_recipient(env):
+    result = env.capture()
+    custody = json.loads((Path(result.bundle_directory) / "custody.json").read_text())
+    recipient = env.recipients.read_text().strip()
+    assert custody["recipient"] == recipient and recipient.startswith("age1")
+
+
+def test_a_recipients_file_with_two_recipients_is_refused(env):
+    second = "age1" + "q" * 58
+    env.recipients.write_text(env.recipients.read_text() + second + "\n")
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        env.capture()
+    assert raised.value.code == errors.CONFIG_INVALID
+    assert env.exec.calls == []
+
+
+def test_a_recipients_file_writable_by_others_or_foreign_is_refused(env):
+    os.chmod(env.recipients, 0o666)  # noqa: S103 - the unsafe mode IS the test
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        env.capture()
+    assert raised.value.code == errors.CONFIG_UNTRUSTED
+    os.chmod(env.recipients, 0o644)
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        env.capture(trusted_uid=os.getuid() + 1)
+    assert raised.value.code in (errors.CONFIG_UNTRUSTED, errors.BUNDLE_ROOT_UNSAFE)
+
+
+def test_capture_apply_refuses_when_no_quiescence_path_is_configured(env):
+    import dataclasses
+
+    env.config = dataclasses.replace(env.config, must_be_empty_dirs=())
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        env.capture()
+    assert raised.value.code == errors.NOT_QUIESCENT
+    assert env.exec.calls == []
+    env.capture(apply=False)  # a dry run still reports, naming the count

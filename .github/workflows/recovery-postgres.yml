@@ -22,9 +22,14 @@ defaults:
   run:
     shell: bash --noprofile --norc -eo pipefail {0}
 
+# `package-tests` and `docker-rehearsal` are REQUIRED checks on Starter main, so
+# both always report under exactly those names: no `paths:` filter, no job-level
+# `if:`, on every pull request and on every push to main.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -122,13 +127,27 @@ jobs:
       - name: Refuse any skipped test except the one that depends on Foundation S1
         if: always()
         run: |
+          # The single allowed skip exists only while Foundation lacks S1 (#1202),
+          # asked of the dedicated environment itself. Once S1 is in the tree the
+          # allow-list is empty and ANY skip fails.
+          if "$RUNNER_TEMP/rehearsal-env/bin/python" -c "
+          import dataclasses
+          from dotmac_deployment_foundation.recovery_execution import RecoveryExecutor, RecoveryOutcome
+          raise SystemExit(0 if hasattr(RecoveryExecutor, '_destroy_created_target') and 'destroy_failed' in {f.name for f in dataclasses.fields(RecoveryOutcome)} else 1)
+          "; then export S1_PRESENT=1; else export S1_PRESENT=0; fi
+          echo "Foundation S1 present: $S1_PRESENT"
           python3 - <<'PY'
+          import os
           import xml.etree.ElementTree as ET
           root = ET.parse("docker-rehearsal.xml").getroot()
           suite = root if root.tag == "testsuite" else root.find("testsuite")
           tests, skipped = int(suite.get("tests", "0")), int(suite.get("skipped", "0"))
           print(f"tests={tests} skipped={skipped} failures={suite.get('failures')} errors={suite.get('errors')}")
-          allowed = {"test_target_is_destroyed_on_success_once_foundation_destroys_on_every_exit"}
+          allowed = (
+              set()
+              if os.environ["S1_PRESENT"] == "1"
+              else {"test_target_is_destroyed_on_success_once_foundation_destroys_on_every_exit"}
+          )
           unexpected = [
               c.get("name") for c in root.iter("testcase")
               if c.find("skipped") is not None and c.get("name") not in allowed

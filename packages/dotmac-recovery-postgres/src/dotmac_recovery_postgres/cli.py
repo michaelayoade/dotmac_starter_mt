@@ -62,8 +62,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ver.add_argument("--manifest", required=True)
     ver.add_argument("--database", required=True)
-    ver.add_argument(
-        "--descriptor", help="include the descriptor's isolation invariants"
+    which = ver.add_mutually_exclusive_group(required=True)
+    which.add_argument(
+        "--descriptor", help="the descriptor whose isolation invariants are checked"
+    )
+    which.add_argument(
+        "--no-isolation-checks",
+        action="store_true",
+        help="EXPLICITLY skip the descriptor's isolation invariants (recorded in "
+        "the output; catalogue and heads are still compared)",
     )
     return parser
 
@@ -150,6 +157,10 @@ def _verify(
         trusted_uid=trusted_uid,
     )
     print(f"bundle {manifest.sha256_digest()}")
+    if args.no_isolation_checks:
+        print("  isolation invariants NOT CHECKED (--no-isolation-checks was given)")
+    else:
+        print(f"  isolation invariants checked: {len(isolation)}")
     print(f"  baseline heads {list(result.baseline_heads)}")
     print(f"  restored heads {list(result.migration_heads)}")
     for finding in result.findings:

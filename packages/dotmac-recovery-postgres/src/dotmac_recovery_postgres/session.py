@@ -35,6 +35,7 @@ from .config import (
     RecoveryConfig,
     load_config,
     require_private_directory,
+    require_trusted_file,
 )
 from .docker_guard import DockerGuard, Runner, default_runner
 from .effects import DockerRecoveryEffects
@@ -83,6 +84,9 @@ def build_recovery_session(
         raise errors.refuse(
             errors.CONFIG_INVALID, "identity_file is required and must exist"
         )
+    require_trusted_file(
+        cfg.identity_file, trusted_uid=trusted_uid, what="identity file", private=True
+    )
     require_private_directory(
         cfg.bundle_root, trusted_uid=trusted_uid, what="bundle root"
     )
@@ -121,6 +125,7 @@ def build_recovery_session(
         runtime_role=runtime_role,
         login_roles=login_roles,
         popen=popen,
+        trusted_uid=trusted_uid,
     )
     return RecoverySession(
         effects=effects,

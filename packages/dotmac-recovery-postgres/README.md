@@ -82,6 +82,24 @@ group.
 is deliberately absent (S4, its own security design): until it exists
 `restore-rehearsal --execute` refuses with zero effects.
 
+### G-8 (idle) and the quiescence paths
+
+The package cannot read a deployment agent's lease. It checks only what the
+filesystem can say: `must_be_absent` (in-flight markers) and
+`must_be_empty_dirs` (queue directories), and `capture --apply` REFUSES when
+neither is configured. The install config sets those paths, and the drill
+packet reads G-8 (including the lease) immediately before `capture --apply`.
+
+### Custody checks
+
+The recipients file must be owned by the trusted owner, not group/world
+writable, and hold exactly one native age recipient, which is recorded in the
+custody record. The identity file must be owned by the trusted owner with no
+group/other access. Run-time env-files live in a private `0700` subdirectory of
+`run_dir`. `pg_dump` and the catalogue session carry a lock timeout
+(`capture_lock_wait_timeout_seconds`, default 60). `verify-restored` requires
+`--descriptor` or an explicit `--no-isolation-checks`, which it prints.
+
 ## Installation config
 
 `/etc/dotmac-recovery-postgres/config.toml`, owned by root and not group/world

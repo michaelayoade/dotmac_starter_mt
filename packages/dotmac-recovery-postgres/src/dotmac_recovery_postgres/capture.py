@@ -53,7 +53,7 @@ from .catalog import (
     read_catalog,
     shape_evidence,
 )
-from .config import RecoveryConfig, require_private_directory
+from .config import RecoveryConfig, read_single_recipient, require_private_directory
 from .globals_filter import filter_globals
 from .runtime import ContainerExec, PsqlSession, pump, scrub_stderr
 
@@ -176,7 +176,18 @@ def capture(
             errors.CONFIG_INVALID,
             "capture needs recipient_file (an age recipients file)",
         )
+    recipient = read_single_recipient(config.recipient_file, trusted_uid=trusted_uid)
+    if apply and not (config.must_be_absent or config.must_be_empty_dirs):
+        raise errors.refuse(
+            errors.NOT_QUIESCENT,
+            "no quiescence paths are configured (must_be_absent / "
+            "must_be_empty_dirs), so nothing could notice an in-flight dispatch",
+        )
     check_quiescent(config)
+    log(
+        f"quiescence checks: {len(config.must_be_absent)} marker(s), "
+        f"{len(config.must_be_empty_dirs)} queue dir(s)"
+    )
     get_image = image_id or (lambda c: default_image_id(config.docker_binary, c))
     db_image = get_image(config.serving_container)
     free = (disk_free or (lambda p: shutil.disk_usage(p).free))(config.bundle_root)
@@ -194,6 +205,8 @@ def capture(
         snapshot = session.query("SELECT pg_export_snapshot();").strip()
         if not _SNAPSHOT.fullmatch(snapshot):
             raise errors.refuse(errors.CAPTURE_FAILED, "unexpected snapshot identifier")
+        lock_ms = config.capture_lock_wait_timeout_seconds * 1000
+        session.query(f"SET lock_timeout = {lock_ms};")
 
         closure_box: dict[str, Any] = {}
 
@@ -250,6 +263,7 @@ def capture(
             "pg_dump",
             "-Fc",
             f"--snapshot={snapshot}",
+            f"--lock-wait-timeout={lock_ms}",
             "-U",
             config.superuser,
             "-d",
@@ -358,6 +372,7 @@ def capture(
                 "catalog_format": "JSON",
             },
             "recipient_file_sha256": _sha256_file(config.recipient_file),
+            "recipient": recipient,
             "excluded_superusers": list(shaped.excluded_superusers),
             "dropped_global_statements": filtered.dropped_statements,
             "ciphertext": ciphertext,

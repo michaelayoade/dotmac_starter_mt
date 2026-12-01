@@ -187,3 +187,27 @@ def test_cli_refuses_in_an_environment_with_a_foreign_bindings_distribution(
     )
     assert code == 1
     assert errors.ENVIRONMENT_NOT_DEDICATED in capsys.readouterr().err
+
+
+def test_verify_restored_requires_a_descriptor_or_an_explicit_opt_out(capsys):
+    from dotmac_recovery_postgres.cli import build_parser
+
+    parser = build_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["verify-restored", "--manifest", "m", "--database", "d"])
+    args = parser.parse_args(
+        [
+            "verify-restored",
+            "--manifest",
+            "m",
+            "--database",
+            "d",
+            "--no-isolation-checks",
+        ]
+    )
+    assert args.no_isolation_checks and args.descriptor is None
+    with pytest.raises(SystemExit):
+        parser.parse_args(
+            ["verify-restored", "--manifest", "m", "--database", "d",
+             "--descriptor", "x", "--no-isolation-checks"]
+        )  # fmt: skip

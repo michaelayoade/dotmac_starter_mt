@@ -8,9 +8,10 @@ process is started. The guard is argv inspection on purpose: it sits at the one
 place every effect passes through, so a later method cannot bypass it by
 forgetting to ask.
 
-Allowed verbs are a closed list. There is no `pull`, no `build`, no `push`, no
-`network connect`, no `cp` and no `-p`/`--publish`: a rehearsal target has no way
-to acquire an image or a port.
+Allowed verbs are a closed list, and `run` takes a closed list of flags.
+There is no `pull`, no `build`, no `push`, no `network connect`, no `cp` and
+no `-p`/`--publish`: a rehearsal target has no way to acquire an image or a
+port.
 """
 
 from __future__ import annotations
@@ -79,6 +80,29 @@ _VALUE_FLAGS: Final = frozenset(
         "-u",
         "--tail",
     }
+)
+
+
+#: `docker run` flags that take a value, and are the ONLY ones permitted.
+_RUN_VALUE_FLAGS: Final = frozenset(
+    {
+        "--name",
+        "--label",
+        "--network",
+        "--env-file",
+        "--cpus",
+        "--memory",
+        "--pids-limit",
+        "--security-opt",
+        "--cap-drop",
+        "--cap-add",
+        "--mount",
+    }
+)
+#: The capabilities the PostgreSQL entrypoint needs to chown/chmod and drop to
+#: the postgres user. Nothing else may be added.
+_ALLOWED_CAPS: Final = frozenset(
+    {"CHOWN", "SETUID", "SETGID", "FOWNER", "DAC_OVERRIDE"}
 )
 
 
@@ -187,35 +211,96 @@ class DockerGuard:
         return names
 
     def _validate_run(self, rest: Sequence[str]) -> None:
-        if "--label" not in rest or self.label not in rest:
+        """A `run` is checked against an ALLOW-LIST of flags, not a block-list.
+
+        Every flag before the image must be one of the listed ones with an
+        acceptable value; anything else (host mounts, `--network=host`, `--pid`,
+        `--ipc`, `--userns`, `--device`, `--volume`, an unlisted capability, an
+        `=`-spelled flag) is refused. The command after the image is the
+        caller's own configured argv and is not interpreted.
+        """
+        seen: dict[str, str] = {}
+        index = 0
+        image_at = -1
+        while index < len(rest):
+            item = rest[index]
+            if item == "-d":
+                index += 1
+                continue
+            if not item.startswith("-"):
+                image_at = index
+                break
+            if "=" in item or item not in _RUN_VALUE_FLAGS:
+                raise errors.refuse(
+                    errors.OBJECT_NOT_OURS, f"docker run flag {item!r} is not permitted"
+                )
+            if index + 1 >= len(rest):
+                raise errors.refuse(errors.OBJECT_NOT_OURS, f"{item} has no value")
+            value = rest[index + 1]
+            self._check_run_flag(item, value)
+            seen[item] = value
+            index += 2
+        if image_at < 0:
+            raise errors.refuse(errors.OBJECT_NOT_OURS, "a container needs an image")
+        if "--name" not in seen:
+            raise errors.refuse(errors.OBJECT_NOT_OURS, "a container must be named")
+        if seen.get("--label") != self.label:
             raise errors.refuse(
                 errors.OBJECT_NOT_OURS, "a container must carry the run label"
             )
-        try:
-            name = rest[list(rest).index("--name") + 1]
-        except (ValueError, IndexError) as exc:
-            raise errors.refuse(
-                errors.OBJECT_NOT_OURS, "a container must be named"
-            ) from exc
-        self._require_ours(name)
-        for index, item in enumerate(rest):
-            if item == "--network" and index + 1 < len(rest):
-                target = rest[index + 1]
-                if target == "none":
-                    continue
-                if target.startswith("container:") and target.removeprefix(
-                    "container:"
-                ).startswith(self.prefix):
-                    self._require_ours(target.removeprefix("container:"))
-                    continue
-                raise errors.refuse(
-                    errors.OBJECT_NOT_OURS,
-                    "a rehearsal container joins no network but its own target's",
-                )
-        if "--network" not in rest:
+        if "--network" not in seen:
             raise errors.refuse(
                 errors.OBJECT_NOT_OURS, "a container must set --network"
             )
+
+    def _check_run_flag(self, flag: str, value: str) -> None:
+        if flag == "--name":
+            self._require_ours(value)
+        elif flag == "--label":
+            if value != self.label:
+                raise errors.refuse(
+                    errors.OBJECT_NOT_OURS, "only this run's label is permitted"
+                )
+        elif flag == "--network":
+            if value == "none":
+                return
+            if value.startswith("container:") and value.removeprefix(
+                "container:"
+            ).startswith(self.prefix):
+                self._require_ours(value.removeprefix("container:"))
+                return
+            raise errors.refuse(
+                errors.OBJECT_NOT_OURS,
+                "a rehearsal container joins no network but its own target's",
+            )
+        elif flag == "--cap-drop":
+            if value != "ALL":
+                raise errors.refuse(errors.OBJECT_NOT_OURS, "only --cap-drop ALL")
+        elif flag == "--cap-add":
+            if value not in _ALLOWED_CAPS:
+                raise errors.refuse(
+                    errors.OBJECT_NOT_OURS, f"capability {value!r} is not permitted"
+                )
+        elif flag == "--security-opt":
+            if value != "no-new-privileges":
+                raise errors.refuse(
+                    errors.OBJECT_NOT_OURS, "only no-new-privileges is permitted"
+                )
+        elif flag == "--mount":
+            # a named volume of THIS run only: never a bind, tmpfs or host path
+            fields = dict(
+                part.split("=", 1) for part in value.split(",") if "=" in part
+            )
+            if (
+                fields.get("type") != "volume"
+                or not fields.get("src", "").startswith(self.prefix)
+                or set(fields) - {"type", "src", "dst"}
+            ):
+                raise errors.refuse(
+                    errors.OBJECT_NOT_OURS,
+                    "only a named volume of this run may be mounted",
+                )
+            self._require_ours(fields["src"])
 
     # ── execution ───────────────────────────────────────────────────────────
 

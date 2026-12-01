@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import inspect
 import json
 import os
 import secrets
@@ -46,7 +45,10 @@ from dotmac_deployment_foundation.recovery import (
     build_manifest,
     load_manifest,
 )
-from dotmac_deployment_foundation.recovery_execution import RecoveryExecutor
+from dotmac_deployment_foundation.recovery_execution import (
+    RecoveryExecutor,
+    RecoveryOutcome,
+)
 from dotmac_deployment_foundation.spec import ProductDeploymentSpec
 from dotmac_recovery_postgres import errors
 from dotmac_recovery_postgres.age import Age
@@ -139,8 +141,15 @@ def created_since(started: float) -> list[str]:
 
 
 def foundation_destroys_on_every_exit() -> bool:
-    """Has Foundation's S1 landed? S1 wraps the step loop in try/finally."""
-    return "finally" in inspect.getsource(RecoveryExecutor.run)
+    """Has Foundation's S1 landed? Detected by S1's real shape (#1202):
+    `RecoveryExecutor._destroy_created_target` exists and `RecoveryOutcome`
+    carries `destroy_failed`. The workflow's one allowed skip is conditional on
+    this same check failing (it asks the dedicated environment directly)."""
+    return hasattr(
+        RecoveryExecutor, "_destroy_created_target"
+    ) and "destroy_failed" in {
+        field.name for field in dataclasses.fields(RecoveryOutcome)
+    }
 
 
 @dataclasses.dataclass
@@ -238,6 +247,7 @@ def rig(tmp_path_factory):
             identity_file=identity,
             run_dir=tmp / "run",
             ready_timeout_seconds=90,
+            must_be_empty_dirs=(tmp / "outbox",),
             app_env=(
                 (
                     "DATABASE_URL",
@@ -418,7 +428,7 @@ def test_a_real_rehearsal_is_proved(rig, monkeypatch, capsys):
         assert f"  ok    {step}" in out
     assert len(created_since(started)) == 2  # the target and the application
     # No plaintext and no env-file left behind.
-    assert not list((rig.tmp / "run").glob("*.env"))
+    assert not list((rig.tmp / "run").rglob("*.env"))
     rig.results["proved"] = (out, rehearsal_objects())
 
 

@@ -56,7 +56,7 @@ from .age import Age
 from .bundle import BundleLocation, component_path
 from .capture import READ_ONLY_ENV
 from .catalog import read_catalog, shape_evidence
-from .config import RecoveryConfig
+from .config import RecoveryConfig, require_private_directory
 from .docker_guard import DockerGuard
 from .runtime import PsqlSession, pump, scrub_stderr
 
@@ -134,7 +134,9 @@ class DockerRecoveryEffects:
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         popen: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen,
+        trusted_uid: int = 0,
     ) -> None:
+        self._trusted_uid = trusted_uid
         self._config = config
         self._guard = guard
         self._age = age
@@ -185,8 +187,13 @@ class DockerRecoveryEffects:
                 raise errors.refuse(
                     errors.CONFIG_INVALID, "an env value contains a newline"
                 )
-        self._config.run_dir.mkdir(parents=True, exist_ok=True)
-        path = self._config.run_dir / f"{name}.env"
+        directory = self._config.run_dir / "dotmac-recovery-postgres"
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        require_private_directory(
+            directory, trusted_uid=self._trusted_uid, what="run directory"
+        )
+        path = directory / f"{name}.env"
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")
@@ -335,13 +342,15 @@ class DockerRecoveryEffects:
                     errors.MAJOR_MISMATCH,
                     "the started cluster is not the manifest's major",
                 )
-        except BaseException:
+        except BaseException as original:
             if env_path is not None:
                 self._drop_env_file(env_path)
             try:
                 self._destroy_everything()
-            except errors.RecoveryRefused:
-                pass  # the original refusal is the one to report
+            except errors.RecoveryRefused as cleanup:
+                # The original failure is the one to report; but a cleanup that
+                # ALSO failed must not vanish, because objects may remain.
+                original.add_note(f"cleanup after the failure also failed: {cleanup}")
             raise
         target = RestoreTarget(identifier=name, major_version=major_version)
         self._state.target = target
@@ -490,21 +499,21 @@ class DockerRecoveryEffects:
         for path in list(self._state.env_files):
             self._drop_env_file(path)
         for name in sorted(self._owned, reverse=True):
-            self._docker(["rm", "-f", "-v", name])
+            self._remove(["rm", "-f", "-v", name])
         self._owned.clear()
         for volume in sorted(self._volumes):
-            self._docker(["volume", "rm", "-f", volume])
+            self._remove(["volume", "rm", "-f", volume])
         self._volumes.clear()
         label = f"label={self._guard.label}"
         for name in self._listed(
             ["ps", "-a", "--filter", label, "--format", "{{.Names}}"]
         ):
-            self._docker(["rm", "-f", "-v", name])
+            self._remove(["rm", "-f", "-v", name])
         for name in self._listed(
             ["volume", "ls", "--filter", label, "--format", "{{.Name}}"]
         ):
-            self._docker(["volume", "rm", "-f", name])
-        leftovers = self.count_run_objects()
+            self._remove(["volume", "rm", "-f", name])
+        leftovers = self.count_run_objects()  # raises if it cannot be read
         self._state.passwords.clear()
         self._state.target = None
         if any(leftovers.values()):
@@ -514,21 +523,39 @@ class DockerRecoveryEffects:
                 f"{leftovers}",
             )
 
-    def _listed(self, argv: Sequence[str]) -> list[str]:
+    def _remove(self, argv: Sequence[str]) -> None:
+        """Remove one object. An object already gone is fine; any other failure
+        is not, because a failed removal is an unproven destruction."""
         done = self._docker(argv)
+        if done.returncode != 0 and b"No such" not in done.stderr:
+            raise errors.refuse(
+                errors.TARGET_FAILED,
+                "destruction unproven: docker could not remove an object of this "
+                "run: " + scrub_stderr(done.stderr.decode("utf-8", errors="replace")),
+            )
+
+    def _listed(self, argv: Sequence[str]) -> list[str]:
+        """List this run's objects. A failed listing is never an empty one."""
+        done = self._docker(argv)
+        if done.returncode != 0:
+            raise errors.refuse(
+                errors.TARGET_FAILED,
+                "destruction unproven: docker could not list this run's objects: "
+                + scrub_stderr(done.stderr.decode("utf-8", errors="replace")),
+            )
         return [x for x in done.stdout.decode("utf-8", errors="replace").split() if x]
 
     def count_run_objects(self) -> dict[str, int]:
+        """Counts of this run's labelled objects; raises if docker cannot answer.
+
+        Never returns zeros for a listing that failed.
+        """
         label = f"label={self._guard.label}"
-        counts: dict[str, int] = {}
-        for key, argv in (
-            ("containers", ["ps", "-a", "-q", "--filter", label]),
-            ("volumes", ["volume", "ls", "-q", "--filter", label]),
-            ("networks", ["network", "ls", "-q", "--filter", label]),
-        ):
-            done = self._docker(argv)
-            counts[key] = len([x for x in done.stdout.split() if x])
-        return counts
+        return {
+            "containers": len(self._listed(["ps", "-a", "-q", "--filter", label])),
+            "volumes": len(self._listed(["volume", "ls", "-q", "--filter", label])),
+            "networks": len(self._listed(["network", "ls", "-q", "--filter", label])),
+        }
 
     # ── step 5 ──────────────────────────────────────────────────────────────
 

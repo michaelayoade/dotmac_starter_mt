@@ -28,7 +28,9 @@ __all__ = [
     "DEFAULT_CONFIG_PATH",
     "RecoveryConfig",
     "load_config",
+    "read_single_recipient",
     "require_private_directory",
+    "require_trusted_file",
     "validate_identifier",
     "validate_name",
 ]
@@ -64,6 +66,7 @@ _ALLOWED_KEYS: Final = frozenset(
         "must_be_absent",
         "must_be_empty_dirs",
         "capture_disk_factor",
+        "capture_lock_wait_timeout_seconds",
         "app_env",
         "app_command",
         "readiness_command",
@@ -109,6 +112,7 @@ class RecoveryConfig:
     must_be_absent: tuple[Path, ...] = ()
     must_be_empty_dirs: tuple[Path, ...] = ()
     capture_disk_factor: int = 3
+    capture_lock_wait_timeout_seconds: int = 60
     app_env: tuple[tuple[str, str], ...] = ()
     app_command: tuple[str, ...] = ()
     readiness_command: tuple[str, ...] = ()
@@ -133,6 +137,11 @@ class RecoveryConfig:
             raise errors.refuse(
                 errors.CONFIG_INVALID,
                 "at least one migration version table is required",
+            )
+        if not 1 <= self.capture_lock_wait_timeout_seconds <= 3600:
+            raise errors.refuse(
+                errors.CONFIG_INVALID,
+                "capture_lock_wait_timeout_seconds must be between 1 and 3600",
             )
         if self.capture_disk_factor < 1:
             raise errors.refuse(
@@ -194,6 +203,52 @@ def require_private_directory(path: Path, *, trusted_uid: int, what: str) -> Non
         raise errors.refuse(errors.BUNDLE_ROOT_UNSAFE, f"{what} is a symlink")
 
 
+def require_trusted_file(
+    path: Path, *, trusted_uid: int, what: str, private: bool = False
+) -> None:
+    """A file we read key-related input from: ours, and not writable by others.
+
+    `private=True` (an identity) also refuses any group or other READ bit.
+    """
+    try:
+        info = path.stat()
+    except OSError as exc:
+        raise errors.refuse(errors.CONFIG_UNTRUSTED, f"{what} is unreadable") from exc
+    if not stat.S_ISREG(info.st_mode) or os.path.islink(path):
+        raise errors.refuse(errors.CONFIG_UNTRUSTED, f"{what} is not a plain file")
+    if info.st_uid != trusted_uid:
+        raise errors.refuse(
+            errors.CONFIG_UNTRUSTED, f"{what} is not owned by the trusted owner"
+        )
+    forbidden = 0o077 if private else 0o022
+    if info.st_mode & forbidden:
+        raise errors.refuse(
+            errors.CONFIG_UNTRUSTED,
+            f"{what} is accessible beyond what its role allows",
+        )
+
+
+def read_single_recipient(path: Path, *, trusted_uid: int) -> str:
+    """The ONE age recipient in the recipients file, or refuse.
+
+    A replaced or appended `age1...` line would silently add a decryptor and void
+    the crypto-shred guarantee, so the file is trust-checked and must hold
+    exactly one recipient. The (public) recipient is recorded in custody.
+    """
+    require_trusted_file(path, trusted_uid=trusted_uid, what="recipients file")
+    lines = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if len(lines) != 1 or not re.fullmatch(r"age1[0-9a-z]{50,}", lines[0]):
+        raise errors.refuse(
+            errors.CONFIG_INVALID,
+            "the recipients file must hold exactly one native age recipient",
+        )
+    return lines[0]
+
+
 def _tuple_str(raw: Any, key: str) -> tuple[str, ...]:
     if raw is None:
         return ()
@@ -249,7 +304,12 @@ def load_config(
             if not isinstance(data[key], str):
                 raise errors.refuse(errors.CONFIG_INVALID, f"{key} must be a string")
             scalars[key] = data[key]
-    for key in ("rehearsal_pids", "ready_timeout_seconds", "capture_disk_factor"):
+    for key in (
+        "rehearsal_pids",
+        "ready_timeout_seconds",
+        "capture_disk_factor",
+        "capture_lock_wait_timeout_seconds",
+    ):
         if key in data:
             if not isinstance(data[key], int) or isinstance(data[key], bool):
                 raise errors.refuse(errors.CONFIG_INVALID, f"{key} must be an integer")

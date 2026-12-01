@@ -99,7 +99,13 @@ class Env:
         *,
         facts_doc: dict[str, Any] | None = None,
     ) -> None:
-        self.recipients, self.identity = age_pair
+        # Private copies: tests mutate these files, the session keys are shared.
+        self.recipients = tmp_path / "recipients.txt"
+        self.identity = tmp_path / "identity.txt"
+        shutil.copyfile(age_pair[0], self.recipients)
+        shutil.copyfile(age_pair[1], self.identity)
+        self.identity.chmod(0o600)
+        self.recipients.chmod(0o600)
         self.root = tmp_path / "bundles"
         self.root.mkdir(mode=0o700)
         self.fake_dir = catalog_fixture.write_fake_dir(
@@ -113,6 +119,7 @@ class Env:
             identity_file=self.identity,
             run_dir=tmp_path / "run",
             readiness_command=("true",),
+            must_be_empty_dirs=(tmp_path / "outbox",),
         )
         self.exec = FakeServing("serving-db", self.fake_dir)
         self.age = Age()

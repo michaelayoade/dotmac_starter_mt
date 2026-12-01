@@ -220,3 +220,15 @@ def test_the_exempt_package_still_imports_without_a_database_from_its_own_tree()
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_the_runtime_exemption_sets_are_exactly_this_package() -> None:
+    """The AST pin cannot see `|=` or `.add`; the imported value can."""
+    import importlib
+
+    for name in (
+        "tests.architecture.test_lockfile_path_packages",
+        "tests.architecture.test_packages_import_without_a_database",
+    ):
+        module = importlib.import_module(name)
+        assert module.DEDICATED_ENVIRONMENT_ONLY == frozenset({NAME}), name

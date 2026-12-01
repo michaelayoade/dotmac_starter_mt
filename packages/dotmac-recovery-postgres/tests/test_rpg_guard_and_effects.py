@@ -207,7 +207,7 @@ def test_create_fresh_target_has_no_network_no_ports_limits_and_scram(rehearsal)
     assert "--auth-host=scram-sha-256" in env_text
     # ...and the file is gone once the container exists.
     run_dir = rehearsal.env.config.run_dir
-    assert not list(run_dir.glob("*.env"))
+    assert not list(run_dir.rglob("*.env"))
 
 
 def test_a_manifest_major_that_differs_from_custody_is_refused_before_docker(rehearsal):
@@ -519,4 +519,141 @@ def test_every_partial_creation_failure_cleans_up_before_raising(rehearsal):
             session.effects.create_fresh_target(major_version=16)
         assert fake.containers == {}, failing
         assert fake.volumes == set(), failing
-        assert not list(rehearsal.env.config.run_dir.glob("*.env")), failing
+        assert not list(rehearsal.env.config.run_dir.rglob("*.env")), failing
+
+
+# ── review fixes (#1203): F2, F8, F9 ─────────────────────────────────────────
+
+
+def _dead_daemon(argv, data):
+    return subprocess.CompletedProcess(
+        argv,
+        1,
+        b"",
+        b"Cannot connect to the Docker daemon at unix:///var/run/docker.sock",
+    )
+
+
+def test_destroy_never_returns_normally_when_docker_cannot_list(rehearsal):
+    """F2: an unreachable daemon must read as 'destruction unproven', never 0."""
+    session = rehearsal.session()
+    target = session.effects.create_fresh_target(major_version=16)
+    session.effects._guard._runner = _dead_daemon
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        session.effects.destroy_target(target)
+    assert raised.value.code == errors.TARGET_FAILED
+    assert "unproven" in str(raised.value)
+    with pytest.raises(errors.RecoveryRefused):
+        session.effects.count_run_objects()
+
+
+def test_a_failed_removal_other_than_already_gone_is_unproven(rehearsal):
+    session = rehearsal.session()
+    target = session.effects.create_fresh_target(major_version=16)
+    original = session.effects._guard._runner
+
+    def refuse_rm(argv, data):
+        if list(argv[1:2]) == ["rm"]:
+            return subprocess.CompletedProcess(argv, 1, b"", b"device busy")
+        return original(argv, data)
+
+    session.effects._guard._runner = refuse_rm
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        session.effects.destroy_target(target)
+    assert "unproven" in str(raised.value)
+
+
+def test_a_container_already_gone_is_not_an_error(rehearsal):
+    session = rehearsal.session()
+    target = session.effects.create_fresh_target(major_version=16)
+    original = session.effects._guard._runner
+
+    def already_gone(argv, data):
+        if list(argv[1:2]) == ["rm"]:
+            rehearsal.fake.containers.clear()
+            return subprocess.CompletedProcess(
+                argv, 1, b"", b"Error: No such container"
+            )
+        return original(argv, data)
+
+    session.effects._guard._runner = already_gone
+    session.effects.destroy_target(target)
+
+
+def test_a_failed_creation_with_a_dead_daemon_keeps_the_cleanup_failure_visible(
+    rehearsal,
+):
+    rehearsal.fake.fail_run_for = "-db"
+    session = rehearsal.session()
+    original = session.effects._guard._runner
+    state = {"dead": False}
+
+    def flaky(argv, data):
+        if list(argv[1:2]) == ["run"]:
+            state["dead"] = True
+        if state["dead"] and list(argv[1:2]) in (["ps"], ["rm"]):
+            return _dead_daemon(argv, data)
+        return original(argv, data)
+
+    session.effects._guard._runner = flaky
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        session.effects.create_fresh_target(major_version=16)
+    assert any("cleanup" in note for note in getattr(raised.value, "__notes__", []))
+
+
+def test_guard_refuses_host_mounts_host_network_and_other_privilege_flags():
+    g = guard()
+    base = ["run", "-d", "--name", g.name("x"), "--label", g.label, "--network", "none"]
+    g.validate([*base, "img"])
+    for extra in (
+        ["-v", "/etc:/x"],
+        ["--volume", "/etc:/x"],
+        ["--network=host"],
+        ["--pid", "host"],
+        ["--pid=host"],
+        ["--ipc", "host"],
+        ["--userns", "host"],
+        ["--device", "/dev/sda"],
+        ["--cap-add", "SYS_ADMIN"],
+        ["--cap-add", "ALL"],
+        ["--security-opt", "seccomp=unconfined"],
+        ["--mount", "type=bind,src=/etc,dst=/x"],
+        ["--mount", "type=volume,src=somebody-elses,dst=/x"],
+        ["--mount", f"type=volume,src={g.name('d')},dst=/x,bind-propagation=rshared"],
+        ["--tmpfs", "/x"],
+        ["--cap-drop", "NET_RAW"],
+        ["--label", "other=1"],
+    ):
+        with pytest.raises(errors.RecoveryRefused):
+            g.validate([*base, *extra, "img"])
+    g.validate(
+        [*base, "--mount", f"type=volume,src={g.name('d')},dst=/data",
+         "--cap-add", "CHOWN", "--cap-drop", "ALL", "img"]
+    )  # fmt: skip
+
+
+def test_an_identity_readable_by_others_is_refused_before_any_docker_call(env):
+    import shutil
+
+    if shutil.which("docker") is None:
+        pytest.skip("needs a `docker` on PATH only to resolve the binary name")
+    rehearsal = Rehearsal(env)
+    os.chmod(env.identity, 0o644)
+    try:
+        with pytest.raises(errors.RecoveryRefused) as raised:
+            rehearsal.session()
+        assert raised.value.code == errors.CONFIG_UNTRUSTED
+        assert rehearsal.fake.argvs == []
+    finally:
+        os.chmod(env.identity, 0o600)
+
+
+def test_a_run_directory_open_to_others_is_refused(rehearsal):
+    session = rehearsal.session()
+    directory = rehearsal.env.config.run_dir / "dotmac-recovery-postgres"
+    directory.mkdir(parents=True, mode=0o755)
+    os.chmod(directory, 0o755)  # noqa: S103 - the unsafe mode IS the test
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        session.effects.create_fresh_target(major_version=16)
+    assert raised.value.code == errors.BUNDLE_ROOT_UNSAFE
+    assert rehearsal.fake.created() == []
