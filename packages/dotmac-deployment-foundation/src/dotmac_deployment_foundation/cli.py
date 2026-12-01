@@ -924,7 +924,7 @@ def _execute_restore_rehearsal(
         # exception that leaves it after a target existed; `main` prints only
         # the message, so say it here before re-raising.
         for note in getattr(exc, "__notes__", ()):
-            if note.startswith("target "):
+            if isinstance(note, str) and note.startswith("target "):
                 print(f"  {note}", file=sys.stderr)
         raise
 

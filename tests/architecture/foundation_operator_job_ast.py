@@ -449,60 +449,19 @@ def deploy_interrupt_violations(
 # ── rehearsal target destroyed on every exit (S1, WIDENING) ──────────────────
 #
 # `recovery_execution.py` is no longer whole-file hashed: it is compared node by
-# node against `foundation_recovery_destroy_baseline.json` (taken from the
-# integration tip before the change), reusing `deploy_interrupt_violations`.
-# The operator-job baseline JSON is NOT regenerated. In `cli.py` exactly two
-# nodes changed (the `--execute` help text in `build_parser`, and the result
-# printing in `_execute_restore_rehearsal`); each is pinned below to its exact
-# post-change digest and every other cli.py node must still equal the
-# operator-job baseline.
+# node against the `recovery_destroy` section of
+# `foundation_operator_job_baseline.json` (taken from the integration tip before
+# the change), reusing `deploy_interrupt_violations`. That section also carries
+# every pin (changed, new, anchors, and the two cli.py nodes), so the one file
+# the E3 publication digest already hashes binds them all (Michael, option (b),
+# 2026-12-01: this reverses the earlier separate-baseline choice). In `cli.py`
+# exactly two nodes changed (the `--execute` help text in `build_parser`, and the
+# result printing in `_execute_restore_rehearsal`); every other cli.py node must
+# still equal the operator-job baseline.
 RECOVERY_DESTROY_NODE_FILES: tuple[str, ...] = ("recovery_execution.py",)
 
-RECOVERY_DESTROY_CHANGED: dict[str, dict[str, str]] = {
-    "recovery_execution.py": {
-        "RecoveryOutcome.as_evidence": (
-            "cc15bc0879617fbee792d9e3ca014eecede4b59917380ee43b7290e46467e392"
-        ),
-        "RecoveryExecutor.run": (
-            "d8b9de84b4f3efa3b588367b25042e149eb3234b4949c2f42559442249efb71f"
-        ),
-    },
-}
-
-RECOVERY_DESTROY_NEW: dict[str, dict[str, str]] = {
-    "recovery_execution.py": {
-        "RecoveryOutcome::AnnAssign:destroy_failed": (
-            "78c53c2aa52d2d502d3e2c0d297ff556fe214e7ef93c9fe09bde27a07fadc874"
-        ),
-        "RecoveryOutcome::AnnAssign:destroy_error": (
-            "69e062f177b04fc1d60a67ea586a5bba16edd37435b77374e50d46c702d58041"
-        ),
-        "RecoveryExecutor._destroy_created_target": (
-            "50727ed21535b7f67b1d23cef79102d21bf83d21af03f7a53e344de20f5bf50e"
-        ),
-    },
-}
-
-#: cli.py nodes allowed to differ from the operator-job baseline, each pinned.
-RECOVERY_DESTROY_CLI_NODES: dict[str, str] = {
-    "FunctionDef:_execute_restore_rehearsal": (
-        "47536793f40e1f7b9fee91047b71ce6d062b604e92403ba1c8b9862b81699db5"
-    ),
-}
-RECOVERY_DESTROY_CLI_BUILD_PARSER = (
-    "413fe3044fd0fc4828618d3662162df240b15065b5904750c62ad2bda477a41d"
-)
-
-
-#: Where each NEW recovery_execution.py node sits: directly after the named
-#: node. With the baseline order this pins the full order of the module.
-RECOVERY_DESTROY_NEW_AFTER: dict[str, str] = {
-    "RecoveryOutcome::AnnAssign:destroy_failed": "RecoveryOutcome::AnnAssign:failure",
-    "RecoveryOutcome::AnnAssign:destroy_error": (
-        "RecoveryOutcome::AnnAssign:destroy_failed"
-    ),
-    "RecoveryExecutor._destroy_created_target": "RecoveryExecutor.run",
-}
+#: Where the pin section sits inside the operator-job baseline JSON.
+RECOVERY_DESTROY_SECTION = "recovery_destroy"
 
 
 def expected_node_order(

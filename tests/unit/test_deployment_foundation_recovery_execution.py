@@ -1024,6 +1024,7 @@ def test_the_cli_exits_1_and_reports_the_destroy_on_a_spec_error(
 def test_the_cli_prints_only_target_notes(monkeypatch, tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]
     error = OSError("docker socket gone")
     error.add_note("secret-looking effect note")
+    error.__notes__.append(5)  # a non-str note must not break the catch-all
     effects = RecordingRecoveryEffects(observe_error=error)
     _main_via_cli(monkeypatch, tmp_path, effects)
     err = capsys.readouterr().err

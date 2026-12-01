@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
+from typing import Any
 
 from tests.architecture import foundation_operator_job_ast as ast_guard
 
@@ -26,21 +27,20 @@ BASELINE = json.loads(
 )
 #: Taken from the integration tip BEFORE the deploy SIGTERM handler
 #: (`base_commit` inside it) with `deploy_interrupt_fingerprint`. The operator-job
-#: baseline above is deliberately NOT regenerated (W-3).
+#: baseline above is deliberately NOT regenerated (W-3), except that it now ALSO
+#: carries the `recovery_destroy` section (Michael, option (b), 2026-12-01).
 INTERRUPT_BASELINE = json.loads(
     (Path(__file__).parent / "foundation_deploy_interrupt_baseline.json").read_text(
         encoding="utf-8"
     )
 )
 
-#: Taken from the integration tip BEFORE the rehearsal-destroy change
-#: (`base_commit` inside it) with `node_map`. The operator-job baseline above is
-#: NOT regenerated.
-RECOVERY_DESTROY_BASELINE = json.loads(
-    (Path(__file__).parent / "foundation_recovery_destroy_baseline.json").read_text(
-        encoding="utf-8"
-    )
-)
+#: The rehearsal-destroy pins live in the `recovery_destroy` section of the
+#: operator-job baseline (taken from the integration tip BEFORE that change,
+#: `base_commit` inside it). That file is the one the E3 publication digest
+#: hashes, so the pins are bound by E3. This reverses the earlier
+#: separate-baseline choice (Michael, option (b), 2026-12-01).
+RECOVERY_DESTROY = BASELINE[ast_guard.RECOVERY_DESTROY_SECTION]
 
 #: The only top-level names the change may ADD to spec.py (keys as `_top_key`).
 ALLOWED_NEW_SPEC_KEYS = {
@@ -120,13 +120,13 @@ def test_t14_cli_py_only_build_parser_registration_and_one_handler() -> None:
     baseline = BASELINE["cli_py"]
     # S1 (rehearsal target destroyed on every exit): exactly the pinned cli.py
     # nodes may differ from the operator-job baseline, each at its pinned digest.
-    expected_nodes = {**baseline["nodes"], **ast_guard.RECOVERY_DESTROY_CLI_NODES}
+    expected_nodes = {**baseline["nodes"], **RECOVERY_DESTROY["cli_nodes"]}
     assert current["nodes"] == expected_nodes, (
         "a cli.py definition other than build_parser and the one pinned "
         "restore-rehearsal handler changed or was added (deploy, rollback and "
         "recovery handlers must be untouched)"
     )
-    assert current["build_parser"] == ast_guard.RECOVERY_DESTROY_CLI_BUILD_PARSER
+    assert current["build_parser"] == RECOVERY_DESTROY["cli_build_parser"]
     source = (SRC / "cli.py").read_text(encoding="utf-8")
     for name in ast_guard.CLI_NEW_FUNCTIONS:
         assert f"def {name}(" in source
@@ -456,29 +456,27 @@ def test_the_guard_bites_a_third_enum_member() -> None:
 # ── rehearsal target destroyed on every exit (S1): per-node pins ─────────────
 
 
-def _destroy_violations(source: str) -> list[str]:
+def _destroy_violations(
+    source: str, section: dict[str, Any] = RECOVERY_DESTROY
+) -> list[str]:
     relative = "recovery_execution.py"
     current = ast_guard.node_map(source)
-    baseline = RECOVERY_DESTROY_BASELINE["nodes"][relative]
+    baseline = section["nodes"][relative]
     return [
         *ast_guard.deploy_interrupt_violations(
             current,
             baseline,
-            ast_guard.RECOVERY_DESTROY_CHANGED[relative],
-            ast_guard.RECOVERY_DESTROY_NEW[relative],
+            section["changed"],
+            section["new"],
         ),
-        *ast_guard.node_order_violations(
-            current, baseline, ast_guard.RECOVERY_DESTROY_NEW_AFTER
-        ),
+        *ast_guard.node_order_violations(current, baseline, section["new_after"]),
     ]
 
 
 def test_recovery_destroy_baseline_is_taken_from_a_base_commit() -> None:
-    assert len(RECOVERY_DESTROY_BASELINE["base_commit"]) == 40
-    assert set(RECOVERY_DESTROY_BASELINE["nodes"]) == set(
-        ast_guard.RECOVERY_DESTROY_NODE_FILES
-    )
-    assert len(RECOVERY_DESTROY_BASELINE["nodes"]["recovery_execution.py"]) > 30
+    assert len(RECOVERY_DESTROY["base_commit"]) == 40
+    assert set(RECOVERY_DESTROY["nodes"]) == set(ast_guard.RECOVERY_DESTROY_NODE_FILES)
+    assert len(RECOVERY_DESTROY["nodes"]["recovery_execution.py"]) > 30
 
 
 def test_recovery_execution_differs_only_by_the_pinned_nodes() -> None:
@@ -487,17 +485,17 @@ def test_recovery_execution_differs_only_by_the_pinned_nodes() -> None:
 
 
 def test_the_recovery_destroy_pins_name_exactly_the_designed_nodes() -> None:
-    relative = "recovery_execution.py"
-    assert set(ast_guard.RECOVERY_DESTROY_CHANGED[relative]) == {
+    section = RECOVERY_DESTROY
+    assert set(section["changed"]) == {
         "RecoveryOutcome.as_evidence",
         "RecoveryExecutor.run",
     }
-    assert set(ast_guard.RECOVERY_DESTROY_NEW[relative]) == {
+    assert set(section["new"]) == {
         "RecoveryOutcome::AnnAssign:destroy_failed",
         "RecoveryOutcome::AnnAssign:destroy_error",
         "RecoveryExecutor._destroy_created_target",
     }
-    assert set(ast_guard.RECOVERY_DESTROY_CLI_NODES) == {
+    assert set(RECOVERY_DESTROY["cli_nodes"]) == {
         "FunctionDef:_execute_restore_rehearsal"
     }
 
@@ -540,6 +538,62 @@ def test_the_guard_bites_a_new_field_moved_into_the_middle() -> None:
 
 
 def test_the_pinned_order_names_every_new_node() -> None:
-    assert set(ast_guard.RECOVERY_DESTROY_NEW_AFTER) == set(
-        ast_guard.RECOVERY_DESTROY_NEW["recovery_execution.py"]
+    assert set(RECOVERY_DESTROY["new_after"]) == set(RECOVERY_DESTROY["new"])
+
+
+# ── the pins are bound by E3: the operator-job baseline bytes ────────────────
+#
+# E3 (`foundation_publication_gate.recheck_e3`) signs the sha256 of THIS file,
+# `foundation_operator_job_baseline.json`. The recovery-destroy baseline and
+# every pin live inside it, so any change to them changes the E3 digest.
+
+_E3_BASELINE_PATH = Path(__file__).parent / "foundation_operator_job_baseline.json"
+
+
+def test_the_separate_recovery_destroy_baseline_file_no_longer_exists() -> None:
+    assert not (
+        Path(__file__).parent / "foundation_recovery_destroy_baseline.json"
+    ).exists(), "the pins are bound by E3 only inside the operator-job baseline"
+
+
+def test_the_e3_baseline_file_carries_every_recovery_pin() -> None:
+    raw = json.loads(_E3_BASELINE_PATH.read_text(encoding="utf-8"))
+    section = raw[ast_guard.RECOVERY_DESTROY_SECTION]
+    assert set(section) == {
+        "base_commit",
+        "changed",
+        "cli_build_parser",
+        "cli_nodes",
+        "new",
+        "new_after",
+        "nodes",
+    }
+    assert section == RECOVERY_DESTROY, "the guard must read the E3-hashed file"
+
+
+def test_changing_one_byte_of_the_recovery_section_changes_the_e3_digest() -> None:
+    import hashlib
+
+    raw = _E3_BASELINE_PATH.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    pin = RECOVERY_DESTROY["changed"]["RecoveryExecutor.run"].encode()
+    assert raw.count(pin) == 1
+    flipped = pin[:-1] + (b"0" if pin[-1:] != b"0" else b"1")
+    mutated = raw.replace(pin, flipped, 1)
+    assert len(mutated) == len(raw)
+    assert hashlib.sha256(mutated).hexdigest() != digest
+    # ... and the mutated file fails the guard, so the change is not silent.
+    section = json.loads(mutated)[ast_guard.RECOVERY_DESTROY_SECTION]
+    source = (SRC / "recovery_execution.py").read_text(encoding="utf-8")
+    assert _destroy_violations(source, section) == [
+        "pinned node differs from its pin: RecoveryExecutor.run"
+    ]
+    # a baseline-node byte is bound the same way
+    node_digest = RECOVERY_DESTROY["nodes"]["recovery_execution.py"][
+        "RecoveryExecutor.__init__"
+    ].encode()
+    assert raw.count(node_digest) == 1
+    flipped_node = node_digest[:-1] + (b"0" if node_digest[-1:] != b"0" else b"1")
+    assert (
+        hashlib.sha256(raw.replace(node_digest, flipped_node, 1)).hexdigest() != digest
     )
