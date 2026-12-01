@@ -95,7 +95,7 @@ def inbox_dir(config: AgentConfig) -> Path:
     return config.run_dir / INBOX_NAME
 
 
-def _read_inbox_file(directory: Path, name: str, *, limit: int) -> bytes:
+def read_inbox_file(directory: Path, name: str, *, limit: int) -> bytes:
     """A regular, non-symlink, agent-owned file of at most `limit` bytes.
 
     Missing is `release_input_missing` (the operator has not dropped it yet);
@@ -236,7 +236,7 @@ def prepare(
     if not DIGEST.fullmatch(materials.product_toml_sha256):
         raise Refusal("release_input_mismatch", "product_toml_sha256")
     toml_hex = materials.product_toml_sha256.removeprefix("sha256:")
-    raw = _read_inbox_file(inbox, f"product-{toml_hex}.toml", limit=MAX_TOML)
+    raw = read_inbox_file(inbox, f"product-{toml_hex}.toml", limit=MAX_TOML)
     if sha256_hex(raw) != toml_hex:
         raise Refusal("release_input_mismatch", "product_toml_sha256")
     try:
@@ -265,12 +265,12 @@ def prepare(
     manifest_path = _contained_relative(assembly.get("manifest_path"))
     candidate = _derive(text, parsed, release_ref, planned_ref)
     manifest_hex = manifest_digest.removeprefix("sha256:")
-    manifest = _read_inbox_file(
+    manifest = read_inbox_file(
         inbox, f"manifest-{manifest_hex}.json", limit=MAX_MANIFEST
     )
     if sha256_hex(manifest) != manifest_hex:
         raise Refusal("release_input_mismatch", "manifest_digest")
-    evidence_raw = _read_inbox_file(
+    evidence_raw = read_inbox_file(
         inbox, f"release-evidence-{revision}.json", limit=MAX_EVIDENCE
     )
     evidence, key_id = _verify_evidence(

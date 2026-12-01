@@ -773,6 +773,31 @@ class FakeCommands:
         return CommandResult(0, b"")
 
 
+class FakeFoundation:
+    """Foundation's read-only commands as the agent invokes them (AB8): scripted,
+    recording every argv and the environment it was given."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple[str, ...], dict[str, str]]] = []
+        self.prestate: object = {"roles": []}
+        self.digest = "sha256:" + "4" * 64  # the statement's execution_plan_digest
+        self.exit_code = 0
+        self.raw: dict[str, bytes] = {}
+
+    def run(self, argv, *, env, timeout):  # type: ignore[no-untyped-def]
+        self.calls.append((tuple(argv), dict(env)))
+        verb = next(
+            (a for a in argv if a in ("observe-prestate", "execution-plan")), ""
+        )
+        if verb in self.raw:
+            return CommandResult(self.exit_code, self.raw[verb])
+        if verb == "observe-prestate":
+            return CommandResult(self.exit_code, json.dumps(self.prestate).encode())
+        if verb == "execution-plan":
+            return CommandResult(self.exit_code, (self.digest + "\n").encode())
+        return CommandResult(2, b"")
+
+
 @dataclass
 class Rig:
     config: AgentConfig
@@ -786,6 +811,7 @@ class Rig:
     commands: FakeCommands
     systemctl: FakeCommands
     epoch: list[float]
+    foundation: FakeFoundation | None = None
 
 
 def prepare_role(rig: Rig, role: str, secrets_namespace: str | None = None) -> None:
@@ -833,6 +859,7 @@ def make_rig(
     systemctl = FakeCommands()
     systemctl.script[("show",)] = CommandResult(0, UNIT_ACTIVE)
     epoch = [1_800_000_000.0]
+    foundation = FakeFoundation()
     launcher = Launcher(
         config,
         client,
@@ -846,6 +873,7 @@ def make_rig(
         clock=lambda: NOW,
         root_uid=os.geteuid(),
         epoch=lambda: epoch[0],
+        foundation=foundation,
     )
     return Rig(
         config,
@@ -859,6 +887,7 @@ def make_rig(
         commands,
         systemctl,
         epoch,
+        foundation,
     )
 
 

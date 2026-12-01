@@ -174,7 +174,7 @@ def test_a_foreign_owned_file_is_refused(
     drop(rig)
     monkeypatch.setattr(release_inputs.os, "geteuid", lambda: os.getuid() + 12345)
     with pytest.raises(Refusal) as caught:
-        release_inputs._read_inbox_file(
+        release_inputs.read_inbox_file(
             release_dir(rig), toml_name(rig), limit=release_inputs.MAX_TOML
         )
     assert caught.value.code == "release_input_unsafe"
@@ -243,7 +243,6 @@ def with_toml(tmp_path: Path, text: str) -> Rig:
             lambda t: t.replace('"deploy/product-manifest.json"', '"a\\\\b.json"'),
             "release_input_mismatch",
         ),
-        (lambda t: t.replace("[assembly]", "[assembly]\n#"), None),
         (
             lambda t: t + '# "' + release_ref_of(base_images()) + '"\n',
             "release_input_derivation_refused",
@@ -257,8 +256,6 @@ def with_toml(tmp_path: Path, text: str) -> Rig:
 )
 def test_content_refusals(tmp_path: Path, edit, code) -> None:  # type: ignore[no-untyped-def]
     text = edit(bound_toml(release_ref_of(base_images())))
-    if code is None:
-        pytest.skip("comment-only edit is a legitimate bound file")
     refused_with(with_toml(tmp_path, text), code)
 
 

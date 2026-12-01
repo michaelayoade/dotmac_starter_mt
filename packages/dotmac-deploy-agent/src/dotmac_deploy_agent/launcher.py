@@ -81,6 +81,7 @@ from .params import (
     render_digest,
     write_params_env,
 )
+from .prestate import FoundationRun, SubprocessFoundation, check_plan_digest
 from .reconcile import reconcile_observation
 from .refusal import Refusal
 from .report_state import SeenStore
@@ -119,8 +120,11 @@ class Launcher:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         root_uid: int = 0,
         epoch: Callable[[], float] = time.time,
+        foundation: FoundationRun | None = None,
     ) -> None:
         self.config = config
+        #: AB8: the one seam through which Foundation's read-only commands run.
+        self.foundation: FoundationRun = foundation or SubprocessFoundation()
         #: AB-14: refused here, before any cycle, unless the argv is the governed one.
         self.inputs: FoundationInputs = foundation_inputs(config)
         self.client = client
@@ -528,6 +532,22 @@ class Launcher:
             params_file = write_params_env(deploy_run_dir, planned)
             release_inputs.install(self.config, release)
             details["release_inputs"] = release.as_details()
+            # AB8-P: the plan Foundation will render on this host, from the INSTALLED
+            # candidate and a fresh prestate, must be the plan Control signed. Before
+            # any secret_id mint and before `executed.record`.
+            if materials.operation == "deploy":
+                check_plan_digest(
+                    self.config,
+                    self.foundation,
+                    operation=materials.operation,
+                    expected_digest=materials.execution_plan_digest,
+                    dispatch_id=materials.dispatch_id,
+                    plan_digest=materials.plan_digest,
+                    params_env=params_file,
+                    credentials_directory=str(self._prepare_run_credentials()),
+                    run_dir=deploy_run_dir,
+                )
+                details["execution_plan_digest"] = materials.execution_plan_digest
 
             legacy_file: Path | None = None
             if materials.legacy is not None:
