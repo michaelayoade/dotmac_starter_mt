@@ -78,6 +78,7 @@ from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dotmac_kernel.config import ANONYMOUS_RATE_LIMIT_STORES, Settings
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.errors import envelope
 from dotmac_kernel.models_platform import RateLimitBucket
 from dotmac_kernel.request_evidence import UNSET_EVIDENCE, current_evidence
@@ -628,12 +629,12 @@ def _matched_template(
     does when it dispatches, so nested routes are tried against the remaining
     path.
     """
-    for route in routes:
-        match, child_scope = route.matches(scope)  # type: ignore[attr-defined]
+    for route in iter_effective_routes(routes):
+        match, child_scope = route.matches(scope)
         if match != Match.FULL:
             continue
-        path = getattr(route, "path", None)
-        inner = getattr(route, "routes", None)
+        path = route.path
+        inner = route.routes
         if inner is not None:
             nested = _matched_template(
                 inner, {**scope, **child_scope}, prefix + (path or "")
@@ -654,10 +655,11 @@ def _path_bucket(request: Request) -> str:
     a mount is one bucket, never one per route beneath it."""
     app = request.scope.get("app")
     if app is not None:
-        for route in app.routes:
+        for route in iter_effective_routes(app.routes):
             match, _ = route.matches(request.scope)
             if match == Match.FULL:
-                return getattr(route, "path", request.url.path)
+                path = route.path
+                return path if path is not None else request.url.path
     digest = hashlib.sha256(request.url.path.encode()).digest()
     return f"unmatched:{digest[0] % _UNMATCHED_BUCKETS}"
 
@@ -678,13 +680,13 @@ def declared_route_templates(
 
     `methods` is `None` for a route that is not method-scoped (a websocket route).
     """
-    for route in routes:
-        path = getattr(route, "path", None)
-        inner = getattr(route, "routes", None)
+    for route in iter_effective_routes(routes):
+        path = route.path
+        inner = route.routes
         if inner is not None:
             yield from declared_route_templates(inner, prefix + (path or ""))
         elif path is not None:
-            methods = getattr(route, "methods", None)
+            methods = route.methods
             yield prefix + path, (frozenset(methods) if methods else None)
 
 

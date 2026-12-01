@@ -20,14 +20,19 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
+from dotmac_kernel.effective_routes import iter_effective_routes
+
 
 def route_inventory(app: FastAPI) -> list[tuple[str, str, str]]:
-    """Every mounted ``(method, path, route name)``, sorted and deduplicated."""
+    """Every mounted ``(method, path, route name)``, sorted and deduplicated.
+
+    Walks the EFFECTIVE route set, so routes inside routers included with
+    ``include_router`` are listed on FastAPI 0.140 as well as 0.115."""
     return sorted(
         {
             (method, route.path, route.name)
-            for route in app.routes
-            if isinstance(route, APIRoute)
+            for route in iter_effective_routes(app.routes)
+            if isinstance(route.original, APIRoute)
             for method in (route.methods or set())
         }
     )

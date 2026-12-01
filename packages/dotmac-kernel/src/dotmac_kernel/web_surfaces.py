@@ -31,6 +31,10 @@ from starlette.convertors import (
     UUIDConvertor,
 )
 
+from dotmac_kernel.effective_routes import (
+    includes_unflattened_router,
+    unflattened_router_prefixes,
+)
 from dotmac_kernel.route_metadata import CAPABILITY_CODE_ATTR, PERMISSION_CODE_ATTR
 
 if TYPE_CHECKING:
@@ -656,10 +660,34 @@ def _dependency_codes(route: APIRoute, attribute: str) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
-def _routes(contribution: WebSurfaceContribution) -> dict[str, APIRoute]:
+def surface_router_routes(router: APIRouter, *, owner: str, code: str) -> list[Any]:
+    """The routes of a surface router, refusing a lazy included router.
+
+    FastAPI 0.140 stores ``router.include_router(...)`` as one lazy entry that
+    is not an ``APIRoute``; the surface checks and the web runtime copy
+    ``APIRoute`` objects one by one, so such an entry would be silently skipped
+    (never validated, never mounted). Fail closed: a surface router must hold
+    its routes directly. ``owner`` and ``code`` name the surface in the refusal.
+
+    Boot-breaking on FastAPI 0.140 (on 0.115 ``include_router`` flattens and
+    nothing here can see it; ``tests/architecture/test_surface_routers_no_include.py``
+    refuses it statically on every version).
+    """
+    if includes_unflattened_router(router.routes):
+        prefixes = unflattened_router_prefixes(router.routes)
+        raise RouteCompositionError(
+            f"web surface {owner}:{code}: router uses include_router "
+            f"(prefix {prefixes[0] if len(prefixes) == 1 else prefixes!r}); on "
+            "FastAPI 0.140 its routes would be neither validated nor mounted. "
+            "Declare them directly on the surface router."
+        )
+    return list(router.routes)
+
+
+def _routes(contribution: WebSurfaceContribution, owner: str) -> dict[str, APIRoute]:
     routes: dict[str, APIRoute] = {}
     for router in contribution.routers:
-        for route in router.routes:
+        for route in surface_router_routes(router, owner=owner, code=contribution.code):
             if not isinstance(route, APIRoute):
                 continue
             if not route.name:
@@ -680,7 +708,7 @@ def _new_navigation(
     contribution: WebSurfaceContribution,
     facet: WebFacetMount,
 ) -> tuple[RegisteredWebNavItem, ...]:
-    routes = _routes(contribution)
+    routes = _routes(contribution, owner)
     region_codes = {region.code for region in facet.navigation_regions}
     result: list[RegisteredWebNavItem] = []
     for item in contribution.navigation:
@@ -740,7 +768,9 @@ def _legacy_surface(
     route_list = [
         route
         for router in contribution.routers
-        for route in router.routes
+        for route in surface_router_routes(
+            router, owner=manifest.code, code=contribution.code
+        )
         if isinstance(route, APIRoute)
     ]
     navigation: list[RegisteredWebNavItem] = []
@@ -1062,7 +1092,7 @@ class WebSurfaceRegistry:
                 )
         facet_prefix = facet.url_prefix
         if facet_prefix != "/":
-            for route in _routes(contribution).values():
+            for route in _routes(contribution, owner).values():
                 if route.path == facet_prefix or route.path.startswith(
                     f"{facet_prefix}/"
                 ):
@@ -1121,7 +1151,11 @@ class WebSurfaceRegistry:
                 seen[package.namespace] = surface.identity
             facet = self._facets[surface.contribution.facet]
             for router in surface.contribution.routers:
-                for route in router.routes:
+                for route in surface_router_routes(
+                    router,
+                    owner=surface.owner,
+                    code=surface.contribution.code,
+                ):
                     if not isinstance(route, APIRoute):
                         continue
                     # The kernel's own platform surface predates this rule and is
@@ -1223,7 +1257,7 @@ class WebSurfaceRegistry:
                 f"facet {facet.code!r} {purpose} route references missing surface "
                 f"{reference.module}.{reference.surface}"
             )
-        route = _routes(surface.contribution).get(reference.route_name)
+        route = _routes(surface.contribution, surface.owner).get(reference.route_name)
         if route is None:
             raise RouteCompositionError(
                 f"facet {facet.code!r} {purpose} route references missing route "
