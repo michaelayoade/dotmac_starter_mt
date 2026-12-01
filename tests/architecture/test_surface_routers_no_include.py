@@ -53,7 +53,7 @@ def _surface_router_names(tree: ast.AST) -> set[str]:
             continue
         for keyword in node.keywords:
             if keyword.arg in {"routers", "web_routers"} and isinstance(
-                keyword.value, (ast.Tuple, ast.List)
+                keyword.value, ast.Tuple | ast.List
             ):
                 names.update(n for n in map(_name, keyword.value.elts) if n is not None)
     return names
