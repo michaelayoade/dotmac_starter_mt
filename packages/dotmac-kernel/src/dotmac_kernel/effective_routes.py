@@ -97,4 +97,18 @@ def includes_unflattened_router(routes: Iterable[Any]) -> bool:
     )
 
 
-__all__ = ["EffectiveRoute", "includes_unflattened_router", "iter_effective_routes"]
+def unflattened_router_prefixes(routes: Iterable[Any]) -> list[str]:
+    """The include prefixes of every lazy included-router entry in ``routes``."""
+    return [
+        str(getattr(getattr(route, "include_context", None), "prefix", "") or "")
+        for route in routes
+        if callable(getattr(route, "effective_route_contexts", None))
+    ]
+
+
+__all__ = [
+    "EffectiveRoute",
+    "includes_unflattened_router",
+    "iter_effective_routes",
+    "unflattened_router_prefixes",
+]

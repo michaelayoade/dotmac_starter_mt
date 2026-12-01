@@ -373,7 +373,11 @@ def mount_web_surfaces(
     for surface in registry.surfaces:
         facet = registry.facet(surface.contribution.facet)
         for source_router in surface.contribution.routers:
-            for source_route in surface_router_routes(source_router):
+            for source_route in surface_router_routes(
+                source_router,
+                owner=surface.owner,
+                code=surface.contribution.code,
+            ):
                 if not isinstance(source_route, APIRoute):
                     continue
                 route = copy(source_route)

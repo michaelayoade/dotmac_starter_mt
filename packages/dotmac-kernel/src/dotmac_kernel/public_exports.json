@@ -501,7 +501,8 @@
       "exports": [
         "EffectiveRoute",
         "includes_unflattened_router",
-        "iter_effective_routes"
+        "iter_effective_routes",
+        "unflattened_router_prefixes"
       ],
       "status": "declared"
     },

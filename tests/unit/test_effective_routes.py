@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import fastapi
 import pytest
 from dotmac_kernel.api_documentation import documentation_routes
 from dotmac_kernel.app_factory import _module_api_keys, _validate_route_collisions
@@ -36,6 +37,7 @@ from fastapi.routing import APIRoute
 from starlette.routing import Match
 
 MODES = ["real", "lazy"]
+FASTAPI_LAZY = tuple(int(p) for p in fastapi.__version__.split(".")[:2]) >= (0, 140)
 WEB = "web:learner:mod:surf:"
 
 
@@ -45,6 +47,7 @@ class _Lazy:
     def __init__(self, router: APIRouter, prefix: str) -> None:
         self.router = router
         self.prefix = prefix
+        self.include_context = SimpleNamespace(prefix=prefix)
 
     def effective_route_contexts(self):
         for route in self.router.routes:
@@ -81,6 +84,10 @@ def mount(router: APIRouter, mode: str, prefix: str = "") -> tuple[FastAPI, obje
         holder = APIRouter()
         holder.include_router(router, prefix=prefix)
         app.include_router(holder)
+        if FASTAPI_LAZY:
+            # Self-proof: on 0.140 "real" mode really is the lazy shape.
+            assert includes_unflattened_router(holder.routes)
+            assert includes_unflattened_router(app.routes)
         return app, holder
     lazy = _Lazy(router, prefix)
     app.router.routes.append(lazy)
@@ -258,10 +265,42 @@ def test_plain_starlette_route_in_an_included_module_router_is_refused(
 
 def test_surface_router_with_a_lazy_included_router_is_refused() -> None:
     holder = SimpleNamespace(routes=[_Lazy(_router(("/x", "x")), "/sub")])
-    with pytest.raises(RouteCompositionError, match="include_router"):
-        surface_router_routes(holder)  # type: ignore[arg-type]
+    with pytest.raises(RouteCompositionError) as refused:
+        surface_router_routes(holder, owner="ops", code="pages")  # type: ignore[arg-type]
+    assert "ops:pages" in str(refused.value)
+    assert "'/sub'" in str(refused.value)
     flat = _router(("/x", "x"))
-    assert surface_router_routes(flat) == list(flat.routes)
+    assert surface_router_routes(flat, owner="ops", code="pages") == list(flat.routes)
+
+
+def test_surface_router_using_the_real_include_router() -> None:
+    """Real FastAPI objects: refused where lazy (0.140), flat where not (0.115)."""
+    outer = APIRouter()
+    outer.include_router(_router(("/x", "x")), prefix="/sub")
+    if FASTAPI_LAZY:
+        with pytest.raises(RouteCompositionError, match=r"ops:pages.*'/sub'"):
+            surface_router_routes(outer, owner="ops", code="pages")
+    else:
+        routes = surface_router_routes(outer, owner="ops", code="pages")
+        assert [route.path for route in routes] == ["/sub/x"]
+
+
+def test_included_routes_are_lazy_exactly_on_fastapi_0140() -> None:
+    outer = APIRouter()
+    outer.include_router(_router(("/x", "x")))
+    assert includes_unflattened_router(outer.routes) is FASTAPI_LAZY
+    if FASTAPI_LAZY:
+        assert not any(isinstance(route, APIRoute) for route in outer.routes)
+
+
+def test_module_api_router_with_a_nested_include_is_accepted() -> None:
+    """Stated loosening on 0.140: a nested include is no longer refused outright;
+    its effective routes are keyed (and so checked, see the kernel-owned-root
+    test above) like any other."""
+    nested = APIRouter()
+    nested.include_router(_router(("/steal", "steal")), prefix="/static")
+    keys = _module_api_keys([SimpleNamespace(code="ops", api_routers=[nested])])
+    assert ("GET", "/static/steal") in keys
 
 
 # --- other walkers of the served route table --------------------------------
