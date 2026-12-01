@@ -48,8 +48,8 @@ VECTORS = (
     Path(__file__).resolve().parents[2]
     / "packages/dotmac-deploy-agent/src/dotmac_deploy_agent/contract/target_api_v3.json"
 )
-#: Control #78 at 330518d3: `target_api_v3.json`. Re-vendor and re-pin deliberately.
-PINNED_SHA256 = "ecff693f9c9f24409d2b0709cadefce4d61dbbd769ea0848633590e230c210b7"
+#: Control #78 at 0cf7f1a7: `target_api_v3.json`. Re-vendor and re-pin deliberately.
+PINNED_SHA256 = "b5ea82dd7b8064ce965c5f4cd2eb9d76a181bd3e214acf5dccc6df04e29dc768"
 UID = os.geteuid()
 
 
@@ -95,6 +95,8 @@ def stage(tmp_path: Path, *, authorization: str = "vector", dispatch: str = "vec
         Keys(),
         target_ref=d["materials"]["ok"]["target_ref"],
         foundation_timeout_seconds=600,
+        secrets_namespace=d["materials"]["secrets_naming"]["secrets_namespace"],
+        secrets_environment=d["materials"]["secrets_naming"]["secrets_environment"],
     )
     other = wire.encode_b64url(
         Ed25519PrivateKey.generate().public_key().public_bytes_raw()
@@ -123,16 +125,6 @@ def allow_vector_identities(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no
         - {wire.b64url_decode(k) for k in vectors()["denied_identity_keys"]["keys"]}
     )
     monkeypatch.setattr(wire, "_DENIED_RAW", lifted)
-    # VECTOR GAP (reported to Control): the vector's deploy_binding lists three roles
-    # but carries no secrets_namespace / secrets_environment, which the agent requires
-    # whenever a plan binds roles (`bad_secrets_name`). The roles are not what these
-    # vectors test, and the signed snapshot cannot be edited, so role parsing is
-    # skipped for the replay only.
-    import dotmac_deploy_agent.materials as materials_module
-
-    monkeypatch.setattr(materials_module, "plan_roles", lambda _snapshot: ())
-    monkeypatch.setattr(materials_module, "job_roles", lambda _jobs: frozenset())
-    monkeypatch.setattr(materials_module, "check_plan_binding", lambda _b, _op: None)
 
 
 def run_pipeline(config, document, *, store_now):  # type: ignore[no-untyped-def]
@@ -265,6 +257,20 @@ def test_every_refused_materials_vector_is_refused(
         )
 
 
+def test_the_secrets_naming_vector() -> None:
+    """The agent derives the OpenBao namespace and AppRole names as Control does."""
+    from dotmac_deploy_agent.openbao import approle_name, openbao_namespace
+
+    naming = vectors()["materials"]["secrets_naming"]
+    ns, env = naming["secrets_namespace"], naming["secrets_environment"]
+    assert openbao_namespace(ns, env) == naming["openbao_namespace"]
+    for role, expected in naming["approles"].items():
+        assert approle_name(ns, env, role) == expected
+    binding = vectors()["materials"]["ok"]["plan_snapshot"]["deploy_binding"]
+    assert (binding["secrets_namespace"], binding["secrets_environment"]) == (ns, env)
+    assert {r["role"] for r in binding["roles"]} == set(naming["approles"])
+
+
 # -- verification cases --------------------------------------------------------
 
 VERIFICATION_CODES = {
@@ -283,7 +289,7 @@ VERIFICATION_CODES = {
 def test_every_verification_case(tmp_path: Path, allow_vector_identities) -> None:  # type: ignore[no-untyped-def]
     d = vectors()
     cases = d["verification"]["cases"]
-    assert len(cases) == 12
+    assert len(cases) == 13
     base = d["materials"]["ok"]
     for index, case in enumerate(cases):
         config = stage(

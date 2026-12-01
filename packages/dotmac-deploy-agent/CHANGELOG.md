@@ -35,8 +35,8 @@
   generic host attester and presentation through a sign-only OpenBao transit key
   (AB10-A, optional `[attester]` config table).
 - Vendors Control a19's `contract/target_api_v3.json` byte-identical (sha256
-  `ecff693f9c9f24409d2b0709cadefce4d61dbbd769ea0848633590e230c210b7`, Control #78 at
-  330518d3; DRAFT until a19 is released) and replays every section: the genuine pair,
+  `b5ea82dd7b8064ce965c5f4cd2eb9d76a181bd3e214acf5dccc6df04e29dc768`, Control #78 at
+  0cf7f1a7; DRAFT until a19 is released) and replays every section: the genuine pair,
   all materials cases, all verification cases, the denied-key forms, key reuse and the
   execution-facts schema. Documented divergences: expiry needs the run budget on top,
   and the 60 s dispatch skew is tolerated.
