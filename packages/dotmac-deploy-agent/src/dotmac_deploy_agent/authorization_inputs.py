@@ -139,6 +139,13 @@ def prepare(
         purpose=PURPOSE,
         code="authorization_invalid",
     )
+    # Control's `key_reuse` vector: the authorization key and the dispatch key are
+    # different keys (equal public keys are refused).
+    dispatch_identity = read_identity(
+        config.dispatch_identity_path, owner_uid=root_uid, code="authorization_invalid"
+    )
+    if dispatch_identity.public_key == identity.public_key:
+        raise Refusal("authorization_invalid", "key_reuse")
     if (
         statement["key_id"] != identity.key_id
         or statement["algorithm"] != "ed25519"

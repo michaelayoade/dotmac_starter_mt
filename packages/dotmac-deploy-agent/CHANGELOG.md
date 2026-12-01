@@ -34,4 +34,10 @@
   `dotmac.deploy_target_materials/2` (AB9-A, vectors pending Control a19); the
   generic host attester and presentation through a sign-only OpenBao transit key
   (AB10-A, optional `[attester]` config table).
+- Vendors Control a19's `contract/target_api_v3.json` byte-identical (sha256
+  `ecff693f9c9f24409d2b0709cadefce4d61dbbd769ea0848633590e230c210b7`, Control #78 at
+  330518d3; DRAFT until a19 is released) and replays every section: the genuine pair,
+  all materials cases, all verification cases, the denied-key forms, key reuse and the
+  execution-facts schema. Documented divergences: expiry needs the run budget on top,
+  and the 60 s dispatch skew is tolerated.
 - Not published and not enrolled in any release lane.
