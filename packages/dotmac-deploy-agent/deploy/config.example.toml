@@ -12,7 +12,19 @@ cp_response_public_keys_b64url = ["<unpadded base64url 32-byte Ed25519 key>"]  #
 cp_spki_sha256 = ["<hex sha256 of the pinned CP SPKI>"]
 state_dir = "/var/lib/dotmac-deploy-agent/erp"
 deploy_dir = "/opt/dotmac/erp"
-foundation_argv = ["/opt/dotmac-deploy-agent/venv/bin/dotmac-deploy", "<arguments>"]
+# AB-14: EXACTLY this shape, nothing else (the agent refuses to start otherwise): one each of
+# --target (= target_ref), --authorization (under the agent run dir, never in an inbox) and
+# --provider dotmac-control-plane; no --previous-image, no --skip-backup, no abbreviations.
+foundation_argv = [
+  "/opt/dotmac-deploy-agent/venv/bin/dotmac-deploy",
+  "-f", "/opt/dotmac/erp/deploy/product.toml",          # under deploy_dir; the agent installs it
+  "deploy", "--execute",
+  "--provider", "dotmac-control-plane",
+  "--target", "erp/staging/host-a",                     # = target_ref
+  "--authorization", "/run/dotmac-deploy-agent/erp/deploy/authorization.json",
+  "--deploy-dir", "/opt/dotmac/erp",                    # = deploy_dir
+  "--lock-dir", "/var/lib/dotmac-deploy-agent/erp/lock",
+]
 openbao_url = "http://192.0.2.10:8200"       # over WireGuard only
 openbao_config_dir = "/etc/dotmac/openbao"            # authored, root-owned; the agent only checks and reports
 registry_binary = "/usr/local/libexec/dotmac/registry"

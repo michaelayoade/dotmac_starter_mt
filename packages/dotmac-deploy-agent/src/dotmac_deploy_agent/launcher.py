@@ -35,6 +35,7 @@ from .files import (
     require_private_dir,
     write_private,
 )
+from .foundation_argv import FoundationInputs, foundation_inputs
 from .job_delivery import (
     check_images_present,
     deliver_job_secret_id,
@@ -119,6 +120,8 @@ class Launcher:
         epoch: Callable[[], float] = time.time,
     ) -> None:
         self.config = config
+        #: AB-14: refused here, before any cycle, unless the argv is the governed one.
+        self.inputs: FoundationInputs = foundation_inputs(config)
         self.client = client
         self.runner = runner
         self.bao_transport = bao_transport

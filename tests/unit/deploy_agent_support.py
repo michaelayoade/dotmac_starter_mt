@@ -107,6 +107,23 @@ def write_identity(path: Path, key: Ed25519PrivateKey = DISPATCH_KEY) -> None:
     path.chmod(0o644)
 
 
+def governed_argv(
+    *, target_ref: str, deploy_dir: Path, runtime_root: Path, **replace: object
+) -> tuple[str, ...]:
+    """The AB-14 shape for a test host (documentation paths only)."""
+    product = target_ref.split("/")[0]
+    argv = [
+        "/usr/local/bin/dotmac-deploy",
+        "-f", str(deploy_dir / "deploy" / "product.toml"),
+        "deploy", "--execute",
+        "--provider", "dotmac-control-plane",
+        "--target", target_ref,
+        "--authorization", str(runtime_root / product / "deploy" / "authorization.json"),
+        "--deploy-dir", str(deploy_dir),
+    ]  # fmt: skip
+    return tuple(argv)
+
+
 def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
     tmp_path.mkdir(parents=True, exist_ok=True)
     root = tmp_path / "run"
@@ -131,7 +148,6 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
         "cp_spki_sha256": ("c" * 64,),
         "state_dir": state,
         "deploy_dir": app,
-        "foundation_argv": ("/usr/local/bin/foundation-run",),
         "openbao_url": "http://192.0.2.10:8200",
         "openbao_config_dir": bao_dir,
         "registry_binary": Path("/usr/local/bin/registry"),
@@ -158,6 +174,12 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
         "config_path": tmp_path / "config.toml",
     }
     values.update(overrides)
+    if "foundation_argv" not in values:
+        values["foundation_argv"] = governed_argv(
+            target_ref=str(values["target_ref"]),
+            deploy_dir=Path(str(values["deploy_dir"])),
+            runtime_root=Path(str(values["runtime_root"])),
+        )
     return AgentConfig(**values)  # type: ignore[arg-type]
 
 
