@@ -20,6 +20,7 @@ CODES: Final = frozenset(
         "materials_target_mismatch",
         "dispatch_identity_invalid",
         "dispatch_envelope_invalid",
+        "dispatch_statement_malformed",  # Control a19: signed but ill-typed statement
         "dispatch_signature_invalid",
         "dispatch_plan_mismatch",
         "dispatch_replayed",

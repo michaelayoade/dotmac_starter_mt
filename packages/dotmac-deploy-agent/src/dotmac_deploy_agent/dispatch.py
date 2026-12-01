@@ -260,10 +260,10 @@ def verify_dispatch(
         raise Refusal("dispatch_plan_mismatch")
     sequence, attempt = statement["execution_sequence"], statement["attempt_no"]
     if any(type(n) is not int or n < 1 for n in (sequence, attempt)):
-        raise Refusal("dispatch_envelope_invalid")
+        raise Refusal("dispatch_statement_malformed")
     operation = statement["operation"]
     if not isinstance(operation, str) or not operation:
-        raise Refusal("dispatch_envelope_invalid")
+        raise Refusal("dispatch_statement_malformed")
     return VerifiedDispatch(
         dispatch_id,
         plan_digest,

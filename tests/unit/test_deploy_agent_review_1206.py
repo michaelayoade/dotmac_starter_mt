@@ -262,3 +262,24 @@ def test_a_fifo_at_the_identity_path_refuses_instead_of_hanging(tmp_path: Path) 
 def test_the_unrelated_random_key_is_not_denied() -> None:
     raw = Ed25519PrivateKey.generate().public_key().public_bytes_raw()
     assert not wire.is_denied_public_key(wire.encode_b64url(raw))
+
+
+V1_DENIED = (
+    "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+    "Kay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc",
+)
+
+
+@pytest.mark.parametrize("key", [*V1_DENIED, *DENIED_IDENTITY])
+def test_the_v1_and_v3_denylists_are_one_combined_set(tmp_path: Path, key: str) -> None:
+    for spelling in spellings(key):
+        assert wire.is_denied_public_key(spelling), spelling
+    for purpose in ("deployment_dispatch", "deployment_authorization"):
+        path = tmp_path / f"{purpose}-{key[:4]}.json"
+        identity_file(path, key, purpose)
+        with pytest.raises(Refusal):
+            read_identity(path, owner_uid=os.geteuid(), purpose=purpose)
+    values = attester_values(tmp_path / "attester")
+    values["public_key_base64"] = std_of(key)
+    with pytest.raises(Refusal):
+        AttesterConfig.from_mapping(values)
