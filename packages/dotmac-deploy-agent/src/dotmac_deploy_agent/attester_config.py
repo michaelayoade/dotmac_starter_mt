@@ -29,12 +29,22 @@ from pathlib import Path
 from typing import Final
 
 from .refusal import Refusal
+from .wire import is_denied_public_key
 
 _NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}")
 _SEGMENT: Final = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _CRED: Final = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _B64URL: Final = re.compile(r"[A-Za-z0-9_-]{43}")
 _INSTANT: Final = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+#: Control's `target_api_v2.json` attestation_pair vector roots (public test roots):
+#: never an enrolled K-att, candidate root or K-pres. (They are not in the global deny
+#: set because that file lists one of them as an ACCEPTED PoP-key example.)
+_VECTOR_ROOTS: Final = frozenset(
+    {
+        "JUO5L_EJVRFHatyDadtt3JM2ZaEZeN2hQE7hBmypVZ0",
+        "F0VTtFbd38aQjsqxwQH-arIeK6oGF3lbfUOmNIKZP9U",
+    }
+)
 _KNOWN: Final = frozenset(
     {
         "host_id", "issuer", "key_id", "trust_root_version", "public_key_base64",
@@ -46,6 +56,14 @@ _KNOWN: Final = frozenset(
         "presentation_lifetime_seconds",
     }
 )  # fmt: skip
+
+
+def _is_vector_root(text: str) -> bool:
+    try:
+        raw = base64.b64decode(text, validate=True)
+    except ValueError:
+        raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=") in _VECTOR_ROOTS
 
 
 def _std_b64_32(value: object) -> str:
@@ -108,6 +126,16 @@ class AttesterConfig:
                 raise Refusal("attester_config_invalid")
         _std_b64_32(self.public_key_base64)
         _std_b64_32(self.candidate_public_key_base64)
+        # Published test keys authenticate nobody: never an enrolled root or K-pres.
+        if any(
+            is_denied_public_key(k) or _is_vector_root(k)
+            for k in (
+                self.public_key_base64,
+                self.candidate_public_key_base64,
+                self.presentation_public_key_b64url,
+            )
+        ):
+            raise Refusal("attester_config_invalid", "denied_public_key")
         if self.public_key_base64 == self.candidate_public_key_base64:
             raise Refusal("attester_config_invalid")  # two roots, two keys
         if not _B64URL.fullmatch(self.presentation_public_key_b64url):

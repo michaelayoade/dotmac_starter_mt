@@ -128,7 +128,9 @@ def read_identity(
     refused = Refusal(code)
     try:
         parent = os.lstat(path.parent)
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        descriptor = os.open(
+            path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        )
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise refused from None

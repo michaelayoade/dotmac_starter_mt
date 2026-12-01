@@ -85,6 +85,23 @@ REFUSED = {
     "authorization_traversal": lambda a: _swap(
         a, str(RUN / "deploy/authorization.json"), str(RUN / "deploy/../../x")
     ),
+    "authorization_is_params_env": lambda a: _swap(
+        a, str(RUN / "deploy/authorization.json"), str(RUN / "deploy/params.env")
+    ),
+    "authorization_is_prestate": lambda a: _swap(
+        a, str(RUN / "deploy/authorization.json"), str(RUN / "deploy/prestate.json")
+    ),
+    "authorization_is_private_candidate": lambda a: _swap(
+        a,
+        str(RUN / "deploy/authorization.json"),
+        str(RUN / "deploy/candidate-product.toml"),
+    ),
+    "authorization_in_credentials_dir": lambda a: _swap(
+        a, str(RUN / "deploy/authorization.json"), str(RUN / "credentials/a.json")
+    ),
+    "authorization_in_registry_dir": lambda a: _swap(
+        a, str(RUN / "deploy/authorization.json"), str(RUN / "registry/a.json")
+    ),
     "descriptor_outside_deploy_dir": lambda a: _swap(
         a, str(DEPLOY / "deploy/product.toml"), "/etc/product.toml"
     ),

@@ -945,9 +945,20 @@ class FakeFoundation:
         self.digest = "sha256:" + "4" * 64  # the statement's execution_plan_digest
         self.exit_code = 0
         self.raw: dict[str, bytes] = {}
+        #: What each call could see: the credentials directory listing and the
+        #: descriptor file's content at call time.
+        self.credential_listings: list[list[str] | None] = []
+        self.descriptors: list[str | None] = []
 
     def run(self, argv, *, env, timeout):  # type: ignore[no-untyped-def]
         self.calls.append((tuple(argv), dict(env)))
+        credentials = env.get("CREDENTIALS_DIRECTORY")
+        self.credential_listings.append(
+            sorted(os.listdir(credentials)) if credentials else None
+        )
+        self.descriptors.append(
+            Path(argv[argv.index("-f") + 1]).read_text() if "-f" in argv else None
+        )
         verb = next(
             (a for a in argv if a in ("observe-prestate", "execution-plan")), ""
         )
@@ -1036,6 +1047,7 @@ def make_rig(
         root_uid=os.geteuid(),
         epoch=lambda: epoch[0],
         foundation=foundation,
+        monotonic=lambda: epoch[0],
     )
     return Rig(
         config,

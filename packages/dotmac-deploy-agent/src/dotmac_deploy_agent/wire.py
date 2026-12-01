@@ -215,6 +215,11 @@ DENIED_PUBLIC_KEYS_B64URL: Final = frozenset(
     {
         "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
         "Kay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc",
+        # Control #78 (a19) `DENIED_IDENTITY_KEYS_B64U`: the vector file's authorization
+        # and dispatch identity seeds are public, so these authenticate nobody as a
+        # pinned AUTHORIZATION_/DISPATCH_VERIFICATION_IDENTITY (or as any key here).
+        "zRSzf5VulTGU_3-3Oz2B3MVh1hp1OAlLfD4aZD7l86o",
+        "T9CZzNR9eJPf6ewkQU7LDZtUICMqrTDZHEZb4zy-ZcQ",
     }
 )
 _DENIED_RAW: Final = frozenset(

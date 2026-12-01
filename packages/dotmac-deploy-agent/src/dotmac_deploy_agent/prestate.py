@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404 - argv list, shell=False, absolute executable
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -35,13 +36,17 @@ from typing import Final, Protocol
 from .canon import DIGEST, sha256_hex
 from .commands import MAX_OUTPUT, CommandResult
 from .config import AgentConfig
-from .files import remove_file, write_private
+from .files import ensure_private_dir, remove_file, write_private
 from .foundation_argv import PROVIDER, foundation_inputs
 from .refusal import Refusal
 from .release_inputs import MAX_TOML, inbox_dir, read_inbox_file
+from .systemd_creds import read_credential
 
 PRESTATE_TIMEOUT_SECONDS: Final = 300
 PRESTATE_FILE: Final = "prestate.json"
+#: The verified candidate, held privately in the agent run dir for the pre-lease plan
+#: check. It is written into `deploy_dir` only later, by `release_inputs.install`.
+PRIVATE_CANDIDATE: Final = "candidate-product.toml"
 _ROLE: Final = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _HEX64: Final = re.compile(r"[0-9a-f]{64}")
 _ENV_PATH: Final = "/usr/local/bin:/usr/bin:/bin"
@@ -160,7 +165,7 @@ def observe(
     runner: FoundationRun,
     *,
     descriptor: Path,
-    environ: Mapping[str, str],
+    env: Mapping[str, str],
 ) -> Prestate:
     """`dotmac-deploy -f <descriptor> observe-prestate --deploy-dir D --provider P`."""
     foundation_inputs(config)  # the argv itself must be the governed one
@@ -171,12 +176,7 @@ def observe(
         "--deploy-dir", str(config.deploy_dir),
         "--provider", PROVIDER,
     )  # fmt: skip
-    credentials = environ.get("CREDENTIALS_DIRECTORY")
-    result = runner.run(
-        argv,
-        env=foundation_env(config, credentials_directory=credentials),
-        timeout=PRESTATE_TIMEOUT_SECONDS,
-    )
+    result = runner.run(argv, env=env, timeout=PRESTATE_TIMEOUT_SECONDS)
     if result.exit_code != 0:
         raise Refusal("prestate_unavailable")
     return parse_prestate(result.stdout)
@@ -202,18 +202,33 @@ def attended_observe(
     )
     if sha256_hex(raw) != product_toml_sha256:
         raise Refusal("release_input_mismatch", "product_toml_sha256")
-    return observe(
-        config,
-        runner,
-        descriptor=directory / f"product-{product_toml_sha256}.toml",
-        environ=environ,
-    )
+    # M1: Foundation and the CP bindings get `pop-key` only, never the unit's whole
+    # credentials directory (delivery and attester secret_ids, the K-pres seed).
+    ensure_private_dir(config.run_dir)
+    narrowed = config.run_dir / "prestate-credentials"
+    shutil.rmtree(narrowed, ignore_errors=True)
+    ensure_private_dir(narrowed)
+    try:
+        write_private(
+            narrowed / "pop-key",
+            read_credential(environ, config.pop_key_credential, code="config_invalid"),
+            0o400,
+        )
+        return observe(
+            config,
+            runner,
+            descriptor=directory / f"product-{product_toml_sha256}.toml",
+            env=foundation_env(config, credentials_directory=str(narrowed)),
+        )
+    finally:
+        shutil.rmtree(narrowed, ignore_errors=True)
 
 
 def check_plan_digest(
     config: AgentConfig,
     runner: FoundationRun,
     *,
+    descriptor: Path,
     operation: str,
     expected_digest: str,
     dispatch_id: str,
@@ -225,7 +240,7 @@ def check_plan_digest(
     """AB8-P. Returns the observed digest or raises `execution_plan_drift`."""
     if operation not in ("deploy", "rollback") or not DIGEST.fullmatch(expected_digest):
         raise Refusal("execution_plan_drift")
-    inputs = foundation_inputs(config)
+    foundation_inputs(config)
     env = foundation_env(
         config,
         credentials_directory=credentials_directory,
@@ -233,13 +248,13 @@ def check_plan_digest(
         plan_digest=plan_digest,
         params_env=params_env,
     )
-    prestate = observe(config, runner, descriptor=inputs.descriptor, environ=env)
+    prestate = observe(config, runner, descriptor=descriptor, env=env)
     path = run_dir / PRESTATE_FILE
     write_private(path, prestate.canonical(), 0o400)
     try:
         argv = (
             _foundation(config),
-            "-f", str(inputs.descriptor),
+            "-f", str(descriptor),
             "execution-plan",
             "--target", config.target_ref,
             "--operation", operation,

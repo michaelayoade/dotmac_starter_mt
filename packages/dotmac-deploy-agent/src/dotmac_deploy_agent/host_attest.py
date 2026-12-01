@@ -40,7 +40,7 @@ import re
 import secrets
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, cast
@@ -109,9 +109,10 @@ class CandidateEvidence:
     wheel_sha256: str
     package: str
     version: str
-    k_pres: PopSigner
-    role_id: str
-    secret_id: str
+    #: Secrets and signing handles never reach a repr, a log or an observation.
+    k_pres: PopSigner = field(repr=False)
+    role_id: str = field(repr=False)
+    secret_id: str = field(repr=False)
 
     def as_details(self) -> dict[str, object]:
         return {
@@ -351,10 +352,42 @@ def prepare(
         raise Refusal("attester_unavailable") from None
     if not role_id or not secret_id:
         raise Refusal("attester_unavailable")
+    # Q-W3: K-pres is a SEPARATE key from the PoP key, and the attester credentials
+    # are not the delivery identity's (purpose separation).
+    reserved = {config.pop_key_credential, config.delivery_role_id_credential,
+                config.delivery_secret_id_credential}  # fmt: skip
+    if (
+        len(
+            reserved
+            & {
+                attester.presentation_key_credential,
+                attester.role_id_credential,
+                attester.secret_id_credential,
+            }
+        )
+        or len(
+            {
+                attester.presentation_key_credential,
+                attester.role_id_credential,
+                attester.secret_id_credential,
+            }
+        )
+        != 3
+    ):
+        raise Refusal("attester_config_invalid", "credential_reuse")
     k_pres = PopSigner.from_seed(attester.presentation_key_id, seed)
     k_pres.check_admissible()
     if k_pres.public_key_b64url != attester.presentation_public_key_b64url:
         raise Refusal("attester_config_invalid")
+    try:
+        pop = PopSigner.from_seed(
+            config.credential_id,
+            read_credential(environ, config.pop_key_credential, code="config_invalid"),
+        )
+    except Refusal:
+        pop = None
+    if pop is not None and pop.public_key_b64url == k_pres.public_key_b64url:
+        raise Refusal("attester_config_invalid", "presentation_key_is_pop_key")
     return CandidateEvidence(
         envelope=document,
         subject=subject,
@@ -434,7 +467,15 @@ def _digest_of(document: Mapping[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(canonical_json(document)).hexdigest()
 
 
-def attest(
+@dataclass(frozen=True)
+class SignedInstalled:
+    """The installed-host attestation for ONE dispatch, signed. Public values only."""
+
+    document: Mapping[str, Any]
+    expires_at: datetime
+
+
+def sign_installed(
     config: AgentConfig,
     evidence: CandidateEvidence,
     *,
@@ -442,33 +483,50 @@ def attest(
     authorization_expires_at: datetime,
     now: datetime,
     transport: Transport | None,
-) -> bytes:
-    """Sign and assemble the host-admission document for ONE dispatch."""
+) -> SignedInstalled:
+    """Sign the installed-host attestation through the transit key. Runs BEFORE the
+    lease (review H1): an OpenBao failure then costs nothing."""
     attester = config.attester
     if attester is None or transport is None:
         raise Refusal("attester_unavailable")
     now = now.astimezone(UTC).replace(microsecond=0)
-    not_after = _instant(attester.not_after)
     expires = min(
         now + timedelta(seconds=attester.max_validity_seconds),
         authorization_expires_at.astimezone(UTC),
-        not_after,
+        _instant(attester.not_after),
     ).replace(microsecond=0)
     if expires - now < MIN_REMAINING:
         raise _refused()
     unsigned = _installed_document(
         attester, evidence, dispatch_id=dispatch_id, issued=now, expires=expires
     )
-    message = canonical_json(unsigned)
     signer = TransitSigner(transport, attester, evidence.role_id, evidence.secret_id)
     try:
         signer.login()
-        signature = signer.sign(message)
+        signature = signer.sign(canonical_json(unsigned))
     finally:
         signer.revoke()
-    installed = {**unsigned, "signature": signature}
+    return SignedInstalled({**unsigned, "signature": signature}, expires)
 
-    lifetime = timedelta(seconds=attester.presentation_lifetime_seconds)
+
+def build_document(
+    config: AgentConfig,
+    evidence: CandidateEvidence,
+    signed: SignedInstalled,
+    *,
+    dispatch_id: str,
+    now: datetime,
+) -> bytes:
+    """The closed `HOST_ADMISSION_MATERIALS` document with a FRESH K-pres presentation
+    (local signature only; no OpenBao). Called as late as possible: the presentation
+    lives at most five minutes."""
+    attester = config.attester
+    if attester is None:
+        raise Refusal("attester_unavailable")
+    now = now.astimezone(UTC).replace(microsecond=0)
+    if signed.expires_at - now < MIN_REMAINING:
+        raise _refused()
+    installed = dict(signed.document)
     statement = {
         "schema": PRESENTATION_SCHEMA,
         "version": 1,
@@ -480,7 +538,9 @@ def attest(
         "candidate_attestation_envelope_digest": _digest_of(evidence.envelope),
         "installed_attestation_envelope_digest": _digest_of(installed),
         "issued_at": _format(now),
-        "expires_at": _format(now + lifetime),
+        "expires_at": _format(
+            now + timedelta(seconds=attester.presentation_lifetime_seconds)
+        ),
     }
     presentation = {
         "statement": statement,
@@ -495,6 +555,27 @@ def attest(
     return cast(
         "bytes", json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
     )
+
+
+def attest(
+    config: AgentConfig,
+    evidence: CandidateEvidence,
+    *,
+    dispatch_id: str,
+    authorization_expires_at: datetime,
+    now: datetime,
+    transport: Transport | None,
+) -> bytes:
+    """Both halves at once (tests and tools); the launcher splits them."""
+    signed = sign_installed(
+        config,
+        evidence,
+        dispatch_id=dispatch_id,
+        authorization_expires_at=authorization_expires_at,
+        now=now,
+        transport=transport,
+    )
+    return build_document(config, evidence, signed, dispatch_id=dispatch_id, now=now)
 
 
 def install(config: AgentConfig, document: bytes) -> Path:

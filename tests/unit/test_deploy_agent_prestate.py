@@ -20,6 +20,7 @@ from dotmac_deploy_agent.refusal import Refusal
 
 from tests.unit.deploy_agent_support import (
     Rig,
+    assert_nothing_spent,
     make_materials,
     make_rig,
     stage_release_drop,
@@ -35,13 +36,12 @@ def run(rig: Rig) -> tuple[str, str | None]:
 
 
 def no_secret_no_record_no_run(rig: Rig) -> None:
-    assert not any(p.endswith("/secret-id") for p in rig.bao.paths)
-    assert not rig.launcher.executed.seen("dispatch-1")
-    assert rig.runner.specs == []
+    """Review H1/(e): AB8-P runs BEFORE the lease, so a refusal is the full gate:
+    zero lease, transfer, mint, record, run and nothing in `deploy_dir`."""
+    assert_nothing_spent(rig)
     assert not (rig.config.deploy_run_dir / "prestate.json").exists()
-    # the host lease, if taken, was released with nothing mutated
-    releases = [p for e, p in rig.cp.lease_log if e == "lease/release"]
-    assert all(p["host_mutated"] is False for p in releases)
+    assert not (rig.config.deploy_run_dir / "candidate-product.toml").exists()
+    assert rig.cp.lease_log == []  # not even a standing or a release call
 
 
 def planned(rig: Rig) -> Rig:
@@ -64,10 +64,11 @@ def test_a_matching_digest_lets_the_cycle_run_and_foundation_is_asked_read_only(
     assert verbs == ["observe-prestate", "execution-plan"]
     observe_argv, observe_env = rig.foundation.calls[0]
     plan_argv, plan_env = rig.foundation.calls[1]
-    descriptor = str(rig.config.deploy_dir / "deploy/product.toml")
-    assert observe_argv[1:3] == ("-f", descriptor)
+    # review H1b: planned from the verified candidate held PRIVATELY in the run dir
+    private = str(rig.config.deploy_run_dir / "candidate-product.toml")
+    assert observe_argv[1:3] == ("-f", private)
+    assert plan_argv[1:3] == ("-f", private)
     assert "--provider" in observe_argv and "dotmac-control-plane" in observe_argv
-    assert plan_argv[1:3] == ("-f", descriptor)
     assert plan_argv[plan_argv.index("--target") + 1] == rig.config.target_ref
     assert plan_argv[plan_argv.index("--operation") + 1] == "deploy"
     assert plan_argv[plan_argv.index("--format") + 1] == "digest"
@@ -80,6 +81,35 @@ def test_a_matching_digest_lets_the_cycle_run_and_foundation_is_asked_read_only(
         rig.foundation.digest
     )
     assert not (rig.config.deploy_run_dir / "prestate.json").exists()
+
+
+def test_the_plan_is_checked_over_the_verified_candidate_held_privately(
+    tmp_path: Path,
+) -> None:
+    rig = planned(make_rig(tmp_path))
+    assert rig.foundation is not None
+    assert run(rig)[0] == "completed"
+    candidate = rig.foundation.descriptors[0]
+    assert candidate is not None
+    assert "127.0.0.1:5000/org/app@" in candidate  # derived: planned, not release ref
+    assert "registry.example.invalid" not in candidate
+    assert rig.foundation.descriptors[1] == candidate
+    assert not (rig.config.deploy_run_dir / "candidate-product.toml").exists()
+
+
+def test_a_deterministic_drift_is_not_repeated_on_every_poll(tmp_path: Path) -> None:
+    rig = planned(make_rig(tmp_path))
+    assert rig.foundation is not None
+    rig.foundation.digest = "sha256:" + "9" * 64
+    assert run(rig) == ("refused", "execution_plan_drift")
+    calls = len(rig.foundation.calls)
+    assert calls == 2
+    for _ in range(3):  # CP re-serves the same dispatch on every poll
+        assert run(rig) == ("refused", "execution_plan_drift")
+    assert len(rig.foundation.calls) == calls  # Foundation never ran again
+    assert rig.cp.lease_log == []
+    assert len(rig.cp.observations) == 1  # one refused observation, not four
+    assert_nothing_spent(rig)
 
 
 def test_the_prestate_file_handed_to_the_plan_renders_what_was_observed(
@@ -224,7 +254,10 @@ def test_observe_prestate_reads_the_bound_toml_by_sha_and_prints_the_document(
         str(rig.config.run_dir / "release" / f"product-{sha}.toml"),
     )
     assert argv[3] == "observe-prestate"
-    assert env["CREDENTIALS_DIRECTORY"] == rig.environ["CREDENTIALS_DIRECTORY"]
+    # M1: pop-key only, never the unit's whole credentials directory
+    assert rig.foundation.credential_listings == [["pop-key"]]
+    assert env["CREDENTIALS_DIRECTORY"] != rig.environ["CREDENTIALS_DIRECTORY"]
+    assert not (rig.config.run_dir / "prestate-credentials").exists()
     # read-only: nothing leased, minted, recorded or installed
     assert rig.cp.lease_log == [] and rig.bao.paths == []
     assert not (rig.config.deploy_dir / "deploy").exists()
@@ -317,3 +350,27 @@ def test_foundation_is_run_with_the_foundation_argv_executable(tmp_path: Path) -
         argv[0] == rig.config.foundation_argv[0] for argv, _ in rig.foundation.calls
     )
     assert os.path.isabs(rig.foundation.calls[0][0][0])
+
+
+def test_the_descriptor_digest_does_not_depend_on_the_file_path(tmp_path: Path) -> None:
+    """Review H1b [I]: AB8-P renders from a private copy, so the plan digest must not
+    depend on where Foundation read the descriptor from (`cmd_execution_plan` states
+    `descriptor_digest` from `spec.to_canonical_document()`, not from the path)."""
+    pytest.importorskip("dotmac_deployment_foundation")
+    from dotmac_deployment_foundation.spec import ProductDeploymentSpec
+
+    source = Path(__file__).resolve().parents[1] / (
+        "fixtures/foundation_live_instance/goldens/v1/descriptor.toml"
+    )
+    first, second = (
+        tmp_path / "a" / "deploy" / "product.toml",
+        tmp_path / "candidate.toml",
+    )
+    for target in (first, second):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(source.read_bytes())
+    digests = {
+        str(ProductDeploymentSpec.load(path).to_canonical_document().sha256_digest())
+        for path in (first, second)
+    }
+    assert len(digests) == 1

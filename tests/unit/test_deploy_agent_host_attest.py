@@ -2,12 +2,10 @@
 
 Refusal matrix. Two classes, stated honestly:
 
-* PRE-LEASE refusals (everything knowable from local files and credentials: the
-  candidate attestation, the installed wheel, the credentials, the target path):
-  `assert_nothing_spent` -- zero lease, transfer, mint, record, run, install.
-* SIGN-TIME refusals (OpenBao login/sign): they happen after the host lease was taken
-  and before any secret_id mint or `executed.record`, so the lease is released with
-  `host_mutated = false`; no mint, no record, no run, no document left behind.
+* every refusal below is PRE-LEASE: `assert_nothing_spent` -- zero lease, transfer,
+  mint, record, run and nothing installed in `deploy_dir`.
+* OpenBao refusals (login/sign): review H1 moved the transit signature before the
+  lease too, so they are the same full gate. Only the local K-pres presentation is late.
 
 Throwaway keys, documentation values only.
 """
@@ -248,15 +246,11 @@ def refused_before_the_lease(fx: Fixture, code: str) -> None:
 
 
 def no_mint_record_run_or_document(fx: Fixture) -> None:
-    rig = fx.rig
-    assert not any(p.endswith("/secret-id") for p in rig.bao.paths)
-    assert not rig.launcher.executed.seen(DISPATCH)
-    assert rig.runner.specs == []
-    assert not admission_path(rig).exists()
-    assert not (rig.config.deploy_run_dir / "authorization.json").exists()
-    assert all(
-        p["host_mutated"] is False for e, p in rig.cp.lease_log if e == "lease/release"
-    )
+    """Review H1/(e): the transit signature is taken BEFORE the lease, so an OpenBao
+    refusal is the full gate (zero lease, transfer, mint, record, run, install)."""
+    assert_nothing_spent(fx.rig, DISPATCH)
+    assert not admission_path(fx.rig).exists()
+    assert fx.rig.cp.lease_log == []
 
 
 # -- the happy path and what it produces --------------------------------------
@@ -735,7 +729,7 @@ def test_the_two_roots_may_not_share_a_key(tmp_path: Path) -> None:
     assert caught.value.code == "attester_config_invalid"
 
 
-# -- sign-time refusals: after the lease, before any mint or record ------------
+# -- OpenBao refusals: now ALSO before the lease (review H1a) ------------------
 
 
 def sign_time(fx: Fixture, code: str) -> None:

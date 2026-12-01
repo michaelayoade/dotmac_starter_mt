@@ -430,3 +430,11 @@ def test_the_agent_and_foundation_canonical_evidence_bytes_agree() -> None:
         canonical_json(document)
         == ReleaseEvidenceV1.from_document(document).canonical_bytes()
     )
+
+
+def test_a_toml_datetime_is_a_refusal_not_a_crash(tmp_path: Path) -> None:
+    """Review L4: `tomllib` yields datetimes that `json.dumps` cannot encode."""
+    text = bound_toml(
+        release_ref_of(base_images()), extra="released = 2027-01-06T12:00:00Z\n"
+    )
+    refused_with(with_toml(tmp_path, text), "release_input_derivation_refused")

@@ -82,7 +82,12 @@ from .params import (
     render_digest,
     write_params_env,
 )
-from .prestate import FoundationRun, SubprocessFoundation, check_plan_digest
+from .prestate import (
+    PRIVATE_CANDIDATE,
+    FoundationRun,
+    SubprocessFoundation,
+    check_plan_digest,
+)
 from .reconcile import reconcile_observation
 from .refusal import Refusal
 from .report_state import SeenStore
@@ -122,6 +127,7 @@ class Launcher:
         root_uid: int = 0,
         epoch: Callable[[], float] = time.time,
         foundation: FoundationRun | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.config = config
         #: AB8: the one seam through which Foundation's read-only commands run.
@@ -148,9 +154,13 @@ class Launcher:
         self._refusals_reported = SeenStore(config.state_dir, "refusals_reported")
         self._reconcile_posted = SeenStore(config.state_dir, "reconcile_posted")
         self._interrupted: str | None = None
-        #: `time.time` when the materials reply arrived: CP's signed `store_now` plus
+        #: `time.monotonic` when the materials reply arrived: CP's `store_now` plus
         #: the time since is the agent's reading of CP time (AB10 lifetimes).
-        self._fetched_epoch: float = 0.0
+        self._fetched_mono: float = 0.0
+        self.monotonic = monotonic
+        #: Dispatches whose plan digest already drifted: refused before any lease or
+        #: Foundation run on later polls (a refused dispatch is re-served).
+        self._drifted = SeenStore(config.state_dir, "plan_drift")
 
     # -- housekeeping ------------------------------------------------------
     def _prepare_dirs(self) -> None:
@@ -183,12 +193,13 @@ class Launcher:
         """The pair (and the host-admission document, AB10-A) grant one execution:
         neither outlives the cycle."""
         remove_file(self.inputs.authorization)
+        remove_file(self.config.deploy_run_dir / PRIVATE_CANDIDATE)
         owned = host_attest.owned_path(self.config)
         if owned is not None:
             remove_file(owned)
 
     def _cp_now(self, store_now: datetime) -> datetime:
-        return store_now + timedelta(seconds=self.epoch() - self._fetched_epoch)
+        return store_now + timedelta(seconds=self.monotonic() - self._fetched_mono)
 
     def purge_stale_jobs(self) -> None:
         """A7, at agent start: a crash mid-job leaves a `secret_id` file and maybe
@@ -358,7 +369,7 @@ class Launcher:
         reply = self.client.materials()
         if reply is None:
             return CycleResult("idle")
-        self._fetched_epoch = self.epoch()
+        self._fetched_mono = self.monotonic()
         try:
             materials = parse_materials(
                 reply.document,
@@ -512,6 +523,8 @@ class Launcher:
             self.executed.refuse_replay(materials.dispatch_id)
             order = (materials.execution_sequence, materials.attempt_no)
             self.executed.refuse_superseded(order)
+            if self._drifted.seen(materials.dispatch_id, "execution_plan_drift"):
+                raise Refusal("execution_plan_drift")  # decided on an earlier poll
             refuse_preexisting_overrides(self.config.deploy_dir)
             planned = canonical_render(materials.params, materials.app_image)
             if render_digest(planned) != materials.params_env_digest:
@@ -538,6 +551,62 @@ class Launcher:
                 root_uid=self.root_uid,
             )
             host_attest.check_target(self.config)
+            # AB10-A (review H1): the transit signature is taken BEFORE the lease, so
+            # OpenBao being down or refusing costs nothing.
+            signed = (
+                host_attest.sign_installed(
+                    self.config,
+                    host_evidence,
+                    dispatch_id=materials.dispatch_id,
+                    authorization_expires_at=authorization.expires_at,
+                    now=self._cp_now(reply.store_now),
+                    transport=self.bao_transport,
+                )
+                if host_evidence is not None
+                else None
+            )
+            # AB8-P (review H1b): the plan Foundation will render, from the VERIFIED
+            # candidate held privately in the run dir and a fresh prestate, must be the
+            # plan Control signed. Nothing is leased, transferred, installed in
+            # `deploy_dir`, minted or recorded until it passes.
+            if materials.operation == "deploy":
+                write_private(
+                    deploy_run_dir / PRIVATE_CANDIDATE, release.candidate, 0o400
+                )
+                early_params = write_params_env(deploy_run_dir, planned)
+                if host_evidence is not None and signed is not None:
+                    # The bindings' fresh facts may resolve through the admission
+                    # document; it is re-issued (fresh presentation) before the record.
+                    host_attest.install(
+                        self.config,
+                        host_attest.build_document(
+                            self.config,
+                            host_evidence,
+                            signed,
+                            dispatch_id=materials.dispatch_id,
+                            now=self._cp_now(reply.store_now),
+                        ),
+                    )
+                try:
+                    check_plan_digest(
+                        self.config,
+                        self.foundation,
+                        descriptor=deploy_run_dir / PRIVATE_CANDIDATE,
+                        operation=materials.operation,
+                        expected_digest=materials.execution_plan_digest,
+                        dispatch_id=materials.dispatch_id,
+                        plan_digest=materials.plan_digest,
+                        params_env=early_params,
+                        credentials_directory=str(self._prepare_run_credentials()),
+                        run_dir=deploy_run_dir,
+                    )
+                except Refusal as drift:
+                    if drift.code == "execution_plan_drift":
+                        self._drifted.remember(
+                            materials.dispatch_id, "execution_plan_drift"
+                        )
+                    raise
+                details["execution_plan_digest"] = materials.execution_plan_digest
 
             # Order (DESIGN-rev3 2.6.2): acquire, transfer, render, deliver, run.
             lease = self.lease.acquire(
@@ -562,43 +631,26 @@ class Launcher:
             self.lease.run_budget(
                 lease, configured_seconds=self.config.foundation_timeout_seconds
             )
+            # AB10-A, as late as possible (the presentation lives five minutes): a
+            # fresh K-pres presentation over the already-signed attestation.
+            if host_evidence is not None and signed is not None:
+                host_attest.install(
+                    self.config,
+                    host_attest.build_document(
+                        self.config,
+                        host_evidence,
+                        signed,
+                        dispatch_id=materials.dispatch_id,
+                        now=self._cp_now(reply.store_now),
+                    ),
+                )
+                details["host_admission"] = host_evidence.as_details()
+
             params_file = write_params_env(deploy_run_dir, planned)
             release_inputs.install(self.config, release)
             details["release_inputs"] = release.as_details()
             authorization_inputs.install(self.config, authorization)
             details["authorization"] = authorization.as_details()
-            # AB8-P: the plan Foundation will render on this host, from the INSTALLED
-            # candidate and a fresh prestate, must be the plan Control signed. Before
-            # any secret_id mint and before `executed.record`.
-            if materials.operation == "deploy":
-                check_plan_digest(
-                    self.config,
-                    self.foundation,
-                    operation=materials.operation,
-                    expected_digest=materials.execution_plan_digest,
-                    dispatch_id=materials.dispatch_id,
-                    plan_digest=materials.plan_digest,
-                    params_env=params_file,
-                    credentials_directory=str(self._prepare_run_credentials()),
-                    run_dir=deploy_run_dir,
-                )
-                details["execution_plan_digest"] = materials.execution_plan_digest
-            # AB10-A, as late as possible (the presentation lives five minutes): the
-            # installed-host attestation for THIS dispatch, then the presentation.
-            if host_evidence is not None:
-                host_attest.install(
-                    self.config,
-                    host_attest.attest(
-                        self.config,
-                        host_evidence,
-                        dispatch_id=materials.dispatch_id,
-                        authorization_expires_at=authorization.expires_at,
-                        now=self._cp_now(reply.store_now),
-                        transport=self.bao_transport,
-                    ),
-                )
-                details["host_admission"] = host_evidence.as_details()
-
             legacy_file: Path | None = None
             if materials.legacy is not None:
                 legacy_file = prepare_legacy(
@@ -792,6 +844,18 @@ class Launcher:
                 root_uid=self.root_uid,
             )
             host_attest.check_target(self.config)
+            signed = (
+                host_attest.sign_installed(
+                    self.config,
+                    host_evidence,
+                    dispatch_id=materials.dispatch_id,
+                    authorization_expires_at=authorization.expires_at,
+                    now=self._cp_now(store_now),
+                    transport=self.bao_transport,
+                )
+                if host_evidence is not None
+                else None
+            )
 
             # R8-I2: the clock is read BEFORE the request, so the lease end is never
             # overestimated by the round trip.
@@ -808,24 +872,23 @@ class Launcher:
             }
             params_file = write_params_env(deploy_run_dir, planned)
             write_private(job_params, job_lines, 0o400)
-            release_inputs.install(self.config, release)
-            details["release_inputs"] = release.as_details()
-            authorization_inputs.install(self.config, authorization)
-            details["authorization"] = authorization.as_details()
-            if host_evidence is not None:
+            if host_evidence is not None and signed is not None:
                 host_attest.install(
                     self.config,
-                    host_attest.attest(
+                    host_attest.build_document(
                         self.config,
                         host_evidence,
+                        signed,
                         dispatch_id=materials.dispatch_id,
-                        authorization_expires_at=authorization.expires_at,
                         now=self._cp_now(store_now),
-                        transport=self.bao_transport,
                     ),
                 )
                 details["host_admission"] = host_evidence.as_details()
 
+            release_inputs.install(self.config, release)
+            details["release_inputs"] = release.as_details()
+            authorization_inputs.install(self.config, authorization)
+            details["authorization"] = authorization.as_details()
             self.executed.record(materials.dispatch_id, order)  # before the mint
             secrets_dir = deploy_run_dir
             secret_files: tuple[str, ...] = ()

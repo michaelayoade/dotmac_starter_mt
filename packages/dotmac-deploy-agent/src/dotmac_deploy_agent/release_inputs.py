@@ -167,9 +167,13 @@ def _derive(
         reparsed = tomllib.loads(derived)
     except tomllib.TOMLDecodeError:
         raise Refusal("release_input_derivation_refused") from None
-    expected = json.loads(json.dumps(parsed))
-    expected["image"]["reference"] = planned_ref
-    if json.loads(json.dumps(reparsed)) != expected:
+    try:  # a TOML datetime is not JSON: refused, not a crash (review L4)
+        expected = json.loads(json.dumps(parsed))
+        expected["image"]["reference"] = planned_ref
+        same = json.loads(json.dumps(reparsed)) == expected
+    except (TypeError, ValueError):
+        raise Refusal("release_input_derivation_refused") from None
+    if not same:
         raise Refusal("release_input_derivation_refused")
     return derived.encode("utf-8")
 

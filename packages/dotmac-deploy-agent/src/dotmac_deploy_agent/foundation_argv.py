@@ -37,6 +37,13 @@ _ONCE: Final = frozenset({"--execute", *_VALUE_FLAGS})
 #: Inbox directories under the run directory: the authorization file never lives
 #: where an attended drop could overwrite or be overwritten by it.
 INBOX_NAMES: Final = ("images", "release")
+#: Names the agent itself writes in its run directory: the pair may never be one.
+RESERVED_NAMES: Final = frozenset(
+    {
+        "params.env", "job-params.env", "prestate.json", "candidate-product.toml",
+        "host-admission.json", "last_app_image", "credentials", "registry",
+    }
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -106,7 +113,15 @@ def check_foundation_argv(
     if not _under(descriptor, deploy_dir):
         raise Refusal("config_invalid", "argv_descriptor")
     authorization = _clean_absolute(seen["--authorization"])
-    if not _under(authorization, run_dir) or any(
+    if (
+        not _under(authorization, run_dir)
+        or authorization.name in RESERVED_NAMES
+        or any(
+            p.name in RESERVED_NAMES
+            for p in authorization.parents
+            if p != run_dir and run_dir in p.parents
+        )
+    ) or any(
         authorization == run_dir / name or run_dir / name in authorization.parents
         for name in INBOX_NAMES
     ):
