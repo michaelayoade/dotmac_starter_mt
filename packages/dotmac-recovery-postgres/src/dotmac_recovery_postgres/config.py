@@ -30,6 +30,7 @@ __all__ = [
     "load_config",
     "read_single_recipient",
     "require_private_directory",
+    "require_private_parent",
     "require_trusted_file",
     "validate_identifier",
     "validate_name",
@@ -241,10 +242,11 @@ def read_single_recipient(path: Path, *, trusted_uid: int) -> str:
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.strip().startswith("#")
     ]
-    if len(lines) != 1 or not re.fullmatch(r"age1[0-9a-z]{50,}", lines[0]):
+    if len(lines) != 1 or not re.fullmatch(r"age1[02-9ac-hj-np-z]{58}", lines[0]):
         raise errors.refuse(
             errors.CONFIG_INVALID,
-            "the recipients file must hold exactly one native age recipient",
+            "the recipients file must hold exactly one native X25519 age recipient "
+            "(no plugin recipient)",
         )
     return lines[0]
 
@@ -338,3 +340,9 @@ def load_config(
         **optional_paths,
         **scalars,
     )
+
+
+def require_private_parent(path: Path, *, trusted_uid: int, what: str) -> None:
+    """The directory holding a file read by PATH must itself be private, so the
+    file cannot be swapped between its check and its use."""
+    require_private_directory(path.parent, trusted_uid=trusted_uid, what=what)

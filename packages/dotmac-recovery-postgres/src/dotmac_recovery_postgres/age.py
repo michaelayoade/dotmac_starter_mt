@@ -36,21 +36,24 @@ class Age:
         return done.stdout.decode("utf-8", errors="replace").strip()[:64]
 
     def encrypt_process(
-        self, recipients_file: Path, out: IO[bytes] | int
+        self, recipient: str, out: IO[bytes] | int
     ) -> subprocess.Popen[bytes]:
-        """`age -R <recipients>` reading stdin, writing ciphertext to `out`."""
+        """`age -r <recipient>` reading stdin, writing ciphertext to `out`.
+
+        The ALREADY-VALIDATED public recipient is passed by value, so no file is
+        re-opened between its check and its use."""
         return subprocess.Popen(  # noqa: S603  # nosec B603 -- argv list, shell=False
-            [self._binary, "-R", str(recipients_file)],
+            [self._binary, "-r", recipient],
             stdin=subprocess.PIPE,
             stdout=out,
             stderr=subprocess.PIPE,
         )
 
-    def encrypt_bytes(self, data: bytes, recipients_file: Path, out_path: Path) -> None:
+    def encrypt_bytes(self, data: bytes, recipient: str, out_path: Path) -> None:
         fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(fd, "wb") as handle:
-                process = self.encrypt_process(recipients_file, handle)
+                process = self.encrypt_process(recipient, handle)
                 assert process.stdin is not None and process.stderr is not None  # nosec B101
                 drain = Drain(process.stderr)
                 try:

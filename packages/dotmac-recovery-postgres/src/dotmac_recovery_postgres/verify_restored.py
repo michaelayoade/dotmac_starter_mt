@@ -25,7 +25,13 @@ from .age import Age
 from .bundle import locate_bundle, read_source_evidence, verify_bundle
 from .capture import READ_ONLY_ENV, psql_argv
 from .catalog import read_catalog, shape_evidence
-from .config import RecoveryConfig, require_private_directory, validate_name
+from .config import (
+    RecoveryConfig,
+    require_private_directory,
+    require_private_parent,
+    require_trusted_file,
+    validate_name,
+)
 from .runtime import ContainerExec, PsqlSession
 
 __all__ = ["VerifyResult", "verify_restored"]
@@ -60,6 +66,15 @@ def verify_restored(
     )
     if config.identity_file is None:
         raise errors.refuse(errors.CONFIG_INVALID, "identity_file is required")
+    require_trusted_file(
+        config.identity_file,
+        trusted_uid=trusted_uid,
+        what="identity file",
+        private=True,
+    )
+    require_private_parent(
+        config.identity_file, trusted_uid=trusted_uid, what="identity directory"
+    )
     location = locate_bundle(config.bundle_root, manifest)
     source = read_source_evidence(verify_bundle(age, config.identity_file, location))
     session = PsqlSession(

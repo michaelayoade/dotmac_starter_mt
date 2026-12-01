@@ -93,8 +93,9 @@ packet reads G-8 (including the lease) immediately before `capture --apply`.
 ### Custody checks
 
 The recipients file must be owned by the trusted owner, not group/world
-writable, and hold exactly one native age recipient, which is recorded in the
-custody record. The identity file must be owned by the trusted owner with no
+writable, and hold exactly one native X25519 age recipient (no plugin recipient). That
+recipient is passed to `age -r` by value, so the file is never re-opened, and is
+recorded in the custody record. The identity's directory must be private. The identity file must be owned by the trusted owner with no
 group/other access. Run-time env-files live in a private `0700` subdirectory of
 `run_dir`. `pg_dump` and the catalogue session carry a lock timeout
 (`capture_lock_wait_timeout_seconds`, default 60). `verify-restored` requires

@@ -35,6 +35,7 @@ from .config import (
     RecoveryConfig,
     load_config,
     require_private_directory,
+    require_private_parent,
     require_trusted_file,
 )
 from .docker_guard import DockerGuard, Runner, default_runner
@@ -87,6 +88,9 @@ def build_recovery_session(
     require_trusted_file(
         cfg.identity_file, trusted_uid=trusted_uid, what="identity file", private=True
     )
+    require_private_parent(
+        cfg.identity_file, trusted_uid=trusted_uid, what="identity directory"
+    )
     require_private_directory(
         cfg.bundle_root, trusted_uid=trusted_uid, what="bundle root"
     )
@@ -111,6 +115,7 @@ def build_recovery_session(
         run_id=run_id or secrets.token_hex(6),
         denied=cfg.denied_names,
         runner=runner,
+        env_dir=cfg.run_dir / "dotmac-recovery-postgres",
     )
     bundle = location.mapping()
     effects = DockerRecoveryEffects(

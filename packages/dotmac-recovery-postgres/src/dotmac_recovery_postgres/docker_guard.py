@@ -16,9 +16,11 @@ port.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess  # nosec B404 -- argv lists, shell=False
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Final
 
 from . import errors
@@ -124,6 +126,7 @@ class DockerGuard:
         run_id: str,
         denied: frozenset[str],
         runner: Runner = default_runner,
+        env_dir: Path | None = None,
     ) -> None:
         if not _RUN_ID.fullmatch(run_id):
             raise errors.refuse(errors.CONFIG_INVALID, "run id is malformed")
@@ -131,6 +134,8 @@ class DockerGuard:
         self.run_id = run_id
         self._denied = denied
         self._runner = runner
+        self._env_dir = env_dir
+        self._created_volumes: set[str] = set()
         self.label = f"{LABEL_KEY}={run_id}"
         self.prefix = f"{NAME_PREFIX}{run_id}-"
 
@@ -185,10 +190,12 @@ class DockerGuard:
             raise errors.refuse(errors.OBJECT_NOT_OURS, "no object named")
         for name in names:
             self._require_ours(name)
-        if verb == ("volume", "create") and f"{LABEL_KEY}={self.run_id}" not in rest:
-            raise errors.refuse(
-                errors.OBJECT_NOT_OURS, "a volume must carry the run label"
-            )
+        if verb == ("volume", "create"):
+            if f"{LABEL_KEY}={self.run_id}" not in rest:
+                raise errors.refuse(
+                    errors.OBJECT_NOT_OURS, "a volume must carry the run label"
+                )
+            self._created_volumes.update(names)
 
     def _positionals(
         self, rest: Sequence[str], *, skip_after_container: bool
@@ -286,6 +293,8 @@ class DockerGuard:
                 raise errors.refuse(
                     errors.OBJECT_NOT_OURS, "only no-new-privileges is permitted"
                 )
+        elif flag == "--env-file":
+            self._check_env_file(value)
         elif flag == "--mount":
             # a named volume of THIS run only: never a bind, tmpfs or host path
             fields = dict(
@@ -301,6 +310,27 @@ class DockerGuard:
                     "only a named volume of this run may be mounted",
                 )
             self._require_ours(fields["src"])
+            if fields["src"] not in self._created_volumes:
+                # docker would auto-create an UNLABELLED volume for an unknown
+                # name, which the label-filtered residue count would not see.
+                raise errors.refuse(
+                    errors.OBJECT_NOT_OURS,
+                    "a mount may name only a volume this run created and labelled",
+                )
+
+    def _check_env_file(self, value: str) -> None:
+        if self._env_dir is None:
+            raise errors.refuse(errors.OBJECT_NOT_OURS, "--env-file is not permitted")
+        path = Path(value)
+        if (
+            not path.is_absolute()
+            or ".." in path.parts
+            or os.path.realpath(path.parent) != os.path.realpath(self._env_dir)
+        ):
+            raise errors.refuse(
+                errors.OBJECT_NOT_OURS,
+                "--env-file must sit directly inside the run's private directory",
+            )
 
     # ── execution ───────────────────────────────────────────────────────────
 

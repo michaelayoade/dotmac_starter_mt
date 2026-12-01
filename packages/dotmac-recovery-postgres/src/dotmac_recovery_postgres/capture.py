@@ -279,7 +279,7 @@ def capture(
                 env=READ_ONLY_ENV,
                 stdin=subprocess.DEVNULL,
             )
-            consumer = age.encrypt_process(config.recipient_file, handle)
+            consumer = age.encrypt_process(recipient, handle)
             result = pump(producer, consumer)
         if result.producer_status != 0 or result.consumer_status != 0:
             raise errors.refuse(
@@ -335,9 +335,7 @@ def capture(
 
         # 6. encrypt the remaining components.
         for component, data in plaintexts.items():
-            age.encrypt_bytes(
-                data, config.recipient_file, component_path(staging, component)
-            )
+            age.encrypt_bytes(data, recipient, component_path(staging, component))
         for component in REQUIRED_COMPONENTS:
             path = component_path(staging, component)
             ciphertext[component.value] = {
@@ -371,7 +369,7 @@ def capture(
                 "globals_format": "SQL (pg_dumpall --globals-only --no-role-passwords)",
                 "catalog_format": "JSON",
             },
-            "recipient_file_sha256": _sha256_file(config.recipient_file),
+            "recipient_sha256": hashlib.sha256(recipient.encode()).hexdigest(),
             "recipient": recipient,
             "excluded_superusers": list(shaped.excluded_superusers),
             "dropped_global_statements": filtered.dropped_statements,

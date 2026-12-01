@@ -211,3 +211,21 @@ def test_verify_restored_requires_a_descriptor_or_an_explicit_opt_out(capsys):
             ["verify-restored", "--manifest", "m", "--database", "d",
              "--descriptor", "x", "--no-isolation-checks"]
         )  # fmt: skip
+
+
+def test_only_native_x25519_recipients_are_accepted(tmp_path):
+    from dotmac_recovery_postgres.config import read_single_recipient
+
+    path = tmp_path / "r.txt"
+    for bad in (
+        "age1yubikey1" + "q" * 50,  # a plugin recipient
+        "age1" + "q" * 57,
+        "age1" + "b" * 58,  # 'b' is outside the bech32 alphabet
+        "ssh-ed25519 AAAA",
+    ):
+        path.write_text(bad + "\n")
+        path.chmod(0o600)
+        with pytest.raises(errors.RecoveryRefused):
+            read_single_recipient(path, trusted_uid=os.getuid())
+    path.write_text("# comment\nage1" + "q" * 58 + "\n")
+    assert read_single_recipient(path, trusted_uid=os.getuid()).startswith("age1")

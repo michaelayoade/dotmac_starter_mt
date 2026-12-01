@@ -187,7 +187,7 @@ def test_a_swapped_but_validly_encrypted_component_fails_the_plaintext_digest(en
     manifest = load_manifest((directory / "manifest.json").read_bytes())
     path = component_path(directory, BundleComponent.EXTENSIONS)
     path.unlink()
-    env.age.encrypt_bytes(b'{"extensions":[]}', env.recipients, path)
+    env.age.encrypt_bytes(b'{"extensions":[]}', env.recipient, path)
     import hashlib
 
     custody = json.loads((directory / "custody.json").read_text())
@@ -368,3 +368,43 @@ def test_capture_apply_refuses_when_no_quiescence_path_is_configured(env):
     assert raised.value.code == errors.NOT_QUIESCENT
     assert env.exec.calls == []
     env.capture(apply=False)  # a dry run still reports, naming the count
+
+
+def test_age_receives_the_checked_recipient_by_value_never_a_path(env, monkeypatch):
+    seen = []
+    original = type(env.age).encrypt_process
+
+    def spy(self, recipient, out):
+        seen.append(recipient)
+        return original(self, recipient, out)
+
+    monkeypatch.setattr(type(env.age), "encrypt_process", spy)
+    env.capture()
+    assert seen and set(seen) == {env.recipient}
+    assert not any("/" in r for r in seen)
+
+
+def test_an_identity_in_a_directory_open_to_others_is_refused(env, tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    moved = shared / "identity.txt"
+    moved.write_bytes(env.identity.read_bytes())
+    moved.chmod(0o600)
+    os.chmod(shared, 0o777)  # noqa: S103 - the unsafe mode IS the test
+    import dataclasses
+
+    from dotmac_recovery_postgres.verify_restored import verify_restored
+
+    env.capture()
+    manifest = load_manifest((next(env.root.iterdir()) / "manifest.json").read_bytes())
+    config = dataclasses.replace(env.config, identity_file=moved)
+    with pytest.raises(errors.RecoveryRefused) as raised:
+        verify_restored(
+            config,
+            manifest,
+            database="x",
+            exec_=env.exec,
+            age=env.age,
+            trusted_uid=os.getuid(),
+        )
+    assert raised.value.code == errors.BUNDLE_ROOT_UNSAFE

@@ -626,10 +626,13 @@ def test_guard_refuses_host_mounts_host_network_and_other_privilege_flags():
     ):
         with pytest.raises(errors.RecoveryRefused):
             g.validate([*base, *extra, "img"])
-    g.validate(
-        [*base, "--mount", f"type=volume,src={g.name('d')},dst=/data",
-         "--cap-add", "CHOWN", "--cap-drop", "ALL", "img"]
-    )  # fmt: skip
+    # a mount of a volume this run has NOT created is refused (docker would
+    # auto-create it unlabelled), and is allowed once it was created and labelled
+    mount = ["--mount", f"type=volume,src={g.name('d')},dst=/data"]
+    with pytest.raises(errors.RecoveryRefused):
+        g.validate([*base, *mount, "img"])
+    g.validate(["volume", "create", "--label", g.label, g.name("d")])
+    g.validate([*base, *mount, "--cap-add", "CHOWN", "--cap-drop", "ALL", "img"])
 
 
 def test_an_identity_readable_by_others_is_refused_before_any_docker_call(env):
@@ -657,3 +660,24 @@ def test_a_run_directory_open_to_others_is_refused(rehearsal):
         session.effects.create_fresh_target(major_version=16)
     assert raised.value.code == errors.BUNDLE_ROOT_UNSAFE
     assert rehearsal.fake.created() == []
+
+
+def test_env_file_must_sit_inside_the_runs_private_directory(tmp_path):
+    inside = tmp_path / "run" / "dotmac-recovery-postgres"
+    inside.mkdir(parents=True)
+    g = DockerGuard(
+        "docker", run_id=RUN, denied=DENIED, runner=lambda a, d: None, env_dir=inside
+    )
+    base = ["run", "-d", "--name", g.name("x"), "--label", g.label, "--network", "none"]
+    g.validate([*base, "--env-file", str(inside / "x.env"), "img"])
+    for bad in (
+        str(tmp_path / "other.env"),
+        str(inside / ".." / "other.env"),
+        str(inside / "sub" / "x.env"),
+        "relative.env",
+        "/etc/shadow",
+    ):
+        with pytest.raises(errors.RecoveryRefused):
+            g.validate([*base, "--env-file", bad, "img"])
+    with pytest.raises(errors.RecoveryRefused):
+        guard().validate([*base, "--env-file", str(inside / "x.env"), "img"])

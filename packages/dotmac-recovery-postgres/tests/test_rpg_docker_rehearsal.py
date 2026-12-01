@@ -557,7 +557,9 @@ def _forge_bundle_with_planted_privilege(rig: Rig, tmp_path: Path) -> Path:
     path = component_path(target, BundleComponent.OBJECT_PRIVILEGES)
     path.unlink()
     age.encrypt_bytes(
-        documents[BundleComponent.OBJECT_PRIVILEGES], rig.recipients, path
+        documents[BundleComponent.OBJECT_PRIVILEGES],
+        rig.recipients.read_text().strip(),
+        path,
     )
     custody = json.loads((target / "custody.json").read_text())
     custody["manifest_digest"] = manifest.sha256_digest()

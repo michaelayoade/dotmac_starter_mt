@@ -105,6 +105,7 @@ class Env:
         shutil.copyfile(age_pair[0], self.recipients)
         shutil.copyfile(age_pair[1], self.identity)
         self.identity.chmod(0o600)
+        self.recipient = self.recipients.read_text().strip()
         self.recipients.chmod(0o600)
         self.root = tmp_path / "bundles"
         self.root.mkdir(mode=0o700)
