@@ -513,6 +513,7 @@ INTERNAL_MODULES: frozenset[str] = frozenset(
         "dotmac_kernel._identity_persistence",
         "dotmac_kernel._transactions",
         "dotmac_kernel.display",
+        "dotmac_kernel.effective_routes",
         "dotmac_kernel.middleware",
         "dotmac_kernel.route_metadata",
         "dotmac_kernel.web_runtime",
