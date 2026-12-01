@@ -66,6 +66,8 @@ __all__ = [
     "build_client_argv",
     "capture_client_backup",
     "client_preflight",
+    "client_network_name",
+    "NETWORK_REFUSAL",
     "pg_env_from_dsn",
     "read_recipients",
     "verify_age_backup",
@@ -86,6 +88,8 @@ _AGE_VERSION_LINE = b"age-encryption.org/v1"
 _SSLMODES = frozenset(
     {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
 )
+#: Stable code for a capture network that is absent or not internal.
+NETWORK_REFUSAL: Final = "backup.capture.network_not_internal"
 _PG_APPNAME = "dotmac-foundation-backup"
 _CLEANUP_TIMEOUT_SECONDS = 30
 _INSPECT_TIMEOUT_SECONDS = 30
@@ -259,6 +263,11 @@ def _container_name(product: str, dataset: str) -> str:
     return f"foundation-backup-{product}-{dataset}-{uuid.uuid4().hex[:12]}"
 
 
+def client_network_name(product: str, network: str) -> str:
+    """The Docker network name Compose gives a declared network."""
+    return f"{product.lower()}_{network}"
+
+
 def build_client_argv(
     *, product: str, dataset: BackupDataset, docker_bin: str
 ) -> list[str]:
@@ -279,7 +288,7 @@ def build_client_argv(
         "--label",
         f"dotmac.foundation.backup={product}/{dataset.code}",
         "--network",
-        f"{product.lower()}_{capture.network}",
+        client_network_name(product, capture.network),
         "--read-only",
         "--tmpfs",
         "/tmp",  # nosec B108 -- the container's own tmpfs mount  # noqa: S108
@@ -328,6 +337,7 @@ class ClientPreflight:
 
 def client_preflight(
     *,
+    product: str,
     dataset: BackupDataset,
     docker_bin: str,
     runner: Runner,
@@ -363,6 +373,23 @@ def client_preflight(
             "the pinned pg_dump client image is not present locally by its "
             "declared digest; load it by digest before deploying"
         )
+    network = client_network_name(product, capture.network)
+    net = runner(
+        [docker_bin, "network", "inspect", "--format", "{{.Internal}}", network],
+        timeout=_INSPECT_TIMEOUT_SECONDS,
+        env=None,
+        capture=True,
+    )
+    if not net.ok or net.stdout.strip() != "true":
+        raise PreconditionFailed(
+            f"the capture network {network!r} must exist and be internal "
+            "(`docker network create --internal`); the backup credential "
+            "never travels on a routable network",
+            code=NETWORK_REFUSAL,
+        )
+    # Pure: validates the DSN so a malformed one never spends a dispatch. The
+    # result is discarded and every refusal message is value-free.
+    pg_env_from_dsn(env.get(dataset.material, ""))
     if dataset.encryption != "age":
         return ClientPreflight("", "", ())
     path_value = env.get(capture.recipients_material, "")

@@ -40,6 +40,9 @@ line is refused), and that `age` resolves.
   nodes allow-listed; `compose_host.py` pins for `_prepare_backup`,
   `preflight_backup`, `backup`, `verify_backup` plus one import. `__init__`,
   `cli.py`, `recovery_execution.py` and `execution_bindings.py` are untouched.
+- **Preflight (review M1/M2):** refuses unless the real Docker network exists
+  and is `Internal=true` (stable code `backup.capture.network_not_internal`), and
+  validates the backup DSN (value-free). Both run at admission.
 - **Residual:** `verify_backup` for an age artefact checks size, a full
   ciphertext re-hash and the age header (X25519 stanza count equals the
   recipient count). It cannot decrypt, so decryptability is proved only by a

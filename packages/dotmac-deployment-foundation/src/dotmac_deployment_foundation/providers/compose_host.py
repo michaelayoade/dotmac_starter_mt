@@ -1582,6 +1582,7 @@ class ComposeHostEffects:
         dataset, _ = self._prepare_backup(dataset_code)
         if dataset.capture is not None:
             client_preflight(
+                product=self._spec.product,
                 dataset=dataset,
                 docker_bin=self._docker_bin,
                 runner=self._runner,
@@ -1649,6 +1650,7 @@ class ComposeHostEffects:
                 clock=self._clock,
                 timeout_seconds=timeout_seconds,
                 preflight=client_preflight(
+                    product=self._spec.product,
                     dataset=dataset,
                     docker_bin=self._docker_bin,
                     runner=self._runner,

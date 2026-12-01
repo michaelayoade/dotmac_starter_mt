@@ -632,3 +632,13 @@ declared internal network and, for `encryption = "age"`, pipes gzip through
 `age` is not a `DEFAULT_TOOLS` entry. `verify_backup` cannot prove an age
 artefact decryptable; only a restore rehearsal does. Source behavior only; no
 version allocation or release accompanies it.
+
+Host-visible effects of client mode. (1) Capture `chmod`s the product's backup
+directory (`/var/backups/<product>`) to `0700`, including a directory that
+already exists with a wider mode; a non-root reader of that directory loses
+access. (2) Widening W-F3 (approved): while the client container runs, its
+`Config.Env` holds `PGPASSWORD` (and the other `PG*` values), so the password is
+visible through `docker inspect` of that container for the capture's lifetime.
+It is removed on every exit path. (3) Admission preflight additionally requires
+the capture network to exist and report `Internal=true` (`docker network
+inspect`), and validates the backup DSN (value-free refusals).

@@ -254,9 +254,13 @@ def test_refusal_external_executor() -> None:
 
 
 class Runner:
-    def __init__(self, *, image_present: bool = True) -> None:
+    def __init__(
+        self, *, image_present: bool = True, network: str | None = "true"
+    ) -> None:
         self.calls: list[list[str]] = []
         self.image_present = image_present
+        #: `docker network inspect` result: None = absent, else the Internal flag.
+        self.network = network
 
     def __call__(self, argv, *, timeout, env=None, capture=True):  # type: ignore[no-untyped-def]
         self.calls.append(list(argv))
@@ -264,6 +268,10 @@ class Runner:
             if self.image_present:
                 return CommandResult(0, PG_IMAGE + "\n", "")
             return CommandResult(1, "", "no such image")
+        if argv[1:3] == ["network", "inspect"]:
+            if self.network is None:
+                return CommandResult(1, "", "no such network")
+            return CommandResult(0, self.network + "\n", "")
         return CommandResult(0, "", "")
 
     @property
@@ -564,6 +572,35 @@ def test_preflight_refuses_a_missing_image_before_any_dispatch(host) -> None:  #
     with pytest.raises(PreconditionFailed, match="not present locally"):
         effects.preflight_backup("primary")
     assert calls == []
+
+
+@pytest.mark.parametrize("network", [None, "false"])
+def test_preflight_refuses_a_missing_or_non_internal_network(host, network) -> None:  # type: ignore[no-untyped-def]
+    effects, run, calls = host(runner=Runner(network=network))
+    with pytest.raises(PreconditionFailed) as caught:
+        effects.preflight_backup("primary")
+    assert caught.value.code == client.NETWORK_REFUSAL
+    assert ["network", "inspect"] == run.calls[-1][1:3]
+    assert run.calls[-1][-1] == "control_back"
+    assert calls == []
+
+
+def test_preflight_accepts_an_internal_network(host) -> None:  # type: ignore[no-untyped-def]
+    effects, run, _ = host(runner=Runner(network="true"))
+    effects.preflight_backup("primary")
+    assert any(c[1:3] == ["network", "inspect"] for c in run.calls)
+
+
+def test_preflight_refuses_a_malformed_dsn_without_echoing_it(host) -> None:  # type: ignore[no-untyped-def]
+    effects, _, _ = host()
+    bad = "mysql://secret-user:secret-pw-91@h.example.invalid/db"
+    (host.deploy / ".env").write_text(  # type: ignore[attr-defined]
+        f"BACKUP_DATABASE_URL={bad}\nBACKUP_AGE_RECIPIENTS_FILE={host.recipients}\n"  # type: ignore[attr-defined]
+    )
+    with pytest.raises(PreconditionFailed) as caught:
+        effects.preflight_backup("primary")
+    assert "secret-pw-91" not in str(caught.value) + repr(caught.value)
+    assert "secret-user" not in str(caught.value)
 
 
 def test_preflight_passes_and_inspects_the_pinned_image(host) -> None:  # type: ignore[no-untyped-def]

@@ -394,10 +394,10 @@ DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
             "8ba19e52250f9d958b5540adbff54f133ad6a630c338cd5b65a623bb272e1370"
         ),
         "ComposeHostEffects.preflight_backup": (
-            "a3895860ad271931788964133b5725803abf2e3bfd79c8ae6ab1e12e1cf8d44b"
+            "cefa5bae62b0cc00ede965ee73c86573fcee1262eef45830fd39de60806806fd"
         ),
         "ComposeHostEffects.backup": (
-            "894a080877dd3d872eee27048fe613ca5bac4bbe5ccc599e7c05430e3ed2ceee"
+            "235c6d63d9ec1940de7dd599dcf7696ae0dc2978b162fe78caecd3b987fcfeaf"
         ),
         "ComposeHostEffects.verify_backup": (
             "a0cdac1ae5d8ce070c9f1dad0a9901dd99f600ee6a3b9dbab69cc214b4c1da40"
