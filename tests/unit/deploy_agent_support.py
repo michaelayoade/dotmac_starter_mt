@@ -11,6 +11,7 @@ Documentation ranges and placeholders only.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping
@@ -107,6 +108,114 @@ def write_identity(path: Path, key: Ed25519PrivateKey = DISPATCH_KEY) -> None:
     path.chmod(0o644)
 
 
+#: A stand-in for the product CI / CP release-evidence signer (throwaway key).
+EVIDENCE_KEY = Ed25519PrivateKey.generate()
+EVIDENCE_KEY_ID = "release-evidence-1"
+EVIDENCE_REPOSITORY = "release-evidence-repo"
+REVISION = "ab" * 20
+MANIFEST_BYTES = b'{"modules":[]}\n'
+MANIFEST_DIGEST = "sha256:" + hashlib.sha256(MANIFEST_BYTES).hexdigest()
+
+
+def bound_toml(release_ref: str, *, extra: str = "") -> str:
+    """A release-bound `product.toml` the way CI writes it (three sentinels filled)."""
+    return (
+        'schema = "ProductDeploymentSpec.v3"\n'
+        'product = "dotmac-erp-v2"\n'
+        'environment = "staging"\n'
+        "[assembly]\n"
+        'manifest_path = "deploy/product-manifest.json"\n'
+        f'manifest_digest = "{MANIFEST_DIGEST}"\n'
+        "[image]\n"
+        f'reference = "{release_ref}"\n'
+        f'source_revision = "{REVISION}"\n'
+        "[runtime_materials]\n"
+        'names = ["DATABASE_URL"]\n' + extra
+    )
+
+
+def signed_evidence(**overrides: object) -> bytes:
+    document: dict[str, object] = {
+        "schema": "ReleaseEvidence.v1",
+        "conclusion": "success",
+        "head_repository_id": "1",
+        "ref": "refs/heads/main",
+        "repository": EVIDENCE_REPOSITORY,
+        "repository_id": "1",
+        "revision": REVISION,
+        "run_id": "99",
+        "workflow": "image.yml",
+    }
+    document.update(overrides)
+    signature = encode_b64url(
+        EVIDENCE_KEY.sign(
+            json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+        )
+    )
+    envelope = {"document": document, "signature": signature, "key_id": EVIDENCE_KEY_ID}
+    return json.dumps({str(document["revision"]): envelope}).encode()
+
+
+def release_ref_of(images: list[dict[str, object]], primary: str = "app") -> str:
+    row = next(i for i in images if i["service"] == primary)
+    return f"{row['release_repository']}@{row['release_digest']}"
+
+
+def product_toml_digest(images: list[dict[str, object]], primary: str = "app") -> str:
+    try:
+        text = bound_toml(release_ref_of(images, primary))
+    except StopIteration:
+        text = bound_toml(release_ref_of(base_images()))
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def write_identity_file(
+    path: Path, key: Ed25519PrivateKey, *, purpose: str, key_id: str
+) -> None:
+    raw = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "PlatformCpPublicVerificationIdentity.v1",
+                "key_id": key_id,
+                "algorithm": "ed25519",
+                "purpose": purpose,
+                "public_key_b64url": encode_b64url(raw),
+                "public_key_fingerprint": fingerprint_of(raw),
+            }
+        )
+    )
+    path.chmod(0o644)
+
+
+def stage_release_drop(
+    config: AgentConfig, document: Mapping[str, object], **drop: object
+) -> None:
+    """What the attended WP7b drop does: three public files in the release inbox."""
+    inbox = config.run_dir / "release"
+    inbox.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    inbox.mkdir(mode=0o700, exist_ok=True)
+    binding = document["plan_snapshot"]["deploy_binding"]  # type: ignore[index]
+    primary = str(binding["primary_service"])  # type: ignore[index]
+    text = str(
+        drop.get("toml") or bound_toml(release_ref_of(binding["images"], primary))
+    )  # type: ignore[index]
+    toml_hex = str(binding["product_toml_sha256"]).removeprefix("sha256:")  # type: ignore[index]
+    files = {
+        f"product-{toml_hex}.toml": text.encode(),
+        f"manifest-{MANIFEST_DIGEST.removeprefix('sha256:')}.json": MANIFEST_BYTES,
+        f"release-evidence-{REVISION}.json": drop.get("evidence") or signed_evidence(),  # type: ignore[dict-item]
+    }
+    for name, data in files.items():
+        target = inbox / name
+        if name in drop.get("omit", ()):  # type: ignore[operator]
+            continue
+        target.unlink(missing_ok=True)
+        target.write_bytes(data)  # type: ignore[arg-type]
+        target.chmod(0o400)
+
+
 def governed_argv(
     *, target_ref: str, deploy_dir: Path, runtime_root: Path, **replace: object
 ) -> tuple[str, ...]:
@@ -137,6 +246,12 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
     app.mkdir(exist_ok=True)
     identity = tmp_path / "identities" / "dispatch.json"
     write_identity(identity)
+    write_identity_file(
+        tmp_path / "identities" / "evidence.json",
+        EVIDENCE_KEY,
+        purpose="platform_release_evidence",
+        key_id=EVIDENCE_KEY_ID,
+    )
     bao_dir = tmp_path / "openbao"
     bao_dir.mkdir(exist_ok=True, mode=0o755)
     bao_dir.chmod(0o755)
@@ -157,14 +272,17 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
         "skopeo_policy": Path("/etc/dotmac/skopeo/policy.json"),
         "reconcile_containers": ("erp-app",),
         "bindings_env": (
-            ("AUTHORIZATION_VERIFICATION_IDENTITY", "/etc/dotmac/identities/auth.json"),
+            (
+                "AUTHORIZATION_VERIFICATION_IDENTITY",
+                str(tmp_path / "identities" / "auth.json"),
+            ),
             ("DISPATCH_VERIFICATION_IDENTITY", str(identity)),
             ("EXECUTION_CONTEXT_MATERIALS", "/etc/dotmac/bindings/context.json"),
             ("HOST_ADMISSION_MATERIALS", "/etc/dotmac/bindings/admission.json"),
-            ("RELEASE_EVIDENCE_REPOSITORY", "release-evidence-repo"),
+            ("RELEASE_EVIDENCE_REPOSITORY", EVIDENCE_REPOSITORY),
             (
                 "RELEASE_EVIDENCE_VERIFICATION_IDENTITY",
-                "/etc/dotmac/identities/evidence.json",
+                str(tmp_path / "identities" / "evidence.json"),
             ),
         ),
         "runtime_root": root,
@@ -281,7 +399,13 @@ def make_materials(**overrides: object) -> dict[str, object]:
         digest = "sha256:" + "0" * 64  # a refused render has no honest digest
     binding: dict[str, object] = {
         "deploy_unit_digest": "sha256:" + "5" * 64,
-        "product_toml_sha256": "sha256:" + "6" * 64,
+        "product_toml_sha256": overrides.pop(
+            "product_toml_sha256",
+            product_toml_digest(
+                overrides.get("images", base_images()),  # type: ignore[arg-type]
+                str(overrides.get("primary_service", "app")),
+            ),
+        ),
         "params_env_digest": overrides.pop("params_env_digest", digest),
         "images": overrides.pop("images", base_images()),
         "lease_ttl_seconds": overrides.pop("lease_ttl_seconds", 900),
@@ -356,6 +480,9 @@ class FakeCp:
         self.keys = keys
         self.clock = clock
         self.materials: dict[str, object] | None = None
+        #: The attended drop: called with every PENDING materials document served,
+        #: the way Michael's WP7b session stages the release files (None = no drop).
+        self.stage: Callable[[dict[str, object]], None] | None = None
         self.credential_target_ref = target
         self.credential_id = "cred-1"
         self.observations: list[dict[str, object]] = []
@@ -442,6 +569,8 @@ class FakeCp:
                 "pending": False,
                 "target_ref": self.target,
             }
+            if self.stage is not None and doc.get("pending") is True:
+                self.stage(dict(doc))
             return self._reply(method, path, nonce, 200, dict(doc))
         if endpoint == "observations":
             self.observations.append(payload)
@@ -679,11 +808,14 @@ def make_rig(
     runner: FakeRunner | None = None,
     environ: dict[str, str] | None = None,
     target_ref: str = TARGET,
+    stage_release: bool = True,
     **config_overrides: object,
 ) -> Rig:
     keys = Keys()
     config = make_config(tmp_path, keys, target_ref=target_ref, **config_overrides)
     cp = FakeCp(keys, target=target_ref)
+    if stage_release:
+        cp.stage = lambda document: stage_release_drop(config, document)
     bao = FakeBaoTransport()
     runner = runner or FakeRunner()
     env = environ if environ is not None else {}
@@ -728,3 +860,25 @@ def make_rig(
         systemctl,
         epoch,
     )
+
+
+def assert_nothing_spent(rig: Rig, dispatch_id: str = "dispatch-1") -> None:
+    """The acceptance gate of the execution-inputs slice: a refusal costs nothing.
+
+    No lease acquired, no image moved, no secret_id minted, no executed.record,
+    Foundation never started, and nothing installed for Foundation."""
+    assert not any(e == "lease/acquire" for e, _ in rig.cp.lease_log)
+    assert rig.transfer.calls == []
+    assert not any(
+        path.endswith("/secret-id") and "/role/" in path for path in rig.bao.paths
+    )
+    assert not rig.launcher.executed.seen(dispatch_id)
+    assert rig.runner.specs == []
+    deploy_dir = rig.config.deploy_dir
+    assert not (deploy_dir / "deploy").exists() or not any(
+        (deploy_dir / "deploy").iterdir()
+    ), "something was installed in deploy/"
+    assert not (deploy_dir / "release-evidence.json").exists()
+    authorization = rig.config.run_dir / "deploy" / "authorization.json"
+    assert not authorization.exists()
+    assert not (rig.config.run_dir / "deploy" / "host-admission.json").exists()

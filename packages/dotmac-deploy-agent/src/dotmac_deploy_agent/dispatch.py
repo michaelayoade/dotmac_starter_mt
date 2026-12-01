@@ -27,7 +27,7 @@ import os
 import re
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, cast
@@ -104,6 +104,10 @@ class VerifiedDispatch:
     execution_sequence: int
     attempt_no: int
     operation: str = "deploy"
+    #: The rest of the SIGNED statement, for the pre-lease input checks (AB6-A, AB8-P,
+    #: AB9-A, AB10-A). Defaults keep older constructions valid; `verify_dispatch`
+    #: always fills them.
+    statement: Mapping[str, object] = field(default_factory=dict)
 
 
 def fingerprint_of(public_key: bytes) -> str:
@@ -111,10 +115,17 @@ def fingerprint_of(public_key: bytes) -> str:
     return "sha256:" + hashlib.sha256(public_key).hexdigest()
 
 
-def read_identity(path: Path, *, owner_uid: int = 0) -> PinnedIdentity:
-    """Load the pinned dispatch identity, or refuse. Never reads a key from the
-    document being judged."""
-    refused = Refusal("dispatch_identity_invalid")
+def read_identity(
+    path: Path,
+    *,
+    owner_uid: int = 0,
+    purpose: str = DISPATCH_PURPOSE,
+    code: str = "dispatch_identity_invalid",
+) -> PinnedIdentity:
+    """Load a pinned public verification identity, or refuse. Never reads a key from
+    the document being judged. `purpose` is the one the file must declare (dispatch
+    by default; `deployment_authorization`, `platform_release_evidence`)."""
+    refused = Refusal(code)
     try:
         parent = os.lstat(path.parent)
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -145,7 +156,7 @@ def read_identity(path: Path, *, owner_uid: int = 0) -> PinnedIdentity:
         not isinstance(document, dict)
         or set(document) != _IDENTITY_FIELDS
         or document["schema"] != IDENTITY_SCHEMA
-        or document["purpose"] != DISPATCH_PURPOSE
+        or document["purpose"] != purpose
         or document["algorithm"] != "ed25519"
     ):
         raise refused
@@ -251,4 +262,11 @@ def verify_dispatch(
     operation = statement["operation"]
     if not isinstance(operation, str) or not operation:
         raise Refusal("dispatch_envelope_invalid")
-    return VerifiedDispatch(dispatch_id, plan_digest, sequence, attempt, operation)
+    return VerifiedDispatch(
+        dispatch_id,
+        plan_digest,
+        sequence,
+        attempt,
+        operation,
+        dict(cast("dict[str, object]", statement)),
+    )

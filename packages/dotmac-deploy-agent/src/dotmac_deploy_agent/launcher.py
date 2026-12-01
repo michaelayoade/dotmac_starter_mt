@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
+from . import release_inputs
 from .client import Reply, TargetClient
 from .commands import Commands
 from .config import AgentConfig, refuse_db_environment
@@ -495,6 +496,11 @@ class Launcher:
             if render_digest(planned) != materials.params_env_digest:
                 raise Refusal("params_digest_mismatch")
             require_private_dir(deploy_run_dir)
+            # AB6-A: the attended release drop is verified BEFORE any lease, transfer,
+            # mint or record, so a bad drop costs nothing.
+            release = release_inputs.prepare(
+                self.config, materials, root_uid=self.root_uid
+            )
 
             # Order (DESIGN-rev3 2.6.2): acquire, transfer, render, deliver, run.
             lease = self.lease.acquire(
@@ -520,6 +526,8 @@ class Launcher:
                 lease, configured_seconds=self.config.foundation_timeout_seconds
             )
             params_file = write_params_env(deploy_run_dir, planned)
+            release_inputs.install(self.config, release)
+            details["release_inputs"] = release.as_details()
 
             legacy_file: Path | None = None
             if materials.legacy is not None:
@@ -695,6 +703,9 @@ class Launcher:
                 raise Refusal("foundation_job_entry_unavailable")
             # R2-C1: a job runs an image already on the host. No transfer.
             check_images_present(self.config, self.read_only, materials.images)
+            release = release_inputs.prepare(
+                self.config, materials, root_uid=self.root_uid
+            )
 
             # R8-I2: the clock is read BEFORE the request, so the lease end is never
             # overestimated by the round trip.
@@ -711,6 +722,8 @@ class Launcher:
             }
             params_file = write_params_env(deploy_run_dir, planned)
             write_private(job_params, job_lines, 0o400)
+            release_inputs.install(self.config, release)
+            details["release_inputs"] = release.as_details()
 
             self.executed.record(materials.dispatch_id, order)  # before the mint
             secrets_dir = deploy_run_dir
