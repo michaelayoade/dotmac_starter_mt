@@ -134,6 +134,67 @@ def bound_toml(release_ref: str, *, extra: str = "") -> str:
     )
 
 
+#: A stand-in for Control's authorization signing key (throwaway).
+AUTH_KEY = Ed25519PrivateKey.generate()
+AUTH_KEY_ID = "control-authorization-1"
+AUTH_ISSUED = "2027-01-06T11:58:00Z"
+AUTH_EXPIRES = "2027-01-06T20:00:00Z"
+
+
+def make_authorization(
+    *,
+    plan_digest: str,
+    target_ref: str,
+    operation: str,
+    execution_sequence: int,
+    key: Ed25519PrivateKey | None = None,
+    **overrides: object,
+) -> dict[str, object]:
+    """A signed `AuthorizationEnvelopeV2` mapping (Control a18 `authorization.py`)."""
+    key = key or AUTH_KEY
+    raw = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    product, environment, _host = target_ref.split("/")
+    statement: dict[str, object] = {
+        "schema": "dotmac.deployment-authorization",
+        "version": 2,
+        "purpose": "deployment_authorization",
+        "authorization_id": "auth-1",
+        "execution_sequence": execution_sequence,
+        "rollout_ref": "rollout-1",
+        "plan_id": "plan-1",
+        "target_id": "target-1",
+        "target_ref": target_ref,
+        "product_code": product,
+        "environment": environment,
+        "operation": operation,
+        "release_ref": "release-1",
+        "authorized_images": [],
+        "plan_digest": plan_digest,
+        "descriptor_digest": "sha256:" + "3" * 64,
+        "execution_plan_digest": "sha256:" + "4" * 64,
+        "approval_policy_code": None,
+        "approval_policy_version": None,
+        "approval_decision_ref": "decision-1",
+        "approval_decision_status": "granted",
+        "approved_at": "2027-01-06T11:57:00Z",
+        "issued_at": AUTH_ISSUED,
+        "expires_at": AUTH_EXPIRES,
+        "control_version": "0.1.0a18",
+        "key_id": AUTH_KEY_ID,
+        "algorithm": "ed25519",
+        "public_key_fingerprint": fingerprint_of(raw),
+    }
+    statement.update(overrides)
+    return {
+        "statement": statement,
+        "signature": encode_b64url(key.sign(canonical_json(statement))),
+    }
+
+
+def envelope_digest(envelope: Mapping[str, object]) -> str:
+    return "sha256:" + hashlib.sha256(canonical_json(envelope)).hexdigest()
+
+
 def signed_evidence(**overrides: object) -> bytes:
     document: dict[str, object] = {
         "schema": "ReleaseEvidence.v1",
@@ -246,6 +307,12 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
     app.mkdir(exist_ok=True)
     identity = tmp_path / "identities" / "dispatch.json"
     write_identity(identity)
+    write_identity_file(
+        tmp_path / "identities" / "auth.json",
+        AUTH_KEY,
+        purpose="deployment_authorization",
+        key_id=AUTH_KEY_ID,
+    )
     write_identity_file(
         tmp_path / "identities" / "evidence.json",
         EVIDENCE_KEY,
@@ -439,12 +506,42 @@ def make_materials(**overrides: object) -> dict[str, object]:
     snapshot.update(overrides.pop("snapshot_extra", {}))  # type: ignore[arg-type]
     plan_digest = plan_digest_of(snapshot)
     document_dispatch_id = str(overrides.pop("dispatch_id", "dispatch-1"))
+    explicit: dict[str, object] = dict(overrides.pop("statement", {}))  # type: ignore[call-overload]
+    with_authorization = bool(overrides.pop("authorization", True))
+    auth_overrides: dict[str, object] = dict(overrides.pop("authorization_fields", {}))  # type: ignore[call-overload]
+    authorization: dict[str, object] | None = None
+    auth_defaults: dict[str, object] = {}
+    if with_authorization:
+        digits = "".join(
+            c for c in document_dispatch_id.rsplit("-", 1)[-1] if c.isdigit()
+        )
+        authorization = make_authorization(
+            **{
+                "plan_digest": plan_digest,
+                "target_ref": target,
+                "operation": str(explicit.get("operation", "deploy")),
+                "execution_sequence": int(digits or 1),
+                **auth_overrides,
+            }  # type: ignore[arg-type]
+        )
+        astatement = authorization["statement"]
+        auth_defaults = {
+            "authorization_id": astatement["authorization_id"],  # type: ignore[index]
+            "authorization_plan_id": astatement["plan_id"],  # type: ignore[index]
+            "authorization_control_version": astatement["control_version"],  # type: ignore[index]
+            "authorization_key_id": astatement["key_id"],  # type: ignore[index]
+            "authorization_public_key_fingerprint": astatement[
+                "public_key_fingerprint"
+            ],  # type: ignore[index]
+            "authorization_envelope_digest": envelope_digest(authorization),
+        }
     statement_fields: dict[str, object] = {
         "dispatch_id": document_dispatch_id,
         "target_ref": target,
         "product_code": product,
         "environment": environment,
-        **overrides.pop("statement", {}),  # type: ignore[arg-type]
+        **auth_defaults,
+        **explicit,
     }
     statement = make_statement(
         plan_digest,
@@ -453,7 +550,8 @@ def make_materials(**overrides: object) -> dict[str, object]:
     )
     envelope = sign_envelope(statement, overrides.pop("sign_with", DISPATCH_KEY))  # type: ignore[arg-type]
     document: dict[str, object] = {
-        "schema": "dotmac.deploy_target_materials/1",
+        "schema": "dotmac.deploy_target_materials/"
+        + ("2" if authorization is not None else "1"),
         "pending": True,
         "store_now": wire.utc_stamp(NOW),
         "dispatch_id": document_dispatch_id,
@@ -463,6 +561,8 @@ def make_materials(**overrides: object) -> dict[str, object]:
         "params": params,
         "app_image": app_image,
     }
+    if authorization is not None:
+        document["authorization_envelope"] = authorization
     document.update(overrides)
     return document
 

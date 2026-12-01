@@ -1,0 +1,1402 @@
+{
+ "PLACEHOLDER": "NOT Control a19 vectors; see README.md in this directory",
+ "cases": [
+  {
+   "expect": "accept",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "YZLWmN7ssywM3bnojGuZYFyt8fmIS3-CYOvHGJlZecY_4GrIJGZ_V_OUT2fJvl_fRDCuRo3TFsR1f73m5yBGBw",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "AY7dGNr6ffpIkpsap4uzxe0bRmDJZ_cW25Bl4iWzFRd7JNFE3tTRugDbZ7mFDKG_DmVIRZ-6frbUBUC-xxc5BQ",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:4477e5299a780be1f08c3abc9ebe9a8dfbab397932f8bc80ec8bf76f8e0c1a0e",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "ok"
+  },
+  {
+   "expect": "authorization_absent",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "dispatch_envelope": {
+     "signature": "J6T38p_hKdZ89QVaaJGTEVyMzpT1f3QlStcrHSZoqDCN8uI91bmLBGPrcmtk67sTl00MVb_zcgmgVQ4T2vpcAg",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/1",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "authorization_absent_v1"
+  },
+  {
+   "expect": "authorization_binding_mismatch",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "YZLWmN7ssywM3bnojGuZYFyt8fmIS3-CYOvHGJlZecY_4GrIJGZ_V_OUT2fJvl_fRDCuRo3TFsR1f73m5yBGBw",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "oKL29Vd0fH6tNFCirdGkUk91w1ELUteVoK8b2rnD66EgBg5mIqD0YIq8myk1N4j-foBBSAzccsoyOSuSK57-Aw",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:4477e5299a780be1f08c3abc9ebe9a8dfbab397932f8bc80ec8bf76f8e0c1a0e",
+      "authorization_id": "auth-other",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "auth_id_not_the_dispatchs"
+  },
+  {
+   "expect": "authorization_binding_mismatch",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "YZLWmN7ssywM3bnojGuZYFyt8fmIS3-CYOvHGJlZecY_4GrIJGZ_V_OUT2fJvl_fRDCuRo3TFsR1f73m5yBGBw",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "v4LAalpFD2lPApsg0Ir-q4z6e634toDqCv7uIDSedFlim-0jYCcU1_ysqTRMqbB6rBLAhD54Nk2quXG2Hon1Bg",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "envelope_digest_not_the_dispatchs"
+  },
+  {
+   "expect": "authorization_binding_mismatch",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "gEYa1PFqZkq9UadkT50OwAjOP-MyIpVIicaRtP1k5RiiLiCjiUPz_oPLUrFNyTFNFHsX_OxUKWhkEHgbPTrbDQ",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "QnS8V-e9_1WEyh7DkyA-iZjyVELaKENp5TmHkS2sk5TEyP3yPWQlJAR6d6zoyzkq218FygFV0UGbiCc9pVvYCA",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:230ce452cfd5d3f8adf92250700072b705bc397b68f0e8bb78c8f93becad5b2f",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "plan_digest_differs"
+  },
+  {
+   "expect": "authorization_binding_mismatch",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "qQNTfF12eUx8_H6zRnsJSAX6HoghssBe179k5ezSNp0km1kwgE6wwUJ1PgJkWRV3qJdRV5nznzN2xCaEmL6FAQ",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "rollback",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "waQYk5dRKBLHsSGPrb7unydRlfo51Fp5Qq6V8XvJoVJbjwU_AcfOLP6b-yBUIYtDPJWRq7BBpK9fZWMS6b7nAA",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:6f33e3d2d280f64cfb08f0fa9700cbbd5b3417f44b91963da2f37873bffb007b",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "operation_differs"
+  },
+  {
+   "expect": "authorization_expired",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "8_3jeTe6uqYofna_VckZiJN3IHgq7Af5ekDTrFFQLZQ1qnb4XQLj7UJBwUqNyAhRGh-6tLsRNyb8eYJaiKzBBw",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T12:30:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "R5NpUrNwVZ2q1G7vy_3gfl0Ozaxcu0ewYpgkur3T0PFW8WcZn8HXqPc6VQL-zPoO1UGyG4F-vwZn7mYrlLXFBw",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:a73344d860882454cf000210e3e0e7551ae9e9575a7a1ee7e87fceabcb0d6d32",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "expires_inside_the_run_budget"
+  },
+  {
+   "expect": "authorization_invalid",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "VCtDdyadQYVVdB8bNyXj5fqS3MNntKybbxylbl44gDCZKVDZWfKYC75qRjbMUN26jMZ2csbECvXT3VlVvd1EAg",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "revoked",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "kC7NRkhwfQa5vUmDlY0r79KVmtyIJszUXH8d72-Z-euVd-RJBUo2IDxMiBzmUluER_0sjzBhetT8pw8G0jE8BQ",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:64ad25bd0c2c305a2651e9f9e457a9f459a7bd8de4ac8f7b21454efbdca77420",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "approval_not_standing"
+  },
+  {
+   "expect": "authorization_signature_invalid",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "leOiZ4TrkhqmLpNKABUzncZdZRHyXmxEBZrtgIVM4YR8L01vMGgVC2N3MGRE9bIbVeHdCYJDDfsG23YPEvYRCQ",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:4031b52df1bd6860e1632e2ca0c8cd5ce654813c5a5eb6b65fd980cab3baa339",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "JEijtqfEkff_TWUe_crf-bngB2_ROO7s6fRt0jNxnqVuzQJgYgEWYfh2Ls38O2TT3Dc1kkR7ht6JRY1QaJHaCA",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:66c84a5fdfe5f2e99ba741d9ee08f88a80a22df885940cbc50b10e598f44d60b",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:4031b52df1bd6860e1632e2ca0c8cd5ce654813c5a5eb6b65fd980cab3baa339",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "signed_by_another_key"
+  },
+  {
+   "expect": "authorization_signature_invalid",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "YZLWmN7ssywM3bnojGuZYFyt8fmIS3-CYOvHGJlZecY_4GrIJGZ_V_OUT2fJvl_fRDCuRo3TFsR1f73m5yBGBw",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2099-01-01T00:00:00Z",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "AY7dGNr6ffpIkpsap4uzxe0bRmDJZ_cW25Bl4iWzFRd7JNFE3tTRugDbZ7mFDKG_DmVIRZ-6frbUBUC-xxc5BQ",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:4477e5299a780be1f08c3abc9ebe9a8dfbab397932f8bc80ec8bf76f8e0c1a0e",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "statement_changed_after_signing"
+  },
+  {
+   "expect": "authorization_invalid",
+   "materials": {
+    "app_image": "127.0.0.1:5000/org/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "authorization_envelope": {
+     "signature": "YZLWmN7ssywM3bnojGuZYFyt8fmIS3-CYOvHGJlZecY_4GrIJGZ_V_OUT2fJvl_fRDCuRo3TFsR1f73m5yBGBw",
+     "statement": {
+      "algorithm": "ed25519",
+      "approval_decision_ref": "decision-1",
+      "approval_decision_status": "granted",
+      "approval_policy_code": null,
+      "approval_policy_version": null,
+      "approved_at": "2027-01-06T11:57:00Z",
+      "authorization_id": "auth-1",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "expires_at": "2027-01-06T20:00:00Z",
+      "extra": "x",
+      "issued_at": "2027-01-06T11:58:00Z",
+      "key_id": "control-authorization-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "plan_id": "plan-1",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "purpose": "deployment_authorization",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-authorization",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 2
+     }
+    },
+    "dispatch_envelope": {
+     "signature": "AY7dGNr6ffpIkpsap4uzxe0bRmDJZ_cW25Bl4iWzFRd7JNFE3tTRugDbZ7mFDKG_DmVIRZ-6frbUBUC-xxc5BQ",
+     "statement": {
+      "algorithm": "ed25519",
+      "attempt_no": 1,
+      "authorization_control_version": "0.1.0a18",
+      "authorization_envelope_digest": "sha256:4477e5299a780be1f08c3abc9ebe9a8dfbab397932f8bc80ec8bf76f8e0c1a0e",
+      "authorization_id": "auth-1",
+      "authorization_key_id": "control-authorization-1",
+      "authorization_plan_id": "plan-1",
+      "authorization_public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+      "authorized_images": [],
+      "control_version": "0.1.0a18",
+      "descriptor_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "dispatch_id": "dispatch-1",
+      "environment": "staging",
+      "execution_plan_digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+      "execution_sequence": 1,
+      "issued_at": "2027-01-06T11:59:00Z",
+      "key_id": "control-dispatch-1",
+      "operation": "deploy",
+      "plan_digest": "sha256:a926cae689f988db01c726f93a37d510d2ae94777032df9564f3895e8479a077",
+      "product_code": "erp",
+      "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+      "purpose": "deployment_dispatch",
+      "release_ref": "release-1",
+      "rollout_ref": "rollout-1",
+      "schema": "dotmac.deployment-dispatch",
+      "target_id": "target-1",
+      "target_ref": "erp/staging/host-a",
+      "version": 1
+     }
+    },
+    "dispatch_id": "dispatch-1",
+    "params": [
+     {
+      "material": "APP_PORT",
+      "name": "app_port",
+      "type": "int",
+      "value": "8080"
+     },
+     {
+      "material": "SECRETS_DIR_APP",
+      "name": "secrets_dir_app",
+      "type": "path",
+      "value": "/run/dotmac/erp/app/secrets"
+     },
+     {
+      "material": null,
+      "name": "note",
+      "type": "string",
+      "value": "ignored"
+     }
+    ],
+    "pending": true,
+    "plan_snapshot": {
+     "deploy_binding": {
+      "active_binding_names": [],
+      "companion_order": null,
+      "deploy_unit_digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+      "images": [
+       {
+        "planned_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "planned_repository": "127.0.0.1:5000/org/app",
+        "release_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "release_repository": "registry.example.invalid/org/app",
+        "service": "app",
+        "source": "transfer"
+       }
+      ],
+      "lease_ttl_seconds": 900,
+      "legacy": null,
+      "params_env_digest": "sha256:f29e833e49569646393206b914debf6ad32e0db7102fe4d09081d2952f17578f",
+      "primary_service": "app",
+      "product_toml_sha256": "sha256:e3b265c4a6336a416ae638991b58b867686b5f274fea94e197770e09488a430c",
+      "roles": [],
+      "secrets_environment": "staging",
+      "secrets_namespace": "erp"
+     },
+     "environment": "staging",
+     "plan_purpose": "foundation_execution",
+     "product_code": "erp",
+     "release_ref": "release-1",
+     "target_ref": "erp/staging/host-a"
+    },
+    "schema": "dotmac.deploy_target_materials/2",
+    "store_now": "2027-01-06T12:00:00Z",
+    "target_ref": "erp/staging/host-a"
+   },
+   "name": "extra_statement_field"
+  }
+ ],
+ "identities": {
+  "authorization": {
+   "algorithm": "ed25519",
+   "key_id": "control-authorization-1",
+   "public_key_b64url": "Q5RUeIQxXEx3CBy5kiYX6vijFbZlXKBxLKoaOV3-b-I",
+   "public_key_fingerprint": "sha256:d19bfac62a3f7ed1970154c0f1239444b796d32a00cdfad19ff289e4953ea23a",
+   "purpose": "deployment_authorization",
+   "schema": "PlatformCpPublicVerificationIdentity.v1"
+  },
+  "dispatch": {
+   "algorithm": "ed25519",
+   "key_id": "control-dispatch-1",
+   "public_key_b64url": "p08eo2PGwsGQjn_04T4xPYP2__WhWAok8fYPaQYl9Bs",
+   "public_key_fingerprint": "sha256:cfcf99e7c1b81d255c3dc8252c334d3ba739dfb2bc63202c1ceecd51f08131f1",
+   "purpose": "deployment_dispatch",
+   "schema": "PlatformCpPublicVerificationIdentity.v1"
+  }
+ },
+ "materials_schema": "dotmac.deploy_target_materials/2",
+ "now": "2027-01-06T12:00:00Z",
+ "schema": "ab9c-placeholder/1"
+}

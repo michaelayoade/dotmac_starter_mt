@@ -177,15 +177,13 @@ def test_the_control_plan_digest_is_the_signed_statements_not_cps(
 ) -> None:
     """A different digest in the SIGNED statement is what the check compares to."""
     rig = make_rig(tmp_path)
-    rig.cp.materials = make_materials(
-        statement={"execution_plan_digest": "sha256:" + "5" * 64}
-    )
+    five = {"execution_plan_digest": "sha256:" + "5" * 64}
+    rig.cp.materials = make_materials(statement=five, authorization_fields=five)
     assert rig.foundation is not None
     assert run(rig) == ("refused", "execution_plan_drift")  # the double renders 4s
     rig.foundation.digest = "sha256:" + "5" * 64
     rig.cp.materials = make_materials(
-        statement={"execution_plan_digest": "sha256:" + "5" * 64},
-        dispatch_id="dispatch-2",
+        statement=five, authorization_fields=five, dispatch_id="dispatch-2"
     )
     assert run(rig) == ("completed", None)
 

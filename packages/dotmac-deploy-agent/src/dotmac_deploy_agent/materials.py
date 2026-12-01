@@ -149,6 +149,8 @@ class Materials:
     #: The authorization envelope the materials carried (schema /2 only), unverified
     #: here: `authorization_inputs.prepare` verifies it before any lease.
     authorization_envelope: dict[str, object] | None = None
+    #: The Control-signed dispatch envelope as served (`dispatch_material` of the pair).
+    dispatch_envelope: dict[str, object] | None = None
 
 
 def _list(value: object) -> list[object]:
@@ -473,6 +475,7 @@ def parse_materials(
         descriptor_digest=_digest(verified.statement.get("descriptor_digest")),
         execution_plan_digest=_digest(verified.statement.get("execution_plan_digest")),
         statement=verified.statement,
+        dispatch_envelope=_mapping(document["dispatch_envelope"]),
         authorization_envelope=(
             _mapping(document["authorization_envelope"])
             if document.get("schema") == SCHEMA_V2

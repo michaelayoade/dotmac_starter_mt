@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from . import release_inputs
+from . import authorization_inputs, release_inputs
 from .client import Reply, TargetClient
 from .commands import Commands
 from .config import AgentConfig, refuse_db_environment
@@ -33,6 +33,7 @@ from .delivery import (
 from .dispatch import read_identity
 from .files import (
     ensure_private_dir,
+    remove_file,
     require_private_dir,
     write_private,
 )
@@ -166,6 +167,7 @@ class Launcher:
         try:
             remove_runtime_files(self.config.deploy_run_dir, (PARAMS_FILE,))
             remove_legacy_copy(self.config.deploy_run_dir)
+            self._remove_authorization()
             # A kill mid-copy leaves the loopback registry's storage on tmpfs (R5.6),
             # and a kill mid-run leaves the per-run credentials directory.
             shutil.rmtree(self.config.registry_dir, ignore_errors=True)
@@ -173,6 +175,10 @@ class Launcher:
         finally:
             os.close(descriptor)  # purge_stale_jobs takes the lock itself
         self.purge_stale_jobs()
+
+    def _remove_authorization(self) -> None:
+        """The pair grants one execution: it never outlives the cycle."""
+        remove_file(self.inputs.authorization)
 
     def purge_stale_jobs(self) -> None:
         """A7, at agent start: a crash mid-job leaves a `secret_id` file and maybe
@@ -426,7 +432,7 @@ class Launcher:
             )
             return CycleResult("refused", "orphan_job_container", materials.dispatch_id)
         if materials.dispatched_job is not None:
-            return self._execute_job(materials)
+            return self._execute_job(materials, reply.store_now)
         return self._execute(materials, reply)
 
     def _expired_dispatch(self) -> str:
@@ -505,6 +511,14 @@ class Launcher:
             release = release_inputs.prepare(
                 self.config, materials, root_uid=self.root_uid
             )
+            # AB9-A: the authorization pair is verified before the lease too.
+            authorization = authorization_inputs.prepare(
+                self.config,
+                materials,
+                store_now=reply.store_now,
+                root_uid=self.root_uid,
+            )
+            authorization_inputs.check_target(self.config)
 
             # Order (DESIGN-rev3 2.6.2): acquire, transfer, render, deliver, run.
             lease = self.lease.acquire(
@@ -532,6 +546,8 @@ class Launcher:
             params_file = write_params_env(deploy_run_dir, planned)
             release_inputs.install(self.config, release)
             details["release_inputs"] = release.as_details()
+            authorization_inputs.install(self.config, authorization)
+            details["authorization"] = authorization.as_details()
             # AB8-P: the plan Foundation will render on this host, from the INSTALLED
             # candidate and a fresh prestate, must be the plan Control signed. Before
             # any secret_id mint and before `executed.record`.
@@ -634,6 +650,7 @@ class Launcher:
         finally:
             remove_runtime_files(deploy_run_dir, (PARAMS_FILE,))
             remove_legacy_copy(deploy_run_dir)
+            self._remove_authorization()
             remove_single_use_files(self.config, materials.roles)
             shutil.rmtree(self._run_credentials_dir(), ignore_errors=True)
             if keeper is not None:
@@ -666,7 +683,7 @@ class Launcher:
             raise Refusal("lease_refused", "role_job_running") from None
         return descriptor
 
-    def _execute_job(self, materials: Materials) -> CycleResult:
+    def _execute_job(self, materials: Materials, store_now: datetime) -> CycleResult:
         """A signed `run_job` dispatch: the one job `dispatched_job` names, its role
         minted for this run only, purged on every exit path, then the receipt.
         Everything executed is read from `dispatched_job`; everything the plan
@@ -726,6 +743,13 @@ class Launcher:
             release = release_inputs.prepare(
                 self.config, materials, root_uid=self.root_uid
             )
+            authorization = authorization_inputs.prepare(
+                self.config,
+                materials,
+                store_now=store_now,
+                root_uid=self.root_uid,
+            )
+            authorization_inputs.check_target(self.config)
 
             # R8-I2: the clock is read BEFORE the request, so the lease end is never
             # overestimated by the round trip.
@@ -744,6 +768,8 @@ class Launcher:
             write_private(job_params, job_lines, 0o400)
             release_inputs.install(self.config, release)
             details["release_inputs"] = release.as_details()
+            authorization_inputs.install(self.config, authorization)
+            details["authorization"] = authorization.as_details()
 
             self.executed.record(materials.dispatch_id, order)  # before the mint
             secrets_dir = deploy_run_dir
@@ -861,6 +887,7 @@ class Launcher:
                 except Refusal as refusal:
                     receipt["purge_failed"] = refusal.code
             remove_runtime_files(deploy_run_dir, (PARAMS_FILE, JOB_PARAMS_FILE))
+            self._remove_authorization()
             shutil.rmtree(self._run_credentials_dir(), ignore_errors=True)
             if lease is not None and not orphaned:
                 details["lease_released"] = self._release(lease, host_mutated=ran)
