@@ -57,7 +57,7 @@ from .jobs import (
     job_env,
 )
 from .journal import AccessorStore, ExecutedDispatches
-from .lease import EXPIRED_UNRELEASED, Lease, LeaseClient, LeaseKeeper
+from .lease import EXPIRED_UNRELEASED, RUN_MARGIN, Lease, LeaseClient, LeaseKeeper
 from .legacy import prepare_legacy, remove_legacy_copy
 from .materials import Materials, parse_materials
 from .observation import (
@@ -197,6 +197,13 @@ class Launcher:
         owned = host_attest.owned_path(self.config)
         if owned is not None:
             remove_file(owned)
+
+    @staticmethod
+    def _attestation_floor(materials: Materials) -> int:
+        """R2-M1: the signed attestation must outlive the whole lease the plan can
+        take, less the run margin: `lease_max - 120` (3000 s for 3120). Then
+        `lease_exhausted` always refuses before the attestation could lapse."""
+        return (materials.lease_max_seconds or materials.lease_ttl_seconds) - RUN_MARGIN
 
     def _cp_now(self, store_now: datetime) -> datetime:
         return store_now + timedelta(seconds=self.monotonic() - self._fetched_mono)
@@ -561,6 +568,7 @@ class Launcher:
                     authorization_expires_at=authorization.expires_at,
                     now=self._cp_now(reply.store_now),
                     transport=self.bao_transport,
+                    min_remaining_seconds=self._attestation_floor(materials),
                 )
                 if host_evidence is not None
                 else None
@@ -608,6 +616,28 @@ class Launcher:
                     raise
                 details["execution_plan_digest"] = materials.execution_plan_digest
 
+            # R2-H1: the legacy-env checks are deterministic and need no lease: they
+            # run BEFORE it (the tmpfs copy is removed in `finally`).
+            legacy_file: Path | None = None
+            if materials.legacy is not None:
+                legacy_file = prepare_legacy(
+                    materials.legacy,
+                    source=self.config.legacy_source_path,
+                    deploy_dir=self.config.deploy_dir,
+                    deploy_run_dir=deploy_run_dir,
+                    environ=self.environ,
+                    cp_now=reply.store_now,
+                    param_materials={
+                        p.material for p in materials.params if p.material
+                    },
+                    binding_names=set(materials.active_binding_names),
+                )
+                details["legacy"] = {
+                    "version": materials.legacy.version,
+                    "sha256": materials.legacy.sha256,
+                    "names": list(materials.legacy.names),
+                }
+
             # Order (DESIGN-rev3 2.6.2): acquire, transfer, render, deliver, run.
             lease = self.lease.acquire(
                 dispatch_id=materials.dispatch_id,
@@ -651,26 +681,6 @@ class Launcher:
             details["release_inputs"] = release.as_details()
             authorization_inputs.install(self.config, authorization)
             details["authorization"] = authorization.as_details()
-            legacy_file: Path | None = None
-            if materials.legacy is not None:
-                legacy_file = prepare_legacy(
-                    materials.legacy,
-                    source=self.config.legacy_source_path,
-                    deploy_dir=self.config.deploy_dir,
-                    deploy_run_dir=deploy_run_dir,
-                    environ=self.environ,
-                    cp_now=reply.store_now,
-                    param_materials={
-                        p.material for p in materials.params if p.material
-                    },
-                    binding_names=set(materials.active_binding_names),
-                )
-                details["legacy"] = {
-                    "version": materials.legacy.version,
-                    "sha256": materials.legacy.sha256,
-                    "names": list(materials.legacy.names),
-                }
-
             # The first irreversible step: recorded durably BEFORE it, so a crash
             # makes the dispatch un-repeatable rather than repeatable.
             self.executed.record(materials.dispatch_id, order)
@@ -852,6 +862,7 @@ class Launcher:
                     authorization_expires_at=authorization.expires_at,
                     now=self._cp_now(store_now),
                     transport=self.bao_transport,
+                    min_remaining_seconds=self._attestation_floor(materials),
                 )
                 if host_evidence is not None
                 else None

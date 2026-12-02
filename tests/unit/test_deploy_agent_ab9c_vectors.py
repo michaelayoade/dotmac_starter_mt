@@ -12,8 +12,6 @@ Documented divergences (asserted, not skipped):
 * the agent tolerates the 60 s CP clock skew it allows every dispatch, so a dispatch
   30 s before its `issued_at` is accepted here (Control refuses it) and one 90 s early
   is refused;
-* the agent also joins `authorized_images`, which a19's `joined_terms` leaves out
-  (it holds in the vectors).
 """
 
 from __future__ import annotations
@@ -158,14 +156,14 @@ def test_the_agent_canonical_form_is_the_vectors(allow_vector_identities) -> Non
         == (pair["authorization_envelope_digest"])
     )
     assert set(authorization_inputs.STATEMENT_KEYS) == set(envelope["statement"])
-    # the joined terms Control lists are what the agent joins (plus authorized_images)
+    # the joined terms Control lists are exactly what the agent joins
     joined = set(vectors()["constants"]["joined_terms"])
     agent = {d for _, d in authorization_inputs._JOIN_TO_DISPATCH} | set(
         authorization_inputs._SAME_IN_BOTH
     )
-    # `authorization_envelope_digest` is joined by its own digest check
-    assert joined - {"authorization_envelope_digest"} <= agent
-    assert agent - joined <= {"authorized_images"}  # the one documented extra
+    # `authorization_envelope_digest` is joined by its own digest check; every other
+    # joined term (authorized_images included) is a plain equality: STRICT equality.
+    assert agent | {"authorization_envelope_digest"} == joined
 
 
 # -- materials ----------------------------------------------------------------

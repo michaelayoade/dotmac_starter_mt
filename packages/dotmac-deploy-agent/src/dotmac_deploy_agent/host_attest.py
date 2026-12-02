@@ -58,6 +58,7 @@ from .refusal import Refusal
 from .systemd_creds import read_credential
 from .transport import Transport
 from .wire import PopSigner
+from .wire import b64url_decode as wire_decode
 
 ATTESTATION_SCHEMA: Final = "TrustedHostAttestation.v2"
 CANDIDATE_PURPOSE: Final = "dotmac.foundation.candidate-artifact.v2"
@@ -379,15 +380,21 @@ def prepare(
     k_pres.check_admissible()
     if k_pres.public_key_b64url != attester.presentation_public_key_b64url:
         raise Refusal("attester_config_invalid")
+    # An unreadable PoP key must not silently skip the separation check.
     try:
         pop = PopSigner.from_seed(
             config.credential_id,
             read_credential(environ, config.pop_key_credential, code="config_invalid"),
         )
     except Refusal:
-        pop = None
-    if pop is not None and pop.public_key_b64url == k_pres.public_key_b64url:
+        raise Refusal("config_invalid", "pop_key_unreadable") from None
+    if pop.public_key_b64url == k_pres.public_key_b64url:
         raise Refusal("attester_config_invalid", "presentation_key_is_pop_key")
+    for root in (attester.public_key_base64, attester.candidate_public_key_base64):
+        if base64.b64decode(root, validate=True) == wire_decode(
+            k_pres.public_key_b64url
+        ):
+            raise Refusal("attester_config_invalid", "presentation_key_is_a_root")
     return CandidateEvidence(
         envelope=document,
         subject=subject,
@@ -483,6 +490,7 @@ def sign_installed(
     authorization_expires_at: datetime,
     now: datetime,
     transport: Transport | None,
+    min_remaining_seconds: int | None = None,
 ) -> SignedInstalled:
     """Sign the installed-host attestation through the transit key. Runs BEFORE the
     lease (review H1): an OpenBao failure then costs nothing."""
@@ -495,7 +503,8 @@ def sign_installed(
         authorization_expires_at.astimezone(UTC),
         _instant(attester.not_after),
     ).replace(microsecond=0)
-    if expires - now < MIN_REMAINING:
+    floor = max(MIN_REMAINING, timedelta(seconds=min_remaining_seconds or 0))
+    if expires - now < floor:  # before any OpenBao call
         raise _refused()
     unsigned = _installed_document(
         attester, evidence, dispatch_id=dispatch_id, issued=now, expires=expires

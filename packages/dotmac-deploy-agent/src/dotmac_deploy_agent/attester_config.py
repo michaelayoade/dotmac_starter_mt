@@ -60,9 +60,12 @@ _KNOWN: Final = frozenset(
 
 def _is_vector_root(text: str) -> bool:
     try:
-        raw = base64.b64decode(text, validate=True)
-    except ValueError:
-        raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+        try:
+            raw = base64.b64decode(text, validate=True)
+        except ValueError:
+            raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    except ValueError:  # malformed text is not a vector root (refused by shape later)
+        return False
     return base64.urlsafe_b64encode(raw).decode().rstrip("=") in _VECTOR_ROOTS
 
 
@@ -126,6 +129,8 @@ class AttesterConfig:
                 raise Refusal("attester_config_invalid")
         _std_b64_32(self.public_key_base64)
         _std_b64_32(self.candidate_public_key_base64)
+        if not _B64URL.fullmatch(self.presentation_public_key_b64url):
+            raise Refusal("attester_config_invalid")  # shape before any decode
         # Published test keys authenticate nobody: never an enrolled root or K-pres.
         if any(
             is_denied_public_key(k) or _is_vector_root(k)

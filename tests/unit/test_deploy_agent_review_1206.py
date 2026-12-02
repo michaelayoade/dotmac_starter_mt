@@ -283,3 +283,83 @@ def test_the_v1_and_v3_denylists_are_one_combined_set(tmp_path: Path, key: str) 
     values["public_key_base64"] = std_of(key)
     with pytest.raises(Refusal):
         AttesterConfig.from_mapping(values)
+
+
+# -- r2 --------------------------------------------------------------------
+
+
+def test_a_malformed_k_pres_key_is_a_named_refusal_not_a_crash(tmp_path: Path) -> None:
+    """R2-L2: shape is checked before any decode."""
+    for bad in ("a b", "%%%", "x" * 42, "é" * 43, ""):
+        values = attester_values(tmp_path / f"v{abs(hash(bad))}")
+        values["presentation_public_key_b64url"] = bad
+        with pytest.raises(Refusal) as caught:
+            AttesterConfig.from_mapping(values)
+        assert caught.value.code == "attester_config_invalid", bad
+
+
+def test_an_unreadable_pop_key_makes_the_k_pres_separation_check_refuse(
+    tmp_path: Path,
+) -> None:
+    """R2-L3: a missing or malformed PoP key must not silently skip the check."""
+    import datetime
+
+    for how in ("missing", "malformed"):
+        fx = attester_rig(tmp_path / how)
+        pop = Path(fx.rig.environ["CREDENTIALS_DIRECTORY"]) / "pop-key"
+        if how == "missing":
+            pop.unlink()
+        else:
+            pop.write_text("not a key")
+        with pytest.raises(Refusal) as caught:
+            host_attest.prepare(
+                fx.rig.config,
+                dispatch_id=DISPATCH,
+                environ=fx.rig.environ,
+                now=datetime.datetime(2027, 1, 6, 12, tzinfo=datetime.UTC),
+                root_uid=os.geteuid(),
+            )
+        assert (caught.value.code, caught.value.detail) == (
+            "config_invalid",
+            "pop_key_unreadable",
+        ), how
+
+
+def test_deploy_dir_is_untouched_until_the_last_step_before_the_record(
+    tmp_path: Path,
+) -> None:
+    """R2-H1: both `deploy_dir` installs are the last step before `executed.record`:
+    empty during the transfer, complete at the instant of the record."""
+    rig = make_rig(tmp_path)
+    rig.cp.materials = make_materials()
+    deploy = rig.config.deploy_dir
+    seen: dict[str, list[str]] = {}
+
+    def listing() -> list[str]:
+        return sorted(str(p.relative_to(deploy)) for p in deploy.rglob("*"))
+
+    original_transfer = rig.transfer.transfer_all
+    original_record = rig.launcher.executed.record
+
+    def transfer(images, *, ttl_seconds):  # type: ignore[no-untyped-def]
+        seen["transfer"] = listing()
+        return original_transfer(images, ttl_seconds=ttl_seconds)
+
+    def record(dispatch_id, sequence=None):  # type: ignore[no-untyped-def]
+        seen["record"] = listing()
+        seen["authorization_present"] = [
+            str((rig.config.deploy_run_dir / "authorization.json").exists())
+        ]
+        return original_record(dispatch_id, sequence)
+
+    rig.transfer.transfer_all = transfer  # type: ignore[method-assign]
+    rig.launcher.executed.record = record  # type: ignore[method-assign]
+    assert rig.launcher.run_once().outcome == "completed"
+    assert seen["transfer"] == []
+    assert set(seen["record"]) == {
+        "deploy",
+        "deploy/product.toml",
+        "deploy/product-manifest.json",
+        "release-evidence.json",
+    }
+    assert seen["authorization_present"] == ["True"]
