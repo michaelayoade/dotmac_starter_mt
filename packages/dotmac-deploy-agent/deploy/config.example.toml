@@ -12,7 +12,19 @@ cp_response_public_keys_b64url = ["<unpadded base64url 32-byte Ed25519 key>"]  #
 cp_spki_sha256 = ["<hex sha256 of the pinned CP SPKI>"]
 state_dir = "/var/lib/dotmac-deploy-agent/erp"
 deploy_dir = "/opt/dotmac/erp"
-foundation_argv = ["/opt/dotmac-deploy-agent/venv/bin/dotmac-deploy", "<arguments>"]
+# AB-14: EXACTLY this shape, nothing else (the agent refuses to start otherwise): one each of
+# --target (= target_ref), --authorization (under the agent run dir, never in an inbox) and
+# --provider dotmac-control-plane; no --previous-image, no --skip-backup, no abbreviations.
+foundation_argv = [
+  "/opt/dotmac-deploy-agent/venv/bin/dotmac-deploy",
+  "-f", "/opt/dotmac/erp/deploy/product.toml",          # under deploy_dir; the agent installs it
+  "deploy", "--execute",
+  "--provider", "dotmac-control-plane",
+  "--target", "erp/staging/host-a",                     # = target_ref
+  "--authorization", "/run/dotmac-deploy-agent/erp/deploy/authorization.json",
+  "--deploy-dir", "/opt/dotmac/erp",                    # = deploy_dir
+  "--lock-dir", "/var/lib/dotmac-deploy-agent/erp/lock",
+]
 openbao_url = "http://192.0.2.10:8200"       # over WireGuard only
 openbao_config_dir = "/etc/dotmac/openbao"            # authored, root-owned; the agent only checks and reports
 registry_binary = "/usr/local/libexec/dotmac/registry"
@@ -42,3 +54,27 @@ AUTHORIZATION_VERIFICATION_IDENTITY = "/etc/dotmac/identities/authorization.json
 DISPATCH_VERIFICATION_IDENTITY = "/etc/dotmac/identities/dispatch.json"   # also what the agent verifies the dispatch with
 RELEASE_EVIDENCE_VERIFICATION_IDENTITY = "/etc/dotmac/identities/release-evidence.json"
 RELEASE_EVIDENCE_REPOSITORY = "<release evidence repository>"
+
+# AB10-A, optional: the generic host attester. Absent: the agent writes no host-admission
+# document. Everything here is PUBLIC or a NAME; the attester AppRole role_id/secret_id and
+# the presentation key seed are systemd credentials, never values in this file.
+# HOST_ADMISSION_MATERIALS above must then be <run_dir>/deploy/host-admission.json (the agent
+# writes it 0400 per dispatch and removes it after the run).
+# [attester]
+# host_id = "host-a"                       # the installed root's audience / host identity
+# issuer = "<installed root issuer>"
+# key_id = "<installed root key id>"
+# trust_root_version = "<uuid>"
+# public_key_base64 = "<standard base64 of the K-att public key>"
+# namespace = "staging"                    # OpenBao namespace of the attester AppRole + transit
+# transit_key = "<k-att transit key name>"
+# not_after = "2027-04-01T00:00:00Z"       # the root's not_after
+# candidate_attestation_path = "/etc/dotmac/bindings/candidate-attestation.json"
+# candidate_public_key_base64 = "<standard base64 of the candidate root key>"
+# retained_wheel = "/opt/dotmac-deploy-agent/wheels/foundation.whl"
+# presentation_key_id = "<K-pres key id>"
+# presentation_public_key_b64url = "<unpadded base64url K-pres public key>"
+# # defaults: transit_mount = "transit", approle_mount = "approle-attester",
+# #   role_id_credential = "attester-role-id", secret_id_credential = "attester-secret-id",
+# #   presentation_key_credential = "presentation-key",
+# #   max_validity_seconds = 7200, presentation_lifetime_seconds = 300

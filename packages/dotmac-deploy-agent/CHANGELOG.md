@@ -24,4 +24,20 @@
   Control CI on 708e726f was not green). The PoP-signed agent observation envelope
   (`target_api_version = 2`, default stays 1 until every v2 vector passes on CI), the
   `deploy_binding` split-lease, job and image-source checks, and kind `job`.
+- Execution inputs (WP10a sweep a32551c2, AB-6 f1b527e1; agent still unreleased):
+  the fixed governed `foundation_argv` (AB14: closed vocabulary, exactly one each of
+  `--target`, `--authorization`, `--provider dotmac-control-plane`, no
+  `--previous-image` or `--skip-backup`); the attended release drop verified before
+  any lease and installed atomically for Foundation (AB6-A); the read-only
+  `observe-prestate` subcommand and the pre-spend `execution-plan` digest check
+  (AB8-A/P); receive, verify and write the `--authorization` pair from
+  `dotmac.deploy_target_materials/2` (AB9-A, vectors pending Control a19); the
+  generic host attester and presentation through a sign-only OpenBao transit key
+  (AB10-A, optional `[attester]` config table).
+- Vendors Control a19's `contract/target_api_v3.json` byte-identical (sha256
+  `7a69eb07227f1e8165997662f1375a50303c7e658d6a87fb36f315c65d80c3f7`, Control #78 at
+  b821bfb1; DRAFT until a19 is released) and replays every section: the genuine pair,
+  all materials cases, all verification cases, the denied-key forms, key reuse and the
+  execution-facts schema. Documented divergences: expiry needs the run budget on top,
+  and the 60 s dispatch skew is tolerated.
 - Not published and not enrolled in any release lane.

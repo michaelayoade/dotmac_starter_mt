@@ -354,4 +354,4 @@ def test_a_malformed_sequence_in_the_signed_statement_is_refused(
 ) -> None:
     for bad in (0, -1, "1", True):
         document = make_materials(statement={"execution_sequence": bad})
-        assert refused(tmp_path, document) == "dispatch_envelope_invalid"
+        assert refused(tmp_path, document) == "dispatch_statement_malformed"

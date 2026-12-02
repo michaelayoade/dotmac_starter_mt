@@ -180,7 +180,7 @@ def test_materials_for_another_target_are_refused_and_reported(tmp_path: Path) -
     "change",
     [
         {"unknown_key": 1},
-        {"schema": "dotmac.deploy_target_materials/2"},
+        {"schema": "dotmac.deploy_target_materials/3"},  # /2 is AB9-C, accepted
         {"roles": [{"role": "app"}]},
         {"roles": [{"role": "App", "single_use": False}]},
         {"roles": [{"role": "app", "single_use": False, "container_uid": 10001}]},

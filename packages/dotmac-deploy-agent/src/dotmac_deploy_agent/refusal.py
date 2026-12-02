@@ -20,6 +20,7 @@ CODES: Final = frozenset(
         "materials_target_mismatch",
         "dispatch_identity_invalid",
         "dispatch_envelope_invalid",
+        "dispatch_statement_malformed",  # Control a19: signed but ill-typed statement
         "dispatch_signature_invalid",
         "dispatch_plan_mismatch",
         "dispatch_replayed",
@@ -84,6 +85,24 @@ CODES: Final = frozenset(
         "transfer_digest_mismatch",
         "transfer_command_failed",
         "transfer_deadline_exceeded",
+        # release inputs (AB6-A), execution plan (AB8), authorization (AB9-A)
+        "release_input_missing",
+        "release_input_unsafe",
+        "release_input_mismatch",
+        "release_input_derivation_refused",
+        "release_evidence_invalid",
+        "prestate_unavailable",
+        "execution_plan_drift",
+        "authorization_absent",
+        "authorization_invalid",
+        "authorization_signature_invalid",
+        "authorization_binding_mismatch",
+        "authorization_expired",
+        # host admission attester (AB10-A)
+        "attester_unavailable",
+        "attester_config_invalid",
+        "attester_signature_invalid",
+        "host_attestation_refused",
         # reconcile (lane B)
         "reconcile_unavailable",
     }

@@ -11,6 +11,7 @@ Documentation ranges and placeholders only.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping
@@ -107,7 +108,202 @@ def write_identity(path: Path, key: Ed25519PrivateKey = DISPATCH_KEY) -> None:
     path.chmod(0o644)
 
 
+#: A stand-in for the product CI / CP release-evidence signer (throwaway key).
+EVIDENCE_KEY = Ed25519PrivateKey.generate()
+EVIDENCE_KEY_ID = "release-evidence-1"
+EVIDENCE_REPOSITORY = "release-evidence-repo"
+REVISION = "ab" * 20
+MANIFEST_BYTES = b'{"modules":[]}\n'
+MANIFEST_DIGEST = "sha256:" + hashlib.sha256(MANIFEST_BYTES).hexdigest()
+
+
+def bound_toml(release_ref: str, *, extra: str = "") -> str:
+    """A release-bound `product.toml` the way CI writes it (three sentinels filled)."""
+    return (
+        'schema = "ProductDeploymentSpec.v3"\n'
+        'product = "dotmac-erp-v2"\n'
+        'environment = "staging"\n'
+        "[assembly]\n"
+        'manifest_path = "deploy/product-manifest.json"\n'
+        f'manifest_digest = "{MANIFEST_DIGEST}"\n'
+        "[image]\n"
+        f'reference = "{release_ref}"\n'
+        f'source_revision = "{REVISION}"\n'
+        "[runtime_materials]\n"
+        'names = ["DATABASE_URL"]\n' + extra
+    )
+
+
+#: A stand-in for Control's authorization signing key (throwaway).
+AUTH_KEY = Ed25519PrivateKey.generate()
+AUTH_KEY_ID = "control-authorization-1"
+AUTH_ISSUED = "2027-01-06T11:58:00Z"
+AUTH_EXPIRES = "2027-01-06T20:00:00Z"
+
+
+def make_authorization(
+    *,
+    plan_digest: str,
+    target_ref: str,
+    operation: str,
+    execution_sequence: int,
+    key: Ed25519PrivateKey | None = None,
+    **overrides: object,
+) -> dict[str, object]:
+    """A signed `AuthorizationEnvelopeV2` mapping (Control a18 `authorization.py`)."""
+    key = key or AUTH_KEY
+    raw = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    product, environment, _host = target_ref.split("/")
+    statement: dict[str, object] = {
+        "schema": "dotmac.deployment-authorization",
+        "version": 2,
+        "purpose": "deployment_authorization",
+        "authorization_id": "auth-1",
+        "execution_sequence": execution_sequence,
+        "rollout_ref": "rollout-1",
+        "plan_id": "plan-1",
+        "target_id": "target-1",
+        "target_ref": target_ref,
+        "product_code": product,
+        "environment": environment,
+        "operation": operation,
+        "release_ref": "release-1",
+        "authorized_images": [],
+        "plan_digest": plan_digest,
+        "descriptor_digest": "sha256:" + "3" * 64,
+        "execution_plan_digest": "sha256:" + "4" * 64,
+        "approval_policy_code": None,
+        "approval_policy_version": None,
+        "approval_decision_ref": "decision-1",
+        "approval_decision_status": "granted",
+        "approved_at": "2027-01-06T11:57:00Z",
+        "issued_at": AUTH_ISSUED,
+        "expires_at": AUTH_EXPIRES,
+        "control_version": "0.1.0a18",
+        "key_id": AUTH_KEY_ID,
+        "algorithm": "ed25519",
+        "public_key_fingerprint": fingerprint_of(raw),
+    }
+    statement.update(overrides)
+    return {
+        "statement": statement,
+        "signature": encode_b64url(key.sign(canonical_json(statement))),
+    }
+
+
+def envelope_digest(envelope: Mapping[str, object]) -> str:
+    return "sha256:" + hashlib.sha256(canonical_json(envelope)).hexdigest()
+
+
+def signed_evidence(**overrides: object) -> bytes:
+    document: dict[str, object] = {
+        "schema": "ReleaseEvidence.v1",
+        "conclusion": "success",
+        "head_repository_id": "1",
+        "ref": "refs/heads/main",
+        "repository": EVIDENCE_REPOSITORY,
+        "repository_id": "1",
+        "revision": REVISION,
+        "run_id": "99",
+        "workflow": "image.yml",
+    }
+    document.update(overrides)
+    signature = encode_b64url(
+        EVIDENCE_KEY.sign(
+            json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+        )
+    )
+    envelope = {"document": document, "signature": signature, "key_id": EVIDENCE_KEY_ID}
+    return json.dumps({str(document["revision"]): envelope}).encode()
+
+
+def release_ref_of(images: list[dict[str, object]], primary: str = "app") -> str:
+    row = next(i for i in images if i["service"] == primary)
+    return f"{row['release_repository']}@{row['release_digest']}"
+
+
+def product_toml_digest(images: list[dict[str, object]], primary: str = "app") -> str:
+    try:
+        text = bound_toml(release_ref_of(images, primary))
+    except StopIteration:
+        text = bound_toml(release_ref_of(base_images()))
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def write_identity_file(
+    path: Path, key: Ed25519PrivateKey, *, purpose: str, key_id: str
+) -> None:
+    raw = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "schema": "PlatformCpPublicVerificationIdentity.v1",
+                "key_id": key_id,
+                "algorithm": "ed25519",
+                "purpose": purpose,
+                "public_key_b64url": encode_b64url(raw),
+                "public_key_fingerprint": fingerprint_of(raw),
+            }
+        )
+    )
+    path.chmod(0o644)
+
+
+def stage_release_drop(
+    config: AgentConfig, document: Mapping[str, object], **drop: object
+) -> None:
+    """What the attended WP7b drop does: three public files in the release inbox."""
+    inbox = config.run_dir / "release"
+    inbox.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    inbox.mkdir(mode=0o700, exist_ok=True)
+    binding = document["plan_snapshot"]["deploy_binding"]  # type: ignore[index]
+    primary = str(binding["primary_service"])  # type: ignore[index]
+    text = str(
+        drop.get("toml") or bound_toml(release_ref_of(binding["images"], primary))
+    )  # type: ignore[index]
+    toml_hex = str(binding["product_toml_sha256"]).removeprefix("sha256:")  # type: ignore[index]
+    files = {
+        f"product-{toml_hex}.toml": text.encode(),
+        f"manifest-{MANIFEST_DIGEST.removeprefix('sha256:')}.json": MANIFEST_BYTES,
+        f"release-evidence-{REVISION}.json": drop.get("evidence") or signed_evidence(),  # type: ignore[dict-item]
+    }
+    for name, data in files.items():
+        target = inbox / name
+        if name in drop.get("omit", ()):  # type: ignore[operator]
+            continue
+        target.unlink(missing_ok=True)
+        target.write_bytes(data)  # type: ignore[arg-type]
+        target.chmod(0o400)
+
+
+def governed_argv(
+    *,
+    target_ref: str,
+    deploy_dir: Path,
+    runtime_root: Path,
+    executable: str = "/usr/local/bin/dotmac-deploy",
+) -> tuple[str, ...]:
+    """The AB-14 shape for a test host (documentation paths only)."""
+    product = target_ref.split("/")[0]
+    argv = [
+        executable,
+        "-f", str(deploy_dir / "deploy" / "product.toml"),
+        "deploy", "--execute",
+        "--provider", "dotmac-control-plane",
+        "--target", target_ref,
+        "--authorization", str(runtime_root / product / "deploy" / "authorization.json"),
+        "--deploy-dir", str(deploy_dir),
+    ]  # fmt: skip
+    return tuple(argv)
+
+
+def target_ref_default(_tmp: Path) -> str:
+    return TARGET
+
+
 def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
+    host_admission_path = overrides.pop("host_admission_path", None)
     tmp_path.mkdir(parents=True, exist_ok=True)
     root = tmp_path / "run"
     root.mkdir(exist_ok=True)
@@ -120,6 +316,18 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
     app.mkdir(exist_ok=True)
     identity = tmp_path / "identities" / "dispatch.json"
     write_identity(identity)
+    write_identity_file(
+        tmp_path / "identities" / "auth.json",
+        AUTH_KEY,
+        purpose="deployment_authorization",
+        key_id=AUTH_KEY_ID,
+    )
+    write_identity_file(
+        tmp_path / "identities" / "evidence.json",
+        EVIDENCE_KEY,
+        purpose="platform_release_evidence",
+        key_id=EVIDENCE_KEY_ID,
+    )
     bao_dir = tmp_path / "openbao"
     bao_dir.mkdir(exist_ok=True, mode=0o755)
     bao_dir.chmod(0o755)
@@ -131,7 +339,6 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
         "cp_spki_sha256": ("c" * 64,),
         "state_dir": state,
         "deploy_dir": app,
-        "foundation_argv": ("/usr/local/bin/foundation-run",),
         "openbao_url": "http://192.0.2.10:8200",
         "openbao_config_dir": bao_dir,
         "registry_binary": Path("/usr/local/bin/registry"),
@@ -141,14 +348,28 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
         "skopeo_policy": Path("/etc/dotmac/skopeo/policy.json"),
         "reconcile_containers": ("erp-app",),
         "bindings_env": (
-            ("AUTHORIZATION_VERIFICATION_IDENTITY", "/etc/dotmac/identities/auth.json"),
+            (
+                "AUTHORIZATION_VERIFICATION_IDENTITY",
+                str(tmp_path / "identities" / "auth.json"),
+            ),
             ("DISPATCH_VERIFICATION_IDENTITY", str(identity)),
             ("EXECUTION_CONTEXT_MATERIALS", "/etc/dotmac/bindings/context.json"),
-            ("HOST_ADMISSION_MATERIALS", "/etc/dotmac/bindings/admission.json"),
-            ("RELEASE_EVIDENCE_REPOSITORY", "release-evidence-repo"),
+            (
+                "HOST_ADMISSION_MATERIALS",
+                str(
+                    host_admission_path
+                    or root
+                    / str(
+                        overrides.get("target_ref", target_ref_default(tmp_path))
+                    ).split("/")[0]
+                    / "deploy"
+                    / "host-admission.json"
+                ),
+            ),
+            ("RELEASE_EVIDENCE_REPOSITORY", EVIDENCE_REPOSITORY),
             (
                 "RELEASE_EVIDENCE_VERIFICATION_IDENTITY",
-                "/etc/dotmac/identities/evidence.json",
+                str(tmp_path / "identities" / "evidence.json"),
             ),
         ),
         "runtime_root": root,
@@ -158,6 +379,12 @@ def make_config(tmp_path: Path, keys: Keys, **overrides: object) -> AgentConfig:
         "config_path": tmp_path / "config.toml",
     }
     values.update(overrides)
+    if "foundation_argv" not in values:
+        values["foundation_argv"] = governed_argv(
+            target_ref=str(values["target_ref"]),
+            deploy_dir=Path(str(values["deploy_dir"])),
+            runtime_root=Path(str(values["runtime_root"])),
+        )
     return AgentConfig(**values)  # type: ignore[arg-type]
 
 
@@ -259,7 +486,13 @@ def make_materials(**overrides: object) -> dict[str, object]:
         digest = "sha256:" + "0" * 64  # a refused render has no honest digest
     binding: dict[str, object] = {
         "deploy_unit_digest": "sha256:" + "5" * 64,
-        "product_toml_sha256": "sha256:" + "6" * 64,
+        "product_toml_sha256": overrides.pop(
+            "product_toml_sha256",
+            product_toml_digest(
+                overrides.get("images", base_images()),  # type: ignore[arg-type]
+                str(overrides.get("primary_service", "app")),
+            ),
+        ),
         "params_env_digest": overrides.pop("params_env_digest", digest),
         "images": overrides.pop("images", base_images()),
         "lease_ttl_seconds": overrides.pop("lease_ttl_seconds", 900),
@@ -293,12 +526,42 @@ def make_materials(**overrides: object) -> dict[str, object]:
     snapshot.update(overrides.pop("snapshot_extra", {}))  # type: ignore[arg-type]
     plan_digest = plan_digest_of(snapshot)
     document_dispatch_id = str(overrides.pop("dispatch_id", "dispatch-1"))
+    explicit: dict[str, object] = dict(overrides.pop("statement", {}))  # type: ignore[call-overload]
+    with_authorization = bool(overrides.pop("authorization", True))
+    auth_overrides: dict[str, object] = dict(overrides.pop("authorization_fields", {}))  # type: ignore[call-overload]
+    authorization: dict[str, object] | None = None
+    auth_defaults: dict[str, object] = {}
+    if with_authorization:
+        digits = "".join(
+            c for c in document_dispatch_id.rsplit("-", 1)[-1] if c.isdigit()
+        )
+        authorization = make_authorization(
+            **{
+                "plan_digest": plan_digest,
+                "target_ref": target,
+                "operation": str(explicit.get("operation", "deploy")),
+                "execution_sequence": int(digits or 1),
+                **auth_overrides,
+            }  # type: ignore[arg-type]
+        )
+        astatement = authorization["statement"]
+        auth_defaults = {
+            "authorization_id": astatement["authorization_id"],  # type: ignore[index]
+            "authorization_plan_id": astatement["plan_id"],  # type: ignore[index]
+            "authorization_control_version": astatement["control_version"],  # type: ignore[index]
+            "authorization_key_id": astatement["key_id"],  # type: ignore[index]
+            "authorization_public_key_fingerprint": astatement[
+                "public_key_fingerprint"
+            ],  # type: ignore[index]
+            "authorization_envelope_digest": envelope_digest(authorization),
+        }
     statement_fields: dict[str, object] = {
         "dispatch_id": document_dispatch_id,
         "target_ref": target,
         "product_code": product,
         "environment": environment,
-        **overrides.pop("statement", {}),  # type: ignore[arg-type]
+        **auth_defaults,
+        **explicit,
     }
     statement = make_statement(
         plan_digest,
@@ -307,7 +570,8 @@ def make_materials(**overrides: object) -> dict[str, object]:
     )
     envelope = sign_envelope(statement, overrides.pop("sign_with", DISPATCH_KEY))  # type: ignore[arg-type]
     document: dict[str, object] = {
-        "schema": "dotmac.deploy_target_materials/1",
+        "schema": "dotmac.deploy_target_materials/"
+        + ("2" if authorization is not None else "1"),
         "pending": True,
         "store_now": wire.utc_stamp(NOW),
         "dispatch_id": document_dispatch_id,
@@ -317,6 +581,8 @@ def make_materials(**overrides: object) -> dict[str, object]:
         "params": params,
         "app_image": app_image,
     }
+    if authorization is not None:
+        document["authorization_envelope"] = authorization
     document.update(overrides)
     return document
 
@@ -334,6 +600,9 @@ class FakeCp:
         self.keys = keys
         self.clock = clock
         self.materials: dict[str, object] | None = None
+        #: The attended drop: called with every PENDING materials document served,
+        #: the way Michael's WP7b session stages the release files (None = no drop).
+        self.stage: Callable[[dict[str, object]], None] | None = None
         self.credential_target_ref = target
         self.credential_id = "cred-1"
         self.observations: list[dict[str, object]] = []
@@ -420,6 +689,8 @@ class FakeCp:
                 "pending": False,
                 "target_ref": self.target,
             }
+            if self.stage is not None and doc.get("pending") is True:
+                self.stage(dict(doc))
             return self._reply(method, path, nonce, 200, dict(doc))
         if endpoint == "observations":
             self.observations.append(payload)
@@ -467,6 +738,14 @@ class FakeBaoTransport:
         self.deny_login = False  # the DELIVERY identity itself is refused
         self.deny_mint: str | None = None  # a substring of the mint path to 403
         self.revoked = False
+        #: AB10-A: the transit key behind the sign-only attester AppRole (None = no
+        #: such mount). `attester_log` records `(path, token)` of every call.
+        self.attester_key: Ed25519PrivateKey | None = None
+        self.attester_log: list[tuple[str, str]] = []
+        self.attester_revoked = False
+        self.attester_deny_login = False
+        self.attester_wrong_signature = False
+        self.attester_signed: list[bytes] = []
 
     def request(
         self, method: str, path: str, headers: Mapping[str, str], body: bytes
@@ -475,6 +754,11 @@ class FakeBaoTransport:
         payload = json.loads(body) if body else {}
         self.requests.append((method, path, dict(headers), payload))
         assert headers["X-Vault-Namespace"] == self.namespace
+        if self.attester_key is not None and (
+            path.startswith(("/v1/auth/approle-attester/", "/v1/transit/"))
+            or headers.get("X-Vault-Token") == "attester-token-1"
+        ):
+            return self._attester(path, headers, payload)
         if path == "/v1/auth/approle-delivery/login":
             if self.deny_login:
                 return Response(403, {}, b"{}")
@@ -514,6 +798,35 @@ class FakeBaoTransport:
             if self.fail_destroy:
                 return Response(500, {}, b"{}")
             return Response(204, {}, b"")
+        return Response(404, {}, b"{}")
+
+    def _attester(
+        self, path: str, headers: Mapping[str, str], payload: dict[str, object]
+    ) -> Response:
+        assert self.attester_key is not None
+        token = headers.get("X-Vault-Token", "")
+        self.attester_log.append((path, token))
+        if path == "/v1/auth/approle-attester/login":
+            if self.attester_deny_login:
+                return Response(403, {}, b"{}")
+            assert set(payload) == {"role_id", "secret_id"}
+            return self._ok({"auth": {"client_token": "attester-token-1"}})
+        if token != "attester-token-1":
+            return Response(403, {}, b"{}")
+        if path == "/v1/auth/token/revoke-self":
+            self.attester_revoked = True
+            return Response(204, {}, b"")
+        if path.startswith("/v1/transit/sign/"):
+            import base64
+
+            assert set(payload) == {"input"}  # nothing else is ever asked of transit
+            message = base64.b64decode(str(payload["input"]), validate=True)
+            self.attester_signed.append(message)
+            raw = self.attester_key.sign(message)
+            if self.attester_wrong_signature:
+                raw = Ed25519PrivateKey.generate().sign(message)
+            body = {"data": {"signature": "vault:v1:" + base64.b64encode(raw).decode()}}
+            return self._ok(body)
         return Response(404, {}, b"{}")
 
     @staticmethod
@@ -622,6 +935,42 @@ class FakeCommands:
         return CommandResult(0, b"")
 
 
+class FakeFoundation:
+    """Foundation's read-only commands as the agent invokes them (AB8): scripted,
+    recording every argv and the environment it was given."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[tuple[str, ...], dict[str, str]]] = []
+        self.prestate: object = {"roles": []}
+        self.digest = "sha256:" + "4" * 64  # the statement's execution_plan_digest
+        self.exit_code = 0
+        self.raw: dict[str, bytes] = {}
+        #: What each call could see: the credentials directory listing and the
+        #: descriptor file's content at call time.
+        self.credential_listings: list[list[str] | None] = []
+        self.descriptors: list[str | None] = []
+
+    def run(self, argv, *, env, timeout):  # type: ignore[no-untyped-def]
+        self.calls.append((tuple(argv), dict(env)))
+        credentials = env.get("CREDENTIALS_DIRECTORY")
+        self.credential_listings.append(
+            sorted(os.listdir(credentials)) if credentials else None
+        )
+        self.descriptors.append(
+            Path(argv[argv.index("-f") + 1]).read_text() if "-f" in argv else None
+        )
+        verb = next(
+            (a for a in argv if a in ("observe-prestate", "execution-plan")), ""
+        )
+        if verb in self.raw:
+            return CommandResult(self.exit_code, self.raw[verb])
+        if verb == "observe-prestate":
+            return CommandResult(self.exit_code, json.dumps(self.prestate).encode())
+        if verb == "execution-plan":
+            return CommandResult(self.exit_code, (self.digest + "\n").encode())
+        return CommandResult(2, b"")
+
+
 @dataclass
 class Rig:
     config: AgentConfig
@@ -635,6 +984,7 @@ class Rig:
     commands: FakeCommands
     systemctl: FakeCommands
     epoch: list[float]
+    foundation: FakeFoundation | None = None
 
 
 def prepare_role(rig: Rig, role: str, secrets_namespace: str | None = None) -> None:
@@ -657,11 +1007,14 @@ def make_rig(
     runner: FakeRunner | None = None,
     environ: dict[str, str] | None = None,
     target_ref: str = TARGET,
+    stage_release: bool = True,
     **config_overrides: object,
 ) -> Rig:
     keys = Keys()
     config = make_config(tmp_path, keys, target_ref=target_ref, **config_overrides)
     cp = FakeCp(keys, target=target_ref)
+    if stage_release:
+        cp.stage = lambda document: stage_release_drop(config, document)
     bao = FakeBaoTransport()
     runner = runner or FakeRunner()
     env = environ if environ is not None else {}
@@ -679,6 +1032,7 @@ def make_rig(
     systemctl = FakeCommands()
     systemctl.script[("show",)] = CommandResult(0, UNIT_ACTIVE)
     epoch = [1_800_000_000.0]
+    foundation = FakeFoundation()
     launcher = Launcher(
         config,
         client,
@@ -692,6 +1046,8 @@ def make_rig(
         clock=lambda: NOW,
         root_uid=os.geteuid(),
         epoch=lambda: epoch[0],
+        foundation=foundation,
+        monotonic=lambda: epoch[0],
     )
     return Rig(
         config,
@@ -705,4 +1061,27 @@ def make_rig(
         commands,
         systemctl,
         epoch,
+        foundation,
     )
+
+
+def assert_nothing_spent(rig: Rig, dispatch_id: str = "dispatch-1") -> None:
+    """The acceptance gate of the execution-inputs slice: a refusal costs nothing.
+
+    No lease acquired, no image moved, no secret_id minted, no executed.record,
+    Foundation never started, and nothing installed for Foundation."""
+    assert not any(e == "lease/acquire" for e, _ in rig.cp.lease_log)
+    assert rig.transfer.calls == []
+    assert not any(
+        path.endswith("/secret-id") and "/role/" in path for path in rig.bao.paths
+    )
+    assert not rig.launcher.executed.seen(dispatch_id)
+    assert rig.runner.specs == []
+    deploy_dir = rig.config.deploy_dir
+    assert not (deploy_dir / "deploy").exists() or not any(
+        (deploy_dir / "deploy").iterdir()
+    ), "something was installed in deploy/"
+    assert not (deploy_dir / "release-evidence.json").exists()
+    authorization = rig.config.run_dir / "deploy" / "authorization.json"
+    assert not authorization.exists()
+    assert not (rig.config.run_dir / "deploy" / "host-admission.json").exists()
