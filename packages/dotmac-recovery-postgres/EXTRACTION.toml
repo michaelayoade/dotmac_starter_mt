@@ -1,0 +1,65 @@
+schema_version = 1
+package = "dotmac-recovery-postgres"
+classification = "universal-facility"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+
+owner = "PostgreSQL recovery-bundle capture and rehearsal for any product whose descriptor declares a [database] contract: snapshot-consistent read-only capture into an age-encrypted PostgresRecoveryBundle.v1 with a custody record, a read-only verifier for a restored database, and the docker-CLI RecoveryEffects and RecoverySession that let Foundation's restore-rehearsal drive a disposable, network-less target."
+contract = "Produce the thirteen components Foundation's recovery contract requires (database dump, role closure, role attributes, memberships, ownership, default privileges, schema/object/column ACLs, row security, extensions, tablespace decision, migration heads) from one exported snapshot, derive the role closure through Foundation rather than re-implementing it, encrypt every component with age to a caller-supplied recipients file, and rehearse a restore only against objects of one labelled run. Deployment-specific values are typed parameters in a root-owned installation config, never package code. NOT a deployment capability, an authority, a key store or generator, a host-admission provider (the rehearsal admission provider is a separate security-reviewed slice), a production recovery of a failed system, or anything that writes to a serving database."
+
+source_repositories = [
+  "dotmac_starter_mt",
+  "dotmac_sub",
+  "dotmac_erp",
+  "dotmac_vendor_control_plane",
+]
+source_revisions = [
+  "dotmac_starter_mt:20e14366402b6f97a13583d1937aac9ed6d76f5a",
+  "dotmac_sub:aff0e7e2ccde0c4657e87aecd8f2d657726b1130",
+  "dotmac_erp:7b62974b366eead1b32bead380e47d9cf10ec4c7",
+  "dotmac_vendor_control_plane:ebbf6b2fa2e225c9c3afaa57cd58cd761343e2a5",
+]
+source_paths = [
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/recovery.py",
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/recovery_execution.py",
+  "dotmac_starter_mt:packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/execution_bindings.py",
+  "dotmac_sub:scripts/db_backup.sh",
+  "dotmac_erp:scripts/backup_erp_db.sh",
+  "dotmac_vendor_control_plane:scripts/deploy_production.sh",
+]
+source_mode_note = "Greenfield after inventory. The fleet backup call sites (Sub db_backup.sh, ERP backup_erp_db.sh, Vendor CP deploy_production.sh) were inventoried for ADR-0071 at the pins above and are role-blind dumps: none produces PostgresRecoveryBundle.v1, so none qualifies as a source. The capture SQL is a generalised port of Vendor CP's capture_catalog.sql (read at dotmac_vendor_control_plane 754be1fb, recorded in the SQL file header), a frozen reference exercised by one manual proved restore and never through restore-rehearsal --execute; its only product-shaped read, the migration version table, is a typed parameter here."
+preserved_tests = [
+  "dotmac_starter_mt:tests/unit/test_deployment_foundation_recovery_bundle.py",
+  "dotmac_starter_mt:tests/unit/test_deployment_foundation_discovery.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_starter_mt"]
+inventory_evidence = [
+  "docs/adr/0071-a-recovery-bundle-carries-the-role-closure.md",
+  "docs/inventories/deployment-foundation-sources.md",
+]
+first_cutover = "Unpublished and unadopted. A first use is an attended capture and a rehearsal on a dedicated rehearsal environment of one host, each step on its own explicit go, after the rehearsal admission provider exists."
+shadow_and_drift = "No parallel run. The capture catalogue and the restored-target observation use the same SQL and the same Foundation comparison, so a restore differing from its source differs for a reason that is the restore. CI proves it against a real PostgreSQL in Docker, including planted defects."
+local_copy_retirement = "Nothing to retire in this repository. A product-local copy of a capture script is replaced by this package's capture command when a product adopts it."
+next_action = "Land unpublished behind the integration branch; design and build the rehearsal admission provider (S4) before any real rehearsal; release only on a separate, authorised go."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "aff0e7e2ccde0c4657e87aecd8f2d657726b1130"
+evidence_paths = ["scripts/db_backup.sh"]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "7b62974b366eead1b32bead380e47d9cf10ec4c7"
+evidence_paths = ["scripts/backup_erp_db.sh"]
+
+[[product_writers]]
+product = "dotmac_vendor_control_plane"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "ebbf6b2fa2e225c9c3afaa57cd58cd761343e2a5"
+evidence_paths = ["scripts/deploy_production.sh"]

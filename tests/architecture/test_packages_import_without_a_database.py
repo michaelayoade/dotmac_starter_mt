@@ -47,6 +47,14 @@ import pytest
 
 PACKAGES_DIR = Path(__file__).resolve().parents[2] / "packages"
 
+#: Distributions that are NEVER installed into this repository's environment,
+#: because they declare the one Foundation execution-bindings entry point and
+#: installing them beside anything else makes discovery refuse (see
+#: `test_recovery_postgres_isolation.py`, which pins this set exactly). They are
+#: still import-checked: from their own source tree, with the same variable
+#: removed, so the exemption is from INSTALLATION and not from the check.
+DEDICATED_ENVIRONMENT_ONLY = frozenset({"dotmac-recovery-postgres"})
+
 
 def _distributions() -> list[tuple[str, str]]:
     """(directory name, import name) for every package that ships code."""
@@ -64,10 +72,16 @@ def _distributions() -> list[tuple[str, str]]:
     return found
 
 
-def _import_without_database_url(source: str) -> subprocess.CompletedProcess[str]:
+def _import_without_database_url(
+    source: str, *, source_tree: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     # REMOVED, not blanked: a parseable-but-empty DSN could let a lazy engine
     # succeed and hide the defect this test exists to catch.
     env = {k: v for k, v in os.environ.items() if k != "DATABASE_URL"}
+    if source_tree is not None:
+        env["PYTHONPATH"] = os.pathsep.join(
+            [str(source_tree), *filter(None, [env.get("PYTHONPATH")])]
+        )
     return subprocess.run(  # noqa: S603
         [sys.executable, "-c", source],
         capture_output=True,
@@ -90,7 +104,12 @@ def test_there_are_distributions_to_check() -> None:
 def test_the_distribution_imports_without_a_database_url(
     directory: str, import_name: str
 ) -> None:
-    result = _import_without_database_url(f"import {import_name}\n")
+    tree = (
+        PACKAGES_DIR / directory / "src"
+        if directory in DEDICATED_ENVIRONMENT_ONLY
+        else None
+    )
+    result = _import_without_database_url(f"import {import_name}\n", source_tree=tree)
     assert result.returncode == 0, (
         f"`import {import_name}` fails without DATABASE_URL:\n{result.stderr}\n"
         f"Something in {directory} imports `dotmac_kernel.db` at module scope, "
