@@ -11,6 +11,43 @@ here.
 No version is bumped or allocated here; kernel releases are owned by the release
 allocation (this ships with the next allocated release).
 
+### Security
+
+- Route checks now walk the EFFECTIVE route set. On FastAPI 0.140
+  `include_router` stores a lazy `_IncludedRouter` in `app.routes` that is not
+  an `APIRoute`, so every `for route in app.routes: isinstance(route, APIRoute)`
+  walk skipped included routes: `route_inventory` came back almost empty and a
+  duplicate `(method, path)` (for example a second `GET /health`) was no longer
+  refused, as it is on 0.115. One walker,
+  `dotmac_kernel.effective_routes.iter_effective_routes`, now backs
+  `_validate_route_collisions` (duplicates, reserved roots, `/platform`
+  reservation, `web:` naming), `_module_api_keys` (APIRoute-only rule),
+  `testing.route_inventory`, `testing.surface_conformance`,
+  `api_documentation.documentation_routes`, and the rate limiter's
+  `declared_route_templates` / template matching (an included login route no
+  longer escapes anonymous rules or falls into a raw-path bucket). Behaviour
+  on FastAPI 0.115 is unchanged.
+
+### Breaking
+
+- **Boot-breaking on FastAPI 0.140:** a web surface router that itself uses
+  `include_router` is now refused with `RouteCompositionError` naming the
+  surface (`owner:code`) and the include prefix. Before, on 0.140 its routes
+  were silently neither validated nor mounted. Declare surface routes directly
+  on the router. On FastAPI 0.115 `include_router` still flattens and nothing
+  at runtime can refuse it, so Starter adds a static, version-independent check
+  (`tests/architecture/test_surface_routers_no_include.py`).
+
+### Changed (a stated loosening)
+
+- On FastAPI 0.140 a module `api_routers` router containing a nested
+  `include_router` was previously refused at boot (the APIRoute-only check
+  tripped on the lazy entry). It is now accepted, and every collision,
+  reserved-root, `/platform` and guard check is applied to its effective
+  routes, as on 0.115.
+- Out of scope: 0.140 low-priority `router.frontend()` routes are not part of
+  the effective route set walked here; no Starter module uses them.
+
 ## 0.1.0a111 — Release inventory
 
 This inventories source after the published and tagged `0.1.0a110` (source
