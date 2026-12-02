@@ -212,7 +212,8 @@ class WithholdingAcceptedV1:
     the document, that it is not a reversal row, and that ``accepted_at`` is
     Billing's ``recorded_at`` instant. ``discharge_id`` keys the idempotent source
     references; the payment dating floor is taken from Billing (the later of
-    ``recorded_at`` and the ledger ``occurred_at``). No amount is carried.
+    ``recorded_at`` and the ledger ``occurred_at``). The assembly routes only
+    accepted discharges, never a reversal fact. No amount is carried.
     """
 
     billing_account_id: UUID

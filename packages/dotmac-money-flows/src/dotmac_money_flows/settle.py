@@ -954,7 +954,9 @@ def apply_balance_on_withholding_accepted(
     (``withholding_trigger_mismatch``) or when ``accepted_at`` is not Billing's
     ``recorded_at`` instant (``withholding_instant_mismatch``; a naive value
     never matches). The request keeps its published shape; its values are only
-    checked.
+    checked. The assembly routes only accepted discharges (no
+    ``reverses_discharge_id``); a reversal fact used as a trigger is refused
+    ``withholding_trigger_is_reversal`` and must not be routed here.
 
     Dating: each application is at the later of the usual dating rule (the
     invoice issue dates and the newest cash since) and the later of Billing's

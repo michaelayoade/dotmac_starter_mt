@@ -7,7 +7,7 @@ decision (and each refusal) of the pre-write phase is exercised in isolation.
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -941,5 +941,10 @@ def test_the_floor_is_billings_value_not_the_callers(monkeypatch):
     account, document = uuid4(), uuid4()
     stored = _release(account, document, recorded_at=NOW)
     monkeypatch.setattr(flows, "get_withholding_release", lambda *a, **k: stored)
-    _released(WithholdingReleasedV1(account, document, stored.release_id, NOW))
+    caller_instant = NOW.astimezone(timezone(timedelta(hours=1)))
+    assert caller_instant == NOW and caller_instant is not NOW
+    _released(
+        WithholdingReleasedV1(account, document, stored.release_id, caller_instant)
+    )
     assert seen["not_before"] is stored.recorded_at
+    assert seen["not_before"] is not caller_instant
