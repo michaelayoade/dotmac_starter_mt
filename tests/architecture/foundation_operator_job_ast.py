@@ -257,6 +257,7 @@ def fingerprint_tree(src: Path) -> dict[str, object]:
             relative in STRUCTURED_FILES
             or relative in NEW_MODULES
             or relative in DEPLOY_INTERRUPT_NODE_FILES
+            or relative in RECOVERY_DESTROY_NODE_FILES
         ):
             continue
         text = (src / relative).read_text(encoding="utf-8")
@@ -457,3 +458,46 @@ def deploy_interrupt_violations(
         if key not in current:
             problems.append(f"pinned new node missing: {key}")
     return problems
+
+
+# ── rehearsal target destroyed on every exit (S1, WIDENING) ──────────────────
+#
+# `recovery_execution.py` is no longer whole-file hashed: it is compared node by
+# node against the `recovery_destroy` section of
+# `foundation_operator_job_baseline.json` (taken from the integration tip before
+# the change), reusing `deploy_interrupt_violations`. That section also carries
+# every pin (changed, new, anchors, and the two cli.py nodes), so the one file
+# the E3 publication digest already hashes binds them all (Michael, option (b),
+# 2026-12-01: this reverses the earlier separate-baseline choice). In `cli.py`
+# exactly two nodes changed (the `--execute` help text in `build_parser`, and the
+# result printing in `_execute_restore_rehearsal`); every other cli.py node must
+# still equal the operator-job baseline.
+RECOVERY_DESTROY_NODE_FILES: tuple[str, ...] = ("recovery_execution.py",)
+
+#: Where the pin section sits inside the operator-job baseline JSON.
+RECOVERY_DESTROY_SECTION = "recovery_destroy"
+
+
+def expected_node_order(
+    baseline: dict[str, str], new_after: dict[str, str]
+) -> list[str]:
+    """The baseline key order with each new node inserted after its anchor."""
+    order = list(baseline)
+    for key, anchor in new_after.items():
+        order.insert(order.index(anchor) + 1, key)
+    return order
+
+
+def node_order_violations(
+    current: dict[str, str], baseline: dict[str, str], new_after: dict[str, str]
+) -> list[str]:
+    """Every node, base AND new, must sit at its pinned position (`node_map` is
+    ordered), so swapping or moving two dataclass fields or methods fails."""
+    expected = expected_node_order(baseline, new_after)
+    actual = list(current)
+    if actual == expected:
+        return []
+    for index, (want, got) in enumerate(zip(expected, actual, strict=False)):
+        if want != got:
+            return [f"reordered at {index}: expected {want}, found {got}"]
+    return [f"node count differs: expected {len(expected)}, found {len(actual)}"]

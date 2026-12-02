@@ -371,7 +371,7 @@ from dotmac_kernel.web_surfaces import (
     surface_path,
 )
 
-__version__ = "0.1.0a111"
+__version__ = "0.1.0a111+dev"
 
 # ── Supported public submodules ─────────────────────────────────────────────
 # The exhaustive list of kernel modules a consumer (assembly) may import from.
@@ -513,6 +513,7 @@ INTERNAL_MODULES: frozenset[str] = frozenset(
         "dotmac_kernel._identity_persistence",
         "dotmac_kernel._transactions",
         "dotmac_kernel.display",
+        "dotmac_kernel.effective_routes",
         "dotmac_kernel.middleware",
         "dotmac_kernel.route_metadata",
         "dotmac_kernel.web_runtime",

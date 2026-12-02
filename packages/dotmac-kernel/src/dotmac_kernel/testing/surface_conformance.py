@@ -53,6 +53,7 @@ from jinja2 import ChoiceLoader, Environment, FileSystemLoader, PrefixLoader
 from dotmac_kernel.api_documentation import api_documentation_policy
 from dotmac_kernel.app_factory import create_app
 from dotmac_kernel.assembly import ProductAssemblySpec
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.middleware.csrf import CSRF_PROTECTED_ATTR
 from dotmac_kernel.modules import ModuleManifest
 from dotmac_kernel.route_metadata import PERMISSION_CODE_ATTR
@@ -266,8 +267,9 @@ def check_surface_conformance(
             marker = f"web:{surface.facet}:{manifest.code}:{surface.code}:"
             owned = [
                 route
-                for route in app.routes
-                if isinstance(route, APIRoute) and route.name.startswith(marker)
+                for route in iter_effective_routes(app.routes)
+                if isinstance(route.original, APIRoute)
+                and (route.name or "").startswith(marker)
             ]
             if not owned:
                 violations.append(
@@ -315,12 +317,14 @@ def check_surface_conformance(
         api_paths = {
             (method, route.path)
             for router in manifest.api_routers
-            for route in router.routes
-            if isinstance(route, APIRoute)
+            for route in iter_effective_routes(router.routes)
+            if isinstance(route.original, APIRoute)
             for method in (route.methods or set())
         }
-        for api_route in app.routes:
-            if not isinstance(api_route, APIRoute) or api_route.name.startswith("web:"):
+        for api_route in iter_effective_routes(app.routes):
+            if not isinstance(api_route.original, APIRoute) or (
+                api_route.name or ""
+            ).startswith("web:"):
                 continue
             if not any(
                 (method, api_route.path) in api_paths

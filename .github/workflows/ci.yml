@@ -578,6 +578,18 @@ jobs:
           PYFRAME
           .venv/bin/python -m pytest tests/compatibility/test_browser_document_policy.py \
             -q --junitxml=console-document-policy.xml
+      - name: Prove route checks walk included routers on FastAPI 0.140
+        run: |
+          export PYTHONPATH="${CONSOLE_FRAMEWORK_OVERLAY}${PYTHONPATH:+:$PYTHONPATH}"
+          .venv/bin/python -m pytest tests/unit/test_effective_routes.py \
+            -q --junitxml=effective-routes-0140.xml
+          python - <<'PYROUTES'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("effective-routes-0140.xml").iter("testcase"))
+          bad = [c.get("name") for c in cases
+                 if any(c.find(k) is not None for k in ("skipped", "failure", "error"))]
+          assert len(cases) >= 30 and not bad, (len(cases), bad)
+          PYROUTES
       - name: Require complete passing document-policy execution evidence
         if: always()
         env:
