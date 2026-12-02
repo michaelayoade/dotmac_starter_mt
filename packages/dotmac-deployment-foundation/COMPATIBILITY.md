@@ -30,6 +30,15 @@ verification set, identity and cadence/proof-age controls, checked before
 consumption and again at its execution step. Local backup verification must
 follow capture of the same declared local dataset.
 
+## Opt-in derived Compose asset (AB5-F)
+
+`compose_topology.compose_asset = "derived"` is an optional key whose only accepted
+value is `"derived"`; absent means a retained asset is required, as before. It is
+omitted from the canonical bytes while absent, so no existing descriptor, digest,
+render or plan step changes. Foundation older than this change refuses the unknown
+key. Derived bytes are bound by the plan, not witnessed by a second renderer
+(ADR-0070 amendment 2026-11-30).
+
 ## What is public
 
 - `ProductDeploymentSpec` and every type it exposes, plus the `SCHEMA` string.
@@ -642,3 +651,17 @@ visible through `docker inspect` of that container for the capture's lifetime.
 It is removed on every exit path. (3) Admission preflight additionally requires
 the capture network to exist and report `Internal=true` (`docker network
 inspect`), and validates the backup DSN (value-free refusals).
+
+## Unreleased source contract — restore-rehearsal target destruction
+
+`RecoveryExecutor.run` destroys the rehearsal target it created on every exit
+once it exists (success, every failure, exceptions, `KeyboardInterrupt`); it
+previously did so only on an adjudicator DESTROY verdict. `RecoveryOutcome` and
+`as_evidence()` (`RecoveryExecution.v1`, schema name unchanged) gain
+`destroy_failed` and `destroy_error`, appended after the existing fields; a
+consumer that enumerates the evidence keys must accept them. A failed destroy
+sets `proved` False and the CLI refuses. `RecoveryEffects.destroy_target` may
+now be called twice for one target (a failed adjudicator destroy is retried
+once), so implementations must be idempotent. Exceptions leaving `run` carry a
+note `target DESTROYED` or `target NOT DESTROYED: ...`. Source behavior only; no
+version allocation or release accompanies it.

@@ -844,6 +844,10 @@ the provider also refuses switching without a separately retained, authorized
 old asset. This
 schema is an implementation surface, not evidence that a product has adopted
 it or retired its handwritten deployment asset.
+A descriptor may opt in with `compose_topology.compose_asset = "derived"`
+(ADR-0070 amendment 2026-11-30): the host then derives the forward-deploy Compose
+bytes in memory from the validated descriptor instead of a retained file.
+Rollback is still refused.
 
 Foundation does not parse those bytes or redefine their grammar. A separately
 owned typed comparator and live observer must be invoked by an integrated

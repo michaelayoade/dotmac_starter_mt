@@ -2742,6 +2742,14 @@ class ComposeTopology:
     placements: tuple[ComposePlacement, ...]
     jobs: tuple[ComposeJob, ...]
     roles_depend_on_migrate: bool
+    #: Opt-in "derived" Compose asset (ADR-0070 amendment 2026-11-30, W-AB5-1).
+    #: None (key absent) means a retained asset is required, exactly as before;
+    #: the only other value is "derived". Part of the descriptor identity but
+    #: OMITTED from the canonical bytes while None, so every descriptor
+    #: without the key keeps its canonical bytes and digest.
+    compose_asset: str | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
 
     @classmethod
     def parse(cls, table: _Table | None) -> ComposeTopology | None:
@@ -2753,6 +2761,16 @@ class ComposeTopology:
         )
         jobs = tuple(ComposeJob.parse(row) for row in table.tables("jobs"))
         roles_depend_on_migrate = table.bool_("roles_depend_on_migrate", default=True)
+        compose_asset: str | None = None
+        if "compose_asset" in table.keys():
+            compose_asset = table.str_("compose_asset")
+            if compose_asset != "derived":
+                raise SpecError(
+                    "compose_topology.compose_asset_unknown: the only accepted "
+                    "value is 'derived'; omit the key to require a retained "
+                    "asset",
+                    where=table.path,
+                )
         table.done()
         if not networks or not placements:
             raise SpecError("compose topology needs networks and placements")
@@ -2774,7 +2792,12 @@ class ComposeTopology:
             placements=placements,
             jobs=jobs,
             roles_depend_on_migrate=roles_depend_on_migrate,
+            compose_asset=compose_asset,
         )
+
+    @property
+    def derives_compose_asset(self) -> bool:
+        return self.compose_asset == "derived"
 
     def placement(self, code: str) -> ComposePlacement:
         for item in self.placements:

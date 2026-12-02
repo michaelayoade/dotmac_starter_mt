@@ -98,6 +98,22 @@ def plan_hash(source: str) -> str:
     return _digest(tree)
 
 
+#: spec.py nodes outside ComposeJob that may differ from the baseline, each
+#: pinned by its parsed hash: AB5-F (ADR-0070 amendment 2026-11-30)
+#: `ComposeTopology`, and F2 `BackupDataset` and `_validate_cross_field`.
+SPEC_CHANGED_NODES: dict[str, str] = {
+    "ClassDef:ComposeTopology": (
+        "f9113d311684ffee4c8099dbf23559aca3cdc0670d42d179c3c3194a34bfc6b1"
+    ),
+    "ClassDef:BackupDataset": (
+        "ad075c0225b4def1e193d2f44de92ddd10093c52a79e604888feeadd6f4e66fa"
+    ),
+    "FunctionDef:_validate_cross_field": (
+        "abc0960ec5b5202b1af8b8e18bc5fc450876aff2a32e6914e835442480b4b784"
+    ),
+}
+
+
 def _top_key(node: ast.stmt, ordinal: int) -> str:
     if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
         return f"{type(node).__name__}:{node.name}"
@@ -249,6 +265,7 @@ def fingerprint_tree(src: Path) -> dict[str, object]:
             relative in STRUCTURED_FILES
             or relative in NEW_MODULES
             or relative in DEPLOY_INTERRUPT_NODE_FILES
+            or relative in RECOVERY_DESTROY_NODE_FILES
         ):
             continue
         text = (src / relative).read_text(encoding="utf-8")
@@ -373,7 +390,12 @@ DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
     },
     "providers/compose_host.py": {
         "ComposeHostEffects.__init__": (
-            "01ec811d63afb64f2357410ecdc2d265d273c4f82f157581a721f2da6f267089"
+            "beaf67f76afda22951355665510f0d2fe6d5c048260c87464d21cfc4c115c89c"
+        ),
+        # AB5-F: the opt-in derived Compose asset (constructor gate + the
+        # in-memory render). Re-pinned with ADR-0070's 2026-11-30 amendment.
+        "ComposeHostEffects._retained_v3_compose": (
+            "f1763415a4190ee2e6d68de922882cc2524c508be5fd58a05cddcba213945875"
         ),
         "ComposeHostEffects.probe_candidate_materials": (
             "ed68b164ebb0f34ee7a7ccea6d4718846a96ad29c73c33cc7f413e46d70f7887"
@@ -459,3 +481,46 @@ def deploy_interrupt_violations(
         if key not in current:
             problems.append(f"pinned new node missing: {key}")
     return problems
+
+
+# ── rehearsal target destroyed on every exit (S1, WIDENING) ──────────────────
+#
+# `recovery_execution.py` is no longer whole-file hashed: it is compared node by
+# node against the `recovery_destroy` section of
+# `foundation_operator_job_baseline.json` (taken from the integration tip before
+# the change), reusing `deploy_interrupt_violations`. That section also carries
+# every pin (changed, new, anchors, and the two cli.py nodes), so the one file
+# the E3 publication digest already hashes binds them all (Michael, option (b),
+# 2026-12-01: this reverses the earlier separate-baseline choice). In `cli.py`
+# exactly two nodes changed (the `--execute` help text in `build_parser`, and the
+# result printing in `_execute_restore_rehearsal`); every other cli.py node must
+# still equal the operator-job baseline.
+RECOVERY_DESTROY_NODE_FILES: tuple[str, ...] = ("recovery_execution.py",)
+
+#: Where the pin section sits inside the operator-job baseline JSON.
+RECOVERY_DESTROY_SECTION = "recovery_destroy"
+
+
+def expected_node_order(
+    baseline: dict[str, str], new_after: dict[str, str]
+) -> list[str]:
+    """The baseline key order with each new node inserted after its anchor."""
+    order = list(baseline)
+    for key, anchor in new_after.items():
+        order.insert(order.index(anchor) + 1, key)
+    return order
+
+
+def node_order_violations(
+    current: dict[str, str], baseline: dict[str, str], new_after: dict[str, str]
+) -> list[str]:
+    """Every node, base AND new, must sit at its pinned position (`node_map` is
+    ordered), so swapping or moving two dataclass fields or methods fails."""
+    expected = expected_node_order(baseline, new_after)
+    actual = list(current)
+    if actual == expected:
+        return []
+    for index, (want, got) in enumerate(zip(expected, actual, strict=False)):
+        if want != got:
+            return [f"reordered at {index}: expected {want}, found {got}"]
+    return [f"node count differs: expected {len(expected)}, found {len(actual)}"]

@@ -50,6 +50,61 @@ line is refused), and that `age` resolves.
 
 Unpublished source change; `0.4.0a2` is still unallocated.
 
+### Added: opt-in `compose_topology.compose_asset = "derived"` (AB5-F)
+
+A V3 descriptor may declare `[compose_topology] compose_asset = "derived"`. For
+such a descriptor only, `ComposeHostEffects` builds the candidate Compose bytes in
+memory with `render_compose(spec)` from its validated execution snapshot instead of
+requiring a caller-supplied retained file. The digest is taken at construction and
+re-checked at every use; nothing is read from disk or the network. A supplied asset
+still wins and is still byte-checked; rollback (`image != spec.image`) and
+`manage_compose_file=False` are still refused. The only accepted value is
+`"derived"` (any other value: `compose_topology.compose_asset_unknown`).
+
+- **Descriptors without the key are byte-identical:** the field is omitted from the
+  canonical bytes while None (the `ComposeJob.operator` precedent), so digests,
+  renders and plan steps for existing fixtures do not change, and a retained
+  asset is still required.
+- **No new plan field (Q-AB5-2):** the bytes are a pure function of the signed
+  `descriptor_digest`, `foundation_version` and `candidate_wheel_digest`.
+- **Widening W-AB5-1 (ADR-0070 amendment 2026-11-30):** an opted-in descriptor
+  waives the independently produced second Compose file, for forward deploys only.
+  Older Foundation refuses the unknown key (fail closed).
+- **T14 re-pinned, only these nodes:** `providers/compose_host.py`
+  `ComposeHostEffects.__init__` (re-pinned) and `ComposeHostEffects._retained_v3_compose`
+  (newly pinned as changed); `spec.py` `ClassDef:ComposeTopology` (pinned); the
+  omit-when-None allow-list gains `ComposeTopology.compose_asset`.
+- Design 7d29690f; Michael approved Q-AB5-1, W-AB5-1 and Q-AB5-2.
+
+### Changed: the restore-rehearsal target is destroyed on every exit
+
+`RecoveryExecutor.run` now destroys the rehearsal target it created on EVERY
+exit once it exists: success, every `StepFailed`/`PreconditionFailed`, an
+unexpected exception (re-raised after destruction) and `KeyboardInterrupt`.
+Previously only an `adjudicate` DESTROY verdict destroyed it, so a proved run
+or a failure at steps 6-9 left the cluster behind while the CLI help said it
+"destroys its OWN isolated target". A target the adjudicator already destroyed
+is not destroyed twice; a failed adjudicator destroy is retried once.
+
+- **Observable:** `RecoveryOutcome` gains `destroy_failed` and `destroy_error`;
+  `as_evidence()` gains the same two keys beside `destroyed` (schema name
+  `RecoveryExecution.v1` unchanged, keys additive). The CLI prints
+  `target DESTROYED` or `target NOT DESTROYED: ...`.
+- **A failed destroy fails the rehearsal loudly:** `proved` is forced to
+  `False`, `failure` carries `target NOT DESTROYED`, and the CLI returns
+  `EXIT_REFUSED` and never prints `RESTORE REHEARSAL PROVED`. On the exception
+  path the original exception is re-raised with the failed destroy attached as
+  a note.
+- **Stricter, not wider:** no new effect, no `RecoveryEffects` change, no new
+  argument; `SIGTERM` is not trapped by this command (default disposition is
+  unchanged). `restore-rehearsal --execute` help text now states the guarantee.
+- **T14 guard:** `recovery_execution.py` moves from whole-file to per-node pins
+  (`foundation_recovery_destroy_baseline.json`); the operator-job baseline is
+  not regenerated. Changed nodes: `RecoveryExecutor.run`,
+  `RecoveryOutcome.as_evidence`; new: `RecoveryOutcome.destroy_failed`,
+  `RecoveryOutcome.destroy_error`, `RecoveryExecutor._destroy_created_target`;
+  in `cli.py`: `_execute_restore_rehearsal` and `build_parser`.
+
 ### Added: deploy traps SIGTERM/SIGINT/SIGHUP and writes an `interrupted` receipt
 
 `Executor.run` (the deploy) installs a raise-once trap (new module
