@@ -140,6 +140,58 @@
     "everything stayed green."
   ],
   "modules": {
+    "dotmac-access-admin": {
+      "$comment": [
+        "Tenant access administration: users, roles, grants and leaver revoke over",
+        "the kernel identity tables. Stateless with no migrations: db_schema null is",
+        "an asserted release shape, as for dotmac-document-rendering.",
+        "",
+        "kernel_floor a111 is the first published kernel shipping",
+        "dotmac_kernel.identity_admin and ModuleManifest.runtime_requires (with the",
+        "identity_admin.v1 prerequisite); identity_storage (a107), the transactions",
+        "surface (a98), contract-2 surfaces (a97) and the credential lifecycle (a99)",
+        "are earlier.",
+        "",
+        "This row means the module MAY be published once its own gates pass. It",
+        "claims no adoption, moves no authority and retires no writer."
+      ],
+      "package_dir": "packages/dotmac-access-admin",
+      "import_name": "dotmac_access_admin",
+      "manifest_attr": "module",
+      "kernel_floor": "0.1.0a111",
+      "db_schema": null,
+      "tag_prefix": "dotmac-access-admin-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_access_admin/__init__.py",
+          "dotmac_access_admin/manifest.py",
+          "dotmac_access_admin/provisioning.py",
+          "dotmac_access_admin/py.typed",
+          "dotmac_access_admin/roles.py",
+          "dotmac_access_admin/router.py",
+          "dotmac_access_admin/schemas.py",
+          "dotmac_access_admin/service.py",
+          "dotmac_access_admin/templates/admin/access_admin/create.html",
+          "dotmac_access_admin/templates/admin/access_admin/detail.html",
+          "dotmac_access_admin/templates/admin/access_admin/index.html",
+          "dotmac_access_admin/templates/admin/access_admin/roles.html",
+          "dotmac_access_admin/web.py"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-kernel",
+          "fastapi",
+          "pydantic",
+          "sqlalchemy",
+          "python"
+        ]
+      }
+    },
     "dotmac-accounting": {
       "$comment": [
         "Tenant double-entry ledger, journals, periods and trial balance.",
@@ -1028,16 +1080,19 @@
         "revision: the module reuses the kernel outbox relay rather than",
         "shipping a second claim, lease, retry or dead-letter engine.",
         "",
-        "kernel_floor is a72. That release allocates mod_timers / dt /",
-        "durable_timers and publishes the manifest-owned outbox-event-type",
-        "registry that schedule_timer resolves before it writes timer or outbox",
-        "state. The root migration requires outbox_relay.v1 and verifies it in",
-        "the adopting database before creating either selected plane."
+        "kernel_floor is a111, a CAPABILITY raise above its a72 allocation, and",
+        "the row moved to CAPABILITY_RAISED_FLOORS with it. a111 first publishes",
+        "dotmac_kernel.jobs (JobSpec), which the job runner and the manifest",
+        "import. a72 allocates mod_timers / dt / durable_timers and publishes the",
+        "manifest-owned outbox-event-type registry that schedule_timer resolves",
+        "before it writes timer or outbox state. The root migration requires",
+        "outbox_relay.v1 and verifies it in the adopting database before",
+        "creating either selected plane."
       ],
       "package_dir": "packages/dotmac-durable-timers",
       "import_name": "dotmac_durable_timers",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a72",
+      "kernel_floor": "0.1.0a111",
       "db_schema": "mod_timers",
       "tag_prefix": "dotmac-durable-timers-v",
       "wheel_contents": {

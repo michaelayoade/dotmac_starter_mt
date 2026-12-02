@@ -2,8 +2,8 @@
 
 ## 0.1.0a5 — source candidate, not yet published (W04 PR-C: withholding triggers verified against Billing)
 
-Source only. a4 is an unpublished candidate and must be tagged `dotmac-money-flows-v0.1.0a4`
-before this merges, so a4 ships at its reviewed source. No migration, no schema or grant change.
+Source only. a4 is published and tagged `dotmac-money-flows-v0.1.0a4`; this merges after the
+Billing a16 change (#1183). No migration, no schema or grant change.
 The Billing requirement floor rises to `dotmac-billing >=0.1.0a16` (Billing a16 adds
 `get_withholding_discharge_record`).
 
@@ -22,7 +22,7 @@ The Billing requirement floor rises to `dotmac-billing >=0.1.0a16` (Billing a16 
   read-only names permitted in `settle.py` only.
 - `apply_balance_on_withholding_released` is added to `settle.__all__` (the package export existed).
 
-## 0.1.0a4 — source candidate, not yet published (GAP-4 follow-up: database faults redeliver)
+## 0.1.0a4 — released, tag `dotmac-money-flows-v0.1.0a4` (GAP-4 follow-up: database faults redeliver)
 
 Source only. a3 is published and tagged `dotmac-money-flows-v0.1.0a3`; released
 `mf_0001`..`mf_0003` bytes are unchanged. No migration, no Billing requirement

@@ -135,6 +135,8 @@ class StepStanding(str, Enum):
     #: Named rather than reported as OK, because "it worked" and "it did not
     #: work and we decided that was acceptable" are different facts.
     NON_FATAL = "non_fatal"
+    # A trapped SIGTERM/SIGINT/SIGHUP ended the step before it reported.
+    INTERRUPTED = "interrupted"
 
 
 class RunStanding(str, Enum):
@@ -149,6 +151,8 @@ class RunStanding(str, Enum):
     REFUSED = "refused"
     #: A step ran and failed. State may have changed.
     FAILED = "failed"
+    # A trapped SIGTERM/SIGINT/SIGHUP ended the run (the agent's timeout).
+    INTERRUPTED = "interrupted"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

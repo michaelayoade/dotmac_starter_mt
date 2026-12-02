@@ -503,6 +503,19 @@ jobs:
         env:
           DOTMAC_REQUIRE_DOCKER: "1"
         run: poetry run pytest tests/unit/test_foundation_operator_job_docker.py -q -rs --junitxml=operator-job-docker.xml
+      - name: Deploy-interrupt R1 and R3 (a skip fails the gate; PASS lines in the log)
+        env:
+          DOTMAC_REQUIRE_DOCKER: "1"
+        run: |
+          poetry run pytest tests/unit/test_foundation_deploy_interrupt_docker.py tests/unit/test_foundation_deploy_interrupt.py -k "r1 or r3" -rA -p no:cacheprovider --junitxml=deploy-interrupt-docker.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("deploy-interrupt-docker.xml").getroot()
+          suite = root if root.tag == "testsuite" else root.find("testsuite")
+          skipped, tests = int(suite.get("skipped", "0")), int(suite.get("tests", "0"))
+          print(f"deploy-interrupt tests={tests} skipped={skipped}")
+          assert tests == 2 and skipped == 0, "R1 and R3 must both run, never skip"
+          PY
       - name: Refuse any skipped test
         if: always()
         run: |
