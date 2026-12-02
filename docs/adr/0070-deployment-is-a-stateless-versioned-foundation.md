@@ -1262,3 +1262,37 @@ published by this amendment and no gate closes.
 
 References: ADR-0073 Amendment 2026-11-18 (the Control-side facts), ADR-0009
 Amendment 1, and the Gate 2 exit list items E8, E10, E11, E15 and E16.
+
+## Amendment - 2026-11-30: opt-in derived Compose asset (W-AB5-1)
+
+Design 7d29690f; Michael approved Q-AB5-1 (derived, opt-in), W-AB5-1 and
+Q-AB5-2 (no new plan field).
+
+A V3 descriptor may declare `[compose_topology] compose_asset = "derived"`; the
+only accepted value is `"derived"` and any other value is refused with
+`compose_topology.compose_asset_unknown`. Absence means "retained asset
+required", exactly as in the 2026-09-17 amendment.
+
+For an opted-in descriptor, and only for a forward deploy, the host provider
+builds the Compose bytes in memory with `render_compose(spec)` from its own
+validated execution snapshot instead of requiring a caller-supplied retained
+file. The digest is computed at construction and re-checked at every use; nothing
+is read from disk or fetched. A supplied asset still wins and is still
+byte-checked. These bytes are a pure function of three Control-signed plan
+fields (`descriptor_digest`, `foundation_version` and `candidate_wheel_digest`),
+so no plan field is added.
+
+Why transfer-delivered images need it: the candidate image reference baked into
+the Compose bytes is the plan-time loopback reference, whose port is entered when
+the plan is proposed, so CI cannot produce the bytes that will run.
+
+This relaxes the 2026-09-17 rule "never generate a V3 deployment asset on-host"
+for opted-in descriptors: the independently produced second Compose file is
+waived, and derived bytes are bound by the plan, not witnessed by a second
+renderer. A post-run read-back (the host file digest equals `render_compose_digest`
+of the Control-bound descriptor, rendered off-host with the same wheel) is the
+independent witness.
+
+Not widened: rollback is still refused (`image != spec.image`); a handwritten
+host Compose file (`manage_compose_file=False`) is still refused; supplied-asset
+checks, CP/D6 and every descriptor without the key are unchanged.
