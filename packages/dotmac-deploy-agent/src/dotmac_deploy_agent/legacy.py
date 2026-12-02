@@ -85,20 +85,22 @@ def legacy_copy_path(deploy_run_dir: Path) -> Path:
     return deploy_run_dir / LEGACY_FILE
 
 
-def prepare_legacy(
+def verify_legacy(
     policy: LegacyPolicy,
     *,
     source: Path | None,
     deploy_dir: Path,
-    deploy_run_dir: Path,
     environ: Mapping[str, str],
     cp_now: datetime,
     param_materials: Collection[str],
     binding_names: Collection[str],
     allowed_dir: Path = LEGACY_DIR,
     required_uid: int = 0,
-) -> Path:
-    """Verify every L-rule, then write the tmpfs copy. Returns the copy's path."""
+) -> bytes:
+    """Every L-rule, writing NOTHING. Returns the verified bytes (held in memory by
+    the caller until `write_legacy_copy`): the checks run before the lease, the copy
+    is written just before the record so secrets do not sit on tmpfs through the
+    transfer."""
     if cp_now >= policy.expires_at:  # L5, on CP time and not the host clock
         raise Refusal("legacy_expired")
     if source is None:
@@ -122,6 +124,13 @@ def prepare_legacy(
     taken = set(param_materials) | set(binding_names) | {APP_IMAGE}
     if taken & set(names):  # F1: a later file would silently override a typed param
         raise Refusal("legacy_name_collision")
+    return content
+
+
+def write_legacy_copy(
+    policy: LegacyPolicy, *, deploy_run_dir: Path, content: bytes
+) -> Path:
+    """Write the verified bytes (0400, tmpfs) and read them back."""
     require_private_dir(deploy_run_dir)
     target = legacy_copy_path(deploy_run_dir)
     write_private(target, content, 0o400)
@@ -129,6 +138,34 @@ def prepare_legacy(
         remove_file(target)
         raise Refusal("legacy_sha_mismatch")
     return target
+
+
+def prepare_legacy(
+    policy: LegacyPolicy,
+    *,
+    source: Path | None,
+    deploy_dir: Path,
+    deploy_run_dir: Path,
+    environ: Mapping[str, str],
+    cp_now: datetime,
+    param_materials: Collection[str],
+    binding_names: Collection[str],
+    allowed_dir: Path = LEGACY_DIR,
+    required_uid: int = 0,
+) -> Path:
+    """Verify every L-rule, then write the tmpfs copy. Returns the copy's path."""
+    content = verify_legacy(
+        policy,
+        source=source,
+        deploy_dir=deploy_dir,
+        environ=environ,
+        cp_now=cp_now,
+        param_materials=param_materials,
+        binding_names=binding_names,
+        allowed_dir=allowed_dir,
+        required_uid=required_uid,
+    )
+    return write_legacy_copy(policy, deploy_run_dir=deploy_run_dir, content=content)
 
 
 def remove_legacy_copy(deploy_run_dir: Path) -> None:

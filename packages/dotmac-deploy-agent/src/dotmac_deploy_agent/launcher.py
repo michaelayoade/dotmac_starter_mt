@@ -58,7 +58,7 @@ from .jobs import (
 )
 from .journal import AccessorStore, ExecutedDispatches
 from .lease import EXPIRED_UNRELEASED, RUN_MARGIN, Lease, LeaseClient, LeaseKeeper
-from .legacy import prepare_legacy, remove_legacy_copy
+from .legacy import remove_legacy_copy, verify_legacy, write_legacy_copy
 from .materials import Materials, parse_materials
 from .observation import (
     Outbox,
@@ -98,6 +98,9 @@ from .transport import Transport
 from .wire import utc_stamp
 
 LOG = logging.getLogger("dotmac.deploy_agent")
+#: Seconds added to the attestation floor: the gap between the last check and the
+#: lease request (R3-M1).
+FLOOR_SLACK = 5
 _CONTAINER_ID = re.compile(r"[0-9a-f]{12,64}")
 JOB_PARAMS_FILE = "job-params.env"
 
@@ -203,7 +206,11 @@ class Launcher:
         """R2-M1: the signed attestation must outlive the whole lease the plan can
         take, less the run margin: `lease_max - 120` (3000 s for 3120). Then
         `lease_exhausted` always refuses before the attestation could lapse."""
-        return (materials.lease_max_seconds or materials.lease_ttl_seconds) - RUN_MARGIN
+        return (
+            (materials.lease_max_seconds or materials.lease_ttl_seconds)
+            - RUN_MARGIN
+            + FLOOR_SLACK
+        )
 
     def _cp_now(self, store_now: datetime) -> datetime:
         return store_now + timedelta(seconds=self.monotonic() - self._fetched_mono)
@@ -618,13 +625,12 @@ class Launcher:
 
             # R2-H1: the legacy-env checks are deterministic and need no lease: they
             # run BEFORE it (the tmpfs copy is removed in `finally`).
-            legacy_file: Path | None = None
+            legacy_content: bytes | None = None
             if materials.legacy is not None:
-                legacy_file = prepare_legacy(
+                legacy_content = verify_legacy(
                     materials.legacy,
                     source=self.config.legacy_source_path,
                     deploy_dir=self.config.deploy_dir,
-                    deploy_run_dir=deploy_run_dir,
                     environ=self.environ,
                     cp_now=reply.store_now,
                     param_materials={
@@ -637,6 +643,14 @@ class Launcher:
                     "sha256": materials.legacy.sha256,
                     "names": list(materials.legacy.names),
                 }
+            # R3-M1: the attestation floor again, now that AB8-P and the legacy checks
+            # have spent time since the signature: no lease is taken for an attestation
+            # that could not outlive the run budget.
+            if signed is not None and (
+                signed.expires_at - self._cp_now(reply.store_now)
+                < timedelta(seconds=self._attestation_floor(materials))
+            ):
+                raise Refusal("host_attestation_refused")
 
             # Order (DESIGN-rev3 2.6.2): acquire, transfer, render, deliver, run.
             lease = self.lease.acquire(
@@ -681,6 +695,15 @@ class Launcher:
             details["release_inputs"] = release.as_details()
             authorization_inputs.install(self.config, authorization)
             details["authorization"] = authorization.as_details()
+            # R3-L2: the secret copy goes to tmpfs only now, not through the transfer.
+            legacy_file: Path | None = None
+            if materials.legacy is not None and legacy_content is not None:
+                legacy_file = write_legacy_copy(
+                    materials.legacy,
+                    deploy_run_dir=deploy_run_dir,
+                    content=legacy_content,
+                )
+
             # The first irreversible step: recorded durably BEFORE it, so a crash
             # makes the dispatch un-repeatable rather than repeatable.
             self.executed.record(materials.dispatch_id, order)

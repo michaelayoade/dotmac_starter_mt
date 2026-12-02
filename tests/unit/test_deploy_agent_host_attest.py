@@ -822,8 +822,8 @@ def test_an_attestation_that_cannot_outlive_the_lease_is_refused_before_it(
 
 
 def test_the_floor_uses_the_plans_split_lease_max(tmp_path: Path) -> None:
-    """lease_max 3120 needs 3000 s of validity: 2999 s is refused, 3000 s accepted."""
-    for validity, expected in ((2999, "host_attestation_refused"), (3000, None)):
+    """lease_max 3120 needs 3000 s + 5 s slack: 3004 s is refused, 3005 s accepted."""
+    for validity, expected in ((3004, "host_attestation_refused"), (3005, None)):
         fx = attester_rig(
             tmp_path / str(validity),
             attester_overrides={"max_validity_seconds": validity},
@@ -837,35 +837,89 @@ def test_the_floor_uses_the_plans_split_lease_max(tmp_path: Path) -> None:
             assert fx.rig.cp.lease_log == []
 
 
-def test_after_a_long_transfer_lease_exhausted_refuses_before_any_lapse(
-    tmp_path: Path,
-) -> None:
-    """With the floor the lapse branch is unreachable: a transfer that eats the lease
-    ends in `lease_exhausted` (an inherent post-lease class), never in an attestation
-    lapse. One acquire, one release host_mutated=false, nothing installed or minted."""
+def slowed(fx: Fixture, *, ab8p: int, transfer: int) -> None:
+    """Drive the agent's clocks from the rig: the lease clock, AB8-P (`execution-plan`)
+    taking `ab8p` seconds and the transfer `transfer` seconds."""
     from dotmac_deploy_agent.lease import LeaseClient
 
-    fx = attester_rig(tmp_path)
     rig = fx.rig
     rig.launcher.lease = LeaseClient(
         rig.launcher.client, monotonic=lambda: rig.epoch[0], background=False
     )
+    foundation = rig.foundation
+    assert foundation is not None
+    run_foundation = foundation.run
+
+    def plan(argv, *, env, timeout):  # type: ignore[no-untyped-def]
+        if "execution-plan" in argv:
+            rig.epoch[0] += ab8p
+        return run_foundation(argv, env=env, timeout=timeout)
+
+    foundation.run = plan  # type: ignore[method-assign]
     original = rig.transfer.transfer_all
 
     def slow(images, *, ttl_seconds):  # type: ignore[no-untyped-def]
-        rig.epoch[0] += 780  # all but 120 s of the 900 s lease
+        rig.epoch[0] += transfer
         return original(images, ttl_seconds=ttl_seconds)
 
     rig.transfer.transfer_all = slow  # type: ignore[method-assign]
-    assert run(fx) == ("refused", "lease_exhausted")
-    log = rig.cp.lease_log
-    assert [e for e, _ in log].count("lease/acquire") == 1
-    releases = [p for e, p in log if e == "lease/release"]
-    assert len(releases) == 1 and releases[0]["host_mutated"] is False
-    deploy = rig.config.deploy_dir
-    assert not (deploy / "deploy").exists()
-    assert not (deploy / "release-evidence.json").exists()
-    assert not any(p.endswith("/secret-id") for p in rig.bao.paths)
-    assert not rig.launcher.executed.seen(DISPATCH)
-    assert rig.runner.specs == []
-    assert not admission_path(rig).exists()
+
+
+@pytest.mark.parametrize(
+    ("ab8p", "transfer", "validity", "lease_max", "outcome"),
+    [
+        (0, 700, 785, None, ("completed", None)),  # control: nothing spent in between
+        (30, 700, 785, None, ("refused", "host_attestation_refused")),  # reviewer probe
+        (2, 719, 785, None, ("refused", "host_attestation_refused")),
+        (200, 2800, 3005, 3120, ("refused", "host_attestation_refused")),  # probe 2
+        (0, 2800, 3005, 3120, ("completed", None)),  # control at the split lease
+    ],
+)
+def test_time_spent_after_the_signature_cannot_make_the_lapse_post_lease(
+    tmp_path: Path,
+    ab8p: int,
+    transfer: int,
+    validity: int,
+    lease_max: int | None,
+    outcome: tuple[str, str | None],
+) -> None:
+    """R3-M1: the floor is re-asserted immediately before `lease.acquire`, so AB8-P
+    (and the legacy checks) spending time can only refuse BEFORE the lease: zero lease
+    calls, zero transfers, nothing installed."""
+    fx = attester_rig(tmp_path, attester_overrides={"max_validity_seconds": validity})
+    fx.rig.cp.materials = make_materials(
+        dispatch_id=DISPATCH,
+        lease_ttl_seconds=900,
+        **({"lease_max_seconds": lease_max} if lease_max else {}),
+    )
+    slowed(fx, ab8p=ab8p, transfer=transfer)
+    assert run(fx) == outcome
+    if outcome[0] == "refused":
+        assert fx.rig.cp.lease_log == []
+        assert_nothing_spent(fx.rig, DISPATCH)
+        assert not admission_path(fx.rig).exists()
+
+
+def test_when_the_floor_binds_the_lapse_is_unreachable_after_the_lease(
+    tmp_path: Path,
+) -> None:
+    """With validity exactly at the floor (785 s of a 900 s lease), the longest
+    transfer `run_budget` allows (720 s) still completes, and one second more is
+    `lease_exhausted` (an inherent post-lease class): never an attestation lapse."""
+    for transfer, expected in (
+        (720, ("completed", None)),
+        (721, ("refused", "lease_exhausted")),
+    ):
+        fx = attester_rig(
+            tmp_path / str(transfer), attester_overrides={"max_validity_seconds": 785}
+        )
+        slowed(fx, ab8p=0, transfer=transfer)
+        assert run(fx) == expected, transfer
+        if expected[0] == "refused":
+            log = fx.rig.cp.lease_log
+            assert [e for e, _ in log].count("lease/acquire") == 1
+            releases = [p for e, p in log if e == "lease/release"]
+            assert len(releases) == 1 and releases[0]["host_mutated"] is False
+            assert not (fx.rig.config.deploy_dir / "deploy").exists()
+            assert not fx.rig.launcher.executed.seen(DISPATCH)
+            assert not any(p.endswith("/secret-id") for p in fx.rig.bao.paths)

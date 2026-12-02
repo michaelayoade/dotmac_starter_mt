@@ -320,3 +320,51 @@ def test_a_legacy_refusal_costs_nothing_on_every_poll(
         assert_nothing_spent(rig)
         assert rig.cp.lease_log == []  # not even a standing call per refusal
         assert not (rig.config.deploy_run_dir / "legacy.env").exists()
+
+
+def test_the_legacy_secret_copy_is_written_only_just_before_the_record(
+    fixture: Fixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R3-L2: verified before the lease (bytes held in memory) and written to tmpfs
+    only after the transfer and the installs, not through the transfer."""
+    import dotmac_deploy_agent.legacy as legacy
+
+    monkeypatch.setattr(legacy, "LEGACY_DIR", fixture.allowed)
+    original = legacy.check_source
+
+    def relaxed(source: Path, **kwargs: object) -> None:
+        kwargs["allowed_dir"] = fixture.allowed
+        kwargs["required_uid"] = os.geteuid()
+        original(source, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(legacy, "check_source", relaxed)
+    (tmp_path / "rig").mkdir()
+    rig = make_rig(
+        tmp_path / "rig", environ=fixture.environ, legacy_source_path=fixture.source
+    )
+    rig.cp.materials = make_materials(
+        legacy={
+            "policy_version": 1,
+            "names": list(fixture.policy.names),
+            "sha256": fixture.policy.sha256,
+            "expires_at": "2027-02-05T12:00:00Z",
+        }
+    )
+    copy = rig.config.deploy_run_dir / "legacy.env"
+    seen: dict[str, bool] = {}
+    original_transfer = rig.transfer.transfer_all
+    original_record = rig.launcher.executed.record
+
+    def transfer(images, *, ttl_seconds):  # type: ignore[no-untyped-def]
+        seen["during_transfer"] = copy.exists()
+        return original_transfer(images, ttl_seconds=ttl_seconds)
+
+    def record(dispatch_id, sequence=None):  # type: ignore[no-untyped-def]
+        seen["at_record"] = copy.exists()
+        return original_record(dispatch_id, sequence)
+
+    rig.transfer.transfer_all = transfer  # type: ignore[method-assign]
+    rig.launcher.executed.record = record  # type: ignore[method-assign]
+    assert rig.launcher.run_once().outcome == "completed"
+    assert seen == {"during_transfer": False, "at_record": True}
+    assert not copy.exists()

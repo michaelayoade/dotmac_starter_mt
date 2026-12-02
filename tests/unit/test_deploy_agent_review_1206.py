@@ -363,3 +363,48 @@ def test_deploy_dir_is_untouched_until_the_last_step_before_the_record(
         "release-evidence.json",
     }
     assert seen["authorization_present"] == ["True"]
+
+
+@pytest.mark.parametrize("root", ["k_att", "candidate_key"])
+def test_k_pres_may_not_be_an_attester_root(tmp_path: Path, root: str) -> None:
+    """R3-L1: K-pres equal to the K-att key or the candidate root is refused."""
+    import datetime
+
+    fx = attester_rig(tmp_path)
+    key = getattr(fx, root)
+    (Path(fx.rig.environ["CREDENTIALS_DIRECTORY"]) / "presentation-key").write_bytes(
+        wire.encode_b64url(
+            key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+        ).encode()
+    )
+    a = fx.attester
+    values: dict[str, object] = {
+        "host_id": a.host_id,
+        "issuer": a.issuer,
+        "key_id": a.key_id,
+        "trust_root_version": a.trust_root_version,
+        "public_key_base64": a.public_key_base64,
+        "namespace": a.namespace,
+        "transit_key": a.transit_key,
+        "not_after": a.not_after,
+        "candidate_attestation_path": str(a.candidate_attestation_path),
+        "candidate_public_key_base64": a.candidate_public_key_base64,
+        "retained_wheel": str(a.retained_wheel),
+        "presentation_key_id": a.presentation_key_id,
+        "presentation_public_key_b64url": wire.encode_b64url(
+            key.public_key().public_bytes_raw()
+        ),
+    }
+    object.__setattr__(fx.rig.config, "attester", AttesterConfig.from_mapping(values))
+    with pytest.raises(Refusal) as caught:
+        host_attest.prepare(
+            fx.rig.config,
+            dispatch_id=DISPATCH,
+            environ=fx.rig.environ,
+            now=datetime.datetime(2027, 1, 6, 12, tzinfo=datetime.UTC),
+            root_uid=os.geteuid(),
+        )
+    assert (caught.value.code, caught.value.detail) == (
+        "attester_config_invalid",
+        "presentation_key_is_a_root",
+    )
