@@ -261,6 +261,10 @@ class RecoveryOutcome:
     destroyed: bool = False
     proved: bool = False
     failure: str = ""
+    #: True when the target existed and `destroy_target` raised. A rehearsal
+    #: whose target may still exist is never PROVED.
+    destroy_failed: bool = False
+    destroy_error: str = ""
 
     def as_evidence(self) -> dict[str, object]:
         return {
@@ -277,6 +281,8 @@ class RecoveryOutcome:
             ),
             "findings": list(self.findings),
             "destroyed": self.destroyed,
+            "destroy_failed": self.destroy_failed,
+            "destroy_error": self.destroy_error,
             "proved": self.proved,
             "failure": self.failure,
         }
@@ -378,15 +384,55 @@ class RecoveryExecutor:
 
         completed: list[str] = []
         try:
-            for spec in procedure:
-                self._dispatch(spec.step, bundle, outcome, completed)
-                completed.append(spec.step.value)
-        except StepFailed as exc:
-            outcome.failure = str(exc)
-        except PreconditionFailed as exc:
-            outcome.failure = str(exc)
+            try:
+                for spec in procedure:
+                    self._dispatch(spec.step, bundle, outcome, completed)
+                    completed.append(spec.step.value)
+            except StepFailed as exc:
+                outcome.failure = str(exc)
+            except PreconditionFailed as exc:
+                outcome.failure = str(exc)
+        except BaseException as exc:
+            # Anything else (an effects RuntimeError, KeyboardInterrupt): the
+            # target this run created must still not outlive it. The original
+            # exception is re-raised; a failed destroy is attached to it.
+            outcome.steps_completed = tuple(completed)
+            self._destroy_created_target(outcome)
+            # Every exception exit says what became of the target, so a caller
+            # that only prints the exception still tells the operator.
+            if outcome.target is not None:
+                exc.add_note(
+                    f"target NOT DESTROYED: {outcome.destroy_error}"
+                    if outcome.destroy_failed
+                    else "target DESTROYED"
+                )
+            raise
         outcome.steps_completed = tuple(completed)
+        self._destroy_created_target(outcome)
         return outcome
+
+    def _destroy_created_target(self, outcome: RecoveryOutcome) -> None:
+        """Destroy the rehearsal target on EVERY exit once it was created.
+
+        Idempotent: a target the adjudicator already destroyed is not touched
+        again. A destroy that raises is recorded, makes the run fail and can
+        never leave `proved` True: a rehearsal that may have left its target
+        behind is not a proof.
+        """
+        if outcome.target is None or outcome.destroyed:
+            return
+        try:
+            self._effects.destroy_target(outcome.target)
+        except Exception as exc:
+            outcome.destroy_failed = True
+            outcome.destroy_error = f"{type(exc).__name__}: {exc}"[:300]
+            outcome.proved = False
+            detail = f"target NOT DESTROYED: {outcome.destroy_error}"
+            outcome.failure = (
+                f"{outcome.failure}; {detail}" if outcome.failure else detail
+            )
+            return
+        outcome.destroyed = True
 
     # ── the ten steps ───────────────────────────────────────────────────────
 

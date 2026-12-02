@@ -618,3 +618,17 @@ Every one-off `compose run` container carries the label
 `dotmac.deploy_run=<per-instance token>`. The CLI exit code for an interrupted
 deploy remains 1. Source behavior only; no version allocation or release
 accompanies it.
+
+## Unreleased source contract — restore-rehearsal target destruction
+
+`RecoveryExecutor.run` destroys the rehearsal target it created on every exit
+once it exists (success, every failure, exceptions, `KeyboardInterrupt`); it
+previously did so only on an adjudicator DESTROY verdict. `RecoveryOutcome` and
+`as_evidence()` (`RecoveryExecution.v1`, schema name unchanged) gain
+`destroy_failed` and `destroy_error`, appended after the existing fields; a
+consumer that enumerates the evidence keys must accept them. A failed destroy
+sets `proved` False and the CLI refuses. `RecoveryEffects.destroy_target` may
+now be called twice for one target (a failed adjudicator destroy is retried
+once), so implementations must be idempotent. Exceptions leaving `run` carry a
+note `target DESTROYED` or `target NOT DESTROYED: ...`. Source behavior only; no
+version allocation or release accompanies it.
