@@ -2,6 +2,18 @@
 
 ## Unreleased — successor not allocated
 
+### Changed: rendered nginx access logs carry no query string or credential header
+
+`render_nginx` now renders one `log_format` per product site
+(`dotmac_fleet_<product>`: client, time, method and `$uri` path, status, bytes,
+user agent, request time) and names it on every enabled `access_log`, including
+the port-80 redirect server, which previously named no log. nginx's default
+`combined` format logs `$request`, whose request line carries the query string.
+A render test fails if any log format contains `$request`, `$request_uri`,
+`$args`, `$query_string`, `$http_authorization`, `$http_cookie`, `$http_referer`
+or a signature header. The rendered bytes and digest of every ingress site
+change. No version is allocated here.
+
 ### Added: opt-in client-mode backup capture (`[backup.datasets.capture]`) (F2)
 
 A postgres backup dataset may declare `[backup.datasets.capture]` with

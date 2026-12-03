@@ -56,12 +56,20 @@ class _StderrStreamHandler(logging.StreamHandler):
         pass
 
 
+#: HTTP-client loggers that write each outbound request URL, query string
+#: included: `httpx` at INFO ("HTTP Request: GET <url>") and `httpcore` at
+#: DEBUG. A connector that carries a query parameter would otherwise log it.
+_HTTP_CLIENT_LOGGERS = ("httpx", "httpcore")
+
+
 def setup_logging(level: str = "INFO") -> None:
     handler = _StderrStreamHandler()
     handler.setFormatter(JsonLogFormatter())
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(level.upper())
+    for name in _HTTP_CLIENT_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 __all__ = [

@@ -677,8 +677,124 @@ def test_access_log_is_off_for_the_health_path_and_for_favicon(rendered: str) ->
 def test_access_and_error_log_paths_are_derived_from_the_product(
     rendered: str, spec: ProductDeploymentSpec
 ) -> None:
-    assert f"access_log /var/log/nginx/{spec.product}.access.log;" in rendered
+    assert (
+        f"access_log /var/log/nginx/{spec.product}.access.log "
+        f"dotmac_fleet_{spec.product};"
+    ) in rendered
     assert f"error_log /var/log/nginx/{spec.product}.error.log;" in rendered
+
+
+# ── 12b. access logs carry no query string and no credential header ────
+
+_FORBIDDEN_LOG_VARIABLES = (
+    "$request",  # the request line, query string included
+    "$request_uri",
+    "$args",
+    "$query_string",
+    "$is_args",
+    "$http_authorization",
+    "$http_cookie",
+    "$http_referer",  # a full URL with its own query string
+    "$http_x_hub_signature",  # and _256, and any other signature header
+    "$http_x_signature",
+    "$http_x_api_key",
+)
+
+
+def _log_formats(rendered_text: str) -> dict[str, str]:
+    return {
+        match.group(1): match.group(2)
+        for match in re.finditer(
+            r"^log_format\s+(\S+)\s+(.*?);$", rendered_text, re.M | re.S
+        )
+    }
+
+
+def _forbidden_in_format(body: str) -> list[str]:
+    # A variable is forbidden when it is the name or a prefix extension of one
+    # ($request must not match $request_method, so match whole identifiers).
+    names = re.findall(r"\$[A-Za-z_][A-Za-z0-9_]*", body)
+    return [
+        name
+        for name in names
+        if name in _FORBIDDEN_LOG_VARIABLES
+        or name.startswith("$http_x_hub_signature")
+        or "signature" in name
+    ]
+
+
+def _access_log_directives(rendered_text: str) -> list[str]:
+    return re.findall(r"^\s*access_log\s+(.*?);$", rendered_text, re.M)
+
+
+def test_the_fleet_log_format_is_rendered_and_logs_the_path_without_a_query(
+    rendered: str, spec: ProductDeploymentSpec
+) -> None:
+    formats = _log_formats(rendered)
+    assert list(formats) == [f"dotmac_fleet_{spec.product}"]
+    body = formats[f"dotmac_fleet_{spec.product}"]
+    assert "$uri" in body
+
+
+def test_no_log_format_names_a_query_or_credential_variable(
+    rendered: str,
+    rendered_trusted_proxies: str,
+    rendered_no_redirect: str,
+    rendered_no_websocket: str,
+) -> None:
+    for text in (
+        rendered,
+        rendered_trusted_proxies,
+        rendered_no_redirect,
+        rendered_no_websocket,
+    ):
+        formats = _log_formats(text)
+        assert formats, "a rendered site must define its log format"
+        for name, body in formats.items():
+            assert _forbidden_in_format(body) == [], name
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        "$request",
+        "$request_uri",
+        "$args",
+        "$query_string",
+        "$http_authorization",
+        "$http_cookie",
+        "$http_x_hub_signature_256",
+    ],
+)
+def test_the_log_format_predicate_catches_each_forbidden_variable(
+    rendered: str, variable: str
+) -> None:
+    (body,) = _log_formats(rendered).values()
+    assert _forbidden_in_format(body) == []
+    assert _forbidden_in_format(body + f' "{variable}"') == [variable]
+
+
+def test_every_enabled_access_log_names_the_fleet_format_including_port_80(
+    rendered: str, spec: ProductDeploymentSpec
+) -> None:
+    fleet = f"dotmac_fleet_{spec.product}"
+    enabled = [d for d in _access_log_directives(rendered) if d != "off"]
+    assert len(enabled) == 2  # the port-80 redirect server and the TLS server
+    assert all(d.endswith(f" {fleet}") for d in enabled), enabled
+    redirect_server = rendered[
+        rendered.index("listen 80;") : rendered.index("listen 443")
+    ]
+    assert f"access_log /var/log/nginx/{spec.product}.access.log {fleet};" in (
+        redirect_server
+    )
+
+
+def test_an_access_log_without_a_format_is_detected(rendered: str) -> None:
+    corrupted = re.sub(
+        r"(access_log \S+\.access\.log) dotmac_fleet_\S+;", r"\1;", rendered
+    )
+    enabled = [d for d in _access_log_directives(corrupted) if d != "off"]
+    assert enabled and not any("dotmac_fleet_" in d for d in enabled)
 
 
 # ── 13. generated header ───────────────────────────────────────────────

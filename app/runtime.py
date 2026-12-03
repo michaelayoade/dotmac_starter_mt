@@ -84,11 +84,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def uvicorn_options(port: int) -> dict[str, object]:
+    """The arguments `uvicorn.run` is called with; one place, so a test can serve
+    the very same options.
+
+    `access_log=False`: uvicorn's access log writes each request line, query
+    string included, so a webhook verification parameter would reach the log.
+    The kernel's request log (`app.requests`, `ObservabilityMiddleware`)
+    already records method, `request.url.path`, status and duration for every
+    request and never the query string, and it replaces this one.
+    """
+    return {"host": BIND_ADDRESS, "port": port, "access_log": False}
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     import uvicorn
 
-    uvicorn.run(APP, host=BIND_ADDRESS, port=args.port)
+    uvicorn.run(APP, **uvicorn_options(args.port))  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":  # pragma: no cover - process entry point

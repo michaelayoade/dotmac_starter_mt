@@ -13,6 +13,10 @@ allocation (this ships with the next allocated release).
 
 ### Security
 
+- `setup_logging` sets the `httpx` and `httpcore` loggers to WARNING. `httpx`
+  logs every outbound request URL at INFO, query string included, so a
+  connector call carrying a query parameter was written to the log. Canary
+  tests: `tests/unit/test_log_hygiene_canaries.py`.
 - Route checks now walk the EFFECTIVE route set. On FastAPI 0.140
   `include_router` stores a lazy `_IncludedRouter` in `app.routes` that is not
   an `APIRoute`, so every `for route in app.routes: isinstance(route, APIRoute)`
