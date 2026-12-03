@@ -96,37 +96,6 @@ def _upstream_name(product: str, role: str) -> str:
     return f"{product}_{role}"
 
 
-#: The fleet access-log format body, an nginx single-quoted string. It records
-#: the request METHOD and the normalised PATH (`$uri`, which never carries the
-#: query string) and no credential-bearing header. `$http_referer` is omitted
-#: too: a Referer is a full URL and carries its own query string. Forbidden
-#: here, and pinned by a render test: `$request`, `$request_uri`, `$args`,
-#: `$query_string`, `$http_authorization`, `$http_cookie` and signature
-#: headers. nginx's default `combined` format logs `$request`, whose request
-#: line carries the query string.
-_LOG_FORMAT_BODY: Final[str] = (
-    "'$remote_addr - $remote_user [$time_local] "
-    '"$request_method $uri" $status $body_bytes_sent '
-    '"$http_user_agent" rt=$request_time\''
-)
-
-
-def _log_format_name(product: str) -> str:
-    # One format per product site: nginx refuses a duplicate `log_format` name
-    # in one `http {}` context, and several rendered sites can share a host.
-    return f"dotmac_fleet_{product}"
-
-
-def _render_log_format(spec: ProductDeploymentSpec) -> list[str]:
-    return [
-        "# This directive MUST live directly inside the top-level `http {}`",
-        "# context, like the map above. The format logs the normalised path",
-        "# without its query string and no credential-bearing header.",
-        f"log_format {_log_format_name(spec.product)} {_LOG_FORMAT_BODY};",
-        "",
-    ]
-
-
 def _ingress_roles(spec: ProductDeploymentSpec) -> tuple[tuple[str, int], ...]:
     """Every role an ingress route names, paired with its port, role-sorted.
 
@@ -235,14 +204,16 @@ def _render_upstreams(
             "mechanism — nginx"
         )
         lines.append(
-            "    # promotes it itself the moment the primary stops answering; nothing"
+            "    # promotes it itself the moment the primary stops answering; "
+            "nothing"
         )
         lines.append(
             "    # rewrites this file or reloads nginx to do that. The "
             "deployment engine"
         )
         lines.append(
-            "    # only VERIFIES this line is present (see handoff_contract_pattern)."
+            "    # only VERIFIES this line is present (see "
+            "handoff_contract_pattern)."
         )
         lines.append(
             f"    server {_LOOPBACK}:{candidate_port} backup {_UPSTREAM_MEMBER_SUFFIX}"
@@ -267,9 +238,6 @@ def _render_http_redirect_server(spec: ProductDeploymentSpec) -> list[str]:
         "    listen 80;",
         "    listen [::]:80;",
         f"    server_name {spec.ingress.host};",
-        "",
-        f"    access_log {_LOG_ROOT}/{spec.product}.access.log "
-        f"{_log_format_name(spec.product)};",
         "",
         "    location /.well-known/acme-challenge/ {",
         f"        root {_ACME_WEBROOT};",
@@ -487,10 +455,7 @@ def _render_https_server(spec: ProductDeploymentSpec) -> list[str]:
         lines += _render_security_headers()
         lines.append("")
 
-    lines.append(
-        f"    access_log {_LOG_ROOT}/{spec.product}.access.log "
-        f"{_log_format_name(spec.product)};"
-    )
+    lines.append(f"    access_log {_LOG_ROOT}/{spec.product}.access.log;")
     lines.append(f"    error_log {_LOG_ROOT}/{spec.product}.error.log;")
     lines.append("")
     lines.append("    # Retry the candidate only when the primary cannot accept the")
@@ -537,7 +502,6 @@ def render_nginx(
     lines: list[str] = []
     lines += _render_header(spec)
     lines += _render_upgrade_map(spec)
-    lines += _render_log_format(spec)
     lines += _render_upstreams(spec, candidate_port_base)
     if spec.ingress.redirect_http:
         lines += _render_http_redirect_server(spec)
