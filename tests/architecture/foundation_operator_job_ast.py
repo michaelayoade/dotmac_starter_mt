@@ -53,6 +53,7 @@ NEW_MODULES: frozenset[str] = frozenset(
         "operator_job_contract.py",
         "providers/compose_operator_job.py",
         "deploy_interrupt.py",
+        "providers/compose_backup_client.py",
     }
 )
 
@@ -97,11 +98,18 @@ def plan_hash(source: str) -> str:
     return _digest(tree)
 
 
-#: AB5-F (ADR-0070 amendment 2026-11-30): the one spec.py node outside
-#: ComposeJob that may differ from the baseline, pinned by its parsed hash.
+#: spec.py nodes outside ComposeJob that may differ from the baseline, each
+#: pinned by its parsed hash: AB5-F (ADR-0070 amendment 2026-11-30)
+#: `ComposeTopology`, and F2 `BackupDataset` and `_validate_cross_field`.
 SPEC_CHANGED_NODES: dict[str, str] = {
     "ClassDef:ComposeTopology": (
         "f9113d311684ffee4c8099dbf23559aca3cdc0670d42d179c3c3194a34bfc6b1"
+    ),
+    "ClassDef:BackupDataset": (
+        "ad075c0225b4def1e193d2f44de92ddd10093c52a79e604888feeadd6f4e66fa"
+    ),
+    "FunctionDef:_validate_cross_field": (
+        "abc0960ec5b5202b1af8b8e18bc5fc450876aff2a32e6914e835442480b4b784"
     ),
 }
 
@@ -404,6 +412,18 @@ DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
         "ComposeHostEffects.start_candidate": (
             "a84b92f7b3ae1f1434adfde9160d7d6786a37ff9064c0ef2af92db2a30818662"
         ),
+        "ComposeHostEffects._prepare_backup": (
+            "8ba19e52250f9d958b5540adbff54f133ad6a630c338cd5b65a623bb272e1370"
+        ),
+        "ComposeHostEffects.preflight_backup": (
+            "cefa5bae62b0cc00ede965ee73c86573fcee1262eef45830fd39de60806806fd"
+        ),
+        "ComposeHostEffects.backup": (
+            "235c6d63d9ec1940de7dd599dcf7696ae0dc2978b162fe78caecd3b987fcfeaf"
+        ),
+        "ComposeHostEffects.verify_backup": (
+            "a0cdac1ae5d8ce070c9f1dad0a9901dd99f600ee6a3b9dbab69cc214b4c1da40"
+        ),
     },
 }
 
@@ -420,6 +440,9 @@ DEPLOY_INTERRUPT_NEW: dict[str, dict[str, str]] = {
     "providers/compose_host.py": {
         "ImportFrom:..deploy_interrupt:INTERRUPT_MIN_CLEANUP_SECONDS,RUN_LABEL_KEY": (
             "b7e58a679c8ae4e2ac98f8747b4058183372cf94db1b8d7f6878a904a711e3be"
+        ),
+        "ImportFrom:.compose_backup_client:AGE_SUFFIX,build_client_argv,capture_client_backup,client_preflight,read_recipients,verify_age_backup": (  # noqa: E501
+            "99658381ed3bbd2ac801bf8a94e8b371d53c26aeb11357ed3faaa68470fdd13c"
         ),
         "ComposeHostEffects.stop_run_containers": (
             "8e67c717355d7974658747b0a7e4c31e59fc59e791459f645df4a6239e717162"

@@ -628,6 +628,30 @@ Every one-off `compose run` container carries the label
 deploy remains 1. Source behavior only; no version allocation or release
 accompanies it.
 
+## Unreleased source contract — client-mode backup capture
+
+`ProductDeploymentSpec` v3-v5 accept an optional `[backup.datasets.capture]`
+table (`mode = "client"`, `network`, `image`, `recipients_material`). It is
+inside the approved descriptor digest and omitted from the canonical bytes while
+absent, so a descriptor without it is byte-identical to one written before. A
+consumer that walks `BackupDataset` fields gains `capture: BackupCapture | None`.
+`ComposeHostEffects` runs a digest-pinned `pg_dump` client container on the
+declared internal network and, for `encryption = "age"`, pipes gzip through
+`/usr/bin/age -R <recipients file>`; the artefact is `<product>_<dataset>_<stamp>.sql.gz.age`.
+`age` is not a `DEFAULT_TOOLS` entry. `verify_backup` cannot prove an age
+artefact decryptable; only a restore rehearsal does. Source behavior only; no
+version allocation or release accompanies it.
+
+Host-visible effects of client mode. (1) Capture `chmod`s the product's backup
+directory (`/var/backups/<product>`) to `0700`, including a directory that
+already exists with a wider mode; a non-root reader of that directory loses
+access. (2) Widening W-F3 (approved): while the client container runs, its
+`Config.Env` holds `PGPASSWORD` (and the other `PG*` values), so the password is
+visible through `docker inspect` of that container for the capture's lifetime.
+It is removed on every exit path. (3) Admission preflight additionally requires
+the capture network to exist and report `Internal=true` (`docker network
+inspect`), and validates the backup DSN (value-free refusals).
+
 ## Unreleased source contract — restore-rehearsal target destruction
 
 `RecoveryExecutor.run` destroys the rehearsal target it created on every exit

@@ -100,6 +100,14 @@ from ..spec import (
     StartupMountClassification,
 )
 from ..toolchain import DEFAULT_TOOLS, require_absolute_tool
+from .compose_backup_client import (
+    AGE_SUFFIX,
+    build_client_argv,
+    capture_client_backup,
+    client_preflight,
+    read_recipients,
+    verify_age_backup,
+)
 
 __all__ = ["ComposeHostEffects", "NginxInstaller", "RetainedComposeAsset"]
 
@@ -1563,6 +1571,14 @@ class ComposeHostEffects:
             raise PreconditionFailed(
                 "Compose capture supports local postgres datasets only"
             )
+        if dataset.capture is not None:
+            if dataset.checksum not in BackupDataset.CHECKSUMS:
+                raise PreconditionFailed("unsupported backup checksum algorithm")
+            return dataset, build_client_argv(
+                product=self._spec.product,
+                dataset=dataset,
+                docker_bin=self._docker_bin,
+            )
         if dataset.encryption != "none" or dataset.offsite:
             raise PreconditionFailed(
                 "Compose gzip capture cannot satisfy encryption or offsite requirements"
@@ -1572,7 +1588,17 @@ class ComposeHostEffects:
         return dataset, self._backup_command(dataset)
 
     def preflight_backup(self, dataset_code: str) -> None:
-        self._prepare_backup(dataset_code)
+        dataset, _ = self._prepare_backup(dataset_code)
+        if dataset.capture is not None:
+            client_preflight(
+                product=self._spec.product,
+                dataset=dataset,
+                docker_bin=self._docker_bin,
+                runner=self._runner,
+                env=self._materials_env(
+                    (dataset.material, dataset.capture.recipients_material)
+                ),
+            )
 
     def _backup_dataset(self, code: str) -> BackupDataset:
         for dataset in self._spec.backup_datasets:
@@ -1616,6 +1642,30 @@ class ComposeHostEffects:
         opening the file again afterward.
         """
         dataset, argv = self._prepare_backup(dataset_code)
+        if dataset.capture is not None:
+            client_env = self._materials_env(
+                (dataset.material, dataset.capture.recipients_material)
+            )
+            return capture_client_backup(
+                product=self._spec.product,
+                dataset=dataset,
+                argv=argv,
+                base_env=client_env,
+                docker_bin=self._docker_bin,
+                runner=self._runner,
+                popen_factory=self._popen_factory,
+                backup_dir=self._backup_dir,
+                chunk_bytes=self._backup_chunk_bytes,
+                clock=self._clock,
+                timeout_seconds=timeout_seconds,
+                preflight=client_preflight(
+                    product=self._spec.product,
+                    dataset=dataset,
+                    docker_bin=self._docker_bin,
+                    runner=self._runner,
+                    env=client_env,
+                ),
+            )
         self._backup_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime(self._clock()))
         out_path = (
@@ -1700,6 +1750,23 @@ class ComposeHostEffects:
         docstring describes as invisible to `pipefail` and a size check
         alone.
         """
+        if result.path.endswith(AGE_SUFFIX):
+            try:
+                declared = self._backup_dataset(result.dataset)
+                if declared.capture is None:
+                    return False
+                recipients = read_recipients(
+                    self._materials_env((declared.capture.recipients_material,)).get(
+                        declared.capture.recipients_material, ""
+                    )
+                )
+            except (StepFailed, PreconditionFailed):
+                return False
+            return verify_age_backup(
+                result,
+                recipient_count=len(recipients),
+                chunk_bytes=self._backup_chunk_bytes,
+            )
         path = Path(result.path)
         try:
             if path.stat().st_size != result.size_bytes:

@@ -50,6 +50,18 @@ ALLOWED_NEW_SPEC_KEYS = {
     "AnnAssign:OPERATOR_MAX_TIMEOUT_SECONDS",
     "ClassDef:OperatorJob",
     "FunctionDef:_parse_operator_job",
+    # Client-mode backup capture (F2).
+    "ClassDef:BackupCapture",
+    "FunctionDef:_parse_backup_capture",
+    "FunctionDef:_validate_backup_capture",
+    "AnnAssign:BACKUP_CAPTURE_MODE",
+    "AnnAssign:BACKUP_CAPTURE_IMAGE",
+    "AnnAssign:BACKUP_CAPTURE_KIND",
+    "AnnAssign:BACKUP_CAPTURE_ENCRYPTION",
+    "AnnAssign:BACKUP_CAPTURE_RECIPIENTS",
+    "AnnAssign:BACKUP_CAPTURE_TOPOLOGY",
+    "AnnAssign:BACKUP_CAPTURE_NETWORK",
+    "AnnAssign:BACKUP_CAPTURE_SERVING_MATERIAL",
 }
 
 
@@ -309,10 +321,12 @@ def _omit_flagged_fields() -> set[tuple[str, str]]:
 
 
 def test_only_compose_job_operator_may_omit_itself_when_none() -> None:
-    # AB5-F adds ComposeTopology.compose_asset (ADR-0070 amendment 2026-11-30).
+    # AB5-F adds ComposeTopology.compose_asset (ADR-0070 amendment 2026-11-30);
+    # F2 adds BackupDataset.capture.
     assert _omit_flagged_fields() == {
         ("ComposeJob", "operator"),
         ("ComposeTopology", "compose_asset"),
+        ("BackupDataset", "capture"),
     }
 
 
@@ -386,6 +400,11 @@ def test_the_pins_name_exactly_the_designed_nodes() -> None:
         "ComposeHostEffects.run_support_job",
         "ComposeHostEffects.migration_heads",
         "ComposeHostEffects.start_candidate",
+        # Client-mode backup capture (F2): a branch on `dataset.capture`.
+        "ComposeHostEffects._prepare_backup",
+        "ComposeHostEffects.preflight_backup",
+        "ComposeHostEffects.backup",
+        "ComposeHostEffects.verify_backup",
     }
     assert {
         key
