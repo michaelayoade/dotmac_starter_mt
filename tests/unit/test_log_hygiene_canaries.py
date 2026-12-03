@@ -19,10 +19,10 @@ the capture is blind.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import logging
 import socket
 import threading
-import urllib.request
 from collections.abc import Iterator
 
 import httpx
@@ -129,9 +129,12 @@ def _serve_and_get(handler: _Capture, *, access_log: bool) -> None:
                 break
             threading.Event().wait(0.05)
         assert server.started
-        url = f"http://127.0.0.1:{port}/hub/verify?hub.verify_token={CANARY}"
-        with urllib.request.urlopen(url, timeout=5) as response:
-            assert response.status == 200
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            connection.request("GET", f"/hub/verify?hub.verify_token={CANARY}")
+            assert connection.getresponse().status == 200
+        finally:
+            connection.close()
     finally:
         server.should_exit = True
         thread.join(timeout=10)
