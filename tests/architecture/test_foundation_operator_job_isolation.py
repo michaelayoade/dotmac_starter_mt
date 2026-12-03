@@ -26,14 +26,11 @@ BASELINE = json.loads(
     )
 )
 #: Taken from the integration tip BEFORE the deploy SIGTERM handler
-#: (`base_commit` inside it) with `deploy_interrupt_fingerprint`. The operator-job
-#: baseline above is deliberately NOT regenerated (W-3), except that it now ALSO
-#: carries the `recovery_destroy` section (Michael, option (b), 2026-12-01).
-INTERRUPT_BASELINE = json.loads(
-    (Path(__file__).parent / "foundation_deploy_interrupt_baseline.json").read_text(
-        encoding="utf-8"
-    )
-)
+#: (`base_commit` inside it) with `deploy_interrupt_fingerprint`. Every pin of
+#: this guard, the SIGTERM slice's included, lives in the E3-hashed operator-job
+#: baseline above (E3-bind, Michael's ruling, Gate 2 v309); there is no
+#: separate baseline file.
+INTERRUPT_BASELINE = BASELINE[ast_guard.DEPLOY_INTERRUPT_SECTION]
 
 #: The rehearsal-destroy pins live in the `recovery_destroy` section of the
 #: operator-job baseline (taken from the integration tip BEFORE that change,
@@ -42,27 +39,8 @@ INTERRUPT_BASELINE = json.loads(
 #: separate-baseline choice (Michael, option (b), 2026-12-01).
 RECOVERY_DESTROY = BASELINE[ast_guard.RECOVERY_DESTROY_SECTION]
 
-#: The only top-level names the change may ADD to spec.py (keys as `_top_key`).
-ALLOWED_NEW_SPEC_KEYS = {
-    "Assign:_OPERATOR_COMMAND_NAME",
-    "AnnAssign:OPERATOR_INPUTS_TARGET",
-    "AnnAssign:OPERATOR_OUTPUTS_TARGET",
-    "AnnAssign:OPERATOR_MAX_TIMEOUT_SECONDS",
-    "ClassDef:OperatorJob",
-    "FunctionDef:_parse_operator_job",
-    # Client-mode backup capture (F2).
-    "ClassDef:BackupCapture",
-    "FunctionDef:_parse_backup_capture",
-    "FunctionDef:_validate_backup_capture",
-    "AnnAssign:BACKUP_CAPTURE_MODE",
-    "AnnAssign:BACKUP_CAPTURE_IMAGE",
-    "AnnAssign:BACKUP_CAPTURE_KIND",
-    "AnnAssign:BACKUP_CAPTURE_ENCRYPTION",
-    "AnnAssign:BACKUP_CAPTURE_RECIPIENTS",
-    "AnnAssign:BACKUP_CAPTURE_TOPOLOGY",
-    "AnnAssign:BACKUP_CAPTURE_NETWORK",
-    "AnnAssign:BACKUP_CAPTURE_SERVING_MATERIAL",
-}
+#: The only top-level names the change may ADD to spec.py (from the baseline).
+ALLOWED_NEW_SPEC_KEYS = set(ast_guard.ALLOWED_NEW_SPEC_KEYS)
 
 
 def test_t14_every_existing_module_is_byte_identical_except_the_three() -> None:
@@ -119,8 +97,9 @@ def test_t14_spec_py_existing_definitions_are_unchanged() -> None:
         for key, digest in baseline["nodes"].items()
         if current["nodes"].get(key) != digest
     ]
-    # AB5-F: ComposeTopology gains the optional `compose_asset` field; it is
-    # the only non-ComposeJob node allowed to differ, and only to its pin.
+    # The non-ComposeJob nodes allowed to differ are exactly the pinned ones
+    # (AB5-F `ComposeTopology`; F2 `BackupDataset` and `_validate_cross_field`),
+    # each only to its pin.
     assert changed == sorted(ast_guard.SPEC_CHANGED_NODES)
     assert all(
         current["nodes"][key] == pin
@@ -298,6 +277,10 @@ def test_the_guard_bites_an_unregistered_build_parser_edit() -> None:
     assert ast_guard.cli_fingerprint(edited)["build_parser"] != base["build_parser"]
 
 
+def _omit_pins(names: object) -> set[tuple[str, str]]:
+    return {tuple(name.split(".", 1)) for name in names}  # type: ignore[misc,union-attr]
+
+
 def _omit_flagged_fields() -> set[tuple[str, str]]:
     """Every `Class.field` declaring the omit-when-None flag, across the package."""
     flagged: set[tuple[str, str]] = set()
@@ -322,12 +305,8 @@ def _omit_flagged_fields() -> set[tuple[str, str]]:
 
 def test_only_compose_job_operator_may_omit_itself_when_none() -> None:
     # AB5-F adds ComposeTopology.compose_asset (ADR-0070 amendment 2026-11-30);
-    # F2 adds BackupDataset.capture.
-    assert _omit_flagged_fields() == {
-        ("ComposeJob", "operator"),
-        ("ComposeTopology", "compose_asset"),
-        ("BackupDataset", "capture"),
-    }
+    # F2 adds BackupDataset.capture. The allowed set is pinned in the baseline.
+    assert _omit_flagged_fields() == _omit_pins(ast_guard.OMIT_WHEN_NONE_FIELDS)
 
 
 def test_compose_job_operator_stays_semantic_and_is_the_only_flagged_field() -> None:
@@ -364,13 +343,13 @@ def test_deployment_evidence_differs_only_by_the_two_interrupted_members() -> No
     assert 'INTERRUPTED = "interrupted"' in source
 
 
-def _pinned(relative: str) -> list[str]:
+def _pinned(relative: str, section: dict[str, Any] = INTERRUPT_BASELINE) -> list[str]:
     current = ast_guard.node_map((SRC / relative).read_text(encoding="utf-8"))
     return ast_guard.deploy_interrupt_violations(
         current,
-        INTERRUPT_BASELINE["nodes"][relative],
-        ast_guard.DEPLOY_INTERRUPT_CHANGED[relative],
-        ast_guard.DEPLOY_INTERRUPT_NEW[relative],
+        section["nodes"][relative],
+        section["changed"][relative],
+        section["new"][relative],
     )
 
 
@@ -559,7 +538,7 @@ def test_the_guard_bites_a_swap_of_two_recovery_outcome_fields() -> None:
 
 def test_the_guard_bites_a_new_field_moved_into_the_middle() -> None:
     source = (SRC / "recovery_execution.py").read_text(encoding="utf-8")
-    fields = "    destroy_failed: bool = False\n" '    destroy_error: str = ""\n'
+    fields = '    destroy_failed: bool = False\n    destroy_error: str = ""\n'
     anchor = "    proved: bool = False\n"
     assert fields in source and anchor in source, "plant anchor gone"
     planted = source.replace(fields, "", 1).replace(anchor, fields + anchor, 1)
@@ -627,3 +606,225 @@ def test_changing_one_byte_of_the_recovery_section_changes_the_e3_digest() -> No
     assert (
         hashlib.sha256(raw.replace(node_digest, flipped_node, 1)).hexdigest() != digest
     )
+
+
+# ── E3-bind: every remaining pin is inside the E3-hashed baseline ────────────
+#
+# The pins of the SIGTERM slice (#1191), AB5-F (#1205) and F2 (#1204), the new
+# module allow-list, the omit-set and the structural allowances live in named
+# sections of `foundation_operator_job_baseline.json`. Each test below flips ONE
+# character of one pin in the raw bytes, proves the E3 digest moves, and proves
+# the guard then fails, so a weakened re-pin is never silent.
+
+_E3_SECTIONS = (
+    "deploy_interrupt",
+    "spec_pins",
+    "new_modules",
+    "document_clause_sha",
+    "omit_when_none",
+    "structural_allowances",
+    "recovery_destroy",
+)
+
+
+def _flip_char(token: str) -> str:
+    return token[:-1] + ("0" if token[-1] != "0" else "1")
+
+
+def _mutate_raw(token: str) -> tuple[bytes, dict[str, Any]]:
+    """The E3 file with ONE occurrence of a quoted token changed by one character.
+
+    Returns the mutated bytes and the parsed result. The E3 digest must differ.
+    """
+    import hashlib
+
+    raw = _E3_BASELINE_PATH.read_bytes()
+    quoted = f'"{token}"'.encode()
+    assert raw.count(quoted) == 1, f"{token!r} must occur exactly once in the file"
+    mutated = raw.replace(quoted, f'"{_flip_char(token)}"'.encode(), 1)
+    assert len(mutated) == len(raw)
+    assert hashlib.sha256(mutated).hexdigest() != hashlib.sha256(raw).hexdigest()
+    return mutated, json.loads(mutated)
+
+
+def test_the_separate_deploy_interrupt_baseline_file_no_longer_exists() -> None:
+    assert not (
+        Path(__file__).parent / "foundation_deploy_interrupt_baseline.json"
+    ).exists(), "the pins are bound by E3 only inside the operator-job baseline"
+
+
+def test_no_foundation_guard_baseline_file_other_than_the_e3_one_exists() -> None:
+    found = sorted(p.name for p in Path(__file__).parent.glob("foundation_*.json"))
+    assert found == ["foundation_operator_job_baseline.json"], found
+
+
+def test_the_guard_module_carries_no_pin_literals() -> None:
+    import re
+
+    source = Path(ast_guard.__file__).read_text(encoding="utf-8")
+    assert re.findall(r"[0-9a-f]{64}", source) == [], (
+        "a sha256 pin is a literal in the guard module; pins belong in the "
+        "E3-hashed baseline"
+    )
+
+
+def test_the_e3_baseline_carries_every_named_pin_section() -> None:
+    raw = json.loads(_E3_BASELINE_PATH.read_text(encoding="utf-8"))
+    assert set(_E3_SECTIONS) <= set(raw)
+    assert set(raw["deploy_interrupt"]) == {"base_commit", "nodes", "changed", "new"}
+    assert len(raw["deploy_interrupt"]["base_commit"]) == 40
+    assert set(raw["spec_pins"]) == {"changed_nodes", "allowed_new_keys"}
+    assert set(raw["structural_allowances"]) == {
+        "structured_files",
+        "added_step_kind",
+        "cli_changed_function",
+        "cli_registration_names",
+        "cli_new_functions",
+        "interrupt_evidence_file",
+        "interrupt_enums",
+        "interrupt_member",
+        "interrupt_members_expected",
+    }
+    # the guard reads exactly these bytes
+    assert raw == ast_guard.BASELINE
+    assert INTERRUPT_BASELINE == raw["deploy_interrupt"]
+
+
+def test_one_digit_flip_in_a_deploy_interrupt_changed_pin_fails_the_guard() -> None:
+    pin = INTERRUPT_BASELINE["changed"]["engine/run.py"]["Executor._run_steps"]
+    _, mutated = _mutate_raw(pin)
+    assert _pinned("engine/run.py", mutated["deploy_interrupt"]) == [
+        "pinned node differs from its pin: Executor._run_steps"
+    ]
+
+
+def test_one_digit_flip_in_a_deploy_interrupt_new_pin_fails_the_guard() -> None:
+    pin = INTERRUPT_BASELINE["new"]["providers/compose_host.py"][
+        "ComposeHostEffects.stop_run_containers"
+    ]
+    _, mutated = _mutate_raw(pin)
+    assert _pinned("providers/compose_host.py", mutated["deploy_interrupt"]) == [
+        "pinned new node differs from its pin: ComposeHostEffects.stop_run_containers"
+    ]
+
+
+def test_one_digit_flip_in_a_deploy_interrupt_baseline_node_fails_the_guard() -> None:
+    nodes = INTERRUPT_BASELINE["nodes"]["engine/run.py"]
+    key = next(
+        k for k in nodes if k not in INTERRUPT_BASELINE["changed"]["engine/run.py"]
+    )
+    _, mutated = _mutate_raw(nodes[key])
+    assert _pinned("engine/run.py", mutated["deploy_interrupt"]) == [
+        f"changed without a pin: {key}"
+    ]
+
+
+def test_one_digit_flip_in_the_ab5f_and_f2_compose_host_pins_fails_the_guard() -> None:
+    changed = INTERRUPT_BASELINE["changed"]["providers/compose_host.py"]
+    for name in (
+        "ComposeHostEffects.__init__",
+        "ComposeHostEffects._retained_v3_compose",
+        "ComposeHostEffects._prepare_backup",
+        "ComposeHostEffects.preflight_backup",
+        "ComposeHostEffects.backup",
+        "ComposeHostEffects.verify_backup",
+    ):
+        _, mutated = _mutate_raw(changed[name])
+        assert _pinned("providers/compose_host.py", mutated["deploy_interrupt"]) == [
+            f"pinned node differs from its pin: {name}"
+        ], name
+
+
+def _spec_violations(section: dict[str, Any]) -> list[str]:
+    current = ast_guard.fingerprint_tree(SRC)["spec_py"]["nodes"]  # type: ignore[index]
+    baseline = BASELINE["spec_py"]["nodes"]
+    problems = [
+        f"changed without a pin: {key}"
+        for key, digest in baseline.items()
+        if current.get(key) != digest and key not in section["changed_nodes"]
+    ]
+    problems += [
+        f"pinned node differs from its pin: {key}"
+        for key, pin in section["changed_nodes"].items()
+        if current.get(key) != pin
+    ]
+    problems += [
+        f"unlisted new node: {key}"
+        for key in sorted(
+            set(current) - set(baseline) - set(section["allowed_new_keys"])
+        )
+    ]
+    return problems
+
+
+def test_the_spec_pins_pass_as_committed() -> None:
+    assert _spec_violations(BASELINE["spec_pins"]) == []
+
+
+def test_one_digit_flip_in_a_spec_pin_fails_the_guard() -> None:
+    for key, pin in BASELINE["spec_pins"]["changed_nodes"].items():
+        _, mutated = _mutate_raw(pin)
+        assert _spec_violations(mutated["spec_pins"]) == [
+            f"pinned node differs from its pin: {key}"
+        ], key
+
+
+def test_one_character_change_in_the_spec_new_key_allow_list_fails_the_guard() -> None:
+    _, mutated = _mutate_raw("ClassDef:BackupCapture")
+    assert _spec_violations(mutated["spec_pins"]) == [
+        "unlisted new node: ClassDef:BackupCapture"
+    ]
+
+
+def _module_violations(new_modules: list[str]) -> list[str]:
+    present = set(ast_guard.package_files(SRC))
+    expected_new = (
+        present - set(BASELINE["whole_file"]) - set(ast_guard.STRUCTURED_FILES)
+    )
+    return [
+        *(f"unlisted new module: {m}" for m in sorted(expected_new - set(new_modules))),
+        *(f"pinned module missing: {m}" for m in sorted(set(new_modules) - present)),
+    ]
+
+
+def test_one_character_change_in_the_new_module_allow_list_fails_the_guard() -> None:
+    assert _module_violations(BASELINE["new_modules"]) == []
+    _, mutated = _mutate_raw("providers/compose_backup_client.py")
+    problems = _module_violations(mutated["new_modules"])
+    assert "unlisted new module: providers/compose_backup_client.py" in problems
+
+
+def test_one_digit_flip_in_the_document_clause_pin_fails_the_guard() -> None:
+    _, mutated = _mutate_raw(BASELINE["document_clause_sha"])
+    source = (SRC / "document.py").read_text(encoding="utf-8")
+    result = ast_guard.document_fingerprint(
+        source, clause_sha=mutated["document_clause_sha"]
+    )
+    assert result["clauses_removed"] == 0
+    assert result["whole"] != BASELINE["whole_file"]["document.py"]
+
+
+def test_one_character_change_in_the_omit_set_fails_the_guard() -> None:
+    _, mutated = _mutate_raw("BackupDataset.capture")
+    assert _omit_flagged_fields() != _omit_pins(mutated["omit_when_none"])
+
+
+def test_one_character_change_in_a_structural_allowance_fails_the_guard(
+    monkeypatch: Any,
+) -> None:
+    source = (SRC / "engine/plan.py").read_text(encoding="utf-8")
+    _, mutated = _mutate_raw("OPERATOR_JOB")
+    allow = mutated["structural_allowances"]
+    assert (
+        ast_guard.plan_hash(source, added=allow["added_step_kind"])
+        != BASELINE["plan_py"]
+    )
+    _, mutated = _mutate_raw("cmd_run_job")
+    monkeypatch.setattr(
+        ast_guard,
+        "CLI_NEW_FUNCTIONS",
+        frozenset(mutated["structural_allowances"]["cli_new_functions"]),
+    )
+    cli = ast_guard.fingerprint_tree(SRC)["cli_py"]
+    expected = {**BASELINE["cli_py"]["nodes"], **RECOVERY_DESTROY["cli_nodes"]}
+    assert cli["nodes"] != expected
