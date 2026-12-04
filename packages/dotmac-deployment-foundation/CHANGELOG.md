@@ -2,6 +2,17 @@
 
 ## Unreleased — successor not allocated
 
+### Changed: every T14 guard pin is bound by E3 (E3-bind)
+
+The deploy-interrupt (SIGTERM) baseline and pins, the AB5-F and F2 pins
+(`SPEC_CHANGED_NODES`, the spec new-key allow-list, the `compose_host` per-node
+pins), the new-module allow-list, the omit-when-None set, the document clause
+pin and the structural allowances moved into named sections of
+`tests/architecture/foundation_operator_job_baseline.json`, the file the E3
+publication digest hashes. `foundation_deploy_interrupt_baseline.json` is
+deleted and a test refuses it. Guard behaviour is unchanged. No package source
+changed.
+
 ### Added: opt-in client-mode backup capture (`[backup.datasets.capture]`) (F2)
 
 A postgres backup dataset may declare `[backup.datasets.capture]` with
@@ -99,8 +110,9 @@ is not destroyed twice; a failed adjudicator destroy is retried once.
   argument; `SIGTERM` is not trapped by this command (default disposition is
   unchanged). `restore-rehearsal --execute` help text now states the guarantee.
 - **T14 guard:** `recovery_execution.py` moves from whole-file to per-node pins
-  (`foundation_recovery_destroy_baseline.json`); the operator-job baseline is
-  not regenerated. Changed nodes: `RecoveryExecutor.run`,
+  (the `recovery_destroy` section of `foundation_operator_job_baseline.json`,
+  the E3-hashed file; the separate `foundation_recovery_destroy_baseline.json`
+  was folded in and deleted); the other sections are not regenerated. Changed nodes: `RecoveryExecutor.run`,
   `RecoveryOutcome.as_evidence`; new: `RecoveryOutcome.destroy_failed`,
   `RecoveryOutcome.destroy_error`, `RecoveryExecutor._destroy_created_target`;
   in `cli.py`: `_execute_restore_rehearsal` and `build_parser`.
@@ -132,8 +144,9 @@ agent's `runner_timeout` stays the agent's outcome.
   volumes, networks and images are never touched.
 - **T14 widened (W-T14):** for `engine/run.py`, `providers/compose_host.py` and
   `deployment_evidence.py` the whole-file proof is replaced by per-node
-  `ast.dump` pins against `foundation_deploy_interrupt_baseline.json` (taken
-  from the base commit); the operator-job baseline is not regenerated.
+  `ast.dump` pins against the `deploy_interrupt` section of
+  `foundation_operator_job_baseline.json` (taken from the base commit; the
+  separate `foundation_deploy_interrupt_baseline.json` was folded in by E3-bind).
 - No descriptor, signed-descriptor or execution-plan digest changes; `spec.py`,
   `document.py`, `engine/plan.py`, `cli.py` and the agent are untouched.
 - `failed_step` names the phase that was active when the signal arrived, which
