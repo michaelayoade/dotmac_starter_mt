@@ -156,6 +156,25 @@ a pull-request check, and the identity would then exist because a script emitted
 it rather than because anybody decided it. The repair is always the same and is
 stated in the refusal: **allocate a new version**, then append the superseded
 candidate's `CandidateDisposition.v1`.
+
+## Retention is not repair
+
+Actions artifacts expire (90 days here, the repository maximum) while the run
+record stays. `0.4.0a1`'s artifact aged out on 2026-12-03, the artifacts list
+came back empty, and the oracle read an expired artifact as "no build", so the
+open window disappeared from the answer and the check refused every tree. Nothing
+had been repaired; the evidence merely aged.
+
+For a run that is successful, built at a commit declaring the live version, and
+older than the retention period with an EMPTY artifact list, the facility and
+artifact id are therefore taken from a durable committed record of that exact
+run (a `CandidateArtifact.v1` receipt or the `evidence` of a `SpentIdentity.v1`
+entry). The run's existence, success, head commit and age still come from the
+API. Every other kind of absence exits 2: no record, an empty list on a run
+younger than retention (an act, not ageing), a record whose source_sha is not the
+run's head, conflicting records, or a record naming this run while the live list
+is non-empty and lacks `<facility>-candidate`. A reappeared artifact under a
+different id produces a different row, which is refused.
 """
 
 from __future__ import annotations
@@ -167,6 +186,7 @@ import subprocess  # nosec B404 -- fixed argv list, shell=False; git and gh only
 import sys
 import tomllib
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -185,6 +205,11 @@ WINDOW_BASELINE_PATH: Final = (
 )
 
 CANDIDATE_SCHEMA: Final = "CandidateArtifact.v1"
+SPENT_IDENTITY_SCHEMA: Final = "SpentIdentity.v1"
+
+#: How long the candidate lane's artifacts live. Pinned to `retention-days` on
+#: the "Upload the candidate" step by a test, so the two cannot drift apart.
+ARTIFACT_RETENTION_DAYS: Final = 90
 
 #: The lane that BUILDS candidates. Named rather than inferred, and checked:
 #: `tests/architecture/test_candidate_window_binding.py` fails if this file
@@ -334,6 +359,72 @@ def candidate_receipts() -> list[tuple[Path, dict[str, Any]]]:
             continue
         if isinstance(document, dict) and document.get("schema") == CANDIDATE_SCHEMA:
             found.append((path, document))
+    return found
+
+
+def _inventory_documents() -> list[tuple[Path, Any]]:
+    documents: list[tuple[Path, Any]] = []
+    if not INVENTORIES.is_dir():
+        raise CannotAnswer(
+            f"{INVENTORIES} does not exist, so no durable record can be read"
+        )
+    for path in sorted(INVENTORIES.glob("*.json")):
+        try:
+            documents.append((path, json.loads(path.read_text(encoding="utf-8"))))
+        except ValueError:
+            continue
+    return documents
+
+
+def durable_run_attributions(
+    receipts: list[tuple[Path, dict[str, Any]]],
+    documents: list[tuple[Path, Any]] | None = None,
+) -> dict[str, tuple[str, str, str, str, str]]:
+    """Committed records of a candidate build, keyed by ``run_id``.
+
+    Value: ``(facility, version, source_sha, artifact_id, origin_path)``. Sources
+    are `CandidateArtifact.v1` documents carrying a run and artifact id, and every
+    `SpentIdentity.v1` entry with ``evidence.run_id``, found by schema. Two
+    records for one run that disagree on any field are CannotAnswer.
+    """
+    docs = _inventory_documents() if documents is None else documents
+    found: dict[str, tuple[str, str, str, str, str]] = {}
+
+    def add(path: Path, run_id: Any, record: dict[str, Any], evidence: dict[str, Any]):
+        if not run_id or not evidence.get("artifact_id"):
+            return
+        value = (
+            str(record.get("facility") or ""),
+            str(record.get("version") or ""),
+            str(evidence.get("source_sha") or ""),
+            str(evidence.get("artifact_id")),
+            str(path),
+        )
+        key = str(run_id)
+        previous = found.get(key)
+        if previous is not None and previous[:4] != value[:4]:
+            raise CannotAnswer(
+                f"durable records for run {key} disagree ({previous[4]} and "
+                f"{path}). Refusing to pick one: an attribution that two "
+                "records contest is not a fact"
+            )
+        found.setdefault(key, value)
+
+    for path, document in [*receipts, *docs]:
+        if not isinstance(document, dict):
+            continue
+        if document.get("schema") == CANDIDATE_SCHEMA:
+            add(path, document.get("run_id"), document, document)
+        entries = document.get("entries")
+        if isinstance(entries, list):
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("schema") != SPENT_IDENTITY_SCHEMA:
+                    continue
+                evidence = entry.get("evidence")
+                if isinstance(evidence, dict):
+                    add(path, evidence.get("run_id"), entry, evidence)
     return found
 
 
@@ -601,6 +692,7 @@ def oracle_builds(
     *,
     revision: str = "HEAD",
     repository: str | None = None,
+    now: datetime | None = None,
 ) -> list[CandidateBuild]:
     """Every LIVE candidate build, from the workflow-run oracle.
 
@@ -646,6 +738,8 @@ def oracle_builds(
             break
         page += 1
 
+    moment = datetime.now(UTC) if now is None else now
+    attributions: dict[str, tuple[str, str, str, str, str]] | None = None
     found: list[CandidateBuild] = []
     for run in runs:
         if run.get("conclusion") != BUILD_CONCLUSION:
@@ -669,7 +763,15 @@ def oracle_builds(
                 ) from exc
             if built_version != declared:
                 continue
-            artifact = _candidate_artifact(slug, run_id, name)
+            if attributions is None:
+                attributions = durable_run_attributions(candidate_receipts())
+            artifact = _attribute_build(
+                run,
+                name,
+                _candidate_artifacts(slug, run_id),
+                attributions,
+                moment,
+            )
             if artifact is None:
                 continue
             found.append(
@@ -685,21 +787,78 @@ def oracle_builds(
     return found
 
 
-def _candidate_artifact(slug: str, run_id: str, facility: str) -> str | None:
-    """The id of ``<facility>-candidate`` in a run, or None if it produced none."""
+def _candidate_artifacts(slug: str, run_id: str) -> list[Any]:
+    """The artifacts a run lists. An empty list is returned as such, not as None."""
     payload = _gh(f"repos/{slug}/actions/runs/{run_id}/artifacts?per_page=100")
     if not isinstance(payload, dict) or not isinstance(payload.get("artifacts"), list):
         raise CannotAnswer(
             f"the artifacts endpoint for run {run_id} carries no `artifacts` "
             "array, so this guard cannot say which facility that run built"
         )
-    for artifact in payload["artifacts"]:
+    return payload["artifacts"]
+
+
+def _attribute_build(
+    run: dict[str, Any],
+    facility: str,
+    artifacts: list[Any],
+    attributions: dict[str, tuple[str, str, str, str, str]],
+    now: datetime,
+) -> str | None:
+    """The artifact id of ``<facility>-candidate`` for a run, or None if none.
+
+    The unchanged path reads the live list. Only a run past retention with an
+    EMPTY list may be attributed from a durable committed record; everything
+    else that is not a plain match fails closed.
+    """
+    run_id = str(run.get("id") or "")
+    for artifact in artifacts:
         if (
             isinstance(artifact, dict)
             and artifact.get("name") == f"{facility}-candidate"
         ):
             return str(artifact.get("id"))
-    return None
+    recorded = attributions.get(run_id)
+    if artifacts:
+        if recorded is not None and recorded[0] == facility:
+            raise CannotAnswer(
+                f"run {run_id} lists artifacts but not {facility}-candidate, "
+                f"while {recorded[4]} records artifact {recorded[3]} for it. "
+                "An artifact that vanished from a non-empty list is not ageing"
+            )
+        return None
+    created = run.get("created_at")
+    try:
+        created_at = datetime.fromisoformat(str(created).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise CannotAnswer(
+            f"run {run_id} carries no parsable created_at ({created!r}), so "
+            "its age cannot be established"
+        ) from exc
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=UTC)
+    if (now - created_at).days < ARTIFACT_RETENTION_DAYS:
+        raise CannotAnswer(
+            f"run {run_id} lists no artifacts but is younger than the "
+            f"{ARTIFACT_RETENTION_DAYS}-day retention. Artifacts deleted before "
+            "retention is an act, not ageing, so this guard will not read it as "
+            "'no build'"
+        )
+    if recorded is None:
+        raise CannotAnswer(
+            f"run {run_id} of {CANDIDATE_WORKFLOW} built a live version and its "
+            "artifact aged out with no durable record (CandidateArtifact.v1 or "
+            "SpentIdentity.v1) naming the run. A live-version build aged out "
+            "unrecorded cannot be attributed"
+        )
+    if recorded[0] != facility:
+        return None
+    if recorded[2] != str(run.get("head_sha") or ""):
+        raise CannotAnswer(
+            f"{recorded[4]} records source {recorded[2]} for run {run_id}, but "
+            f"the API says the run built {run.get('head_sha')}"
+        )
+    return recorded[3]
 
 
 def _package_dir(name: str, entry: dict[str, Any]) -> str:
