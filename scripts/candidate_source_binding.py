@@ -185,6 +185,7 @@ import os
 import subprocess  # nosec B404 -- fixed argv list, shell=False; git and gh only
 import sys
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -371,6 +372,8 @@ def _inventory_documents() -> list[tuple[Path, Any]]:
     for path in sorted(INVENTORIES.glob("*.json")):
         try:
             documents.append((path, json.loads(path.read_text(encoding="utf-8"))))
+        except OSError as exc:
+            raise CannotAnswer(f"cannot read {path}: {exc}") from exc
         except ValueError:
             continue
     return documents
@@ -771,6 +774,8 @@ def oracle_builds(
                 _candidate_artifacts(slug, run_id),
                 attributions,
                 moment,
+                version=built_version,
+                known_facilities=wanted,
             )
             if artifact is None:
                 continue
@@ -804,6 +809,9 @@ def _attribute_build(
     artifacts: list[Any],
     attributions: dict[str, tuple[str, str, str, str, str]],
     now: datetime,
+    *,
+    version: str,
+    known_facilities: Collection[str],
 ) -> str | None:
     """The artifact id of ``<facility>-candidate`` for a run, or None if none.
 
@@ -851,8 +859,19 @@ def _attribute_build(
             "SpentIdentity.v1) naming the run. A live-version build aged out "
             "unrecorded cannot be attributed"
         )
+    if not recorded[0] or recorded[0] not in known_facilities:
+        raise CannotAnswer(
+            f"{recorded[4]} names facility {recorded[0]!r} for run {run_id}, "
+            "which is not a facility this repository may publish. A record "
+            "that cannot be attributed must not read as 'no build'"
+        )
     if recorded[0] != facility:
         return None
+    if recorded[1] != version:
+        raise CannotAnswer(
+            f"{recorded[4]} records version {recorded[1]!r} for run {run_id}, "
+            f"but the run's head declares {version!r}"
+        )
     if recorded[2] != str(run.get("head_sha") or ""):
         raise CannotAnswer(
             f"{recorded[4]} records source {recorded[2]} for run {run_id}, but "
