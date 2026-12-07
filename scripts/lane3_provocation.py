@@ -198,7 +198,11 @@ def inert_rule(port: int) -> FirewallRule:
         protocol="tcp",
         host_port=port,
         action="ACCEPT",
-        source_set="lane3-provocation",
+        # EMPTY, deliberately. A named set makes the provider emit a literal
+        # `-s @SOURCE_SET:<name>@`, which real ip6tables rejects. `inert_chain`
+        # asks only whether ANY rule matches the port, so the refusal is
+        # unchanged and the rule can actually be inserted.
+        source_set="",
         terminal=False,
     )
 
