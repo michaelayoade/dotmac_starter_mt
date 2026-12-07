@@ -186,3 +186,21 @@ account id. Retirement refuses a non-zero posted balance, draft journal lines,
 active children and attested open subledger items. Downgrade refuses once
 history exists. This source candidate allocates no publication, adoption or
 production change.
+
+
+## Amendment, 2026-12-07 — posting intake settings and closed periods
+
+Approved by Michael 2026-12-07; the full text is the 2026-12-07 amendment in
+ADR-0020. For Accounting it means:
+
+- `dotmac-accounting` owns the posting intake schema
+  `accounting.posting.consequence.v1`. Producers send account-free
+  consequences; Accounting resolves accounts, period, date, numbering and
+  idempotency from posting-rule settings. Posting-rule changes are audited
+  settings changes, with dual control optional and off by default.
+- Accounting owns the effective-dated setting `output_tax_timing` (product
+  default `at_issue`; a change applies only from the start of an unopened fiscal
+  period; each document keeps the timing in force on its issue date).
+- Section 4 is unchanged for `LOCKED` and for `REOPENED` tokens. For a posting
+  whose period is not postable, the setting chooses `next_open_period` (default,
+  original business date kept) or `hold`.

@@ -980,3 +980,20 @@ transfer of the `outbound_transport` baseline from 0 to 1 retires to
 the baseline then returns to 0 with cutover evidence. Academy A4 (the transport switch onto `dotmac-delivery-smtp`) lowers Academy's `outbound_transport` count in the same change, with cutover evidence; that is the paired half of this transfer. The Starter S1 condition is not met until the
 Starter baseline is back at 0. Governance ADR 0011 (its
 2026-11-18 amendment) records the same.
+
+
+## Amendment, 2026-12-07 (§ 14.6): the S15 posting package is withdrawn
+
+**Status of this amendment:** Accepted 2026-12-07, approved by Michael. The
+authoritative text is the 2026-12-07 amendment in ADR-0020.
+
+- The **S15 posting package** row in the § 14.6 composition table is withdrawn.
+  An ERP deployment may compose `dotmac-billing` for ERP-native receivables, so
+  "ERP never installs the `dotmac-billing` distribution" no longer holds.
+- Billing's facts reach the ledger as account-free posting consequences that
+  conform to `accounting.posting.consequence.v1`, the intake schema owned by
+  `dotmac-accounting`. The ERP side validates against the schema pinned by
+  capability id and digest, as § 14.6 describes, and holds no balances, retry
+  tables or attempts (§ 14.3).
+- The Flows package row, the schema-ownership, versioning and transport rules of
+  § 14.6, and the "no second envelope" rule stand.
