@@ -197,12 +197,15 @@ def test_this_tree_is_capable() -> None:
 def _tree_with(tmp_path: Path, repairs: dict[Path, list[tuple[str, str]]]) -> Path:
     """A copy of the real sources with targeted edits applied."""
     root = tmp_path / "tree"
-    for relative in (
+    # The whole runtime closure, not five files: the check scans all of it.
+    scripts = (
         capability.RUNNER,
         capability.COLLECTOR,
         capability.BASELINE,
         *capability.LANE3_RUNTIME,
-    ):
+        *sorted(p.relative_to(ROOT) for p in (ROOT / "scripts").glob("lane3_*.py")),
+    )
+    for relative in dict.fromkeys(scripts):
         destination = root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, destination)
@@ -592,3 +595,166 @@ def test_the_record_serialises_to_the_declared_schema() -> None:
     record = capability.assess(ROOT)
     assert record["schema"] == "Lane3RunnerCapability.v1"
     assert json.loads(json.dumps(record)) == record
+
+
+# ── F2: the runtime closure is scanned, and every evasion is refused ────────
+
+
+def _append(root: Path, relative: str | Path, text: str) -> None:
+    path = root / relative
+    path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+
+EVASIONS = {
+    "getattr with a string": (
+        "scripts/lane3_launcher_probe.py",
+        '\n_x = getattr(object, "provoke_apply_failure", None)\n',
+    ),
+    "getattr with a folded string": (
+        "scripts/lane3_launcher_probe.py",
+        '\n_x = getattr(object, "provoke_" + "apply_failure", None)\n',
+    ),
+    "__dict__ lookup": (
+        "scripts/lane3_target_session.py",
+        '\n_x = vars(object)["seed_foreign_rules"]\n',
+    ),
+    "importlib": (
+        "scripts/lane3_launcher_probe.py",
+        "\nimport importlib\n",
+    ),
+    "importlib from-import": (
+        "scripts/lane3_launcher_probe.py",
+        "\nfrom importlib import import_module\n",
+    ),
+    "exec": (
+        "scripts/lane3_launcher_probe.py",
+        '\nexec("pass")\n',
+    ),
+    "eval": ("scripts/lane3_launcher_probe.py", '\neval("1")\n'),
+    "__import__": (
+        "scripts/lane3_launcher_probe.py",
+        '\n__import__("os")\n',
+    ),
+    "subprocess of the baseline tool": (
+        "scripts/lane3_target_session.py",
+        '\n_x = ["python3", "scripts/lane3_negative_baseline.py", "arm"]\n',
+    ),
+    "import of the baseline tool": (
+        "scripts/lane3_launcher.py",
+        "\nimport lane3_negative_baseline\n",
+    ),
+    "from-import of the baseline tool": (
+        "scripts/lane3_launcher.py",
+        "\nfrom lane3_negative_baseline import main as _m\n",
+    ),
+    "import star from the definer": (
+        "scripts/lane3_launcher_probe.py",
+        "\nfrom lane3_provocation import *\n",
+    ),
+    "re-export through a helper the runtime imports": (
+        "scripts/lane3_target_runner.py",
+        "\nfrom lane3_provocation import provoke_apply_failure\n",
+    ),
+    "re-export through a helper, aliased": (
+        "scripts/lane3_target_runner.py",
+        "\nfrom lane3_provocation import seed_foreign_rules as _ok\n",
+    ),
+    "a call in a helper module": (
+        "scripts/lane3_session_channel.py",
+        "\nprovoke_apply_failure(None, port=1)\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EVASIONS))
+def test_every_known_evasion_is_refused_as_runner_seeds(
+    tmp_path: Path, name: str
+) -> None:
+    relative, text = EVASIONS[name]
+    root = _tree_with(tmp_path, {})
+    assert _reasons(root) == set(), "the base copy must be capable first"
+    _append(root, relative, text)
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root), name
+    assert capability.assess(root)["verdict"] == "not_capable"
+
+
+def test_the_scan_covers_the_whole_runtime_closure() -> None:
+    trees = {}
+    for relative in (capability.BASELINE, *capability.LANE3_RUNTIME):
+        trees[relative] = ast.parse((ROOT / relative).read_text(encoding="utf-8"))
+    closure, findings = capability.runtime_closure(ROOT, trees)
+    names = {p.stem for p in closure}
+    assert findings == []
+    assert len(closure) >= 25, sorted(names)
+    assert "lane3_target_runner" in names  # the re-export route
+    assert "lane3_provocation" not in names  # the definer
+    assert "lane3_negative_baseline" not in names  # the one permitted caller
+
+
+def test_comments_and_docstrings_are_not_scanned(tmp_path: Path) -> None:
+    """Prose may name the seams; only code and strings are refused."""
+    root = _tree_with(tmp_path, {})
+    _append(
+        root,
+        capability.RUNNER,
+        "\n# provoke_apply_failure and lane3_negative_baseline are named here\n"
+        "\n\ndef _documented():\n"
+        '    """seed_foreign_rules lives in lane3_negative_baseline."""\n',
+    )
+    assert _reasons(root) == set()
+
+
+def test_an_unreadable_closure_member_refuses(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    (root / "scripts/lane3_target_runner.py").write_text("def broken(:\n")
+    assert capability.Reason.SOURCE_UNREADABLE in _reasons(root)
+
+
+# ── F2: a seam that is merely PRESENT no longer satisfies the four pieces ───
+
+
+def test_a_dead_seeding_call_in_the_baseline_does_not_count(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    _edit(
+        root,
+        capability.BASELINE,
+        "seeded = seed_foreign_rules(runner)",
+        "if False:\n                seeded = seed_foreign_rules(runner)",
+    )
+    assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
+
+
+def test_a_seam_after_a_return_does_not_count(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    _edit(
+        root,
+        capability.BASELINE,
+        "            provoke_apply_failure(effects, port=port)",
+        "            return {}\n            provoke_apply_failure(effects, port=port)",
+    )
+    assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
+
+
+def test_a_seam_in_a_function_nothing_reaches_does_not_count(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    path = root / capability.TARGET_SESSION
+    text = path.read_text(encoding="utf-8")
+    assert "self._compensation_window(start)" in text
+    path.write_text(
+        text.replace("self._compensation_window(start)", "self._not_the_window(start)")
+        + "\n\ndef _orphan(session, start):\n"
+        "    session._compensation_window(start)\n",
+        encoding="utf-8",
+    )
+    assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
+
+
+def test_cutting_main_off_from_the_baseline_work_is_refused(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    _edit(
+        root,
+        capability.BASELINE,
+        "record = run_command(",
+        "record = _elsewhere(",
+    )
+    assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
