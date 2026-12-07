@@ -230,6 +230,10 @@ from lane3_exposure_recording import (
     RecordingExposureEffects,
 )
 
+# 2026-12-07: the seeding and provocation live ONLY in
+# `scripts/lane3_negative_baseline.py` (pre-lease; "No Runner seeding"), and this
+# file must never call them (`lane3_runner_capability`: `runner_seeds`).
+#
 # `observed_foreign`, `provoke_apply_failure` and `seed_foreign_rules` are NOT
 # imported any more and are deliberately NOT deleted from `lane3_provocation`.
 # They are the provocation half of item 8, which is blocked rather than retired:
@@ -2074,6 +2078,8 @@ def run(
             f"accepted_source_set:{accepted_source_set}",
         )
 
+        # 2026-12-07: ruled home of the provocation is the pre-lease
+        # `lane3_negative_baseline.py`; this runner never seeds.
         # ── item 8 is BLOCKED, and NOTHING IS SEEDED ────────────────────────────
         #
         # This item provoked a real rollback: seed foreign rules into shared chains,

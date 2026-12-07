@@ -174,47 +174,35 @@ def test_the_command_line_offers_no_way_to_supply_a_result() -> None:
 # ── behavioural: today's main, and every reason planted ─────────────────────
 
 
-def test_this_tree_is_NOT_capable_for_exactly_one_reason() -> None:
-    """The verdict `foundation-candidate.yml` refuses to build without — and it
-    is now `not_capable`, truthfully.
+def test_this_tree_is_capable() -> None:
+    """The verdict `foundation-candidate.yml` gates a build on.
 
-    This asserted `capable` with no reasons. It changed because the tree
-    changed, and the honest record is the reason rather than the verdict:
-    **item 8's provocation is no longer driven.** The compensation it provoked
-    moved to `Executor._restore_exposure`, reachable only through an authorized
-    `FoundationExecutionPlanV2` carrying an exposure reconciliation, which
-    Control does not issue. So `exposure_rehearsal_runner` records
-    `provoked_rollback` as `blocked` and calls no provocation seam, and this
-    scanner correctly says so.
+    It was `not_capable` for exactly one reason (item 8's provocation was
+    unhooked in #653 and its ruled replacement was never taught to this check).
+    Michael's D1 ruling made the runner capable FOR REAL: the provocation lives
+    in `lane3_negative_baseline.py`, the pre-lease step, and this record now
+    looks for the ruled two-target path and refuses any runner that seeds.
 
-    CONSEQUENCE, and it is a schedule fact rather than a test detail: a
-    candidate BUILD is gated on this verdict, so no candidate can be built
-    while this holds. That is the correct behaviour — a candidate whose Lane 3
-    cannot execute item 8 is a candidate whose exposure compensation has never
-    been demonstrated — and it is a cross-repository dependency, not something
-    this repository can clear on its own.
-
-    A TWO-DIRECTIONAL ratchet. A second reason appearing is a new capability
-    gap and fails here. This reason DISAPPEARING also fails here, because it
-    would mean either that the provocation is driven again — in which case this
-    test should assert `capable` and say so deliberately — or that the detector
-    stopped looking, which produces the identical verdict and is the failure
-    this file exists to catch.
+    **The plants below are the whole evidence.** A bare `capable` with no
+    reasons is also what a detector that stopped looking returns, so this
+    assertion alone proves nothing: P1-P8 each flip it, and the behavioural
+    tests in `tests/unit/test_lane3_negative_baseline.py` prove the baseline
+    seams are reachable from `main()` rather than merely present.
     """
     record = capability.assess(ROOT)
-    reasons = {entry["reason"] for entry in record["reasons"]}  # type: ignore[index]
-    assert reasons == {capability.Reason.NO_INDUCED_FAILURE}, (
-        f"the capability reasons moved: {sorted(reasons)}. Read the docstring "
-        "above before changing this assertion — a reason that VANISHED is not "
-        "self-evidently good news"
-    )
-    assert record["verdict"] == "not_capable"
+    assert record["reasons"] == []
+    assert record["verdict"] == "capable"
 
 
 def _tree_with(tmp_path: Path, repairs: dict[Path, list[tuple[str, str]]]) -> Path:
     """A copy of the real sources with targeted edits applied."""
     root = tmp_path / "tree"
-    for relative in (capability.RUNNER, capability.COLLECTOR):
+    for relative in (
+        capability.RUNNER,
+        capability.COLLECTOR,
+        capability.BASELINE,
+        *capability.LANE3_RUNTIME,
+    ):
         destination = root / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / relative, destination)
@@ -273,6 +261,7 @@ def test_every_reason_is_planted_somewhere() -> None:
         capability.Reason.NO_INDUCED_FAILURE,
         capability.Reason.COMPOSE_IDENTITY_UNUSED,
         capability.Reason.SOURCE_UNREADABLE,
+        capability.Reason.RUNNER_SEEDS,
     }
 
 
@@ -375,40 +364,47 @@ def test_reintroducing_a_far_end_sentinel_is_refused_again(tmp_path: Path) -> No
     assert capability.Reason.FAR_END_SENTINEL in reasons
 
 
-def test_restoring_the_provocation_seam_CLEARS_the_reason(tmp_path: Path) -> None:
-    """The plant, INVERTED, because the reason it targets is now live.
+def _edit(root: Path, relative: Path, old: str, new: str) -> None:
+    path = root / relative
+    text = path.read_text(encoding="utf-8")
+    assert old in text, f"plant anchor moved in {relative}: {old!r}"
+    path.write_text(text.replace(old, new), encoding="utf-8")
 
-    This used to remove the provocation call from a copy of the tree and check
-    that `NO_INDUCED_FAILURE` came back — the right proof while the tree was
-    capable, when a detector that had stopped looking and a tree with no defect
-    produced the same verdict.
 
-    The tree now exhibits that reason for real (item 8 is blocked). A live
-    reason inverts the risk: the danger is no longer a detector that never
-    fires, it is one that is STUCK ON — a scanner returning
-    `NO_INDUCED_FAILURE` unconditionally would satisfy
-    `test_this_tree_is_NOT_capable_for_exactly_one_reason` perfectly, and would
-    also keep failing the build after somebody had genuinely restored the
-    provocation.
+@pytest.mark.parametrize(
+    ("relative", "anchor"),
+    [
+        # P1, P2: the baseline must provoke AND seed (the vacuity guard).
+        ("BASELINE", "provoke_apply_failure(effects"),
+        ("BASELINE", "seed_foreign_rules(runner)"),
+        # P3: the negative target session's compensation window.
+        ("TARGET_SESSION", "self._compensation_window(start)"),
+        # P4: the launcher's positive row 8.
+        ("LAUNCHER", "negative_proof.compensation_row("),
+    ],
+)
+def test_removing_a_piece_of_the_ruled_item_8_path_is_refused(
+    tmp_path: Path, relative: str, anchor: str
+) -> None:
+    """P1-P4: each piece of the ruled path, removed alone, gives the reason."""
+    root = _tree_with(tmp_path, {})
+    path = getattr(capability, relative)
+    seam = anchor.split("(")[0].split(".")[-1]
+    _edit(root, path, anchor, anchor.replace(seam, "_gone"))
+    assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
+    assert capability.assess(root)["verdict"] == "not_capable"
 
-    So the plant restores a call to the declared seam in a copy and requires
-    the reason to CLEAR. That is the direction that cannot be faked by a
-    detector which has stopped discriminating.
+
+def test_the_provocation_call_in_the_runner_is_now_REFUSED(tmp_path: Path) -> None:
+    """P5: today's one-line plant used to CLEAR `no_induced_failure`.
+
+    It is the inversion that blocks the token call: a runner that calls
+    `provoke_apply_failure` turns the old check green while being false, and
+    the ruling is `No Runner seeding`. It must now be refused as `runner_seeds`.
     """
     root = _tree_with(tmp_path, {})
     runner = root / capability.RUNNER
     text = runner.read_text(encoding="utf-8")
-    assert f"{capability.PROVOCATION_SEAM}(" not in text, (
-        "the runner drives the provocation again. Item 8 is presumably no "
-        "longer blocked — revisit this file's two tests together rather than "
-        "this assertion alone"
-    )
-    assert _reasons(root) == {capability.Reason.NO_INDUCED_FAILURE}
-
-    # A call to the DECLARED seam, spelled as the runner spells it. The
-    # detector matches the seam name rather than any `raise`, so an arbitrary
-    # error path would not clear this — which is the property the original
-    # plant was written to establish and this keeps.
     anchors = [
         node
         for node in ast.walk(ast.parse(text))
@@ -426,10 +422,60 @@ def test_restoring_the_provocation_seam_CLEARS_the_reason(tmp_path: Path) -> Non
         ),
         encoding="utf-8",
     )
-    assert _reasons(root) == set(), (
-        "restoring a call to the declared provocation seam did not clear "
-        "`no_induced_failure`. The detector is stuck on rather than looking"
+    reasons = _reasons(root)
+    assert capability.Reason.RUNNER_SEEDS in reasons
+    assert capability.assess(root)["verdict"] == "not_capable"
+
+
+@pytest.mark.parametrize("runtime", [str(p) for p in capability.LANE3_RUNTIME])
+@pytest.mark.parametrize("seam", sorted(capability.SEEDING_SEAMS))
+def test_every_runtime_file_and_seam_is_refused(
+    tmp_path: Path, runtime: str, seam: str
+) -> None:
+    """P6: each runtime file x each seam, as a call."""
+    root = _tree_with(tmp_path, {})
+    path = root / runtime
+    path.write_text(
+        path.read_text(encoding="utf-8") + f"\n{seam}(None)\n", encoding="utf-8"
     )
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_an_aliased_import_of_a_seeding_seam_is_refused(tmp_path: Path) -> None:
+    """P7: `import ... as p` must not hide it, nor an attribute access."""
+    root = _tree_with(tmp_path, {})
+    path = root / capability.RUNNER
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "\nfrom lane3_provocation import provoke_apply_failure as p\n",
+        encoding="utf-8",
+    )
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+    root2 = _tree_with(tmp_path / "attr", {})
+    path = root2 / capability.LAUNCHER
+    path.write_text(
+        path.read_text(encoding="utf-8")
+        + "\nhandle = lane3_provocation.seed_foreign_rules\n",
+        encoding="utf-8",
+    )
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root2)
+
+
+def test_a_missing_baseline_tool_is_unreadable_and_not_capable(
+    tmp_path: Path,
+) -> None:
+    """P8: absent is not unexamined-and-fine."""
+    root = _tree_with(tmp_path, {})
+    (root / capability.BASELINE).unlink()
+    record = capability.assess(root)
+    assert record["verdict"] == "not_capable"
+    assert capability.Reason.SOURCE_UNREADABLE in _reasons(root)
+
+
+def test_the_baseline_tool_is_not_itself_a_runtime_file() -> None:
+    """It is the one place that may seed, so it must not be in the refused set."""
+    assert capability.BASELINE not in capability.LANE3_RUNTIME
 
 
 def test_re_deriving_an_unused_compose_project_is_refused_again(

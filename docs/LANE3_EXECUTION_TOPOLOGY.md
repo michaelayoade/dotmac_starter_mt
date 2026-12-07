@@ -1020,3 +1020,17 @@ recovery scope separately from unavailable runtime evidence. It is prepared for
 Michael's certification, not certification by the agent. Positive installed
 admission remains an exact-candidate Gate 3 exercise; no new spent-version build,
 fabricated archive metadata or source-shadowing shortcut is permitted.
+
+## 15. Item 8 provocation: where it lives (added 2026-12-07)
+
+Michael's 2026-11-08 ruling is "No Runner seeding". The provocation
+(`seed_foreign_rules` + `provoke_apply_failure`) lives ONLY in
+`scripts/lane3_negative_baseline.py` (`lane3.negative-baseline.v1`), run on the
+negative disposable target, as root, in the E10 session, BEFORE the lease
+handoff. `Lane3RunnerCapability.v1` now asks for that ruled path (baseline tool
+provokes and seeds; target session drives `_compensation_window`; launcher
+records `compensation_row`) and refuses any Lane 3 runtime file that seeds
+(`runner_seeds`). Legacy `exposure-rehearsal.yml` refuses right after its
+capability step (R1 retirement stays on hold). OPEN, Q3: whether the E10 go plus
+the baseline record counts as the "separately CP-authorized" baseline is not
+decided and is needed before the first real two-target run.

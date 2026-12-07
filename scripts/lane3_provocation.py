@@ -7,6 +7,11 @@ compensation and the lane caps at 15 of 16. Nothing here calls the compensation
 directly. **A rollback the runner invokes proves the rollback function runs;
 only one triggered by a verification that genuinely failed proves the path.**
 
+STATUS, 2026-12-07: the provocation is driven ONLY by
+`scripts/lane3_negative_baseline.py`, the pre-lease step (Michael, 2026-11-08:
+"No Runner seeding"). `lane3_runner_capability` refuses any runtime file that
+calls these seams. The paragraph below is the 2026-09-06 history.
+
 STATUS, 2026-09-06: item 8 is BLOCKED and this module's provocation is not
 currently driven. The compensation moved to `Executor._restore_exposure`, which
 is reachable only through an authorized `FoundationExecutionPlanV3` carrying an

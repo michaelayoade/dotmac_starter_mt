@@ -42,7 +42,7 @@ import allowlist ratcheted in both directions, a refusal of any `Verdict` member
 outside the declared pair, and a refusal of any schema field whose name matches
 the outcome vocabulary.
 
-## Why five reasons and not one aggregate
+## Why six reasons and not one aggregate
 
 A gate that says `not_capable` without saying why is a gate whose only observed
 value is the one somebody hardcoded. Each reason below is detected separately,
@@ -55,8 +55,9 @@ acceptance is a constant wearing a function's shape.
 
 It establishes that the runner has, or has not, the structural pieces a receipt
 requires: a far-end observation it does not fabricate, a measured service state,
-a vantage inside the accepted source set, a provocation the apply path can
-genuinely fail, and a Compose identity that reaches the effects.
+a vantage inside the accepted source set, the ruled two-target path for item 8
+(the pre-lease baseline tool provokes and seeds; the runner never does), and a
+Compose identity that reaches the effects.
 
 **It does not establish that any of them works.** A `capable` verdict means the
 source could produce a receipt, not that it would produce a passing one, and not
@@ -81,12 +82,30 @@ SCHEMA = "Lane3RunnerCapability.v1"
 RUNNER = Path("scripts/exposure_rehearsal_runner.py")
 COLLECTOR = Path("scripts/exposure-rehearsal/collect_probe_evidence.sh")
 
-#: The named seam a conforming runner calls to induce a condition the apply path
-#: cannot satisfy. DECLARED rather than inferred: "does this source provoke a
+#: The pre-lease negative-baseline tool: the ONE ruled home of the provocation
+#: (Michael, 2026-11-08: "No Runner seeding"). The runtime files below must not
+#: seed; the driver that observes the compensation is the two-target path.
+BASELINE = Path("scripts/lane3_negative_baseline.py")
+TARGET_SESSION = Path("scripts/lane3_target_session.py")
+LAUNCHER = Path("scripts/lane3_launcher.py")
+LANE3_RUNTIME = (
+    RUNNER,
+    TARGET_SESSION,
+    LAUNCHER,
+    Path("scripts/lane3_launcher_negative.py"),
+    Path("scripts/lane3_launcher_probe.py"),
+)
+
+#: The named seams, DECLARED rather than inferred: "does this source provoke a
 #: real failure?" is not answerable by pattern-matching arbitrary code, and a
-#: detector that guessed would be satisfied by any `raise` anywhere. A runner
-#: states that it provokes by calling something named for it.
+#: detector that guessed would be satisfied by any `raise` anywhere.
 PROVOCATION_SEAM = "provoke_apply_failure"
+SEEDING_SEAM = "seed_foreign_rules"
+SEEDING_SEAMS = frozenset({PROVOCATION_SEAM, SEEDING_SEAM, "inert_rule"})
+#: The negative role's compensation window (target session) and the positive
+#: row 8 that re-derives compensation offline (launcher).
+NEGATIVE_WINDOW_SEAM = "_compensation_window"
+ROW8_SEAM = "compensation_row"
 
 #: The named seam that observes `accept_public_exposure_evidence` refusing a
 #: real probe from inside an accepted source set — item 12's whole subject.
@@ -143,10 +162,15 @@ class Reason(StrEnum):
     #: `privileged_vantage_refused` is a literal `null`.
     NO_INSIDE_VANTAGE = "no_inside_vantage"
 
-    #: Nothing induces a condition the apply path cannot satisfy, so
-    #: `transaction.rolled_back` has no reachable non-`None` value and item 8
+    #: Item 8's ruled two-target path is incomplete: the negative baseline tool
+    #: does not provoke and seed, the target session has no compensation
+    #: window, or the launcher does not record the compensation row. Item 8
     #: caps the lane at 15 of 16.
     NO_INDUCED_FAILURE = "no_induced_failure"
+
+    #: A Lane 3 runtime file seeds or provokes. Michael's 2026-11-08 ruling is
+    #: "No Runner seeding"; the call belongs to the pre-lease baseline tool.
+    RUNNER_SEEDS = "runner_seeds"
 
     #: The derived Compose project never reaches the effects, so item 1 passes
     #: carrying an evidence pointer that names a project Docker never created.
@@ -296,25 +320,82 @@ def detect_no_inside_vantage(collector: str, runner_tree: ast.AST) -> Finding | 
     )
 
 
-def detect_no_induced_failure(runner_tree: ast.AST) -> Finding | None:
-    """Item 8 is unreachable unless something provokes a real failure.
-
-    Detected by the ABSENCE of a call to the declared provocation seam rather
-    than by pattern-matching arbitrary code. A detector that accepted any
-    `raise` would be satisfied by every error path the runner already has, none
-    of which the apply path meets.
-    """
-    for node in ast.walk(runner_tree):
+def _called_names(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-            if name == PROVOCATION_SEAM:
-                return None
+            if name:
+                names.add(name)
+    return names
+
+
+def detect_no_induced_failure(trees: dict[Path, ast.AST]) -> Finding | None:
+    """Item 8 needs the ruled two-target path, all four pieces.
+
+    * the baseline tool calls the provocation and the foreign seeding (the
+      second is the vacuity guard: a restoration comparison over no foreign
+      rules proves nothing);
+    * the target session drives the negative compensation window;
+    * the launcher records the compensation row.
+
+    Named seams rather than pattern-matching arbitrary code. A call that is
+    merely present is not enough on its own: the baseline tool's behaviour is
+    exercised by `tests/unit/test_lane3_negative_baseline.py`.
+    """
+    required = (
+        (BASELINE, PROVOCATION_SEAM, "the baseline tool does not provoke"),
+        (BASELINE, SEEDING_SEAM, "the baseline tool does not seed foreign rules"),
+        (TARGET_SESSION, NEGATIVE_WINDOW_SEAM, "no negative compensation window"),
+        (LAUNCHER, ROW8_SEAM, "the launcher records no compensation row"),
+    )
+    missing = [
+        (path, why)
+        for path, seam, why in required
+        if path in trees and seam not in _called_names(trees[path])
+    ]
+    if not missing:
+        return None
     return Finding(
         Reason.NO_INDUCED_FAILURE,
-        f"the runner calls no {PROVOCATION_SEAM}(), so nothing induces a "
-        "condition the apply path cannot satisfy, `transaction.rolled_back` has "
-        "no reachable non-None value, and item 8 caps the lane at 15 of 16",
-        (str(RUNNER),),
+        "item 8's ruled path is incomplete, so `transaction.rolled_back` has no "
+        "reachable non-None value and item 8 caps the lane at 15 of 16: "
+        + "; ".join(why for _, why in missing),
+        tuple(sorted({str(path) for path, _ in missing})),
+    )
+
+
+def detect_runner_seeds(trees: dict[Path, ast.AST]) -> Finding | None:
+    """No Lane 3 runtime file may seed or provoke (the 2026-11-08 ruling).
+
+    Refuses a call, an attribute access, or an import of a seeding seam under
+    any alias.
+    """
+    hits: list[str] = []
+    for path in LANE3_RUNTIME:
+        tree = trees.get(path)
+        if tree is None:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                name = getattr(node.func, "id", None) or getattr(
+                    node.func, "attr", None
+                )
+                if name in SEEDING_SEAMS:
+                    hits.append(f"{path}:{node.lineno}")
+            elif isinstance(node, ast.Attribute) and node.attr in SEEDING_SEAMS:
+                hits.append(f"{path}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom | ast.Import) and any(
+                alias.name.split(".")[-1] in SEEDING_SEAMS for alias in node.names
+            ):
+                hits.append(f"{path}:{node.lineno}")
+    if not hits:
+        return None
+    return Finding(
+        Reason.RUNNER_SEEDS,
+        "a Lane 3 runtime file seeds or provokes. The ruling is `No Runner "
+        f"seeding`; that belongs to {BASELINE}, before the lease handoff",
+        tuple(sorted(set(hits))),
     )
 
 
@@ -383,27 +464,36 @@ def assess(root: Path) -> dict[str, object]:
     runner, runner_error = _read(root, RUNNER)
     findings.extend(f for f in (collector_error, runner_error) if f is not None)
 
-    runner_tree: ast.AST | None = None
-    if runner is not None:
+    trees: dict[Path, ast.AST] = {}
+    for relative in dict.fromkeys((BASELINE, *LANE3_RUNTIME)):
+        if relative == RUNNER:
+            text, error = runner, None  # already read, and any error recorded
+        else:
+            text, error = _read(root, relative)
+        if text is None:
+            findings.append(error)
+            continue
         try:
-            runner_tree = ast.parse(runner)
+            trees[relative] = ast.parse(text)
         except SyntaxError as exc:
             findings.append(
                 Finding(
                     Reason.SOURCE_UNREADABLE,
-                    f"{RUNNER} does not parse ({exc}). A source that cannot be "
+                    f"{relative} does not parse ({exc}). A source that cannot be "
                     "read cannot be judged capable",
-                    (str(RUNNER),),
+                    (str(relative),),
                 )
             )
+    runner_tree = trees.get(RUNNER)
 
     if collector is not None:
         findings.append(detect_far_end_sentinel(collector))
     if collector is not None and runner_tree is not None:
         findings.append(detect_service_state_asserted(collector, runner_tree))
         findings.append(detect_no_inside_vantage(collector, runner_tree))
+    findings.append(detect_no_induced_failure(trees))
+    findings.append(detect_runner_seeds(trees))
     if runner_tree is not None:
-        findings.append(detect_no_induced_failure(runner_tree))
         findings.append(detect_compose_identity_unused(runner_tree))
 
     reasons = [f for f in findings if f is not None]
