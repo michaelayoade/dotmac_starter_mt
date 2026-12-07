@@ -51,6 +51,7 @@ from dotmac_kernel.capabilities import (
     install_capabilities,
 )
 from dotmac_kernel.config import settings, validate_settings
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.errors import register_error_handlers
 from dotmac_kernel.features import mount_features
 from dotmac_kernel.flags import FlagCatalogue, install_flags
@@ -327,20 +328,13 @@ def _validate_browser_document_runtime(active: bool) -> None:
 
 
 def _effective_route_contexts(app: FastAPI):
-    """Yield route-like objects with their effective dependency trees.
+    """Yield served routes with their effective dependency trees.
 
-    FastAPI through 0.115 materializes included ``APIRoute`` instances in
-    ``app.routes``. FastAPI 0.140 stores an included router lazily and exposes
-    its flattened, prefix-aware routes through ``effective_route_contexts``.
-    Duck typing keeps the kernel independent of FastAPI's private wrapper class
-    while supporting both representations across the declared version range.
+    Delegates to :func:`dotmac_kernel.effective_routes.iter_effective_routes`,
+    the one walker for FastAPI's 0.115 (materialized) and 0.140 (lazy
+    ``_IncludedRouter``) representations of included routers.
     """
-    for route in app.routes:
-        contexts = getattr(route, "effective_route_contexts", None)
-        if callable(contexts):
-            yield from contexts()
-        else:
-            yield route
+    return iter_effective_routes(app.routes)
 
 
 def _referenced_codes(app: FastAPI, attr: str) -> list[tuple[str, str]]:
@@ -640,14 +634,14 @@ def _module_api_keys(manifests: Sequence[object]) -> dict[tuple[str, str], str]:
     for manifest in manifests:
         code = manifest.code  # type: ignore[attr-defined]
         for router in manifest.api_routers:  # type: ignore[attr-defined]
-            for route in router.routes:
-                if isinstance(route, APIWebSocketRoute):
+            for route in iter_effective_routes(router.routes):
+                if isinstance(route.original, APIWebSocketRoute):
                     continue
-                if not isinstance(route, APIRoute):
+                if not isinstance(route.original, APIRoute):
                     raise ValueError(
                         f"module {code!r}: module api_routers may contain only "
-                        f"FastAPI APIRoutes, found {type(route).__name__} "
-                        f"{getattr(route, 'path', '?')!r}"
+                        f"FastAPI APIRoutes, found {type(route.original).__name__} "
+                        f"{route.path or '?'!r}"
                     )
                 for method in route.methods or ():
                     keys[(method, route.path)] = code
@@ -689,15 +683,20 @@ def _validate_route_collisions(
     problems: list[str] = []
     # First segments under /platform used by routes the kernel itself mounted.
     kernel_segments: set[str | None] = set()
-    for route in app.routes:
-        if isinstance(route, APIRoute) and not any(
+    # The EFFECTIVE route set: FastAPI 0.140 keeps included routers lazy, so a
+    # bare ``app.routes`` walk would see none of their routes.
+    api_routes = [
+        route
+        for route in iter_effective_routes(app.routes)
+        if isinstance(route.original, APIRoute)
+    ]
+    for route in api_routes:
+        if not any(
             (method, route.path) in module_api_keys for method in route.methods or ()
         ):
             if _under(route.path, "/platform"):
                 kernel_segments.add(_platform_first_segment(route.path))
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    for route in api_routes:
         shape = _route_shape(route.path)
         for method in sorted(route.methods or set()):
             key = (method, shape)

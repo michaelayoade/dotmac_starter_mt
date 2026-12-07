@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final, cast
 
@@ -39,6 +39,11 @@ from .refusal import Refusal
 from .wire import parse_stamp
 
 SCHEMA: Final = "dotmac.deploy_target_materials/1"
+#: AB9-C (Control a19, not yet released): the same document plus the pending key
+#: `authorization_envelope` (the rollout's `AuthorizationEnvelopeV2` mapping). The v1
+#: key sets below stay exactly the vendored v1 vectors'; v2 only adds that one key.
+SCHEMA_V2: Final = "dotmac.deploy_target_materials/2"
+MATERIALS_PENDING_V2_EXTRA: Final = frozenset({"authorization_envelope"})
 _NAME: Final = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,127}")
 _SEGMENT: Final = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _ROLE: Final = _SEGMENT
@@ -134,6 +139,18 @@ class Materials:
     #: The one job a `run_job` plan runs (its spec is also the last of `jobs`).
     operation: str = "deploy"
     dispatched_job: DispatchedJob | None = None
+    #: From the signed plan binding (`deploy_binding.product_toml_sha256`) and the
+    #: signed statement: what the pre-lease input checks compare against.
+    product_toml_sha256: str = ""
+    descriptor_digest: str = ""
+    execution_plan_digest: str = ""
+    #: The verified statement (signed values only).
+    statement: Mapping[str, object] = field(default_factory=dict)
+    #: The authorization envelope the materials carried (schema /2 only), unverified
+    #: here: `authorization_inputs.prepare` verifies it before any lease.
+    authorization_envelope: dict[str, object] | None = None
+    #: The Control-signed dispatch envelope as served (`dispatch_material` of the pair).
+    dispatch_envelope: dict[str, object] | None = None
 
 
 def _list(value: object) -> list[object]:
@@ -212,9 +229,11 @@ def check_shape(document: Mapping[str, object]) -> None:
     unsigned field against the statement and the snapshot, with no signature."""
     if not isinstance(document, Mapping):
         raise Refusal("materials_invalid")
-    if set(document) & FORBIDDEN_KEYS or not set(document) <= MATERIALS_KEYS:
+    v2 = document.get("schema") == SCHEMA_V2
+    allowed = MATERIALS_KEYS | (MATERIALS_PENDING_V2_EXTRA if v2 else frozenset())
+    if set(document) & FORBIDDEN_KEYS or not set(document) <= allowed:
         raise Refusal("materials_invalid")
-    if document.get("schema") != SCHEMA:
+    if document.get("schema") not in (SCHEMA, SCHEMA_V2):
         raise Refusal("materials_invalid")
     if not MATERIALS_ALWAYS <= set(document):
         raise Refusal("materials_invalid")
@@ -231,12 +250,15 @@ def check_shape(document: Mapping[str, object]) -> None:
     pending = document["pending"]
     if type(pending) is not bool:
         raise Refusal("materials_invalid")
-    present = set(document) & MATERIALS_PENDING
+    required = MATERIALS_PENDING | (MATERIALS_PENDING_V2_EXTRA if v2 else frozenset())
+    present = set(document) & (MATERIALS_PENDING | MATERIALS_PENDING_V2_EXTRA)
     if not pending:
         if present:
             raise Refusal("materials_invalid")
         return
-    if present != MATERIALS_PENDING:
+    if present != required:
+        raise Refusal("materials_invalid")
+    if v2 and not isinstance(document["authorization_envelope"], dict):
         raise Refusal("materials_invalid")
     envelope, snapshot = document["dispatch_envelope"], document["plan_snapshot"]
     if not isinstance(envelope, dict) or not isinstance(snapshot, dict):
@@ -449,4 +471,14 @@ def parse_materials(
         jobs=jobs,
         operation=verified.operation,
         dispatched_job=dispatched,
+        product_toml_sha256=_digest(binding.get("product_toml_sha256")),
+        descriptor_digest=_digest(verified.statement.get("descriptor_digest")),
+        execution_plan_digest=_digest(verified.statement.get("execution_plan_digest")),
+        statement=verified.statement,
+        dispatch_envelope=_mapping(document["dispatch_envelope"]),
+        authorization_envelope=(
+            _mapping(document["authorization_envelope"])
+            if document.get("schema") == SCHEMA_V2
+            else None
+        ),
     )

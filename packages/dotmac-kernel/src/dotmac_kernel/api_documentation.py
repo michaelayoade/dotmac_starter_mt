@@ -82,6 +82,7 @@ from typing import Any, Final
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.platform_auth import require_platform_admin
 
 #: The one knob, and one an operator already sets.
@@ -327,8 +328,8 @@ def documentation_routes(app: FastAPI) -> tuple[DocumentationRoute, ...]:
         path: plane for plane in DocumentationPlane for path in _plane_paths(app, plane)
     }
     found: list[DocumentationRoute] = []
-    for route in app.router.routes:
-        path = getattr(route, "path", None)
+    for route in iter_effective_routes(app.router.routes):
+        path = route.path
         if not isinstance(path, str):
             continue
         plane = plane_by_path.get(path)

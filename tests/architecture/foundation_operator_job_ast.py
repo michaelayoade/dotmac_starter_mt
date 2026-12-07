@@ -29,8 +29,8 @@ unless it is in `NEW_MODULES`. The three files get structured checks:
   `deployment_evidence.py` is hashed after removing exactly the two
   `INTERRUPTED` enum members (and must equal the UNCHANGED whole-file baseline);
   `engine/run.py` and `providers/compose_host.py` are compared node by node
-  against `foundation_deploy_interrupt_baseline.json` (taken from the base
-  commit), with every changed or new node pinned to an exact `ast.dump` sha256.
+  against the `deploy_interrupt` section of the operator-job baseline (taken from the
+  base commit), with every changed or new node pinned to an exact `ast.dump` sha256.
 * **cli.py** - every top-level definition except `build_parser` is unchanged;
   `build_parser` is compared after removing the statements that mention
   `run_job`; only `cmd_run_job` may be added.
@@ -41,23 +41,25 @@ from __future__ import annotations
 import ast
 import copy
 import hashlib
+import json
 from pathlib import Path
 
+#: EVERY pin this guard compares against lives in this one file, the file the
+#: E3 publication digest (`foundation_publication_gate.recheck_e3`) hashes, so a
+#: re-pin to a weaker body changes E3. No pin is a constant in this module and
+#: there is no other baseline file (E3-bind, Michael's ruling, Gate 2 v309).
+BASELINE_PATH = Path(__file__).with_name("foundation_operator_job_baseline.json")
+BASELINE: dict = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+_ALLOW = BASELINE["structural_allowances"]
+
 #: The three existing files that must change; each has a structured check.
-STRUCTURED_FILES: tuple[str, ...] = ("spec.py", "engine/plan.py", "cli.py")
+STRUCTURED_FILES: tuple[str, ...] = tuple(_ALLOW["structured_files"])
 
 #: New modules the change may add (relative to the package source directory).
-NEW_MODULES: frozenset[str] = frozenset(
-    {
-        "operator_job.py",
-        "operator_job_contract.py",
-        "providers/compose_operator_job.py",
-        "deploy_interrupt.py",
-    }
-)
+NEW_MODULES: frozenset[str] = frozenset(BASELINE["new_modules"])
 
 #: The one StepKind member DESIGN section 9 allows to be added.
-ADDED_STEP_KIND = "OPERATOR_JOB"
+ADDED_STEP_KIND: str = _ALLOW["added_step_kind"]
 
 #: Identifier prefix marking an additive operator statement inside
 #: `ComposeJob.parse` (DESIGN section 2: "the one optional field").
@@ -65,9 +67,9 @@ _OPERATOR_PREFIX = "operator"
 
 #: In cli.py: the only function that may change, the statement-level names that
 #: mark its one registration, and the only functions that may be added.
-CLI_CHANGED_FUNCTION = "build_parser"
-CLI_REGISTRATION_NAMES: frozenset[str] = frozenset({"run_job"})
-CLI_NEW_FUNCTIONS: frozenset[str] = frozenset({"cmd_run_job"})
+CLI_CHANGED_FUNCTION: str = _ALLOW["cli_changed_function"]
+CLI_REGISTRATION_NAMES: frozenset[str] = frozenset(_ALLOW["cli_registration_names"])
+CLI_NEW_FUNCTIONS: frozenset[str] = frozenset(_ALLOW["cli_new_functions"])
 
 
 def _digest(node: ast.AST) -> str:
@@ -86,15 +88,23 @@ def _assigns_name(stmt: ast.stmt, name: str) -> bool:
     return False
 
 
-def plan_hash(source: str) -> str:
+def plan_hash(source: str, added: str = ADDED_STEP_KIND) -> str:
     """Hash of engine/plan.py with the one added StepKind member removed."""
     tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name == "StepKind":
-            node.body = [
-                stmt for stmt in node.body if not _assigns_name(stmt, ADDED_STEP_KIND)
-            ]
+            node.body = [stmt for stmt in node.body if not _assigns_name(stmt, added)]
     return _digest(tree)
+
+
+#: spec.py nodes outside ComposeJob that may differ from the baseline, each
+#: pinned by its parsed hash: AB5-F (ADR-0070 amendment 2026-11-30)
+#: `ComposeTopology`, and F2 `BackupDataset` and `_validate_cross_field`.
+SPEC_CHANGED_NODES: dict[str, str] = BASELINE["spec_pins"]["changed_nodes"]
+#: The only top-level names the change may ADD to spec.py (keys as `_top_key`).
+ALLOWED_NEW_SPEC_KEYS: frozenset[str] = frozenset(
+    BASELINE["spec_pins"]["allowed_new_keys"]
+)
 
 
 def _top_key(node: ast.stmt, ordinal: int) -> str:
@@ -209,10 +219,12 @@ def cli_fingerprint(source: str) -> dict[str, object]:
 
 
 #: `ast.dump` sha256 of the ONE clause document.py may add to `_normalize`.
-DOCUMENT_CLAUSE_SHA = "463eb8f6c6fa77940edfc9e026b9688d71fb151145bbba48d47f8562116561d7"
+DOCUMENT_CLAUSE_SHA: str = BASELINE["document_clause_sha"]
 
 
-def document_fingerprint(source: str) -> dict[str, object]:
+def document_fingerprint(
+    source: str, clause_sha: str = DOCUMENT_CLAUSE_SHA
+) -> dict[str, object]:
     """document.py with the single pinned clause removed, plus the removal count."""
     tree = ast.parse(source)
     removed = 0
@@ -229,7 +241,7 @@ def document_fingerprint(source: str) -> dict[str, object]:
                     kept = [
                         value
                         for value in condition.values
-                        if _digest(value) != DOCUMENT_CLAUSE_SHA
+                        if _digest(value) != clause_sha
                     ]
                     removed += len(condition.values) - len(kept)
                     condition.values = kept
@@ -248,6 +260,7 @@ def fingerprint_tree(src: Path) -> dict[str, object]:
             relative in STRUCTURED_FILES
             or relative in NEW_MODULES
             or relative in DEPLOY_INTERRUPT_NODE_FILES
+            or relative in RECOVERY_DESTROY_NODE_FILES
         ):
             continue
         text = (src / relative).read_text(encoding="utf-8")
@@ -271,19 +284,19 @@ def fingerprint_tree(src: Path) -> dict[str, object]:
 #
 # Michael accepted W-3 (2026-11-29): for three files the whole-file proof
 # becomes per-node exact pins, as #1149 did for document.py and cli.py. The
-# operator-job baseline JSON is NOT regenerated; the two node files are compared
-# with `foundation_deploy_interrupt_baseline.json` instead.
+# operator-job baseline's pre-existing sections are NOT regenerated; the two node
+# files are compared with its `deploy_interrupt` section instead (E3-bind folded
+# the separate `foundation_deploy_interrupt_baseline.json` into it).
+DEPLOY_INTERRUPT_SECTION = "deploy_interrupt"
+DEPLOY_INTERRUPT: dict = BASELINE[DEPLOY_INTERRUPT_SECTION]
 
 #: Compared node by node against the deploy-interrupt baseline.
-DEPLOY_INTERRUPT_NODE_FILES: tuple[str, ...] = (
-    "engine/run.py",
-    "providers/compose_host.py",
-)
+DEPLOY_INTERRUPT_NODE_FILES: tuple[str, ...] = tuple(DEPLOY_INTERRUPT["nodes"])
 #: Hashed after removing exactly the two `INTERRUPTED` members.
-DEPLOY_INTERRUPT_EVIDENCE_FILE = "deployment_evidence.py"
-DEPLOY_INTERRUPT_ENUMS: tuple[str, ...] = ("RunStanding", "StepStanding")
-DEPLOY_INTERRUPT_MEMBER = "INTERRUPTED"
-DEPLOY_INTERRUPT_MEMBERS_EXPECTED = 2
+DEPLOY_INTERRUPT_EVIDENCE_FILE: str = _ALLOW["interrupt_evidence_file"]
+DEPLOY_INTERRUPT_ENUMS: tuple[str, ...] = tuple(_ALLOW["interrupt_enums"])
+DEPLOY_INTERRUPT_MEMBER: str = _ALLOW["interrupt_member"]
+DEPLOY_INTERRUPT_MEMBERS_EXPECTED: int = _ALLOW["interrupt_members_expected"]
 
 
 def evidence_fingerprint(source: str) -> dict[str, object]:
@@ -361,56 +374,10 @@ def deploy_interrupt_fingerprint(src: Path) -> dict[str, object]:
 
 #: Existing nodes allowed to change, each pinned to its exact post-change
 #: `ast.dump` sha256. Any other changed byte in a pinned node fails.
-DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = {
-    "engine/run.py": {
-        "Executor._run_consuming": (
-            "009cb37f607263ad8aa11e9b2308472c4d62557a8da627932d20a3194a965eb7"
-        ),
-        "Executor._run_steps": (
-            "9f91e06a4be058cfae9609b22dd48e60b72ec4015fb6fcb518dc62ed471e055c"
-        ),
-    },
-    "providers/compose_host.py": {
-        "ComposeHostEffects.__init__": (
-            "01ec811d63afb64f2357410ecdc2d265d273c4f82f157581a721f2da6f267089"
-        ),
-        "ComposeHostEffects.probe_candidate_materials": (
-            "ed68b164ebb0f34ee7a7ccea6d4718846a96ad29c73c33cc7f413e46d70f7887"
-        ),
-        "ComposeHostEffects.run_migration_command": (
-            "4e8b33c4d06aaa7b7f3e66e5a13efc622981c135e334839a18404ebf460e6393"
-        ),
-        "ComposeHostEffects.run_support_job": (
-            "59816918c2ab8d68ec7add5368c345698e8070f133c42d7e55af36d7801f558c"
-        ),
-        "ComposeHostEffects.migration_heads": (
-            "55ab72e9f9312de6f85e8a6b1739608e6afd779da9f0fe1646dc1a46a793d523"
-        ),
-        "ComposeHostEffects.start_candidate": (
-            "a84b92f7b3ae1f1434adfde9160d7d6786a37ff9064c0ef2af92db2a30818662"
-        ),
-    },
-}
+DEPLOY_INTERRUPT_CHANGED: dict[str, dict[str, str]] = DEPLOY_INTERRUPT["changed"]
 
 #: New nodes allowed to appear, each pinned the same way.
-DEPLOY_INTERRUPT_NEW: dict[str, dict[str, str]] = {
-    "engine/run.py": {
-        "ImportFrom:..deploy_interrupt:DeployInterruptTrap,DeploymentInterrupted,INTERRUPT_BUDGET_SECONDS,INTERRUPT_STOP_SECONDS": (  # noqa: E501
-            "18863859d14604c36e2eed211e653cb4d280b8587a7814a7224080d10bfa4d38"
-        ),
-        "Executor._mark_interrupted": (
-            "beb78f8c8af6a44ce0e993655577d2cf3f2f29acc76c8394becda3b343777966"
-        ),
-    },
-    "providers/compose_host.py": {
-        "ImportFrom:..deploy_interrupt:INTERRUPT_MIN_CLEANUP_SECONDS,RUN_LABEL_KEY": (
-            "b7e58a679c8ae4e2ac98f8747b4058183372cf94db1b8d7f6878a904a711e3be"
-        ),
-        "ComposeHostEffects.stop_run_containers": (
-            "8e67c717355d7974658747b0a7e4c31e59fc59e791459f645df4a6239e717162"
-        ),
-    },
-}
+DEPLOY_INTERRUPT_NEW: dict[str, dict[str, str]] = DEPLOY_INTERRUPT["new"]
 
 
 def deploy_interrupt_violations(
@@ -443,3 +410,50 @@ def deploy_interrupt_violations(
         if key not in current:
             problems.append(f"pinned new node missing: {key}")
     return problems
+
+
+# ── rehearsal target destroyed on every exit (S1, WIDENING) ──────────────────
+#
+# `recovery_execution.py` is no longer whole-file hashed: it is compared node by
+# node against the `recovery_destroy` section of
+# `foundation_operator_job_baseline.json` (taken from the integration tip before
+# the change), reusing `deploy_interrupt_violations`. That section also carries
+# every pin (changed, new, anchors, and the two cli.py nodes), so the one file
+# the E3 publication digest already hashes binds them all (Michael, option (b),
+# 2026-12-01: this reverses the earlier separate-baseline choice). In `cli.py`
+# exactly two nodes changed (the `--execute` help text in `build_parser`, and the
+# result printing in `_execute_restore_rehearsal`); every other cli.py node must
+# still equal the operator-job baseline.
+#: Where the pin section sits inside the operator-job baseline JSON.
+RECOVERY_DESTROY_SECTION = "recovery_destroy"
+RECOVERY_DESTROY_NODE_FILES: tuple[str, ...] = tuple(
+    BASELINE[RECOVERY_DESTROY_SECTION]["nodes"]
+)
+
+#: Classes' fields that may declare `canonical_omit_when_none` (`Class.field`).
+OMIT_WHEN_NONE_FIELDS: frozenset[str] = frozenset(BASELINE["omit_when_none"])
+
+
+def expected_node_order(
+    baseline: dict[str, str], new_after: dict[str, str]
+) -> list[str]:
+    """The baseline key order with each new node inserted after its anchor."""
+    order = list(baseline)
+    for key, anchor in new_after.items():
+        order.insert(order.index(anchor) + 1, key)
+    return order
+
+
+def node_order_violations(
+    current: dict[str, str], baseline: dict[str, str], new_after: dict[str, str]
+) -> list[str]:
+    """Every node, base AND new, must sit at its pinned position (`node_map` is
+    ordered), so swapping or moving two dataclass fields or methods fails."""
+    expected = expected_node_order(baseline, new_after)
+    actual = list(current)
+    if actual == expected:
+        return []
+    for index, (want, got) in enumerate(zip(expected, actual, strict=False)):
+        if want != got:
+            return [f"reordered at {index}: expected {want}, found {got}"]
+    return [f"node count differs: expected {len(expected)}, found {len(actual)}"]

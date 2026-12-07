@@ -2,6 +2,121 @@
 
 ## Unreleased — successor not allocated
 
+### Changed: every T14 guard pin is bound by E3 (E3-bind)
+
+The deploy-interrupt (SIGTERM) baseline and pins, the AB5-F and F2 pins
+(`SPEC_CHANGED_NODES`, the spec new-key allow-list, the `compose_host` per-node
+pins), the new-module allow-list, the omit-when-None set, the document clause
+pin and the structural allowances moved into named sections of
+`tests/architecture/foundation_operator_job_baseline.json`, the file the E3
+publication digest hashes. `foundation_deploy_interrupt_baseline.json` is
+deleted and a test refuses it. Guard behaviour is unchanged. No package source
+changed.
+
+### Added: opt-in client-mode backup capture (`[backup.datasets.capture]`) (F2)
+
+A postgres backup dataset may declare `[backup.datasets.capture]` with
+`mode = "client"`, `network` (a `[[compose_topology.networks]]` code that is
+`internal = true`), `image` (a digest-pinned `pg_dump` client) and, for
+`encryption = "age"`, `recipients_material` (the NAME of the material carrying a
+path to a root-owned recipients file). Foundation then runs a short-lived,
+digest-pinned `pg_dump` container (`--pull never`, read-only, all capabilities
+dropped, `--user 65534`) on that network, connecting with the dataset's own
+`material` DSN. The DSN is parsed in Python into `PG*` variables that exist only
+in the docker CLI's environment; the container receives `-e NAME` (names only),
+so the value is never in argv, an exception, a receipt or evidence. No
+`--no-owner`/`--no-privileges`: ownership and ACLs are preserved. Output is
+gzip, then a pinned `/usr/bin/age -R <recipients>` for `age`, written `0600`
+(`.sql.gz.age`) in a `0700` directory; the checksum is over the exact ciphertext.
+The container is removed (`docker rm -f`) on success, failure, timeout and
+exception. Admission preflight checks, read-only, that the image is present by
+its digest, that the recipients file is absolute, not a symlink, root-owned, not
+group/other-writable and holds only X25519 recipients (any `AGE-SECRET-KEY-`
+line is refused), and that `age` resolves.
+
+- **Descriptor identity:** the new `BackupDataset.capture` field is omitted from
+  the canonical bytes while absent (`canonical_omit_when_none`, the
+  `ComposeJob.operator` precedent), so every descriptor without the table keeps
+  its canonical bytes, digests, plan steps and service-mode argv byte for byte.
+  Proved by `test_descriptors_without_capture_keep_digest_and_plan_steps`.
+- **`age` is NOT in `DEFAULT_TOOLS`.** It is resolved lazily, only when a client
+  plan declares `encryption = "age"`, so a host without `age` still builds an
+  effects object and deploys everything else.
+- **Refusals (stable codes, `backup.capture.*`):** `mode`, `image`, `kind`,
+  `encryption` (gpg or offsite), `recipients`, `topology`, `network` (undeclared
+  or not internal), `serving_material` (the dataset or recipients material
+  appears in any `[[roles]].materials`).
+- **Guards:** new module `providers/compose_backup_client.py` (T14 allow-list);
+  `spec.py` nodes `BackupDataset` and `_validate_cross_field` re-pinned, new
+  nodes allow-listed; `compose_host.py` pins for `_prepare_backup`,
+  `preflight_backup`, `backup`, `verify_backup` plus one import. `__init__`,
+  `cli.py`, `recovery_execution.py` and `execution_bindings.py` are untouched.
+- **Preflight (review M1/M2):** refuses unless the real Docker network exists
+  and is `Internal=true` (stable code `backup.capture.network_not_internal`), and
+  validates the backup DSN (value-free). Both run at admission.
+- **Residual:** `verify_backup` for an age artefact checks size, a full
+  ciphertext re-hash and the age header (X25519 stanza count equals the
+  recipient count). It cannot decrypt, so decryptability is proved only by a
+  restore rehearsal and `restore_proof_max_age_days`.
+
+Unpublished source change; `0.4.0a2` is still unallocated.
+
+### Added: opt-in `compose_topology.compose_asset = "derived"` (AB5-F)
+
+A V3 descriptor may declare `[compose_topology] compose_asset = "derived"`. For
+such a descriptor only, `ComposeHostEffects` builds the candidate Compose bytes in
+memory with `render_compose(spec)` from its validated execution snapshot instead of
+requiring a caller-supplied retained file. The digest is taken at construction and
+re-checked at every use; nothing is read from disk or the network. A supplied asset
+still wins and is still byte-checked; rollback (`image != spec.image`) and
+`manage_compose_file=False` are still refused. The only accepted value is
+`"derived"` (any other value: `compose_topology.compose_asset_unknown`).
+
+- **Descriptors without the key are byte-identical:** the field is omitted from the
+  canonical bytes while None (the `ComposeJob.operator` precedent), so digests,
+  renders and plan steps for existing fixtures do not change, and a retained
+  asset is still required.
+- **No new plan field (Q-AB5-2):** the bytes are a pure function of the signed
+  `descriptor_digest`, `foundation_version` and `candidate_wheel_digest`.
+- **Widening W-AB5-1 (ADR-0070 amendment 2026-11-30):** an opted-in descriptor
+  waives the independently produced second Compose file, for forward deploys only.
+  Older Foundation refuses the unknown key (fail closed).
+- **T14 re-pinned, only these nodes:** `providers/compose_host.py`
+  `ComposeHostEffects.__init__` (re-pinned) and `ComposeHostEffects._retained_v3_compose`
+  (newly pinned as changed); `spec.py` `ClassDef:ComposeTopology` (pinned); the
+  omit-when-None allow-list gains `ComposeTopology.compose_asset`.
+- Design 7d29690f; Michael approved Q-AB5-1, W-AB5-1 and Q-AB5-2.
+
+### Changed: the restore-rehearsal target is destroyed on every exit
+
+`RecoveryExecutor.run` now destroys the rehearsal target it created on EVERY
+exit once it exists: success, every `StepFailed`/`PreconditionFailed`, an
+unexpected exception (re-raised after destruction) and `KeyboardInterrupt`.
+Previously only an `adjudicate` DESTROY verdict destroyed it, so a proved run
+or a failure at steps 6-9 left the cluster behind while the CLI help said it
+"destroys its OWN isolated target". A target the adjudicator already destroyed
+is not destroyed twice; a failed adjudicator destroy is retried once.
+
+- **Observable:** `RecoveryOutcome` gains `destroy_failed` and `destroy_error`;
+  `as_evidence()` gains the same two keys beside `destroyed` (schema name
+  `RecoveryExecution.v1` unchanged, keys additive). The CLI prints
+  `target DESTROYED` or `target NOT DESTROYED: ...`.
+- **A failed destroy fails the rehearsal loudly:** `proved` is forced to
+  `False`, `failure` carries `target NOT DESTROYED`, and the CLI returns
+  `EXIT_REFUSED` and never prints `RESTORE REHEARSAL PROVED`. On the exception
+  path the original exception is re-raised with the failed destroy attached as
+  a note.
+- **Stricter, not wider:** no new effect, no `RecoveryEffects` change, no new
+  argument; `SIGTERM` is not trapped by this command (default disposition is
+  unchanged). `restore-rehearsal --execute` help text now states the guarantee.
+- **T14 guard:** `recovery_execution.py` moves from whole-file to per-node pins
+  (the `recovery_destroy` section of `foundation_operator_job_baseline.json`,
+  the E3-hashed file; the separate `foundation_recovery_destroy_baseline.json`
+  was folded in and deleted); the other sections are not regenerated. Changed nodes: `RecoveryExecutor.run`,
+  `RecoveryOutcome.as_evidence`; new: `RecoveryOutcome.destroy_failed`,
+  `RecoveryOutcome.destroy_error`, `RecoveryExecutor._destroy_created_target`;
+  in `cli.py`: `_execute_restore_rehearsal` and `build_parser`.
+
 ### Added: deploy traps SIGTERM/SIGINT/SIGHUP and writes an `interrupted` receipt
 
 `Executor.run` (the deploy) installs a raise-once trap (new module
@@ -29,8 +144,9 @@ agent's `runner_timeout` stays the agent's outcome.
   volumes, networks and images are never touched.
 - **T14 widened (W-T14):** for `engine/run.py`, `providers/compose_host.py` and
   `deployment_evidence.py` the whole-file proof is replaced by per-node
-  `ast.dump` pins against `foundation_deploy_interrupt_baseline.json` (taken
-  from the base commit); the operator-job baseline is not regenerated.
+  `ast.dump` pins against the `deploy_interrupt` section of
+  `foundation_operator_job_baseline.json` (taken from the base commit; the
+  separate `foundation_deploy_interrupt_baseline.json` was folded in by E3-bind).
 - No descriptor, signed-descriptor or execution-plan digest changes; `spec.py`,
   `document.py`, `engine/plan.py`, `cli.py` and the agent are untouched.
 - `failed_step` names the phase that was active when the signal arrived, which

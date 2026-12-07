@@ -16,10 +16,11 @@ import shutil
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
+from . import authorization_inputs, host_attest, release_inputs
 from .client import Reply, TargetClient
 from .commands import Commands
 from .config import AgentConfig, refuse_db_environment
@@ -32,9 +33,11 @@ from .delivery import (
 from .dispatch import read_identity
 from .files import (
     ensure_private_dir,
+    remove_file,
     require_private_dir,
     write_private,
 )
+from .foundation_argv import FoundationInputs, foundation_inputs
 from .job_delivery import (
     check_images_present,
     deliver_job_secret_id,
@@ -54,8 +57,8 @@ from .jobs import (
     job_env,
 )
 from .journal import AccessorStore, ExecutedDispatches
-from .lease import EXPIRED_UNRELEASED, Lease, LeaseClient, LeaseKeeper
-from .legacy import prepare_legacy, remove_legacy_copy
+from .lease import EXPIRED_UNRELEASED, RUN_MARGIN, Lease, LeaseClient, LeaseKeeper
+from .legacy import remove_legacy_copy, verify_legacy, write_legacy_copy
 from .materials import Materials, parse_materials
 from .observation import (
     Outbox,
@@ -79,6 +82,12 @@ from .params import (
     render_digest,
     write_params_env,
 )
+from .prestate import (
+    PRIVATE_CANDIDATE,
+    FoundationRun,
+    SubprocessFoundation,
+    check_plan_digest,
+)
 from .reconcile import reconcile_observation
 from .refusal import Refusal
 from .report_state import SeenStore
@@ -89,6 +98,9 @@ from .transport import Transport
 from .wire import utc_stamp
 
 LOG = logging.getLogger("dotmac.deploy_agent")
+#: Seconds added to the attestation floor: the gap between the last check and the
+#: lease request (R3-M1).
+FLOOR_SLACK = 5
 _CONTAINER_ID = re.compile(r"[0-9a-f]{12,64}")
 JOB_PARAMS_FILE = "job-params.env"
 
@@ -117,8 +129,14 @@ class Launcher:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         root_uid: int = 0,
         epoch: Callable[[], float] = time.time,
+        foundation: FoundationRun | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.config = config
+        #: AB8: the one seam through which Foundation's read-only commands run.
+        self.foundation: FoundationRun = foundation or SubprocessFoundation()
+        #: AB-14: refused here, before any cycle, unless the argv is the governed one.
+        self.inputs: FoundationInputs = foundation_inputs(config)
         self.client = client
         self.runner = runner
         self.bao_transport = bao_transport
@@ -139,6 +157,13 @@ class Launcher:
         self._refusals_reported = SeenStore(config.state_dir, "refusals_reported")
         self._reconcile_posted = SeenStore(config.state_dir, "reconcile_posted")
         self._interrupted: str | None = None
+        #: `time.monotonic` when the materials reply arrived: CP's `store_now` plus
+        #: the time since is the agent's reading of CP time (AB10 lifetimes).
+        self._fetched_mono: float = 0.0
+        self.monotonic = monotonic
+        #: Dispatches whose plan digest already drifted: refused before any lease or
+        #: Foundation run on later polls (a refused dispatch is re-served).
+        self._drifted = SeenStore(config.state_dir, "plan_drift")
 
     # -- housekeeping ------------------------------------------------------
     def _prepare_dirs(self) -> None:
@@ -158,6 +183,7 @@ class Launcher:
         try:
             remove_runtime_files(self.config.deploy_run_dir, (PARAMS_FILE,))
             remove_legacy_copy(self.config.deploy_run_dir)
+            self._remove_authorization()
             # A kill mid-copy leaves the loopback registry's storage on tmpfs (R5.6),
             # and a kill mid-run leaves the per-run credentials directory.
             shutil.rmtree(self.config.registry_dir, ignore_errors=True)
@@ -165,6 +191,29 @@ class Launcher:
         finally:
             os.close(descriptor)  # purge_stale_jobs takes the lock itself
         self.purge_stale_jobs()
+
+    def _remove_authorization(self) -> None:
+        """The pair (and the host-admission document, AB10-A) grant one execution:
+        neither outlives the cycle."""
+        remove_file(self.inputs.authorization)
+        remove_file(self.config.deploy_run_dir / PRIVATE_CANDIDATE)
+        owned = host_attest.owned_path(self.config)
+        if owned is not None:
+            remove_file(owned)
+
+    @staticmethod
+    def _attestation_floor(materials: Materials) -> int:
+        """R2-M1: the signed attestation must outlive the whole lease the plan can
+        take, less the run margin: `lease_max - 120` (3000 s for 3120). Then
+        `lease_exhausted` always refuses before the attestation could lapse."""
+        return (
+            (materials.lease_max_seconds or materials.lease_ttl_seconds)
+            - RUN_MARGIN
+            + FLOOR_SLACK
+        )
+
+    def _cp_now(self, store_now: datetime) -> datetime:
+        return store_now + timedelta(seconds=self.monotonic() - self._fetched_mono)
 
     def purge_stale_jobs(self) -> None:
         """A7, at agent start: a crash mid-job leaves a `secret_id` file and maybe
@@ -334,6 +383,7 @@ class Launcher:
         reply = self.client.materials()
         if reply is None:
             return CycleResult("idle")
+        self._fetched_mono = self.monotonic()
         try:
             materials = parse_materials(
                 reply.document,
@@ -418,7 +468,7 @@ class Launcher:
             )
             return CycleResult("refused", "orphan_job_container", materials.dispatch_id)
         if materials.dispatched_job is not None:
-            return self._execute_job(materials)
+            return self._execute_job(materials, reply.store_now)
         return self._execute(materials, reply)
 
     def _expired_dispatch(self) -> str:
@@ -487,11 +537,120 @@ class Launcher:
             self.executed.refuse_replay(materials.dispatch_id)
             order = (materials.execution_sequence, materials.attempt_no)
             self.executed.refuse_superseded(order)
+            if self._drifted.seen(materials.dispatch_id, "execution_plan_drift"):
+                raise Refusal("execution_plan_drift")  # decided on an earlier poll
             refuse_preexisting_overrides(self.config.deploy_dir)
             planned = canonical_render(materials.params, materials.app_image)
             if render_digest(planned) != materials.params_env_digest:
                 raise Refusal("params_digest_mismatch")
             require_private_dir(deploy_run_dir)
+            # AB6-A: the attended release drop is verified BEFORE any lease, transfer,
+            # mint or record, so a bad drop costs nothing.
+            release = release_inputs.prepare(
+                self.config, materials, root_uid=self.root_uid
+            )
+            # AB9-A: the authorization pair is verified before the lease too.
+            authorization = authorization_inputs.prepare(
+                self.config,
+                materials,
+                store_now=reply.store_now,
+                root_uid=self.root_uid,
+            )
+            authorization_inputs.check_target(self.config)
+            host_evidence = host_attest.prepare(
+                self.config,
+                dispatch_id=materials.dispatch_id,
+                environ=self.environ,
+                now=self._cp_now(reply.store_now),
+                root_uid=self.root_uid,
+            )
+            host_attest.check_target(self.config)
+            # AB10-A (review H1): the transit signature is taken BEFORE the lease, so
+            # OpenBao being down or refusing costs nothing.
+            signed = (
+                host_attest.sign_installed(
+                    self.config,
+                    host_evidence,
+                    dispatch_id=materials.dispatch_id,
+                    authorization_expires_at=authorization.expires_at,
+                    now=self._cp_now(reply.store_now),
+                    transport=self.bao_transport,
+                    min_remaining_seconds=self._attestation_floor(materials),
+                )
+                if host_evidence is not None
+                else None
+            )
+            # AB8-P (review H1b): the plan Foundation will render, from the VERIFIED
+            # candidate held privately in the run dir and a fresh prestate, must be the
+            # plan Control signed. Nothing is leased, transferred, installed in
+            # `deploy_dir`, minted or recorded until it passes.
+            if materials.operation == "deploy":
+                write_private(
+                    deploy_run_dir / PRIVATE_CANDIDATE, release.candidate, 0o400
+                )
+                early_params = write_params_env(deploy_run_dir, planned)
+                if host_evidence is not None and signed is not None:
+                    # The bindings' fresh facts may resolve through the admission
+                    # document; it is re-issued (fresh presentation) before the record.
+                    host_attest.install(
+                        self.config,
+                        host_attest.build_document(
+                            self.config,
+                            host_evidence,
+                            signed,
+                            dispatch_id=materials.dispatch_id,
+                            now=self._cp_now(reply.store_now),
+                        ),
+                    )
+                try:
+                    check_plan_digest(
+                        self.config,
+                        self.foundation,
+                        descriptor=deploy_run_dir / PRIVATE_CANDIDATE,
+                        operation=materials.operation,
+                        expected_digest=materials.execution_plan_digest,
+                        dispatch_id=materials.dispatch_id,
+                        plan_digest=materials.plan_digest,
+                        params_env=early_params,
+                        credentials_directory=str(self._prepare_run_credentials()),
+                        run_dir=deploy_run_dir,
+                    )
+                except Refusal as drift:
+                    if drift.code == "execution_plan_drift":
+                        self._drifted.remember(
+                            materials.dispatch_id, "execution_plan_drift"
+                        )
+                    raise
+                details["execution_plan_digest"] = materials.execution_plan_digest
+
+            # R2-H1: the legacy-env checks are deterministic and need no lease: they
+            # run BEFORE it (the tmpfs copy is removed in `finally`).
+            legacy_content: bytes | None = None
+            if materials.legacy is not None:
+                legacy_content = verify_legacy(
+                    materials.legacy,
+                    source=self.config.legacy_source_path,
+                    deploy_dir=self.config.deploy_dir,
+                    environ=self.environ,
+                    cp_now=reply.store_now,
+                    param_materials={
+                        p.material for p in materials.params if p.material
+                    },
+                    binding_names=set(materials.active_binding_names),
+                )
+                details["legacy"] = {
+                    "version": materials.legacy.version,
+                    "sha256": materials.legacy.sha256,
+                    "names": list(materials.legacy.names),
+                }
+            # R3-M1: the attestation floor again, now that AB8-P and the legacy checks
+            # have spent time since the signature: no lease is taken for an attestation
+            # that could not outlive the run budget.
+            if signed is not None and (
+                signed.expires_at - self._cp_now(reply.store_now)
+                < timedelta(seconds=self._attestation_floor(materials))
+            ):
+                raise Refusal("host_attestation_refused")
 
             # Order (DESIGN-rev3 2.6.2): acquire, transfer, render, deliver, run.
             lease = self.lease.acquire(
@@ -516,27 +675,34 @@ class Launcher:
             self.lease.run_budget(
                 lease, configured_seconds=self.config.foundation_timeout_seconds
             )
-            params_file = write_params_env(deploy_run_dir, planned)
-
-            legacy_file: Path | None = None
-            if materials.legacy is not None:
-                legacy_file = prepare_legacy(
-                    materials.legacy,
-                    source=self.config.legacy_source_path,
-                    deploy_dir=self.config.deploy_dir,
-                    deploy_run_dir=deploy_run_dir,
-                    environ=self.environ,
-                    cp_now=reply.store_now,
-                    param_materials={
-                        p.material for p in materials.params if p.material
-                    },
-                    binding_names=set(materials.active_binding_names),
+            # AB10-A, as late as possible (the presentation lives five minutes): a
+            # fresh K-pres presentation over the already-signed attestation.
+            if host_evidence is not None and signed is not None:
+                host_attest.install(
+                    self.config,
+                    host_attest.build_document(
+                        self.config,
+                        host_evidence,
+                        signed,
+                        dispatch_id=materials.dispatch_id,
+                        now=self._cp_now(reply.store_now),
+                    ),
                 )
-                details["legacy"] = {
-                    "version": materials.legacy.version,
-                    "sha256": materials.legacy.sha256,
-                    "names": list(materials.legacy.names),
-                }
+                details["host_admission"] = host_evidence.as_details()
+
+            params_file = write_params_env(deploy_run_dir, planned)
+            release_inputs.install(self.config, release)
+            details["release_inputs"] = release.as_details()
+            authorization_inputs.install(self.config, authorization)
+            details["authorization"] = authorization.as_details()
+            # R3-L2: the secret copy goes to tmpfs only now, not through the transfer.
+            legacy_file: Path | None = None
+            if materials.legacy is not None and legacy_content is not None:
+                legacy_file = write_legacy_copy(
+                    materials.legacy,
+                    deploy_run_dir=deploy_run_dir,
+                    content=legacy_content,
+                )
 
             # The first irreversible step: recorded durably BEFORE it, so a crash
             # makes the dispatch un-repeatable rather than repeatable.
@@ -603,6 +769,7 @@ class Launcher:
         finally:
             remove_runtime_files(deploy_run_dir, (PARAMS_FILE,))
             remove_legacy_copy(deploy_run_dir)
+            self._remove_authorization()
             remove_single_use_files(self.config, materials.roles)
             shutil.rmtree(self._run_credentials_dir(), ignore_errors=True)
             if keeper is not None:
@@ -635,7 +802,7 @@ class Launcher:
             raise Refusal("lease_refused", "role_job_running") from None
         return descriptor
 
-    def _execute_job(self, materials: Materials) -> CycleResult:
+    def _execute_job(self, materials: Materials, store_now: datetime) -> CycleResult:
         """A signed `run_job` dispatch: the one job `dispatched_job` names, its role
         minted for this run only, purged on every exit path, then the receipt.
         Everything executed is read from `dispatched_job`; everything the plan
@@ -692,6 +859,37 @@ class Launcher:
                 raise Refusal("foundation_job_entry_unavailable")
             # R2-C1: a job runs an image already on the host. No transfer.
             check_images_present(self.config, self.read_only, materials.images)
+            release = release_inputs.prepare(
+                self.config, materials, root_uid=self.root_uid
+            )
+            authorization = authorization_inputs.prepare(
+                self.config,
+                materials,
+                store_now=store_now,
+                root_uid=self.root_uid,
+            )
+            authorization_inputs.check_target(self.config)
+            host_evidence = host_attest.prepare(
+                self.config,
+                dispatch_id=materials.dispatch_id,
+                environ=self.environ,
+                now=self._cp_now(store_now),
+                root_uid=self.root_uid,
+            )
+            host_attest.check_target(self.config)
+            signed = (
+                host_attest.sign_installed(
+                    self.config,
+                    host_evidence,
+                    dispatch_id=materials.dispatch_id,
+                    authorization_expires_at=authorization.expires_at,
+                    now=self._cp_now(store_now),
+                    transport=self.bao_transport,
+                    min_remaining_seconds=self._attestation_floor(materials),
+                )
+                if host_evidence is not None
+                else None
+            )
 
             # R8-I2: the clock is read BEFORE the request, so the lease end is never
             # overestimated by the round trip.
@@ -708,7 +906,23 @@ class Launcher:
             }
             params_file = write_params_env(deploy_run_dir, planned)
             write_private(job_params, job_lines, 0o400)
+            if host_evidence is not None and signed is not None:
+                host_attest.install(
+                    self.config,
+                    host_attest.build_document(
+                        self.config,
+                        host_evidence,
+                        signed,
+                        dispatch_id=materials.dispatch_id,
+                        now=self._cp_now(store_now),
+                    ),
+                )
+                details["host_admission"] = host_evidence.as_details()
 
+            release_inputs.install(self.config, release)
+            details["release_inputs"] = release.as_details()
+            authorization_inputs.install(self.config, authorization)
+            details["authorization"] = authorization.as_details()
             self.executed.record(materials.dispatch_id, order)  # before the mint
             secrets_dir = deploy_run_dir
             secret_files: tuple[str, ...] = ()
@@ -825,6 +1039,7 @@ class Launcher:
                 except Refusal as refusal:
                     receipt["purge_failed"] = refusal.code
             remove_runtime_files(deploy_run_dir, (PARAMS_FILE, JOB_PARAMS_FILE))
+            self._remove_authorization()
             shutil.rmtree(self._run_credentials_dir(), ignore_errors=True)
             if lease is not None and not orphaned:
                 details["lease_released"] = self._release(lease, host_mutated=ran)

@@ -100,6 +100,14 @@ from ..spec import (
     StartupMountClassification,
 )
 from ..toolchain import DEFAULT_TOOLS, require_absolute_tool
+from .compose_backup_client import (
+    AGE_SUFFIX,
+    build_client_argv,
+    capture_client_backup,
+    client_preflight,
+    read_recipients,
+    verify_age_backup,
+)
 
 __all__ = ["ComposeHostEffects", "NginxInstaller", "RetainedComposeAsset"]
 
@@ -464,8 +472,17 @@ class ComposeHostEffects:
                 "a handwritten host file would be a second deployment writer"
             )
         self._retained_compose_assets = dict(retained_compose_assets or {})
+        # Opt-in "derived" asset (ADR-0070 amendment 2026-11-30): the bytes are
+        # built in memory from the validated snapshot, never read from disk.
+        self._derived_compose_digest: str | None = (
+            render_compose_digest(spec)
+            if spec.compose_topology is not None
+            and spec.compose_topology.derives_compose_asset
+            else None
+        )
         if (
             spec.compose_topology is not None
+            and self._derived_compose_digest is None
             and spec.image not in self._retained_compose_assets
         ):
             raise SpecError(
@@ -1554,6 +1571,14 @@ class ComposeHostEffects:
             raise PreconditionFailed(
                 "Compose capture supports local postgres datasets only"
             )
+        if dataset.capture is not None:
+            if dataset.checksum not in BackupDataset.CHECKSUMS:
+                raise PreconditionFailed("unsupported backup checksum algorithm")
+            return dataset, build_client_argv(
+                product=self._spec.product,
+                dataset=dataset,
+                docker_bin=self._docker_bin,
+            )
         if dataset.encryption != "none" or dataset.offsite:
             raise PreconditionFailed(
                 "Compose gzip capture cannot satisfy encryption or offsite requirements"
@@ -1563,7 +1588,17 @@ class ComposeHostEffects:
         return dataset, self._backup_command(dataset)
 
     def preflight_backup(self, dataset_code: str) -> None:
-        self._prepare_backup(dataset_code)
+        dataset, _ = self._prepare_backup(dataset_code)
+        if dataset.capture is not None:
+            client_preflight(
+                product=self._spec.product,
+                dataset=dataset,
+                docker_bin=self._docker_bin,
+                runner=self._runner,
+                env=self._materials_env(
+                    (dataset.material, dataset.capture.recipients_material)
+                ),
+            )
 
     def _backup_dataset(self, code: str) -> BackupDataset:
         for dataset in self._spec.backup_datasets:
@@ -1607,6 +1642,30 @@ class ComposeHostEffects:
         opening the file again afterward.
         """
         dataset, argv = self._prepare_backup(dataset_code)
+        if dataset.capture is not None:
+            client_env = self._materials_env(
+                (dataset.material, dataset.capture.recipients_material)
+            )
+            return capture_client_backup(
+                product=self._spec.product,
+                dataset=dataset,
+                argv=argv,
+                base_env=client_env,
+                docker_bin=self._docker_bin,
+                runner=self._runner,
+                popen_factory=self._popen_factory,
+                backup_dir=self._backup_dir,
+                chunk_bytes=self._backup_chunk_bytes,
+                clock=self._clock,
+                timeout_seconds=timeout_seconds,
+                preflight=client_preflight(
+                    product=self._spec.product,
+                    dataset=dataset,
+                    docker_bin=self._docker_bin,
+                    runner=self._runner,
+                    env=client_env,
+                ),
+            )
         self._backup_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime(self._clock()))
         out_path = (
@@ -1691,6 +1750,23 @@ class ComposeHostEffects:
         docstring describes as invisible to `pipefail` and a size check
         alone.
         """
+        if result.path.endswith(AGE_SUFFIX):
+            try:
+                declared = self._backup_dataset(result.dataset)
+                if declared.capture is None:
+                    return False
+                recipients = read_recipients(
+                    self._materials_env((declared.capture.recipients_material,)).get(
+                        declared.capture.recipients_material, ""
+                    )
+                )
+            except (StepFailed, PreconditionFailed):
+                return False
+            return verify_age_backup(
+                result,
+                recipient_count=len(recipients),
+                chunk_bytes=self._backup_chunk_bytes,
+            )
         path = Path(result.path)
         try:
             if path.stat().st_size != result.size_bytes:
@@ -2001,6 +2077,15 @@ class ComposeHostEffects:
                 "descriptor and Compose asset; current topology cannot mint it"
             )
         asset = self._retained_compose_assets.get(image)
+        if asset is None and self._derived_compose_digest is not None:
+            text = render_compose(self._spec)
+            observed = "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if observed != self._derived_compose_digest:
+                raise PreconditionFailed(
+                    "v3 derived Compose bytes differ from the validated "
+                    "descriptor render"
+                )
+            return self._compose_file, text
         if asset is None or not asset.path.is_absolute() or asset.path.is_symlink():
             raise PreconditionFailed("v3 retained Compose asset is absent or unsafe")
         try:

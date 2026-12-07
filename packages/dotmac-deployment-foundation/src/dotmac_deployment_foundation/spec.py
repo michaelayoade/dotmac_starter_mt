@@ -1410,6 +1410,106 @@ class Ingress:
         return (self.address_family,)
 
 
+#: Stable identifiers for `[backup.datasets.capture]` refusals (assert these in
+#: tests; the prose may be improved).
+BACKUP_CAPTURE_MODE: Final = "backup.capture.mode"
+BACKUP_CAPTURE_IMAGE: Final = "backup.capture.image"
+BACKUP_CAPTURE_KIND: Final = "backup.capture.kind"
+BACKUP_CAPTURE_ENCRYPTION: Final = "backup.capture.encryption"
+BACKUP_CAPTURE_RECIPIENTS: Final = "backup.capture.recipients"
+BACKUP_CAPTURE_TOPOLOGY: Final = "backup.capture.topology"
+BACKUP_CAPTURE_NETWORK: Final = "backup.capture.network"
+BACKUP_CAPTURE_SERVING_MATERIAL: Final = "backup.capture.serving_material"
+
+
+@dataclass(frozen=True, slots=True)
+class BackupCapture:
+    """Opt-in client-mode capture of a postgres dataset (Foundation 0.4.0a2).
+
+    Absent table means `BackupDataset.capture is None`, and nothing about the
+    descriptor, its canonical bytes, its plan or the service-mode capture
+    changes. A present table is fully specified: Foundation runs a digest-pinned
+    `pg_dump` client container on a declared INTERNAL network, connecting with
+    the dataset's own `material` (a DSN). Nothing is stripped from the dump, and
+    `encryption = "age"` pipes the gzip stream through a pinned `age` binary to
+    the recipients file whose path the `recipients_material` names.
+    """
+
+    mode: str
+    network: str
+    image: str
+    recipients_material: str = ""
+
+    MODES: ClassVar[tuple[str, ...]] = ("client",)
+
+
+def _parse_backup_capture(
+    table: _Table,
+    *,
+    kind: str,
+    encryption: str,
+    offsite: str,
+    has_executor: bool,
+) -> BackupCapture:
+    where = table.path
+    mode = table.str_("mode")
+    if mode not in BackupCapture.MODES:
+        raise SpecError(
+            f"mode must be one of {BackupCapture.MODES}; absence of the table "
+            "is the only spelling of service mode",
+            where=where,
+            code=BACKUP_CAPTURE_MODE,
+        )
+    network = table.str_("network", pattern=_CODE)
+    image = table.str_("image")
+    recipients_material = table.str_("recipients_material", default="")
+    table.done()
+    if "@sha256:" not in image or not _DIGEST_REF.match(image):
+        raise SpecError(
+            "image must be a digest-pinned reference (<repository>@sha256:<64 hex>); "
+            "a tag is a moving target for the binary that reads every row",
+            where=where,
+            code=BACKUP_CAPTURE_IMAGE,
+        )
+    if kind != "postgres" or has_executor:
+        raise SpecError(
+            "client capture is for a locally executed postgres dataset only",
+            where=where,
+            code=BACKUP_CAPTURE_KIND,
+        )
+    if encryption == "gpg" or offsite:
+        raise SpecError(
+            "client capture supports encryption = 'age' or 'none' and no offsite",
+            where=where,
+            code=BACKUP_CAPTURE_ENCRYPTION,
+        )
+    if encryption == "age" and not recipients_material:
+        raise SpecError(
+            "encryption = 'age' needs recipients_material, the NAME of the "
+            "material that carries the recipients file path",
+            where=where,
+            code=BACKUP_CAPTURE_RECIPIENTS,
+        )
+    if encryption == "none" and recipients_material:
+        raise SpecError(
+            "recipients_material is only meaningful with encryption = 'age'",
+            where=where,
+            code=BACKUP_CAPTURE_RECIPIENTS,
+        )
+    if recipients_material and not _MATERIAL_NAME.match(recipients_material):
+        raise SpecError(
+            f"recipients_material does not match {_MATERIAL_NAME.pattern}",
+            where=where,
+            code=BACKUP_CAPTURE_RECIPIENTS,
+        )
+    return BackupCapture(
+        mode=mode,
+        network=network,
+        image=image,
+        recipients_material=recipients_material,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class BackupDataset:
     """One thing that is backed up, and the proof it can come back.
@@ -1451,6 +1551,12 @@ class BackupDataset:
     verify: tuple[str, ...]
     lineage: str = ""
     external_executor: ExternalExecutorV1 | None = None
+    #: Client-mode capture. Part of the descriptor identity but OMITTED from the
+    #: canonical bytes while None (the `ComposeJob.operator` precedent), so a
+    #: descriptor without the table keeps its digest and plan byte for byte.
+    capture: BackupCapture | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
 
     KINDS: ClassVar[tuple[str, ...]] = ("postgres", "object_store", "volume")
     CHECKSUMS: ClassVar[tuple[str, ...]] = ("sha256", "sha512")
@@ -1516,6 +1622,7 @@ class BackupDataset:
         )
         lineage = table.str_("lineage", default="")
         executor_table = table.table("external_executor", optional=True)
+        capture_table = table.table("capture", optional=True)
         # DEFAULT IS `schema` ALONE. It used to be ("schema", "row_counts"),
         # which would now refuse every dataset that simply omits `verify` — and
         # a default that cannot be parsed is worse than a missing one. The
@@ -1600,6 +1707,15 @@ class BackupDataset:
                 "an empty database succeeds against every other check",
                 where=table.path,
             )
+        capture: BackupCapture | None = None
+        if capture_table is not None:
+            capture = _parse_backup_capture(
+                capture_table,
+                kind=kind,
+                encryption=encryption,
+                offsite=offsite,
+                has_executor=executor is not None,
+            )
         return cls(
             code=code,
             kind=kind,
@@ -1613,6 +1729,7 @@ class BackupDataset:
             verify=verify,
             lineage=lineage,
             external_executor=executor,
+            capture=capture,
         )
 
 
@@ -2625,6 +2742,14 @@ class ComposeTopology:
     placements: tuple[ComposePlacement, ...]
     jobs: tuple[ComposeJob, ...]
     roles_depend_on_migrate: bool
+    #: Opt-in "derived" Compose asset (ADR-0070 amendment 2026-11-30, W-AB5-1).
+    #: None (key absent) means a retained asset is required, exactly as before;
+    #: the only other value is "derived". Part of the descriptor identity but
+    #: OMITTED from the canonical bytes while None, so every descriptor
+    #: without the key keeps its canonical bytes and digest.
+    compose_asset: str | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
 
     @classmethod
     def parse(cls, table: _Table | None) -> ComposeTopology | None:
@@ -2636,6 +2761,16 @@ class ComposeTopology:
         )
         jobs = tuple(ComposeJob.parse(row) for row in table.tables("jobs"))
         roles_depend_on_migrate = table.bool_("roles_depend_on_migrate", default=True)
+        compose_asset: str | None = None
+        if "compose_asset" in table.keys():
+            compose_asset = table.str_("compose_asset")
+            if compose_asset != "derived":
+                raise SpecError(
+                    "compose_topology.compose_asset_unknown: the only accepted "
+                    "value is 'derived'; omit the key to require a retained "
+                    "asset",
+                    where=table.path,
+                )
         table.done()
         if not networks or not placements:
             raise SpecError("compose topology needs networks and placements")
@@ -2657,7 +2792,12 @@ class ComposeTopology:
             placements=placements,
             jobs=jobs,
             roles_depend_on_migrate=roles_depend_on_migrate,
+            compose_asset=compose_asset,
         )
+
+    @property
+    def derives_compose_asset(self) -> bool:
+        return self.compose_asset == "derived"
 
     def placement(self, code: str) -> ComposePlacement:
         for item in self.placements:
@@ -3623,6 +3763,46 @@ def _validate_cross_field(spec: ProductDeploymentSpec, source: str) -> None:
         raise SpecError("metrics=true needs a metrics_material name", where=source)
 
     _validate_exposure(spec, source)
+    _validate_backup_capture(spec, source)
+
+
+def _validate_backup_capture(spec: ProductDeploymentSpec, source: str) -> None:
+    """Cross-section rules for `[backup.datasets.capture]`."""
+    for dataset in spec.backup_datasets:
+        capture = dataset.capture
+        if capture is None:
+            continue
+        where = f"{source}: backup dataset {dataset.code!r} capture"
+        topology = spec.compose_topology
+        if topology is None:
+            raise SpecError(
+                "client capture runs on a declared Compose network and needs "
+                "[compose_topology]",
+                where=where,
+                code=BACKUP_CAPTURE_TOPOLOGY,
+            )
+        networks = {item.code: item for item in topology.networks}
+        declared = networks.get(capture.network)
+        if declared is None or not declared.internal:
+            raise SpecError(
+                f"network {capture.network!r} must be declared in "
+                "[[compose_topology.networks]] with internal = true; the backup "
+                "credential never travels on a routable network",
+                where=where,
+                code=BACKUP_CAPTURE_NETWORK,
+            )
+        carried = {dataset.material}
+        if capture.recipients_material:
+            carried.add(capture.recipients_material)
+        for role in spec.roles:
+            leaked = sorted(carried & set(role.materials))
+            if leaked:
+                raise SpecError(
+                    f"role {role.code!r} is given backup material(s) {leaked}. "
+                    "Backup credentials never enter a serving container",
+                    where=where,
+                    code=BACKUP_CAPTURE_SERVING_MATERIAL,
+                )
 
 
 def _validate_exposure(spec: ProductDeploymentSpec, source: str) -> None:

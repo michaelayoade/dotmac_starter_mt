@@ -4,6 +4,7 @@
     "dotmac_kernel._identity_persistence",
     "dotmac_kernel._transactions",
     "dotmac_kernel.display",
+    "dotmac_kernel.effective_routes",
     "dotmac_kernel.middleware",
     "dotmac_kernel.route_metadata",
     "dotmac_kernel.web_runtime"
@@ -492,6 +493,16 @@
         "default_display",
         "get_request_display",
         "load_display"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.effective_routes": {
+      "classification": "internal",
+      "exports": [
+        "EffectiveRoute",
+        "includes_unflattened_router",
+        "iter_effective_routes",
+        "unflattened_router_prefixes"
       ],
       "status": "declared"
     },
