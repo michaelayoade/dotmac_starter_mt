@@ -521,6 +521,10 @@ def test_the_window_gate_is_not_in_the_offline_quality_matrix() -> None:
 from datetime import UTC, datetime  # noqa: E402
 
 PURGED_NOW = datetime(2026, 12, 6, tzinfo=UTC)
+KW: dict[str, Any] = {
+    "version": "0.4.0a1",
+    "known_facilities": {"dotmac-deployment-foundation"},
+}
 LIVE_CREATED = "2026-09-04T21:13:16Z"
 LIVE_RECORD = (
     "dotmac-deployment-foundation",
@@ -570,7 +574,7 @@ def _baseline_text() -> str:
 def test_a_purged_run_is_attributed_from_its_spent_identity_record() -> None:
     name = LIVE_RECORD[0]
     artifact = GUARD._attribute_build(
-        _run(), name, [], {LIVE_RUN_ID: LIVE_RECORD}, PURGED_NOW
+        _run(), name, [], {LIVE_RUN_ID: LIVE_RECORD}, PURGED_NOW, **KW
     )
     assert artifact == LIVE_ARTIFACT_ID
     attributions = GUARD.durable_run_attributions(GUARD.candidate_receipts())
@@ -601,11 +605,7 @@ def test_dropping_the_row_while_the_spent_record_stays_is_refused(
 ) -> None:
     rows = _pipeline(monkeypatch, [])
     assert rows, "the purged build must still count as an open window"
-    empty = {"$comment": [], "rows": [], "total": 0}
-    assert (
-        GUARD.render_window_baseline(rows)
-        != json.dumps(empty, indent=2, sort_keys=True) + "\n"
-    )
+    assert GUARD.render_window_baseline(rows) != GUARD.render_window_baseline([])
     assert GUARD.render_window_baseline([]) != _baseline_text()
 
 
@@ -617,12 +617,13 @@ def test_an_empty_list_on_a_young_run_is_cannot_answer() -> None:
             [],
             {LIVE_RUN_ID: LIVE_RECORD},
             PURGED_NOW,
+            **KW,
         )
 
 
 def test_a_purged_run_with_no_durable_record_is_cannot_answer() -> None:
     with pytest.raises(GUARD.CannotAnswer, match="no durable record"):
-        GUARD._attribute_build(_run(), LIVE_RECORD[0], [], {}, PURGED_NOW)
+        GUARD._attribute_build(_run(), LIVE_RECORD[0], [], {}, PURGED_NOW, **KW)
 
 
 def test_an_unparsable_created_at_is_cannot_answer() -> None:
@@ -634,6 +635,7 @@ def test_an_unparsable_created_at_is_cannot_answer() -> None:
                 [],
                 {LIVE_RUN_ID: LIVE_RECORD},
                 PURGED_NOW,
+                **KW,
             )
 
 
@@ -641,7 +643,7 @@ def test_an_attribution_whose_source_is_not_the_runs_head_is_cannot_answer() -> 
     wrong = (*LIVE_RECORD[:2], "f" * 40, *LIVE_RECORD[3:])
     with pytest.raises(GUARD.CannotAnswer, match="the API says"):
         GUARD._attribute_build(
-            _run(), LIVE_RECORD[0], [], {LIVE_RUN_ID: wrong}, PURGED_NOW
+            _run(), LIVE_RECORD[0], [], {LIVE_RUN_ID: wrong}, PURGED_NOW, **KW
         )
 
 
@@ -683,10 +685,13 @@ def test_a_non_empty_list_missing_the_candidate_while_a_record_names_it() -> Non
     other = [{"name": "something-else", "id": 7}]
     with pytest.raises(GUARD.CannotAnswer, match="not ageing"):
         GUARD._attribute_build(
-            _run(), LIVE_RECORD[0], other, {LIVE_RUN_ID: LIVE_RECORD}, PURGED_NOW
+            _run(), LIVE_RECORD[0], other, {LIVE_RUN_ID: LIVE_RECORD}, PURGED_NOW, **KW
         )
     # No record naming the run: the unchanged path, no build of this facility.
-    assert GUARD._attribute_build(_run(), LIVE_RECORD[0], other, {}, PURGED_NOW) is None
+    assert (
+        GUARD._attribute_build(_run(), LIVE_RECORD[0], other, {}, PURGED_NOW, **KW)
+        is None
+    )
 
 
 def test_a_reappeared_artifact_under_a_different_id_is_refused(
@@ -703,7 +708,13 @@ def test_an_attribution_for_another_facility_yields_no_build() -> None:
     other = ("some-other-facility", *LIVE_RECORD[1:])
     assert (
         GUARD._attribute_build(
-            _run(), LIVE_RECORD[0], [], {LIVE_RUN_ID: other}, PURGED_NOW
+            _run(),
+            LIVE_RECORD[0],
+            [],
+            {LIVE_RUN_ID: other},
+            PURGED_NOW,
+            version="0.4.0a1",
+            known_facilities={LIVE_RECORD[0], "some-other-facility"},
         )
         is None
     )
@@ -723,3 +734,53 @@ def test_the_retention_constant_is_the_workflows_retention_days() -> None:
         and "retention-days" in step.get("with", {})
     }
     assert values == {GUARD.ARTIFACT_RETENTION_DAYS}
+
+
+def test_a_record_with_a_wrong_version_is_cannot_answer() -> None:
+    wrong = (LIVE_RECORD[0], "0.4.0a9", *LIVE_RECORD[2:])
+    with pytest.raises(GUARD.CannotAnswer, match="head declares"):
+        GUARD._attribute_build(
+            _run(), LIVE_RECORD[0], [], {LIVE_RUN_ID: wrong}, PURGED_NOW, **KW
+        )
+
+
+def test_a_record_with_an_empty_or_unknown_facility_is_cannot_answer() -> None:
+    for facility in ("", "not-a-facility"):
+        bad = (facility, *LIVE_RECORD[1:])
+        with pytest.raises(GUARD.CannotAnswer, match="not a facility"):
+            GUARD._attribute_build(
+                _run(), LIVE_RECORD[0], [], {LIVE_RUN_ID: bad}, PURGED_NOW, **KW
+            )
+
+
+def test_a_failed_run_with_a_record_and_an_empty_list_yields_no_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake(*args: str) -> Any:
+        if "/workflows/" in args[0]:
+            return {
+                "total_count": 1,
+                "workflow_runs": [{**_run(), "conclusion": "failure"}],
+            }
+        raise AssertionError("a failed run must not reach the artifacts endpoint")
+
+    monkeypatch.setattr(GUARD, "_gh", fake)
+    builds = GUARD.oracle_builds(
+        GUARD.facilities(), repository="owner/name", now=PURGED_NOW
+    )
+    assert builds == []
+
+
+def test_an_unreadable_inventory_names_that_file_not_builds_json(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    target = tmp_path / "x.json"
+    target.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(GUARD, "INVENTORIES", tmp_path)
+
+    def boom(self: Path, *args: Any, **kwargs: Any) -> str:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "read_text", boom)
+    with pytest.raises(GUARD.CannotAnswer, match=r"cannot read .*x\.json"):
+        GUARD._inventory_documents()
