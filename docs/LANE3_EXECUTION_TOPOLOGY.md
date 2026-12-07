@@ -1034,3 +1034,24 @@ records `compensation_row`) and refuses any Lane 3 runtime file that seeds
 capability step (R1 retirement stays on hold). OPEN, Q3: whether the E10 go plus
 the baseline record counts as the "separately CP-authorized" baseline is not
 decided and is needed before the first real two-target run.
+
+E10 runbook lines for the baseline tool (PR review F3, F4, F7):
+
+- The two disposable targets MUST have different `/etc/machine-id`s. Template
+  clones that do not regenerate it would collide, and the machine-id match then
+  cannot tell the negative target from the positive one. The reader confirms they
+  differ; `arm --other-machine-id <the other target's id>` refuses if they are
+  equal.
+- `--lease-dir` must exist and be empty. A path that does not exist is refused,
+  not read as "no lease".
+- `arm` captures the normalised `iptables-save` digests (no `# Generated` lines,
+  no packet/byte counters) BEFORE the first write and stores them in the record
+  it writes with `--out`. `disarm` needs that record (`--baseline-record`) and
+  refuses unless the host is back to exactly that state.
+- After any failed `arm`, the tool unwinds and then looks. If the unwind itself
+  failed it says "half-armed" and the answer is to reinstall the disposable VM.
+  A SIGTERM or power loss mid-arm is the same case: reinstall.
+- The inert rule carries no source set (a literal `@SOURCE_SET:...@` is not an
+  address and real ip6tables rejects it). Precondition not checked here: the E10
+  image's Docker has created the ip6tables `DOCKER-USER` chain.
+

@@ -76,7 +76,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from dotmac_deployment_foundation import ingress
 from dotmac_deployment_foundation.errors import DeploymentFoundationError
-from dotmac_deployment_foundation.exposure import HostObservation, ownership_comment
+from dotmac_deployment_foundation.exposure import (
+    HostObservation,
+    ownership_comment,
+    verify_exposure,
+)
 from dotmac_deployment_foundation.providers.exposure_host import (
     ComposeHostExposureEffects,
 )
@@ -96,6 +100,7 @@ from lane3_target_runner import local_runner, read_machine_id
 SCHEMA: Final = "lane3.negative-baseline.v1"
 REPO: Final = pathlib.Path(__file__).resolve().parents[1]
 _HEX40: Final = re.compile(r"^[0-9a-f]{40}$")
+_COUNTERS: Final = re.compile(r"\[\d+:\d+\]")
 
 
 class BaselineRefused(DeploymentFoundationError):
@@ -145,10 +150,16 @@ def require_machine(expected: str, *, reader: Callable[[], str]) -> str:
     return actual
 
 
-def require_no_lease(lease_dir: pathlib.Path) -> None:
-    """The baseline is prepared BEFORE the handoff, so no lease may exist."""
+def require_no_lease(lease_dir: pathlib.Path) -> str:
+    """The baseline is prepared BEFORE the handoff, so no lease may exist.
+
+    The directory must EXIST and be empty: a typo'd path that does not exist
+    would otherwise satisfy "no lease" vacuously.
+    """
     if not lease_dir.exists():
-        return
+        raise BaselineRefused(
+            "--lease-dir does not exist, so 'no lease present' cannot be shown"
+        )
     if not lease_dir.is_dir():
         raise BaselineRefused("--lease-dir exists and is not a directory")
     if any(lease_dir.iterdir()):
@@ -156,6 +167,7 @@ def require_no_lease(lease_dir: pathlib.Path) -> None:
             "--lease-dir is not empty: a lease is present, and the negative "
             "baseline is prepared before the lease handoff"
         )
+    return "empty"
 
 
 def require_no_containers(runner) -> None:
@@ -198,11 +210,37 @@ def _dumps(runner) -> tuple[str, str]:
     return out[0], out[1]
 
 
+def normalise_save(text: str) -> str:
+    """`*-save` output without what changes on every call: the `# Generated`
+    comment lines (timestamps) and the `[packets:bytes]` counters."""
+    kept = [
+        _COUNTERS.sub("[0:0]", line.rstrip())
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#")
+    ]
+    return "\n".join(kept) + "\n"
+
+
+def state_digests(runner) -> dict[str, str]:
+    """Normalised digests of both families: comparable across calls."""
+    v4, v6 = _dumps(runner)
+    return {
+        "iptables_save_sha256": _sha(normalise_save(v4)),
+        "ip6tables_save_sha256": _sha(normalise_save(v6)),
+    }
+
+
 # ── the post-check, shared by arm and check ─────────────────────────────────
 
 
 def verify_armed(effects, spec: ProductDeploymentSpec, port: int) -> HostObservation:
-    """Prove the host holds what the Executor's own verification will meet."""
+    """Prove the OBSERVED host holds what the Executor's verification will meet.
+
+    Every conclusion is drawn from the observation: the inert rule is there, a
+    foreign seed is in each family, the Executor's own foreign-rule comparison
+    ranges over something, and the library's own `verify_exposure` refuses the
+    host with `inert_chain`.
+    """
     observation = effects.observe()
     if not _inert_present(observation, port):
         raise BaselineRefused("the inert ipv6 DOCKER-USER rule is not present")
@@ -213,18 +251,55 @@ def verify_armed(effects, spec: ProductDeploymentSpec, port: int) -> HostObserva
             raise BaselineRefused(f"no foreign seed in the {family} filter chain")
     if not foreign:
         raise BaselineRefused("the foreign rule set the Executor compares is empty")
-    try:
-        ingress.refuse_inert_chain("ipv6", ingress.DOCKER_USER_CHAIN, where="baseline")
-    except DeploymentFoundationError:
-        pass
-    else:  # pragma: no cover - the library contract
-        raise BaselineRefused("the armed chain is not the inert kind")
+    report = verify_exposure(spec, observation)
+    if "inert_chain" not in {finding.code for finding in report.refusals}:
+        raise BaselineRefused(
+            "the library's verification does not refuse this host as inert_chain"
+        )
     return observation
 
 
 def _unwind(runner, effects, seeded: Sequence[SeededRule]) -> None:
     disarm_apply_failure(effects)
     withdraw_foreign_rules(runner, seeded)
+
+
+def _remaining(effects, port: int) -> bool:
+    observation = effects.observe()
+    return _inert_present(observation, port) or bool(
+        _rules_with_owner(observation, FOREIGN_OWNER)
+    )
+
+
+def _unwind_checked(
+    runner,
+    effects,
+    seeded: Sequence[SeededRule],
+    port: int,
+    original: BaseException | None,
+) -> None:
+    """Unwind, then LOOK. `withdraw_foreign_rules` and `_delete_owned` are
+    best-effort, so a failed unwind is otherwise invisible. Raises
+    `BaselineRefused` if anything armed remains, chained from `original` so the
+    cause is still surfaced."""
+    cause: BaseException | None = original
+    try:
+        _unwind(runner, effects, seeded)
+    except Exception as exc:
+        cause = cause or exc
+    try:
+        left = _remaining(effects, port)
+    except Exception as exc:
+        raise BaselineRefused(
+            "unwind could not be verified; the host may be half-armed: reinstall "
+            "the disposable VM"
+        ) from (cause or exc)
+    if left:
+        raise BaselineRefused(
+            "unwind incomplete; the host is half-armed: reinstall the disposable "
+            "VM"
+            + (f" (original failure: {type(original).__name__})" if original else "")
+        ) from cause
 
 
 def _record(
@@ -236,7 +311,6 @@ def _record(
     observation: HostObservation,
     machine_id: str,
 ) -> dict[str, Any]:
-    v4, v6 = _dumps(runner)
     return {
         "schema": SCHEMA,
         "starter_head": _starter_head(runner),
@@ -245,8 +319,7 @@ def _record(
         "private_port": port,
         "inert_rule": {"family": "ipv6", "chain": ingress.DOCKER_USER_CHAIN},
         "foreign_seed_count": _seeds_by_family(observation),
-        "iptables_save_sha256": _sha(v4),
-        "ip6tables_save_sha256": _sha(v6),
+        **state_digests(runner),
         "machine_id_sha256": _sha(machine_id),
         "armed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
@@ -306,16 +379,22 @@ def run_command(
             "mode": "check",
         }
 
-    require_no_lease(lease_dir)
+    lease_state = require_no_lease(lease_dir)
 
     if args.command == "arm":
         require_no_containers(runner)
+        if args.other_machine_id is not None and args.other_machine_id == machine_id:
+            raise BaselineRefused(
+                "--other-machine-id equals this machine's id: the two disposable "
+                "targets must have different machine-ids"
+            )
         require_not_armed(effects.observe(), port)
         if args.out is not None and pathlib.Path(args.out).exists():
             raise BaselineRefused("--out already exists; it is never overwritten")
         _starter_head(runner)  # unreadable before the first write, not after
         if not args.apply:
             return {"schema": SCHEMA, "mode": "dry-run", "would": "arm"}
+        pre_arm = state_digests(runner)  # captured BEFORE the first write
         seeded: tuple[SeededRule, ...] = ()
         try:
             seeded = seed_foreign_rules(runner)
@@ -330,14 +409,24 @@ def run_command(
                 machine_id=machine_id,
             )
             record["mode"] = "arm"
+            record["lease_dir_state"] = lease_state
+            record["pre_arm_state"] = pre_arm
+            record["other_machine_id_checked"] = args.other_machine_id is not None
             if args.out is not None:
                 _write_record(pathlib.Path(args.out), record)
-        except BaseException:
-            _unwind(runner, effects, seeded)
+        except BaseException as original:
+            _unwind_checked(runner, effects, seeded, port, original)
             raise
         return record
 
-    # disarm: exactly the seeds present, plus the inert rule.
+    # disarm: exactly the seeds present plus the inert rule, then prove the host
+    # is back to the state captured BEFORE arming.
+    if args.baseline_record is None:
+        raise BaselineRefused(
+            "disarm needs --baseline-record, the record `arm --out` wrote, to "
+            "compare the restored host against its pre-arm state"
+        )
+    pre_arm = _load_pre_arm(args.baseline_record, digest, machine_id)
     observation = effects.observe()
     seeds = [
         SeededRule(
@@ -361,11 +450,37 @@ def run_command(
             "would": "disarm",
             "foreign_seed_count": _seeds_by_family(observation),
         }
-    _unwind(runner, effects, seeds)
-    after = effects.observe()
-    if _inert_present(after, port) or _rules_with_owner(after, FOREIGN_OWNER):
-        raise BaselineRefused("disarm did not remove everything it armed")
-    return {"schema": SCHEMA, "mode": "disarm", "private_port": port}
+    _unwind_checked(runner, effects, seeds, port, None)
+    if state_digests(runner) != pre_arm:
+        raise BaselineRefused(
+            "disarm removed what it armed, but the host is not in the state "
+            "captured before arming (normalised iptables-save differs)"
+        )
+    return {
+        "schema": SCHEMA,
+        "mode": "disarm",
+        "private_port": port,
+        "restored_to_pre_arm_state": True,
+    }
+
+
+def _load_pre_arm(path: pathlib.Path, digest: str, machine_id: str) -> dict[str, str]:
+    try:
+        record = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        pre = record["pre_arm_state"]
+        ok = (
+            record["schema"] == SCHEMA
+            and record["descriptor_digest"] == digest
+            and record["machine_id_sha256"] == _sha(machine_id)
+            and set(pre) == {"iptables_save_sha256", "ip6tables_save_sha256"}
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        ok = False
+    if not ok:
+        raise BaselineRefused(
+            "--baseline-record is not this machine's arm record for this descriptor"
+        )
+    return dict(pre)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -382,6 +497,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lease-dir", type=pathlib.Path, required=True)
     parser.add_argument("--out", type=pathlib.Path)
     parser.add_argument(
+        "--baseline-record",
+        type=pathlib.Path,
+        help="disarm: the record `arm --out` wrote (carries the pre-arm state)",
+    )
+    parser.add_argument(
+        "--other-machine-id",
+        help="arm: the OTHER disposable target's machine-id; must differ",
+    )
+    parser.add_argument(
         "--apply",
         action="store_true",
         help="actually write; without it arm and disarm only report",
@@ -389,10 +513,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    runner=local_runner,
+    machine_id_reader: Callable[[], str] = read_machine_id,
+) -> int:
     args = build_parser().parse_args(argv)
     try:
-        record = run_command(args)
+        record = run_command(args, runner=runner, machine_id_reader=machine_id_reader)
     except (DeploymentFoundationError, OSError) as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 1
