@@ -88,3 +88,10 @@
 - **Use it when:** Supplying GitHub-specific transport declarations to the shared facility.
 - **Keep in mind:** Only complete supported endpoint groups are admitted; it is not a general network allowlist.
 - **Details:** [Package guide](../../packages/dotmac-runner-transport-github-actions/README.md) · [Source and contract](../../packages/dotmac-runner-transport-github-actions/EXTRACTION.toml).
+
+## PostgreSQL recovery bundle (`dotmac-recovery-postgres`)
+
+- **What it does:** Captures a snapshot-consistent, age-encrypted recovery bundle of a PostgreSQL database, verifies a restored database against it read-only, and supplies the disposable network-less target Foundation's restore rehearsal drives.
+- **Use it when:** Proving that a product's database can come back as the same database, with its roles, ownership, ACLs and row security, before relying on a backup.
+- **Keep in mind:** Unpublished. Install it only into a dedicated rehearsal environment: it declares the one Foundation execution-bindings entry point, so a second declaring distribution makes every deploy dispatch refuse. It never writes a key and never writes to the serving database.
+- **Details:** [Package guide](../../packages/dotmac-recovery-postgres/README.md) · [Source and contract](../../packages/dotmac-recovery-postgres/EXTRACTION.toml).
