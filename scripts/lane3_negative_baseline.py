@@ -252,10 +252,15 @@ def _record(
     }
 
 
+def render_record(record: dict[str, Any]) -> str:
+    """The ONE place this tool renders its record (stdout and `--out` agree)."""
+    return json.dumps(record, indent=2, sort_keys=True) + "\n"
+
+
 def _write_record(path: pathlib.Path, record: dict[str, Any]) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        handle.write(render_record(record))
 
 
 # ── commands ────────────────────────────────────────────────────────────────
@@ -391,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     except (DeploymentFoundationError, OSError) as exc:
         print(f"REFUSED: {exc}", file=sys.stderr)
         return 1
-    print(json.dumps(record, indent=2, sort_keys=True))
+    print(render_record(record), end="")
     return 0
 
 
