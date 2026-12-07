@@ -416,14 +416,31 @@ def test_a_missing_policy_exits_two(tmp_path, monkeypatch, capsys):
 # ── the signer file: shipped EMPTY, own namespace, never Lane 3's ───────────
 
 
-def test_the_shipped_signer_file_is_empty_and_so_is_the_revocation_file():
-    assert gate.SIGNERS_PATH.read_bytes() == b""
+SHIPPED_SIGNERS_SHA256 = (
+    "77ce1ee04a8a056c85db8ab5079728b56ecf619a229070c83a09f1816edc731f"
+)
+SHIPPED_SIGNER_BLOB = (
+    "AAAAC3NzaC1lZDI1NTE5AAAAINOvULdNiNk7CMJO8YjPu4g35kazGqSjEcFMBinEjSal"
+)
+
+
+def test_the_shipped_signer_file_is_pinned_to_the_one_enrolled_principal_line():
+    payload = gate.SIGNERS_PATH.read_bytes()
+    assert hashlib.sha256(payload).hexdigest() == SHIPPED_SIGNERS_SHA256
+    assert payload.isascii() and payload.endswith(b"\n")
+    assert payload.count(b"\n") == 1
+    assert payload.decode("ascii") == (
+        "foundation-gate2-evidence@dotmac.io "
+        'namespaces="dotmac.foundation.gate2-evidence.v1",'
+        'valid-after="20261207000000Z",valid-before="20270331000000Z" '
+        f"ssh-ed25519 {SHIPPED_SIGNER_BLOB}\n"
+    )
+    # The repo's own loader accepts the committed file and returns its blob.
+    assert gate.parse_signer(payload) == SHIPPED_SIGNER_BLOB
+
+
+def test_the_shipped_revocation_file_is_empty():
     assert gate.REVOKED_PATH.read_bytes() == b""
-
-
-def test_the_shipped_empty_signer_file_refuses_as_unenrolled():
-    with pytest.raises(gate.GateRefused, match="gate2_signer_unenrolled"):
-        gate.verify_signature(b"{}", b"-----BEGIN SSH SIGNATURE-----")
 
 
 def test_the_namespace_and_principal_are_not_lane3s():
