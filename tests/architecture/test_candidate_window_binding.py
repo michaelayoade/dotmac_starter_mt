@@ -509,3 +509,217 @@ def test_the_window_gate_is_not_in_the_offline_quality_matrix() -> None:
         if line.startswith("check:")
     )
     assert "candidate-window-check" not in check_line
+
+
+# ── retention is not repair ─────────────────────────────────────────────────
+#
+# Run 33920058598's artifact aged out under 90-day retention on 2026-12-03. The
+# guard decided "a build exists" from the artifact's presence, so the open window
+# vanished from the oracle's answer and every tree was refused. These tests pin
+# the retention-aware attribution and every shape of absence it must not forgive.
+
+from datetime import UTC, datetime  # noqa: E402
+
+PURGED_NOW = datetime(2026, 12, 6, tzinfo=UTC)
+LIVE_CREATED = "2026-09-04T21:13:16Z"
+LIVE_RECORD = (
+    "dotmac-deployment-foundation",
+    "0.4.0a1",
+    LIVE_SOURCE_SHA,
+    LIVE_ARTIFACT_ID,
+    "docs/inventories/spent-version-identities.json",
+)
+
+
+def _run(created_at: Any = LIVE_CREATED, head: str = LIVE_SOURCE_SHA) -> dict[str, Any]:
+    return {
+        "id": int(LIVE_RUN_ID),
+        "conclusion": "success",
+        "head_sha": head,
+        "created_at": created_at,
+        "html_url": (
+            "https://github.com/michaelayoade/dotmac_starter_mt/actions/runs/"
+            + LIVE_RUN_ID
+        ),
+    }
+
+
+def _fake_gh(artifacts: list[Any]):
+    def fake(*args: str) -> Any:
+        endpoint = args[0]
+        if "/workflows/" in endpoint:
+            return {"total_count": 1, "workflow_runs": [_run()]}
+        if endpoint.endswith("/artifacts?per_page=100"):
+            return {"total_count": len(artifacts), "artifacts": artifacts}
+        raise AssertionError(f"unexpected endpoint {endpoint}")
+
+    return fake
+
+
+def _pipeline(monkeypatch: pytest.MonkeyPatch, artifacts: list[Any]) -> list[Any]:
+    monkeypatch.setattr(GUARD, "_gh", _fake_gh(artifacts))
+    entries = GUARD.facilities()
+    builds = GUARD.oracle_builds(entries, repository="owner/name", now=PURGED_NOW)
+    return GUARD.window_findings(builds=builds, facility_entries=entries)
+
+
+def _baseline_text() -> str:
+    return GUARD.WINDOW_BASELINE_PATH.read_text(encoding="utf-8")
+
+
+def test_a_purged_run_is_attributed_from_its_spent_identity_record() -> None:
+    name = LIVE_RECORD[0]
+    artifact = GUARD._attribute_build(
+        _run(), name, [], {LIVE_RUN_ID: LIVE_RECORD}, PURGED_NOW
+    )
+    assert artifact == LIVE_ARTIFACT_ID
+    attributions = GUARD.durable_run_attributions(GUARD.candidate_receipts())
+    assert attributions[LIVE_RUN_ID][:4] == LIVE_RECORD[:4]
+    entries = GUARD.facilities()
+    build = GUARD.CandidateBuild(
+        facility=name,
+        version="0.4.0a1",
+        source_sha=LIVE_SOURCE_SHA,
+        run_id=LIVE_RUN_ID,
+        artifact_id=artifact,
+        run_url=_run()["html_url"],
+    )
+    rows = GUARD.window_findings(builds=[build], facility_entries=entries)
+    baseline = json.loads(_baseline_text())
+    assert [row.as_row() for row in rows] == baseline["rows"]
+
+
+def test_the_purged_pipeline_reproduces_the_committed_baseline_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = _pipeline(monkeypatch, [])
+    assert GUARD.render_window_baseline(rows) == _baseline_text()
+
+
+def test_dropping_the_row_while_the_spent_record_stays_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = _pipeline(monkeypatch, [])
+    assert rows, "the purged build must still count as an open window"
+    empty = {"$comment": [], "rows": [], "total": 0}
+    assert (
+        GUARD.render_window_baseline(rows)
+        != json.dumps(empty, indent=2, sort_keys=True) + "\n"
+    )
+    assert GUARD.render_window_baseline([]) != _baseline_text()
+
+
+def test_an_empty_list_on_a_young_run_is_cannot_answer() -> None:
+    with pytest.raises(GUARD.CannotAnswer, match="younger than"):
+        GUARD._attribute_build(
+            _run("2026-11-01T00:00:00Z"),
+            LIVE_RECORD[0],
+            [],
+            {LIVE_RUN_ID: LIVE_RECORD},
+            PURGED_NOW,
+        )
+
+
+def test_a_purged_run_with_no_durable_record_is_cannot_answer() -> None:
+    with pytest.raises(GUARD.CannotAnswer, match="no durable record"):
+        GUARD._attribute_build(_run(), LIVE_RECORD[0], [], {}, PURGED_NOW)
+
+
+def test_an_unparsable_created_at_is_cannot_answer() -> None:
+    for created in (None, "not-a-date"):
+        with pytest.raises(GUARD.CannotAnswer, match="created_at"):
+            GUARD._attribute_build(
+                _run(created),
+                LIVE_RECORD[0],
+                [],
+                {LIVE_RUN_ID: LIVE_RECORD},
+                PURGED_NOW,
+            )
+
+
+def test_an_attribution_whose_source_is_not_the_runs_head_is_cannot_answer() -> None:
+    wrong = (*LIVE_RECORD[:2], "f" * 40, *LIVE_RECORD[3:])
+    with pytest.raises(GUARD.CannotAnswer, match="the API says"):
+        GUARD._attribute_build(
+            _run(), LIVE_RECORD[0], [], {LIVE_RUN_ID: wrong}, PURGED_NOW
+        )
+
+
+def test_conflicting_durable_records_for_one_run_are_cannot_answer() -> None:
+    receipt = {
+        "schema": GUARD.CANDIDATE_SCHEMA,
+        "facility": LIVE_RECORD[0],
+        "version": "0.4.0a1",
+        "source_sha": LIVE_SOURCE_SHA,
+        "run_id": LIVE_RUN_ID,
+        "artifact_id": "1",
+    }
+    spent = {
+        "entries": [
+            {
+                "schema": GUARD.SPENT_IDENTITY_SCHEMA,
+                "facility": LIVE_RECORD[0],
+                "version": "0.4.0a1",
+                "evidence": {
+                    "run_id": LIVE_RUN_ID,
+                    "artifact_id": LIVE_ARTIFACT_ID,
+                    "source_sha": LIVE_SOURCE_SHA,
+                },
+            }
+        ]
+    }
+    with pytest.raises(GUARD.CannotAnswer, match="disagree"):
+        GUARD.durable_run_attributions(
+            [(Path("receipt.json"), receipt)], [(Path("spent.json"), spent)]
+        )
+    agreeing = {**receipt, "artifact_id": LIVE_ARTIFACT_ID}
+    found = GUARD.durable_run_attributions(
+        [(Path("receipt.json"), agreeing)], [(Path("spent.json"), spent)]
+    )
+    assert found[LIVE_RUN_ID][3] == LIVE_ARTIFACT_ID
+
+
+def test_a_non_empty_list_missing_the_candidate_while_a_record_names_it() -> None:
+    other = [{"name": "something-else", "id": 7}]
+    with pytest.raises(GUARD.CannotAnswer, match="not ageing"):
+        GUARD._attribute_build(
+            _run(), LIVE_RECORD[0], other, {LIVE_RUN_ID: LIVE_RECORD}, PURGED_NOW
+        )
+    # No record naming the run: the unchanged path, no build of this facility.
+    assert GUARD._attribute_build(_run(), LIVE_RECORD[0], other, {}, PURGED_NOW) is None
+
+
+def test_a_reappeared_artifact_under_a_different_id_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = _pipeline(
+        monkeypatch, [{"name": f"{LIVE_RECORD[0]}-candidate", "id": 424242}]
+    )
+    assert rows[0].build.artifact_id == "424242"
+    assert GUARD.render_window_baseline(rows) != _baseline_text()
+
+
+def test_an_attribution_for_another_facility_yields_no_build() -> None:
+    other = ("some-other-facility", *LIVE_RECORD[1:])
+    assert (
+        GUARD._attribute_build(
+            _run(), LIVE_RECORD[0], [], {LIVE_RUN_ID: other}, PURGED_NOW
+        )
+        is None
+    )
+
+
+def test_the_retention_constant_is_the_workflows_retention_days() -> None:
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows" / GUARD.CANDIDATE_WORKFLOW).read_text(
+            encoding="utf-8"
+        )
+    )
+    values = {
+        step["with"]["retention-days"]
+        for job in workflow["jobs"].values()
+        for step in job.get("steps", [])
+        if str(step.get("name", "")).startswith("Upload the candidate")
+        and "retention-days" in step.get("with", {})
+    }
+    assert values == {GUARD.ARTIFACT_RETENTION_DAYS}
