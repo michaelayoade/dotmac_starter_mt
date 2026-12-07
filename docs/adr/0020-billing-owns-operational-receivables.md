@@ -542,9 +542,11 @@ release a connector, change a pin, or claim that any adopter is live.
 ## Amendment, 2026-12-07: billing posts account-free consequences to accounting, and ERP composes billing
 
 **Status of this amendment:** Proposed in this change and accepted on merge. It
-records Michael's 2026-12-07 approval ("Approve amendment (Recommended)") of
-decisions D1 to D4 of the GAP-7 design (billing facts to the general ledger
-through the accounting posting intake). It changes no module owner and no
+records Michael's 2026-12-07 rulings on decisions D1 to D4 of the GAP-7
+design (billing facts to the general ledger through the accounting posting
+intake): D1 "Approve amendment (Recommended)"; D2 "keep cash basis, but it can
+be a setting for vat handling"; D3 "Next open period (Recommended)"; D4 "Yes,
+both count (Recommended)". It changes no module owner and no
 sequence step, and authorizes no writer change or adopter cutover.
 
 **What it widens or supersedes (all of it, by name):**
@@ -565,7 +567,7 @@ deployment may compose `dotmac-billing`, and only billing, for receivables that
 originate in ERP itself. Subscriptions and collections remain uninstalled in
 ERP (A6 stands for them). ERP's billing never holds Sub-origin receivables:
 those stay in Sub's billing and reach the ledger only as consequences
-(design § 3). The earlier fear that ERP installing billing "recreates the
+(§ 3 above). The earlier fear that ERP installing billing "recreates the
 shadow-GL" is answered by item 2: billing states roles and amounts and names no
 account, so there is no second journal. ERP remains the GL and
 statutory-accounting authority (§ 2). This records what ERP v2 already does.
@@ -610,8 +612,9 @@ of change. The opening maker-checkers (`bi_0013`, `bi_0019`) are unchanged.
 - It is validated with the posting-rule map and fiscal periods in one
   transaction. Billing stays policy-free and does not own it. The owner is an
   architecture choice that the R1 review may revisit.
-- The VAT return follows the tax point (the issue date), not the moved
-  `posting_date` of item 6.
+- The VAT return follows the tax point under the timing in force (the issue
+  date under `at_issue`; the settling event's business date under
+  `on_settlement`), never the moved `posting_date` of item 6.
 
 **6. Closed periods.** The product default is `next_open_period`. When the
 period of the business date is soft-closed, locked, or an adjustment period, the
