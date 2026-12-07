@@ -187,20 +187,27 @@ active children and attested open subledger items. Downgrade refuses once
 history exists. This source candidate allocates no publication, adoption or
 production change.
 
-
 ## Amendment, 2026-12-07 — posting intake settings and closed periods
 
-Approved by Michael 2026-12-07; the full text is the 2026-12-07 amendment in
-ADR-0020. For Accounting it means:
+Proposed in this change and accepted on merge; approved by Michael 2026-12-07.
+The full text is the 2026-12-07 amendment in ADR-0020. For Accounting:
 
 - `dotmac-accounting` owns the posting intake schema
   `accounting.posting.consequence.v1`. Producers send account-free
-  consequences; Accounting resolves accounts, period, date, numbering and
-  idempotency from posting-rule settings. Posting-rule changes are audited
-  settings changes, with dual control optional and off by default.
+  consequences; Accounting resolves accounts, period, date and numbering from
+  posting-rule settings. Idempotency comes from the source identity of the fact,
+  not from settings. § 2's typed journal command stays for other producers.
+- Posting-rule changes are audited settings changes, with dual control optional
+  and off by default.
 - Accounting owns the effective-dated setting `output_tax_timing` (product
   default `at_issue`; a change applies only from the start of an unopened fiscal
-  period; each document keeps the timing in force on its issue date).
-- Section 4 is unchanged for `LOCKED` and for `REOPENED` tokens. For a posting
-  whose period is not postable, the setting chooses `next_open_period` (default,
-  original business date kept) or `hold`.
+  period; each document keeps the timing in force on its issue date). The R1
+  review may revisit this owner. The VAT return follows the tax point, not the
+  moved `posting_date`; this is reconciled with § 6 (tax filing), which remains
+  outside Accounting's posting.
+- § 4 is unchanged for `REOPENED` tokens. When the business date's period is
+  soft-closed, locked, or an adjustment period, `next_open_period` (default)
+  keeps `entry_date` as the original business date and sets `posting_date` to the
+  first date of the next OPEN period (adjustment periods excluded). Under `hold`,
+  a soft-closed period waits and a LOCKED period still moves to the next open
+  period.

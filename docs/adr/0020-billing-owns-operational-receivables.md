@@ -2,7 +2,7 @@
 
 **Status:** Accepted. Amended 2026-08-14, 2026-10-15, 2026-11-03
 (wording only, approved by Michael) and 2026-12-07 (ERP composes billing;
-account-free posting consequences; see the end of this record)
+account-free posting consequences; takes effect on merge; see the end of this record)
 **Date:** 2026-08-12
 **Decision owner:** Michael
 **Extends:** ADR-0003's commercial-module boundary, ADR-0006's extraction and
@@ -189,14 +189,16 @@ fleet installs none of them.
 | **Starter** | Owns the packages, contracts, conformance tests, and the reference assembly. It holds no commercial rows of its own. |
 | **Sub** | Tenant-plane subscriptions + billing + collections; metering later. The qualifying product-first source, and an adopter only through measured shadow-and-cutover. |
 | **Vendor CP** | Platform-plane subscriptions + billing + collections. Retains its commercial accounts, approval, allocation/licensing, and consequence execution. **No fake tenant** (ADR-0023). |
-| **ERP** | Installs none of the three. Remains the GL and statutory-accounting authority and consumes billing's immutable accounting facts (§ 2). |
+| **ERP** | Installs none of the three *(billing only: superseded by the 2026-12-07 amendment; subscriptions and collections stay uninstalled)*. Remains the GL and statutory-accounting authority and consumes billing's immutable accounting facts (§ 2). |
 | **CRM** | Installs none. Acquires no new commercial authority; its local sales/payment/subscription writers retire into Sub, keeping only temporary projections and adapters during consolidation. |
 | **Academy** | Installs none today — there is no demonstrated paid-commerce owner. Compose later only when a real paid-course slice exists. |
 | **Workspace** | No billing state. Consumes entitlement and application-access projections only (ADR-0021). |
 | **Integrator** | No billing decisions and no billing state. Hosts the PSP/payment connector plugins and their transport evidence (A3). |
 
 Two rows are load-bearing and easy to get wrong later: ERP installing billing
-would recreate the shadow-GL this ADR rejects, and Academy installing it would
+would recreate the shadow-GL this ADR rejects *(the ERP half of this sentence
+and the ERP row are superseded for billing only by the 2026-12-07 amendment:
+billing publishes account-free consequences, so it is not a shadow GL)*, and Academy installing it would
 be supply-pushed persistence of exactly the kind ADR-0017 measured.
 
 ### A7. Rulings, 2026-08-14
@@ -537,89 +539,118 @@ saved tests and real-record preview, then the sealed cutover of ADR-0031.
 **What this amendment does not do.** It does not start the ERP receiving side,
 release a connector, change a pin, or claim that any adopter is live.
 
-
 ## Amendment, 2026-12-07: billing posts account-free consequences to accounting, and ERP composes billing
 
-**Status of this amendment:** Accepted 2026-12-07, approved by Michael
-("Approve amendment (Recommended)") together with the related posting rulings
-below. It widens four statements in this record and in ADR-0024 § 14.6; it
-changes no module owner and no sequence step, and it authorizes no writer
-change or adopter cutover. The design is GAP-7 (billing facts to the general
-ledger through the accounting posting intake).
+**Status of this amendment:** Proposed in this change and accepted on merge. It
+records Michael's 2026-12-07 approval ("Approve amendment (Recommended)") of
+decisions D1 to D4 of the GAP-7 design (billing facts to the general ledger
+through the accounting posting intake). It changes no module owner and no
+sequence step, and authorizes no writer change or adopter cutover.
 
-**1. ERP composes `dotmac-billing` for ERP-native receivables.** A6's "ERP
-installs none of the three" and the 2026-11-03 amendment's "never installs the
-`dotmac-billing` distribution" are superseded. An ERP deployment may compose
-`dotmac-billing` for receivables that originate in ERP itself. This records what
-ERP v2 already does. ERP remains the GL and statutory-accounting authority
-(§ 2); composing billing does not make billing a ledger.
+**What it widens or supersedes (all of it, by name):**
+1. A6's ERP row and the 2026-11-03 amendment's "never installs the
+   `dotmac-billing` distribution", **for billing only** (item 1).
+2. The sentence above that "ERP installing billing would recreate the
+   shadow-GL" (item 1 gives the reason).
+3. § 2's "no ERP-shaped shadow journal", read for account-free consequences
+   (item 2).
+4. ADR-0024 § 14.6's S15 posting package and its schema-ownership and
+   transport bullets (item 3, and the ADR-0024 amendment).
+5. The 2026-11-03 Q4 and Q5 rulings, to the extent stated in items 4 and 6.
+6. The 2026-11-03 amendment's raw-fact transport: the connector carries
+   consequences instead of raw facts (item 2).
 
-**2. Billing publishes account-free posting consequences (reads § 2's
-"no ERP-shaped shadow journal").** For each committed money fact Billing may
-state its economic decomposition as roles and signed amounts under structural
-keys, and may persist append-only per-document settled-tax shares. This is
-Billing's own fact. It names no account and carries no accounting policy, so it
-is not a shadow journal. It is emitted as `billing.posting.consequence.v1`, an
-instance of `accounting.posting.consequence.v1`, the intake schema owned by
-`dotmac-accounting`. Accounting resolves every account, period, date, number
-and idempotency decision from its own posting-rule settings. Neither module
-imports the other: Billing ships its own frozen type and a conformance test
-against accounting's published schema digest. Same-deployment delivery uses the
-kernel outbox. Cross-deployment delivery uses the Integrator connector of the
-2026-11-03 amendment, carrying consequences instead of raw facts. A7's rule is
-unchanged: there is one journal writer.
+**1. ERP composes `dotmac-billing` for ERP-native receivables.** An ERP
+deployment may compose `dotmac-billing`, and only billing, for receivables that
+originate in ERP itself. Subscriptions and collections remain uninstalled in
+ERP (A6 stands for them). ERP's billing never holds Sub-origin receivables:
+those stay in Sub's billing and reach the ledger only as consequences
+(design § 3). The earlier fear that ERP installing billing "recreates the
+shadow-GL" is answered by item 2: billing states roles and amounts and names no
+account, so there is no second journal. ERP remains the GL and
+statutory-accounting authority (§ 2). This records what ERP v2 already does.
 
-**3. The S15 posting package is withdrawn.** ADR-0024 § 14.6's package, which
-could not hold VAT state under § 14.3, is replaced by the accounting intake
-above. ADR-0024 carries a matching pointer.
+**2. Billing publishes account-free posting consequences.** For each committed
+money fact Billing emits exactly one consequence: the fact's economic
+decomposition as roles and signed amounts under structural keys. It also
+persists append-only per-document settled-tax shares. This is Billing's own
+fact; it names no account and carries no accounting policy, so it is read as
+not an ERP-shaped shadow journal. The consequence is an instance of
+`accounting.posting.consequence.v1`, the intake schema owned by
+`dotmac-accounting`. Accounting resolves every account, period, date and number
+from its posting-rule settings; idempotency comes from the source identity of
+the fact. Neither module imports the other: Billing ships its own frozen type
+and a conformance test against accounting's published schema digest.
+Same-deployment delivery uses the kernel outbox. Cross-deployment delivery uses
+the Integrator connector of the 2026-11-03 amendment, carrying consequences
+instead of raw facts; its capability shape is for its own amendment. A7's rule
+is unchanged: one journal writer. The design's narrowings apply: no wildcard
+mapping on tax-keyed roles, account-class guards per role, no plug lines, and no
+posting into a REOPENED period without its token.
 
-**4. Posting-rule changes are audited settings changes.** A change to a posting
-rule is a settings change with kernel settings history, actor and reason. Dual
-control is optional and **off by default**, in line with the 2026-11-17 ruling
-that no two-person approval is compulsory. This supersedes any wording that
-requires an Approvals maker-checker decision to activate a rule.
+**3. The S15 posting package is withdrawn** in favour of the accounting intake.
+ADR-0024 carries the matching amendment.
+
+**4. Posting-rule and VAT-timing setting changes are audited settings changes.**
+They carry kernel settings history, actor and reason. Dual control is optional
+and **off by default**, per the 2026-11-17 ruling that no two-person approval is
+compulsory. This relaxes the 2026-11-03 ruling (Knowledge record
+`dotmac-billing-accounting-topology-decision` v6, Q5) that activating a posting
+rule needs an Approvals maker-checker decision. It is limited to those two kinds
+of change. The opening maker-checkers (`bi_0013`, `bi_0019`) are unchanged.
 
 **5. Output-VAT timing is a setting owned by `dotmac-accounting`.**
 - The setting is `accounting.posting.output_tax_timing`, with values `at_issue`
   and `on_settlement`. **The product default is `at_issue`.**
 - A change takes effect only from the first day of a fiscal period that has not
-  opened. It is never retroactive and never mid-period. Existing rows are not
+  opened. It is never retroactive and never mid-period; existing rows are not
   edited.
 - Each document keeps the timing in force on its issue date. No balance moves
   and no reclassification journal is generated on a switch.
-- The setting is validated with the posting-rule map and fiscal periods in one
-  transaction. Billing stays policy-free and does not own it.
+- It is validated with the posting-rule map and fiscal periods in one
+  transaction. Billing stays policy-free and does not own it. The owner is an
+  architecture choice that the R1 review may revisit.
+- The VAT return follows the tax point (the issue date), not the moved
+  `posting_date` of item 6.
 
-**6. Closed periods.** The product default is `next_open_period`: a consequence
-whose period is closed or locked posts on the first date of the next open period
-with the original business date kept and recorded. `hold` is available as a
-setting. This **supersedes the 2026-11-03 ruling that a closed-period posting is
-blocked for Finance**. A locked period is never posted into.
+**6. Closed periods.** The product default is `next_open_period`. When the
+period of the business date is soft-closed, locked, or an adjustment period, the
+consequence posts with `entry_date` kept as the original business date and
+`posting_date` set to the first date of the next OPEN period (adjustment periods
+are excluded); the original date is recorded in the description. With no open
+period yet, it waits until one opens. `hold` is available as a setting: a
+soft-closed period waits, a REOPENED period is posted into only with its token,
+and a LOCKED period still moves to the next open period. This **supersedes the
+2026-11-03 Q4 ruling** (same Knowledge record, v6) that a closed-period posting
+is blocked for Finance.
 
-**7. Settlement for deferred VAT.** Under `on_settlement`, settlement by cash,
-by customer withholding, or by a non-cash credit releases deferred output VAT.
-This treatment is subject to the tax adviser's confirmation and is a policy
-choice of the deployment's tax setting, not a product guarantee of any tax
-outcome.
+**7. Settlement for deferred VAT.** This is the product rule Michael approved on
+2026-12-07, pending the tax adviser's confirmation. Under `on_settlement`,
+settlement by cash, customer withholding discharge or non-cash credit
+application releases deferred output VAT. Billing hard-codes these settling
+events, so there is no setting for them. Any change needs a new amendment and
+applies prospectively only.
 
-**8. New tables.** Billing gains an append-only settled-tax-share table and
-Accounting gains intake rows with reconciliation windows. The runtime role has
-INSERT and column-limited UPDATE on intake rows only and no DELETE, and terminal
-states stay terminal.
+**8. New tables.** Billing will gain an append-only settled-tax-share table and
+Accounting will gain intake rows with reconciliation windows, when built. The
+runtime role's INSERT and column-limited UPDATE on intake rows only, with no
+DELETE, and terminal states staying terminal, are enforced by grants and
+triggers.
 
 ### Deployment note (Dotmac only, not product text)
 
 This note records one deployment's seed values. It is not normative for the
-product, and other deployments choose their own.
+product.
 
 - Dotmac seeds `output_tax_timing = on_settlement`, keeping the 2026-11-18 cash
-  basis: output VAT is deferred at issue and due on settlement.
-- Dotmac's chart maps the roles as follows: receivable 1400, deferred output VAT
-  1455, output VAT due 1440, withholding receivable 1420, and the
-  customer-credit liability 2110. These are chart data in accounting's posting
-  rules, not constants in any module.
-- Item 7 is confirmed for Dotmac under the tax adviser's review: customer
-  withholding and non-cash credit both release 1455 to 1440.
+  basis: output VAT is deferred at issue and due on settlement. The deferral
+  account is 1455 and the due account is 1440 (output VAT is released from 1455
+  to 1440 on settlement).
+- Receivable maps to 1400 and withholding-tax codes to 1420. The stamp-duty code
+  maps to its own account, never 1420 or 2110 (2110 is Dotmac's withholding
+  payable, and no line here touches it). The customer-credit liability and
+  other role seeds come from the E1 seed, not from this note.
+- Item 7 applies to Dotmac pending the tax adviser's confirmation.
 
 **What this amendment does not do.** It builds no table, schema, route or
 connector, releases no package, changes no pin, and claims no adopter is live.

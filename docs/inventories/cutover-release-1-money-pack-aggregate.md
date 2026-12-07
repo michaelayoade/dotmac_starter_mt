@@ -34,6 +34,8 @@ PR links are filled in on the aggregate PR description as constituents open.
 | ST-15 | connector distribution (name proposed) | Accounting-facts connector on the integration SPI | TBD | planned |
 | ST-16 | posting package (name proposed) | Accounting posting state machine, GL map, closed-period blocking | TBD | planned |
 
+> **Superseded in part (2026-12-07):** ST-15 carries account-free posting consequences, not raw facts, and ST-16's posting package is withdrawn in favour of the accounting intake; closed periods default to `next_open_period`, not blocking. See the 2026-12-07 amendment in ADR-0020.
+
 Release dispatch order after the aggregate merges: durable-timers a2,
 collections a2, service-access-policy a2, imports 0.2.0a2; the remaining
 packages follow their own gates.
