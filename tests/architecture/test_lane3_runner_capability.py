@@ -758,3 +758,138 @@ def test_cutting_main_off_from_the_baseline_work_is_refused(tmp_path: Path) -> N
         "record = _elsewhere(",
     )
     assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
+
+
+# ── N1: the allow-list is repo-wide, not only the import closure ────────────
+
+
+def _new_file(root: Path, relative: str, text: str) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_a_new_helper_script_that_seeds_is_refused(tmp_path: Path) -> None:
+    """The reviewer's plant: a helper nobody imports, shelled out to by name."""
+    root = _tree_with(tmp_path, {})
+    _new_file(
+        root,
+        "scripts/lane3_prep_helper.py",
+        "from lane3_provocation import seed_foreign_rules\n"
+        "seed_foreign_rules(None)\n",
+    )
+    _append(
+        root,
+        "scripts/lane3_target_session.py",
+        '\n_cmd = ["python3", "scripts/lane3_prep_helper.py"]\n',
+    )
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "seed_foreign_rules(None)\n",
+        "import lane3_negative_baseline\n",
+        'X = "lane3_negative_baseline"\n',
+        "from lane3_provocation import inert_rule\n",
+    ],
+)
+def test_any_other_script_naming_a_seam_is_refused(tmp_path: Path, text: str) -> None:
+    root = _tree_with(tmp_path, {})
+    _new_file(root, "scripts/unrelated_tool.py", text)
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_the_seam_owners_may_name_them() -> None:
+    assert _reasons(ROOT) == set()
+    assert set(capability.SEAM_OWNERS) == {
+        capability.BASELINE,
+        Path("scripts/lane3_provocation.py"),
+        Path("scripts/lane3_runner_capability.py"),
+    }
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "scripts/lane3_rehearse.sh",
+        "scripts/some_other.sh",
+        ".github/workflows/some-workflow.yml",
+        ".github/lane3-notes.md",
+    ],
+)
+@pytest.mark.parametrize("needle", ["lane3_negative_baseline", "seed_foreign_rules"])
+def test_a_shell_or_github_file_naming_the_tool_is_refused(
+    tmp_path: Path, relative: str, needle: str
+) -> None:
+    root = _tree_with(tmp_path, {})
+    _new_file(root, relative, f"python3 scripts/{needle}.py arm --apply\n")
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_an_unparseable_script_anywhere_is_unreadable(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    _new_file(root, "scripts/broken_elsewhere.py", "def broken(:\n")
+    assert capability.Reason.SOURCE_UNREADABLE in _reasons(root)
+
+
+# ── N2: introspection escapes, lambdas and constant-false loops ─────────────
+
+INTROSPECTION = {
+    "__globals__": "_x = _y.__globals__\n",
+    "__dict__": "_x = _y.__dict__\n",
+    "__doc__ attribute": "_x = _y.__doc__\n",
+    "sys.modules": "import sys\n_x = sys.modules\n",
+    "vars": "_x = vars(object)\n",
+    "globals": "_x = globals()\n",
+    "runpy": "import runpy\n",
+    "runpy from-import": "from runpy import run_path\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(INTROSPECTION))
+def test_every_introspection_route_is_refused(tmp_path: Path, name: str) -> None:
+    root = _tree_with(tmp_path, {})
+    _append(root, "scripts/lane3_launcher_probe.py", "\n" + INTROSPECTION[name])
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root), name
+
+
+def test_the_runtime_closure_uses_none_of_them_today() -> None:
+    """The refusals are silent on the real tree, so they cost nothing."""
+    trees = {
+        r: ast.parse((ROOT / r).read_text(encoding="utf-8"))
+        for r in (capability.BASELINE, *capability.LANE3_RUNTIME)
+    }
+    closure, _ = capability.runtime_closure(ROOT, trees)
+    for path, tree in closure.items():
+        assert capability._seeding_hits(path, tree) == [], path
+
+
+def test_a_seam_inside_an_uncalled_lambda_does_not_count(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    _edit(
+        root,
+        capability.BASELINE,
+        "seeded = seed_foreign_rules(runner)",
+        "_unused = lambda: seed_foreign_rules(runner)\n            seeded = ()",
+    )
+    assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
+
+
+@pytest.mark.parametrize("guard", ["while False:", "if not True:", "if not 1:"])
+def test_a_constant_false_guard_makes_the_seam_dead(tmp_path: Path, guard: str) -> None:
+    root = _tree_with(tmp_path, {})
+    _edit(
+        root,
+        capability.BASELINE,
+        "seeded = seed_foreign_rules(runner)",
+        f"{guard}\n                seeded = seed_foreign_rules(runner)",
+    )
+    assert capability.Reason.NO_INDUCED_FAILURE in _reasons(root)
+
+
+def test_the_checker_states_its_remaining_limits() -> None:
+    doc = capability.detect_runner_seeds.__doc__ or ""
+    for phrase in ("join", "f-string", "bytes", "NAME", "LIMITS"):
+        assert phrase in doc, phrase

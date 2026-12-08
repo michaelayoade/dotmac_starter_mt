@@ -110,6 +110,16 @@ SEAM_DEFINER = "lane3_provocation"
 #: Names that are only ever an escape hatch around a static scan. None is used
 #: anywhere in the runtime import closure today.
 DYNAMIC_ESCAPES = frozenset({"exec", "eval", "compile", "__import__"})
+#: Introspection routes to a function or module that was never named. None is
+#: used anywhere in the runtime import closure today.
+INTROSPECTION_ATTRIBUTES = frozenset({"__globals__", "__dict__", "__doc__"})
+INTROSPECTION_NAMES = frozenset({"vars", "globals", "__doc__", "__globals__"})
+#: The only scripts allowed to name the seams or the baseline tool, repo-wide.
+SEAM_OWNERS = (
+    BASELINE,
+    Path("scripts/lane3_provocation.py"),
+    Path("scripts/lane3_runner_capability.py"),
+)
 #: The entry each four-piece file must reach its seam from. Reachability is
 #: computed over NAMES inside the module (see `_live_call_names`).
 ENTRYPOINTS = {BASELINE: "main", TARGET_SESSION: "main", LAUNCHER: "drive"}
@@ -334,16 +344,27 @@ def _call_name(node: ast.Call) -> str | None:
 
 
 def _expr_calls(node: ast.AST) -> set[str]:
-    return {
-        name
-        for inner in ast.walk(node)
-        if isinstance(inner, ast.Call) and (name := _call_name(inner))
-    }
+    """Names called by an expression, NOT descending into lambdas (a lambda body
+    runs only if the lambda is called, so its calls are not live here)."""
+    found: set[str] = set()
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, ast.Lambda):
+            continue
+        if isinstance(current, ast.Call) and (name := _call_name(current)):
+            found.add(name)
+        pending.extend(ast.iter_child_nodes(current))
+    return found
 
 
 def _constant_truth(test: ast.expr) -> bool | None:
+    """The truth of a constant test, including `not <constant>`, else None."""
     if isinstance(test, ast.Constant):
         return bool(test.value)
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        inner = _constant_truth(test.operand)
+        return None if inner is None else not inner
     return None
 
 
@@ -378,6 +399,8 @@ def _statement_calls(statement: ast.stmt) -> set[str]:
         if branch is not None:
             return found | _block_calls(branch)
         return found | _block_calls(statement.body) | _block_calls(statement.orelse)
+    if isinstance(statement, ast.While) and _constant_truth(statement.test) is False:
+        return _expr_calls(statement.test) | _block_calls(statement.orelse)
     found: set[str] = set()
     for _, value in ast.iter_fields(statement):
         for item in value if isinstance(value, list) else [value]:
@@ -493,8 +516,13 @@ def _folded_strings(node: ast.AST) -> str | None:
     return None
 
 
-def _seeding_hits(path: Path, tree: ast.AST) -> list[str]:
-    """Every way a file can name or reach a seeding seam or the baseline tool."""
+def _seeding_hits(path: Path, tree: ast.AST, *, runtime: bool = True) -> list[str]:
+    """Every way a file can name or reach a seeding seam or the baseline tool.
+
+    `runtime=True` (the import closure of the runtime) also refuses the
+    introspection and dynamic-import escapes; `runtime=False` (every other
+    script) refuses only references to the seams and the baseline tool.
+    """
     needles = (*SEEDING_SEAMS, BASELINE_NAME)
     docs = _doc_nodes(tree)
     hits: list[str] = []
@@ -503,20 +531,38 @@ def _seeding_hits(path: Path, tree: ast.AST) -> list[str]:
         if isinstance(node, ast.Call) and (
             _call_name(node) in SEEDING_SEAMS
             # bare names only: `re.compile` is not the builtin
-            or (isinstance(node.func, ast.Name) and node.func.id in DYNAMIC_ESCAPES)
+            or (
+                runtime
+                and isinstance(node.func, ast.Name)
+                and node.func.id in DYNAMIC_ESCAPES
+            )
         ):
             hits.append(line)
-        elif isinstance(node, ast.Attribute) and node.attr in SEEDING_SEAMS:
+        elif isinstance(node, ast.Attribute) and (
+            node.attr in SEEDING_SEAMS
+            or (runtime and node.attr in INTROSPECTION_ATTRIBUTES)
+            or (
+                runtime
+                and node.attr == "modules"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "sys"
+            )
+        ):
             hits.append(line)
         elif isinstance(node, ast.Name) and (
-            node.id in SEEDING_SEAMS or node.id in DYNAMIC_ESCAPES
+            node.id in SEEDING_SEAMS
+            or (
+                runtime
+                and (node.id in DYNAMIC_ESCAPES or node.id in INTROSPECTION_NAMES)
+            )
         ):
             hits.append(line)
         elif isinstance(node, ast.Import | ast.ImportFrom):
             module = getattr(node, "module", None) or ""
             names = [a.name for a in node.names]
-            if "importlib" in module.split(".") or any(
-                n.split(".")[0] == "importlib" for n in names
+            if runtime and (
+                {"importlib", "runpy"} & set(module.split("."))
+                or any(n.split(".")[0] in {"importlib", "runpy"} for n in names)
             ):
                 hits.append(line)
             if BASELINE_NAME in module or any(BASELINE_NAME in n for n in names):
@@ -590,7 +636,52 @@ def runtime_closure(
     return closure, findings
 
 
-def detect_runner_seeds(closure: dict[Path, ast.AST]) -> Finding | None:
+def repo_wide_hits(root: Path) -> tuple[list[str], list[Finding]]:
+    """Seam and baseline-tool references anywhere under `scripts/` and `.github/`.
+
+    The import closure only follows imports, so a NEW helper that seeds and is
+    shelled out to from the runtime would escape it. Allow-list instead: only
+    `SEAM_OWNERS` may name the seams or the baseline tool, in any `scripts/**/*.py`
+    (AST: calls, attributes, names, imports, strings), and no `scripts/**/*.sh`
+    or `.github/**` text may name them at all.
+    """
+    hits: list[str] = []
+    findings: list[Finding] = []
+    for path in sorted((root / "scripts").rglob("*.py")):
+        relative = path.relative_to(root)
+        if relative in SEAM_OWNERS or "__pycache__" in relative.parts:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError) as exc:
+            findings.append(
+                Finding(
+                    Reason.SOURCE_UNREADABLE,
+                    f"{relative} could not be parsed ({type(exc).__name__}); a "
+                    "script this record cannot read cannot be shown not to seed",
+                    (str(relative),),
+                )
+            )
+            continue
+        hits.extend(_seeding_hits(relative, tree, runtime=False))
+    needles = (*SEEDING_SEAMS, BASELINE_NAME)
+    texts = [
+        *sorted((root / "scripts").rglob("*.sh")),
+        *sorted(p for p in (root / ".github").rglob("*") if p.is_file()),
+    ]
+    for path in texts:
+        try:
+            body = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if any(n in body for n in needles):
+            hits.append(str(path.relative_to(root)))
+    return hits, findings
+
+
+def detect_runner_seeds(
+    closure: dict[Path, ast.AST], extra: list[str] | None = None
+) -> Finding | None:
     """No Lane 3 runtime module may seed, provoke, or reach the baseline tool.
 
     Scans the whole scripts-local import closure of the runtime (about 32
@@ -600,9 +691,23 @@ def detect_runner_seeds(closure: dict[Path, ast.AST]) -> Finding | None:
     of the baseline tool; any non-docstring string (or constant `+` fold)
     containing a seam name or the baseline tool's name (`getattr`,
     `__dict__`, `subprocess` of the tool); and `exec`/`eval`/`compile`/
-    `__import__`/`importlib`. Comments are not code and are not scanned.
+    `__import__`/`importlib`/`runpy`, and the introspection routes
+    `__globals__`, `__dict__`, `__doc__`, `sys.modules`, `vars`, `globals`.
+    Comments are not code and are not scanned. The same seam and baseline-tool
+    references are also refused in every other `scripts/**/*.py`, and in any
+    `scripts/**/*.sh` or `.github/**` text (see `repo_wide_hits`).
+
+    LIMITS, stated rather than implied. This is a drift guard, not a sandbox:
+    a determined author can still build a name at runtime through
+    `"".join(...)`, an f-string, `bytes.decode()`, or a computed attribute path,
+    and none of that is detected (only literal strings and `+` folds are). The
+    four-piece reachability check resolves calls by NAME, so a dead method that
+    shares a name with a live call (`_Dead.observe` beside `effects.observe()`)
+    is over-accepted, as is a runtime-impossible guard that is not a constant.
+    Those residuals are covered by the behavioural tests, by review, and by the
+    fact that anyone able to defeat the check can edit it.
     """
-    hits: list[str] = []
+    hits: list[str] = list(extra or [])
     for path, tree in closure.items():
         hits.extend(_seeding_hits(path, tree))
     if not hits:
@@ -711,7 +816,9 @@ def assess(root: Path) -> dict[str, object]:
     findings.append(detect_no_induced_failure(trees))
     closure, closure_findings = runtime_closure(root, trees)
     findings.extend(closure_findings)
-    findings.append(detect_runner_seeds(closure))
+    extra, extra_findings = repo_wide_hits(root)
+    findings.extend(extra_findings)
+    findings.append(detect_runner_seeds(closure, extra))
     if runner_tree is not None:
         findings.append(detect_compose_identity_unused(runner_tree))
 
