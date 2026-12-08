@@ -38,7 +38,8 @@ MODULE = ROOT / "scripts" / "lane3_runner_capability.py"
 #: Everything the module may import. Every entry is incapable of receiving a
 #: rehearsal outcome: no network, no filesystem beyond reading declared paths,
 #: ONE fixed-argv `git ls-files` subprocess (L2, pinned below; it reads file
-#: NAMES only and can be handed no outcome), and — the load-bearing one — nothing from
+#: NAMES only, with every GIT_* variable removed via `os`, and can be handed no
+#: outcome), and — the load-bearing one — nothing from
 #: `dotmac_deployment_foundation`, whose `rehearsal` module holds the six-member
 #: status vocabulary this record must not be able to say. RATCHETED: an addition
 #: widens what the record can reach, and a removal that is still imported fails
@@ -49,6 +50,7 @@ IMPORT_ALLOWLIST = frozenset(
         "argparse",
         "ast",
         "json",
+        "os",
         "re",
         "subprocess",
         "sys",
@@ -947,11 +949,58 @@ def test_a_coding_declaration_is_honoured(tmp_path: Path) -> None:
     assert _reasons(root) == set()
 
 
-def test_an_untracked_dot_directory_is_ignored_without_git(tmp_path: Path) -> None:
+def test_a_seam_naming_helper_in_a_dot_directory_is_refused_without_git(
+    tmp_path: Path,
+) -> None:
+    """H1: with no git answer the walk skips only `__pycache__`, so a helper
+    hidden in `scripts/.prep/` is judged like any other (a local `scripts/.venv`
+    therefore refuses here, which is accepted)."""
     root = _tree_with(tmp_path, {})
-    _new_file(root, "scripts/.venv/x.py", "seed_foreign_rules(None)\n")
-    _new_file(root, "scripts/.cache/y.sh", "lane3_negative_baseline\n")
     assert capability._tracked_files(root) is None  # a bare tree: no git answer
+    _new_file(root, "scripts/.prep/x.py", "seed_foreign_rules(None)\n")
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_a_partial_git_list_is_not_trusted(tmp_path: Path, monkeypatch) -> None:
+    """H1: git answers, but without the runtime closure and the seam owners, so
+    the answer is not trusted and the full walk is used."""
+    root = _tree_with(tmp_path, {})
+    _new_file(root, "scripts/helper_tool.py", "seed_foreign_rules(None)\n")
+    monkeypatch.setattr(
+        capability, "_tracked_files", lambda _root: [Path("scripts/lane3_launcher.py")]
+    )
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_a_git_list_missing_a_seam_owner_is_not_trusted(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = _tree_with(tmp_path, {})
+    _new_file(root, "scripts/helper_tool.py", "seed_foreign_rules(None)\n")
+    everything = [p.relative_to(root) for p in (root / "scripts").glob("*.py")]
+    everything = [p for p in everything if p != capability.BASELINE]
+    monkeypatch.setattr(capability, "_tracked_files", lambda _root: everything)
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_git_is_run_without_any_git_environment(tmp_path: Path, monkeypatch) -> None:
+    """H2: an inherited GIT_DIR / GIT_WORK_TREE must not redirect the list."""
+    import subprocess
+
+    root = _tree_with(tmp_path / "real", {})
+    other = tmp_path / "other"
+    other.mkdir()
+    _new_file(other, "scripts/elsewhere.py", "X = 1\n")
+    for repo in (root, other):
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)  # noqa: S603, S607
+        subprocess.run(["git", "-C", str(repo), "add", "scripts"], check=True)  # noqa: S603, S607
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    tracked = capability._tracked_files(root)
+    assert tracked is not None
+    assert Path("scripts/lane3_launcher.py") in tracked
+    assert Path("scripts/elsewhere.py") not in tracked
     assert _reasons(root) == set()
 
 
@@ -988,3 +1037,5 @@ def test_the_only_subprocess_is_a_fixed_git_ls_files() -> None:
         kw.arg == "shell" and getattr(kw.value, "value", False)
         for kw in calls[0].keywords
     )
+    assert "env" in {kw.arg for kw in calls[0].keywords}
+    assert 'k.startswith("GIT_")' in MODULE.read_text(encoding="utf-8")

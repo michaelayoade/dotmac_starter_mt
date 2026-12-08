@@ -70,6 +70,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -653,16 +654,20 @@ def _tracked_files(root: Path) -> list[Path] | None:
     """`git ls-files scripts .github`, or None when git cannot answer.
 
     This is the module's ONE subprocess: a fixed argv, no shell, no input, and
-    only the list of tracked file names is read. Untracked files (a local
-    `scripts/.venv`, build output) are not part of the repository and are not
-    judged.
+    only the list of tracked file names is read. Every `GIT_*` variable is
+    removed from the environment first, so an inherited `GIT_DIR`,
+    `GIT_WORK_TREE` or `GIT_INDEX_FILE` cannot redirect the answer to another
+    repository. The caller still decides whether to TRUST the list (see
+    `repo_wide_hits`): a git answer is advice, not evidence.
     """
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
         done = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--", "scripts", ".github"],
             capture_output=True,
             check=False,
             timeout=30,
+            env=environment,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -673,25 +678,24 @@ def _tracked_files(root: Path) -> list[Path] | None:
 
 
 def _walked_files(root: Path) -> list[Path]:
-    """The fallback when git is unavailable: every file under `scripts` and
-    `.github`, skipping dot-directories BELOW those roots (`scripts/.venv`) and
-    `__pycache__`."""
+    """Every file under `scripts` and `.github`, skipping only `__pycache__`.
+
+    Dot-directories are NOT skipped: this is the fail-closed path, taken when
+    git is unavailable or its answer is not trusted, so a helper hidden in
+    `scripts/.prep/` is judged like any other. (A local `scripts/.venv` will
+    therefore refuse here, which is acceptable.)
+    """
     found: list[Path] = []
     for top in ("scripts", ".github"):
-        base = root / top
-        for path in sorted(base.rglob("*")):
-            if not path.is_file():
-                continue
-            parts = path.relative_to(base).parts
-            if "__pycache__" in parts or any(
-                part.startswith(".") for part in parts[:-1]
-            ):
-                continue
-            found.append(path.relative_to(root))
+        for path in sorted((root / top).rglob("*")):
+            if path.is_file() and "__pycache__" not in path.relative_to(root).parts:
+                found.append(path.relative_to(root))
     return found
 
 
-def repo_wide_hits(root: Path) -> tuple[list[str], list[Finding]]:
+def repo_wide_hits(
+    root: Path, required: set[Path] | None = None
+) -> tuple[list[str], list[Finding]]:
     """Seam and baseline-tool references anywhere under `scripts/` and `.github/`.
 
     The import closure only follows imports, so a NEW helper that seeds and is
@@ -700,13 +704,15 @@ def repo_wide_hits(root: Path) -> tuple[list[str], list[Finding]]:
     (AST: calls, attributes, names, imports, strings), and no `scripts/**/*.sh`
     or `.github/**` text may name them at all. Text is matched on identifier
     boundaries, so `inert_rules` is not `inert_rule`. Only tracked files are
-    judged (`git ls-files`), falling back to a walk that skips dot-directories.
+    judged (`git ls-files`), but that list is TRUSTED only if it contains every
+    file in `required` (the runtime closure and the seam owners); a partial or
+    redirected answer falls back to a full walk that skips only `__pycache__`.
     Python is parsed from BYTES, so a BOM or a coding declaration is honoured.
     """
     hits: list[str] = []
     findings: list[Finding] = []
     files = _tracked_files(root)
-    if files is None:
+    if files is None or not ({*SEAM_OWNERS, *(required or ())} <= set(files)):
         files = _walked_files(root)
     needles = (*SEEDING_SEAMS, BASELINE_NAME)
     pattern = re.compile(
@@ -880,7 +886,7 @@ def assess(root: Path) -> dict[str, object]:
     findings.append(detect_no_induced_failure(trees))
     closure, closure_findings = runtime_closure(root, trees)
     findings.extend(closure_findings)
-    extra, extra_findings = repo_wide_hits(root)
+    extra, extra_findings = repo_wide_hits(root, set(closure))
     findings.extend(extra_findings)
     findings.append(detect_runner_seeds(closure, extra))
     if runner_tree is not None:
