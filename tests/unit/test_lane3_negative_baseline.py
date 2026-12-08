@@ -564,3 +564,83 @@ def test_the_tool_defines_no_rule_of_its_own() -> None:
         if isinstance(node, ast.Import)
         for alias in node.names
     }
+
+
+# ── N3: --other-machine-id is validated, then compared ──────────────────────
+
+OTHER = "fedcba9876543210fedcba9876543210"
+
+
+def _arm_with_other(tmp_path, value, host=None):
+    host = host or FakeHost()
+    return host, baseline.run_command(
+        make_args(tmp_path, extra=["--other-machine-id", value]),
+        runner=host,
+        machine_id_reader=lambda: MACHINE,
+    )
+
+
+def test_a_valid_different_other_machine_id_is_recorded_as_checked(tmp_path) -> None:
+    _, record = _arm_with_other(tmp_path, OTHER)
+    assert record["other_machine_id_checked"] is True
+
+
+def test_the_flag_is_false_when_no_other_id_was_given(tmp_path) -> None:
+    assert go(tmp_path, FakeHost())["other_machine_id_checked"] is False
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "   ",
+        MACHINE.upper(),
+        f" {MACHINE} ",
+        f"{MACHINE}\n",
+        "not-hex-not-hex-not-hex-not-hex-",
+        OTHER[:-1],
+        OTHER + "0",
+    ],
+)
+def test_a_bad_or_equal_other_machine_id_refuses_with_no_mutation(
+    tmp_path, value
+) -> None:
+    host = FakeHost()
+    with pytest.raises(baseline.BaselineRefused):
+        _arm_with_other(tmp_path, value, host)
+    assert host.mutations == []
+
+
+def test_an_uppercase_padded_valid_other_id_is_normalised(tmp_path) -> None:
+    _, record = _arm_with_other(tmp_path, f"  {OTHER.upper()} ")
+    assert record["other_machine_id_checked"] is True
+
+
+# ── N4: a failed arm is compared with the pre-arm state ─────────────────────
+
+
+def test_a_failed_arm_that_unwinds_cleanly_re_raises_the_original(tmp_path) -> None:
+    host = _bystander_host()
+    host.fail_on = "ip6tables -A"
+    with pytest.raises(Exception) as caught:
+        go(tmp_path, host)
+    assert not isinstance(caught.value, baseline.BaselineRefused)
+    assert {k: v for k, v in host.rules.items() if v} == BYSTANDERS
+
+
+def test_a_failed_arm_whose_unwind_disturbs_the_host_is_refused(
+    tmp_path, monkeypatch
+) -> None:
+    """The seeds and the inert rule are gone, so the old check was satisfied,
+    but a bystander was lost on the way: only the pre-arm comparison sees it."""
+    host = _bystander_host()
+    host.fail_on = "ip6tables -A"
+    real = baseline._unwind
+
+    def disturbing(runner, effects, seeded):
+        real(runner, effects, seeded)
+        host.rules[("ipv4", "FORWARD")] = []
+
+    monkeypatch.setattr(baseline, "_unwind", disturbing)
+    with pytest.raises(baseline.BaselineRefused, match="before arming"):
+        go(tmp_path, host)

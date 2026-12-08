@@ -100,6 +100,7 @@ from lane3_target_runner import local_runner, read_machine_id
 SCHEMA: Final = "lane3.negative-baseline.v1"
 REPO: Final = pathlib.Path(__file__).resolve().parents[1]
 _HEX40: Final = re.compile(r"^[0-9a-f]{40}$")
+_MACHINE_ID: Final = re.compile(r"[0-9a-f]{32}")
 _COUNTERS: Final = re.compile(r"\[\d+:\d+\]")
 
 
@@ -148,6 +149,28 @@ def require_machine(expected: str, *, reader: Callable[[], str]) -> str:
     if actual != expected:
         raise BaselineRefused("this machine's id is not the --machine-id given")
     return actual
+
+
+def require_other_machine(value: str | None, machine_id: str) -> str | None:
+    """The OTHER target's machine-id: normalised, shaped like one, and different.
+
+    `None` means the optional check was not asked for. Anything else is refused
+    unless it is exactly 32 lowercase hex characters after strip + lower, and
+    unless it differs from this machine's id.
+    """
+    if value is None:
+        return None
+    other = value.strip().lower()
+    if not _MACHINE_ID.fullmatch(other):
+        raise BaselineRefused(
+            "--other-machine-id is not 32 hex characters (after strip + lowercase)"
+        )
+    if other == machine_id:
+        raise BaselineRefused(
+            "--other-machine-id equals this machine's id: the two disposable "
+            "targets must have different machine-ids"
+        )
+    return other
 
 
 def require_no_lease(lease_dir: pathlib.Path) -> str:
@@ -277,6 +300,7 @@ def _unwind_checked(
     seeded: Sequence[SeededRule],
     port: int,
     original: BaseException | None,
+    pre_arm: dict[str, str] | None = None,
 ) -> None:
     """Unwind, then LOOK. `withdraw_foreign_rules` and `_delete_owned` are
     best-effort, so a failed unwind is otherwise invisible. Raises
@@ -300,6 +324,20 @@ def _unwind_checked(
             "VM"
             + (f" (original failure: {type(original).__name__})" if original else "")
         ) from cause
+    if pre_arm is not None:
+        try:
+            drifted = state_digests(runner) != pre_arm
+        except Exception as exc:
+            raise BaselineRefused(
+                "unwind could not be compared with the pre-arm state: reinstall "
+                "the disposable VM"
+            ) from (cause or exc)
+        if drifted:
+            raise BaselineRefused(
+                "the seeds and the inert rule are gone, but the host is not in "
+                "the state captured before arming (normalised iptables-save "
+                "differs): reinstall the disposable VM"
+            ) from cause
 
 
 def _record(
@@ -383,11 +421,7 @@ def run_command(
 
     if args.command == "arm":
         require_no_containers(runner)
-        if args.other_machine_id is not None and args.other_machine_id == machine_id:
-            raise BaselineRefused(
-                "--other-machine-id equals this machine's id: the two disposable "
-                "targets must have different machine-ids"
-            )
+        other = require_other_machine(args.other_machine_id, machine_id)
         require_not_armed(effects.observe(), port)
         if args.out is not None and pathlib.Path(args.out).exists():
             raise BaselineRefused("--out already exists; it is never overwritten")
@@ -411,11 +445,11 @@ def run_command(
             record["mode"] = "arm"
             record["lease_dir_state"] = lease_state
             record["pre_arm_state"] = pre_arm
-            record["other_machine_id_checked"] = args.other_machine_id is not None
+            record["other_machine_id_checked"] = other is not None
             if args.out is not None:
                 _write_record(pathlib.Path(args.out), record)
         except BaseException as original:
-            _unwind_checked(runner, effects, seeded, port, original)
+            _unwind_checked(runner, effects, seeded, port, original, pre_arm)
             raise
         return record
 
