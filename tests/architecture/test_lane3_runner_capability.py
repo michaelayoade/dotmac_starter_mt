@@ -36,8 +36,9 @@ import lane3_runner_capability as capability  # noqa: E402
 MODULE = ROOT / "scripts" / "lane3_runner_capability.py"
 
 #: Everything the module may import. Every entry is incapable of receiving a
-#: rehearsal outcome: no network, no subprocess, no filesystem beyond reading
-#: declared paths, and — the load-bearing one — nothing from
+#: rehearsal outcome: no network, no filesystem beyond reading declared paths,
+#: ONE fixed-argv `git ls-files` subprocess (L2, pinned below; it reads file
+#: NAMES only and can be handed no outcome), and — the load-bearing one — nothing from
 #: `dotmac_deployment_foundation`, whose `rehearsal` module holds the six-member
 #: status vocabulary this record must not be able to say. RATCHETED: an addition
 #: widens what the record can reach, and a removal that is still imported fails
@@ -49,6 +50,7 @@ IMPORT_ALLOWLIST = frozenset(
         "ast",
         "json",
         "re",
+        "subprocess",
         "sys",
         "dataclasses",
         "enum",
@@ -893,3 +895,96 @@ def test_the_checker_states_its_remaining_limits() -> None:
     doc = capability.detect_runner_seeds.__doc__ or ""
     for phrase in ("join", "f-string", "bytes", "NAME", "LIMITS"):
         assert phrase in doc, phrase
+
+
+# ── L1: identifier boundaries, not substrings ───────────────────────────────
+
+
+@pytest.mark.parametrize("word", ["inert_rules", "my_inert_rule_x", "x_inert_rule"])
+def test_a_longer_identifier_is_not_a_seam(tmp_path: Path, word: str) -> None:
+    root = _tree_with(tmp_path, {})
+    _new_file(root, ".github/workflows/ci.yml", f"# check {word} here\n")
+    _new_file(root, "scripts/note.sh", f"echo {word}\n")
+    _new_file(root, "scripts/other_tool.py", f'X = "{word}"\nY = "a {word} b"\n')
+    assert _reasons(root) == set(), word
+
+
+def test_a_bare_seam_name_still_refuses_everywhere(tmp_path: Path) -> None:
+    for relative, text in (
+        (".github/workflows/ci.yml", "# check inert_rule here\n"),
+        ("scripts/note.sh", "echo inert_rule\n"),
+        ("scripts/other_tool.py", 'X = "a inert_rule b"\n'),
+        ("scripts/other_tool.py", 'X = "scripts/lane3_negative_baseline.py"\n'),
+    ):
+        root = _tree_with(tmp_path / relative.replace("/", "_") / text[:6], {})
+        _new_file(root, relative, text)
+        assert capability.Reason.RUNNER_SEEDS in _reasons(root), (relative, text)
+
+
+def test_a_longer_module_name_is_not_the_baseline_tool(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    _new_file(root, "scripts/other_tool.py", "import lane3_negative_baseline_notes\n")
+    assert _reasons(root) == set()
+
+
+# ── L2: bytes parsing, tracked files only ───────────────────────────────────
+
+
+def test_a_bom_file_is_parsed_not_refused(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    path = root / "scripts/bom_tool.py"
+    path.write_bytes(b"\xef\xbb\xbfX = 1\n")
+    assert _reasons(root) == set()
+    path.write_bytes(b"\xef\xbb\xbffrom lane3_provocation import inert_rule\n")
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_a_coding_declaration_is_honoured(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    (root / "scripts/latin_tool.py").write_bytes(
+        b"# -*- coding: latin-1 -*-\nX = '\xe9'\n"
+    )
+    assert _reasons(root) == set()
+
+
+def test_an_untracked_dot_directory_is_ignored_without_git(tmp_path: Path) -> None:
+    root = _tree_with(tmp_path, {})
+    _new_file(root, "scripts/.venv/x.py", "seed_foreign_rules(None)\n")
+    _new_file(root, "scripts/.cache/y.sh", "lane3_negative_baseline\n")
+    assert capability._tracked_files(root) is None  # a bare tree: no git answer
+    assert _reasons(root) == set()
+
+
+def test_an_untracked_file_is_ignored_when_git_answers(tmp_path: Path) -> None:
+    import subprocess
+
+    root = _tree_with(tmp_path, {})
+    git = ["git", "-C", str(root)]
+    subprocess.run([*git, "init", "-q"], check=True)  # noqa: S603
+    subprocess.run([*git, "add", "scripts"], check=True)  # noqa: S603
+    _new_file(root, "scripts/untracked_tool.py", "seed_foreign_rules(None)\n")
+    _new_file(root, "scripts/.venv/x.py", "seed_foreign_rules(None)\n")
+    tracked = capability._tracked_files(root)
+    assert tracked is not None and Path("scripts/untracked_tool.py") not in tracked
+    assert _reasons(root) == set()
+    subprocess.run([*git, "add", "scripts/untracked_tool.py"], check=True)  # noqa: S603
+    assert capability.Reason.RUNNER_SEEDS in _reasons(root)
+
+
+def test_the_only_subprocess_is_a_fixed_git_ls_files() -> None:
+    tree = ast.parse(MODULE.read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func).startswith("subprocess.")
+    ]
+    assert [ast.unparse(c.func) for c in calls] == ["subprocess.run"]
+    argv = calls[0].args[0]
+    assert isinstance(argv, ast.List)
+    constants = [e.value for e in argv.elts if isinstance(e, ast.Constant)]
+    assert constants[:1] == ["git"] and "ls-files" in constants
+    assert not any(
+        kw.arg == "shell" and getattr(kw.value, "value", False)
+        for kw in calls[0].keywords
+    )

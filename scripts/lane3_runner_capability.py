@@ -71,6 +71,7 @@ import argparse
 import ast
 import json
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -219,7 +220,7 @@ class Finding:
 def _read(root: Path, relative: Path) -> tuple[str | None, Finding | None]:
     path = root / relative
     try:
-        return path.read_text(encoding="utf-8"), None
+        return path.read_text(encoding="utf-8-sig"), None
     except OSError as exc:
         return None, Finding(
             Reason.SOURCE_UNREADABLE,
@@ -516,6 +517,17 @@ def _folded_strings(node: ast.AST) -> str | None:
     return None
 
 
+_TOKEN = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _names_a_needle(text: str) -> bool:
+    """EXACT identifier tokens only: `inert_rules` and `my_inert_rule_x` are not
+    `inert_rule`, while `scripts/lane3_negative_baseline.py` and a `+` fold of
+    `"provoke_" + "apply_failure"` are."""
+    needles = {*SEEDING_SEAMS, BASELINE_NAME}
+    return bool(needles & set(_TOKEN.findall(text)))
+
+
 def _seeding_hits(path: Path, tree: ast.AST, *, runtime: bool = True) -> list[str]:
     """Every way a file can name or reach a seeding seam or the baseline tool.
 
@@ -523,7 +535,6 @@ def _seeding_hits(path: Path, tree: ast.AST, *, runtime: bool = True) -> list[st
     introspection and dynamic-import escapes; `runtime=False` (every other
     script) refuses only references to the seams and the baseline tool.
     """
-    needles = (*SEEDING_SEAMS, BASELINE_NAME)
     docs = _doc_nodes(tree)
     hits: list[str] = []
     for node in ast.walk(tree):
@@ -565,18 +576,20 @@ def _seeding_hits(path: Path, tree: ast.AST, *, runtime: bool = True) -> list[st
                 or any(n.split(".")[0] in {"importlib", "runpy"} for n in names)
             ):
                 hits.append(line)
-            if BASELINE_NAME in module or any(BASELINE_NAME in n for n in names):
+            if BASELINE_NAME in module.split(".") or any(
+                BASELINE_NAME in n.split(".") for n in names
+            ):
                 hits.append(line)
             if any(n.split(".")[-1] in SEEDING_SEAMS for n in names):
                 hits.append(line)
             if module.split(".")[0] == SEAM_DEFINER and "*" in names:
                 hits.append(line)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if id(node) not in docs and any(n in node.value for n in needles):
+            if id(node) not in docs and _names_a_needle(node.value):
                 hits.append(line)
         elif isinstance(node, ast.BinOp):
             folded = _folded_strings(node)
-            if folded is not None and any(n in folded for n in needles):
+            if folded is not None and _names_a_needle(folded):
                 hits.append(line)
     return hits
 
@@ -636,6 +649,48 @@ def runtime_closure(
     return closure, findings
 
 
+def _tracked_files(root: Path) -> list[Path] | None:
+    """`git ls-files scripts .github`, or None when git cannot answer.
+
+    This is the module's ONE subprocess: a fixed argv, no shell, no input, and
+    only the list of tracked file names is read. Untracked files (a local
+    `scripts/.venv`, build output) are not part of the repository and are not
+    judged.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", "scripts", ".github"],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    names = done.stdout.decode("utf-8", "surrogateescape").split("\0")
+    return [Path(name) for name in names if name]
+
+
+def _walked_files(root: Path) -> list[Path]:
+    """The fallback when git is unavailable: every file under `scripts` and
+    `.github`, skipping dot-directories BELOW those roots (`scripts/.venv`) and
+    `__pycache__`."""
+    found: list[Path] = []
+    for top in ("scripts", ".github"):
+        base = root / top
+        for path in sorted(base.rglob("*")):
+            if not path.is_file():
+                continue
+            parts = path.relative_to(base).parts
+            if "__pycache__" in parts or any(
+                part.startswith(".") for part in parts[:-1]
+            ):
+                continue
+            found.append(path.relative_to(root))
+    return found
+
+
 def repo_wide_hits(root: Path) -> tuple[list[str], list[Finding]]:
     """Seam and baseline-tool references anywhere under `scripts/` and `.github/`.
 
@@ -643,39 +698,48 @@ def repo_wide_hits(root: Path) -> tuple[list[str], list[Finding]]:
     shelled out to from the runtime would escape it. Allow-list instead: only
     `SEAM_OWNERS` may name the seams or the baseline tool, in any `scripts/**/*.py`
     (AST: calls, attributes, names, imports, strings), and no `scripts/**/*.sh`
-    or `.github/**` text may name them at all.
+    or `.github/**` text may name them at all. Text is matched on identifier
+    boundaries, so `inert_rules` is not `inert_rule`. Only tracked files are
+    judged (`git ls-files`), falling back to a walk that skips dot-directories.
+    Python is parsed from BYTES, so a BOM or a coding declaration is honoured.
     """
     hits: list[str] = []
     findings: list[Finding] = []
-    for path in sorted((root / "scripts").rglob("*.py")):
-        relative = path.relative_to(root)
-        if relative in SEAM_OWNERS or "__pycache__" in relative.parts:
-            continue
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (OSError, SyntaxError, UnicodeDecodeError) as exc:
-            findings.append(
-                Finding(
-                    Reason.SOURCE_UNREADABLE,
-                    f"{relative} could not be parsed ({type(exc).__name__}); a "
-                    "script this record cannot read cannot be shown not to seed",
-                    (str(relative),),
-                )
-            )
-            continue
-        hits.extend(_seeding_hits(relative, tree, runtime=False))
+    files = _tracked_files(root)
+    if files is None:
+        files = _walked_files(root)
     needles = (*SEEDING_SEAMS, BASELINE_NAME)
-    texts = [
-        *sorted((root / "scripts").rglob("*.sh")),
-        *sorted(p for p in (root / ".github").rglob("*") if p.is_file()),
-    ]
-    for path in texts:
-        try:
-            body = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+    pattern = re.compile(
+        "(?<![A-Za-z0-9_])(?:" + "|".join(map(re.escape, needles)) + ")(?![A-Za-z0-9_])"
+    )
+    for relative in sorted(files):
+        if "__pycache__" in relative.parts:
             continue
-        if any(n in body for n in needles):
-            hits.append(str(path.relative_to(root)))
+        path = root / relative
+        top = relative.parts[0]
+        if top == "scripts" and relative.suffix == ".py":
+            if relative in SEAM_OWNERS:
+                continue
+            try:
+                tree = ast.parse(path.read_bytes())
+            except (OSError, SyntaxError, ValueError) as exc:
+                findings.append(
+                    Finding(
+                        Reason.SOURCE_UNREADABLE,
+                        f"{relative} could not be parsed ({type(exc).__name__}); a "
+                        "script this record cannot read cannot be shown not to seed",
+                        (str(relative),),
+                    )
+                )
+                continue
+            hits.extend(_seeding_hits(relative, tree, runtime=False))
+        elif (top == "scripts" and relative.suffix == ".sh") or top == ".github":
+            try:
+                body = path.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if pattern.search(body):
+                hits.append(str(relative))
     return hits, findings
 
 
