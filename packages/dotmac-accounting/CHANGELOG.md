@@ -1,5 +1,31 @@
 # Changelog — dotmac-accounting
 
+## 0.1.0a4 — unreleased candidate
+
+GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
+
+- Add `posting_contract`: `PostingConsequenceV1` (frozen, strict wire parse,
+  unknown fields refused), canonical SHA-256 digest (UTC microsecond instants,
+  keys sorted by name, JSON with sorted keys and compact separators), the
+  published JSON Schema (draft 2020-12) and its pinned `SCHEMA_DIGEST_V1`
+  (`2b4fee29a0fb67b175537c9bd21d7f878eb554ae6b9e5648a50ddf0b737978aa`), and the
+  `PostingIntake` Protocol with `IntakeResult`, `PreviewJournal` and states.
+- Add `posting_catalogue`: role catalogue as data, validated registry.
+- Add `posting_settings`: `accounting.posting` domain declarations with
+  fail-closed defaults, registered by the adopting assembly (not at import).
+- Add `posting_config`: `save_posting_rules`, `schedule_output_tax_timing`,
+  `withdraw_output_tax_timing` with database-aware validators (role, account
+  active/postable/class, wildcard, tax code via the `TaxKeyDirectory` port,
+  timing/mapping agreement, deferred-balance guard, future-period-start rule).
+- Add `posting_conformance`: pin check, golden vectors with pinned digests,
+  broken vectors, payload checks against a producer catalogue.
+- Add `ac_0005_posting_intake`: `posting_intake_rows`, `posting_intake_windows`.
+  No DELETE; the runtime role gets INSERT and a column-limited UPDATE; evidence
+  columns are immutable; `posted`, `no_posting` and `refused` are terminal; a
+  row becomes `posted` only against its own POSTED/REVERSED journal. Downgrade
+  refuses once any row exists.
+- Raise the kernel floor to `>=0.1.0a105` (`resolve_strict`).
+
 ## 0.1.0a3 — unreleased candidate
 
 - Add `ac_0004_account_maintenance`: the append-only `account_changes` history

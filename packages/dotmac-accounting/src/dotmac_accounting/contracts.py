@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -39,6 +40,19 @@ class InvalidJournal(AccountingError):
 
 class InvalidTransition(AccountingError):
     """A journal lifecycle transition is not allowed."""
+
+
+class PostingConfigRefused(AccountingError):
+    """A posting-rule or output-tax-timing change was refused at save.
+
+    ``code`` is a stable refusal code (for example ``tax_timing_mapping_conflict``);
+    ``detail`` names the role/key/account involved and never a secret.
+    """
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        self.code = code
+        self.detail = detail
+        super().__init__(f"{code}: {detail}" if detail else code)
 
 
 class AccountClass(enum.StrEnum):
@@ -414,6 +428,76 @@ class ActivateAccount:
 
 
 @dataclass(frozen=True, slots=True)
+class SavePostingRules:
+    """Replace the rule map of one producer (``rules.<owner>``)."""
+
+    owner: str
+    rules: Mapping[str, Mapping[str, str]]
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "owner": _required(self.owner, "rules owner", maximum=60),
+            "rules": {
+                role: dict(sorted(mapping.items()))
+                for role, mapping in sorted(self.rules.items())
+            },
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleOutputTaxTiming:
+    """Append an effective-dated ``output_tax_timing`` row.
+
+    ``rules`` optionally carries replacement rule maps (owner -> rules) saved
+    in the same transaction, so a switch and the mapping it requires are
+    validated together.
+    """
+
+    effective_from: date
+    timing: str
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+    rules: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "effective_from": self.effective_from.isoformat(),
+            "timing": _required(self.timing, "timing", maximum=20),
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+            "rules": None
+            if self.rules is None
+            else {
+                owner: {role: dict(sorted(m.items())) for role, m in sorted(r.items())}
+                for owner, r in sorted(self.rules.items())
+            },
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class WithdrawOutputTaxTiming:
+    """Withdraw a scheduled row while its fiscal period is still FUTURE."""
+
+    effective_from: date
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "effective_from": self.effective_from.isoformat(),
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class CloseCheck:
     code: str
     passed: bool
@@ -476,9 +560,13 @@ __all__ = [
     "PeriodCloseEvidence",
     "PeriodStatus",
     "RecodeAccount",
+    "PostingConfigRefused",
     "RetireAccount",
     "ReverseJournal",
+    "SavePostingRules",
+    "ScheduleOutputTaxTiming",
     "SourceIdentity",
     "UpdateAccountFlags",
     "VoidDraftJournal",
+    "WithdrawOutputTaxTiming",
 ]

@@ -27,12 +27,16 @@ from dotmac_accounting.contracts import (
     NotFound,
     PeriodCloseEvidence,
     PeriodStatus,
+    PostingConfigRefused,
     RecodeAccount,
     RetireAccount,
     ReverseJournal,
+    SavePostingRules,
+    ScheduleOutputTaxTiming,
     SourceIdentity,
     UpdateAccountFlags,
     VoidDraftJournal,
+    WithdrawOutputTaxTiming,
 )
 from dotmac_accounting.manifest import module
 from dotmac_accounting.migrations import versions_dir
@@ -50,6 +54,27 @@ from dotmac_accounting.models import (
     PeriodEvent,
     PostedLedgerDimension,
     PostedLedgerLine,
+    PostingIntakeRow,
+    PostingIntakeWindow,
+)
+from dotmac_accounting.posting_catalogue import (
+    CatalogueError,
+    RoleCatalogue,
+    RoleCatalogueRegistry,
+    RoleSpec,
+)
+from dotmac_accounting.posting_config import (
+    TaxKeyDirectory,
+    save_posting_rules,
+    schedule_output_tax_timing,
+    withdraw_output_tax_timing,
+)
+from dotmac_accounting.posting_contract import (
+    SCHEMA_DIGEST_V1,
+    SCHEMA_ID_V1,
+    ContractViolation,
+    PostingConsequenceV1,
+    PostingIntake,
 )
 from dotmac_accounting.service import (
     activate_account,
@@ -72,9 +97,28 @@ from dotmac_accounting.service import (
     void_draft_journal,
 )
 
-__version__ = "0.1.0a3"
+__version__ = "0.1.0a4"
 
 __all__ = [
+    "SCHEMA_DIGEST_V1",
+    "SCHEMA_ID_V1",
+    "CatalogueError",
+    "ContractViolation",
+    "PostingConfigRefused",
+    "PostingConsequenceV1",
+    "PostingIntake",
+    "PostingIntakeRow",
+    "PostingIntakeWindow",
+    "RoleCatalogue",
+    "RoleCatalogueRegistry",
+    "RoleSpec",
+    "SavePostingRules",
+    "ScheduleOutputTaxTiming",
+    "TaxKeyDirectory",
+    "WithdrawOutputTaxTiming",
+    "save_posting_rules",
+    "schedule_output_tax_timing",
+    "withdraw_output_tax_timing",
     "Account",
     "AccountCategory",
     "AccountChange",

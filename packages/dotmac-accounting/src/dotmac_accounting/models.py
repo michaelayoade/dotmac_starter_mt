@@ -651,6 +651,235 @@ class AccountChange(Base):
     )
 
 
+INTAKE_STATES = ("received", "posted", "no_posting", "waiting", "refused")
+INTAKE_WAITING_REASONS = (
+    "account_unmapped",
+    "period_not_open",
+    "predecessor_pending",
+    "source_window_open",
+    "fx_unsupported",
+)
+INTAKE_REFUSAL_REASONS = (
+    "integrity_digest_conflict",
+    "unbalanced",
+    "undeclared_role",
+    "opening_after_seal",
+)
+INTAKE_WINDOW_STATES = ("open", "reconciled", "mismatch")
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({','.join(repr(v) for v in values)})"
+
+
+class PostingIntakeRow(Base):
+    """One received ``accounting.posting.consequence.v1`` (ac_0005).
+
+    Identity (owner, document kind/id, version) is unique per tenant and is the
+    journal ``SourceIdentity`` without the fingerprint. Identity, digest and the
+    payload evidence never change; the runtime role may update only the state
+    columns, and ``posted``, ``no_posting`` and ``refused`` are terminal. Rows
+    are never deleted. A posted financial record is corrected by a reversal
+    consequence, not by editing or removing a row.
+    """
+
+    __tablename__ = "posting_intake_rows"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_posting_intake_rows_tenant_id_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "owner",
+            "document_kind",
+            "document_id",
+            "version",
+            name="uq_posting_intake_rows_source_identity",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "journal_id"],
+            [f"{SCHEMA}.journal_entries.tenant_id", f"{SCHEMA}.journal_entries.id"],
+            ondelete="RESTRICT",
+            name="fk_posting_intake_rows_tenant_journal",
+        ),
+        CheckConstraint(
+            _in("state", INTAKE_STATES), name="ck_posting_intake_rows_state"
+        ),
+        CheckConstraint(
+            _in("disposition", ("post", "no_posting", "opening_carried")),
+            name="ck_posting_intake_rows_disposition",
+        ),
+        CheckConstraint(
+            "(state = 'waiting') = (waiting_reason IS NOT NULL)",
+            name="ck_posting_intake_rows_waiting_reason",
+        ),
+        CheckConstraint(
+            "waiting_reason IS NULL OR "
+            + _in("waiting_reason", INTAKE_WAITING_REASONS),
+            name="ck_posting_intake_rows_waiting_vocab",
+        ),
+        CheckConstraint(
+            "(state = 'refused') = (refusal_reason IS NOT NULL)",
+            name="ck_posting_intake_rows_refusal_reason",
+        ),
+        CheckConstraint(
+            "refusal_reason IS NULL OR "
+            + _in("refusal_reason", INTAKE_REFUSAL_REASONS),
+            name="ck_posting_intake_rows_refusal_vocab",
+        ),
+        CheckConstraint(
+            "(state = 'posted') = (journal_id IS NOT NULL)",
+            name="ck_posting_intake_rows_posted_journal",
+        ),
+        CheckConstraint(
+            "(state IN ('posted','no_posting','refused')) = (resolved_at IS NOT NULL)",
+            name="ck_posting_intake_rows_resolved",
+        ),
+        CheckConstraint(
+            "(reverses_owner IS NULL) = (reverses_document_kind IS NULL) "
+            "AND (reverses_owner IS NULL) = (reverses_document_id IS NULL) "
+            "AND (reverses_owner IS NULL) = (reverses_version IS NULL)",
+            name="ck_posting_intake_rows_reverses_all_or_none",
+        ),
+        CheckConstraint(
+            "NOT exact_negation OR reverses_owner IS NOT NULL",
+            name="ck_posting_intake_rows_negation_needs_reverses",
+        ),
+        CheckConstraint(
+            "length(source_fingerprint) = 64 AND length(consequence_digest) = 64",
+            name="ck_posting_intake_rows_digest_length",
+        ),
+        CheckConstraint(
+            "attempts >= 0 AND transfer_suppressed >= 0",
+            name="ck_posting_intake_rows_counters",
+        ),
+        Index(
+            "ix_posting_intake_rows_partition",
+            "tenant_id",
+            "owner",
+            "partition_key",
+            "occurred_at",
+        ),
+        Index(
+            "ix_posting_intake_rows_due",
+            "tenant_id",
+            "state",
+            "next_attempt_at",
+        ),
+        Index("ix_posting_intake_rows_business_date", "tenant_id", "business_date"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = _tenant_id()
+    owner: Mapped[str] = mapped_column(String(120), nullable=False)
+    document_kind: Mapped[str] = mapped_column(String(120), nullable=False)
+    document_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    version: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    consequence_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    partition_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    sequence: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    committed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    business_date: Mapped[date] = mapped_column(Date, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    disposition: Mapped[str] = mapped_column(String(24), nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(64))
+    reverses_owner: Mapped[str | None] = mapped_column(String(120))
+    reverses_document_kind: Mapped[str | None] = mapped_column(String(120))
+    reverses_document_id: Mapped[str | None] = mapped_column(String(255))
+    reverses_version: Mapped[str | None] = mapped_column(String(120))
+    exact_negation: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    state: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="received", server_default="received"
+    )
+    waiting_reason: Mapped[str | None] = mapped_column(String(32))
+    refusal_reason: Mapped[str | None] = mapped_column(String(40))
+    wait_detail: Mapped[dict[str, object] | None] = mapped_column(JSON)
+    journal_id: Mapped[UUID | None] = mapped_column(Uuid())
+    predecessor: Mapped[str | None] = mapped_column(String(120))
+    posting_date: Mapped[date | None] = mapped_column(Date)
+    moved_reason: Mapped[str | None] = mapped_column(String(40))
+    transfer_suppressed: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    timing_digest: Mapped[str | None] = mapped_column(String(64))
+    approval_reference: Mapped[str | None] = mapped_column(String(255))
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    state_changed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PostingIntakeWindow(Base):
+    """Per-owner UTC-day reconciliation window (ac_0005).
+
+    Counts and chained digests of the intake and of the producer's summary; the
+    window is ``reconciled`` only when both are equal. A reconciled window's
+    summary never changes; only ``last_checked_at`` advances (rolling rescan).
+    """
+
+    __tablename__ = "posting_intake_windows"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "id", name="uq_posting_intake_windows_tenant_id_id"
+        ),
+        UniqueConstraint(
+            "tenant_id", "owner", "window_date", name="uq_posting_intake_windows_day"
+        ),
+        CheckConstraint(
+            _in("state", INTAKE_WINDOW_STATES), name="ck_posting_intake_windows_state"
+        ),
+        CheckConstraint(
+            "state <> 'reconciled' OR (producer_count = intake_count "
+            "AND producer_digest = intake_digest AND reconciled_at IS NOT NULL)",
+            name="ck_posting_intake_windows_reconciled_equal",
+        ),
+        CheckConstraint(
+            "intake_count >= 0 AND (producer_count IS NULL OR producer_count >= 0)",
+            name="ck_posting_intake_windows_counts",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = _tenant_id()
+    owner: Mapped[str] = mapped_column(String(120), nullable=False)
+    window_date: Mapped[date] = mapped_column(Date, nullable=False)
+    state: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="open", server_default="open"
+    )
+    intake_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    intake_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    producer_count: Mapped[int | None] = mapped_column(Integer)
+    producer_digest: Mapped[str | None] = mapped_column(String(64))
+    reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 ALL_MODELS = (
     AccountCategory,
     Account,
@@ -665,6 +894,8 @@ ALL_MODELS = (
     PostedLedgerDimension,
     PeriodEvent,
     AccountChange,
+    PostingIntakeRow,
+    PostingIntakeWindow,
 )
 TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
 
@@ -689,5 +920,7 @@ __all__ = [
     "PeriodEvent",
     "PostedLedgerDimension",
     "PostedLedgerLine",
+    "PostingIntakeRow",
+    "PostingIntakeWindow",
     "metadata_table",
 ]

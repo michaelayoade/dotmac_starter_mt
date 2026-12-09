@@ -196,7 +196,10 @@ LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
 CAPABILITY_RAISED_FLOORS = {
     # Composed-safe creators use a98's engine-free public savepoint API
     # (dotmac_kernel.transactions); the namespace was allocated in a85.
-    "dotmac-accounting": ("0.1.0a98", "0.1.0a85"),
+    # a4's posting-rule and timing commands read settings with a105's
+    # `resolve_strict`, so the consumed capability outranks a98's transaction
+    # surface; a85 stays the namespace allocation coordinate.
+    "dotmac-accounting": ("0.1.0a105", "0.1.0a85"),
     # Historical admission consumes semantic_encoding's cv1 digest/frames and
     # canonical instants, first available in published a103. The namespace was
     # allocated in a85, which cannot supply those later public APIs.

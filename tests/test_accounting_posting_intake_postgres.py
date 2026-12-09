@@ -1,0 +1,313 @@
+"""Real-migration canaries for the posting-intake tables (ac_0005).
+
+Run on hosted CI against PostgreSQL: the immutability, terminal-state, grant and
+RLS properties are database properties, not model properties.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError
+
+from tests.test_accounting_posted_content import (
+    ACCOUNTING_VERSIONS,
+    _config,
+    _context,
+    _seed,
+    database,
+    migrated_finance,
+)
+
+__all__ = ["database", "migrated_finance"]
+
+ROW = (
+    "INSERT INTO mod_accounting.posting_intake_rows (id,tenant_id,owner,"
+    "document_kind,document_id,version,source_fingerprint,consequence_digest,"
+    "partition_key,sequence,occurred_at,committed_at,business_date,currency,"
+    "minor_units,disposition,payload,state,waiting_reason,refusal_reason,"
+    "resolved_at) VALUES (:id,:t,:o,:k,:d,:v,:fp,:cd,'p','[\"1\"]'::jsonb,"
+    "now(),now(),current_date,'NGN',2,'post','{}'::jsonb,:s,:w,:r,"
+    "CASE WHEN :s IN ('posted','no_posting','refused') THEN now() END)"
+)
+
+
+def _insert(
+    conn: Connection,
+    tenant: uuid.UUID,
+    *,
+    document: str = "source",
+    owner: str = "test",
+    kind: str = "journal",
+    state: str = "received",
+    waiting: str | None = None,
+    refusal: str | None = None,
+) -> uuid.UUID:
+    row = uuid.uuid4()
+    conn.execute(
+        text(ROW),
+        {
+            "id": row,
+            "t": tenant,
+            "o": owner,
+            "k": kind,
+            "d": document,
+            "v": "1",
+            "fp": "a" * 64,
+            "cd": "b" * 64,
+            "s": state,
+            "w": waiting,
+            "r": refusal,
+        },
+    )
+    return row
+
+
+def _fails(engine, statement: str, params: dict, match: str | None = None) -> None:
+    with engine.connect() as conn:
+        with pytest.raises(DBAPIError, match=match):
+            with conn.begin():
+                conn.execute(text(statement), params)
+
+
+def test_rows_are_never_deleted_and_evidence_is_immutable(migrated_finance) -> None:
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=True).tenant
+    engine = create_engine(admin_url)
+    with engine.begin() as conn:
+        row = _insert(conn, tenant)
+    _fails(
+        engine,
+        "DELETE FROM mod_accounting.posting_intake_rows WHERE id=:i",
+        {"i": row},
+        "never deleted",
+    )
+    for column, value in (
+        ("consequence_digest", "'" + "c" * 64 + "'"),
+        ("document_id", "'other'"),
+        ("payload", "'{\"x\":1}'::jsonb"),
+        ("business_date", "current_date + 1"),
+    ):
+        _fails(
+            engine,
+            f"UPDATE mod_accounting.posting_intake_rows SET {column}={value} "  # noqa: S608
+            "WHERE id=:i",
+            {"i": row},
+            "immutable",
+        )
+    engine.dispose()
+
+
+def test_state_machine_terminal_states_and_forward_only_waiting(
+    migrated_finance,
+) -> None:
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=True).tenant
+    engine = create_engine(admin_url)
+    with engine.begin() as conn:
+        row = _insert(conn, tenant, document="w1")
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_rows SET state='waiting',"
+                "waiting_reason='account_unmapped' WHERE id=:i"
+            ),
+            {"i": row},
+        )
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_rows SET state='received',"
+        "waiting_reason=NULL WHERE id=:i",
+        {"i": row},
+        "back to received",
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_rows SET state='refused',"
+                "waiting_reason=NULL,refusal_reason='unbalanced',resolved_at=now() "
+                "WHERE id=:i"
+            ),
+            {"i": row},
+        )
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_rows SET state='received',"
+        "refusal_reason=NULL,resolved_at=NULL WHERE id=:i",
+        {"i": row},
+        "terminal",
+    )
+    # rows may be created received or refused only
+    for state, kwargs in (
+        ("no_posting", {}),
+        ("waiting", {"waiting": "account_unmapped"}),
+    ):
+        with engine.connect() as conn, pytest.raises(DBAPIError, match="created"):
+            with conn.begin():
+                _insert(conn, tenant, document=f"x-{state}", state=state, **kwargs)
+    with engine.begin() as conn:
+        _insert(conn, tenant, document="r1", state="refused", refusal="undeclared_role")
+    engine.dispose()
+
+
+def test_posted_only_against_its_own_posted_journal(migrated_finance) -> None:
+    admin_url, _ = migrated_finance
+    tenant = _seed(
+        admin_url, posted=True
+    ).tenant  # posted journal test/journal/source/1
+    engine = create_engine(admin_url)
+    with engine.begin() as conn:
+        wrong = _insert(conn, tenant, document="not-the-journal")
+        own = _insert(conn, tenant, document="source")
+        draft = _insert(conn, tenant, document="draft")
+    posted = (
+        "UPDATE mod_accounting.posting_intake_rows SET state='posted',"
+        "journal_id=(SELECT id FROM mod_accounting.journal_entries "
+        "WHERE source_document_id=:j),resolved_at=now() WHERE id=:i"
+    )
+    _fails(engine, posted, {"i": wrong, "j": "source"}, "own posted journal")
+    _fails(engine, posted, {"i": draft, "j": "draft"}, "own posted journal")  # DRAFT
+    with engine.begin() as conn:
+        conn.execute(text(posted), {"i": own, "j": "source"})
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_rows SET state='no_posting',"
+        "journal_id=NULL WHERE id=:i",
+        {"i": own},
+    )
+    engine.dispose()
+
+
+def test_check_constraints_and_source_identity(migrated_finance) -> None:
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=True).tenant
+    engine = create_engine(admin_url)
+    with engine.begin() as conn:
+        _insert(conn, tenant, document="dup")
+    with engine.connect() as conn, pytest.raises(DBAPIError, match="source_identity"):
+        with conn.begin():
+            _insert(conn, tenant, document="dup")
+    with engine.connect() as conn, pytest.raises(DBAPIError, match="waiting_reason"):
+        with conn.begin():
+            _insert(conn, tenant, document="bad", state="received", waiting="x")
+    engine.dispose()
+
+
+def test_runtime_role_grants_and_tenant_isolation(migrated_finance) -> None:
+    admin_url, app_url = migrated_finance
+    first = _seed(admin_url, posted=True).tenant
+    second = _seed(admin_url, posted=True).tenant
+    app = create_engine(app_url)
+    with app.connect() as conn, conn.begin():
+        _context(conn, first)
+        row = _insert(conn, first, document="app-row")
+    with app.connect() as conn, conn.begin():
+        _context(conn, second)
+        assert (
+            conn.scalar(text("SELECT count(*) FROM mod_accounting.posting_intake_rows"))
+            == 0
+        )
+    with app.connect() as conn, conn.begin():
+        _context(conn, first)
+        # the state columns are updatable by the runtime role
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_rows SET state='waiting',"
+                "waiting_reason='period_not_open',attempts=1 WHERE id=:i"
+            ),
+            {"i": row},
+        )
+    for statement in (
+        "UPDATE mod_accounting.posting_intake_rows SET payload='{}'::jsonb "
+        "WHERE id=:i",
+        "UPDATE mod_accounting.posting_intake_rows SET consequence_digest="
+        "'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd' "
+        "WHERE id=:i",
+        "DELETE FROM mod_accounting.posting_intake_rows WHERE id=:i",
+    ):
+        with app.connect() as conn, pytest.raises(DBAPIError):
+            with conn.begin():
+                _context(conn, first)
+                conn.execute(text(statement), {"i": row})
+    app.dispose()
+
+
+def test_windows_are_never_deleted_and_reconciled_summary_is_immutable(
+    migrated_finance,
+) -> None:
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=True).tenant
+    engine = create_engine(admin_url)
+    window = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO mod_accounting.posting_intake_windows (id,tenant_id,"
+                "owner,window_date,intake_count,intake_digest) VALUES "
+                "(:i,:t,'test',current_date,2,:d)"
+            ),
+            {"i": window, "t": tenant, "d": "e" * 64},
+        )
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_windows SET state='reconciled',"
+                "producer_count=2,producer_digest=:d,reconciled_at=now() WHERE id=:i"
+            ),
+            {"i": window, "d": "e" * 64},
+        )
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_windows SET "
+                "last_checked_at=now() WHERE id=:i"
+            ),
+            {"i": window},
+        )
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_windows SET intake_count=3 WHERE id=:i",
+        {"i": window},
+        "reconciled window",
+    )
+    _fails(
+        engine,
+        "DELETE FROM mod_accounting.posting_intake_windows WHERE id=:i",
+        {"i": window},
+        "never deleted",
+    )
+    # a window cannot be marked reconciled while the two sides differ
+    _fails(
+        engine,
+        "INSERT INTO mod_accounting.posting_intake_windows (id,tenant_id,owner,"
+        "window_date,intake_count,intake_digest,state,producer_count,"
+        "producer_digest,reconciled_at) VALUES (gen_random_uuid(),:t,'test',"
+        "current_date - 1,2,:d,'reconciled',3,:d,now())",
+        {"t": tenant, "d": "e" * 64},
+        "reconciled_equal",
+    )
+    engine.dispose()
+
+
+def test_downgrade_refuses_with_evidence_and_is_clean_without(
+    database, monkeypatch
+) -> None:
+    from alembic import command
+
+    _, admin_url, _ = database
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", admin_url)
+    config = _config(ACCOUNTING_VERSIONS)
+    command.upgrade(config, "heads")
+    command.downgrade(config, "ac_0004_account_maintenance")
+    engine = create_engine(admin_url)
+    with engine.connect() as conn:
+        assert conn.scalar(
+            text("SELECT to_regclass('mod_accounting.posting_intake_rows') IS NULL")
+        )
+    command.upgrade(config, "heads")
+    tenant = _seed(admin_url, posted=False).tenant
+    with engine.begin() as conn:
+        _insert(conn, tenant, document="evidence")
+    with pytest.raises(RuntimeError, match="cannot downgrade ac_0005"):
+        command.downgrade(config, "ac_0004_account_maintenance")
+    engine.dispose()
