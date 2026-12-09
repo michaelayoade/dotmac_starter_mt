@@ -42,7 +42,7 @@ import allowlist ratcheted in both directions, a refusal of any `Verdict` member
 outside the declared pair, and a refusal of any schema field whose name matches
 the outcome vocabulary.
 
-## Why five reasons and not one aggregate
+## Why six reasons and not one aggregate
 
 A gate that says `not_capable` without saying why is a gate whose only observed
 value is the one somebody hardcoded. Each reason below is detected separately,
@@ -55,8 +55,9 @@ acceptance is a constant wearing a function's shape.
 
 It establishes that the runner has, or has not, the structural pieces a receipt
 requires: a far-end observation it does not fabricate, a measured service state,
-a vantage inside the accepted source set, a provocation the apply path can
-genuinely fail, and a Compose identity that reaches the effects.
+a vantage inside the accepted source set, the ruled two-target path for item 8
+(the pre-lease baseline tool provokes and seeds; the runner never does), and a
+Compose identity that reaches the effects.
 
 **It does not establish that any of them works.** A `capable` verdict means the
 source could produce a receipt, not that it would produce a passing one, and not
@@ -69,7 +70,9 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -81,12 +84,49 @@ SCHEMA = "Lane3RunnerCapability.v1"
 RUNNER = Path("scripts/exposure_rehearsal_runner.py")
 COLLECTOR = Path("scripts/exposure-rehearsal/collect_probe_evidence.sh")
 
-#: The named seam a conforming runner calls to induce a condition the apply path
-#: cannot satisfy. DECLARED rather than inferred: "does this source provoke a
+#: The pre-lease negative-baseline tool: the ONE ruled home of the provocation
+#: (Michael, 2026-11-08: "No Runner seeding"). The runtime files below must not
+#: seed; the driver that observes the compensation is the two-target path.
+BASELINE = Path("scripts/lane3_negative_baseline.py")
+TARGET_SESSION = Path("scripts/lane3_target_session.py")
+LAUNCHER = Path("scripts/lane3_launcher.py")
+LANE3_RUNTIME = (
+    RUNNER,
+    TARGET_SESSION,
+    LAUNCHER,
+    Path("scripts/lane3_launcher_negative.py"),
+    Path("scripts/lane3_launcher_probe.py"),
+)
+
+#: The named seams, DECLARED rather than inferred: "does this source provoke a
 #: real failure?" is not answerable by pattern-matching arbitrary code, and a
-#: detector that guessed would be satisfied by any `raise` anywhere. A runner
-#: states that it provokes by calling something named for it.
+#: detector that guessed would be satisfied by any `raise` anywhere.
 PROVOCATION_SEAM = "provoke_apply_failure"
+SEEDING_SEAM = "seed_foreign_rules"
+SEEDING_SEAMS = frozenset({PROVOCATION_SEAM, SEEDING_SEAM, "inert_rule"})
+#: The negative role's compensation window (target session) and the positive
+#: row 8 that re-derives compensation offline (launcher).
+BASELINE_NAME = "lane3_negative_baseline"
+#: The definer of the seams: the one runtime-closure module allowed to name them.
+SEAM_DEFINER = "lane3_provocation"
+#: Names that are only ever an escape hatch around a static scan. None is used
+#: anywhere in the runtime import closure today.
+DYNAMIC_ESCAPES = frozenset({"exec", "eval", "compile", "__import__"})
+#: Introspection routes to a function or module that was never named. None is
+#: used anywhere in the runtime import closure today.
+INTROSPECTION_ATTRIBUTES = frozenset({"__globals__", "__dict__", "__doc__"})
+INTROSPECTION_NAMES = frozenset({"vars", "globals", "__doc__", "__globals__"})
+#: The only scripts allowed to name the seams or the baseline tool, repo-wide.
+SEAM_OWNERS = (
+    BASELINE,
+    Path("scripts/lane3_provocation.py"),
+    Path("scripts/lane3_runner_capability.py"),
+)
+#: The entry each four-piece file must reach its seam from. Reachability is
+#: computed over NAMES inside the module (see `_live_call_names`).
+ENTRYPOINTS = {BASELINE: "main", TARGET_SESSION: "main", LAUNCHER: "drive"}
+NEGATIVE_WINDOW_SEAM = "_compensation_window"
+ROW8_SEAM = "compensation_row"
 
 #: The named seam that observes `accept_public_exposure_evidence` refusing a
 #: real probe from inside an accepted source set — item 12's whole subject.
@@ -143,10 +183,15 @@ class Reason(StrEnum):
     #: `privileged_vantage_refused` is a literal `null`.
     NO_INSIDE_VANTAGE = "no_inside_vantage"
 
-    #: Nothing induces a condition the apply path cannot satisfy, so
-    #: `transaction.rolled_back` has no reachable non-`None` value and item 8
+    #: Item 8's ruled two-target path is incomplete: the negative baseline tool
+    #: does not provoke and seed, the target session has no compensation
+    #: window, or the launcher does not record the compensation row. Item 8
     #: caps the lane at 15 of 16.
     NO_INDUCED_FAILURE = "no_induced_failure"
+
+    #: A Lane 3 runtime file seeds or provokes. Michael's 2026-11-08 ruling is
+    #: "No Runner seeding"; the call belongs to the pre-lease baseline tool.
+    RUNNER_SEEDS = "runner_seeds"
 
     #: The derived Compose project never reaches the effects, so item 1 passes
     #: carrying an evidence pointer that names a project Docker never created.
@@ -176,7 +221,7 @@ class Finding:
 def _read(root: Path, relative: Path) -> tuple[str | None, Finding | None]:
     path = root / relative
     try:
-        return path.read_text(encoding="utf-8"), None
+        return path.read_text(encoding="utf-8-sig"), None
     except OSError as exc:
         return None, Finding(
             Reason.SOURCE_UNREADABLE,
@@ -296,25 +341,453 @@ def detect_no_inside_vantage(collector: str, runner_tree: ast.AST) -> Finding | 
     )
 
 
-def detect_no_induced_failure(runner_tree: ast.AST) -> Finding | None:
-    """Item 8 is unreachable unless something provokes a real failure.
+def _call_name(node: ast.Call) -> str | None:
+    return getattr(node.func, "id", None) or getattr(node.func, "attr", None)
 
-    Detected by the ABSENCE of a call to the declared provocation seam rather
-    than by pattern-matching arbitrary code. A detector that accepted any
-    `raise` would be satisfied by every error path the runner already has, none
-    of which the apply path meets.
+
+def _expr_calls(node: ast.AST) -> set[str]:
+    """Names called by an expression, NOT descending into lambdas (a lambda body
+    runs only if the lambda is called, so its calls are not live here)."""
+    found: set[str] = set()
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, ast.Lambda):
+            continue
+        if isinstance(current, ast.Call) and (name := _call_name(current)):
+            found.add(name)
+        pending.extend(ast.iter_child_nodes(current))
+    return found
+
+
+def _constant_truth(test: ast.expr) -> bool | None:
+    """The truth of a constant test, including `not <constant>`, else None."""
+    if isinstance(test, ast.Constant):
+        return bool(test.value)
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        inner = _constant_truth(test.operand)
+        return None if inner is None else not inner
+    return None
+
+
+def _block_calls(statements: list[ast.stmt]) -> set[str]:
+    """Names called by statements that can run.
+
+    Statements after a `return`/`raise`/`continue`/`break` in the same block,
+    the dead branch of a constant `if`, and nested definitions (which run only
+    when called, and are their own entries) are not counted.
     """
-    for node in ast.walk(runner_tree):
-        if isinstance(node, ast.Call):
-            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
-            if name == PROVOCATION_SEAM:
-                return None
+    found: set[str] = set()
+    for statement in statements:
+        found |= _statement_calls(statement)
+        if isinstance(statement, ast.Return | ast.Raise | ast.Continue | ast.Break):
+            break
+    return found
+
+
+def _statement_calls(statement: ast.stmt) -> set[str]:
+    if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+        return set()
+    if isinstance(statement, ast.If):
+        truth = _constant_truth(statement.test)
+        branch = (
+            statement.body
+            if truth is True
+            else statement.orelse
+            if truth is False
+            else None
+        )
+        found = _expr_calls(statement.test)
+        if branch is not None:
+            return found | _block_calls(branch)
+        return found | _block_calls(statement.body) | _block_calls(statement.orelse)
+    if isinstance(statement, ast.While) and _constant_truth(statement.test) is False:
+        return _expr_calls(statement.test) | _block_calls(statement.orelse)
+    found: set[str] = set()
+    for _, value in ast.iter_fields(statement):
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, ast.stmt):
+                continue  # handled as a block below
+            if isinstance(item, ast.excepthandler | ast.match_case):
+                found |= _block_calls(item.body)
+            elif isinstance(item, ast.AST):
+                found |= _expr_calls(item)
+        if (
+            isinstance(value, list)
+            and value
+            and all(isinstance(i, ast.stmt) for i in value)
+        ):
+            found |= _block_calls(value)
+    return found
+
+
+def _live_call_names(tree: ast.AST, entry: str) -> set[str] | None:
+    """Every name called on some path from function `entry`, or None if absent.
+
+    NAME-based, so a method and a function sharing a name are conflated: that
+    errs towards accepting, which is the limit of a static check and is why the
+    behavioural tests exist. What it does refuse is a seam that is merely
+    PRESENT: in a function nothing reaches, after a `return`/`raise`, or under a
+    constant-false `if`.
+    """
+    functions: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            functions.setdefault(node.name, set()).update(_block_calls(node.body))
+    if entry not in functions:
+        return None
+    reached: set[str] = set()
+    pending = [entry]
+    called: set[str] = set()
+    while pending:
+        name = pending.pop()
+        if name in reached:
+            continue
+        reached.add(name)
+        called |= functions.get(name, set())
+        pending.extend(n for n in functions.get(name, ()) if n in functions)
+    return called
+
+
+def detect_no_induced_failure(trees: dict[Path, ast.AST]) -> Finding | None:
+    """Item 8 needs the ruled two-target path, all four pieces, REACHABLE.
+
+    * the baseline tool calls the provocation and the foreign seeding (the
+      second is the vacuity guard: a restoration comparison over no foreign
+      rules proves nothing);
+    * the target session drives the negative compensation window;
+    * the launcher records the compensation row.
+
+    "Reachable" is chosen over "present": each seam must be called on a path
+    from the file's entry (`main`, or `drive` for the launcher), by name, with
+    statements after a return/raise and constant-false branches excluded. A
+    dead call no longer clears it. This is still static: a reachable call that
+    does the wrong thing is caught by `tests/unit/test_lane3_negative_baseline.py`,
+    not here.
+    """
+    required = (
+        (BASELINE, PROVOCATION_SEAM, "the baseline tool does not provoke"),
+        (BASELINE, SEEDING_SEAM, "the baseline tool does not seed foreign rules"),
+        (TARGET_SESSION, NEGATIVE_WINDOW_SEAM, "no negative compensation window"),
+        (LAUNCHER, ROW8_SEAM, "the launcher records no compensation row"),
+    )
+    missing = []
+    for path, seam, why in required:
+        if path not in trees:
+            continue
+        live = _live_call_names(trees[path], ENTRYPOINTS[path])
+        if live is None or seam not in live:
+            missing.append((path, f"{why} on any path from {ENTRYPOINTS[path]}()"))
+    if not missing:
+        return None
     return Finding(
         Reason.NO_INDUCED_FAILURE,
-        f"the runner calls no {PROVOCATION_SEAM}(), so nothing induces a "
-        "condition the apply path cannot satisfy, `transaction.rolled_back` has "
-        "no reachable non-None value, and item 8 caps the lane at 15 of 16",
-        (str(RUNNER),),
+        "item 8's ruled path is incomplete, so `transaction.rolled_back` has no "
+        "reachable non-None value and item 8 caps the lane at 15 of 16: "
+        + "; ".join(why for _, why in missing),
+        tuple(sorted({str(path) for path, _ in missing})),
+    )
+
+
+def _doc_nodes(tree: ast.AST) -> set[int]:
+    """Docstring constants: prose, never executed, so not scanned as strings."""
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(
+            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+        ):
+            body = node.body
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                ids.add(id(body[0].value))
+    return ids
+
+
+def _folded_strings(node: ast.AST) -> str | None:
+    """A constant string built by `+`, so `"provoke_" + "apply_failure"` is seen."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _folded_strings(node.left), _folded_strings(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+_TOKEN = re.compile(r"[A-Za-z0-9_]+")
+
+
+def _names_a_needle(text: str) -> bool:
+    """EXACT identifier tokens only: `inert_rules` and `my_inert_rule_x` are not
+    `inert_rule`, while `scripts/lane3_negative_baseline.py` and a `+` fold of
+    `"provoke_" + "apply_failure"` are."""
+    needles = {*SEEDING_SEAMS, BASELINE_NAME}
+    return bool(needles & set(_TOKEN.findall(text)))
+
+
+def _seeding_hits(path: Path, tree: ast.AST, *, runtime: bool = True) -> list[str]:
+    """Every way a file can name or reach a seeding seam or the baseline tool.
+
+    `runtime=True` (the import closure of the runtime) also refuses the
+    introspection and dynamic-import escapes; `runtime=False` (every other
+    script) refuses only references to the seams and the baseline tool.
+    """
+    docs = _doc_nodes(tree)
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        line = f"{path}:{getattr(node, 'lineno', 0)}"
+        if isinstance(node, ast.Call) and (
+            _call_name(node) in SEEDING_SEAMS
+            # bare names only: `re.compile` is not the builtin
+            or (
+                runtime
+                and isinstance(node.func, ast.Name)
+                and node.func.id in DYNAMIC_ESCAPES
+            )
+        ):
+            hits.append(line)
+        elif isinstance(node, ast.Attribute) and (
+            node.attr in SEEDING_SEAMS
+            or (runtime and node.attr in INTROSPECTION_ATTRIBUTES)
+            or (
+                runtime
+                and node.attr == "modules"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "sys"
+            )
+        ):
+            hits.append(line)
+        elif isinstance(node, ast.Name) and (
+            node.id in SEEDING_SEAMS
+            or (
+                runtime
+                and (node.id in DYNAMIC_ESCAPES or node.id in INTROSPECTION_NAMES)
+            )
+        ):
+            hits.append(line)
+        elif isinstance(node, ast.Import | ast.ImportFrom):
+            module = getattr(node, "module", None) or ""
+            names = [a.name for a in node.names]
+            if runtime and (
+                {"importlib", "runpy"} & set(module.split("."))
+                or any(n.split(".")[0] in {"importlib", "runpy"} for n in names)
+            ):
+                hits.append(line)
+            if BASELINE_NAME in module.split(".") or any(
+                BASELINE_NAME in n.split(".") for n in names
+            ):
+                hits.append(line)
+            if any(n.split(".")[-1] in SEEDING_SEAMS for n in names):
+                hits.append(line)
+            if module.split(".")[0] == SEAM_DEFINER and "*" in names:
+                hits.append(line)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if id(node) not in docs and _names_a_needle(node.value):
+                hits.append(line)
+        elif isinstance(node, ast.BinOp):
+            folded = _folded_strings(node)
+            if folded is not None and _names_a_needle(folded):
+                hits.append(line)
+    return hits
+
+
+def _local_imports(tree: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.split(".")[0])
+    return names
+
+
+def runtime_closure(
+    root: Path, trees: dict[Path, ast.AST]
+) -> tuple[dict[Path, ast.AST], list[Finding]]:
+    """The scripts-local import closure of `LANE3_RUNTIME`, parsed.
+
+    The definer (`lane3_provocation`) and the baseline tool are not scanned: the
+    first IS the definition, the second is the one permitted caller (and is
+    refused as an import by everyone else).
+    """
+    closure: dict[Path, ast.AST] = {}
+    findings: list[Finding] = []
+    pending = [p for p in LANE3_RUNTIME if p in trees]
+    seen: set[Path] = set()
+    while pending:
+        relative = pending.pop()
+        if relative in seen:
+            continue
+        seen.add(relative)
+        tree = trees.get(relative)
+        if tree is None:
+            text, error = _read(root, relative)
+            if text is None:
+                findings.append(error)  # type: ignore[arg-type]
+                continue
+            try:
+                tree = ast.parse(text)
+            except SyntaxError as exc:
+                findings.append(
+                    Finding(
+                        Reason.SOURCE_UNREADABLE,
+                        f"{relative} does not parse ({exc})",
+                        (str(relative),),
+                    )
+                )
+                continue
+        closure[relative] = tree
+        for name in _local_imports(tree):
+            candidate = Path("scripts") / f"{name}.py"
+            if name in (SEAM_DEFINER, BASELINE_NAME):
+                continue
+            if (root / candidate).exists():
+                pending.append(candidate)
+    return closure, findings
+
+
+def _tracked_files(root: Path) -> list[Path] | None:
+    """`git ls-files scripts .github`, or None when git cannot answer.
+
+    This is the module's ONE subprocess: a fixed argv, no shell, no input, and
+    only the list of tracked file names is read. Every `GIT_*` variable is
+    removed from the environment first, so an inherited `GIT_DIR`,
+    `GIT_WORK_TREE` or `GIT_INDEX_FILE` cannot redirect the answer to another
+    repository. The caller still decides whether to TRUST the list (see
+    `repo_wide_hits`): a git answer is advice, not evidence.
+    """
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--", "scripts", ".github"],
+            capture_output=True,
+            check=False,
+            timeout=30,
+            env=environment,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    names = done.stdout.decode("utf-8", "surrogateescape").split("\0")
+    return [Path(name) for name in names if name]
+
+
+def _walked_files(root: Path) -> list[Path]:
+    """Every file under `scripts` and `.github`, skipping only `__pycache__`.
+
+    Dot-directories are NOT skipped: this is the fail-closed path, taken when
+    git is unavailable or its answer is not trusted, so a helper hidden in
+    `scripts/.prep/` is judged like any other. (A local `scripts/.venv` will
+    therefore refuse here, which is acceptable.)
+    """
+    found: list[Path] = []
+    for top in ("scripts", ".github"):
+        for path in sorted((root / top).rglob("*")):
+            if path.is_file() and "__pycache__" not in path.relative_to(root).parts:
+                found.append(path.relative_to(root))
+    return found
+
+
+def repo_wide_hits(
+    root: Path, required: set[Path] | None = None
+) -> tuple[list[str], list[Finding]]:
+    """Seam and baseline-tool references anywhere under `scripts/` and `.github/`.
+
+    The import closure only follows imports, so a NEW helper that seeds and is
+    shelled out to from the runtime would escape it. Allow-list instead: only
+    `SEAM_OWNERS` may name the seams or the baseline tool, in any `scripts/**/*.py`
+    (AST: calls, attributes, names, imports, strings), and no `scripts/**/*.sh`
+    or `.github/**` text may name them at all. Text is matched on identifier
+    boundaries, so `inert_rules` is not `inert_rule`. Only tracked files are
+    judged (`git ls-files`), but that list is TRUSTED only if it contains every
+    file in `required` (the runtime closure and the seam owners); a partial or
+    redirected answer falls back to a full walk that skips only `__pycache__`.
+    Python is parsed from BYTES, so a BOM or a coding declaration is honoured.
+    """
+    hits: list[str] = []
+    findings: list[Finding] = []
+    files = _tracked_files(root)
+    if files is None or not ({*SEAM_OWNERS, *(required or ())} <= set(files)):
+        files = _walked_files(root)
+    needles = (*SEEDING_SEAMS, BASELINE_NAME)
+    pattern = re.compile(
+        "(?<![A-Za-z0-9_])(?:" + "|".join(map(re.escape, needles)) + ")(?![A-Za-z0-9_])"
+    )
+    for relative in sorted(files):
+        if "__pycache__" in relative.parts:
+            continue
+        path = root / relative
+        top = relative.parts[0]
+        if top == "scripts" and relative.suffix == ".py":
+            if relative in SEAM_OWNERS:
+                continue
+            try:
+                tree = ast.parse(path.read_bytes())
+            except (OSError, SyntaxError, ValueError) as exc:
+                findings.append(
+                    Finding(
+                        Reason.SOURCE_UNREADABLE,
+                        f"{relative} could not be parsed ({type(exc).__name__}); a "
+                        "script this record cannot read cannot be shown not to seed",
+                        (str(relative),),
+                    )
+                )
+                continue
+            hits.extend(_seeding_hits(relative, tree, runtime=False))
+        elif (top == "scripts" and relative.suffix == ".sh") or top == ".github":
+            try:
+                body = path.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if pattern.search(body):
+                hits.append(str(relative))
+    return hits, findings
+
+
+def detect_runner_seeds(
+    closure: dict[Path, ast.AST], extra: list[str] | None = None
+) -> Finding | None:
+    """No Lane 3 runtime module may seed, provoke, or reach the baseline tool.
+
+    Scans the whole scripts-local import closure of the runtime (about 32
+    modules), not five named files, so a re-export through a helper such as
+    `lane3_target_runner` cannot hide it. Refuses: a call, attribute, name or
+    import of a seam under any alias; `import *` from the definer; any import
+    of the baseline tool; any non-docstring string (or constant `+` fold)
+    containing a seam name or the baseline tool's name (`getattr`,
+    `__dict__`, `subprocess` of the tool); and `exec`/`eval`/`compile`/
+    `__import__`/`importlib`/`runpy`, and the introspection routes
+    `__globals__`, `__dict__`, `__doc__`, `sys.modules`, `vars`, `globals`.
+    Comments are not code and are not scanned. The same seam and baseline-tool
+    references are also refused in every other `scripts/**/*.py`, and in any
+    `scripts/**/*.sh` or `.github/**` text (see `repo_wide_hits`).
+
+    LIMITS, stated rather than implied. This is a drift guard, not a sandbox:
+    a determined author can still build a name at runtime through
+    `"".join(...)`, an f-string, `bytes.decode()`, or a computed attribute path,
+    and none of that is detected (only literal strings and `+` folds are). The
+    four-piece reachability check resolves calls by NAME, so a dead method that
+    shares a name with a live call (`_Dead.observe` beside `effects.observe()`)
+    is over-accepted, as is a runtime-impossible guard that is not a constant.
+    Those residuals are covered by the behavioural tests, by review, and by the
+    fact that anyone able to defeat the check can edit it.
+    """
+    hits: list[str] = list(extra or [])
+    for path, tree in closure.items():
+        hits.extend(_seeding_hits(path, tree))
+    if not hits:
+        return None
+    return Finding(
+        Reason.RUNNER_SEEDS,
+        "a Lane 3 runtime module seeds, provokes or reaches the baseline tool. "
+        f"The ruling is `No Runner seeding`; that belongs to {BASELINE}, "
+        "before the lease handoff",
+        tuple(sorted(set(hits))),
     )
 
 
@@ -383,27 +856,40 @@ def assess(root: Path) -> dict[str, object]:
     runner, runner_error = _read(root, RUNNER)
     findings.extend(f for f in (collector_error, runner_error) if f is not None)
 
-    runner_tree: ast.AST | None = None
-    if runner is not None:
+    trees: dict[Path, ast.AST] = {}
+    for relative in dict.fromkeys((BASELINE, *LANE3_RUNTIME)):
+        if relative == RUNNER:
+            text, error = runner, None  # already read, and any error recorded
+        else:
+            text, error = _read(root, relative)
+        if text is None:
+            findings.append(error)
+            continue
         try:
-            runner_tree = ast.parse(runner)
+            trees[relative] = ast.parse(text)
         except SyntaxError as exc:
             findings.append(
                 Finding(
                     Reason.SOURCE_UNREADABLE,
-                    f"{RUNNER} does not parse ({exc}). A source that cannot be "
+                    f"{relative} does not parse ({exc}). A source that cannot be "
                     "read cannot be judged capable",
-                    (str(RUNNER),),
+                    (str(relative),),
                 )
             )
+    runner_tree = trees.get(RUNNER)
 
     if collector is not None:
         findings.append(detect_far_end_sentinel(collector))
     if collector is not None and runner_tree is not None:
         findings.append(detect_service_state_asserted(collector, runner_tree))
         findings.append(detect_no_inside_vantage(collector, runner_tree))
+    findings.append(detect_no_induced_failure(trees))
+    closure, closure_findings = runtime_closure(root, trees)
+    findings.extend(closure_findings)
+    extra, extra_findings = repo_wide_hits(root, set(closure))
+    findings.extend(extra_findings)
+    findings.append(detect_runner_seeds(closure, extra))
     if runner_tree is not None:
-        findings.append(detect_no_induced_failure(runner_tree))
         findings.append(detect_compose_identity_unused(runner_tree))
 
     reasons = [f for f in findings if f is not None]

@@ -835,6 +835,12 @@ SCRIPT_CANONICALIZING_MODULES: dict[str, int] = {
     # through ONE helper (`_canonical_json`). Read-only disposable tooling; it
     # writes no Foundation plan, lease, release or package-owned store.
     "billing_opening_assembly_drafter.py": 1,
+    # `lane3.negative-baseline.v1`: an informational, value-free local record of
+    # the pre-lease negative-target baseline, rendered once by `render_record`
+    # (stdout and the 0600 `--out` file). Owned by lane3_negative_baseline.py;
+    # it writes no Foundation plan, lease, release or package-owned store, and
+    # offline N6 re-derives the baseline rather than trusting it.
+    "lane3_negative_baseline.py": 1,
 }
 
 
