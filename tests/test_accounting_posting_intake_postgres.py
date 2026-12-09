@@ -31,7 +31,7 @@ ROW = (
     "minor_units,disposition,payload,state,waiting_reason,refusal_reason,"
     "resolved_at) VALUES (:id,:t,:o,:k,:d,:v,:fp,:cd,'p','[\"1\"]'::jsonb,"
     "now(),now(),current_date,'NGN',2,'post','{}'::jsonb,:s,:w,:r,"
-    "CASE WHEN :s IN ('posted','no_posting','refused') THEN now() END)"
+    "CASE WHEN CAST(:term AS boolean) THEN now() END)"
 )
 
 
@@ -59,6 +59,7 @@ def _insert(
             "fp": "a" * 64,
             "cd": "b" * 64,
             "s": state,
+            "term": state in {"posted", "no_posting", "refused"},
             "w": waiting,
             "r": refusal,
         },
@@ -88,7 +89,7 @@ def test_rows_are_never_deleted_and_evidence_is_immutable(migrated_finance) -> N
     for column, value in (
         ("consequence_digest", "'" + "c" * 64 + "'"),
         ("document_id", "'other'"),
-        ("payload", "'{\"x\":1}'::jsonb"),
+        ("payload", "'{\"x\": 1}'::jsonb"),
         ("business_date", "current_date + 1"),
     ):
         _fails(
@@ -189,7 +190,10 @@ def test_check_constraints_and_source_identity(migrated_finance) -> None:
     with engine.connect() as conn, pytest.raises(DBAPIError, match="source_identity"):
         with conn.begin():
             _insert(conn, tenant, document="dup")
-    with engine.connect() as conn, pytest.raises(DBAPIError, match="waiting_reason"):
+    with (
+        engine.connect() as conn,
+        pytest.raises(DBAPIError, match="posting_intake_rows_waiting"),
+    ):
         with conn.begin():
             _insert(conn, tenant, document="bad", state="received", waiting="x")
     engine.dispose()
