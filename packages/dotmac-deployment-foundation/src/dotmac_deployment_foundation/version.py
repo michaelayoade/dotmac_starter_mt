@@ -203,6 +203,6 @@ from typing import Final
 #: `make deployment-check` is what fails if it was not. The digest recorded in
 #: a candidate receipt is a historical fact about THAT build and is not
 #: re-derived from this tree, so a re-render never invalidates one.
-VERSION: Final = "0.4.0a1"
+VERSION: Final = "0.4.0a2"
 
 __all__ = ["VERSION"]
