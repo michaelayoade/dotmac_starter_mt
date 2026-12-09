@@ -11,7 +11,8 @@ an independently released caller binds to a pinned published contract, with a
 non-vacuous binding), and 2026-11-03 (§ 14 below, a bounded exception to § 2
 for two named composition packages; approved by Michael), and 2026-11-18
 (§ 15 below, one Integrator deployment per application; approved by Michael
-as decisions D1-D13 of the topology options paper). Every amendment
+as decisions D1-D13 of the topology options paper), and 2026-12-07 (§ 14.6
+S15 posting package withdrawn; accepted on merge, approved by Michael). Every amendment
 is a dated addition; no earlier text is rewritten, and where a later section
 supersedes an earlier framing it says so by name.
 **Date:** 2026-08-13
@@ -980,3 +981,26 @@ transfer of the `outbound_transport` baseline from 0 to 1 retires to
 the baseline then returns to 0 with cutover evidence. Academy A4 (the transport switch onto `dotmac-delivery-smtp`) lowers Academy's `outbound_transport` count in the same change, with cutover evidence; that is the paired half of this transfer. The Starter S1 condition is not met until the
 Starter baseline is back at 0. Governance ADR 0011 (its
 2026-11-18 amendment) records the same.
+
+## Amendment, 2026-12-07 (§ 14.6): the S15 posting package is withdrawn
+
+**Status of this amendment:** Proposed in this change and accepted on merge;
+approved by Michael 2026-12-07. The authoritative text is the 2026-12-07
+amendment in ADR-0020.
+
+- The **S15 posting package** row in the § 14.6 composition table is withdrawn.
+  An ERP deployment may compose `dotmac-billing` (billing only) for ERP-native
+  receivables, so "ERP never installs the `dotmac-billing` distribution" no
+  longer holds.
+- Billing's facts reach the ledger as account-free posting consequences
+  conforming to `accounting.posting.consequence.v1`, an intake schema owned by
+  `dotmac-accounting`.
+- **Superseded:** § 14.6's "Owner of the schema" bullet (Billing authors it) and
+  its "ERP side" bullet (the ERP package pins the schema as data). Accounting
+  owns the intake schema, and Billing conforms to it.
+- § 14.3 (a composition package may not own balances, retry tables or attempts)
+  covers composition packages only. Accounting is a module, so its intake rows,
+  waiting rows and retry job are its own state and not a § 14.3 breach.
+- **Stands:** `.vN` versioning (a published version is never redefined) and "no
+  second envelope". The Integrator capability shape of the Sub-to-ERP transport
+  is left to that transport's own amendment.
