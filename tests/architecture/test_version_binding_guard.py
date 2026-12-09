@@ -203,84 +203,39 @@ def _bindings(version: str, purpose: str = "candidate"):
 # ── the real-target ADMIT (ADR 0034) ────────────────────────────────────────
 
 
-def test_the_version_this_tree_declares_is_refused_for_release() -> None:
-    """The half a planted refusal cannot substitute for — and the assertion
-    this test used to make (`assert not found`) was WRONG the day it was
-    measured against `main`: the declared version is `0.4.0a1`, which is
-    exactly the coordinate `spent_identity_bindings` now refuses.
+def test_the_version_this_tree_declares_is_admitted_while_a1_stays_refused() -> None:
+    """The real-target ADMIT (ADR 0034), after the a2 allocation.
 
-    Read from `pyproject.toml` rather than hard-coded: this is the assertion
-    that keeps the guard and the tree from drifting. If someone re-declares a
-    version that is published or CONSUMED — the exact mistake that produced
-    `0.3.0a2`'s two contracts — this fails here rather than at a dispatch six
-    weeks later.
+    This tree declares `0.4.0a2`, which is allocated and unbuilt: it has no
+    receipt, no tag and no spent-identity row, so the guard ADMITS it for both
+    purposes. That is the ordinary state of a freshly declared name and not a
+    silenced guard, which is why the spent predecessor is asserted in the same
+    test: `0.4.0a1` (built once, unrecorded, drifted) is still REFUSED for both
+    purposes by `spent_identity_bindings`, offline, whatever this tree declares.
 
-    Before 2026-09-06 this test asserted the OPPOSITE — that the declared
-    version was ADMITTED for release — and said so honestly: "the record-only
-    guard still sees it as unbuilt and admits both purposes because its
-    candidate receipt never entered the tree... it must not be cited as
-    authority to build or release 0.4.0a1". That was a correct description of
-    a guard with a real hole in it, not a passing test to be proud of. Closing
-    the hole means this assertion FLIPS along with it — a guard that still
-    admitted the declared version after `spent_identity_bindings` existed would
-    mean the new source was never actually wired into `all_bindings`.
-
-    `0.3.0a5` walked the whole cycle inside a single day and is worth reading as
-    the complete state machine for the ORDINARY case (a real candidate build
-    followed by a real disposition). Declared and unbuilt: both purposes
-    admitted. BUILT on 2026-09-03: the candidate purpose began refusing a
-    SECOND build while release still admitted, because publishing the exact
-    bytes a candidate lane built is the correct release path. SUPERSEDED the
-    same day: release refuses too, by the disposition record that says why.
-    `0.4.0a1` never had that ordinary path available — its receipt never
-    reached this repository — which is exactly why it needed a FOURTH source
-    rather than a disposition that has no receipt to anchor to.
+    The declared version is pinned by name so that a later bump moves the
+    coordinate under test deliberately rather than silently. Read the history of
+    this test in git: before the allocation it asserted that the declared
+    `0.4.0a1` was refused, which was the correct measurement of that tree.
     """
     declared = _declared_version()
-    assert declared == "0.4.0a1", (
-        "this test's docstring and its sibling below both narrate the "
-        "0.4.0a1 spent-identity coordinate by name; a version bump changes "
-        "which coordinate is under test and must be reflected here, not "
+    assert declared == "0.4.0a2", (
+        "this test narrates the 0.4.0a2 allocation by name; a version bump "
+        "changes which coordinate is under test and must be reflected here, not "
         "silently inherited"
     )
-    found = _bindings(declared, purpose="release")
-    assert found, (
-        f"{FACILITY} declares {declared}, which is a SPENT identity with no "
-        "ordinary lifecycle record (built once, unrecorded, then drifted — "
-        "see docs/inventories/spent-version-identities.json) and must be "
-        "refused for release"
-    )
-    assert any(binding.kind.startswith("spent identity") for binding in found), (
-        "refused, but not by the spent-identity record that actually says "
-        "why: " + "; ".join(str(binding) for binding in found)
-    )
-
-
-def test_the_version_this_tree_declares_is_refused_for_a_candidate_build() -> None:
-    """The candidate-purpose sibling of the test above. Before 2026-09-06 this
-    test (`test_the_declared_version_has_no_candidate_artifact_yet`) asserted
-    only the absence of a `candidate artifact` binding — true then and still
-    true now, since `0.4.0a1`'s receipt never entered this repository. That
-    narrower assertion is preserved below as
-    `test_the_declared_version_still_has_no_candidate_artifact_receipt`,
-    because it is a different and still-true fact: the guard refuses this
-    version NOT because a receipt exists, but because a `spent identity`
-    record does. Conflating the two kinds would make the reason
-    unfalsifiable — a hand-written `0.4.0a1` receipt would then look identical
-    to today's actual state, which is precisely the shape
-    `test_the_declared_version_still_has_no_candidate_artifact_receipt`'s
-    "READ THIS BEFORE" paragraph existed to prevent.
-    """
-    declared = _declared_version()
-    found = _bindings(declared, purpose="candidate")
-    assert found, (
-        f"{FACILITY} declares {declared}, a spent identity, and must be "
-        "refused for a first candidate build too"
-    )
-    assert any(binding.kind.startswith("spent identity") for binding in found), (
-        "refused, but not by the spent-identity record: "
-        + "; ".join(str(binding) for binding in found)
-    )
+    for purpose in ("release", "candidate"):
+        assert not _bindings(declared, purpose=purpose), (
+            f"{FACILITY} declares {declared}, allocated and unbuilt, and must be "
+            f"admitted for {purpose}: "
+            + "; ".join(str(binding) for binding in _bindings(declared, purpose))
+        )
+        found = _bindings("0.4.0a1", purpose=purpose)
+        assert found, f"0.4.0a1 is spent and must be refused for {purpose}"
+        assert any(binding.kind.startswith("spent identity") for binding in found), (
+            "refused, but not by the spent-identity record that actually says "
+            "why: " + "; ".join(str(binding) for binding in found)
+        )
 
 
 def test_the_declared_version_still_has_no_candidate_artifact_receipt() -> None:
@@ -347,8 +302,8 @@ def test_the_declared_version_is_not_a_SPENT_BY_BYTES_name() -> None:
     correct state — the failure this test exists to catch is a version going
     BACKWARD to reuse an artifact-spent name, not a version resting at its own
     already-spent-by-drift identity. `test_the_version_this_tree_declares_is_
-    refused_for_release` and its candidate sibling are where that second fact
-    is asserted, directly, by name.
+    admitted_while_a1_stays_refused` is where that second fact is asserted,
+    directly, by name (the tree has since moved to `0.4.0a2`).
     """
     declared = _declared_version()
     assert declared not in PUBLISHED
