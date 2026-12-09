@@ -614,16 +614,29 @@ def _kernel_tag_serials() -> set[int]:
 def _public_exports(source: str) -> set[str]:
     """Read the explicit public contract without importing released code."""
     tree = ast.parse(source)
-    bound = {
-        alias.asname or alias.name
-        for node in tree.body
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        for alias in node.names
-    } | {
-        node.name
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-    }
+    bound = (
+        {
+            alias.asname or alias.name
+            for node in tree.body
+            if isinstance(node, ast.Import | ast.ImportFrom)
+            for alias in node.names
+        }
+        | {
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        }
+        | {
+            # module-level constants a published ``__all__`` may legitimately name
+            target.id
+            for node in tree.body
+            if isinstance(node, ast.Assign | ast.AnnAssign)
+            for target in (
+                node.targets if isinstance(node, ast.Assign) else [node.target]
+            )
+            if isinstance(target, ast.Name)
+        }
+    )
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
             isinstance(target, ast.Name) and target.id == "__all__"
@@ -789,7 +802,10 @@ def test_engine_free_transaction_import_floor_is_the_first_tag_that_ships_it(
     # A consumer that also imports a LATER public surface floors at the later
     # surface's first tag; every surface's tag is still derived, never typed.
     later = LATER_SURFACES_RAISING_THE_FLOOR.get(distribution, ())
-    for path in later:
+    for entry in later:
+        # ``path`` or ``path::Symbol,Symbol``: the latter names the public
+        # symbols whose first tag sets the floor in an older, existing module.
+        path = entry.partition("::")[0]
         # A later surface raises the floor only while it is actually imported;
         # a dropped import must not keep a needlessly raised floor passing.
         dotted = path.split("/src/", 1)[1].removesuffix(".py").replace("/", ".")
@@ -805,7 +821,15 @@ def test_engine_free_transaction_import_floor_is_the_first_tag_that_ships_it(
     expected = max(
         (
             transaction_floor,
-            *(_first_published_kernel_tag_containing(path) for path in later),
+            *(
+                _first_published_kernel_tag_containing(
+                    entry.partition("::")[0],
+                    public_symbols=frozenset(
+                        part for part in entry.partition("::")[2].split(",") if part
+                    ),
+                )
+                for entry in later
+            ),
         ),
         key=lambda version: int(version.rsplit("a", 1)[1]),
     )
@@ -828,6 +852,12 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
     # a111 together with `ModuleManifest.runtime_requires`.
     "dotmac-access-admin": (
         "packages/dotmac-kernel/src/dotmac_kernel/identity_admin.py",
+    ),
+    # The posting-rule and timing commands read settings with
+    # `settings_resolver.resolve_strict` (an existing module; the symbol first
+    # ships in a105), so the symbol, not the path, sets the floor.
+    "dotmac-accounting": (
+        "packages/dotmac-kernel/src/dotmac_kernel/settings_resolver.py::resolve_strict",
     ),
 }
 
