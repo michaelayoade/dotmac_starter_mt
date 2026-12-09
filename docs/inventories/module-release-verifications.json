@@ -1759,6 +1759,44 @@
           "sha256": "cc4f226d7e3861fb26e4f633dd0d403d23684ae9c81cf46299cddd5362be409b"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-money-flows",
+      "version": "0.1.0a5",
+      "tag": "dotmac-money-flows-v0.1.0a5",
+      "tag_object": "907faf95685d9131c356faf09f9ac7b5066038c0",
+      "peeled_commit": "1a902b43c03e20c736837358170f8ba90df7e52e",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_money_flows-0.1.0a5-py3-none-any.whl": "dcc854a81832ab3ff8bd73c417c52404759150b3868bf9d676555674549f8ca3"
+      },
+      "verification_run_id": "48098638632",
+      "source_run_id": "48098638632",
+      "release_authority_digest": "sha256:b08d6b2e14da7d60d4d2bf2cf05698386041864983af882b048b31c370edb6a2",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_billing-0.1.0a16-py3-none-any.whl",
+          "sha256": "3dbaa3024d604f7b060ec494d22f4e9e1cec6469fd9aa2dca248206bd904c995"
+        },
+        {
+          "filename": "dotmac_collections-0.1.0a4-py3-none-any.whl",
+          "sha256": "190ae620b002ff0499451d843632d3ca6acfbd958bc45792d931fa56c087a529"
+        },
+        {
+          "filename": "dotmac_kernel-0.1.0a111+dev-py3-none-any.whl",
+          "sha256": "cc4f226d7e3861fb26e4f633dd0d403d23684ae9c81cf46299cddd5362be409b"
+        },
+        {
+          "filename": "dotmac_payments-0.1.0a4-py3-none-any.whl",
+          "sha256": "40acbcd78c0588b2159ce400c119f30d47d459314ad09df5fcb32d32ca3601b9"
+        },
+        {
+          "filename": "dotmac_service_access_policy-0.1.0a2-py3-none-any.whl",
+          "sha256": "e500034480ba113a0329a1deee860d48c2bf0e7145c6cbc1f438f224a813c692"
+        }
+      ]
     }
   ]
 }
