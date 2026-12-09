@@ -510,3 +510,27 @@ def test_the_script_capability_check_bites_on_each_plant(old: str, new: str) -> 
     assert not (
         len(found) == 1 and found[0] == CANONICAL_CAPABILITY_STEP
     ), "a weakened preflight phase still matched the pinned canonical step"
+
+
+def test_the_legacy_workflow_refuses_immediately_after_its_capability_step() -> None:
+    """Q2 (2026-12-07): the capability record now reads `capable` for the
+    two-target path, which this controller-half lane does not run (its runner
+    records item 8 `BLOCKED` by design). So `preflight` must refuse right after
+    the capability step, before `require_runner.py`, unconditionally.
+    """
+    workflow = yaml.safe_load(EXPOSURE_REHEARSAL_WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["preflight"]["steps"]
+    names = [step.get("name", "") for step in steps]
+    capability = next(i for i, n in enumerate(names) if "cannot produce" in n)
+    refusal = names.index(
+        "Refuse the legacy lane; Lane 3 runs through its admitted path"
+    )
+    assert refusal == capability + 1
+    step = steps[refusal]
+    assert "if" not in step and "continue-on-error" not in step
+    assert step["run"].rstrip().endswith("exit 1")
+    assert ".github/lane3-execution.json" in step["run"]
+    runner_step = next(
+        i for i, s in enumerate(steps) if "require_runner" in s.get("run", "")
+    )
+    assert refusal < runner_step

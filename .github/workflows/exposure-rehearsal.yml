@@ -125,6 +125,18 @@ jobs:
         run: |
           bash scripts/lane3_rehearse.sh preflight
 
+      # This legacy controller-half lane is not the admitted Lane 3 path. The
+      # capability record above now reads `capable` for the TWO-TARGET path
+      # (pre-lease negative baseline + E7 launcher/target session), and this
+      # file's runner still records item 8 as BLOCKED by design. Passing its
+      # preflight would make the record untrue for this consumer, so it refuses
+      # here, immediately, before any runner is queried or host lease held.
+      # (Michael, Q2, 2026-12-07. Full retirement, R1, stays on hold.)
+      - name: Refuse the legacy lane; Lane 3 runs through its admitted path
+        run: |
+          echo "::error::exposure-rehearsal.yml is the legacy controller-half lane and no longer runs. Lane 3 is admitted only through .github/lane3-execution.json." >&2
+          exit 1
+
       # Preserved whatever the verdict, because a refusal is the more useful
       # record of the two: it names which reasons blocked this revision, and the
       # next attempt is measured against it rather than against a recollection.
