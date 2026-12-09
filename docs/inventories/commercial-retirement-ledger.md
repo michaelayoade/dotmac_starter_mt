@@ -230,6 +230,9 @@ than its name implies.
 **ERP retires nothing to any of the four modules.** ADR-0020 A6: ERP installs
 none of them.
 
+> **Superseded in part (2026-12-07):** see the 2026-12-07 amendment in ADR-0020 (ERP may compose billing; billing publishes account-free posting consequences to the accounting intake; the S15 posting package is withdrawn; closed periods default to `next_open_period`).
+
+
 | ID | Writer | Replaced by | Note |
 |---|---|---|---|
 | **ERP-COV** | `dotmac_erp:app/services/finance/coverage.py` | **the kernel coverage slice** (billing plan Stage B) | *"a separate and independently adoptable cutover"* — it is P1's coverage sub-slice, not a commercial-module row. ERP has already fixed its own `InvoiceStatus`/coverage conflation, which is why it is the port source rather than a retirement target. |

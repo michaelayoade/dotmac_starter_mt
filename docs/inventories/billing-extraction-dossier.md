@@ -379,6 +379,9 @@ billing cutover that pulled either would be the mega-module ADR-0020 rejects.
 **kernel** coverage slice (plan Stage B), a separate and independently adoptable
 cutover, and ERP installs none of the three commercial modules (ADR-0020 A6).
 
+> **Superseded in part (2026-12-07):** see the 2026-12-07 amendment in ADR-0020 (ERP may compose billing; billing publishes account-free posting consequences to the accounting intake; the S15 posting package is withdrawn; closed periods default to `next_open_period`).
+
+
 ---
 
 ## 4. The six non-conformances — corrected shape and required shadow measurement
