@@ -701,3 +701,51 @@ def test_recorded_then_recognised_variance_nets_the_suspense_to_zero(lane, varia
         fake,
     )
     assert [ln.amount for ln in voided.lines] == [-ln.amount for ln in recorded.lines]
+
+
+def test_summary_chain_is_the_documented_rule_and_pre_seal_items_are_selected():
+    import hashlib
+    import json
+
+    from dotmac_billing.posting_contract import summary_chain_digest
+    from dotmac_billing.posting_seal import pre_seal_items
+
+    items = [("f1", "1", "a" * 64), ("f2", "5", "b" * 64), ("f|3", "1", "c" * 64)]
+    expected = "0" * 64
+    for item in items:  # independent restatement of the rule
+        expected = hashlib.sha256(
+            json.dumps(
+                [expected, *item],
+                separators=(",", ":"),
+                ensure_ascii=False,
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
+    assert summary_chain_digest(items) == expected
+    assert summary_chain_digest([]) == "0" * 64
+    assert summary_chain_digest(items[::-1]) != expected  # order matters
+
+    def payload(doc, sequence, admission, window="w1"):
+        opening = (
+            None
+            if admission is None
+            else {"window_ref": window, "admission": admission}
+        )
+        return {
+            "opening": opening,
+            "sequence": sequence,
+            "source": {"document_id": doc, "version": "5", "fingerprint": "d" * 64},
+        }
+
+    chosen = pre_seal_items(
+        [
+            payload("late", ["b", "9"], "pre_seal"),
+            payload("early", ["b", "10"], "pre_seal"),  # code point order: "10" < "9"
+            payload("post", ["a"], "post_seal"),
+            payload("held", ["a"], "held_release"),
+            payload("other", ["a"], "pre_seal", window="w2"),
+            payload("plain", ["a"], None),
+        ],
+        "w1",
+    )
+    assert [c[0] for c in chosen] == ["early", "late"]

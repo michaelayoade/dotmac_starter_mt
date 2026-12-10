@@ -31,7 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -222,6 +222,25 @@ class PostingConsequence:
         return document
 
 
+CHAIN_SEED: Final = "0" * 64
+
+
+def summary_chain_digest(items: Iterable[tuple[str, str, str]]) -> str:
+    """The chain digest of a seal or window summary (accounting's rule, restated).
+
+    ``h`` starts as 64 zeros; for each ``(document_id, version, fingerprint)`` in
+    the caller's order, ``h = sha256(canonical_json([h, document_id, version,
+    fingerprint]))``. The JSON array keeps it unambiguous even if a value contains
+    a separator character.
+    """
+    chained = CHAIN_SEED
+    for document_id, version, fingerprint in items:
+        chained = hashlib.sha256(
+            canonical_json_bytes([chained, document_id, version, fingerprint])
+        ).hexdigest()
+    return chained
+
+
 def sequence_parts(
     occurred_at: datetime,
     billing_account_id: str,
@@ -254,6 +273,7 @@ __all__ = [
     "SourceIdentity",
     "canonical_instant",
     "canonical_json_bytes",
+    "summary_chain_digest",
     "digest_of",
     "sequence_parts",
 ]

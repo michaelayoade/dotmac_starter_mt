@@ -555,6 +555,12 @@ the output-tax timing setting; billing always emits both tax roles.
   mod_billing.posting_consequences` (tenant plane) in addition to the bi_0009
   closure, granted by product provisioning before the upgrade (bi_0022 issues no
   grant). Its paths touch no other new table.
+- `summarize_opening_seal(db, scope, *, window_ref)` is billing's read-only seal
+  summary (`OpeningSealSummaryV1`; `None` while unsealed or for another window): `pre_seal` consequences of the
+  window in `sequence` order chained with `summary_chain_digest`, plus the seal's
+  held partitions as ascending unique text. It structurally satisfies accounting's
+  `OpeningSealSummaryLike`; no import either way, and the source-port binding is the
+  composition's.
 - An opening message carries `{window_ref, admission}`: `pre_seal`, `post_seal`, or
   `held_release` (only the hold-admission command, for a partition the seal lists
   as held). Post-seal unwinds and inverses stay `post_seal`: a real Finance

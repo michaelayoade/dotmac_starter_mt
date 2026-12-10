@@ -6,7 +6,7 @@ from unittest import mock
 from uuid import uuid4
 
 import pytest
-from dotmac_billing import models
+from dotmac_billing import models, summarize_opening_seal
 from dotmac_billing import service as s
 from dotmac_billing.commands import DeallocationCommand
 from dotmac_billing.errors import BillingRuleViolation
@@ -108,3 +108,68 @@ def test_pre_projection_history_takes_no_position_and_deallocation_is_accepted(
             )
         ).all()
         assert positions == []
+
+
+def _independent_chain(db, scope, window_ref):
+    """Recompute the chain from the stored consequences with hashlib only."""
+    import hashlib
+    import json
+
+    rows = [
+        c.payload
+        for c in _consequences(db, scope)
+        if c.payload["opening"]
+        and c.payload["opening"]["window_ref"] == window_ref
+        and c.payload["opening"]["admission"] == "pre_seal"
+    ]
+    rows.sort(key=lambda p: tuple(p["sequence"]))
+    chained = "0" * 64
+    for p in rows:
+        src = p["source"]
+        chained = hashlib.sha256(
+            json.dumps(
+                [chained, src["document_id"], src["version"], src["fingerprint"]],
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode()
+        ).hexdigest()
+    return len(rows), chained
+
+
+def test_the_seal_summary_is_none_until_sealed(scratch):
+    w = li._world(scratch, stage="provisioned")
+    with b._session(w.url, w.scope) as db:
+        window = db.execute(select(models.OpeningWindow)).scalar_one()
+        assert summarize_opening_seal(db, w.scope, window_ref=str(window.id)) is None
+
+
+def test_the_seal_summary_counts_pre_seal_rows_and_lists_held_partitions(scratch):
+    w, admitted, held = li._held_world(scratch)
+    held_id = hold._held_id(held)
+    with b._session(w.url, w.scope) as db:
+        window = db.execute(select(models.OpeningWindow)).scalar_one()
+        ref = str(window.id)
+        before = summarize_opening_seal(db, w.scope, window_ref=ref)
+        assert before == summarize_opening_seal(db, w.scope, window_ref=ref)
+        # Not billing's window: None, never someone else's summary.
+        assert summarize_opening_seal(db, w.scope, window_ref=str(uuid4())) is None
+        assert before.window_ref == str(window.id)
+        assert before.held_partition_keys == (str(held_id),)
+        assert before.pre_seal_count >= 1
+        count, chained = _independent_chain(db, w.scope, before.window_ref)
+        assert (before.pre_seal_count, before.chained_digest) == (count, chained)
+        assert before.sealed_at is not None
+    with cash._session(scratch, w.url, w.scope) as db:
+        hold._admit(db, w.scope, held, approval_request_id=None)
+        db.commit()
+    with b._session(w.url, w.scope) as db:
+        window = db.execute(select(models.OpeningWindow)).scalar_one()
+        after = summarize_opening_seal(db, w.scope, window_ref=str(window.id))
+        # held_release rows are admitted after the seal and are not in the item set.
+        assert after == before
+        admissions = {
+            c.payload["opening"]["admission"]
+            for c in _consequences(db, w.scope)
+            if c.payload["opening"]
+        }
+        assert admissions == {"pre_seal", "held_release"}

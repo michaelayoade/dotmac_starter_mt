@@ -531,6 +531,7 @@
           "dotmac_billing/posting_contract.py",
           "dotmac_billing/posting_pin.py",
           "dotmac_billing/posting_projection.py",
+          "dotmac_billing/posting_seal.py",
           "dotmac_billing/posting_store.py",
           "dotmac_billing/posting_vat.py",
           "dotmac_billing/_opening_values.py",

@@ -579,9 +579,14 @@ def emit_posting_consequence(
             )
 
             window = get_opening_window(db, scope=scope)
-            # One opening window per scope, so the tenant is the custody unit when
-            # no window row is provisioned.
-            window_ref = str(scope.tenant_id if window is None else window.window_id)
+            if window is None:
+                # Fail closed: a window_ref no seal summary can ever match would
+                # leave the row waiting forever (R B1 N1).
+                raise ProjectionRefused(
+                    "opening_window_unprovisioned",
+                    "an opening fact needs the scope's provisioned opening window",
+                )
+            window_ref = str(window.window_id)
             if hint.held_release_partition is not None:
                 if (
                     hint.held_release_partition != typed_fact.billing_account_id

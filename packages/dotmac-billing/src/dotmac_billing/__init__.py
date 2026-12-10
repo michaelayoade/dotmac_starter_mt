@@ -383,6 +383,7 @@ from dotmac_billing.opening_window_queries import (
     get_opening_window_admissions,
     get_opening_window_seal,
 )
+from dotmac_billing.posting_seal import OpeningSealSummaryV1, summarize_opening_seal
 from dotmac_billing.queries import (
     get_accounting_fact_v1,
     get_accounting_fact_v2,
@@ -809,6 +810,8 @@ __all__ = [
     "AcceptRatedObligationV1",
     "AcceptSettlementV1",
     "AcceptSettlementV2",
+    "OpeningSealSummaryV1",
+    "summarize_opening_seal",
     "AccountingAllocationEffectV1",
     "AccountingEffectV1",
     "AccountingFactV1",
