@@ -264,7 +264,7 @@ def _sample_messages() -> list[dict[str, Any]]:
         PostingConsequence(
             SourceIdentity(str(view_open.fact_id), "5", "c" * 64),
             "acct",
-            ("s",),
+            sequence_parts(at, str(uuid4()), 8, 5, str(view_open.fact_id)),
             at,
             at,
             "NGN",
@@ -302,3 +302,41 @@ def test_catalogue_is_accepted_by_accountings_registry_rules():
 @pending
 def test_real_projected_messages_pass_the_intake_checks():
     check_real_messages_conform(_sample_messages())
+
+
+def _kit_has(*names: str) -> bool:
+    if not _KIT_PRESENT:
+        return False
+    from dotmac_accounting import posting_conformance as kit
+
+    return all(hasattr(kit, name) for name in names)
+
+
+_CHAIN_SKIP = (
+    "accounting's chain golden and seal-summary checks (CHAIN_GOLDEN, "
+    "assert_chain, assert_seal_summary_conforms) are not on main: PR #1225 "
+    "(GAP-7 A1) has not merged them"
+)
+
+
+@pytest.mark.skipif(not _kit_has("CHAIN_GOLDEN", "assert_chain"), reason=_CHAIN_SKIP)
+def test_billings_summary_chain_reproduces_accountings_golden():
+    from dotmac_accounting import posting_conformance as kit
+    from dotmac_billing.posting_contract import summary_chain_digest
+
+    kit.assert_chain(summary_chain_digest)
+
+
+@pytest.mark.skipif(not _kit_has("assert_seal_summary_conforms"), reason=_CHAIN_SKIP)
+def test_billings_seal_summary_satisfies_accountings_protocol():
+    from dotmac_accounting import posting_conformance as kit
+    from dotmac_billing.posting_seal import OpeningSealSummaryV1
+
+    summary = OpeningSealSummaryV1(
+        "window-1",
+        datetime(2026, 12, 1, tzinfo=__import__("datetime").UTC),
+        2,
+        "a" * 64,
+        ("acct-1", "acct-2"),
+    )
+    kit.assert_seal_summary_conforms(summary)
