@@ -2,13 +2,14 @@
 
 Accounting owns ``accounting.posting.consequence.v1`` (Starter PR #1225, GAP-7
 A1). Billing never imports accounting in ``src``; this TEST binds billing to the
-published schema through accounting's producer conformance kit.
+published schema through accounting's producer conformance kit, pinned to the FINAL
+``SCHEMA_DIGEST_V1`` in ``dotmac_billing.posting_pin``.
 
-PENDING: PR #1225 is not merged, so the pin is ``None`` and the kit-backed tests
-below are skipped with that reason. They are the LAST change of B1: set
-``dotmac_billing.posting_pin.A1_SCHEMA_DIGEST_V1`` and delete nothing else (the
-skip lifts itself). The helper functions are exercised in full by the
-self-contained tests at the top, which need no accounting code.
+The kit-backed tests skip while ``dotmac_accounting.posting_conformance`` is not
+importable, that is until #1225 is on main. TODO(#1225): once it merges, replace the
+skip with a hard import so a later rename cannot make these skip forever (R B1 M3).
+The self-contained tests at the top need no accounting code and cover billing's own
+serialiser, including the real ``sequence_parts`` and the opening horizon sentinel.
 """
 
 from __future__ import annotations
@@ -178,17 +179,38 @@ def check_real_messages_conform(messages: list[dict[str, Any]]) -> None:
         assert report.ok, report
 
 
+def test_real_sequence_parts_are_fixed_width_and_sort_numerically():
+    from datetime import UTC
+    from datetime import datetime as dt
+
+    from dotmac_billing.posting_contract import sequence_parts
+
+    at = dt(2026, 12, 1, 10, tzinfo=UTC)
+    nine = sequence_parts(at, "ACCT-A", 9, 1, "FACT-A")
+    ten = sequence_parts(at, "ACCT-A", 10, 1, "FACT-A")
+    assert nine[0] == "2026-12-01T10:00:00.000000Z"
+    assert nine[1] == "acct-a" and nine[4] == "fact-a"  # lowercase ids
+    assert len(nine) == len(ten) == 5
+    assert nine < ten  # unpadded integers would sort "10" < "9"
+    assert all(len(a) == len(b) for a, b in zip(nine, ten, strict=True))
+
+
 def _sample_messages() -> list[dict[str, Any]]:
+    """Messages built the way ``emit_posting_consequence`` builds them: real
+    ``sequence_parts``, the unsealed-horizon sentinel and a ``no_posting`` reason."""
+    from datetime import UTC
     from decimal import Decimal as D
 
     from dotmac_billing import posting_projection as pp
-    from dotmac_billing.posting_vat import TaxKey
+    from dotmac_billing.posting_contract import sequence_parts
+    from dotmac_billing.posting_store import UNSEALED_HORIZON
 
     from tests.test_billing_posting_projection_unit import Fake, _invoice, _issue_state
 
     fake = Fake()
     doc_id = _invoice(fake)
     _issue_state(fake, doc_id)
+    at = datetime(2026, 12, 1, 10, tzinfo=UTC)
     out = []
     for view in (
         pp.FactView(
@@ -210,30 +232,29 @@ def _sample_messages() -> list[dict[str, Any]]:
         pp.FactView(
             5, "opening_account_imported", uuid4(), 2, (("receivable", D("3")),)
         ),
+        pp.FactView(1, "reallocation", uuid4(), 2, ()),
     ):
         proj = pp.project(view, fake)
         out.append(
             PostingConsequence(
                 SourceIdentity(str(view.fact_id), str(view.version), "c" * 64),
                 "acct",
-                ("s",),
-                datetime.fromisoformat("2026-12-01T10:00:00+00:00"),
-                datetime.fromisoformat("2026-12-01T10:00:01+00:00"),
+                sequence_parts(at, str(uuid4()), 7, view.version, str(view.fact_id)),
+                at,
+                at,
                 "NGN",
                 2,
                 proj.disposition,
                 proj.reason,
                 proj.lines,
                 opening=(
-                    OpeningInfo(
-                        datetime.fromisoformat("2026-11-30T00:00:00+00:00"), True
-                    )
+                    OpeningInfo(UNSEALED_HORIZON, True)
                     if proj.disposition == "opening"
                     else None
                 ),
             ).to_wire()
         )
-    assert TaxKey
+    assert {m["disposition"] for m in out} == {"post", "opening", "no_posting"}
     return out
 
 
