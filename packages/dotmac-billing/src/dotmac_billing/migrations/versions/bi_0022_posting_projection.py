@@ -11,8 +11,22 @@ existing table or row changes (fact V1-V7 bytes stay as they were):
 * ``settlement_cash_destinations``: the structural bank/cash destination a
   settlement carries when accepted through ``AcceptSettlementV2``.
 
-Every table has forced RLS, SELECT and INSERT for the online role only, and the
-shared ``refuse_mutation`` trigger (no UPDATE, no DELETE). No downgrade.
+Every table has forced RLS, SELECT and INSERT for the online role `app_user`, and
+the shared ``refuse_mutation`` trigger (no UPDATE, no DELETE). No downgrade.
+
+WIDENING OF THE RESTRICTED OPENING PRINCIPAL (bi_0009 closure). An opening fact
+(import, import reversal, hold admission, variance record and void) now writes its
+consequence in the fact's own transaction (design 5.1), so a product that
+provisioned the restricted opening principal by the bi_0009 closure must ALSO grant
+it ``SELECT, INSERT ON mod_billing.posting_consequences`` (tenant plane only; no
+platform table exists) before upgrading. Without it every opening write fails
+closed with ``InsufficientPrivilege``. Nothing else is added: no UPDATE or DELETE
+(the append-only trigger blocks them anyway), nothing on ``posting_tax_positions``,
+``posting_tax_movements`` or ``settlement_cash_destinations`` (the principal's paths
+never reach them), and FORCE RLS still applies. This migration issues no grant:
+provisioning the principal is product-owned (bi_0009), and the repository has no
+declarative home for that closure beyond the migration docstrings (bi_0009, bi_0013,
+bi_0014) and the test fixture ``tests/billing_opening_window_fixtures.py``.
 """
 
 from __future__ import annotations
@@ -129,7 +143,7 @@ def upgrade() -> None:
             name="uq_posting_tax_positions_key",
         ),
         sa.CheckConstraint(
-            "key_name IN ('tax_code_id', 'treatment_code') AND deferred > 0 "
+            "key_name IN ('tax_code_id', 'treatment_code', 'unkeyed_reason') AND deferred > 0 "
             "AND basis > 0 AND total >= basis AND open_initial >= 0 "
             "AND open_initial <= basis",
             name="ck_posting_tax_positions_shape",
@@ -221,7 +235,8 @@ def upgrade() -> None:
               FOR EACH ROW EXECUTE FUNCTION mod_billing.refuse_mutation();
         """)  # nosec B608 -- closed table identifiers; no input reaches this DDL
     op.execute("""
-        CREATE FUNCTION mod_billing.admit_posting_tax_movement() RETURNS trigger AS $$
+        CREATE FUNCTION mod_billing.admit_posting_tax_movement() RETURNS trigger
+        LANGUAGE plpgsql SET search_path = pg_catalog AS $$
         DECLARE
             position record;
             remaining numeric;
@@ -241,7 +256,7 @@ def upgrade() -> None:
             END IF;
             RETURN NEW;
         END;
-        $$ LANGUAGE plpgsql;
+        $$;
         CREATE TRIGGER posting_tax_movements_admission BEFORE INSERT
           ON mod_billing.posting_tax_movements
           FOR EACH ROW EXECUTE FUNCTION mod_billing.admit_posting_tax_movement();

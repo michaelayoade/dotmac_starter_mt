@@ -2449,8 +2449,8 @@ def test_available_credit_refuses_unbacked_position_without_posting(
     # Synthetic noncash evidence exercises the fail-closed boundary; this is
     # deliberately not a public grant command or an adopter migration path.
     # It is also not a real credit note: it names no document, so there is
-    # nothing for the GAP-7 posting projection to decompose (B1).
-    monkeypatch.setattr(service, "emit_posting_consequence", lambda *a, **k: None)
+    # nothing for the GAP-7 posting projection to decompose (B1). The projection
+    # is skipped for that one synthetic call only.
     from dotmac_billing.engine import EffectLane
     from dotmac_billing.service import _post_group
 
@@ -2465,17 +2465,19 @@ def test_available_credit_refuses_unbacked_position_without_posting(
         account, _, invoice = _seed_invoice(
             session, scope, suffix=f"draw-unbacked-{plane}"
         )
-        _post_group(
-            session,
-            scope=scope,
-            account_id=account.id,
-            kind="credit_note_issued",
-            currency="NGN",
-            minor_units=2,
-            source_ref=f"test-unbacked-{plane}",
-            occurred_at=NOW,
-            effects=((EffectLane.AVAILABLE_CREDIT, Decimal("10")),),
-        )
+        with monkeypatch.context() as synthetic:
+            synthetic.setattr(service, "emit_posting_consequence", lambda *a, **k: None)
+            _post_group(
+                session,
+                scope=scope,
+                account_id=account.id,
+                kind="credit_note_issued",
+                currency="NGN",
+                minor_units=2,
+                source_ref=f"test-unbacked-{plane}",
+                occurred_at=NOW,
+                effects=((EffectLane.AVAILABLE_CREDIT, Decimal("10")),),
+            )
         accept_settlement(
             session,
             scope=scope,

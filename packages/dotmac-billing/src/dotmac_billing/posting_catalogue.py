@@ -46,16 +46,16 @@ CATEGORY: Final = "category"
 LANE: Final = "lane"
 GL_TARGET_CLASS: Final = "gl_target_class"
 
-#: ``revenue_class`` of a credit against a document with no revenue class of its
-#: own (an imported open item: the source ledger booked its revenue).
-UNCLASSIFIED_REVENUE_CLASS: Final = "unclassified"
+#: A structural placeholder lives under its OWN key name, never in the namespace of
+#: a real value (``charge_component`` and ``treatment_code`` are free text): a
+#: ``revenue_class`` or ``treatment_code`` wildcard cannot absorb it, and Finance
+#: must map it explicitly. The value says why the real key is absent.
+UNKEYED_REASON: Final = "unkeyed_reason"
+NO_REVENUE_CLASS: Final = "no_revenue_class"
+TAX_EVIDENCE_MISMATCH: Final = "tax_evidence_mismatch"
 
-#: ``treatment_code`` of output tax a document states (``tax_total``) but whose
-#: tax evidence names no key: stated, never guessed; accounting waits until a
-#: rule maps it.
-UNSPECIFIED_TAX_TREATMENT: Final = "unspecified"
-
-_TAX_KEYS: Final = (TAX_CODE_ID, TREATMENT_CODE)
+_TAX_KEYS: Final = (TAX_CODE_ID, TREATMENT_CODE, UNKEYED_REASON)
+_REVENUE_KEYS: Final = (REVENUE_CLASS, UNKEYED_REASON)
 
 
 def _role(
@@ -95,14 +95,14 @@ def catalogue_data() -> dict[str, Any]:
             _role(
                 REVENUE,
                 ("REVENUE",),
-                mapping=(REVENUE_CLASS,),
+                mapping=_REVENUE_KEYS,
                 wildcard=True,
                 meaning="revenue per class (gross of line discounts)",
             ),
             _role(
                 SALES_DISCOUNT,
                 ("REVENUE",),
-                mapping=(REVENUE_CLASS,),
+                mapping=_REVENUE_KEYS,
                 wildcard=True,
                 meaning="discount on the line; map to the revenue account to net it",
             ),
@@ -196,8 +196,9 @@ __all__ = [
     "RECEIVABLE",
     "REVENUE",
     "SALES_DISCOUNT",
-    "UNCLASSIFIED_REVENUE_CLASS",
-    "UNSPECIFIED_TAX_TREATMENT",
+    "NO_REVENUE_CLASS",
+    "TAX_EVIDENCE_MISMATCH",
+    "UNKEYED_REASON",
     "WITHHOLDING_RECEIVABLE",
     "catalogue_data",
     "catalogue_digest",

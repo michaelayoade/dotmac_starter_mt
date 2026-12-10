@@ -123,7 +123,7 @@ class DocPlan:
     total: Decimal
     credits_document_id: UUID | None
     #: (revenue class, net of discount, discount) per class
-    revenue: tuple[tuple[str, Decimal, Decimal], ...]
+    revenue: tuple[tuple[str | None, Decimal, Decimal], ...]
     #: tax per key, with the treatment code that names it when the key is a tax code id
     taxes: dict[vat.TaxKey, tuple[Decimal, str | None]]
 
@@ -159,7 +159,11 @@ class ProjectionSource(Protocol):
     def document_plan(self, document_id: UUID, *, strict: bool = True) -> DocPlan: ...
 
     def vat_state(
-        self, document_id: UUID, *, open_amount: Decimal | None = None
+        self,
+        document_id: UUID,
+        *,
+        open_amount: Decimal | None = None,
+        settling: Decimal = Decimal(0),
     ) -> VatState: ...
 
     def cash_key(self, settlement_id: UUID | None) -> tuple[str, str]: ...
@@ -190,18 +194,24 @@ class _Bag:
 
     def __init__(self, minor_units: int) -> None:
         self.minor_units = minor_units
-        self._sum: dict[tuple[str, tuple[tuple[str, str], ...]], int] = defaultdict(int)
+        self._sum: dict[tuple[str, tuple[tuple[str, str], ...], str | None], int] = (
+            defaultdict(int)
+        )
 
     def add(
         self, role: str, keys: tuple[tuple[str, str], ...], amount: Decimal | int
     ) -> None:
         value = amount if isinstance(amount, int) else minor(amount, self.minor_units)
-        self._sum[(role, tuple(sorted(keys)))] += value
+        # A placeholder line carries its reason as the memo too (visible to Finance).
+        memo = next((v for n, v in keys if n == cat.UNKEYED_REASON), None)
+        self._sum[(role, tuple(sorted(keys)), memo)] += value
 
     def lines(self) -> tuple[ConsequenceLine, ...]:
         return tuple(
-            ConsequenceLine(role, keys, amount)
-            for (role, keys), amount in sorted(self._sum.items())
+            ConsequenceLine(role, keys, amount, memo)
+            for (role, keys, memo), amount in sorted(
+                self._sum.items(), key=lambda item: (item[0][0], item[0][1])
+            )
             if amount != 0
         )
 
@@ -267,6 +277,13 @@ def _guard(call: Callable[[], tuple[vat.Move, ...]]) -> tuple[vat.Move, ...]:
 # ---------------------------------------------------------------- handlers
 
 
+def _revenue_key(cls: str | None) -> tuple[str, str]:
+    """The revenue key: the class, or (no class) the placeholder under its own name."""
+    if cls is None:
+        return (cat.UNKEYED_REASON, cat.NO_REVENUE_CLASS)
+    return (cat.REVENUE_CLASS, cls)
+
+
 def _invoice(view: FactView, src: ProjectionSource) -> Projection:
     if view.document_id is None:
         raise ProjectionRefused("posting_document_unresolved")
@@ -278,7 +295,7 @@ def _invoice(view: FactView, src: ProjectionSource) -> Projection:
     proj = Projection(POST)
     _lane(bag, view.effects)
     for cls, net, discount in plan.revenue:
-        keys = ((cat.REVENUE_CLASS, cls),)
+        keys = (_revenue_key(cls),)
         bag.add(cat.REVENUE, keys, -(net + discount))
         if discount:
             bag.add(cat.SALES_DISCOUNT, keys, discount)
@@ -327,7 +344,7 @@ def _credit_note(view: FactView, src: ProjectionSource) -> Projection:
     if plan.total != total:
         raise ProjectionRefused("posting_document_total_mismatch")
     original = src.document_plan(plan.credits_document_id, strict=False)
-    state = src.vat_state(plan.credits_document_id)
+    state = src.vat_state(plan.credits_document_id, settling=plan.total)
     bag = _Bag(view.minor_units)
     proj = Projection(POST)
     proj.new_positions += list(state.new_positions)
@@ -335,16 +352,14 @@ def _credit_note(view: FactView, src: ProjectionSource) -> Projection:
     _lane(bag, view.effects)
     pre_tax = plan.total - sum((t for t, _ in plan.taxes.values()), Decimal(0))
     weights = {
-        vat.TaxKey(cat.REVENUE_CLASS, cls): net + disc
+        vat.TaxKey(*_revenue_key(cls)): net + disc
         for cls, net, disc in original.revenue
         if net + disc > 0
     }
     if pre_tax and not weights:
         # The credited document carries no revenue class (an imported open item:
         # its revenue was booked by the source ledger). State that structurally.
-        weights = {
-            vat.TaxKey(cat.REVENUE_CLASS, cat.UNCLASSIFIED_REVENUE_CLASS): Decimal(1)
-        }
+        weights = {vat.TaxKey(*_revenue_key(None)): Decimal(1)}
     if pre_tax:
         for key, part in vat.apportion(pre_tax, weights, view.minor_units).items():
             bag.add(cat.REVENUE, ((key.name, key.value),), part)
@@ -430,11 +445,17 @@ def _settle(doc: vat.DocVat, row: AllocRow, minor_units: int) -> tuple[vat.Move,
 def _shares(bag: _Bag, proj: Projection, view: FactView, src: ProjectionSource) -> None:
     states: dict[UUID, VatState] = {}
     minor_units = view.minor_units
+    settling: dict[UUID, Decimal] = defaultdict(Decimal)
+    for row in view.allocs:
+        if row.document_id is not None:
+            settling[row.document_id] += row.delta
     for row in sorted(view.allocs, key=lambda r: (r.delta > 0, str(r.id))):
         if row.document_id is None or row.delta == 0:
             continue
         if row.document_id not in states:
-            states[row.document_id] = src.vat_state(row.document_id)
+            states[row.document_id] = src.vat_state(
+                row.document_id, settling=settling[row.document_id]
+            )
             proj.new_positions += list(states[row.document_id].new_positions)
             proj.movements += [
                 (row.document_id, m) for m in states[row.document_id].opened
@@ -599,7 +620,7 @@ def _late(view: FactView, src: ProjectionSource) -> Projection:
         proj.new_positions += list(state.new_positions)
         proj.movements += [(item.document_id, m) for m in state.opened]
     else:
-        late_state = src.vat_state(item.document_id)
+        late_state = src.vat_state(item.document_id, settling=-amount)
         proj.new_positions += list(late_state.new_positions)
         proj.movements += [(item.document_id, m) for m in late_state.opened]
         late_doc = late_state.doc
@@ -622,9 +643,15 @@ def _variance(view: FactView, src: ProjectionSource) -> Projection:
     bag = _Bag(view.minor_units)
     lane_key = ((cat.LANE, v.lane),)
     if view.kind in ("opening_variance_recorded", "opening_variance_voided"):
-        # [I] orientation: a positive ledger-lane variance debits the
-        # suspense; voided mirrors it.
-        signed = v.amount if view.kind == "opening_variance_recorded" else -v.amount
+        # Suspense is the negation of the lane line a later ``recognised`` emits
+        # (receivable -V, credit and funding lanes +V), so record then recognise
+        # nets the suspense to 0 on every lane. A positive V (source minus
+        # Starter) therefore debits suspense on the receivable lane and credits
+        # it on the credit and funding lanes; voided mirrors it.
+        orientation = 1 if v.lane == "receivable" else -1
+        signed = orientation * (
+            v.amount if view.kind == "opening_variance_recorded" else -v.amount
+        )
         bag.add(cat.OPENING_VARIANCE_SUSPENSE, lane_key, signed)
         bag.add(cat.OPENING_CLEARING, lane_key, -signed)
         return _finish(bag, Projection(OPENING), disposition=OPENING)

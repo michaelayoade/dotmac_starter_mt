@@ -6,8 +6,16 @@ All notable changes follow Semantic Versioning.
 
 GAP-7 B1: the billing posting projection (design GAP7-DESIGN-20261207 section 9;
 accounting's intake is PR #1225). Allocated after the tagged a16. Adds `bi_0022`
-(append-only, tenant plane); no fact V1-V7 byte, no released migration and no
-existing grant changes.
+(append-only, tenant plane); no fact V1-V7 byte and no released migration changes.
+
+**Widens the restricted opening principal's DML closure by one table.** A product
+that provisioned the principal by the bi_0009 closure must also grant it `SELECT,
+INSERT ON mod_billing.posting_consequences` (tenant plane only) BEFORE upgrading:
+an opening fact now writes its consequence in its own transaction, and without the
+grant every opening write fails closed with `InsufficientPrivilege`. Nothing on
+`posting_tax_*` or `settlement_cash_destinations`; no UPDATE or DELETE; FORCE RLS
+still applies. The migration issues no grant (provisioning is product-owned and has
+no declarative home in this repository beyond the migration docstrings).
 
 - Every accounting fact now has exactly one account-free **posting consequence**,
   an instance of `accounting.posting.consequence.v1` with `owner = billing`: roles
@@ -32,7 +40,26 @@ existing grant changes.
 - `unprojected_fact_ids` is a read-only completeness check (no repair).
 - `WHT`: a discharge whose frozen component has no `tax_code_id` is refused
   (`wht_tax_code_unresolved`), so stamp duty can never fall into WHT.
-- Not in this version: the accounting-digest pin (`posting_pin`, pending PR #1225).
+- Opening facts: a held partition admitted after the seal states
+  `committed_before_seal = true` (the seal lists it, so its balance is already in
+  Finance's signed opening TB); post-seal unwinds and inverses stay `false` and the
+  intake refuses them, a real Finance decision. An imported open item that was
+  settled before a17 takes no settled-tax position (its history was never
+  projected), so a later deallocation is accepted with no tax lines. The imported
+  item's opening deferral is pro rata (open / grand total) from the source tax
+  snapshots: a departure from the design that must be confirmed before the first
+  production opening import (positions are append-only).
+- A structural placeholder is stated under its own key name `unkeyed_reason`
+  (`no_revenue_class`, `tax_evidence_mismatch`) with a matching `memo_code`, so a
+  `revenue_class` or `treatment_code` wildcard cannot absorb it.
+- V6 recorded/voided: suspense is the negation of the lane line a recognised
+  variance emits, so record then recognise nets suspense to 0 on every lane
+  (design section 4's credit-lane row has the sign backwards).
+- `AcceptSettlementV2` with a destination is refused on the platform plane.
+- `unprojected_fact_ids` lists every fact with no consequence, including every fact
+  from before this release on an upgraded tenant (there is no projection floor yet).
+- The accounting digest pin lives in `posting_pin` (final `c5b80950...`); its
+  kit-backed tests run once accounting PR #1225 is on main.
 
 ## 0.1.0a16 — UNRELEASED
 

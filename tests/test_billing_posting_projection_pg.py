@@ -22,6 +22,7 @@ from dotmac_billing.commands import (
     ReverseWithholdingDischarge,
 )
 from dotmac_billing.contracts import AcceptSettlementV2
+from dotmac_billing.errors import BillingRuleViolation
 from dotmac_billing.posting_store import (
     OUTBOX_EVENT_TYPE,
     count_posting_consequences,
@@ -332,3 +333,13 @@ def test_consequence_rows_are_append_only(scratch):
             with pytest.raises(Exception):  # noqa: B017 - trigger or missing grant
                 db.execute(text(statement))
             db.rollback()
+
+
+def test_platform_plane_refuses_a_cash_destination_it_cannot_carry(scratch):
+    scope = PlatformScope()
+    with billing._session(scratch[2], scope) as db:
+        account, _, _ = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        with pytest.raises(BillingRuleViolation) as refused:
+            _accept(db, scope, account, v2="bank:operating-1")
+        assert refused.value.code == "billing.cash_destination_unsupported"
+        db.rollback()

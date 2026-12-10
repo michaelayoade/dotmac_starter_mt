@@ -74,6 +74,10 @@ class ProjectionHint:
 
     document_id: UUID | None = None
     settlement_id: UUID | None = None
+    #: Set only by the held-partition admission path (after the seal): the account
+    #: is one the seal lists as held, so its opening is covered by the seal even
+    #: though it commits after it.
+    opening_covered_by_seal: bool = False
 
 
 def _sv() -> Any:  # lazy: service imports this module
@@ -158,7 +162,7 @@ class _DbSource:
             )
         issued_on = _doc_date(document.issued_at, document.timezone)
         taxes: dict[vat.TaxKey, tuple[Decimal, str | None]] = {}
-        revenue: dict[str, list[Decimal]] = {}
+        revenue: dict[str | None, list[Decimal]] = {}
         for row in self._rows(plane.tax, plane.tax.document_id == document.id):
             key = vat.TaxKey(cat.TREATMENT_CODE, row.treatment_code)
             amount, _ = taxes.get(key, (Decimal(0), None))
@@ -169,9 +173,7 @@ class _DbSource:
                 obligation_id = line.obligation_id or document.obligation_id
                 if obligation_id is None:
                     # No obligation, so no charge component: state it structurally.
-                    bucket = revenue.setdefault(
-                        cat.UNCLASSIFIED_REVENUE_CLASS, [Decimal(0), Decimal(0)]
-                    )
+                    bucket = revenue.setdefault(None, [Decimal(0), Decimal(0)])
                     bucket[0] += line.pre_tax_amount
                     continue
                 obligation = sv._one(
@@ -198,7 +200,7 @@ class _DbSource:
                 # states: the header is stated, under an explicit unkeyed code.
                 taxes = {}
                 if document.tax_total:
-                    key = vat.TaxKey(cat.TREATMENT_CODE, cat.UNSPECIFIED_TAX_TREATMENT)
+                    key = vat.TaxKey(cat.UNKEYED_REASON, cat.TAX_EVIDENCE_MISMATCH)
                     taxes[key] = (document.tax_total, None)
         return DocPlan(
             document.id,
@@ -206,13 +208,22 @@ class _DbSource:
             issued_on,
             document.grand_total,
             document.credits_document_id,
-            tuple((cls, v[0], v[1]) for cls, v in sorted(revenue.items())),
+            tuple(
+                (cls, v[0], v[1])
+                for cls, v in sorted(
+                    revenue.items(), key=lambda i: (i[0] is None, i[0] or "")
+                )
+            ),
             taxes,
         )
 
     # ------------------------------------------------------------- tax state
     def vat_state(
-        self, document_id: UUID, *, open_amount: Decimal | None = None
+        self,
+        document_id: UUID,
+        *,
+        open_amount: Decimal | None = None,
+        settling: Decimal = Decimal(0),
     ) -> VatState:
         P, M = models.PostingTaxPosition, models.PostingTaxMovement
         positions = list(
@@ -262,10 +273,10 @@ class _DbSource:
                     ),
                 )
             return VatState(doc)
-        return self._opening_state(document_id, open_amount)
+        return self._opening_state(document_id, open_amount, settling)
 
     def _opening_state(
-        self, document_id: UUID, open_amount: Decimal | None
+        self, document_id: UUID, open_amount: Decimal | None, settling: Decimal
     ) -> VatState:
         sv, plane = self.sv, self.plane
         document = sv._one(
@@ -285,6 +296,16 @@ class _DbSource:
             ).scalar_one_or_none()
             if basis is None:
                 return VatState(None)
+            # Only an item with no settlement history gets a position: its open
+            # amount BEFORE this fact (billing's outstanding now, plus what this
+            # fact settles) is the opening basis. An item paid, credited or
+            # discharged before a17 has history billing never projected, so the
+            # share state cannot be derived and none is stated (design 5.6).
+            outstanding = sv._document_outstanding(
+                self.db, scope=self.scope, document=document
+            )
+            if outstanding + settling != basis:
+                return VatState(None)
             open_amount = basis
         if open_amount is None or open_amount <= 0:
             return VatState(None)
@@ -294,7 +315,9 @@ class _DbSource:
             found = get_open_item_tax_snapshots(
                 self.db, scope=self.scope, document_id=document_id
             )
-        except BillingRuleViolation:
+        except BillingRuleViolation as exc:
+            if exc.code != "billing.open_item_tax_snapshots_unavailable":
+                raise
             # No source tax evidence: no deferral can be derived, so no settled-tax
             # share is stated for this item (nothing is guessed).
             return VatState(None)
@@ -541,7 +564,12 @@ def emit_posting_consequence(
 
             seal = get_opening_window_seal(db, scope=scope)
             sealed_at = UNSEALED_HORIZON if seal is None else seal.recorded_at
-            opening = OpeningInfo(sealed_at, typed_fact.committed_at <= sealed_at)
+            covered = typed_fact.committed_at <= sealed_at or (
+                hint.opening_covered_by_seal
+                and typed_fact.billing_account_id
+                in _sv()._sealed_hold_list(db, scope=scope)
+            )
+            opening = OpeningInfo(sealed_at, covered)
         message = PostingConsequence(
             source=SourceIdentity(
                 str(typed_fact.fact_id), str(typed_fact.fact_version), fact_digest
@@ -669,7 +697,10 @@ def _persist_movements(
 def unprojected_fact_ids(db: Session, *, scope: TenantScope) -> list[UUID]:
     """Completeness read: the accounting facts that have no consequence row.
 
-    Read-only. A non-empty answer is an integrity alarm for the exceptions
+    Read-only. It reports every fact with no consequence, including every fact from
+    before this release on an upgraded tenant (no projection floor yet; design 5.6
+    assigns the floor to the intake's enable guard). A non-empty answer is an
+    integrity alarm for the exceptions
     review; this module offers no way to "fill" it (billing freeze).
     """
     F, C = models.AccountingFact, models.PostingConsequence

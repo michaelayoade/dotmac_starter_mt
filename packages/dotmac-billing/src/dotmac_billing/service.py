@@ -4779,6 +4779,15 @@ def accept_settlement(
             "only independently confirmed settlement evidence moves money",
             evidence=command.confirmation_evidence,
         )
+    if (
+        isinstance(command, AcceptSettlementV2)
+        and command.cash_destination_ref is not None
+        and not isinstance(scope, TenantScope)
+    ):
+        raise BillingRuleViolation(
+            "cash_destination_unsupported",
+            "a cash destination is carried by the tenant plane only",
+        )
     plane = _models(scope)
     account = _one(
         db,
@@ -7879,7 +7888,11 @@ def confirm_opening_variance_evidence(
 
 
 def _post_variance_fact(
-    session: Session, *, scope: Scope, request: VarianceFactRequest
+    session: Session,
+    *,
+    scope: Scope,
+    request: VarianceFactRequest,
+    covered_by_seal: bool = False,
 ) -> None:
     """One effect-free posting group and one AccountingFactV6 (the fact is emitted
     as ``billing.accounting.fact.v6`` by the normal ``_post_group`` path)."""
@@ -7895,6 +7908,7 @@ def _post_variance_fact(
         effects=(),
         opening_group_id=request.group_id,
         variance_fact=request,
+        projection_hint=ProjectionHint(opening_covered_by_seal=covered_by_seal),
     )
 
 
@@ -9544,6 +9558,7 @@ def _import_opening_account_v2(
     fingerprint: str | None,
     admit: Callable[[Session, OpeningImportVerificationV2], object],
     after_import: Callable[[Session, OpeningImportReceiptV2], None] | None,
+    covered_by_seal: bool = False,
 ) -> OpeningImportReceiptV2:
     """Shared V2 import body: the window-entry rule and the idempotency scope vary."""
     if type(command) is not ImportOpeningAccountV2:
@@ -9789,6 +9804,7 @@ def _import_opening_account_v2(
             opening_lots=lots,
             opening_effects=opening,
             opening_bases=tuple(bases),
+            projection_hint=ProjectionHint(opening_covered_by_seal=covered_by_seal),
         )
         window = get_opening_window(session, scope=scope)
         if window is not None:
@@ -9802,7 +9818,10 @@ def _import_opening_account_v2(
                 actor=command.migration_authority_ref,
                 occurred_at=command.occurred_at,
                 emit=lambda request: _post_variance_fact(
-                    session, scope=scope, request=request
+                    session,
+                    scope=scope,
+                    request=request,
+                    covered_by_seal=covered_by_seal,
                 ),
             )
         if after_import is not None:
@@ -9984,6 +10003,7 @@ def admit_held_opening_account_v2(
         fingerprint=fingerprint,
         admit=admit,
         after_import=record,
+        covered_by_seal=True,
     )
 
 

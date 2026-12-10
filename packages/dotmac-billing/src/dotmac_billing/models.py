@@ -3782,7 +3782,8 @@ class PostingTaxPosition(Base, _TenantRow):
             name="uq_posting_tax_positions_key",
         ),
         CheckConstraint(
-            "key_name IN ('tax_code_id', 'treatment_code') AND deferred > 0 "
+            "key_name IN ('tax_code_id', 'treatment_code', 'unkeyed_reason') "
+            "AND deferred > 0 "
             "AND basis > 0 AND total >= basis AND open_initial >= 0 "
             "AND open_initial <= basis",
             name="ck_posting_tax_positions_shape",

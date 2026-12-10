@@ -53,7 +53,7 @@ class Fake:
     def document_plan(self, document_id, *, strict=True):
         return self.plans[document_id]
 
-    def vat_state(self, document_id, *, open_amount=None):
+    def vat_state(self, document_id, *, open_amount=None, settling=D(0)):
         return VatState(self.docs.get(document_id))
 
     def cash_key(self, settlement_id):
@@ -267,7 +267,10 @@ def test_credit_against_a_document_with_no_revenue_class_is_unclassified():
         ),
         fake,
     )
-    assert _by_role(proj, "revenue") == [({"revenue_class": "unclassified"}, 1000)]
+    # Its own key NAME, so a revenue_class wildcard can never absorb it (R B1 M6).
+    assert _by_role(proj, "revenue") == [({"unkeyed_reason": "no_revenue_class"}, 1000)]
+    (line,) = (ln for ln in proj.lines if ln.role == "revenue")
+    assert line.memo_code == "no_revenue_class"
     assert sum(ln.amount for ln in proj.lines) == 0
 
 
@@ -652,3 +655,47 @@ def test_serialised_amounts_are_integer_literals_never_floats():
         raise AssertionError(f"float literal in wire form: {literal}")
 
     json.loads(text, parse_float=refuse_float)  # any 1075.0 / 1e3 would raise
+
+
+@pytest.mark.parametrize("lane", ["receivable", "customer_credit", "prepaid_funding"])
+@pytest.mark.parametrize("variance", [D("4.00"), D("-4.00")])
+def test_recorded_then_recognised_variance_nets_the_suspense_to_zero(lane, variance):
+    """Under ``clearing`` the intake replaces the lane line of a recognised variance
+    with the suspense; record + recognise must then leave the suspense at 0 on every
+    lane, whatever the sign of V (design 4's credit-lane row has this backwards)."""
+    fake = Fake()
+    recorded = project(
+        _view(
+            "opening_variance_recorded", 6, variance=VarianceView(lane, variance, None)
+        ),
+        fake,
+    )
+    won = project(
+        _view(
+            "opening_variance_recognised",
+            6,
+            variance=VarianceView(lane, variance, "bad_debt"),
+        ),
+        fake,
+    )
+    suspense = sum(
+        ln.amount for ln in recorded.lines if ln.role == "opening_variance_suspense"
+    )
+    lane_role = {
+        "receivable": "receivable",
+        "customer_credit": "customer_credit",
+        "prepaid_funding": "prepaid_funding",
+    }[lane]
+    lane_line = sum(ln.amount for ln in won.lines if ln.role == lane_role)
+    assert suspense + lane_line == 0  # suspense replaces the lane line under clearing
+    assert (
+        sum(ln.amount for ln in recorded.lines) == 0
+        and sum(ln.amount for ln in won.lines) == 0
+    )
+    voided = project(
+        _view(
+            "opening_variance_voided", 6, variance=VarianceView(lane, variance, None)
+        ),
+        fake,
+    )
+    assert [ln.amount for ln in voided.lines] == [-ln.amount for ln in recorded.lines]
