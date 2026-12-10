@@ -567,7 +567,8 @@ def plan_consequence(
     posting_opening = False
     if m.disposition is Disposition.OPENING:
         opening = m.opening
-        assert opening is not None
+        if opening is None:  # the wire rules make this unreachable
+            return _refuse(RefusalReason.ROLE_KEY_MISMATCH, why="opening_missing")
         if s.opening_items == "carried":
             return _plan_carried_opening(ctx, m, opening.admission, opening.window_ref)
         posting_opening = True  # clearing: post the lines whatever the admission
@@ -582,7 +583,8 @@ def plan_consequence(
 
     reverse_target: JournalEntry | None = None
     if negation:
-        assert rev is not None
+        if rev is None:
+            return _refuse(RefusalReason.NEGATION_MISMATCH, why="no_reverses")
         decided = _plan_negation(ctx, m)
         if isinstance(decided, Plan):
             return decided
@@ -687,7 +689,8 @@ def _plan_carried_opening(
 def _plan_negation(ctx: Ctx, m: PostingConsequenceV1) -> JournalEntry | Plan:
     """Resolve the predecessor of an exact negation (R1b section 10)."""
     rev = m.reverses
-    assert rev is not None
+    if rev is None:
+        return _refuse(RefusalReason.NEGATION_MISMATCH, why="no_reverses")
     pred = _row_by_identity(
         ctx.db,
         ctx.tenant_id,
@@ -867,10 +870,8 @@ def _apply(
     try:
         with conflict_savepoint(ctx.db):
             if plan.action == "reverse":
-                assert (
-                    plan.reverse_journal_id is not None
-                    and plan.posting_date is not None
-                )
+                if plan.reverse_journal_id is None or plan.posting_date is None:
+                    raise InvalidTransition("reversal plan is incomplete")
                 reversal = reverse_journal(
                     ctx.db,
                     scope=ctx.scope,
