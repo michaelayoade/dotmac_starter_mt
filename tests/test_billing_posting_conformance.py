@@ -9,7 +9,8 @@ The kit-backed tests skip while ``dotmac_accounting.posting_conformance`` is not
 importable, that is until #1225 is on main. TODO(#1225): once it merges, replace the
 skip with a hard import so a later rename cannot make these skip forever (R B1 M3).
 The self-contained tests at the top need no accounting code and cover billing's own
-serialiser, including the real ``sequence_parts`` and the opening horizon sentinel.
+serialiser, including the real ``sequence_parts``, every opening admission and the
+empty-line exact negation.
 """
 
 from __future__ import annotations
@@ -82,9 +83,7 @@ def from_logical(content: dict[str, Any]) -> dict[str, Any]:
         opening=(
             None
             if opening is None
-            else OpeningInfo(
-                instant(opening["sealed_at"]), opening["committed_before_seal"]
-            )
+            else OpeningInfo(opening["window_ref"], opening["admission"])
         ),
     ).to_wire()
 
@@ -197,13 +196,13 @@ def test_real_sequence_parts_are_fixed_width_and_sort_numerically():
 
 def _sample_messages() -> list[dict[str, Any]]:
     """Messages built the way ``emit_posting_consequence`` builds them: real
-    ``sequence_parts``, the unsealed-horizon sentinel and a ``no_posting`` reason."""
+    ``sequence_parts``, each opening admission, a ``no_posting`` reason and the
+    empty-line exact negation of an unprojected predecessor."""
     from datetime import UTC
     from decimal import Decimal as D
 
     from dotmac_billing import posting_projection as pp
     from dotmac_billing.posting_contract import sequence_parts
-    from dotmac_billing.posting_store import UNSEALED_HORIZON
 
     from tests.test_billing_posting_projection_unit import Fake, _invoice, _issue_state
 
@@ -211,6 +210,9 @@ def _sample_messages() -> list[dict[str, Any]]:
     doc_id = _invoice(fake)
     _issue_state(fake, doc_id)
     at = datetime(2026, 12, 1, 10, tzinfo=UTC)
+    view_open = pp.FactView(
+        5, "opening_account_imported", uuid4(), 2, (("receivable", D("3")),)
+    )
     out = []
     for view in (
         pp.FactView(
@@ -233,6 +235,7 @@ def _sample_messages() -> list[dict[str, Any]]:
             5, "opening_account_imported", uuid4(), 2, (("receivable", D("3")),)
         ),
         pp.FactView(1, "reallocation", uuid4(), 2, ()),
+        pp.FactView(1, "reversal", uuid4(), 2, (), reverses_fact_id=uuid4()),
     ):
         proj = pp.project(view, fake)
         out.append(
@@ -247,14 +250,37 @@ def _sample_messages() -> list[dict[str, Any]]:
                 proj.disposition,
                 proj.reason,
                 proj.lines,
+                reverses=proj.reverses,
+                exact_negation=proj.exact_negation,
                 opening=(
-                    OpeningInfo(UNSEALED_HORIZON, True)
+                    OpeningInfo("window-1", "pre_seal")
                     if proj.disposition == "opening"
                     else None
                 ),
             ).to_wire()
         )
+    held = pp.project(view_open, fake)
+    out.append(
+        PostingConsequence(
+            SourceIdentity(str(view_open.fact_id), "5", "c" * 64),
+            "acct",
+            ("s",),
+            at,
+            at,
+            "NGN",
+            2,
+            held.disposition,
+            None,
+            held.lines,
+            opening=OpeningInfo("window-1", "held_release"),
+        ).to_wire()
+    )
     assert {m["disposition"] for m in out} == {"post", "opening", "no_posting"}
+    assert any(m["exact_negation"] and m["lines"] == [] for m in out)
+    assert {m["opening"]["admission"] for m in out if m["opening"]} == {
+        "pre_seal",
+        "held_release",
+    }
     return out
 
 
