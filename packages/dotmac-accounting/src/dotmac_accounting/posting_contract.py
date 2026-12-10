@@ -85,7 +85,8 @@ Seal summary content (stated by the producer, never derived by accounting):
 consequence for that ``window_ref`` whose ``admission`` is ``pre_seal``;
 ``held_partition_keys`` are the seal's held partitions as ``partition_key`` text,
 ascending and unique. ``chained_digest`` is ``summary_chain_digest`` over those
-consequences, ordered by ``sequence`` (element-wise, by code point). The same
+consequences' ``(document_id, version, fingerprint)``, in ``sequence`` order
+(element-wise, by code point; ``sequence_ordered`` does the ordering). The same
 chain function is the rule for ``WindowSummary.chained_digest``.
 
 A ``post`` message with ``exact_negation = true``, ``reverses`` set and
@@ -913,27 +914,35 @@ SCHEMA_DIGEST_V1: Final = (
 CHAIN_SEED: Final = "0" * 64
 
 
-def summary_chain_digest(
-    items: Iterable[tuple[Sequence[str], str, str, str]],
-) -> str:
+def summary_chain_digest(items: Iterable[tuple[str, str, str]]) -> str:
     """The chained digest of a producer summary (stdlib only).
 
-    ``items`` are ``(sequence, document_id, version, fingerprint)`` of each
-    consequence in the summarised set. They are ordered by ``sequence``,
-    compared element by element by code point. Then ``h = "0" * 64`` and, for
-    each item, ``h = sha256(canonical_json_bytes([h, document_id, version,
-    fingerprint])).hexdigest()``; the final ``h`` is the digest (the seed for an
-    empty set). The JSON array keeps the encoding unambiguous even when a value
-    contains a separator character.
+    ``items`` are ``(document_id, version, fingerprint)`` in the caller's order,
+    which MUST be the consequences' ``sequence`` order (use ``sequence_ordered``).
+    ``h = "0" * 64`` and, for each item, ``h = sha256(canonical_json_bytes([h,
+    document_id, version, fingerprint])).hexdigest()``; the final ``h`` is the
+    digest (the seed for an empty set). Order is significant. The JSON array
+    keeps the encoding unambiguous even when a value contains a separator.
     """
     h = CHAIN_SEED
-    for _sequence, document_id, version, fingerprint in sorted(
-        items, key=lambda item: list(item[0])
-    ):
+    for document_id, version, fingerprint in items:
         h = hashlib.sha256(
             canonical_json_bytes([h, document_id, version, fingerprint])
         ).hexdigest()
     return h
+
+
+def sequence_ordered(
+    rows: Iterable[tuple[Sequence[str], str, str, str]],
+) -> list[tuple[str, str, str]]:
+    """``(sequence, document_id, version, fingerprint)`` rows as chain items,
+    ordered by ``sequence`` element by element by code point."""
+    return [
+        (document_id, version, fingerprint)
+        for _sequence, document_id, version, fingerprint in sorted(
+            rows, key=lambda row: list(row[0])
+        )
+    ]
 
 
 # --------------------------------------------------------------------------
@@ -1125,6 +1134,7 @@ __all__ = [
     "digest_of_document",
     "schema_digest",
     "seal_payload",
+    "sequence_ordered",
     "summary_chain_digest",
     "validate_payload",
 ]

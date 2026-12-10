@@ -653,15 +653,20 @@ def test_summary_chain_is_defined_ordered_and_pinned() -> None:
     import hashlib
     import json
 
-    from dotmac_accounting.posting_contract import summary_chain_digest
+    from dotmac_accounting.posting_contract import (
+        sequence_ordered,
+        summary_chain_digest,
+    )
 
     assert summary_chain_digest([]) == "0" * 64
     assert summary_chain_digest(kit.CHAIN_ITEMS) == kit.CHAIN_GOLDEN
-    assert summary_chain_digest(reversed(kit.CHAIN_ITEMS)) == kit.CHAIN_GOLDEN
-    kit.assert_chain(lambda items: summary_chain_digest(items))
-    # independent, stdlib-only reimplementation of the rule
+    assert sequence_ordered(kit.CHAIN_ROWS) == list(kit.CHAIN_ITEMS)
+    assert sequence_ordered(reversed(kit.CHAIN_ROWS)) == list(kit.CHAIN_ITEMS)
+    assert summary_chain_digest(reversed(kit.CHAIN_ITEMS)) != kit.CHAIN_GOLDEN
+    kit.assert_chain(summary_chain_digest)
+    # independent, stdlib-only restatement of the rule
     h = "0" * 64
-    for _seq, doc, ver, fp in sorted(kit.CHAIN_ITEMS, key=lambda i: list(i[0])):
+    for doc, ver, fp in kit.CHAIN_ITEMS:
         h = hashlib.sha256(
             json.dumps(
                 [h, doc, ver, fp],
@@ -674,12 +679,10 @@ def test_summary_chain_is_defined_ordered_and_pinned() -> None:
     # code-point order, not numeric: "10" < "9"
     a = (("s", "10"), "d1", "1", "a" * 64)
     b = (("s", "9"), "d2", "1", "b" * 64)
-    assert summary_chain_digest([b, a]) == summary_chain_digest([a, b])
-    assert summary_chain_digest([a, b]) != summary_chain_digest([a])
+    assert [i[0] for i in sequence_ordered([b, a])] == ["d1", "d2"]
     # a separator inside a value cannot forge another item boundary
-    assert summary_chain_digest(
-        [(("s",), "x,y", "1", "f" * 64)]
-    ) != summary_chain_digest([(("s",), "x", "y,1", "f" * 64)])
+    one = summary_chain_digest([("x,y", "1", "f" * 64)])
+    assert one != summary_chain_digest([("x", "y,1", "f" * 64)])
 
 
 def test_assert_chain_is_non_vacuous() -> None:
@@ -687,6 +690,10 @@ def test_assert_chain_is_non_vacuous() -> None:
         kit.assert_chain(lambda items: "0" * 64)
     with pytest.raises(AssertionError):
         kit.assert_chain(lambda items: kit.CHAIN_GOLDEN)  # empty set must be the seed
+    from dotmac_accounting.posting_contract import summary_chain_digest
+
+    with pytest.raises(AssertionError):  # a chain that sorts its input is order-blind
+        kit.assert_chain(lambda items: summary_chain_digest(sorted(items)))
 
 
 def test_chain_change_leaves_the_pinned_digests_alone() -> None:
