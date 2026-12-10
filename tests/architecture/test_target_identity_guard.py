@@ -726,6 +726,11 @@ def test_the_REAL_sdist_and_wheel_scan_clean_against_the_ledger(tmp_path: Path):
         # The wheel's own metadata and data directories.
         "dotmac_deployment_foundation-0.4.0a2.dist-info/EXTRACTION.toml",
         "dotmac_deployment_foundation-0.4.0a2.data/dotmac_deployment_foundation/exposure.py",
+        # The same suffixes hidden behind a PEP 440 local version, both spellings.
+        "dotmac_deployment_foundation-1.0+local.dist-info/EXTRACTION.toml",
+        "dotmac-deployment-foundation-1.0+local.dist-info/EXTRACTION.toml",
+        "dotmac_deployment_foundation-1.0+local.data/dotmac_deployment_foundation/exposure.py",
+        "dotmac-deployment-foundation-1.0+local.data/dotmac_deployment_foundation/exposure.py",
         # A sibling distribution whose name merely begins with ours.
         "dotmac_deployment_foundation_2fa-1.0/src/dotmac_deployment_foundation/exposure.py",
     ],
@@ -742,7 +747,8 @@ def test_a_lookalike_root_keeps_a_key_outside_the_ledger_and_is_refused(
         zf.writestr(member, f'T = "{_PLANTED_V4}"\n')
     findings = scan_archive(path)
     assert findings
-    assert check_debt(findings, inspected={ledger_key(f.where) for f in findings})
+    complaints = check_debt(findings, inspected={ledger_key(f.where) for f in findings})
+    assert any("ledger allows 0" in c for c in complaints), complaints
 
 
 # ── A new literal under the underscored sdist root ─────────────────────────

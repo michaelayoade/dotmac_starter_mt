@@ -476,14 +476,19 @@ def _is_sdist_root(segment: str) -> bool:
     """True for ``<distribution>-<version>`` with either name spelling.
 
     The version must run to the END of the segment, so a wheel's own
-    ``<dist>-<version>.dist-info`` and ``.data`` directories, and a sibling
+    ``<dist>-<version>.dist-info`` and ``.data`` directories (even behind a
+    local version such as ``1.0+local``), and a sibling
     name such as ``<dist>_2fa-1.0``, are not sdist roots and keep their keys.
     """
     canonical = re.sub(r"[-_]+", "-", segment).lower()
     prefix = _IMPORT_NAME.replace("_", "-") + "-"
     if not canonical.startswith(prefix):
         return False
-    return _VERSION.fullmatch(canonical[len(prefix) :]) is not None
+    rest = canonical[len(prefix) :]
+    # A local version (`1.0+local`) may itself end in a wheel suffix.
+    if rest.endswith((".dist-info", ".data")):
+        return False
+    return _VERSION.fullmatch(rest) is not None
 
 
 def ledger_key(where: str) -> str:
