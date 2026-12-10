@@ -639,3 +639,60 @@ def test_the_five_original_goldens_are_unchanged() -> None:
     }
     for name, prefix in expected.items():
         assert kit.GOLDEN_DIGESTS[name].startswith(prefix)
+
+
+# ---- R1b section 12: the summary chain ----------------------------------------
+
+
+def test_summary_chain_is_defined_ordered_and_pinned() -> None:
+    import hashlib
+    import json
+
+    from dotmac_accounting.posting_contract import summary_chain_digest
+
+    assert summary_chain_digest([]) == "0" * 64
+    assert summary_chain_digest(kit.CHAIN_ITEMS) == kit.CHAIN_GOLDEN
+    assert summary_chain_digest(reversed(kit.CHAIN_ITEMS)) == kit.CHAIN_GOLDEN
+    kit.assert_chain(lambda items: summary_chain_digest(items))
+    # independent, stdlib-only reimplementation of the rule
+    h = "0" * 64
+    for _seq, doc, ver, fp in sorted(kit.CHAIN_ITEMS, key=lambda i: list(i[0])):
+        h = hashlib.sha256(
+            json.dumps(
+                [h, doc, ver, fp],
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode()
+        ).hexdigest()
+    assert h == kit.CHAIN_GOLDEN
+    # code-point order, not numeric: "10" < "9"
+    a = (("s", "10"), "d1", "1", "a" * 64)
+    b = (("s", "9"), "d2", "1", "b" * 64)
+    assert summary_chain_digest([b, a]) == summary_chain_digest([a, b])
+    assert summary_chain_digest([a, b]) != summary_chain_digest([a])
+    # a separator inside a value cannot forge another item boundary
+    assert summary_chain_digest(
+        [(("s",), "x,y", "1", "f" * 64)]
+    ) != summary_chain_digest([(("s",), "x", "y,1", "f" * 64)])
+
+
+def test_assert_chain_is_non_vacuous() -> None:
+    with pytest.raises(AssertionError):
+        kit.assert_chain(lambda items: "0" * 64)
+    with pytest.raises(AssertionError):
+        kit.assert_chain(lambda items: kit.CHAIN_GOLDEN)  # empty set must be the seed
+
+
+def test_chain_change_leaves_the_pinned_digests_alone() -> None:
+    assert SCHEMA_DIGEST_V1.startswith("7b7c31ba")
+    prefixes = (
+        "57512b0f",
+        "cf9bbefe",
+        "b704f592",
+        "838f0cbf",
+        "6d23e110",
+        "41da011c",
+        "befe24b1",
+    )
+    assert [d[:8] for d in kit.GOLDEN_DIGESTS.values()] == list(prefixes)

@@ -70,6 +70,14 @@ the billing account). Under ``carried`` a ``held_release`` row waits
 ``no_posting``, otherwise ``refused(opening_after_seal)``; under ``clearing``
 the lines post.
 
+Seal summary content (stated by the producer, never derived by accounting):
+``OpeningSealSummary.pre_seal_count`` and ``chained_digest`` cover every
+consequence for that ``window_ref`` whose ``admission`` is ``pre_seal``;
+``held_partition_keys`` are the seal's held partitions as ``partition_key`` text,
+ascending and unique. ``chained_digest`` is ``summary_chain_digest`` over those
+consequences, ordered by ``sequence`` (element-wise, by code point). The same
+chain function is the rule for ``WindowSummary.chained_digest``.
+
 A ``post`` message with ``exact_negation = true``, ``reverses`` set and
 ``lines = []`` means "reverse the predecessor's posting exactly; the producer
 has no line projection of it" (accounting reverses the posted journal, ADR 0041
@@ -87,7 +95,7 @@ import enum
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -889,6 +897,36 @@ SCHEMA_DIGEST_V1: Final = (
 
 
 # --------------------------------------------------------------------------
+# Summary chain (window and opening-seal summaries)
+# --------------------------------------------------------------------------
+
+CHAIN_SEED: Final = "0" * 64
+
+
+def summary_chain_digest(
+    items: Iterable[tuple[Sequence[str], str, str, str]],
+) -> str:
+    """The chained digest of a producer summary (stdlib only).
+
+    ``items`` are ``(sequence, document_id, version, fingerprint)`` of each
+    consequence in the summarised set. They are ordered by ``sequence``,
+    compared element by element by code point. Then ``h = "0" * 64`` and, for
+    each item, ``h = sha256(canonical_json_bytes([h, document_id, version,
+    fingerprint])).hexdigest()``; the final ``h`` is the digest (the seed for an
+    empty set). The JSON array keeps the encoding unambiguous even when a value
+    contains a separator character.
+    """
+    h = CHAIN_SEED
+    for _sequence, document_id, version, fingerprint in sorted(
+        items, key=lambda item: list(item[0])
+    ):
+        h = hashlib.sha256(
+            canonical_json_bytes([h, document_id, version, fingerprint])
+        ).hexdigest()
+    return h
+
+
+# --------------------------------------------------------------------------
 # Intake surface (Protocol only; A2 implements it)
 # --------------------------------------------------------------------------
 
@@ -944,7 +982,7 @@ class IntakeStatus:
 @dataclass(frozen=True, slots=True)
 class WindowSummary:
     """The producer's summary of one UTC day: count plus chained digest of
-    (fact id, version, digest). The chaining rule is A2's to define."""
+    (fact id, version, digest), by ``summary_chain_digest``."""
 
     window_date: date
     count: int
@@ -955,7 +993,10 @@ class WindowSummary:
 class OpeningSealSummary:
     """The producer's statement that an opening window is sealed: the real seal
     instant (informational) plus the count and chained digest of the window's
-    ``pre_seal`` consequences. The chaining rule is A2's, with ``WindowSummary``."""
+    ``pre_seal`` consequences, by ``summary_chain_digest``. The producer states
+    every field: the seal row, which of its stored consequences were ``pre_seal``
+    for the window, and their count and chain are producer knowledge, so accounting
+    never derives the summary from its own rows (it checks it against them)."""
 
     window_ref: str
     sealed_at: datetime
@@ -995,6 +1036,7 @@ class PostingIntake(Protocol):
 
 
 __all__ = [
+    "CHAIN_SEED",
     "ISSUE_DATE_KEY",
     "MAX_AMOUNT",
     "MAX_KEYS_PER_LINE",
@@ -1027,5 +1069,6 @@ __all__ = [
     "digest_of_document",
     "schema_digest",
     "seal_payload",
+    "summary_chain_digest",
     "validate_payload",
 ]
