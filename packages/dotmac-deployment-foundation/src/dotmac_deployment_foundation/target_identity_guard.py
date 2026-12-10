@@ -463,6 +463,34 @@ EMBEDDED_TARGET_DEBT: Mapping[str, int] = {
 _IMPORT_NAME = "dotmac_deployment_foundation"
 
 
+#: A full PEP 440 version (normalised or loosely spelled), for the sdist root. A
+#: local regex rather than `packaging`: this module imports only stdlib.
+_VERSION = re.compile(
+    r"v?(?:\d+!)?\d+(?:\.\d+)*(?:[-_.]?(?:a|b|rc|alpha|beta|c|pre|preview)[-_.]?\d*)?"
+    r"(?:(?:-\d+)|(?:[-_.]?(?:post|rev|r)[-_.]?\d*))?(?:[-_.]?dev[-_.]?\d*)?"
+    r"(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?"
+)
+
+
+def _is_sdist_root(segment: str) -> bool:
+    """True for ``<distribution>-<version>`` with either name spelling.
+
+    The version must run to the END of the segment, so a wheel's own
+    ``<dist>-<version>.dist-info`` and ``.data`` directories (even behind a
+    local version such as ``1.0+local``), and a sibling
+    name such as ``<dist>_2fa-1.0``, are not sdist roots and keep their keys.
+    """
+    canonical = re.sub(r"[-_]+", "-", segment).lower()
+    prefix = _IMPORT_NAME.replace("_", "-") + "-"
+    if not canonical.startswith(prefix):
+        return False
+    rest = canonical[len(prefix) :]
+    # A local version (`1.0+local`) may itself end in a wheel suffix.
+    if rest.endswith((".dist-info", ".data")):
+        return False
+    return _VERSION.fullmatch(rest) is not None
+
+
 def ledger_key(where: str) -> str:
     """Map a tree path OR an archive member onto one ledger key.
 
@@ -471,11 +499,18 @@ def ledger_key(where: str) -> str:
     is ``<dist>-<version>/src/<pkg>/lease.py``. A ledger keyed by only one of
     them would silently allow the other two, which is the whole failure mode
     the artifact scan exists to close.
+
+    The sdist root is spelled ``dotmac-deployment-foundation-<version>/`` by
+    some builders and ``dotmac_deployment_foundation-<version>/`` (PEP 625) by
+    poetry-core. Both are the same root: the name is compared with ``-`` and
+    ``_`` equivalent and case ignored, and the hyphen that follows the FULL name
+    must be there. A bare ``dotmac_deployment_foundation/`` wheel root has no
+    ``-<version>`` and so is never taken for an sdist root.
     """
     name = where.replace("\\", "/")
     parts = name.split("/")
     # An sdist's single root directory, `<distribution>-<version>/`.
-    if len(parts) > 1 and parts[0].startswith(_IMPORT_NAME.replace("_", "-")):
+    if len(parts) > 1 and _is_sdist_root(parts[0]):
         parts = parts[1:]
         name = "/".join(parts)
     # A wheel carries the import package at the archive root.

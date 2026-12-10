@@ -728,7 +728,7 @@
   "render/nginx.py": "a1d98b440efe43d6994a8e49828685bd54623baff4204836a8a77ba4bec7b0fa",
   "row_count_verification.py": "18cfb0d7b7d5964dde277c395fc6b7c8d708c176b59407452f451103a514b622",
   "secrets_guard.py": "5c78f1b8fcc8230952a8f846926a84603e569dd238daac5ef592a741e5a4c883",
-  "target_identity_guard.py": "b9fb8ec582c59a407ddddb245e6db59f6fd6f23764bdd7dc9a7baf3fcbad2f86",
+  "target_identity_guard.py": "263a738483bd4e9de399a665a323fe81860e07d374ca4d0a8279e401707da704",
   "telemetry.py": "077e59023aba0a8d2fe2c45305048d367d205162bb9062abe56c11d94e5943d5",
   "toolchain.py": "bbebf753f04562aeb3512a747d47d6e77ae8c66d129133ed1828b326a1395595",
   "transition.py": "d1969a6e1c3d5c115097d33b8942b2157aa0f620231434fe26e542ea48303a2f",
