@@ -23,6 +23,8 @@ from dotmac_campaigns.contracts import (
     ObservationResult,
     RecipientStepStatus,
     RecipientStepView,
+    RecipientStopReason,
+    RecipientStopResult,
     RecipientView,
     RenderedMessage,
     Renderer,
@@ -34,6 +36,7 @@ from dotmac_campaigns.contracts import (
     SenderResolver,
     SenderSnapshot,
     SequenceStep,
+    StopRecipient,
     TimerAcceptance,
     TimerCancellation,
     TimerIdentity,
@@ -75,6 +78,7 @@ from dotmac_campaigns.service import (
     resume_campaign,
     revise_campaign,
     schedule_campaign,
+    stop_recipient,
 )
 
 __version__ = "0.1.0a1+dev"
@@ -133,6 +137,10 @@ __all__ = [
     "authorize_delivery",
     "campaign_snapshot",
     "cancel_campaign",
+    "stop_recipient",
+    "StopRecipient",
+    "RecipientStopReason",
+    "RecipientStopResult",
     "complete_campaign",
     "create_campaign",
     "delivery_intent",

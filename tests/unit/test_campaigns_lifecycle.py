@@ -23,12 +23,15 @@ from dotmac_campaigns import (
     CreateCampaign,
     DatedCampaignOccurrence,
     DeliveryState,
+    DueWorkResult,
     Observation,
     ObservationKind,
+    RecipientStopReason,
     RenderedMessage,
     RenderRequest,
     SequenceStep,
     SnapshotImmutable,
+    StopRecipient,
     UnsubscribeRequest,
     accept_due_work,
     authorize_delivery,
@@ -47,6 +50,7 @@ from dotmac_campaigns import (
     response_facts,
     resume_campaign,
     schedule_campaign,
+    stop_recipient,
 )
 from dotmac_campaigns.fakes import FakeRenderer, FakeSenderResolver, FakeTimerPort
 from dotmac_campaigns.models import (
@@ -1055,3 +1059,73 @@ def test_explicit_privacy_deadline_scrubs_pii_but_keeps_hashed_evidence(
     assert intent is not None and intent.address is None
     assert intent.address_hash
     assert intent.rendered_body is None
+
+
+@pytest.mark.parametrize("reason", list(RecipientStopReason))
+@pytest.mark.parametrize("already_queued", [False, True])
+def test_recipient_stop_blocks_reminder(
+    db: Session, reason: RecipientStopReason, already_queued: bool
+) -> None:
+    campaign, timers, initial = _publish_first_intent(db)
+    assert initial.dispatch_id is not None
+    record_observation(
+        db,
+        tenant_id=TENANT_ID,
+        observation=Observation(
+            dispatch_id=initial.dispatch_id,
+            kind=ObservationKind.DELIVERY,
+            delivery_state=DeliveryState.DELIVERED,
+            source_owner="delivery",
+            source_event_id="first-message-delivered",
+            source_fingerprint="a" * 64,
+            occurred_at=NOW,
+        ),
+        timers=timers,
+        recorded_at=NOW,
+        idempotency_expires_at=NOW + timedelta(days=7),
+    )
+    trigger = timers.only_current_trigger()
+    expires_at = NOW + timedelta(days=7)
+
+    def accept_reminder() -> DueWorkResult:
+        return accept_due_work(
+            db,
+            tenant_id=TENANT_ID,
+            trigger=trigger,
+            timers=timers,
+            renderer=FakeRenderer(),
+            senders=FakeSenderResolver(),
+            idempotency_key="reminder-due",
+            idempotency_expires_at=expires_at,
+            accepted_at=trigger.due_at,
+        )
+
+    reminder = accept_reminder() if already_queued else None
+    snapshot = campaign_snapshot(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
+    command = StopRecipient(
+        recipient_id=snapshot.recipients[0].id,
+        reason=reason,
+        source_owner="sub.inbox" if reason is RecipientStopReason.REPLY else "sub.sales",
+        source_event_id="stop-source-event",
+        recorded_at=trigger.due_at,
+    )
+    assert not stop_recipient(db, tenant_id=TENANT_ID, command=command).already_stopped
+    replay = stop_recipient(db, tenant_id=TENANT_ID, command=command)
+    assert replay.already_stopped and replay.reason is reason
+
+    if reminder is None:
+        refused = accept_reminder()
+        assert refused.status == "campaign_recipient_stopped"
+        assert refused.dispatch_id is None
+    else:
+        assert reminder.dispatch_id is not None
+        denied = authorize_delivery(
+            db,
+            tenant_id=TENANT_ID,
+            dispatch_id=reminder.dispatch_id,
+            evaluated_at=trigger.due_at,
+        )
+        assert not denied.allowed and denied.reason == "campaign_recipient_stopped"
+
+    timeline = campaign_snapshot(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
+    assert timeline.recipients[0].steps[0].delivery_state is DeliveryState.DELIVERED

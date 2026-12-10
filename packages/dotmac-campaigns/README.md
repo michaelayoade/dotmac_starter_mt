@@ -68,3 +68,13 @@ This package change does not install a Selfcare page, activate campaigns in
 the reference app, or switch a product's current writer. The dated port
 inventory and adoption gates are in
 [`dated-holiday-campaigns.md`](../../docs/inventories/dated-holiday-campaigns.md).
+
+## Recipient stop
+
+An assembly interprets a correlated reply or quote request through its product
+policy and calls `stop_recipient` with a typed command. The first recorded stop
+is durable for that enrollment. It preserves delivery history and applies at
+due-work acceptance and final transport admission. This changes neither global
+marketing consent nor the Sales pipeline. A message already admitted to
+transport cannot be recalled. Recipient stopping requires the unpublished
+`ca_0003_recipient_stop` migration.
