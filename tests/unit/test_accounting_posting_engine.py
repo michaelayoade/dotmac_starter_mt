@@ -911,10 +911,12 @@ def test_clearing_posts_opening_lines_whatever_the_admission(env: Env) -> None:
 
 
 def test_held_partition_keys_must_be_sorted_and_unique() -> None:
+    from dotmac_accounting.posting_runtime import SummaryInvalid, coerce_seal_summary
+
     for keys in (("b", "a"), ("a", "a")):
-        with pytest.raises(ValueError):
-            OpeningSealSummary("w", NOW, 0, "0" * 64, keys)
-    OpeningSealSummary("w", NOW, 0, "0" * 64, ("a", "b"))
+        with pytest.raises(SummaryInvalid):
+            coerce_seal_summary(OpeningSealSummary("w", NOW, 0, "0" * 64, keys))
+    coerce_seal_summary(OpeningSealSummary("w", NOW, 0, "0" * 64, ("a", "b")))
 
 
 # ---- windows and the close guard ---------------------------------------------------
