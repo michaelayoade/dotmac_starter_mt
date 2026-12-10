@@ -75,8 +75,11 @@ GAP-7 A2 (same 0.1.0a4): the posting-intake ENGINE. No tag, no publication.
 - ac_0005 (additive, unreleased): `posting_opening_seals`,
   `posting_intake_conflicts` (append-only), and the `posted` guard accepts an
   exact-negation row against the reversal journal of the identity it names.
-- Contract unchanged: `SCHEMA_DIGEST_V1` and the goldens are untouched;
-  `OpeningSealSummary` now validates `held_partition_keys` (ascending, unique).
+- Contract unchanged: `posting_contract.py`, `SCHEMA_DIGEST_V1` and the goldens
+  are exactly as A1 froze them; summaries read through a port or pushed are
+  validated (`coerce_seal_summary`, `coerce_window_summary`) and chained with
+  A1's `sequence_ordered` and `summary_chain_digest`; a duplicate `sequence` in a
+  summary's item set is a mismatch.
 
 ## 0.1.0a3 — unreleased candidate
 
