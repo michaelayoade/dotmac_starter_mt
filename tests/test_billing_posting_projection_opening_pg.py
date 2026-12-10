@@ -5,10 +5,11 @@ from __future__ import annotations
 from unittest import mock
 from uuid import uuid4
 
+import pytest
 from dotmac_billing import models
 from dotmac_billing import service as s
 from dotmac_billing.commands import DeallocationCommand
-from dotmac_billing.posting_store import UNSEALED_HORIZON
+from dotmac_billing.errors import BillingRuleViolation
 from sqlalchemy import select
 
 from tests import test_billing_isolation as b
@@ -31,30 +32,44 @@ def _consequences(db, scope, account_id=None, kind=None):
     return list(db.execute(stmt).scalars())
 
 
-def test_a_held_partition_admitted_after_the_seal_is_covered_by_the_seal(scratch):
-    """R B1 H1: its balance is in the signed opening TB, so the consequence says
-    ``committed_before_seal`` true and the intake can never refuse it."""
+def test_a_held_partition_admitted_after_the_seal_is_a_held_release(scratch):
+    """The hold-admission command (V5 import and its V6 variances) is
+    ``held_release``; every other opening fact is ``pre_seal`` or ``post_seal``."""
     w, admitted, held = li._held_world(scratch)
     held_id = hold._held_id(held)
     with cash._session(scratch, w.url, w.scope) as db:
         hold._admit(db, w.scope, held, approval_request_id=None)
         db.commit()
     with b._session(w.url, w.scope) as db:
+        window = db.execute(select(models.OpeningWindow)).scalar_one()
         (imported,) = _consequences(db, w.scope, held_id, "opening_account_imported")
-        opening = imported.payload["opening"]
         assert imported.disposition == "opening"
-        assert opening["committed_before_seal"] is True
-        # The window was sealed, so the real seal instant is stated (not the sentinel)
-        # and the fact committed AFTER it: coverage comes from the held list alone.
-        assert imported.payload["committed_at"] > opening["sealed_at"]
-        # An import before the seal exists is covered and carries the horizon.
+        assert imported.payload["opening"] == {
+            "window_ref": str(window.id),
+            "admission": "held_release",
+        }
+        assert imported.payload["partition_key"] == str(held_id)
+        for variance in _consequences(db, w.scope, held_id):
+            if variance.disposition == "opening":
+                assert variance.payload["opening"]["admission"] == "held_release"
+        # The admitted partition's import, before the seal, carries no instant.
         (first,) = (
             c
             for c in _consequences(db, w.scope, kind="opening_account_imported")
             if c.billing_account_id != held_id
         )
-        assert first.payload["opening"]["committed_before_seal"] is True
-        assert UNSEALED_HORIZON.year == 9999
+        assert first.payload["opening"]["admission"] == "pre_seal"
+        assert "sealed_at" not in first.payload["opening"]
+
+
+def test_a_held_release_for_an_account_the_seal_does_not_list_is_refused(scratch):
+    w, admitted, held = li._held_world(scratch)
+    with cash._session(scratch, w.url, w.scope) as db:
+        with mock.patch.object(s, "_sealed_hold_list", return_value=()):
+            with pytest.raises(BillingRuleViolation) as refused:
+                hold._admit(db, w.scope, held, approval_request_id=None)
+        assert refused.value.code == "billing.opening_held_partition_mismatch"
+        db.rollback()
 
 
 def test_pre_projection_history_takes_no_position_and_deallocation_is_accepted(

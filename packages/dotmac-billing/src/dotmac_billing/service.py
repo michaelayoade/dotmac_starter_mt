@@ -7892,7 +7892,7 @@ def _post_variance_fact(
     *,
     scope: Scope,
     request: VarianceFactRequest,
-    covered_by_seal: bool = False,
+    held_release_partition: UUID | None = None,
 ) -> None:
     """One effect-free posting group and one AccountingFactV6 (the fact is emitted
     as ``billing.accounting.fact.v6`` by the normal ``_post_group`` path)."""
@@ -7908,7 +7908,7 @@ def _post_variance_fact(
         effects=(),
         opening_group_id=request.group_id,
         variance_fact=request,
-        projection_hint=ProjectionHint(opening_covered_by_seal=covered_by_seal),
+        projection_hint=ProjectionHint(held_release_partition=held_release_partition),
     )
 
 
@@ -9558,7 +9558,7 @@ def _import_opening_account_v2(
     fingerprint: str | None,
     admit: Callable[[Session, OpeningImportVerificationV2], object],
     after_import: Callable[[Session, OpeningImportReceiptV2], None] | None,
-    covered_by_seal: bool = False,
+    held_release: bool = False,
 ) -> OpeningImportReceiptV2:
     """Shared V2 import body: the window-entry rule and the idempotency scope vary."""
     if type(command) is not ImportOpeningAccountV2:
@@ -9804,7 +9804,11 @@ def _import_opening_account_v2(
             opening_lots=lots,
             opening_effects=opening,
             opening_bases=tuple(bases),
-            projection_hint=ProjectionHint(opening_covered_by_seal=covered_by_seal),
+            projection_hint=ProjectionHint(
+                held_release_partition=(
+                    command.partition.account_id if held_release else None
+                )
+            ),
         )
         window = get_opening_window(session, scope=scope)
         if window is not None:
@@ -9821,7 +9825,9 @@ def _import_opening_account_v2(
                     session,
                     scope=scope,
                     request=request,
-                    covered_by_seal=covered_by_seal,
+                    held_release_partition=(
+                        command.partition.account_id if held_release else None
+                    ),
                 ),
             )
         if after_import is not None:
@@ -10003,7 +10009,7 @@ def admit_held_opening_account_v2(
         fingerprint=fingerprint,
         admit=admit,
         after_import=record,
-        covered_by_seal=True,
+        held_release=True,
     )
 
 

@@ -549,15 +549,16 @@ the output-tax timing setting; billing always emits both tax roles.
 - `AcceptSettlementV2` adds `cash_destination_ref`; V1 is unchanged.
 - `unprojected_fact_ids` is a read-only completeness check.
 - The pin of accounting's published schema digest lives only in `posting_pin`
-  (final `c5b80950...`); `tests/test_billing_posting_conformance.py` is its consumer
+  (final `7b7c31ba...`); `tests/test_billing_posting_conformance.py` is its consumer
   and its kit-backed tests run once accounting PR #1225 is on main.
 - The restricted opening principal needs `SELECT, INSERT ON
   mod_billing.posting_consequences` (tenant plane) in addition to the bi_0009
   closure, granted by product provisioning before the upgrade (bi_0022 issues no
   grant). Its paths touch no other new table.
-- A held partition admitted after the seal is covered by the seal
-  (`committed_before_seal = true`); post-seal unwinds and inverses are not, and the
-  intake refuses them: they are a real Finance decision.
+- An opening message carries `{window_ref, admission}`: `pre_seal`, `post_seal`, or
+  `held_release` (only the hold-admission command, for a partition the seal lists
+  as held). Post-seal unwinds and inverses stay `post_seal`: a real Finance
+  decision.
 - The platform plane writes no consequence (the intake scope is a tenant).
 
 ## Final release and adoption gates

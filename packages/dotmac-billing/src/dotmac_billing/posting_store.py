@@ -17,7 +17,7 @@ tenant): a platform-plane fact writes no consequence, by declaration
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID, uuid4
@@ -42,6 +42,7 @@ from dotmac_billing.posting_contract import (
     sequence_parts,
 )
 from dotmac_billing.posting_projection import (
+    UNPROJECTED,
     AllocRow,
     DocPlan,
     FactView,
@@ -61,11 +62,6 @@ if TYPE_CHECKING:
 
 OUTBOX_EVENT_TYPE: Final = "billing.posting.consequence.v1"
 PLATFORM_PLANE_PROJECTED: Final = False
-#: ``opening.sealed_at`` while the opening window is not yet sealed: every fact
-#: committed now is before the seal. A sentinel (never a real seal instant); the
-#: intake derives ``committed_before_seal`` itself and the open question is
-#: recorded for architect review.
-UNSEALED_HORIZON: Final = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,10 +70,10 @@ class ProjectionHint:
 
     document_id: UUID | None = None
     settlement_id: UUID | None = None
-    #: Set only by the held-partition admission path (after the seal): the account
-    #: is one the seal lists as held, so its opening is covered by the seal even
-    #: though it commits after it.
-    opening_covered_by_seal: bool = False
+    #: Set only by the hold-admission path (the V5 import and its V6 variances in
+    #: the same command): the held partition's account id. The consequence is then
+    #: admitted ``held_release``; it must equal the fact's billing account.
+    held_release_partition: UUID | None = None
 
 
 def _sv() -> Any:  # lazy: service imports this module
@@ -372,7 +368,7 @@ class _DbSource:
         )
         return (cat.SOURCE, settlement.source_system)
 
-    def predecessor(self, fact_id: UUID) -> Predecessor | None:
+    def predecessor(self, fact_id: UUID) -> Predecessor:
         C, P, M = (
             models.PostingConsequence,
             models.PostingTaxPosition,
@@ -384,7 +380,24 @@ class _DbSource:
             )
         ).scalar_one_or_none()
         if row is None:
-            return None
+            fact = self.db.execute(
+                select(
+                    models.AccountingFact.id,
+                    models.AccountingFact.fact_version,
+                    models.AccountingFact.fact_digest,
+                ).where(
+                    models.AccountingFact.tenant_id == self.scope.tenant_id,
+                    models.AccountingFact.id == fact_id,
+                )
+            ).one_or_none()
+            if fact is None:
+                raise ProjectionRefused("posting_predecessor_unresolved")
+            return Predecessor(
+                SourceIdentity(str(fact.id), str(fact.fact_version), fact.fact_digest),
+                UNPROJECTED,
+                (),
+                (),
+            )
         payload: Any = row.payload
         lines = tuple(
             ConsequenceLine(
@@ -560,16 +573,31 @@ def emit_posting_consequence(
         projection = project(view, source)
         opening = None
         if projection.disposition == OPENING:
-            from dotmac_billing.opening_window_queries import get_opening_window_seal
-
-            seal = get_opening_window_seal(db, scope=scope)
-            sealed_at = UNSEALED_HORIZON if seal is None else seal.recorded_at
-            covered = typed_fact.committed_at <= sealed_at or (
-                hint.opening_covered_by_seal
-                and typed_fact.billing_account_id
-                in _sv()._sealed_hold_list(db, scope=scope)
+            from dotmac_billing.opening_window_queries import (
+                get_opening_window,
+                get_opening_window_seal,
             )
-            opening = OpeningInfo(sealed_at, covered)
+
+            window = get_opening_window(db, scope=scope)
+            # One opening window per scope, so the tenant is the custody unit when
+            # no window row is provisioned.
+            window_ref = str(scope.tenant_id if window is None else window.window_id)
+            if hint.held_release_partition is not None:
+                if (
+                    hint.held_release_partition != typed_fact.billing_account_id
+                    or typed_fact.billing_account_id
+                    not in _sv()._sealed_hold_list(db, scope=scope)
+                ):
+                    raise ProjectionRefused(
+                        "opening_held_partition_mismatch",
+                        "held partition is not the fact's account or not held",
+                    )
+                admission = "held_release"
+            elif get_opening_window_seal(db, scope=scope) is None:
+                admission = "pre_seal"
+            else:
+                admission = "post_seal"
+            opening = OpeningInfo(window_ref, admission)
         message = PostingConsequence(
             source=SourceIdentity(
                 str(typed_fact.fact_id), str(typed_fact.fact_version), fact_digest
@@ -726,7 +754,6 @@ def count_posting_consequences(db: Session, *, scope: TenantScope) -> int:
 __all__ = [
     "OUTBOX_EVENT_TYPE",
     "PLATFORM_PLANE_PROJECTED",
-    "UNSEALED_HORIZON",
     "ProjectionHint",
     "count_posting_consequences",
     "emit_posting_consequence",

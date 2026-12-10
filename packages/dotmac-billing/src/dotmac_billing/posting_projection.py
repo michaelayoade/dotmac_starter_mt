@@ -38,6 +38,8 @@ from dotmac_billing.posting_contract import (
     SourceIdentity,
 )
 
+UNPROJECTED = "unprojected"  # a predecessor fact that has no consequence
+
 
 class ProjectionRefused(ValueError):
     """The fact cannot be projected; the money command is refused with it."""
@@ -168,7 +170,7 @@ class ProjectionSource(Protocol):
 
     def cash_key(self, settlement_id: UUID | None) -> tuple[str, str]: ...
 
-    def predecessor(self, fact_id: UUID) -> Predecessor | None: ...
+    def predecessor(self, fact_id: UUID) -> Predecessor: ...
 
     def withholding_tax_code(self, view: WithholdingView) -> str | None: ...
 
@@ -480,8 +482,10 @@ def _negation(view: FactView, src: ProjectionSource) -> Projection:
     if view.reverses_fact_id is None:
         raise ProjectionRefused("posting_predecessor_unresolved")
     pred = src.predecessor(view.reverses_fact_id)
-    if pred is None:
-        return Projection(NO_POSTING, "predecessor_not_projected")
+    if pred.disposition == UNPROJECTED:
+        # Billing has no line projection of the predecessor (a fact from before this
+        # release): say "reverse its posting exactly" (a post with no lines).
+        return Projection(POST, lines=(), reverses=pred.identity, exact_negation=True)
     if pred.disposition == NO_POSTING:
         return Projection(NO_POSTING, "predecessor_no_posting")
     proj = Projection(

@@ -40,10 +40,16 @@ no declarative home in this repository beyond the migration docstrings).
 - `unprojected_fact_ids` is a read-only completeness check (no repair).
 - `WHT`: a discharge whose frozen component has no `tax_code_id` is refused
   (`wht_tax_code_unresolved`), so stamp duty can never fall into WHT.
-- Opening facts: a held partition admitted after the seal states
-  `committed_before_seal = true` (the seal lists it, so its balance is already in
-  Finance's signed opening TB); post-seal unwinds and inverses stay `false` and the
-  intake refuses them, a real Finance decision. An imported open item that was
+- Opening facts carry `opening = {window_ref, admission}` and no instant:
+  `window_ref` is the opening window id (the tenant when no window row exists),
+  `admission` is `pre_seal` (no seal row existed in the emitting transaction),
+  `post_seal` (one did) or `held_release`. `held_release` is stated only by the
+  hold-admission command (the V5 import and its V6 variances) and only when the
+  held partition's account is the fact's billing account and the seal lists it;
+  otherwise the fact is refused (`opening_held_partition_mismatch`). Post-seal
+  unwinds and inverses stay `post_seal` (a real Finance decision). Billing does not
+  build the `OpeningSealSummary` (its chaining rule and `held_partition_keys`
+  population belong to accounting's intake). An imported open item that was
   settled before a17 takes no settled-tax position (its history was never
   projected), so a later deallocation is accepted with no tax lines. The imported
   item's opening deferral is pro rata (open / grand total) from the source tax
@@ -58,7 +64,10 @@ no declarative home in this repository beyond the migration docstrings).
 - `AcceptSettlementV2` with a destination is refused on the platform plane.
 - `unprojected_fact_ids` lists every fact with no consequence, including every fact
   from before this release on an upgraded tenant (there is no projection floor yet).
-- The accounting digest pin lives in `posting_pin` (final `c5b80950...`); its
+- A reversal whose predecessor has no consequence (a fact from before this release)
+  is a `post` with `exact_negation = true`, `reverses` set and `lines: []`:
+  accounting reverses the posted journal itself.
+- The accounting digest pin lives in `posting_pin` (final `7b7c31ba...`); its
   kit-backed tests run once accounting PR #1225 is on main.
 
 ## 0.1.0a16 — UNRELEASED

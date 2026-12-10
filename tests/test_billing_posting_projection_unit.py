@@ -60,7 +60,10 @@ class Fake:
         return (cat.SOURCE, "paystack")
 
     def predecessor(self, fact_id):
-        return self.preds.get(fact_id)
+        # A fact with no consequence is "unprojected", never absent.
+        return self.preds.get(fact_id) or Predecessor(
+            SourceIdentity(str(fact_id), "1", "d" * 64), "unprojected", (), ()
+        )
 
     def withholding_tax_code(self, view):
         return self.tax_code
@@ -358,12 +361,11 @@ def test_reversal_is_the_exact_negation_of_the_predecessor():
         (ln.role, ln.keys, -ln.amount) for ln in issued.lines
     ]
     assert [m.deferral_delta for _, m in proj.movements] == [-D("7.50")]
-    # A predecessor that billing never projected is stated, not guessed.
-    gone = project(_view("reversal", reverses_fact_id=uuid4()), fake)
-    assert (gone.disposition, gone.reason) == (
-        "no_posting",
-        "predecessor_not_projected",
-    )
+    # A predecessor billing never projected: reverse its posting exactly, no lines.
+    missing = uuid4()
+    gone = project(_view("reversal", reverses_fact_id=missing), fake)
+    assert (gone.disposition, gone.lines, gone.exact_negation) == ("post", (), True)
+    assert gone.reverses.document_id == str(missing) and gone.reason is None
 
 
 def test_non_cash_grant_apply_and_reduction():

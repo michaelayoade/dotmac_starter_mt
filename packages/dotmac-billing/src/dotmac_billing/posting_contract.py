@@ -44,6 +44,7 @@ MAX_AMOUNT: Final = 2**53 - 1
 MAX_LINES: Final = 500
 MAX_KEYS: Final = 8
 POST: Final = "post"
+ADMISSIONS: Final = frozenset({"pre_seal", "post_seal", "held_release"})
 NO_POSTING: Final = "no_posting"
 OPENING: Final = "opening"
 _CODE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -125,8 +126,17 @@ class SourceIdentity:
 
 @dataclass(frozen=True, slots=True)
 class OpeningInfo:
-    sealed_at: datetime
-    committed_before_seal: bool
+    """``{window_ref, admission}``: the custody unit and how the fact was admitted
+    (``pre_seal``: no seal row existed for the window in the emitting transaction;
+    ``post_seal``: one did; ``held_release``: the hold-admission path for a
+    partition the seal listed as held). No instant is carried."""
+
+    window_ref: str
+    admission: str
+
+    def __post_init__(self) -> None:
+        if not self.window_ref or self.admission not in ADMISSIONS:
+            raise PostingContractError("invalid opening admission")
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +163,11 @@ class PostingConsequence:
             d not in (POST, NO_POSTING, OPENING)
             or (d == NO_POSTING) != (self.reason_code is not None)
             or (d == NO_POSTING and self.lines)
-            or (d != NO_POSTING and not self.lines)
+            or (
+                d != NO_POSTING
+                and not self.lines
+                and not (d == POST and self.exact_negation)
+            )
             or (d == OPENING) != (self.opening is not None)
             or (self.exact_negation and self.reverses is None)
             or len(self.lines) > MAX_LINES
@@ -193,8 +207,8 @@ class PostingConsequence:
                 None
                 if self.opening is None
                 else {
-                    "sealed_at": canonical_instant(self.opening.sealed_at),
-                    "committed_before_seal": self.opening.committed_before_seal,
+                    "window_ref": self.opening.window_ref,
+                    "admission": self.opening.admission,
                 }
             ),
         }
