@@ -36,7 +36,7 @@ no producer catalogue: callers pass their own.
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -301,29 +301,36 @@ def broken_vectors() -> dict[str, tuple[dict[str, Any], str]]:
     }
 
 
-#: Three fixed summary items ``(sequence, document_id, version, fingerprint)``,
-#: deliberately out of order and with a code-point-ordering trap (``"10"`` sorts
-#: before ``"9"`` as text). ``summary_chain_digest`` orders them by ``sequence``.
-CHAIN_ITEMS: Final = (
+#: Three fixed rows ``(sequence, document_id, version, fingerprint)``, listed out
+#: of order and with a code-point trap (``"10"`` sorts before ``"9"`` as text).
+#: ``sequence_ordered`` turns them into ``CHAIN_ITEMS``.
+CHAIN_ROWS: Final = (
     (("2026-12-01T10:00:00.000000Z", "b"), "fact-0002", "1", "b" * 64),
     (("2026-12-01T09:00:00.000000Z", "10"), "fact-0003", "2", "c" * 64),
     (("2026-12-01T09:00:00.000000Z", "9"), "fact-0001", "1", "a" * 64),
+)
+#: The same three as chain items ``(document_id, version, fingerprint)``, already
+#: in ``sequence`` order: what ``summary_chain_digest`` is called with.
+CHAIN_ITEMS: Final = (
+    ("fact-0003", "2", "c" * 64),
+    ("fact-0001", "1", "a" * 64),
+    ("fact-0002", "1", "b" * 64),
 )
 CHAIN_GOLDEN: Final = "1ff759f67eb5aef84512deb5077c28ff23da39c05a07be99a515924617b48573"
 
 
 def assert_chain(
-    chain: Callable[[tuple[tuple[Sequence[str], str, str, str], ...]], str],
+    chain: Callable[[Iterable[tuple[str, str, str]]], str],
 ) -> None:
-    """A producer's own chain implementation must reproduce ``CHAIN_GOLDEN`` over
-    ``CHAIN_ITEMS`` (given in the order above, so it must sort) and the seed for
-    an empty set."""
+    """A producer's own ``summary_chain_digest`` must reproduce ``CHAIN_GOLDEN``
+    over ``CHAIN_ITEMS`` (``(document_id, version, fingerprint)`` in ``sequence``
+    order), return the 64-zero seed for an empty set, and be order-sensitive."""
     if chain(()) != "0" * 64:
         raise AssertionError("chain of an empty set must be the 64-zero seed")
     if chain(CHAIN_ITEMS) != CHAIN_GOLDEN:
         raise AssertionError("chain digest differs from CHAIN_GOLDEN")
-    if chain(tuple(reversed(CHAIN_ITEMS))) != CHAIN_GOLDEN:
-        raise AssertionError("chain digest must not depend on input order")
+    if chain(tuple(reversed(CHAIN_ITEMS))) == CHAIN_GOLDEN:
+        raise AssertionError("chain digest must depend on item order")
 
 
 def assert_seal_summary_conforms(value: object) -> None:
@@ -447,6 +454,7 @@ __all__ = [
     "GOLDEN_DIGESTS",
     "CHAIN_GOLDEN",
     "CHAIN_ITEMS",
+    "CHAIN_ROWS",
     "ConformanceReport",
     "assert_chain",
     "assert_refuses_broken",
