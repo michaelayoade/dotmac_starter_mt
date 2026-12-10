@@ -101,6 +101,12 @@ def _principal(scratch, plane):
         "opening_variance_events",
         "opening_control_gaps",
         "opening_control_gap_events",
+        # GAP-7 B1 (bi_0022): an opening fact's account-free consequence is written
+        # in the fact's own transaction, so the restricted principal's exact DML
+        # closure grows by this one tenant-plane table (no posting tax table: the
+        # opening import kinds move no settled tax). Product provisioning must add
+        # it; the migration issues no grant (bi_0009).
+        "posting_consequences",
     }
     with engine.begin() as connection:
         connection.execute(

@@ -14,7 +14,7 @@ from dotmac_billing.models import PLATFORM_TABLES, TENANT_TABLES
 
 module = ModuleManifest(
     code="billing",
-    version="0.1.0a16",
+    version="0.1.0a17",
     core=False,
     short_code="billing",
     migration_prefix="bi",
@@ -27,6 +27,7 @@ module = ModuleManifest(
         OUTBOX_RELAY_V1.name,
     ),
     outbox_event_types=(
+        "billing.posting.consequence.v1",
         "billing.withholding.released.v1",
         "billing.settlement.earmarked.v1",
         "billing.settlement.earmark.changed.v1",

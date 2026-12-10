@@ -21,9 +21,15 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
-from dotmac_billing import GetInvoiceDocumentFactV1, get_invoice_document_fact, models
+from dotmac_billing import (
+    GetInvoiceDocumentFactV1,
+    get_invoice_document_fact,
+    models,
+    service,
+)
 from dotmac_billing.commands import (
     AllocationCommand,
     ApplyAvailableCreditCommand,
@@ -279,11 +285,20 @@ def _scratch_database(
         )
         os.environ["MIGRATION_DATABASE_URL"] = admin_url
         command.upgrade(config, target_revision)
-        yield (
+        urls = (
             admin_url,
             _url_for(superuser, name, user="app_user"),
             _url_for(superuser, name, user="platform_api"),
         )
+        if target_revision == "heads":
+            yield urls
+        else:
+            # A predecessor-revision canary seeds history with the CURRENT write
+            # path on an older schema. History written before bi_0022 has no
+            # posting consequence (design 5.6), so the projection is skipped
+            # exactly while its table does not exist.
+            with _projection_only_where_its_tables_exist():
+                yield urls
     finally:
         if old_migration_url is None:
             os.environ.pop("MIGRATION_DATABASE_URL", None)
@@ -343,6 +358,22 @@ def _tenant_engine(url: str, tenant_id: uuid.UUID) -> Engine:
         dbapi_connection.commit()
 
     return engine
+
+
+@contextmanager
+def _projection_only_where_its_tables_exist() -> Iterator[None]:
+    from unittest.mock import patch
+
+    real = service.emit_posting_consequence
+
+    def guarded(db: Session, **kwargs: Any) -> Any:
+        present = db.scalar(
+            text("SELECT to_regclass('mod_billing.posting_consequences')")
+        )
+        return None if present is None else real(db, **kwargs)
+
+    with patch.object(service, "emit_posting_consequence", guarded):
+        yield
 
 
 @contextmanager
@@ -2413,10 +2444,13 @@ def test_available_credit_draw_cannot_cross_tenants(scratch) -> None:
 
 @pytest.mark.parametrize("plane", ["tenant", "platform"])
 def test_available_credit_refuses_unbacked_position_without_posting(
-    scratch, plane
+    scratch, plane, monkeypatch
 ) -> None:
     # Synthetic noncash evidence exercises the fail-closed boundary; this is
     # deliberately not a public grant command or an adopter migration path.
+    # It is also not a real credit note: it names no document, so there is
+    # nothing for the GAP-7 posting projection to decompose (B1).
+    monkeypatch.setattr(service, "emit_posting_consequence", lambda *a, **k: None)
     from dotmac_billing.engine import EffectLane
     from dotmac_billing.service import _post_group
 

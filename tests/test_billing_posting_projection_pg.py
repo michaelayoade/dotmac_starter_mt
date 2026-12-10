@@ -1,0 +1,334 @@
+"""GAP-7 B1 on migrated PostgreSQL: the consequence is born with its fact.
+
+Same-transaction emission and rollback, replay idempotency, completeness (every
+fact has exactly one consequence, none silently skipped), the withholding tax
+code key, the cash key of ``AcceptSettlementV2`` and the billing-side timing
+behaviour (billing always emits both tax roles and never reads the timing
+setting; accounting applies it).
+"""
+
+from __future__ import annotations
+
+import pathlib
+from dataclasses import replace
+from uuid import uuid4
+
+import dotmac_billing
+import pytest
+from dotmac_billing import models, service
+from dotmac_billing.commands import (
+    AllocationCommand,
+    DeallocationCommand,
+    ReverseWithholdingDischarge,
+)
+from dotmac_billing.contracts import AcceptSettlementV2
+from dotmac_billing.posting_store import (
+    OUTBOX_EVENT_TYPE,
+    count_posting_consequences,
+    unprojected_fact_ids,
+)
+from dotmac_kernel.cache import PlatformScope, TenantScope
+from sqlalchemy import select, text
+
+from tests import test_billing_isolation as billing
+from tests import test_billing_withholding_frozen as frozen
+
+scratch = billing.scratch
+EVIDENCE = frozenset({"provider_settled"})
+
+
+def _world(urls):
+    return TenantScope(billing._create_tenants(urls[0], 1)[0]), urls[1]
+
+
+def _consequences(db, scope):
+    C = models.PostingConsequence
+    rows = db.execute(select(C).where(C.tenant_id == scope.tenant_id)).scalars()
+    # Created in one transaction, so created_at ties: order by the fact's own instant.
+    return sorted(rows, key=lambda r: (r.payload["committed_at"], str(r.id)))
+
+
+def _outbox(db, scope=None):
+    return db.execute(
+        text(
+            "SELECT payload FROM public.outbox_events WHERE event_type = :t "
+            "ORDER BY created_at"
+        ),
+        {"t": OUTBOX_EVENT_TYPE},
+    ).all()
+
+
+def _roles(wire, role):
+    return [
+        (dict(line["keys"]), line["amount"])
+        for line in wire["lines"]
+        if line["role"] == role
+    ]
+
+
+def _accept(db, scope, account, *, source_key=None, amount="120.00", v2=None):
+    command = billing._settlement_command(
+        account.id, scope=scope, source_key=source_key or str(uuid4()), amount=amount
+    )
+    if v2 is not None:
+        command = AcceptSettlementV2(
+            scope=command.scope,
+            billing_account_id=command.billing_account_id,
+            source_system=command.source_system,
+            source_settlement_key=command.source_settlement_key,
+            source_version=command.source_version,
+            amount=command.amount,
+            occurred_at=command.occurred_at,
+            observed_at=command.observed_at,
+            confirmation_evidence=command.confirmation_evidence,
+            funding_lane=command.funding_lane,
+            cash_destination_ref=v2,
+        )
+    return service.accept_settlement(
+        db, scope=scope, command=command, accepted_confirmation_evidence=EVIDENCE
+    )
+
+
+def test_each_fact_has_one_consequence_in_its_own_transaction(scratch):
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        account, _, invoice = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        facts = (
+            db.execute(
+                select(models.AccountingFact).where(
+                    models.AccountingFact.tenant_id == scope.tenant_id
+                )
+            )
+            .scalars()
+            .all()
+        )
+        rows = _consequences(db, scope)
+        assert len(facts) == len(rows) == 1
+        wire = rows[0].payload
+        assert rows[0].accounting_fact_id == facts[0].id
+        assert wire["source"]["document_id"] == str(facts[0].id)
+        assert wire["source"]["fingerprint"] == facts[0].fact_digest
+        assert (wire["disposition"], wire["exact_negation"]) == ("post", False)
+        # 120.00 receivable = 100.00 revenue (recurring_access) + 20.00 standard tax.
+        assert _roles(wire, "receivable") == [({}, 12000)]
+        assert _roles(wire, "revenue") == [
+            ({"revenue_class": "recurring_access"}, -10000)
+        ]
+        (tax,) = _roles(wire, "output_tax_unsettled")
+        assert tax[1] == -2000 and tax[0]["treatment_code"] == "standard"
+        assert tax[0]["document_issued_on"] == "2026-08-17"
+        assert sum(line["amount"] for line in wire["lines"]) == 0
+        # The outbox event is the same message, enqueued with the fact.
+        assert any(payload[0]["digest"] == wire["digest"] for payload in _outbox(db))
+        assert unprojected_fact_ids(db, scope=scope) == []
+
+
+def test_a_rolled_back_transaction_leaves_no_fact_and_no_consequence(scratch):
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        account, _, _ = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        before = (
+            count_posting_consequences(db, scope=scope),
+            len(_outbox(db)),
+            db.execute(select(models.AccountingFact.id)).all().__len__(),
+        )
+        _accept(db, scope, account)
+        assert count_posting_consequences(db, scope=scope) == before[0] + 1
+        db.rollback()
+        assert (
+            count_posting_consequences(db, scope=scope),
+            len(_outbox(db)),
+            db.execute(select(models.AccountingFact.id)).all().__len__(),
+        ) == before
+
+
+def test_replay_writes_no_second_consequence(scratch):
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        account, _, _ = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        key = str(uuid4())
+        first = _accept(db, scope, account, source_key=key)
+        db.commit()
+        count = count_posting_consequences(db, scope=scope)
+        events = len(_outbox(db))
+        again = _accept(db, scope, account, source_key=key)
+        db.commit()
+        assert again.id == first.id
+        assert count_posting_consequences(db, scope=scope) == count
+        assert len(_outbox(db)) == events
+
+
+def test_full_lifecycle_is_complete_and_every_consequence_balances(scratch):
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        account, _, invoice = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        settlement = _accept(db, scope, account, amount="120.00")
+        allocation_cmd = AllocationCommand(
+            settlement.id, invoice.id, billing._money("60"), billing.NOW, str(uuid4())
+        )
+        group = service.allocate_settlement(db, scope=scope, command=allocation_cmd)
+        row = db.execute(
+            select(models.AllocationEffect).where(
+                models.AllocationEffect.posting_group_id == group.id
+            )
+        ).scalar_one()
+        service.deallocate_settlement(
+            db,
+            scope=scope,
+            command=DeallocationCommand(
+                row.id, billing._money("60"), billing.NOW, str(uuid4())
+            ),
+        )
+        service.allocate_settlement(
+            db,
+            scope=scope,
+            command=replace(
+                allocation_cmd, source_ref=str(uuid4()), amount=billing._money("120")
+            ),
+        )
+        db.commit()
+        rows = _consequences(db, scope)
+        facts = (
+            db.execute(
+                select(models.AccountingFact).where(
+                    models.AccountingFact.tenant_id == scope.tenant_id
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rows) == len(facts) == 5
+        assert unprojected_fact_ids(db, scope=scope) == []
+        for item in rows:
+            wire = item.payload
+            assert sum(line["amount"] for line in wire["lines"]) == 0
+            assert wire["disposition"] != "no_posting" or wire["lines"] == []
+        by_kind = {r.effect_kind: r.payload for r in rows}
+        # Settlement: customer credit Cr, cash Dr keyed on the settlement source system.
+        assert _roles(by_kind["settlement_accepted"], "cash") == [
+            ({"source": "integrator"}, 12000)
+        ]
+        # Billing always states BOTH tax roles on a settling event (design 5.8).
+        alloc = [r.payload for r in rows if r.effect_kind == "allocation"]
+        partial, final = alloc
+        assert _roles(partial, "output_tax_settled")[0][1] == -1000
+        assert _roles(final, "output_tax_unsettled")[0][1] > 0
+        assert _roles(final, "output_tax_settled")[0][1] < 0
+        dealloc = by_kind["deallocation"]
+        # The un-release restores exactly what that allocation moved.
+        assert _roles(dealloc, "output_tax_settled")[0][1] == 1000
+
+
+def test_billing_never_reads_the_output_tax_timing_setting():
+    root = pathlib.Path(dotmac_billing.__file__).parent
+    for path in root.glob("posting_*.py"):
+        text_ = path.read_text()
+        assert "output_tax_timing" not in text_, path.name
+        assert "resolve_value" not in text_ and "get_setting" not in text_, path.name
+
+
+def test_settlement_v2_carries_the_cash_destination(scratch):
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        account, _, _ = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        _accept(db, scope, account, v2="bank:operating-1")
+        _accept(db, scope, account, v2=None)
+        _accept(db, scope, account)
+        db.commit()
+        cash = [
+            _roles(r.payload, "cash")[0][0]
+            for r in _consequences(db, scope)
+            if r.effect_kind == "settlement_accepted"
+        ]
+        assert sorted(cash, key=repr) == [
+            {"destination": "bank:operating-1"},
+            {"source": "integrator"},
+            {"source": "integrator"},
+        ]
+    with pytest.raises(ValueError):
+        AcceptSettlementV2(
+            scope,
+            uuid4(),
+            "s",
+            "k",
+            "1",
+            billing._money("1"),
+            billing.NOW,
+            billing.NOW,
+            "provider_settled",
+            billing._settlement_command(uuid4(), scope=scope).funding_lane,
+            cash_destination_ref=" ",
+        )
+
+
+def test_withholding_discharge_is_keyed_on_the_frozen_tax_code_id(scratch):
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        account, invoice_id, evidence = frozen._invoice(db, scope, elected=True)
+        frozen._fund_credit(db, scope, account, "100.00")
+        discharge = service.accept_withholding_discharge(
+            db,
+            scope=scope,
+            command=frozen._discharge(account, invoice_id, scope, evidence),
+        )
+        db.commit()
+        code = db.execute(
+            text(
+                "SELECT tax_code_id FROM mod_billing.document_withholding_components "
+                "WHERE document_id = :d"
+            ),
+            {"d": invoice_id},
+        ).scalar_one()
+        by_kind = {r.effect_kind: r.payload for r in _consequences(db, scope)}
+        wire = by_kind["withholding_accepted"]
+        assert _roles(wire, "withholding_receivable") == [
+            ({"tax_code_id": str(code)}, 500)
+        ]
+        assert sum(line["amount"] for line in wire["lines"]) == 0
+        reversal = service.reverse_withholding_discharge(
+            db,
+            scope=scope,
+            command=ReverseWithholdingDischarge(
+                scope,
+                discharge.id,
+                str(uuid4()),
+                str(uuid4()),
+                "actor",
+                "evidence",
+                billing.NOW,
+            ),
+        )
+        db.commit()
+        undone = {r.effect_kind: r.payload for r in _consequences(db, scope)}[
+            "withholding_reversed"
+        ]
+        assert undone["exact_negation"] is True
+        assert undone["reverses"]["document_id"] == wire["source"]["document_id"]
+        assert [(ln["role"], ln["keys"], -ln["amount"]) for ln in undone["lines"]] == [
+            (ln["role"], ln["keys"], ln["amount"]) for ln in wire["lines"]
+        ]
+        assert reversal is not None
+
+
+def test_platform_plane_has_no_intake_binding(scratch):
+    from dotmac_billing.posting_store import PLATFORM_PLANE_PROJECTED
+
+    assert PLATFORM_PLANE_PROJECTED is False
+    scope = PlatformScope()
+    with billing._session(scratch[2], scope) as db:
+        account, _, _ = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        assert _accept(db, scope, account) is not None
+
+
+def test_consequence_rows_are_append_only(scratch):
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        for statement in (
+            "UPDATE mod_billing.posting_consequences SET reason_code = 'x'",
+            "DELETE FROM mod_billing.posting_consequences",
+            "UPDATE mod_billing.posting_tax_movements SET kind = 'defer'",
+        ):
+            with pytest.raises(Exception):  # noqa: B017 - trigger or missing grant
+                db.execute(text(statement))
+            db.rollback()

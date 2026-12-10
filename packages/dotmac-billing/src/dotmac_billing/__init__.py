@@ -54,6 +54,7 @@ from dotmac_billing.contracts import (
     AcceptRatedObligationV2,
     AcceptRatedObligationV3,
     AcceptSettlementV1,
+    AcceptSettlementV2,
     AccountingAllocationEffectV1,
     AccountingEffectV1,
     AccountingFactV1,
@@ -418,7 +419,7 @@ from dotmac_billing.service import (
     void_document,
 )
 
-__version__ = "0.1.0a16"
+__version__ = "0.1.0a17"
 
 from dotmac_billing.opening_late_items import (
     AccountingFactV7,
@@ -807,6 +808,7 @@ __all__ = [
     "get_withholding_discharge_record",
     "AcceptRatedObligationV1",
     "AcceptSettlementV1",
+    "AcceptSettlementV2",
     "AccountingAllocationEffectV1",
     "AccountingEffectV1",
     "AccountingFactV1",
