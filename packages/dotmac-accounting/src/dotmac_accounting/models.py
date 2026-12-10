@@ -885,6 +885,104 @@ class PostingIntakeWindow(Base):
     )
 
 
+class PostingOpeningSeal(Base):
+    """The producer's opening-seal statement for one opening window (ac_0005).
+
+    ``sealed_at``, the producer count/digest and the held partition keys are
+    evidence and never change; a second, different statement is recorded as a
+    ``PostingIntakeConflict``. The intake side (count and chained digest of the
+    window's ``pre_seal`` rows) is recomputed; ``reconciled`` only when equal.
+    """
+
+    __tablename__ = "posting_opening_seals"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "id", name="uq_posting_opening_seals_tenant_id_id"
+        ),
+        UniqueConstraint(
+            "tenant_id", "owner", "window_ref", name="uq_posting_opening_seals_window"
+        ),
+        CheckConstraint(
+            _in("state", INTAKE_WINDOW_STATES), name="ck_posting_opening_seals_state"
+        ),
+        CheckConstraint(
+            "state <> 'reconciled' OR (producer_count = intake_count "
+            "AND producer_digest = intake_digest AND reconciled_at IS NOT NULL)",
+            name="ck_posting_opening_seals_reconciled_equal",
+        ),
+        CheckConstraint(
+            "intake_count >= 0 AND producer_count >= 0",
+            name="ck_posting_opening_seals_counts",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = _tenant_id()
+    owner: Mapped[str] = mapped_column(String(120), nullable=False)
+    window_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    sealed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    producer_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    producer_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    held_partition_keys: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    state: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="open", server_default="open"
+    )
+    intake_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    intake_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    reconciled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PostingIntakeConflict(Base):
+    """Append-only record that an identity (or a seal statement) arrived again
+    with different content (ac_0005). Never updated, never deleted."""
+
+    __tablename__ = "posting_intake_conflicts"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "id", name="uq_posting_intake_conflicts_tenant_id_id"
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "owner",
+            "subject_kind",
+            "document_kind",
+            "document_id",
+            "version",
+            "received_digest",
+            name="uq_posting_intake_conflicts_subject",
+        ),
+        CheckConstraint(
+            "length(existing_digest) = 64 AND length(received_digest) = 64",
+            name="ck_posting_intake_conflicts_digest_length",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = _tenant_id()
+    owner: Mapped[str] = mapped_column(String(120), nullable=False)
+    subject_kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    document_kind: Mapped[str] = mapped_column(String(120), nullable=False)
+    document_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    version: Mapped[str] = mapped_column(String(120), nullable=False)
+    existing_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    received_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    existing_state: Mapped[str | None] = mapped_column(String(16))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 ALL_MODELS = (
     AccountCategory,
     Account,
@@ -901,6 +999,8 @@ ALL_MODELS = (
     AccountChange,
     PostingIntakeRow,
     PostingIntakeWindow,
+    PostingOpeningSeal,
+    PostingIntakeConflict,
 )
 TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
 
@@ -925,7 +1025,9 @@ __all__ = [
     "PeriodEvent",
     "PostedLedgerDimension",
     "PostedLedgerLine",
+    "PostingIntakeConflict",
     "PostingIntakeRow",
     "PostingIntakeWindow",
+    "PostingOpeningSeal",
     "metadata_table",
 ]

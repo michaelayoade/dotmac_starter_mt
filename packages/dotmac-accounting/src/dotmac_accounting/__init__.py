@@ -28,12 +28,15 @@ from dotmac_accounting.contracts import (
     PeriodCloseEvidence,
     PeriodStatus,
     PostingConfigRefused,
+    PostingIntakeIncomplete,
     RecodeAccount,
     RetireAccount,
     ReverseJournal,
     SavePostingRules,
     ScheduleOutputTaxTiming,
+    SetFrozenPostingSetting,
     SetOutputTaxTimingBaseline,
+    SetPostingEnabled,
     SourceIdentity,
     UpdateAccountFlags,
     VoidDraftJournal,
@@ -55,8 +58,10 @@ from dotmac_accounting.models import (
     PeriodEvent,
     PostedLedgerDimension,
     PostedLedgerLine,
+    PostingIntakeConflict,
     PostingIntakeRow,
     PostingIntakeWindow,
+    PostingOpeningSeal,
 )
 from dotmac_accounting.posting_catalogue import (
     CatalogueError,
@@ -77,6 +82,31 @@ from dotmac_accounting.posting_contract import (
     ContractViolation,
     PostingConsequenceV1,
     PostingIntake,
+)
+from dotmac_accounting.posting_enable import (
+    set_frozen_posting_setting,
+    set_posting_enabled,
+)
+from dotmac_accounting.posting_engine import (
+    PostingEngine,
+    post_in_reopened_period,
+)
+from dotmac_accounting.posting_health import (
+    LoggingHealthSink,
+    PostingHealthSink,
+    PostingObservation,
+    RecordingHealthSink,
+)
+from dotmac_accounting.posting_jobs import (
+    POSTING_JOBS,
+    bind_posting_runtime,
+    unbind_posting_runtime,
+)
+from dotmac_accounting.posting_runtime import (
+    PostingRuntime,
+    ProducerSummaryPort,
+    ProjectionFloorPort,
+    UnprojectedFact,
 )
 from dotmac_accounting.service import (
     activate_account,
@@ -102,6 +132,26 @@ from dotmac_accounting.service import (
 __version__ = "0.1.0a4"
 
 __all__ = [
+    "POSTING_JOBS",
+    "LoggingHealthSink",
+    "PostingEngine",
+    "PostingHealthSink",
+    "PostingIntakeConflict",
+    "PostingIntakeIncomplete",
+    "PostingObservation",
+    "PostingOpeningSeal",
+    "PostingRuntime",
+    "ProducerSummaryPort",
+    "ProjectionFloorPort",
+    "RecordingHealthSink",
+    "SetFrozenPostingSetting",
+    "SetPostingEnabled",
+    "UnprojectedFact",
+    "bind_posting_runtime",
+    "post_in_reopened_period",
+    "set_frozen_posting_setting",
+    "set_posting_enabled",
+    "unbind_posting_runtime",
     "SCHEMA_DIGEST_V1",
     "SCHEMA_ID_V1",
     "CatalogueError",

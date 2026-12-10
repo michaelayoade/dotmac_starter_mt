@@ -966,6 +966,12 @@ class OpeningSealSummary:
     #: ``partition_key`` is in this tuple.
     held_partition_keys: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        keys = tuple(self.held_partition_keys)
+        if list(keys) != sorted(set(keys)):
+            raise ValueError("held_partition_keys must be ascending and unique")
+        object.__setattr__(self, "held_partition_keys", keys)
+
 
 @runtime_checkable
 class PostingIntake(Protocol):

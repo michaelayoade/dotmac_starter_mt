@@ -45,6 +45,39 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
   an empty-line exact negation for a `post` that reverses an unprojected predecessor,
   refusal `predecessor_unposted`. `rules_dual_control` is dropped until its mechanism exists.
 
+GAP-7 A2 (same 0.1.0a4): the posting-intake ENGINE. No tag, no publication.
+
+- Add `posting_engine`: `receive` (exactly once per source identity; same
+  identity with another digest is a recorded conflict), `retry_due`, `preview`
+  (no writes), `intake_status`, `reconcile_window`, `record_opening_seal`,
+  `post_in_reopened_period`, and `PostingEngine` (the `PostingIntake` Protocol).
+  Ordering per partition by `sequence`; opening items (`carried`/`clearing`,
+  seal reconciliation, `held_release`); output-VAT timing per issue date with
+  at-issue netting (`transfer_suppressed`); closed-period policy; exact negation
+  through `reverse_journal`, including the empty-line form; a v2-posted journal
+  under the identical identity is adopted, never re-posted.
+- Add `posting_windows`: UTC-day windows with a chained digest (`chain_digest`
+  is the producer's reference), reopening on both sides, and the built-in close
+  guard: `soft_close_period` and `lock_period` refuse `posting_intake_incomplete`.
+- Add `posting_enable`: `set_posting_enabled` (enable guard:
+  `source_before_projection_floor` only when an unprojected fact is neither
+  seal-covered nor journaled under its identical identity), and
+  `set_frozen_posting_setting` (`posting_timezone`, `opening_items`,
+  `history_floor`, `functional_currency` frozen after the first intake row).
+  The baseline command refuses while any owner is enabled.
+- Add `posting_health` (assembly-bound `PostingHealthSink`; observations
+  `posting_intake_refused`, `posting_intake_conflict`, `posting_payload_rejected`,
+  `posting_window_mismatch`, `posting_opening_seal_mismatch`,
+  `posting_fx_unsupported`, `posting_waiting_stale`) and `posting_jobs` (JobSpecs
+  `posting_intake.retry` every 60 s and `posting_intake.rescan_windows` every
+  300 s, `concurrency='single'`, on the manifest).
+- Add the `functional_currency` setting (default empty, fail closed).
+- ac_0005 (additive, unreleased): `posting_opening_seals`,
+  `posting_intake_conflicts` (append-only), and the `posted` guard accepts an
+  exact-negation row against the reversal journal of the identity it names.
+- Contract unchanged: `SCHEMA_DIGEST_V1` and the goldens are untouched;
+  `OpeningSealSummary` now validates `held_partition_keys` (ascending, unique).
+
 ## 0.1.0a3 — unreleased candidate
 
 - Add `ac_0004_account_maintenance`: the append-only `account_changes` history

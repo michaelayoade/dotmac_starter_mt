@@ -67,6 +67,11 @@ def _validate_iso_date(value: object) -> None:
         raise ValueError("expected an ISO date (YYYY-MM-DD)") from exc
 
 
+def _validate_currency(value: object) -> None:
+    if value != "" and re.fullmatch(r"[A-Z]{3}", str(value)) is None:
+        raise ValueError("expected an ISO 4217 code (three capital letters)")
+
+
 def _validate_prefix(value: object) -> None:
     if re.fullmatch(r"[A-Z0-9][A-Z0-9_-]{0,15}", str(value)) is None:
         raise ValueError("journal number prefix: 1-16 of A-Z 0-9 _ -")
@@ -320,6 +325,20 @@ JOURNAL_NUMBER_PREFIX: SettingSpec[str] = SettingSpec(
     label="Journal number prefix",
     validator=_validate_prefix,
 )
+FUNCTIONAL_CURRENCY: SettingSpec[str] = SettingSpec(
+    domain=DOMAIN,
+    key="functional_currency",
+    value_type=SettingValueType.string,
+    default="",
+    label="Functional currency",
+    description=(
+        "ISO 4217 code of the ledger's functional currency. The intake posts "
+        "only consequences in this currency (rate 1); any other currency waits "
+        "fx_unsupported. Empty by default: enabling a producer is refused until "
+        "it is set. Frozen once the tenant has an intake row."
+    ),
+    validator=_validate_currency,
+)
 STATIC_SPECS: Final[tuple[SettingSpec[Any], ...]] = (
     POSTING_TIMEZONE,
     CLOSED_PERIOD_POLICY,
@@ -331,6 +350,18 @@ STATIC_SPECS: Final[tuple[SettingSpec[Any], ...]] = (
     RESCAN_BATCH,
     HISTORY_FLOOR,
     JOURNAL_NUMBER_PREFIX,
+    FUNCTIONAL_CURRENCY,
+)
+
+#: Settings that cannot change once the tenant has an intake row (they would
+#: reinterpret evidence already received); written by ``SetFrozenPostingSetting``.
+FROZEN_KEYS: Final = frozenset(
+    {
+        POSTING_TIMEZONE.key,
+        OPENING_ITEMS.key,
+        HISTORY_FLOOR.key,
+        FUNCTIONAL_CURRENCY.key,
+    }
 )
 
 
@@ -354,6 +385,7 @@ def command_owned_keys(owners: Iterable[str]) -> frozenset[tuple[str, str]]:
     """``(domain, key)`` pairs a generic settings editor must not upsert
     directly; the accounting commands own their writes."""
     keys = {(str(DOMAIN), OUTPUT_TAX_TIMING.key)}
+    keys |= {(str(DOMAIN), key) for key in FROZEN_KEYS}
     for owner in owners:
         keys.add((str(DOMAIN), f"rules.{owner}"))
         keys.add((str(DOMAIN), f"enabled.{owner}"))
@@ -364,10 +396,15 @@ __all__ = [
     "AT_ISSUE",
     "CLOSED_PERIOD_POLICY",
     "DOMAIN",
+    "FROZEN_KEYS",
+    "FUNCTIONAL_CURRENCY",
+    "HISTORY_FLOOR",
     "HOLD",
     "NEXT_OPEN_PERIOD",
     "ON_SETTLEMENT",
+    "OPENING_ITEMS",
     "OUTPUT_TAX_TIMING",
+    "POSTING_TIMEZONE",
     "STATIC_SPECS",
     "command_owned_keys",
     "enabled_spec",

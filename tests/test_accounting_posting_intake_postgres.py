@@ -6,6 +6,7 @@ RLS properties are database properties, not model properties.
 
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -15,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 
 from tests.test_accounting_posted_content import (
     ACCOUNTING_VERSIONS,
+    NOW,
     _config,
     _context,
     _seed,
@@ -411,3 +413,229 @@ def test_downgrade_refuses_with_evidence_and_is_clean_without(
     with pytest.raises(RuntimeError, match="cannot downgrade ac_0005"):
         command.downgrade(config, "ac_0004_account_maintenance")
     engine.dispose()
+
+
+# ---- A2 additions: reversal guard, opening seals, conflicts --------------------------
+
+NEGATION_ROW = (
+    "INSERT INTO mod_accounting.posting_intake_rows (id,tenant_id,owner,"
+    "document_kind,document_id,version,source_fingerprint,consequence_digest,"
+    "partition_key,sequence,occurred_at,committed_at,business_date,currency,"
+    "minor_units,disposition,reverses_owner,reverses_document_kind,"
+    "reverses_document_id,reverses_version,exact_negation,payload) VALUES "
+    "(:id,:t,'test','journal',:d,'1',:fp,:cd,'p','[\"1\"]'::jsonb,now(),now(),"
+    "current_date,'NGN',2,'post','test','journal','source','1',true,"
+    "CAST(:payload AS jsonb))"
+)
+POST_AGAINST = (
+    "UPDATE mod_accounting.posting_intake_rows SET state='posted',"
+    "journal_id=CAST(:j AS uuid),resolved_at=now() WHERE id=:i"
+)
+
+
+def test_exact_negation_posts_only_against_the_reversal_of_its_predecessor(
+    migrated_finance,
+) -> None:
+    from dotmac_accounting.contracts import ReverseJournal
+    from dotmac_accounting.service import reverse_journal
+    from dotmac_kernel.cache import TenantScope
+    from sqlalchemy.orm import Session
+
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=True).tenant  # test/journal/source/1 = "a"*64
+    engine = create_engine(admin_url)
+    with Session(engine) as db, db.begin():
+        original = db.scalar(
+            text(
+                "SELECT id FROM mod_accounting.journal_entries "
+                "WHERE source_document_id='source'"
+            )
+        )
+        reversal = reverse_journal(
+            db,
+            scope=TenantScope(tenant),
+            command=ReverseJournal(
+                journal_id=original,
+                number="REV-1",
+                posting_date=NOW.date(),
+                reason="negation",
+                approval_reference="posting_negation",
+                reversed_by="test",
+            ),
+            idempotency_key="rev-1",
+            idempotency_expires_at=None,
+            reversed_at=NOW,
+        )
+        reversal_id = reversal.id
+    good = {"reverses": {"fingerprint": "a" * 64}}
+    bad = {"reverses": {"fingerprint": "b" * 64}}
+    with engine.begin() as conn:
+        rows = {}
+        for name, payload in (("good", good), ("bad", bad), ("own", good)):
+            rows[name] = uuid.uuid4()
+            conn.execute(
+                text(NEGATION_ROW),
+                {
+                    "id": rows[name],
+                    "t": tenant,
+                    "d": f"neg-{name}",
+                    "fp": "c" * 64,
+                    "cd": "d" * 64,
+                    "payload": json.dumps(payload),
+                },
+            )
+    # a different fact digest in the reverses statement: not the predecessor
+    _fails(
+        engine, POST_AGAINST, {"i": rows["bad"], "j": str(reversal_id)}, "own posted"
+    )
+    # the predecessor's own journal is not the reversal journal
+    _fails(engine, POST_AGAINST, {"i": rows["own"], "j": str(original)}, "own posted")
+    with engine.begin() as conn:
+        conn.execute(text(POST_AGAINST), {"i": rows["good"], "j": str(reversal_id)})
+    # a non-negation row can never use that route
+    with engine.begin() as conn:
+        plain = _insert(conn, tenant, document="plain-post")
+    _fails(engine, POST_AGAINST, {"i": plain, "j": str(reversal_id)}, "own posted")
+    engine.dispose()
+
+
+SEAL = (
+    "INSERT INTO mod_accounting.posting_opening_seals (id,tenant_id,owner,"
+    "window_ref,sealed_at,producer_count,producer_digest,held_partition_keys,"
+    "state,intake_count,intake_digest,reconciled_at) VALUES (:id,:t,'test',:w,"
+    "now(),2,:d,CAST(:held AS jsonb),:s,:ic,:id2,CASE WHEN :s='reconciled' "
+    "THEN now() END)"
+)
+
+
+def test_opening_seals_keep_their_evidence_and_reconciled_summary(
+    migrated_finance,
+) -> None:
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=False).tenant
+    engine = create_engine(admin_url)
+    digest = "e" * 64
+    seal = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(SEAL),
+            {
+                "id": seal,
+                "t": tenant,
+                "w": "w1",
+                "d": digest,
+                "held": '["a"]',
+                "s": "reconciled",
+                "ic": 2,
+                "id2": digest,
+            },
+        )
+    _fails(
+        engine,
+        "DELETE FROM mod_accounting.posting_opening_seals WHERE id=:i",
+        {"i": seal},
+        "never deleted",
+    )
+    for column, value in (
+        ("producer_count", "3"),
+        ("held_partition_keys", "'[\"b\"]'::jsonb"),
+        ("sealed_at", "now() + interval '1 day'"),
+    ):
+        _fails(
+            engine,
+            f"UPDATE mod_accounting.posting_opening_seals SET {column}={value} "  # noqa: S608
+            "WHERE id=:i",
+            {"i": seal},
+            "immutable",
+        )
+    # a reconciled seal cannot change its intake side while staying reconciled
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_opening_seals SET intake_count=3 WHERE id=:i",
+        {"i": seal},
+        "reconciled summary is immutable",
+    )
+    with engine.begin() as conn:  # it may fall to mismatch (a late pre_seal row)
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_opening_seals SET state='mismatch',"
+                "intake_count=3 WHERE id=:i"
+            ),
+            {"i": seal},
+        )
+    with engine.begin() as conn:  # and heal when the sides agree again
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_opening_seals SET state='reconciled',"
+                "intake_count=2,reconciled_at=now() WHERE id=:i"
+            ),
+            {"i": seal},
+        )
+    with engine.connect() as conn, pytest.raises(DBAPIError, match="reconciled_equal"):
+        with conn.begin():
+            conn.execute(
+                text(SEAL),
+                {
+                    "id": uuid.uuid4(),
+                    "t": tenant,
+                    "w": "w2",
+                    "d": digest,
+                    "held": "[]",
+                    "s": "reconciled",
+                    "ic": 1,
+                    "id2": digest,
+                },
+            )
+    engine.dispose()
+
+
+def test_conflicts_are_append_only_and_isolated(migrated_finance) -> None:
+    admin_url, app_url = migrated_finance
+    first = _seed(admin_url, posted=False).tenant
+    second = _seed(admin_url, posted=False).tenant
+    insert = (
+        "INSERT INTO mod_accounting.posting_intake_conflicts (id,tenant_id,owner,"
+        "subject_kind,document_kind,document_id,version,existing_digest,"
+        "received_digest) VALUES (:id,:t,'test','consequence','journal','d','1',"
+        ":e,:r)"
+    )
+    app = create_engine(app_url)
+    conflict = uuid.uuid4()
+    with app.connect() as conn, conn.begin():
+        _context(conn, first)
+        conn.execute(
+            text(insert),
+            {"id": conflict, "t": first, "e": "a" * 64, "r": "b" * 64},
+        )
+    with app.connect() as conn, conn.begin():
+        _context(conn, second)
+        assert (
+            conn.scalar(
+                text("SELECT count(*) FROM mod_accounting.posting_intake_conflicts")
+            )
+            == 0
+        )
+    with app.connect() as conn, pytest.raises(DBAPIError):  # same subject + digest
+        with conn.begin():
+            _context(conn, first)
+            conn.execute(
+                text(insert),
+                {"id": uuid.uuid4(), "t": first, "e": "a" * 64, "r": "b" * 64},
+            )
+    for statement in (
+        "UPDATE mod_accounting.posting_intake_conflicts SET owner='x' WHERE id=:i",
+        "DELETE FROM mod_accounting.posting_intake_conflicts WHERE id=:i",
+    ):
+        with app.connect() as conn, pytest.raises(DBAPIError):
+            with conn.begin():
+                _context(conn, first)
+                conn.execute(text(statement), {"i": conflict})
+    app.dispose()
+    admin = create_engine(admin_url)
+    _fails(
+        admin,
+        "UPDATE mod_accounting.posting_intake_conflicts SET owner='x' WHERE id=:i",
+        {"i": conflict},
+        "append-only",
+    )
+    admin.dispose()

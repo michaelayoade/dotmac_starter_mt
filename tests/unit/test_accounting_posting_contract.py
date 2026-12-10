@@ -352,6 +352,11 @@ def test_command_owned_keys_name_rules_enabled_and_timing() -> None:
         ("accounting.posting", "output_tax_timing"),
         ("accounting.posting", "rules.billing"),
         ("accounting.posting", "enabled.billing"),
+        # frozen after the first intake row (A2): written by a command only
+        ("accounting.posting", "posting_timezone"),
+        ("accounting.posting", "opening_items"),
+        ("accounting.posting", "history_floor"),
+        ("accounting.posting", "functional_currency"),
     }
 
 

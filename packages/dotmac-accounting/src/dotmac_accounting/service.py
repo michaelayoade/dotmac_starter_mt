@@ -67,6 +67,7 @@ from dotmac_accounting.models import (
     PostedLedgerDimension,
     PostedLedgerLine,
 )
+from dotmac_accounting.posting_windows import assert_posting_intake_complete
 
 MONEY_QUANTUM = Decimal("0.000001")
 
@@ -442,6 +443,13 @@ def soft_close_period(
         raise InvalidPeriod("only an open or reopened period can be soft-closed")
     approval = _required(approval_reference, "approval reference", 255)
     payload = evidence.payload()
+    # Built-in completeness evidence of the posting intake (design 5.7): refuses
+    # `posting_intake_incomplete`; absent for a tenant that never used the intake.
+    guard = assert_posting_intake_complete(
+        db, tenant_id=scope.tenant_id, period=period, now=occurred_at
+    )
+    if guard is not None:
+        payload = {**payload, "posting_intake": guard.payload()}
     before = period.status
     period.status = PeriodStatus.SOFT_CLOSED
     period.reopen_token = None
@@ -508,6 +516,9 @@ def lock_period(
     if period.status != PeriodStatus.SOFT_CLOSED:
         raise InvalidPeriod("only a soft-closed period can be locked")
     approval = _required(approval_reference, "approval reference", 255)
+    guard = assert_posting_intake_complete(
+        db, tenant_id=scope.tenant_id, period=period, now=occurred_at
+    )
     before = period.status
     period.status = PeriodStatus.LOCKED
     _event(
@@ -519,7 +530,7 @@ def lock_period(
         after=period.status,
         actor_ref=actor_ref,
         approval_reference=approval,
-        evidence={},
+        evidence={} if guard is None else {"posting_intake": guard.payload()},
         occurred_at=occurred_at,
     )
     return period
