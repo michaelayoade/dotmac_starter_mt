@@ -40,8 +40,8 @@ from dotmac_accounting.models import (
     PostingOpeningSeal,
 )
 from dotmac_accounting.posting_catalogue import RoleCatalogueRegistry
+from dotmac_accounting.posting_contract import OpeningSealSource
 from dotmac_accounting.posting_runtime import (
-    OpeningSealSource,
     ProjectionFloorPort,
     is_enabled,
 )

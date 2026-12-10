@@ -7,7 +7,7 @@ idempotent and safe to redeliver:
   seals) every minute, in partition and sequence order, and raises stale-waiting
   observations. Rows heal themselves; there is no staff queue.
 * ``posting_intake.rescan_windows``: pulls producer UTC-day summaries through the
-  assembly-bound ``ProducerSummaryPort`` (T1) in rolling batches
+  per-owner ``WindowSummarySource`` (T1) in rolling batches
   (``rescan_batch``), missing days first, then unreconciled days, then days not
   checked within ``rescan_days`` and newer than ``resummarize_days``. Across
   deployments (T2) summaries are pushed to ``reconcile_window`` instead and this
@@ -35,7 +35,18 @@ from sqlalchemy.orm import Session
 from dotmac_accounting.contracts import PeriodStatus
 from dotmac_accounting.models import FiscalPeriod, PostingIntakeWindow
 from dotmac_accounting.posting_engine import make_ctx, retry_due
-from dotmac_accounting.posting_runtime import PostingRuntime, is_enabled
+from dotmac_accounting.posting_health import (
+    ObservationCode,
+    ObservationSeverity,
+    PostingObservation,
+    emit,
+)
+from dotmac_accounting.posting_runtime import (
+    PostingRuntime,
+    SummaryInvalid,
+    coerce_window_summary,
+    is_enabled,
+)
 from dotmac_accounting.posting_windows import aware, day_bounds, reconcile_window
 
 _RUNTIME: PostingRuntime | None = None
@@ -73,12 +84,12 @@ def rescan_windows(db: Session, scope: Any, runtime: PostingRuntime) -> int:
     tenant_id = ctx.tenant_id
     done = 0
     pulled = 0
-    for owner in sorted(runtime.summaries):
+    for owner in sorted(runtime.window_sources):
         if pulled >= settings.rescan_batch:
             break
         if not is_enabled(db, tenant_id, owner):
             continue
-        port = runtime.summaries[owner]
+        source = runtime.window_sources[owner]
         today = now.date()
         start = max(
             settings.history_floor, today - timedelta(days=settings.resummarize_days)
@@ -129,8 +140,23 @@ def rescan_windows(db: Session, scope: Any, runtime: PostingRuntime) -> int:
             if pulled >= settings.rescan_batch:
                 break
             pulled += 1
-            summary = port.summarize_window(db, scope, owner, day)
-            if summary is None:
+            try:
+                value = source(db, scope, window_date=day)
+                if value is None:
+                    continue
+                summary = coerce_window_summary(value, expected_day=day)
+            except SummaryInvalid as exc:
+                emit(
+                    runtime.health,
+                    PostingObservation(
+                        code=ObservationCode.SUMMARY_INVALID,
+                        severity=ObservationSeverity.CRITICAL,
+                        tenant_id=tenant_id,
+                        owner=owner,
+                        key=f"summary_invalid:window:{owner}:{day.isoformat()}",
+                        detail={"code": exc.code},
+                    ),
+                )
                 continue
             reconcile_window(
                 db,

@@ -46,6 +46,8 @@ class ObservationCode(enum.StrEnum):
     OPENING_SEAL_MISMATCH = "posting_opening_seal_mismatch"
     #: A row waits because its currency is not the functional currency.
     FX_UNSUPPORTED = "posting_fx_unsupported"
+    #: A summary read through a producer port failed validation (code only).
+    SUMMARY_INVALID = "posting_summary_invalid"
     #: Rows have waited beyond the stale threshold (they still retry).
     WAITING_STALE = "posting_waiting_stale"
 

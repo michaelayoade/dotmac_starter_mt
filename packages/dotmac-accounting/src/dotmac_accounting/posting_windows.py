@@ -8,16 +8,10 @@ sides are equal; a reconciled window reopens as ``mismatch`` when EITHER side
 later changes (a back-dated fact, a lost delivery), so the evidence is never
 stale (R1 S2 / R1b S2b).
 
-Chaining rule (a producer implements the same; ``chain_digest`` is the
-reference)::
-
-    h0 = "0" * 64
-    h(n) = sha256(canonical_json([h(n-1), document_id, version, source.fingerprint]))
-
-over the day's consequences ordered by ``(sequence parts by code point,
-document_id, version)``; the count is the number of entries. An empty day is
-``(0, "0" * 64)``. The window of a consequence is the UTC date of
-``occurred_at``.
+Chaining rule: A1's ``summary_chain_digest`` over the day's consequences as
+``(sequence, document_id, version, source.fingerprint)``; the count is the number
+of entries; an empty day is ``(0, "0" * 64)``. The window of a consequence is the
+UTC date of ``occurred_at``. ``chain_digest`` here returns ``(count, digest)``.
 """
 
 from __future__ import annotations
@@ -47,6 +41,7 @@ from dotmac_accounting.posting_contract import (
     WindowState,
     WindowSummary,
     canonical_json_bytes,
+    summary_chain_digest,
 )
 from dotmac_accounting.posting_health import (
     ObservationCode,
@@ -65,21 +60,13 @@ def aware(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def chain_step(previous: str, document_id: str, version: str, fingerprint: str) -> str:
-    return hashlib.sha256(
-        canonical_json_bytes([previous, document_id, version, fingerprint])
-    ).hexdigest()
-
-
 def chain_digest(
     entries: Iterable[tuple[Sequence[str], str, str, str]],
 ) -> tuple[int, str]:
-    """``(count, digest)`` of ``(sequence, document_id, version, digest)``."""
-    ordered = sorted(entries, key=lambda e: (tuple(e[0]), e[1], e[2]))
-    digest = GENESIS
-    for _, document_id, version, fingerprint in ordered:
-        digest = chain_step(digest, document_id, version, fingerprint)
-    return len(ordered), digest
+    """``(count, digest)`` of ``(sequence, document_id, version, fingerprint)``,
+    by A1's ``summary_chain_digest`` (the one rule for window and seal summaries)."""
+    items = list(entries)
+    return len(items), summary_chain_digest(items)
 
 
 def _entry(row: PostingIntakeRow) -> tuple[Sequence[str], str, str, str]:
@@ -520,7 +507,6 @@ __all__ = [
     "GuardEvidence",
     "assert_posting_intake_complete",
     "chain_digest",
-    "chain_step",
     "reconcile_window",
     "seal_statement_digest",
 ]

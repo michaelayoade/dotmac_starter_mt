@@ -5,14 +5,17 @@ deployment supplies arrives through a Protocol the assembly binds:
 
 * :class:`ProjectionFloorPort` lists the producer's facts that have no
   consequence (the enable guard);
-* :class:`ProducerSummaryPort` lets the rescan job pull a UTC-day summary (T1);
-  across deployments (T2) the same summaries are pushed to
+* :class:`WindowSummarySource` (per owner) lets the rescan job pull a UTC-day
+  summary (T1); across deployments (T2) the same summaries are pushed to
   ``reconcile_window``;
+* ``OpeningSealSource`` (A1, per owner) lets the retry job pull the opening seal
+  statement; ``record_opening_seal`` is the push;
 * :class:`PostingHealthSink` raises health observations.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -26,7 +29,11 @@ from sqlalchemy.orm import Session
 
 from dotmac_accounting.contracts import PostingConfigRefused
 from dotmac_accounting.posting_catalogue import RoleCatalogueRegistry
-from dotmac_accounting.posting_contract import OpeningSealSummary, WindowSummary
+from dotmac_accounting.posting_contract import (
+    OpeningSealSource,
+    OpeningSealSummary,
+    WindowSummary,
+)
 from dotmac_accounting.posting_health import PostingHealthSink
 from dotmac_accounting.posting_settings import (
     CLOSED_PERIOD_POLICY,
@@ -68,26 +75,98 @@ class ProjectionFloorPort(Protocol):
 
 
 @runtime_checkable
-class ProducerSummaryPort(Protocol):
-    """T1 pull of a producer's UTC-day summary; ``None`` when unavailable."""
+class WindowSummaryLike(Protocol):
+    """What the intake needs from a producer's UTC-day summary; the producer's
+    own frozen value with these attributes satisfies it (no mapping code). The
+    intake validates every value it reads (``coerce_window_summary``)."""
 
-    def summarize_window(
-        self, db: Session, scope: Any, owner: str, day: date
-    ) -> WindowSummary | None: ...
+    @property
+    def window_date(self) -> date: ...
+
+    @property
+    def count(self) -> int: ...
+
+    @property
+    def chained_digest(self) -> str: ...
 
 
 @runtime_checkable
-class OpeningSealSource(Protocol):
-    """Pull of the producer's opening-seal statement (R1b section 12).
+class WindowSummarySource(Protocol):
+    """Per-owner read port the composition registers (the producer's own
+    window summary function). ``None`` when the day is unavailable."""
 
-    Billing owns the content; the composition binds this port. Returns ``None``
-    while the window is unsealed. The intake consumes the summary and never
-    computes it: accounting reconciles it against its own ``pre_seal`` rows.
-    """
+    def __call__(
+        self, db: Session, scope: Any, *, window_date: date
+    ) -> WindowSummaryLike | None: ...
 
-    def opening_seal(
-        self, db: Session, scope: Any, *, owner: str, window_ref: str
-    ) -> OpeningSealSummary | None: ...
+
+class SummaryInvalid(ValueError):
+    """A summary read through a port failed validation (code only, no value)."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _is_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def coerce_window_summary(
+    value: Any, *, expected_day: date | None = None
+) -> WindowSummary:
+    """Validate and copy a structural window summary; never trusts the shape."""
+    try:
+        day, count, digest = value.window_date, value.count, value.chained_digest
+    except AttributeError:
+        raise SummaryInvalid("window_summary_shape") from None
+    if (
+        not isinstance(day, date)
+        or isinstance(day, datetime)
+        or not _is_count(count)
+        or not isinstance(digest, str)
+        or _HEX64.fullmatch(digest) is None
+    ):
+        raise SummaryInvalid("window_summary_invalid")
+    if expected_day is not None and day != expected_day:
+        raise SummaryInvalid("window_summary_wrong_day")
+    return WindowSummary(day, count, digest)
+
+
+def coerce_seal_summary(
+    value: Any, *, expected_ref: str | None = None
+) -> OpeningSealSummary:
+    """Validate and copy a structural seal summary (field types, an aware
+    ``sealed_at``, 64-hex digest, ascending unique held keys)."""
+    try:
+        ref = value.window_ref
+        sealed = value.sealed_at
+        count = value.pre_seal_count
+        digest = value.chained_digest
+        keys = value.held_partition_keys
+    except AttributeError:
+        raise SummaryInvalid("seal_summary_shape") from None
+    if (
+        not isinstance(ref, str)
+        or not ref
+        or not isinstance(sealed, datetime)
+        or sealed.tzinfo is None
+        or sealed.utcoffset() is None
+        or not _is_count(count)
+        or not isinstance(digest, str)
+        or _HEX64.fullmatch(digest) is None
+        or not isinstance(keys, tuple | list)
+        or not all(isinstance(k, str) and k for k in keys)
+    ):
+        raise SummaryInvalid("seal_summary_invalid")
+    if list(keys) != sorted(set(keys)):
+        raise SummaryInvalid("seal_summary_held_keys")
+    if expected_ref is not None and ref != expected_ref:
+        raise SummaryInvalid("seal_summary_wrong_window")
+    return OpeningSealSummary(ref, sealed, count, digest, tuple(keys))
 
 
 def _utc_now() -> datetime:
@@ -102,7 +181,7 @@ class PostingRuntime:
     health: PostingHealthSink | None = None
     clock: Callable[[], datetime] = _utc_now
     projection: ProjectionFloorPort | None = None
-    summaries: Mapping[str, ProducerSummaryPort] = field(default_factory=dict)
+    window_sources: Mapping[str, WindowSummarySource] = field(default_factory=dict)
     seal_sources: Mapping[str, OpeningSealSource] = field(default_factory=dict)
 
 
@@ -166,10 +245,13 @@ def is_enabled(db: Session, tenant_id: UUID, owner: str) -> bool:
 
 
 __all__ = [
-    "OpeningSealSource",
     "PostingRuntime",
     "PostingSettings",
-    "ProducerSummaryPort",
+    "SummaryInvalid",
+    "WindowSummaryLike",
+    "WindowSummarySource",
+    "coerce_seal_summary",
+    "coerce_window_summary",
     "ProjectionFloorPort",
     "UnprojectedFact",
     "effective_timezone",

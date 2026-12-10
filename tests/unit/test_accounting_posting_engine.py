@@ -122,7 +122,7 @@ class FakeSeals:
         self.by_ref: dict[str, OpeningSealSummary] = {}
         self.calls = 0
 
-    def opening_seal(self, db, scope, *, owner, window_ref):
+    def __call__(self, db, scope, *, window_ref):
         self.calls += 1
         return self.by_ref.get(window_ref)
 
@@ -132,7 +132,8 @@ class FakeSummaries:
         self.by_day = by_day
         self.calls: list[date] = []
 
-    def summarize_window(self, db, scope, owner, day):
+    def __call__(self, db, scope, *, window_date):
+        day = window_date
         self.calls.append(day)
         if self.by_day is None:  # every day is empty at the producer
             return WindowSummary(day, 0, "0" * 64)
@@ -145,7 +146,7 @@ class Env:
     chart: Chart
     health: RecordingHealthSink
     clock: list[datetime] = field(default_factory=lambda: [NOW])
-    summaries: dict[str, Any] = field(default_factory=dict)
+    window_sources: dict[str, Any] = field(default_factory=dict)
     seal_sources: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -158,7 +159,7 @@ class Env:
             catalogues=_registry(),
             health=self.health,
             clock=lambda: self.clock[0],
-            summaries=self.summaries,
+            window_sources=self.window_sources,
             seal_sources=self.seal_sources,
         )
 
@@ -1194,7 +1195,7 @@ def test_job_specs_resolve_and_handlers_use_the_runner_outcome(env: Env) -> None
 
 def test_rescan_pulls_missing_days_in_a_bounded_batch(env: Env) -> None:
     port = FakeSummaries()
-    env.summaries["billing"] = port
+    env.window_sources["billing"] = port
     env.clock[0] = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
     assert rescan_windows(env.db, env.scope, env.rt) == 24  # rescan_batch
     assert port.calls == sorted(port.calls) and len(set(port.calls)) == 24
@@ -1292,3 +1293,65 @@ def test_a_recorded_seal_lets_carried_be_enabled_without_a_source(db, chart) -> 
     )
     db.flush()
     assert e.enable() is True
+
+
+class _Shape:
+    """A producer's own frozen value, satisfying the Protocols by shape only."""
+
+    def __init__(self, **kw: Any) -> None:
+        self.__dict__.update(kw)
+
+
+def test_values_read_through_a_port_are_validated_not_trusted(carried: Env) -> None:
+    from dotmac_accounting.posting_runtime import (
+        SummaryInvalid,
+        coerce_seal_summary,
+        coerce_window_summary,
+    )
+
+    good = _Shape(
+        window_ref="w",
+        sealed_at=NOW,
+        pre_seal_count=1,
+        chained_digest="a" * 64,
+        held_partition_keys=("a", "b"),
+    )
+    assert coerce_seal_summary(good, expected_ref="w").held_partition_keys == ("a", "b")
+    for change in (
+        {"sealed_at": datetime(2026, 1, 1)},
+        {"pre_seal_count": True},
+        {"pre_seal_count": -1},
+        {"chained_digest": "A" * 64},
+        {"held_partition_keys": ("b", "a")},
+        {"held_partition_keys": ("a", "a")},
+        {"window_ref": "other"},
+    ):
+        with pytest.raises(SummaryInvalid):
+            coerce_seal_summary(_Shape(**{**good.__dict__, **change}), expected_ref="w")
+    with pytest.raises(SummaryInvalid):
+        coerce_seal_summary(object())
+    day = date(2026, 12, 1)
+    ok = _Shape(window_date=day, count=0, chained_digest="0" * 64)
+    assert coerce_window_summary(ok, expected_day=day).count == 0
+    with pytest.raises(SummaryInvalid):
+        coerce_window_summary(
+            _Shape(window_date=day, count=1.5, chained_digest="0" * 64)
+        )
+    with pytest.raises(SummaryInvalid):
+        coerce_window_summary(ok, expected_day=date(2026, 12, 2))
+    # a bad pull leaves the rows waiting and raises an observation
+    carried.receive(_opening("o1", "1", "pre_seal"))
+    carried.seal_sources["billing"].by_ref["window-0001"] = _Shape(
+        **{
+            **good.__dict__,
+            "window_ref": "window-0001",
+            "held_partition_keys": ("b", "a"),
+        }
+    )
+    carried.clock[0] = NOW + timedelta(minutes=10)
+    carried.retry()
+    assert carried.row("o1").state == "waiting"
+    assert ObservationCode.SUMMARY_INVALID.value in codes(carried)
+    # the push path validates too
+    with pytest.raises(SummaryInvalid):
+        record_seal(carried, _Shape(**{**good.__dict__, "chained_digest": "x"}))

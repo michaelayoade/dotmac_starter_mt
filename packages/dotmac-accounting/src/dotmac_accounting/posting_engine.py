@@ -76,14 +76,13 @@ from dotmac_accounting.posting_contract import (
     IntakeState,
     IntakeStatus,
     OpeningAdmission,
-    OpeningSealSummary,
+    OpeningSealSummaryLike,
     PostingConsequenceV1,
     PreviewJournal,
     PreviewLine,
     RefusalReason,
     WaitingReason,
     WindowState,
-    WindowSummary,
 )
 from dotmac_accounting.posting_health import (
     ObservationCode,
@@ -94,6 +93,10 @@ from dotmac_accounting.posting_health import (
 from dotmac_accounting.posting_runtime import (
     PostingRuntime,
     PostingSettings,
+    SummaryInvalid,
+    WindowSummaryLike,
+    coerce_seal_summary,
+    coerce_window_summary,
     is_enabled,
     load_settings,
     read_rules,
@@ -1265,9 +1268,28 @@ def _pull_opening_seals(ctx: Ctx) -> None:
         seal = get_seal(ctx.db, ctx.tenant_id, owner, window_ref)
         if seal is not None and seal.state == "reconciled":
             continue
-        summary = ctx.runtime.seal_sources[owner].opening_seal(
-            ctx.db, ctx.scope, owner=owner, window_ref=window_ref
-        )
+        try:
+            value = ctx.runtime.seal_sources[owner](
+                ctx.db, ctx.scope, window_ref=window_ref
+            )
+            summary = (
+                None
+                if value is None
+                else coerce_seal_summary(value, expected_ref=window_ref)
+            )
+        except SummaryInvalid as exc:
+            emit(
+                ctx.runtime.health,
+                PostingObservation(
+                    code=ObservationCode.SUMMARY_INVALID,
+                    severity=ObservationSeverity.CRITICAL,
+                    tenant_id=ctx.tenant_id,
+                    owner=owner,
+                    key=f"summary_invalid:seal:{owner}:{window_ref}",
+                    detail={"code": exc.code},
+                ),
+            )
+            continue
         if summary is not None:
             record_opening_seal(
                 ctx.db, ctx.scope, ctx.runtime, owner=owner, seal=summary
@@ -1377,8 +1399,9 @@ def reconcile_window(
     runtime: PostingRuntime,
     *,
     owner: str,
-    summary: WindowSummary,
+    summary: WindowSummaryLike,
 ) -> WindowState:
+    summary = coerce_window_summary(summary)
     ctx = make_ctx(db, scope, runtime)
     return _reconcile_window(
         db,
@@ -1398,12 +1421,13 @@ def record_opening_seal(
     runtime: PostingRuntime,
     *,
     owner: str,
-    seal: OpeningSealSummary,
+    seal: OpeningSealSummaryLike,
 ) -> WindowState:
     """Record the producer's seal statement and reconcile it with the intake's
     ``pre_seal`` rows (count and chained digest). A reconciled seal releases the
     waiting ``carried`` rows of its window; a different later statement for the
     same window is recorded as a conflict and changes nothing."""
+    seal = coerce_seal_summary(seal)  # validated, never trusted by shape
     ctx = make_ctx(db, scope, runtime)
     existing = get_seal(db, ctx.tenant_id, owner, seal.window_ref)
     received = seal_statement_digest(seal)
@@ -1471,12 +1495,17 @@ class PostingEngine:
         return intake_status(db, scope, owner=owner)
 
     def reconcile_window(
-        self, db: Session, scope: TenantScope, *, owner: str, summary: WindowSummary
+        self, db: Session, scope: TenantScope, *, owner: str, summary: WindowSummaryLike
     ) -> WindowState:
         return reconcile_window(db, scope, self.runtime, owner=owner, summary=summary)
 
     def record_opening_seal(
-        self, db: Session, scope: TenantScope, *, owner: str, seal: OpeningSealSummary
+        self,
+        db: Session,
+        scope: TenantScope,
+        *,
+        owner: str,
+        seal: OpeningSealSummaryLike,
     ) -> WindowState:
         return record_opening_seal(db, scope, self.runtime, owner=owner, seal=seal)
 

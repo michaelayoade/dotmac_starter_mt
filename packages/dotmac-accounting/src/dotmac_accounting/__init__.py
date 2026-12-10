@@ -107,9 +107,11 @@ from dotmac_accounting.posting_jobs import (
 )
 from dotmac_accounting.posting_runtime import (
     PostingRuntime,
-    ProducerSummaryPort,
     ProjectionFloorPort,
+    SummaryInvalid,
     UnprojectedFact,
+    WindowSummaryLike,
+    WindowSummarySource,
 )
 from dotmac_accounting.service import (
     activate_account,
@@ -144,7 +146,9 @@ __all__ = [
     "PostingObservation",
     "PostingOpeningSeal",
     "PostingRuntime",
-    "ProducerSummaryPort",
+    "SummaryInvalid",
+    "WindowSummaryLike",
+    "WindowSummarySource",
     "ProjectionFloorPort",
     "RecordingHealthSink",
     "SetFrozenPostingSetting",
