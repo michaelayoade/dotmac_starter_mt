@@ -1220,6 +1220,7 @@ def retry_due(
     )
     enabled: dict[str, bool] = {}
     resolved = 0
+    _pull_opening_seals(ctx)
     for seal in db.scalars(
         select(PostingOpeningSeal).where(
             PostingOpeningSeal.tenant_id == ctx.tenant_id,
@@ -1241,6 +1242,36 @@ def retry_due(
             resolved += 1
     _stale_sweep(ctx)
     return resolved
+
+
+def _pull_opening_seals(ctx: Ctx) -> None:
+    """Pull the producer's seal statement for every window that has a row
+    waiting ``opening_seal_pending`` and no reconciled seal (R1b section 12).
+    An unreconciled summary leaves the rows waiting and is observed."""
+    if not ctx.runtime.seal_sources:
+        return
+    wanted: set[tuple[str, str]] = set()
+    for row in ctx.db.scalars(
+        select(PostingIntakeRow).where(
+            PostingIntakeRow.tenant_id == ctx.tenant_id,
+            PostingIntakeRow.state == "waiting",
+            PostingIntakeRow.waiting_reason == WaitingReason.OPENING_SEAL_PENDING.value,
+        )
+    ):
+        pair = admission_of(row)
+        if pair is not None and row.owner in ctx.runtime.seal_sources:
+            wanted.add((row.owner, pair[0]))
+    for owner, window_ref in sorted(wanted):
+        seal = get_seal(ctx.db, ctx.tenant_id, owner, window_ref)
+        if seal is not None and seal.state == "reconciled":
+            continue
+        summary = ctx.runtime.seal_sources[owner].opening_seal(
+            ctx.db, ctx.scope, owner=owner, window_ref=window_ref
+        )
+        if summary is not None:
+            record_opening_seal(
+                ctx.db, ctx.scope, ctx.runtime, owner=owner, seal=summary
+            )
 
 
 def _stale_sweep(ctx: Ctx) -> None:

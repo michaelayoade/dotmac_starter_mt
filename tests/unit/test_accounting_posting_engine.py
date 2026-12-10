@@ -117,6 +117,16 @@ class FakeProjection:
         return list(self.facts)
 
 
+class FakeSeals:
+    def __init__(self) -> None:
+        self.by_ref: dict[str, OpeningSealSummary] = {}
+        self.calls = 0
+
+    def opening_seal(self, db, scope, *, owner, window_ref):
+        self.calls += 1
+        return self.by_ref.get(window_ref)
+
+
 class FakeSummaries:
     def __init__(self, by_day: dict[date, WindowSummary] | None = None) -> None:
         self.by_day = by_day
@@ -136,6 +146,7 @@ class Env:
     health: RecordingHealthSink
     clock: list[datetime] = field(default_factory=lambda: [NOW])
     summaries: dict[str, Any] = field(default_factory=dict)
+    seal_sources: dict[str, Any] = field(default_factory=dict)
 
     @property
     def scope(self):
@@ -148,6 +159,7 @@ class Env:
             health=self.health,
             clock=lambda: self.clock[0],
             summaries=self.summaries,
+            seal_sources=self.seal_sources,
         )
 
     def rules(self, extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -187,6 +199,7 @@ class Env:
             command=SetPostingEnabled("billing", value, "go", "user:finance"),
             catalogues=_registry(),
             projection=FakeProjection(facts),
+            seal_sources=self.seal_sources,
             idempotency_key=_key("enable"),
             idempotency_expires_at=None,
         )
@@ -796,6 +809,10 @@ def carried(db, chart) -> Env:
     e.frozen("functional_currency", "NGN")
     e.frozen("opening_items", "carried")
     e.save_rules(e.rules({"opening_clearing": {"lane": {"*": chart.ids["payable"]}}}))
+    with pytest.raises(PostingConfigRefused) as exc:  # no source, no seal
+        e.enable()
+    assert exc.value.code == "opening_seal_source_unbound"
+    e.seal_sources["billing"] = FakeSeals()
     e.enable()
     return e
 
@@ -804,7 +821,12 @@ def _seal(
     carried: Env, *, rows: list[dict[str, Any]], held=(), count=None, digest=None
 ):
     count_, digest_ = chain_digest(
-        (r["sequence"], r["source"]["document_id"], r["source"]["version"], r["digest"])
+        (
+            r["sequence"],
+            r["source"]["document_id"],
+            r["source"]["version"],
+            r["source"]["fingerprint"],
+        )
         for r in rows
     )
     return OpeningSealSummary(
@@ -899,7 +921,12 @@ def test_held_partition_keys_must_be_sorted_and_unique() -> None:
 
 def _day_summary(env: Env, day: date, payloads: list[dict[str, Any]]) -> WindowSummary:
     count, digest = chain_digest(
-        (p["sequence"], p["source"]["document_id"], p["source"]["version"], p["digest"])
+        (
+            p["sequence"],
+            p["source"]["document_id"],
+            p["source"]["version"],
+            p["source"]["fingerprint"],
+        )
         for p in payloads
     )
     return WindowSummary(day, count, digest)
@@ -1208,3 +1235,60 @@ def test_an_issue_date_before_the_first_timing_row_waits(env: Env) -> None:
     result = env.receive(seal_payload(logical))
     assert result.waiting_reason is WaitingReason.ACCOUNT_UNMAPPED
     assert env.row("f1").wait_detail["reason"] == "tax_timing_undefined_for_date"
+
+
+def test_retry_pulls_the_seal_for_waiting_opening_rows(carried: Env) -> None:
+    rows = [_opening("o1", "1", "pre_seal"), _opening("o2", "2", "pre_seal")]
+    held = _opening("h1", "3", "held_release", partition="acct-0007")
+    for payload in (*rows, held):
+        carried.receive(payload)
+    source = carried.seal_sources["billing"]
+    carried.clock[0] = NOW + timedelta(minutes=10)
+    carried.retry()  # unsealed at the producer: rows keep waiting, no queue
+    assert source.calls == 1 and carried.row("o1").state == "waiting"
+    source.by_ref["window-0001"] = _seal(carried, rows=rows, held=["acct-0007"])
+    carried.clock[0] = NOW + timedelta(minutes=20)
+    carried.retry()
+    assert {carried.row(d).state for d in ("o1", "o2", "h1")} == {"no_posting"}
+    calls = source.calls
+    carried.retry()  # a reconciled seal is never pulled again
+    assert source.calls == calls
+
+
+def test_a_pulled_summary_that_does_not_reconcile_keeps_rows_waiting(
+    carried: Env,
+) -> None:
+    rows = [_opening("o1", "1", "pre_seal")]
+    carried.receive(rows[0])
+    carried.seal_sources["billing"].by_ref["window-0001"] = _seal(
+        carried, rows=rows, digest="f" * 64
+    )
+    carried.clock[0] = NOW + timedelta(minutes=10)
+    carried.retry()
+    assert carried.row("o1").state == "waiting"
+    assert ObservationCode.OPENING_SEAL_MISMATCH.value in codes(carried)
+
+
+def test_a_recorded_seal_lets_carried_be_enabled_without_a_source(db, chart) -> None:
+    e = Env(db, chart, RecordingHealthSink())
+    e.frozen("posting_timezone", "UTC")
+    e.frozen("functional_currency", "NGN")
+    e.frozen("opening_items", "carried")
+    e.save_rules(e.rules({"opening_clearing": {"lane": {"*": chart.ids["payable"]}}}))
+    db.add(
+        models.PostingOpeningSeal(
+            tenant_id=TENANT,
+            owner="billing",
+            window_ref="w",
+            sealed_at=NOW,
+            producer_count=0,
+            producer_digest="0" * 64,
+            held_partition_keys=[],
+            state="reconciled",
+            intake_count=0,
+            intake_digest="0" * 64,
+            reconciled_at=NOW,
+        )
+    )
+    db.flush()
+    assert e.enable() is True

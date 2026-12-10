@@ -12,7 +12,7 @@ Chaining rule (a producer implements the same; ``chain_digest`` is the
 reference)::
 
     h0 = "0" * 64
-    h(n) = sha256(canonical_json([h(n-1), document_id, version, consequence_digest]))
+    h(n) = sha256(canonical_json([h(n-1), document_id, version, source.fingerprint]))
 
 over the day's consequences ordered by ``(sequence parts by code point,
 document_id, version)``; the count is the number of entries. An empty day is
@@ -65,9 +65,9 @@ def aware(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def chain_step(previous: str, document_id: str, version: str, digest: str) -> str:
+def chain_step(previous: str, document_id: str, version: str, fingerprint: str) -> str:
     return hashlib.sha256(
-        canonical_json_bytes([previous, document_id, version, digest])
+        canonical_json_bytes([previous, document_id, version, fingerprint])
     ).hexdigest()
 
 
@@ -77,13 +77,13 @@ def chain_digest(
     """``(count, digest)`` of ``(sequence, document_id, version, digest)``."""
     ordered = sorted(entries, key=lambda e: (tuple(e[0]), e[1], e[2]))
     digest = GENESIS
-    for _, document_id, version, consequence_digest in ordered:
-        digest = chain_step(digest, document_id, version, consequence_digest)
+    for _, document_id, version, fingerprint in ordered:
+        digest = chain_step(digest, document_id, version, fingerprint)
     return len(ordered), digest
 
 
 def _entry(row: PostingIntakeRow) -> tuple[Sequence[str], str, str, str]:
-    return (list(row.sequence), row.document_id, row.version, row.consequence_digest)
+    return (list(row.sequence), row.document_id, row.version, row.source_fingerprint)
 
 
 def day_bounds(day: date) -> tuple[datetime, datetime]:

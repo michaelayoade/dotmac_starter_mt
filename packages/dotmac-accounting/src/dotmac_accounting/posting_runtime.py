@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from dotmac_accounting.contracts import PostingConfigRefused
 from dotmac_accounting.posting_catalogue import RoleCatalogueRegistry
-from dotmac_accounting.posting_contract import WindowSummary
+from dotmac_accounting.posting_contract import OpeningSealSummary, WindowSummary
 from dotmac_accounting.posting_health import PostingHealthSink
 from dotmac_accounting.posting_settings import (
     CLOSED_PERIOD_POLICY,
@@ -76,6 +76,20 @@ class ProducerSummaryPort(Protocol):
     ) -> WindowSummary | None: ...
 
 
+@runtime_checkable
+class OpeningSealSource(Protocol):
+    """Pull of the producer's opening-seal statement (R1b section 12).
+
+    Billing owns the content; the composition binds this port. Returns ``None``
+    while the window is unsealed. The intake consumes the summary and never
+    computes it: accounting reconciles it against its own ``pre_seal`` rows.
+    """
+
+    def opening_seal(
+        self, db: Session, scope: Any, *, owner: str, window_ref: str
+    ) -> OpeningSealSummary | None: ...
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -89,6 +103,7 @@ class PostingRuntime:
     clock: Callable[[], datetime] = _utc_now
     projection: ProjectionFloorPort | None = None
     summaries: Mapping[str, ProducerSummaryPort] = field(default_factory=dict)
+    seal_sources: Mapping[str, OpeningSealSource] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +166,7 @@ def is_enabled(db: Session, tenant_id: UUID, owner: str) -> bool:
 
 
 __all__ = [
+    "OpeningSealSource",
     "PostingRuntime",
     "PostingSettings",
     "ProducerSummaryPort",

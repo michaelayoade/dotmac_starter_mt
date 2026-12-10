@@ -34,9 +34,14 @@ from dotmac_accounting.contracts import (
     SetFrozenPostingSetting,
     SetPostingEnabled,
 )
-from dotmac_accounting.models import JournalEntry, PostingIntakeRow
+from dotmac_accounting.models import (
+    JournalEntry,
+    PostingIntakeRow,
+    PostingOpeningSeal,
+)
 from dotmac_accounting.posting_catalogue import RoleCatalogueRegistry
 from dotmac_accounting.posting_runtime import (
+    OpeningSealSource,
     ProjectionFloorPort,
     is_enabled,
 )
@@ -63,6 +68,7 @@ def check_enable_guard(
     owner: str,
     catalogues: RoleCatalogueRegistry,
     projection: ProjectionFloorPort,
+    seal_sources: Mapping[str, OpeningSealSource] | None = None,
 ) -> None:
     from dotmac_accounting.posting_runtime import load_settings
 
@@ -70,6 +76,18 @@ def check_enable_guard(
     settings = load_settings(db, scope.tenant_id)  # raises posting_timezone_unset
     if not settings.functional_currency:
         raise PostingConfigRefused("functional_currency_unset")
+    if settings.opening_items == "carried" and owner not in (seal_sources or {}):
+        recorded = db.scalar(
+            select(PostingOpeningSeal.id)
+            .where(
+                PostingOpeningSeal.tenant_id == scope.tenant_id,
+                PostingOpeningSeal.owner == owner,
+            )
+            .limit(1)
+        )
+        if recorded is None:
+            # every pre_seal and held_release row would otherwise wait silently
+            raise PostingConfigRefused("opening_seal_source_unbound", owner)
     outside = 0
     for fact in projection.unprojected_facts(db, scope, owner):
         if fact.covered_by_seal:
@@ -106,6 +124,7 @@ def set_posting_enabled(
     command: SetPostingEnabled,
     catalogues: RoleCatalogueRegistry,
     projection: ProjectionFloorPort,
+    seal_sources: Mapping[str, OpeningSealSource] | None = None,
     idempotency_key: str,
     idempotency_expires_at: datetime | None,
 ) -> bool:
@@ -123,6 +142,7 @@ def set_posting_enabled(
                 owner=owner,
                 catalogues=catalogues,
                 projection=projection,
+                seal_sources=seal_sources,
             )
         upsert_by_key(
             session,
