@@ -212,9 +212,13 @@ def effective_timezone(db: Session, tenant_id: UUID) -> ZoneInfo:
         return ZoneInfo(configured)
     try:
         from dotmac_kernel.settings_models import SettingDomain
-        from dotmac_kernel.settings_resolver import resolve_value
+        from dotmac_kernel.settings_resolver import get_spec
 
-        name = resolve_value(db, SettingDomain.display, "timezone", tenant_id=tenant_id)
+        name = resolve_strict(
+            db,
+            get_spec(SettingDomain.display, "timezone"),
+            scope=SettingScope.tenant(tenant_id),
+        )
         return ZoneInfo(str(name))
     except Exception as exc:
         raise PostingConfigRefused("posting_timezone_unset") from exc
