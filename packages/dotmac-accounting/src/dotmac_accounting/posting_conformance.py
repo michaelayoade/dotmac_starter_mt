@@ -326,6 +326,46 @@ def assert_chain(
         raise AssertionError("chain digest must not depend on input order")
 
 
+def assert_seal_summary_conforms(value: object) -> None:
+    """A producer's seal summary must expose the five ``OpeningSealSummaryLike``
+    attributes with the right types, an aware ``sealed_at``, a 64-hex
+    ``chained_digest`` and ascending, unique ``held_partition_keys``. Structural
+    only: no accounting type is required, and the intake validates again."""
+    import re
+    from datetime import datetime
+
+    for name in (
+        "window_ref",
+        "sealed_at",
+        "pre_seal_count",
+        "chained_digest",
+        "held_partition_keys",
+    ):
+        if not hasattr(value, name):
+            raise AssertionError(f"seal summary lacks {name!r}")
+    ref = value.window_ref  # type: ignore[attr-defined]
+    sealed = value.sealed_at  # type: ignore[attr-defined]
+    count = value.pre_seal_count  # type: ignore[attr-defined]
+    digest = value.chained_digest  # type: ignore[attr-defined]
+    keys = value.held_partition_keys  # type: ignore[attr-defined]
+    if not isinstance(ref, str) or not ref:
+        raise AssertionError("window_ref must be non-empty text")
+    if (
+        not isinstance(sealed, datetime)
+        or sealed.tzinfo is None
+        or sealed.utcoffset() is None
+    ):
+        raise AssertionError("sealed_at must be an aware datetime")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise AssertionError("pre_seal_count must be a non-negative integer")
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise AssertionError("chained_digest must be 64 lowercase hex")
+    if not isinstance(keys, tuple) or not all(isinstance(k, str) and k for k in keys):
+        raise AssertionError("held_partition_keys must be a tuple of text")
+    if list(keys) != sorted(set(keys)):
+        raise AssertionError("held_partition_keys must be ascending and unique")
+
+
 @dataclass(frozen=True, slots=True)
 class ConformanceReport:
     violations: tuple[tuple[str, str], ...]
@@ -410,6 +450,7 @@ __all__ = [
     "ConformanceReport",
     "assert_chain",
     "assert_refuses_broken",
+    "assert_seal_summary_conforms",
     "assert_roundtrip",
     "assert_schema_pin",
     "broken_vectors",

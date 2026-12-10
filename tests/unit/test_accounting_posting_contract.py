@@ -696,3 +696,79 @@ def test_chain_change_leaves_the_pinned_digests_alone() -> None:
         "befe24b1",
     )
     assert [d[:8] for d in kit.GOLDEN_DIGESTS.values()] == list(prefixes)
+
+
+# ---- R1b section 13: structural seal port ---------------------------------
+
+
+def test_a_producer_value_satisfies_the_seal_protocol() -> None:
+    from dataclasses import dataclass
+    from datetime import UTC, datetime
+
+    import dotmac_accounting
+    from dotmac_accounting.posting_contract import (
+        OpeningSealSource,
+        OpeningSealSummary,
+        OpeningSealSummaryLike,
+    )
+
+    @dataclass(frozen=True)
+    class ProducerSeal:  # a producer's own frozen type, no accounting import
+        window_ref: str
+        sealed_at: datetime
+        pre_seal_count: int
+        chained_digest: str
+        held_partition_keys: tuple[str, ...]
+
+    seal = ProducerSeal(
+        "w1", datetime(2026, 12, 1, tzinfo=UTC), 3, "a" * 64, ("a", "b")
+    )
+    assert isinstance(seal, OpeningSealSummaryLike)
+    kit.assert_seal_summary_conforms(seal)
+    kit.assert_seal_summary_conforms(
+        OpeningSealSummary("w1", datetime(2026, 12, 1, tzinfo=UTC), 0, "0" * 64)
+    )
+
+    def source(db, scope, *, window_ref):  # a plain function is the port
+        return seal if window_ref == "w1" else None
+
+    assert isinstance(source, OpeningSealSource)
+    assert source(None, None, window_ref="w1") is seal
+    assert {"OpeningSealSource", "OpeningSealSummary", "OpeningSealSummaryLike"} <= set(
+        dotmac_accounting.__all__
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"window_ref": ""},
+        {"sealed_at": None},
+        {"pre_seal_count": -1},
+        {"pre_seal_count": True},
+        {"chained_digest": "A" * 64},
+        {"chained_digest": "abc"},
+        {"held_partition_keys": ["a"]},
+        {"held_partition_keys": ("b", "a")},
+        {"held_partition_keys": ("a", "a")},
+    ],
+)
+def test_the_seal_conformance_helper_refuses_each_violation(change) -> None:
+    from dataclasses import dataclass
+    from datetime import UTC, datetime
+
+    @dataclass(frozen=True)
+    class Seal:
+        window_ref: str = "w1"
+        sealed_at: datetime | None = datetime(2026, 12, 1, tzinfo=UTC)
+        pre_seal_count: int = 1
+        chained_digest: str = "a" * 64
+        held_partition_keys: tuple[str, ...] | list[str] = ("a",)
+
+    kit.assert_seal_summary_conforms(Seal())
+    with pytest.raises(AssertionError):
+        kit.assert_seal_summary_conforms(Seal(**change))
+    with pytest.raises(AssertionError):
+        kit.assert_seal_summary_conforms(object())
+    with pytest.raises(AssertionError):  # naive instant
+        kit.assert_seal_summary_conforms(Seal(sealed_at=datetime(2026, 12, 1)))

@@ -59,6 +59,16 @@ when pre-seal facts are emitted, so it arrives separately as an
 ``pre_seal`` rows) and then becomes ``no_posting``; a ``post_seal`` row is
 ``refused(opening_after_seal)``.
 
+The seal summary is bound by structural typing, with no mapping code: the
+composition registers the producer's read function as the per-owner
+``OpeningSealSource`` port (or, across deployments, the receiver calls
+``record_opening_seal``). A producer's own frozen value with the five attributes
+of ``OpeningSealSummaryLike`` satisfies the Protocol; accounting never imports
+the producer. The intake VALIDATES every value it reads through the port (field
+types, an aware ``sealed_at``, a 64-hex ``chained_digest``, ascending unique
+``held_partition_keys``, and the reconciliation against its own rows) and never
+trusts an object because it has the right shape.
+
 ``admission = "held_release"`` is the third value: the emitting command is the
 producer's hold-admission path for a partition the seal listed as held (the
 release of a held partition, with any variances recorded in the same command).
@@ -1009,6 +1019,39 @@ class OpeningSealSummary:
 
 
 @runtime_checkable
+class OpeningSealSummaryLike(Protocol):
+    """What the intake needs from a seal summary; any frozen value with these
+    read-only attributes satisfies it (``OpeningSealSummary`` is accounting's
+    own concrete one). Satisfying the shape is not trusted: the intake validates."""
+
+    @property
+    def window_ref(self) -> str: ...
+
+    @property
+    def sealed_at(self) -> datetime: ...  # aware
+
+    @property
+    def pre_seal_count(self) -> int: ...
+
+    @property
+    def chained_digest(self) -> str: ...  # 64 lowercase hex
+
+    @property
+    def held_partition_keys(self) -> tuple[str, ...]: ...  # ascending, unique
+
+
+@runtime_checkable
+class OpeningSealSource(Protocol):
+    """Per-owner read port the composition registers (the producer's own
+    ``summarize_opening_seal``). ``None`` while the window is unsealed or is not
+    the producer's window. A plain function with this signature satisfies it."""
+
+    def __call__(
+        self, db: Session, scope: TenantScope, *, window_ref: str
+    ) -> OpeningSealSummaryLike | None: ...
+
+
+@runtime_checkable
 class PostingIntake(Protocol):
     """The accounting public intake surface (implemented by A2)."""
 
@@ -1031,7 +1074,12 @@ class PostingIntake(Protocol):
     ) -> WindowState: ...
 
     def record_opening_seal(
-        self, db: Session, scope: TenantScope, *, owner: str, seal: OpeningSealSummary
+        self,
+        db: Session,
+        scope: TenantScope,
+        *,
+        owner: str,
+        seal: OpeningSealSummaryLike,
     ) -> WindowState: ...
 
 
@@ -1053,7 +1101,9 @@ __all__ = [
     "IntakeStatus",
     "OpeningAdmission",
     "OpeningInfo",
+    "OpeningSealSource",
     "OpeningSealSummary",
+    "OpeningSealSummaryLike",
     "PostingConsequenceV1",
     "PostingIntake",
     "PreviewJournal",
