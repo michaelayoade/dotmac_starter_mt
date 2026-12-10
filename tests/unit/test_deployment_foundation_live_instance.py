@@ -1090,6 +1090,55 @@ def test_later_role_failure_publishes_no_partial_observation_tuple(tmp_path):
     assert "SECRET_SENTINEL" not in repr(outcome)
 
 
+#: The ONE field the immutable goldens may differ from current output in: the
+#: package's own declared version, which the hosted baseline capture embedded as
+#: ``0.4.0a1``. The golden files are never edited or regenerated (their
+#: manifest sha256 is still checked below); the expectation is re-based in
+#: memory by substituting exactly that field and re-deriving the digests that
+#: depend on it (descriptor digest = sha256 of the canonical bytes, execution
+#: plan digest = sha256 of the execution-plan bytes) from the substituted
+#: golden bytes with ``hashlib`` only, never from the code under test.
+GOLDEN_FOUNDATION_VERSION = "0.4.0a1"
+
+
+def _rebase_golden_version(directory):
+    """Return the five golden byte strings for the CURRENT declared version."""
+    from dotmac_deployment_foundation.version import VERSION
+
+    old = f'"foundation_version":"{GOLDEN_FOUNDATION_VERSION}"'.encode()
+    new = f'"foundation_version":"{VERSION}"'.encode()
+    canonical = (directory / "canonical.json").read_bytes()
+    execution = (directory / "execution-plan.json").read_bytes()
+    compose = (directory / "compose.yml").read_bytes()
+    evidence = [
+        (directory / "evidence-v1.json").read_bytes(),
+        (directory / "evidence-v2.json").read_bytes(),
+    ]
+    for document in (canonical, execution):
+        assert document.count(old) == 1
+        assert document.count(GOLDEN_FOUNDATION_VERSION.encode()) == 1
+    for document in evidence:
+        assert GOLDEN_FOUNDATION_VERSION.encode() not in document
+    new_canonical = canonical.replace(old, new)
+    old_descriptor = hashlib.sha256(canonical).hexdigest().encode()
+    new_descriptor = hashlib.sha256(new_canonical).hexdigest().encode()
+    assert execution.count(old_descriptor) == 1
+    assert GOLDEN_FOUNDATION_VERSION.encode() not in compose
+    assert compose.count(old_descriptor) >= 1
+    new_compose = compose.replace(old_descriptor, new_descriptor)
+    new_execution = execution.replace(old, new).replace(old_descriptor, new_descriptor)
+    old_plan = hashlib.sha256(execution).hexdigest().encode()
+    new_plan = hashlib.sha256(new_execution).hexdigest().encode()
+    rebased = []
+    for document in evidence:
+        assert document.count(old_descriptor) == 1
+        assert document.count(old_plan) == 1
+        rebased.append(
+            document.replace(old_descriptor, new_descriptor).replace(old_plan, new_plan)
+        )
+    return new_canonical, new_compose, new_execution, rebased[0], rebased[1]
+
+
 def test_immutable_prechange_v1_v4_canonical_render_plan_and_evidence_goldens():
     """Expected bytes come only from the separately hosted baseline capture."""
     from pathlib import Path
@@ -1122,10 +1171,11 @@ def test_immutable_prechange_v1_v4_canonical_render_plan_and_evidence_goldens():
         directory = root / version
         spec = ProductDeploymentSpec.loads((directory / "descriptor.toml").read_text())
         canonical = spec.to_canonical_document()
-        assert (
-            canonical.canonical_bytes() == (directory / "canonical.json").read_bytes()
+        golden_canonical, golden_compose, golden_execution, golden_ev1, golden_ev2 = (
+            _rebase_golden_version(directory)
         )
-        assert render_compose(spec).encode() == (directory / "compose.yml").read_bytes()
+        assert canonical.canonical_bytes() == golden_canonical
+        assert render_compose(spec).encode() == golden_compose
         plan = build_plan(spec)
         execution = render_execution_plan(
             spec,
@@ -1136,10 +1186,7 @@ def test_immutable_prechange_v1_v4_canonical_render_plan_and_evidence_goldens():
             prestate=HostPrestateV1.first_deploy(),
             application_profile_digest="",
         )
-        assert (
-            execution.canonical_bytes()
-            == (directory / "execution-plan.json").read_bytes()
-        )
+        assert execution.canonical_bytes() == golden_execution
         outcome = DeploymentOutcome(
             plan=plan,
             succeeded=True,
@@ -1158,10 +1205,7 @@ def test_immutable_prechange_v1_v4_canonical_render_plan_and_evidence_goldens():
                 value, sort_keys=True, separators=(",", ":"), ensure_ascii=True
             ).encode()
 
-        assert (
-            encode(outcome.as_evidence())
-            == (directory / "evidence-v1.json").read_bytes()
-        )
+        assert encode(outcome.as_evidence()) == golden_ev1
         assert (
             encode(
                 replace(
@@ -1169,7 +1213,7 @@ def test_immutable_prechange_v1_v4_canonical_render_plan_and_evidence_goldens():
                     control_consumption_ref="control-dispatch:legacy-golden-dispatch",
                 ).as_evidence()
             )
-            == (directory / "evidence-v2.json").read_bytes()
+            == golden_ev2
         )
 
 

@@ -1,6 +1,6 @@
 # Changelog — dotmac-deployment-foundation
 
-## Unreleased — successor not allocated
+## 0.4.0a2 — allocated 2026-12-09; unreleased, not yet built
 
 ### Changed: every T14 guard pin is bound by E3 (E3-bind)
 

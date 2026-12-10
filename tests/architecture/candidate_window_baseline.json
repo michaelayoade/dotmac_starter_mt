@@ -33,20 +33,6 @@
     "knows of is either recorded and unmoved, or built under a version",
     "this tree no longer declares."
   ],
-  "rows": [
-    {
-      "artifact_id": "9954731961",
-      "built_src_tree": "504bc8f71b62646a5e20a22c41827b20ddd88d33",
-      "facility": "dotmac-deployment-foundation",
-      "reasons": [
-        "unrecorded",
-        "drifted"
-      ],
-      "run_id": "33920058598",
-      "run_url": "https://github.com/michaelayoade/dotmac_starter_mt/actions/runs/33920058598",
-      "source_sha": "753a004e7f8dbab034d5d6ca565c680d931a5309",
-      "version": "0.4.0a1"
-    }
-  ],
-  "total": 1
+  "rows": [],
+  "total": 0
 }
