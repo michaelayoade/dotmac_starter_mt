@@ -1355,3 +1355,20 @@ def test_values_read_through_a_port_are_validated_not_trusted(carried: Env) -> N
     # the push path validates too
     with pytest.raises(SummaryInvalid):
         record_seal(carried, _Shape(**{**good.__dict__, "chained_digest": "x"}))
+
+
+def test_a_duplicate_sequence_in_an_intake_side_is_a_mismatch() -> None:
+    from dotmac_accounting.posting_windows import (
+        DUPLICATE_SEQUENCE_DIGEST,
+        chain_digest,
+    )
+
+    a = (["s1"], "d1", "1", "a" * 64)
+    b = (["s2"], "d2", "1", "b" * 64)
+    count, digest = chain_digest([b, a])
+    assert count == 2 and digest != DUPLICATE_SEQUENCE_DIGEST
+    assert digest == chain_digest([a, b])[1]  # caller order never matters
+    assert chain_digest([a, (["s1"], "d3", "1", "c" * 64)]) == (
+        2,
+        DUPLICATE_SEQUENCE_DIGEST,
+    )

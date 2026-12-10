@@ -8,10 +8,11 @@ sides are equal; a reconciled window reopens as ``mismatch`` when EITHER side
 later changes (a back-dated fact, a lost delivery), so the evidence is never
 stale (R1 S2 / R1b S2b).
 
-Chaining rule: A1's ``summary_chain_digest`` over the day's consequences as
-``(sequence, document_id, version, source.fingerprint)``; the count is the number
-of entries; an empty day is ``(0, "0" * 64)``. The window of a consequence is the
-UTC date of ``occurred_at``. ``chain_digest`` here returns ``(count, digest)``.
+Chaining rule: A1's ``sequence_ordered`` then ``summary_chain_digest`` over the
+day's consequences as ``(sequence, document_id, version, source.fingerprint)``.
+The count is the number of entries; an empty day is ``(0, "0" * 64)``. The
+window of a consequence is the UTC date of ``occurred_at``. ``chain_digest``
+here returns ``(count, digest)``.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from dotmac_accounting.posting_contract import (
     WindowState,
     WindowSummary,
     canonical_json_bytes,
+    sequence_ordered,
     summary_chain_digest,
 )
 from dotmac_accounting.posting_health import (
@@ -60,13 +62,23 @@ def aware(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+#: Digest an intake side reports when two of its rows share a ``sequence``
+#: (R1b section 14: the item set of a summary has unique sequences; a duplicate is
+#: a mismatch, so the stable-sort tie order never matters).
+DUPLICATE_SEQUENCE_DIGEST: Final = hashlib.sha256(b"duplicate_sequence").hexdigest()
+
+
 def chain_digest(
     entries: Iterable[tuple[Sequence[str], str, str, str]],
 ) -> tuple[int, str]:
-    """``(count, digest)`` of ``(sequence, document_id, version, fingerprint)``,
-    by A1's ``summary_chain_digest`` (the one rule for window and seal summaries)."""
-    items = list(entries)
-    return len(items), summary_chain_digest(items)
+    """``(count, digest)`` of ``(sequence, document_id, version, fingerprint)``:
+    A1's ``sequence_ordered`` then ``summary_chain_digest``. A duplicate
+    ``sequence`` in the set yields ``DUPLICATE_SEQUENCE_DIGEST`` (never equal to a
+    producer's chain), so the window or seal cannot reconcile."""
+    rows = list(entries)
+    if len({tuple(row[0]) for row in rows}) != len(rows):
+        return len(rows), DUPLICATE_SEQUENCE_DIGEST
+    return len(rows), summary_chain_digest(sequence_ordered(rows))
 
 
 def _entry(row: PostingIntakeRow) -> tuple[Sequence[str], str, str, str]:
