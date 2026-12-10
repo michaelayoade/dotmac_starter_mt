@@ -6,7 +6,7 @@ published schema through accounting's producer conformance kit, pinned to the FI
 ``SCHEMA_DIGEST_V1`` in ``dotmac_billing.posting_pin``.
 
 The kit-backed tests (schema pin, goldens, catalogue, real messages, chain,
-seal summary) all run and pass against a scratch checkout of #1225 at 51462e13.
+seal summary) all run and pass against a scratch checkout of #1225 at ef04e706.
 They skip while ``dotmac_accounting.posting_conformance`` is not
 importable, that is until #1225 is on main. TODO(#1225): once it merges, replace the
 skip with a hard import so a later rename cannot make these skip forever (R B1 M3).
@@ -315,13 +315,14 @@ def _kit_has(*names: str) -> bool:
 
 
 _CHAIN_SKIP = (
-    "accounting's chain golden and seal-summary checks (CHAIN_GOLDEN, "
-    "assert_chain, assert_seal_summary_conforms) are not on main: PR #1225 "
-    "(GAP-7 A1) has not merged them"
+    "accounting's chain and seal-summary kit (CHAIN_ROWS, CHAIN_ITEMS, CHAIN_GOLDEN, "
+    "assert_chain, assert_seal_summary_conforms) is not on main: PR #1225 (GAP-7 A1) "
+    "has not merged it"
 )
+_CHAIN_NAMES = ("CHAIN_ROWS", "CHAIN_ITEMS", "CHAIN_GOLDEN", "assert_chain")
 
 
-@pytest.mark.skipif(not _kit_has("CHAIN_GOLDEN", "assert_chain"), reason=_CHAIN_SKIP)
+@pytest.mark.skipif(not _kit_has(*_CHAIN_NAMES), reason=_CHAIN_SKIP)
 def test_billings_summary_chain_reproduces_accountings_golden():
     from dotmac_accounting import posting_conformance as kit
     from dotmac_billing.posting_contract import summary_chain_digest
@@ -329,16 +330,24 @@ def test_billings_summary_chain_reproduces_accountings_golden():
     kit.assert_chain(summary_chain_digest)
 
 
+@pytest.mark.skipif(not _kit_has(*_CHAIN_NAMES), reason=_CHAIN_SKIP)
+def test_billings_sequence_ordering_turns_chain_rows_into_chain_items():
+    from dotmac_accounting import posting_conformance as kit
+    from dotmac_billing.posting_contract import sequence_ordered, summary_chain_digest
+
+    assert sequence_ordered(kit.CHAIN_ROWS) == list(kit.CHAIN_ITEMS)
+    assert sequence_ordered(reversed(kit.CHAIN_ROWS)) == list(kit.CHAIN_ITEMS)
+    assert summary_chain_digest(sequence_ordered(kit.CHAIN_ROWS)) == kit.CHAIN_GOLDEN
+
+
 @pytest.mark.skipif(not _kit_has("assert_seal_summary_conforms"), reason=_CHAIN_SKIP)
 def test_billings_seal_summary_satisfies_accountings_protocol():
+    from datetime import UTC
+
     from dotmac_accounting import posting_conformance as kit
     from dotmac_billing.posting_seal import OpeningSealSummaryV1
 
     summary = OpeningSealSummaryV1(
-        "window-1",
-        datetime(2026, 12, 1, tzinfo=__import__("datetime").UTC),
-        2,
-        "a" * 64,
-        ("acct-1", "acct-2"),
+        "window-1", datetime(2026, 12, 1, tzinfo=UTC), 2, "a" * 64, ("acct-1", "acct-2")
     )
     kit.assert_seal_summary_conforms(summary)
