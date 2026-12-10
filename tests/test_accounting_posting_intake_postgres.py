@@ -309,13 +309,51 @@ def test_windows_are_never_deleted_and_reconciled_summary_is_immutable(
         {"i": window},
         "reconciled window",
     )
+    # the opposite case: the producer re-summarises a day the intake never
+    # completed (a lost delivery); the producer side changes, reconciled_at stays
+    producer_side = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO mod_accounting.posting_intake_windows (id,tenant_id,"
+                "owner,window_date,intake_count,intake_digest,state,producer_count,"
+                "producer_digest,reconciled_at) VALUES (:i,:t,'test',"
+                "current_date - 2,2,:d,'reconciled',2,:d,now())"
+            ),
+            {"i": producer_side, "t": tenant, "d": "e" * 64},
+        )
     _fails(
         engine,
         "UPDATE mod_accounting.posting_intake_windows SET state='mismatch',"
-        "intake_count=3,producer_count=9 WHERE id=:i",  # producer evidence edited
-        {"i": window},
+        "producer_count=2 WHERE id=:i",  # nothing differs: not a mismatch
+        {"i": producer_side},
         "reconciled window",
     )
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_windows SET state='mismatch',"
+        "producer_count=3,reconciled_at=now() + interval '1 day' WHERE id=:i",
+        {"i": producer_side},
+        "reconciled window",
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_windows SET state='mismatch',"
+                "producer_count=3,producer_digest=:d WHERE id=:i"
+            ),
+            {"i": producer_side, "d": "8" * 64},
+        )
+        assert (
+            conn.scalar(
+                text(
+                    "SELECT reconciled_at IS NOT NULL AND state='mismatch' "
+                    "FROM mod_accounting.posting_intake_windows WHERE id=:i"
+                ),
+                {"i": producer_side},
+            )
+            is True
+        )
     with engine.begin() as conn:
         conn.execute(
             text(

@@ -24,6 +24,10 @@ Typical producer test::
         report = kit.check_payload(real_payload, catalogue=my_published_catalogue)
         assert report.ok, report
 
+Producers must emit ``amount`` as an integer literal (``1075``, never ``1075.0``
+or ``1.075e3``): JSON Schema treats ``1075.0`` as an integer, but the wire
+validator and the canonical digest do not accept a float.
+
 The vectors are data. Their example role names and keys follow the design's
 billing catalogue so a producer can run them unchanged, but accounting registers
 no producer catalogue: callers pass their own.

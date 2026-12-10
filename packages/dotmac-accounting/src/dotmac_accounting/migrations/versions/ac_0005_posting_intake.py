@@ -20,8 +20,9 @@ Immutability, enforced by the database:
   move forward; a row becomes ``posted`` only against a POSTED or REVERSED
   journal carrying exactly its source identity;
 * a reconciled window's summary never changes (only ``last_checked_at``); the
-  one exception is the move to ``mismatch`` when the two sides now differ, so a
-  back-dated fact that lands in a reconciled day is recorded, not hidden;
+  one exception is the move to ``mismatch`` when the two sides now differ (the
+  intake side or the producer side may have changed; ``reconciled_at`` is kept),
+  so a back-dated fact or a lost delivery is recorded, not hidden;
 * ``posted`` also binds the journal's ``source_fingerprint`` to the row's, so a
   journal booked from a different fact digest (for example a predecessor
   writer's) is an integrity conflict, never a posting.
@@ -166,8 +167,6 @@ _WINDOW_GUARD = """
           END IF;
           IF OLD.state = 'reconciled' THEN
             IF NEW.state = 'mismatch'
-               AND NEW.producer_count IS NOT DISTINCT FROM OLD.producer_count
-               AND NEW.producer_digest IS NOT DISTINCT FROM OLD.producer_digest
                AND NEW.reconciled_at IS NOT DISTINCT FROM OLD.reconciled_at
                AND (NEW.intake_count IS DISTINCT FROM NEW.producer_count
                     OR NEW.intake_digest IS DISTINCT FROM NEW.producer_digest) THEN
