@@ -65,6 +65,13 @@ LIVE_RUN_ID = "33920058598"
 LIVE_ARTIFACT_ID = "9954731961"
 LIVE_SOURCE_SHA = "753a004e7f8dbab034d5d6ca565c680d931a5309"
 
+#: The last commit that declared `0.4.0a1`: `main` immediately before the a2
+#: allocation. The a1 window is replayed AT this revision, so the sensitivity of
+#: the proofs below survives the allocation that closed the live window (the
+#: tree now declares `0.4.0a2`, so the a1 build is no longer live at HEAD).
+PRE_ALLOCATION_REVISION = "8500259b2c19a279b98bf0a936804a417ad12cb8"
+BASELINE_RELPATH = "tests/architecture/candidate_window_baseline.json"
+
 #: `#628` — the first commit to move the facility's importable source under the
 #: unchanged `0.4.0a1` name. The planted defect is the tree AT this commit.
 FIRST_DRIFTING_COMMIT = "c427b9df"
@@ -293,11 +300,15 @@ def test_exit_status_separates_refusal_from_indeterminate(tmp_path: Path) -> Non
         ),
     }
 
-    # 0 — the frozen debt, exactly as the baseline records it.
-    assert run([live]) == GUARD.EXIT_OK
-    # 1 — a REFUSAL. The set no longer matches the baseline; here because a row
-    # vanished, which the two-directional ratchet must fail on just as loudly.
-    assert run([]) == GUARD.EXIT_REFUSED
+    # 0 — the healthy state: the baseline is empty, and the spent a1 build is
+    # not live under the version this tree now declares, so it is no row.
+    assert version == "0.4.0a2"
+    assert run([{**live, "version": "0.4.0a1"}]) == GUARD.EXIT_OK
+    assert run([]) == GUARD.EXIT_OK
+    # 1 — a REFUSAL. A build under the declared version that no receipt records
+    # is a NEW open window; the baseline is empty, so the two-directional
+    # ratchet fails on the row that appeared.
+    assert run([live]) == GUARD.EXIT_REFUSED
     # 2 — INDETERMINATE. A build whose source this checkout cannot resolve.
     assert run([{**live, "source_sha": "0" * 40}]) == GUARD.EXIT_CANNOT_ANSWER
 
@@ -357,22 +368,42 @@ def test_the_recorded_total_still_describes_the_rows() -> None:
     assert document["total"] == len(document["rows"])
 
 
-def test_the_pinned_build_is_the_one_the_baseline_froze() -> None:
-    """The proof's coordinates and the frozen debt's are the same three facts.
-    Without this the module could drift into proving a gate against a build the
-    repository no longer has an open window for."""
-    document = json.loads(GUARD.WINDOW_BASELINE_PATH.read_text(encoding="utf-8"))
-    rows = [row for row in document["rows"] if row["run_id"] == LIVE_RUN_ID]
-    assert len(rows) == 1, (
-        "the 0.4.0a1 window is no longer in the baseline. If it was REPAIRED, "
-        "re-point LIVE_RUN_ID/LIVE_ARTIFACT_ID/LIVE_SOURCE_SHA at the commit "
-        "history this proof replays — they are historical facts and stay valid "
-        "— and drop this assertion, which is about the live debt rather than "
-        "about the detector"
-    )
+def test_the_a1_window_closed_at_allocation_and_its_debt_survives() -> None:
+    """The proof's coordinates and the frozen debt's are the same three facts,
+    replayed at the last revision that still declared `0.4.0a1`.
+
+    At allocation the baseline is regenerated to the healthy empty state (the
+    a1 build is built under a version this tree no longer declares), while the
+    debt itself stays recorded in the spent-identity ledger. Both halves are
+    asserted so that an empty baseline cannot be mistaken for an erased debt.
+    """
+    before = json.loads(_git("show", f"{PRE_ALLOCATION_REVISION}:{BASELINE_RELPATH}"))
+    rows = [row for row in before["rows"] if row["run_id"] == LIVE_RUN_ID]
+    assert len(rows) == 1 and before["total"] == 1
     assert rows[0]["artifact_id"] == LIVE_ARTIFACT_ID
     assert rows[0]["source_sha"] == LIVE_SOURCE_SHA
+    assert rows[0]["version"] == "0.4.0a1"
     assert rows[0]["reasons"] == ["unrecorded", "drifted"]
+
+    now = json.loads(GUARD.WINDOW_BASELINE_PATH.read_text(encoding="utf-8"))
+    assert now["rows"] == [] and now["total"] == 0
+
+    spent = json.loads(
+        (REPO_ROOT / "docs/inventories/spent-version-identities.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    a1 = [
+        entry
+        for entry in spent["entries"]
+        if entry.get("facility") == "dotmac-deployment-foundation"
+        and entry.get("version") == "0.4.0a1"
+    ]
+    assert len(a1) == 1, "a1 must stay in the spent-version identities"
+    evidence = a1[0]["evidence"]
+    assert evidence["run_id"] == LIVE_RUN_ID
+    assert evidence["artifact_id"] == LIVE_ARTIFACT_ID
+    assert evidence["source_sha"] == LIVE_SOURCE_SHA
 
 
 def test_present_tense_candidate_documents_bind_the_live_build() -> None:
@@ -391,10 +422,12 @@ def test_present_tense_candidate_documents_bind_the_live_build() -> None:
         LIVE_ARTIFACT_ID,
         LIVE_SOURCE_SHA,
     )
-    assert row["declared"] == expected[0]
-    assert all(value in row["reason"] for value in expected[1:])
-    assert row["reason"].startswith("BUILT ONCE;")
-    assert "NEVER BUILT" not in row["reason"].upper()
+    # The tree declares the allocated successor; the row says so and still
+    # carries the three immutable coordinates of the spent a1 build.
+    assert row["declared"] == "0.4.0a2"
+    assert row["reason"].startswith("ALLOCATED, NOT BUILT.")
+    assert all(value in row["reason"] for value in expected)
+    assert "spent-version-identities.json" in row["reason"]
 
     changelog = CHANGELOG.read_text(encoding="utf-8")
     heading = re.search(
@@ -563,12 +596,21 @@ def _fake_gh(artifacts: list[Any]):
 def _pipeline(monkeypatch: pytest.MonkeyPatch, artifacts: list[Any]) -> list[Any]:
     monkeypatch.setattr(GUARD, "_gh", _fake_gh(artifacts))
     entries = GUARD.facilities()
-    builds = GUARD.oracle_builds(entries, repository="owner/name", now=PURGED_NOW)
-    return GUARD.window_findings(builds=builds, facility_entries=entries)
+    builds = GUARD.oracle_builds(
+        entries,
+        revision=PRE_ALLOCATION_REVISION,
+        repository="owner/name",
+        now=PURGED_NOW,
+    )
+    return GUARD.window_findings(
+        builds=builds, facility_entries=entries, revision=PRE_ALLOCATION_REVISION
+    )
 
 
 def _baseline_text() -> str:
-    return GUARD.WINDOW_BASELINE_PATH.read_text(encoding="utf-8")
+    """The window baseline as of the last a1-declaring revision. The live debt
+    these tests replay lived there; HEAD's baseline is empty after allocation."""
+    return _git("show", f"{PRE_ALLOCATION_REVISION}:{BASELINE_RELPATH}") + "\n"
 
 
 def test_a_purged_run_is_attributed_from_its_spent_identity_record() -> None:
@@ -588,7 +630,9 @@ def test_a_purged_run_is_attributed_from_its_spent_identity_record() -> None:
         artifact_id=artifact,
         run_url=_run()["html_url"],
     )
-    rows = GUARD.window_findings(builds=[build], facility_entries=entries)
+    rows = GUARD.window_findings(
+        builds=[build], facility_entries=entries, revision=PRE_ALLOCATION_REVISION
+    )
     baseline = json.loads(_baseline_text())
     assert [row.as_row() for row in rows] == baseline["rows"]
 
@@ -607,6 +651,25 @@ def test_dropping_the_row_while_the_spent_record_stays_is_refused(
     assert rows, "the purged build must still count as an open window"
     assert GUARD.render_window_baseline(rows) != GUARD.render_window_baseline([])
     assert GUARD.render_window_baseline([]) != _baseline_text()
+
+
+def test_at_head_the_purged_a1_build_is_not_live_and_the_baseline_is_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The allocation transition itself, at the tree that declares `0.4.0a2`:
+    the same purged-run fixtures give no row, and that renders to the committed
+    (empty) baseline bytes. The REMOVED row is therefore regenerated, not lost:
+    `test_the_a1_window_closed_at_allocation_and_its_debt_survives` shows the
+    debt still recorded."""
+    monkeypatch.setattr(GUARD, "_gh", _fake_gh([]))
+    entries = GUARD.facilities()
+    builds = GUARD.oracle_builds(entries, repository="owner/name", now=PURGED_NOW)
+    assert builds == []
+    rows = GUARD.window_findings(builds=builds, facility_entries=entries)
+    assert rows == []
+    assert GUARD.render_window_baseline(rows) == (
+        GUARD.WINDOW_BASELINE_PATH.read_text(encoding="utf-8")
+    )
 
 
 def test_an_empty_list_on_a_young_run_is_cannot_answer() -> None:

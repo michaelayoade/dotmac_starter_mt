@@ -85,7 +85,7 @@ services:
     stop_grace_period: 300s
     restart: "no"
     labels:
-      io.dotmac.deployment.configuration.digest: "sha256:72339510c57f5b46858af7350337772b0d82b33958e9815b7bcc8ab76da993c1"
+      io.dotmac.deployment.configuration.digest: "sha256:5fc998474c78a1e0f041981610601159feafc6c0a4dd25cd7d7095576a811f32"
       io.dotmac.deployment.environment: reference
       io.dotmac.deployment.manifest.digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       io.dotmac.deployment.product: dotmac_starter_mt
@@ -145,7 +145,7 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
     labels:
-      io.dotmac.deployment.configuration.digest: "sha256:72339510c57f5b46858af7350337772b0d82b33958e9815b7bcc8ab76da993c1"
+      io.dotmac.deployment.configuration.digest: "sha256:5fc998474c78a1e0f041981610601159feafc6c0a4dd25cd7d7095576a811f32"
       io.dotmac.deployment.environment: reference
       io.dotmac.deployment.manifest.digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       io.dotmac.deployment.product: dotmac_starter_mt

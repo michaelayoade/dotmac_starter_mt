@@ -103,14 +103,28 @@ PRE_F2 = {
 }
 
 
+#: `PRE_F2` was taken when the package declared `0.4.0a1`, and the canonical
+#: bytes embed `foundation_version`. The pins are NOT edited: the current output
+#: is normalised back to exactly that one field before it is compared.
+_PINNED_FOUNDATION_VERSION = "0.4.0a1"
+
+
 def _fingerprint(spec: ProductDeploymentSpec) -> tuple[str, str]:
+    from dotmac_deployment_foundation.version import VERSION
+
     plan = build_plan(spec)
     steps = [
         (s.kind.value, s.description, s.command, s.timeout_seconds, s.retries, s.target)
         for s in plan.steps
     ]
+    current = spec.to_canonical_document().canonical_bytes()
+    field = f'"foundation_version":"{VERSION}"'.encode()
+    assert current.count(field) == 1
+    pinned = current.replace(
+        field, f'"foundation_version":"{_PINNED_FOUNDATION_VERSION}"'.encode()
+    )
     return (
-        spec.to_canonical_document().sha256_digest(),
+        "sha256:" + hashlib.sha256(pinned).hexdigest(),
         hashlib.sha256(repr(steps).encode()).hexdigest(),
     )
 

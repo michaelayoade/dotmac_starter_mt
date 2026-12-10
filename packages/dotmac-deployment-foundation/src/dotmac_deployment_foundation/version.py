@@ -156,8 +156,9 @@ from typing import Final
 #: poststate. It WAS built once in run ``33920058598`` from ``753a004e`` as
 #: artifact ``9954731961``, but the receipt never entered the tree and the
 #: importable source later drifted. It is therefore spent and must not be
-#: rebuilt or published. ``candidate_window_baseline.json`` is the authoritative
-#: build-oracle record; allocation of a successor remains a separate decision.
+#: rebuilt or published. The authoritative record of that debt is
+#: ``docs/inventories/spent-version-identities.json``; ``0.4.0a2`` has since been
+#: allocated as its successor and the candidate-window baseline is now empty.
 #:
 #: **WHICH AUTHORIZATION VOCABULARY CARRIES IT IS NOT DECIDED BY THIS BUMP, AND
 #: ``recover`` IS NOT ADDED TO `authorization.OPERATIONS` HERE.** An earlier
@@ -203,6 +204,6 @@ from typing import Final
 #: `make deployment-check` is what fails if it was not. The digest recorded in
 #: a candidate receipt is a historical fact about THAT build and is not
 #: re-derived from this tree, so a re-render never invalidates one.
-VERSION: Final = "0.4.0a1"
+VERSION: Final = "0.4.0a2"
 
 __all__ = ["VERSION"]
