@@ -668,6 +668,7 @@ INTAKE_REFUSAL_REASONS = (
     "role_key_mismatch",
     "negation_mismatch",
     "currency_inconsistent",
+    "predecessor_unposted",
 )
 INTAKE_WINDOW_STATES = ("open", "reconciled", "mismatch")
 

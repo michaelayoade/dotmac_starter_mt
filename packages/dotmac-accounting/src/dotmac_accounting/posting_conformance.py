@@ -139,6 +139,14 @@ def logical_vectors() -> dict[str, dict[str, Any]]:
     ]
     opening["opening"] = {"window_ref": "window-0001", "admission": "pre_seal"}
 
+    unprojected = copy.deepcopy(reversal)
+    unprojected["source"].update(document_id="fact-0006", fingerprint="f" * 64)
+    unprojected["lines"] = []
+
+    held = copy.deepcopy(opening)
+    held["source"].update(document_id="fact-0007", fingerprint="1" * 64)
+    held["opening"] = {"window_ref": "window-0001", "admission": "held_release"}
+
     unsorted = copy.deepcopy(base)
     unsorted["source"].update(document_id="fact-0005", fingerprint="e" * 64)
     unsorted["lines"][2]["keys"] = [
@@ -154,6 +162,8 @@ def logical_vectors() -> dict[str, dict[str, Any]]:
         "no_posting_lane_neutral": no_posting,
         "opening": opening,
         "non_canonical_input": unsorted,
+        "exact_negation_unprojected": unprojected,
+        "opening_held_release": held,
     }
 
 
@@ -172,6 +182,12 @@ GOLDEN_DIGESTS: Final[Mapping[str, str]] = {
     "opening": ("838f0cbf0303951875626688c5da786a165fa19540775500b7ffaf340f8ab0a2"),
     "non_canonical_input": (
         "6d23e110aa8f1e0a18b295c9746d9371a03da7543fc197c2e7b127ea67e628a2"
+    ),
+    "exact_negation_unprojected": (
+        "41da011c8d842bb15eaf485f820addf9f398281c65b2647f6943c0d3e5dc1173"
+    ),
+    "opening_held_release": (
+        "befe24b1c29a04e98a65bd53bdb30dc1adfb510998242059d47b8eef07b20589"
     ),
 }
 
@@ -269,6 +285,10 @@ def broken_vectors() -> dict[str, tuple[dict[str, Any], str]]:
                 )
             ),
             "unknown_field",
+        ),
+        "post_empty_without_negation": (
+            mutate(lambda p: p.update(lines=[])),
+            "lines_required",
         ),
         "lone_surrogate": (
             mutate(lambda p: p.update(partition_key="a\ud800")),

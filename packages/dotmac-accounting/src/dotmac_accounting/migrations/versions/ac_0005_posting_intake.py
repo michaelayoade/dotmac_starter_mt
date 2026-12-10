@@ -61,6 +61,7 @@ _REFUSALS = (
     "role_key_mismatch",
     "negation_mismatch",
     "currency_inconsistent",
+    "predecessor_unposted",
 )
 _WINDOW_STATES = ("open", "reconciled", "mismatch")
 

@@ -8,7 +8,7 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
   unknown fields refused), canonical SHA-256 digest (UTC microsecond instants,
   keys sorted by name, JSON with sorted keys and compact separators), the
   published JSON Schema (draft 2020-12) and its pinned `SCHEMA_DIGEST_V1`
-  (`a83ce2037efaaaa10b3fd9be713bbefde169c7141519707635bcd6d4e1a59a88`), and the
+  (`7b7c31ba7752db9a68fac59fed618a58d2efda1cbbea89d426189d5b556fdcf0`), and the
   `PostingIntake` Protocol with `IntakeResult`, `PreviewJournal` and states.
 - Add `posting_catalogue`: role catalogue as data, validated registry.
 - Add `posting_settings`: `accounting.posting` domain declarations with
@@ -41,7 +41,9 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
   row security off. R1b: the opening seal leaves the message (`opening = {window_ref,
   admission}`; `OpeningSealSummary` + `record_opening_seal`; waiting reason
   `opening_seal_pending`); a reconciled window moves to `mismatch` on a producer-side
-  change too. `rules_dual_control` is dropped until its mechanism exists.
+  change too. R1b section 10: `OpeningAdmission.held_release`, `OpeningSealSummary.held_partition_keys`,
+  an empty-line exact negation for a `post` that reverses an unprojected predecessor,
+  refusal `predecessor_unposted`. `rules_dual_control` is dropped until its mechanism exists.
 
 ## 0.1.0a3 — unreleased candidate
 

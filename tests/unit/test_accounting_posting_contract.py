@@ -541,13 +541,18 @@ def test_opening_carries_a_window_ref_and_an_admission_only() -> None:
 
     golden = kit.golden_payloads()["opening"]
     assert golden["opening"] == {"window_ref": "window-0001", "admission": "pre_seal"}
-    assert {a.value for a in OpeningAdmission} == {"pre_seal", "post_seal"}
+    assert {a.value for a in OpeningAdmission} == {
+        "pre_seal",
+        "post_seal",
+        "held_release",
+    }
     assert WaitingReason.OPENING_SEAL_PENDING.value == "opening_seal_pending"
     assert set(OpeningSealSummary.__dataclass_fields__) == {
         "window_ref",
         "sealed_at",
         "pre_seal_count",
         "chained_digest",
+        "held_partition_keys",
     }
     assert "record_opening_seal" in dir(PostingIntake)
     for bad, code in (
@@ -579,3 +584,58 @@ def test_only_the_opening_golden_changed_with_the_new_opening_shape() -> None:
     }
     for name, digest in pinned.items():
         assert kit.GOLDEN_DIGESTS[name] == digest
+
+
+# ---- R1b section 10: held_release and the unprojected exact negation ----------------
+
+
+def test_held_release_is_a_third_admission() -> None:
+    from dotmac_accounting.posting_contract import (
+        OpeningAdmission,
+        OpeningSealSummary,
+        RefusalReason,
+    )
+
+    assert OpeningAdmission.HELD_RELEASE.value == "held_release"
+    golden = kit.golden_payloads()["opening_held_release"]
+    assert golden["opening"]["admission"] == "held_release"
+    assert kit.check_payload(golden, catalogue=_catalogue()).ok
+    assert RefusalReason.PREDECESSOR_UNPOSTED.value == "predecessor_unposted"
+    seal = OpeningSealSummary("w", __import__("datetime").datetime.now(), 0, "d")
+    assert seal.held_partition_keys == ()
+    assert "held_partition_keys" in OpeningSealSummary.__dataclass_fields__
+    validator = jsonschema.Draft202012Validator(consequence_schema_v1())
+    assert not list(validator.iter_errors(golden))
+
+
+def test_exact_negation_may_carry_no_lines_only_for_post() -> None:
+    golden = kit.golden_payloads()["exact_negation_unprojected"]
+    assert golden["lines"] == [] and golden["exact_negation"] is True
+    assert golden["disposition"] == "post" and golden["reverses"] is not None
+    assert not validate_payload(golden)
+    validator = jsonschema.Draft202012Validator(consequence_schema_v1())
+    assert not list(validator.iter_errors(golden))
+    assert kit.check_payload(golden, catalogue=_catalogue()).ok
+    # without the negation an empty post stays refused, by both validators
+    plain = {**kit.golden_payloads()["post_invoice"], "lines": []}
+    assert ("$.lines", "lines_required") in validate_payload(plain)
+    assert list(validator.iter_errors(plain))
+    # an opening still needs lines even when it reverses nothing
+    opening = {**kit.golden_payloads()["opening"], "lines": []}
+    assert ("$.lines", "lines_required") in validate_payload(opening)
+    assert list(validator.iter_errors(opening))
+    # post still forbids a reason and an opening object
+    bad = {**golden, "reason_code": "x"}
+    assert list(validator.iter_errors(bad))
+
+
+def test_the_five_original_goldens_are_unchanged() -> None:
+    expected = {
+        "post_invoice": "57512b0f",
+        "exact_negation_reversal": "cf9bbefe",
+        "no_posting_lane_neutral": "b704f592",
+        "opening": "838f0cbf",
+        "non_canonical_input": "6d23e110",
+    }
+    for name, prefix in expected.items():
+        assert kit.GOLDEN_DIGESTS[name].startswith(prefix)

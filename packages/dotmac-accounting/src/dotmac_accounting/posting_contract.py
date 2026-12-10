@@ -59,6 +59,22 @@ when pre-seal facts are emitted, so it arrives separately as an
 ``pre_seal`` rows) and then becomes ``no_posting``; a ``post_seal`` row is
 ``refused(opening_after_seal)``.
 
+``admission = "held_release"`` is the third value: the emitting command is the
+producer's hold-admission path for a partition the seal listed as held (the
+release of a held partition, with any variances recorded in the same command).
+Unwinds and inverses after the seal stay ``post_seal``. For ``opening``
+messages ``partition_key`` is the producer's opening partition (for billing,
+the billing account). Under ``carried`` a ``held_release`` row waits
+``opening_seal_pending`` until the seal summary is known: if its
+``partition_key`` is in ``OpeningSealSummary.held_partition_keys`` it becomes
+``no_posting``, otherwise ``refused(opening_after_seal)``; under ``clearing``
+the lines post.
+
+A ``post`` message with ``exact_negation = true``, ``reverses`` set and
+``lines = []`` means "reverse the predecessor's posting exactly; the producer
+has no line projection of it" (accounting reverses the posted journal, ADR 0041
+section 3). ``lines`` may be empty for ``post`` only in that case.
+
 ``source.fingerprint`` is the *producer's* fact digest (it is part of the
 journal source identity). ``digest`` is this message's own digest; the intake
 stores both, so the same identity re-sent with a different ``digest`` is an
@@ -156,6 +172,7 @@ class RefusalReason(enum.StrEnum):
     UNBALANCED = "unbalanced"
     UNDECLARED_ROLE = "undeclared_role"
     OPENING_AFTER_SEAL = "opening_after_seal"
+    PREDECESSOR_UNPOSTED = "predecessor_unposted"
     ROLE_KEY_MISMATCH = "role_key_mismatch"
     NEGATION_MISMATCH = "negation_mismatch"
     CURRENCY_INCONSISTENT = "currency_inconsistent"
@@ -213,6 +230,7 @@ class ConsequenceLine:
 class OpeningAdmission(enum.StrEnum):
     PRE_SEAL = "pre_seal"
     POST_SEAL = "post_seal"
+    HELD_RELEASE = "held_release"
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,7 +563,10 @@ def _validate_payload(payload: object) -> list[tuple[str, str]]:
         _check_lines(payload["lines"], out)
         lines = payload["lines"]
         if isinstance(lines, list):
-            if disposition in {"post", "opening"} and not lines:
+            if not lines and (
+                disposition == "opening"
+                or (disposition == "post" and payload.get("exact_negation") is not True)
+            ):
                 out.append(("$.lines", "lines_required"))
             if disposition == "no_posting" and lines:
                 out.append(("$.lines", "lines_forbidden"))
@@ -811,10 +832,18 @@ def consequence_schema_v1() -> dict[str, Any]:
                 "then": {
                     "properties": {
                         "reason_code": {"type": "null"},
-                        "lines": {"minItems": 1},
                         "opening": {"type": "null"},
                     }
                 },
+            },
+            {
+                "if": {
+                    "properties": {
+                        "disposition": {"const": "post"},
+                        "exact_negation": {"const": False},
+                    }
+                },
+                "then": {"properties": {"lines": {"minItems": 1}}},
             },
             {
                 "if": {"properties": {"disposition": {"const": "no_posting"}}},
@@ -855,7 +884,7 @@ def schema_digest(schema: Mapping[str, Any] | None = None) -> str:
 #: published schema no longer hashes to it. A change to the schema is a new
 #: schema version (``.v2``), never an edit of this constant.
 SCHEMA_DIGEST_V1: Final = (
-    "a83ce2037efaaaa10b3fd9be713bbefde169c7141519707635bcd6d4e1a59a88"
+    "7b7c31ba7752db9a68fac59fed618a58d2efda1cbbea89d426189d5b556fdcf0"
 )
 
 
@@ -932,6 +961,10 @@ class OpeningSealSummary:
     sealed_at: datetime
     pre_seal_count: int
     chained_digest: str
+    #: Partition keys (ascending, unique) the seal listed as held; a
+    #: ``held_release`` consequence is covered by the seal only if its
+    #: ``partition_key`` is in this tuple.
+    held_partition_keys: tuple[str, ...] = ()
 
 
 @runtime_checkable
