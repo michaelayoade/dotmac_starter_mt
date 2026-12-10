@@ -8,9 +8,10 @@ port is the composition's. Read-only: no write, nothing on the money path.
 
 Item set: every stored consequence of the window with ``admission = "pre_seal"``
 (``post_seal`` and ``held_release`` are excluded: the intake checks the summary
-against its own ``pre_seal`` rows). Chain: ``summary_chain_digest`` over
-``(sequence, document_id, version, fingerprint)`` of each; it orders by ``sequence``
-element by element by code point, whatever the input order.
+against its own ``pre_seal`` rows). Order: ``sequence_ordered`` (element by element
+by code point; sequences are unique within a summary, else the read refuses).
+Chain: ``summary_chain_digest`` over ``(document_id, version, fingerprint)`` in
+that order.
 ``held_partition_keys``: the seal's held accounts as text, ascending and unique.
 """
 
@@ -27,7 +28,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from dotmac_billing import models
-from dotmac_billing.posting_contract import summary_chain_digest
+from dotmac_billing.errors import BillingRuleViolation
+from dotmac_billing.posting_contract import sequence_ordered, summary_chain_digest
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,8 +59,8 @@ class OpeningSealSummaryV1:
 def pre_seal_items(
     payloads: Iterable[Mapping[str, Any]], window_ref: str
 ) -> list[tuple[tuple[str, ...], str, str, str]]:
-    """The chain items ``(sequence, document_id, version, fingerprint)`` of a window:
-    its ``pre_seal`` consequences (the chain function orders them)."""
+    """The rows ``(sequence, document_id, version, fingerprint)`` of a window: its
+    ``pre_seal`` consequences, unordered (``sequence_ordered`` orders them)."""
     chosen = [
         p
         for p in payloads
@@ -99,7 +101,15 @@ def summarize_opening_seal(
             C.tenant_id == scope.tenant_id, C.disposition == "opening"
         )
     ).scalars()
-    items = pre_seal_items(payloads, window_ref)
+    rows = pre_seal_items(payloads, window_ref)
+    if len({row[0] for row in rows}) != len(rows):
+        # The sequence carries the fact id, so a repeat is a data fault: the intake
+        # would read it as a mismatch. Fail closed with a named code instead.
+        raise BillingRuleViolation(
+            "opening_seal_sequence_duplicate",
+            "pre_seal consequences of the window share a sequence",
+        )
+    items = sequence_ordered(rows)
     return OpeningSealSummaryV1(
         window_ref=window_ref,
         sealed_at=seal.recorded_at,

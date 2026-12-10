@@ -707,23 +707,21 @@ def test_summary_chain_is_the_documented_rule_and_pre_seal_items_are_selected():
     import hashlib
     import json
 
-    from dotmac_billing.posting_contract import summary_chain_digest
+    from dotmac_billing.posting_contract import sequence_ordered, summary_chain_digest
     from dotmac_billing.posting_seal import pre_seal_items
 
-    items = [
-        (("a", "1"), "f1", "1", "a" * 64),
-        (("a", "2"), "f2", "5", "b" * 64),
-        (("a", "3"), "f|3", "1", "c" * 64),
-    ]
+    items = [("f1", "1", "a" * 64), ("f2", "5", "b" * 64), ("f|3", "1", "c" * 64)]
     expected = "0" * 64
-    for _sequence, *rest in items:  # independent restatement of the rule
+    for item in items:  # independent restatement of the rule
         expected = hashlib.sha256(
             json.dumps(
-                [expected, *rest], separators=(",", ":"), ensure_ascii=False
+                [expected, *item], separators=(",", ":"), ensure_ascii=False
             ).encode()
         ).hexdigest()
     assert summary_chain_digest(items) == expected
     assert summary_chain_digest([]) == "0" * 64
+    # The chain function is order-SENSITIVE: it never sorts.
+    assert summary_chain_digest(items[::-1]) != expected
 
     def payload(doc, sequence, admission, window="w1"):
         opening = (
@@ -737,7 +735,7 @@ def test_summary_chain_is_the_documented_rule_and_pre_seal_items_are_selected():
             "source": {"document_id": doc, "version": "5", "fingerprint": "d" * 64},
         }
 
-    chosen = pre_seal_items(
+    rows = pre_seal_items(
         [
             payload("late", ["b", "9"], "pre_seal"),
             payload("early", ["b", "10"], "pre_seal"),
@@ -748,11 +746,43 @@ def test_summary_chain_is_the_documented_rule_and_pre_seal_items_are_selected():
         ],
         "w1",
     )
-    assert sorted(c[1] for c in chosen) == ["early", "late"]
-    # Code point order puts "10" before "9", and the caller's order is irrelevant.
-    forward = summary_chain_digest(chosen)
-    assert summary_chain_digest(list(reversed(chosen))) == forward
-    ordered = sorted(chosen, key=lambda c: list(c[0]))
-    assert [c[1] for c in ordered] == ["early", "late"]
-    assert summary_chain_digest(ordered) == forward
-    assert summary_chain_digest(chosen[:1]) != forward
+    assert sorted(r[1] for r in rows) == ["early", "late"]
+    # End to end, ``sequence_ordered`` makes the result independent of input order,
+    # and code point order puts "10" before "9".
+    forward = summary_chain_digest(sequence_ordered(rows))
+    assert summary_chain_digest(sequence_ordered(list(reversed(rows)))) == forward
+    assert [i[0] for i in sequence_ordered(rows)] == ["early", "late"]
+
+
+def test_duplicate_sequences_in_a_seal_summary_fail_closed():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from dotmac_billing import opening_window_queries as owq
+    from dotmac_billing.errors import BillingRuleViolation
+    from dotmac_billing.posting_seal import summarize_opening_seal
+
+    def payload(doc):
+        return {
+            "opening": {"window_ref": "w1", "admission": "pre_seal"},
+            "sequence": ["same", "seq"],
+            "source": {"document_id": doc, "version": "5", "fingerprint": "d" * 64},
+        }
+
+    db = mock.Mock()
+    db.execute.return_value.scalars.return_value = [payload("a"), payload("b")]
+    seal = SimpleNamespace(
+        recorded_at=datetime(2026, 12, 1, tzinfo=UTC),
+        command=SimpleNamespace(held_account_ids=()),
+    )
+    scope = SimpleNamespace(tenant_id=uuid4())
+    with (
+        mock.patch.object(
+            owq, "get_opening_window", return_value=SimpleNamespace(window_id="w1")
+        ),
+        mock.patch.object(owq, "get_opening_window_seal", return_value=seal),
+    ):
+        with pytest.raises(BillingRuleViolation) as refused:
+            summarize_opening_seal(db, scope, window_ref="w1")
+    assert refused.value.code == "billing.opening_seal_sequence_duplicate"

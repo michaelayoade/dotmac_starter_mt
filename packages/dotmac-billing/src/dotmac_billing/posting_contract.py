@@ -225,24 +225,35 @@ class PostingConsequence:
 CHAIN_SEED: Final = "0" * 64
 
 
-def summary_chain_digest(items: Iterable[tuple[Sequence[str], str, str, str]]) -> str:
+def summary_chain_digest(items: Iterable[tuple[str, str, str]]) -> str:
     """The chain digest of a seal or window summary (accounting's rule, restated).
 
-    ``items`` are ``(sequence, document_id, version, fingerprint)``, in any order:
-    they are sorted by ``sequence`` (element by element, by code point) here, so the
-    result never depends on the caller's order. Then ``h`` starts as 64 zeros and,
-    for each item, ``h = sha256(canonical_json([h, document_id, version,
-    fingerprint]))`` (the JSON array keeps it unambiguous even if a value contains
-    a separator character); an empty set is the seed.
+    ``items`` are ``(document_id, version, fingerprint)`` in the caller's order,
+    which MUST be the consequences' ``sequence`` order (use ``sequence_ordered``).
+    ``h`` starts as 64 zeros and, for each item, ``h = sha256(canonical_json([h,
+    document_id, version, fingerprint]))``; an empty set is the seed. Order is
+    significant. The JSON array keeps it unambiguous even if a value contains a
+    separator character. No sorting happens here.
     """
     chained = CHAIN_SEED
-    for _sequence, document_id, version, fingerprint in sorted(
-        items, key=lambda item: list(item[0])
-    ):
+    for document_id, version, fingerprint in items:
         chained = hashlib.sha256(
             canonical_json_bytes([chained, document_id, version, fingerprint])
         ).hexdigest()
     return chained
+
+
+def sequence_ordered(
+    rows: Iterable[tuple[Sequence[str], str, str, str]],
+) -> list[tuple[str, str, str]]:
+    """``(sequence, document_id, version, fingerprint)`` rows as chain items,
+    ordered by ``sequence`` element by element by code point (so ``"10" < "9"``)."""
+    return [
+        (document_id, version, fingerprint)
+        for _sequence, document_id, version, fingerprint in sorted(
+            rows, key=lambda row: list(row[0])
+        )
+    ]
 
 
 def sequence_parts(
@@ -277,6 +288,7 @@ __all__ = [
     "SourceIdentity",
     "canonical_instant",
     "canonical_json_bytes",
+    "sequence_ordered",
     "summary_chain_digest",
     "digest_of",
     "sequence_parts",
