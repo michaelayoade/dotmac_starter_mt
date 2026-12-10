@@ -660,6 +660,41 @@ def test_an_archive_the_scanner_cannot_open_is_refused_not_reported_clean(
 # ── The real artifacts ─────────────────────────────────────────────────────
 
 
+def _build_real_artifacts(out: Path) -> list[Path]:
+    """Build the package's sdist and wheel the way CI does (`poetry build`).
+
+    In-process through poetry-core when it is importable, else the `poetry`
+    CLI. With neither: FAIL under CI, where a silent skip would turn the
+    regression guard off, and skip only on a developer machine.
+    """
+    import shutil
+    import subprocess
+
+    package = PROJECT_ROOT / "packages" / "dotmac-deployment-foundation"
+    try:
+        from poetry.core.masonry import api as masonry
+    except ImportError:
+        masonry = None
+    if masonry is not None:
+        previous = Path.cwd()
+        os.chdir(package)  # the backend reads pyproject.toml from the cwd
+        try:
+            names = [masonry.build_sdist(str(out)), masonry.build_wheel(str(out))]
+        finally:
+            os.chdir(previous)
+        return [out / n for n in names]
+    poetry = shutil.which("poetry")
+    if poetry is None:
+        reason = "neither poetry-core nor the poetry CLI is available"
+        if os.environ.get("CI"):
+            pytest.fail(f"{reason}; the real-artifact guard must not skip in CI")
+        pytest.skip(f"{reason}, so the real sdist cannot be built")
+    subprocess.run(  # noqa: S603 -- fixed argv, no shell
+        [poetry, "build", "--output", str(out)], cwd=package, check=True
+    )
+    return sorted(out.iterdir())
+
+
 def test_the_REAL_sdist_and_wheel_scan_clean_against_the_ledger(tmp_path: Path):
     """The regression guard for the PEP 625 sdist root.
 
@@ -668,24 +703,71 @@ def test_the_REAL_sdist_and_wheel_scan_clean_against_the_ledger(tmp_path: Path):
     hyphenated fixtures above never exercised, so the candidate lane failed on
     `ledger allows 0` while every test here passed. This builds the same two
     artifacts CI builds (`poetry build`) and checks each against the ledger.
+    It skips only on a machine with no build backend and FAILS under CI.
     """
-    masonry = pytest.importorskip(
-        "poetry.core.masonry.api",
-        reason="poetry-core is not installed, so the real sdist cannot be built",
-    )
-    package = PROJECT_ROOT / "packages" / "dotmac-deployment-foundation"
     out = tmp_path / "dist"
     out.mkdir()
-    previous = Path.cwd()
-    os.chdir(package)  # the backend reads pyproject.toml from the cwd
-    try:
-        sdist = out / masonry.build_sdist(str(out))
-        wheel = out / masonry.build_wheel(str(out))
-    finally:
-        os.chdir(previous)
-    for artifact in (sdist, wheel):
+    artifacts = _build_real_artifacts(out)
+    assert len(artifacts) == 2, artifacts
+    for artifact in artifacts:
         findings = scan_archive(artifact)
         complaints = check_debt(
             findings, inspected={ledger_key(f.where) for f in findings}
         )
         assert not complaints, f"{artifact.name}: {complaints}"
+
+
+# ── Roots that only LOOK like an sdist root ────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        # The wheel's own metadata and data directories.
+        "dotmac_deployment_foundation-0.4.0a2.dist-info/EXTRACTION.toml",
+        "dotmac_deployment_foundation-0.4.0a2.data/dotmac_deployment_foundation/exposure.py",
+        # A sibling distribution whose name merely begins with ours.
+        "dotmac_deployment_foundation_2fa-1.0/src/dotmac_deployment_foundation/exposure.py",
+    ],
+)
+def test_a_lookalike_root_keeps_a_key_outside_the_ledger_and_is_refused(
+    tmp_path: Path, member: str
+):
+    """Stripping these would map a planted literal onto a LEDGERED key and let
+    it ride on that entry's allowance."""
+    assert ledger_key(member) == member
+    assert member not in EMBEDDED_TARGET_DEBT
+    path = tmp_path / "x-0.0.0-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(member, f'T = "{_PLANTED_V4}"\n')
+    findings = scan_archive(path)
+    assert findings
+    assert check_debt(findings, inspected={ledger_key(f.where) for f in findings})
+
+
+# ── A new literal under the underscored sdist root ─────────────────────────
+
+
+def test_a_new_literal_under_the_underscored_root_is_refused(tmp_path: Path):
+    """Mapping the root onto the ledger must not widen what the ledger allows."""
+    root = "dotmac_deployment_foundation-0.3.0a1"
+    unledgered = _sdist_with(
+        tmp_path,
+        {"dotmac_deployment_foundation/new.py": f'T = "{_PLANTED_V4}"\n'},
+        root=root,
+    )
+    findings = scan_archive(unledgered)
+    complaints = check_debt(findings, inspected={ledger_key(f.where) for f in findings})
+    assert any("ledger allows 0" in c for c in complaints), complaints
+
+    # A ledgered file with one literal MORE than its entry allows.
+    key = "src/dotmac_deployment_foundation/exposure.py"
+    allowed = EMBEDDED_TARGET_DEBT[key]
+    body = "".join(f'T{n} = "{_PLANTED_V4}"\n' for n in range(allowed + 1))
+    (tmp_path / "over").mkdir()
+    over = _sdist_with(
+        tmp_path / "over", {"dotmac_deployment_foundation/exposure.py": body}, root=root
+    )
+    findings = scan_archive(over)
+    complaints = check_debt(findings, inspected={ledger_key(f.where) for f in findings})
+    assert any(f"ledger allows {allowed}" in c for c in complaints), complaints

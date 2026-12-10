@@ -463,12 +463,27 @@ EMBEDDED_TARGET_DEBT: Mapping[str, int] = {
 _IMPORT_NAME = "dotmac_deployment_foundation"
 
 
+#: A full PEP 440 version (normalised or loosely spelled), for the sdist root. A
+#: local regex rather than `packaging`: this module imports only stdlib.
+_VERSION = re.compile(
+    r"v?(?:\d+!)?\d+(?:\.\d+)*(?:[-_.]?(?:a|b|rc|alpha|beta|c|pre|preview)[-_.]?\d*)?"
+    r"(?:(?:-\d+)|(?:[-_.]?(?:post|rev|r)[-_.]?\d*))?(?:[-_.]?dev[-_.]?\d*)?"
+    r"(?:\+[a-z0-9]+(?:[-_.][a-z0-9]+)*)?"
+)
+
+
 def _is_sdist_root(segment: str) -> bool:
-    """True for ``<distribution>-<version>`` with either name spelling."""
+    """True for ``<distribution>-<version>`` with either name spelling.
+
+    The version must run to the END of the segment, so a wheel's own
+    ``<dist>-<version>.dist-info`` and ``.data`` directories, and a sibling
+    name such as ``<dist>_2fa-1.0``, are not sdist roots and keep their keys.
+    """
     canonical = re.sub(r"[-_]+", "-", segment).lower()
     prefix = _IMPORT_NAME.replace("_", "-") + "-"
-    # A version starts with a digit, so `<name>-extra-1.0` is another name.
-    return canonical.startswith(prefix) and canonical[len(prefix) :][:1].isdigit()
+    if not canonical.startswith(prefix):
+        return False
+    return _VERSION.fullmatch(canonical[len(prefix) :]) is not None
 
 
 def ledger_key(where: str) -> str:
