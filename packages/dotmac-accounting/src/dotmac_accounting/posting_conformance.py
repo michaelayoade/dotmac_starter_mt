@@ -36,7 +36,7 @@ no producer catalogue: callers pass their own.
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -301,6 +301,71 @@ def broken_vectors() -> dict[str, tuple[dict[str, Any], str]]:
     }
 
 
+#: Three fixed summary items ``(sequence, document_id, version, fingerprint)``,
+#: deliberately out of order and with a code-point-ordering trap (``"10"`` sorts
+#: before ``"9"`` as text). ``summary_chain_digest`` orders them by ``sequence``.
+CHAIN_ITEMS: Final = (
+    (("2026-12-01T10:00:00.000000Z", "b"), "fact-0002", "1", "b" * 64),
+    (("2026-12-01T09:00:00.000000Z", "10"), "fact-0003", "2", "c" * 64),
+    (("2026-12-01T09:00:00.000000Z", "9"), "fact-0001", "1", "a" * 64),
+)
+CHAIN_GOLDEN: Final = "1ff759f67eb5aef84512deb5077c28ff23da39c05a07be99a515924617b48573"
+
+
+def assert_chain(
+    chain: Callable[[tuple[tuple[Sequence[str], str, str, str], ...]], str],
+) -> None:
+    """A producer's own chain implementation must reproduce ``CHAIN_GOLDEN`` over
+    ``CHAIN_ITEMS`` (given in the order above, so it must sort) and the seed for
+    an empty set."""
+    if chain(()) != "0" * 64:
+        raise AssertionError("chain of an empty set must be the 64-zero seed")
+    if chain(CHAIN_ITEMS) != CHAIN_GOLDEN:
+        raise AssertionError("chain digest differs from CHAIN_GOLDEN")
+    if chain(tuple(reversed(CHAIN_ITEMS))) != CHAIN_GOLDEN:
+        raise AssertionError("chain digest must not depend on input order")
+
+
+def assert_seal_summary_conforms(value: object) -> None:
+    """A producer's seal summary must expose the five ``OpeningSealSummaryLike``
+    attributes with the right types, an aware ``sealed_at``, a 64-hex
+    ``chained_digest`` and ascending, unique ``held_partition_keys``. Structural
+    only: no accounting type is required, and the intake validates again."""
+    import re
+    from datetime import datetime
+
+    for name in (
+        "window_ref",
+        "sealed_at",
+        "pre_seal_count",
+        "chained_digest",
+        "held_partition_keys",
+    ):
+        if not hasattr(value, name):
+            raise AssertionError(f"seal summary lacks {name!r}")
+    ref = value.window_ref  # type: ignore[attr-defined]
+    sealed = value.sealed_at  # type: ignore[attr-defined]
+    count = value.pre_seal_count  # type: ignore[attr-defined]
+    digest = value.chained_digest  # type: ignore[attr-defined]
+    keys = value.held_partition_keys  # type: ignore[attr-defined]
+    if not isinstance(ref, str) or not ref:
+        raise AssertionError("window_ref must be non-empty text")
+    if (
+        not isinstance(sealed, datetime)
+        or sealed.tzinfo is None
+        or sealed.utcoffset() is None
+    ):
+        raise AssertionError("sealed_at must be an aware datetime")
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        raise AssertionError("pre_seal_count must be a non-negative integer")
+    if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+        raise AssertionError("chained_digest must be 64 lowercase hex")
+    if not isinstance(keys, tuple) or not all(isinstance(k, str) and k for k in keys):
+        raise AssertionError("held_partition_keys must be a tuple of text")
+    if list(keys) != sorted(set(keys)):
+        raise AssertionError("held_partition_keys must be ascending and unique")
+
+
 @dataclass(frozen=True, slots=True)
 class ConformanceReport:
     violations: tuple[tuple[str, str], ...]
@@ -380,8 +445,12 @@ def assert_refuses_broken(is_refused: Callable[[Mapping[str, Any]], bool]) -> No
 
 __all__ = [
     "GOLDEN_DIGESTS",
+    "CHAIN_GOLDEN",
+    "CHAIN_ITEMS",
     "ConformanceReport",
+    "assert_chain",
     "assert_refuses_broken",
+    "assert_seal_summary_conforms",
     "assert_roundtrip",
     "assert_schema_pin",
     "broken_vectors",

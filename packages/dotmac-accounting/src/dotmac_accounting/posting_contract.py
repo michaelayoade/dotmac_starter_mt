@@ -59,6 +59,16 @@ when pre-seal facts are emitted, so it arrives separately as an
 ``pre_seal`` rows) and then becomes ``no_posting``; a ``post_seal`` row is
 ``refused(opening_after_seal)``.
 
+The seal summary is bound by structural typing, with no mapping code: the
+composition registers the producer's read function as the per-owner
+``OpeningSealSource`` port (or, across deployments, the receiver calls
+``record_opening_seal``). A producer's own frozen value with the five attributes
+of ``OpeningSealSummaryLike`` satisfies the Protocol; accounting never imports
+the producer. The intake VALIDATES every value it reads through the port (field
+types, an aware ``sealed_at``, a 64-hex ``chained_digest``, ascending unique
+``held_partition_keys``, and the reconciliation against its own rows) and never
+trusts an object because it has the right shape.
+
 ``admission = "held_release"`` is the third value: the emitting command is the
 producer's hold-admission path for a partition the seal listed as held (the
 release of a held partition, with any variances recorded in the same command).
@@ -69,6 +79,14 @@ the billing account). Under ``carried`` a ``held_release`` row waits
 ``partition_key`` is in ``OpeningSealSummary.held_partition_keys`` it becomes
 ``no_posting``, otherwise ``refused(opening_after_seal)``; under ``clearing``
 the lines post.
+
+Seal summary content (stated by the producer, never derived by accounting):
+``OpeningSealSummary.pre_seal_count`` and ``chained_digest`` cover every
+consequence for that ``window_ref`` whose ``admission`` is ``pre_seal``;
+``held_partition_keys`` are the seal's held partitions as ``partition_key`` text,
+ascending and unique. ``chained_digest`` is ``summary_chain_digest`` over those
+consequences, ordered by ``sequence`` (element-wise, by code point). The same
+chain function is the rule for ``WindowSummary.chained_digest``.
 
 A ``post`` message with ``exact_negation = true``, ``reverses`` set and
 ``lines = []`` means "reverse the predecessor's posting exactly; the producer
@@ -87,7 +105,7 @@ import enum
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -889,6 +907,36 @@ SCHEMA_DIGEST_V1: Final = (
 
 
 # --------------------------------------------------------------------------
+# Summary chain (window and opening-seal summaries)
+# --------------------------------------------------------------------------
+
+CHAIN_SEED: Final = "0" * 64
+
+
+def summary_chain_digest(
+    items: Iterable[tuple[Sequence[str], str, str, str]],
+) -> str:
+    """The chained digest of a producer summary (stdlib only).
+
+    ``items`` are ``(sequence, document_id, version, fingerprint)`` of each
+    consequence in the summarised set. They are ordered by ``sequence``,
+    compared element by element by code point. Then ``h = "0" * 64`` and, for
+    each item, ``h = sha256(canonical_json_bytes([h, document_id, version,
+    fingerprint])).hexdigest()``; the final ``h`` is the digest (the seed for an
+    empty set). The JSON array keeps the encoding unambiguous even when a value
+    contains a separator character.
+    """
+    h = CHAIN_SEED
+    for _sequence, document_id, version, fingerprint in sorted(
+        items, key=lambda item: list(item[0])
+    ):
+        h = hashlib.sha256(
+            canonical_json_bytes([h, document_id, version, fingerprint])
+        ).hexdigest()
+    return h
+
+
+# --------------------------------------------------------------------------
 # Intake surface (Protocol only; A2 implements it)
 # --------------------------------------------------------------------------
 
@@ -944,7 +992,7 @@ class IntakeStatus:
 @dataclass(frozen=True, slots=True)
 class WindowSummary:
     """The producer's summary of one UTC day: count plus chained digest of
-    (fact id, version, digest). The chaining rule is A2's to define."""
+    (fact id, version, digest), by ``summary_chain_digest``."""
 
     window_date: date
     count: int
@@ -955,7 +1003,10 @@ class WindowSummary:
 class OpeningSealSummary:
     """The producer's statement that an opening window is sealed: the real seal
     instant (informational) plus the count and chained digest of the window's
-    ``pre_seal`` consequences. The chaining rule is A2's, with ``WindowSummary``."""
+    ``pre_seal`` consequences, by ``summary_chain_digest``. The producer states
+    every field: the seal row, which of its stored consequences were ``pre_seal``
+    for the window, and their count and chain are producer knowledge, so accounting
+    never derives the summary from its own rows (it checks it against them)."""
 
     window_ref: str
     sealed_at: datetime
@@ -971,6 +1022,39 @@ class OpeningSealSummary:
         if list(keys) != sorted(set(keys)):
             raise ValueError("held_partition_keys must be ascending and unique")
         object.__setattr__(self, "held_partition_keys", keys)
+
+
+@runtime_checkable
+class OpeningSealSummaryLike(Protocol):
+    """What the intake needs from a seal summary; any frozen value with these
+    read-only attributes satisfies it (``OpeningSealSummary`` is accounting's
+    own concrete one). Satisfying the shape is not trusted: the intake validates."""
+
+    @property
+    def window_ref(self) -> str: ...
+
+    @property
+    def sealed_at(self) -> datetime: ...  # aware
+
+    @property
+    def pre_seal_count(self) -> int: ...
+
+    @property
+    def chained_digest(self) -> str: ...  # 64 lowercase hex
+
+    @property
+    def held_partition_keys(self) -> tuple[str, ...]: ...  # ascending, unique
+
+
+@runtime_checkable
+class OpeningSealSource(Protocol):
+    """Per-owner read port the composition registers (the producer's own
+    ``summarize_opening_seal``). ``None`` while the window is unsealed or is not
+    the producer's window. A plain function with this signature satisfies it."""
+
+    def __call__(
+        self, db: Session, scope: TenantScope, *, window_ref: str
+    ) -> OpeningSealSummaryLike | None: ...
 
 
 @runtime_checkable
@@ -996,11 +1080,17 @@ class PostingIntake(Protocol):
     ) -> WindowState: ...
 
     def record_opening_seal(
-        self, db: Session, scope: TenantScope, *, owner: str, seal: OpeningSealSummary
+        self,
+        db: Session,
+        scope: TenantScope,
+        *,
+        owner: str,
+        seal: OpeningSealSummaryLike,
     ) -> WindowState: ...
 
 
 __all__ = [
+    "CHAIN_SEED",
     "ISSUE_DATE_KEY",
     "MAX_AMOUNT",
     "MAX_KEYS_PER_LINE",
@@ -1017,7 +1107,9 @@ __all__ = [
     "IntakeStatus",
     "OpeningAdmission",
     "OpeningInfo",
+    "OpeningSealSource",
     "OpeningSealSummary",
+    "OpeningSealSummaryLike",
     "PostingConsequenceV1",
     "PostingIntake",
     "PreviewJournal",
@@ -1033,5 +1125,6 @@ __all__ = [
     "digest_of_document",
     "schema_digest",
     "seal_payload",
+    "summary_chain_digest",
     "validate_payload",
 ]
