@@ -463,6 +463,14 @@ EMBEDDED_TARGET_DEBT: Mapping[str, int] = {
 _IMPORT_NAME = "dotmac_deployment_foundation"
 
 
+def _is_sdist_root(segment: str) -> bool:
+    """True for ``<distribution>-<version>`` with either name spelling."""
+    canonical = re.sub(r"[-_]+", "-", segment).lower()
+    prefix = _IMPORT_NAME.replace("_", "-") + "-"
+    # A version starts with a digit, so `<name>-extra-1.0` is another name.
+    return canonical.startswith(prefix) and canonical[len(prefix) :][:1].isdigit()
+
+
 def ledger_key(where: str) -> str:
     """Map a tree path OR an archive member onto one ledger key.
 
@@ -471,11 +479,18 @@ def ledger_key(where: str) -> str:
     is ``<dist>-<version>/src/<pkg>/lease.py``. A ledger keyed by only one of
     them would silently allow the other two, which is the whole failure mode
     the artifact scan exists to close.
+
+    The sdist root is spelled ``dotmac-deployment-foundation-<version>/`` by
+    some builders and ``dotmac_deployment_foundation-<version>/`` (PEP 625) by
+    poetry-core. Both are the same root: the name is compared with ``-`` and
+    ``_`` equivalent and case ignored, and the hyphen that follows the FULL name
+    must be there. A bare ``dotmac_deployment_foundation/`` wheel root has no
+    ``-<version>`` and so is never taken for an sdist root.
     """
     name = where.replace("\\", "/")
     parts = name.split("/")
     # An sdist's single root directory, `<distribution>-<version>/`.
-    if len(parts) > 1 and parts[0].startswith(_IMPORT_NAME.replace("_", "-")):
+    if len(parts) > 1 and _is_sdist_root(parts[0]):
         parts = parts[1:]
         name = "/".join(parts)
     # A wheel carries the import package at the archive root.

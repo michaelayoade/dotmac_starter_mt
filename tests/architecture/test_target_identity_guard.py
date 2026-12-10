@@ -25,6 +25,7 @@ wheel and the wheel is not the checkout.
 
 from __future__ import annotations
 
+import os
 import zipfile
 from pathlib import Path
 
@@ -536,28 +537,51 @@ def test_one_ledger_key_covers_tree_wheel_and_sdist_spellings():
     two, which is exactly what the artifact scan exists to close."""
     tree = "src/dotmac_deployment_foundation/lease.py"
     wheel = "dotmac_deployment_foundation/lease.py"
+    # The hyphenated root, and the underscored one poetry-core emits (PEP 625).
     sdist = (
         "dotmac-deployment-foundation-0.3.0a1/src/dotmac_deployment_foundation/lease.py"
     )
-    assert ledger_key(tree) == ledger_key(wheel) == ledger_key(sdist) == tree
+    sdist_pep625 = (
+        "dotmac_deployment_foundation-0.3.0a1/src/dotmac_deployment_foundation/lease.py"
+    )
+    assert (
+        ledger_key(tree)
+        == ledger_key(wheel)
+        == ledger_key(sdist)
+        == ledger_key(sdist_pep625)
+        == tree
+    )
+
+
+def test_a_bare_package_root_is_a_wheel_root_never_an_sdist_root():
+    """`dotmac_deployment_foundation/` has no `-<version>`. Stripping it as an
+    sdist root would drop the package name and orphan the key."""
+    assert (
+        ledger_key("dotmac_deployment_foundation/render/nginx.py")
+        == "src/dotmac_deployment_foundation/render/nginx.py"
+    )
+    # A longer sibling name is not this distribution either.
+    other = "dotmac_deployment_foundation_extra-1.0/x.py"
+    assert ledger_key(other) == other
 
 
 def test_a_root_level_member_keeps_its_own_name():
     assert ledger_key("EXTRACTION.toml") == "EXTRACTION.toml"
-    assert (
-        ledger_key("dotmac-deployment-foundation-0.3.0a1/EXTRACTION.toml")
-        == "EXTRACTION.toml"
-    )
+    for root in ("dotmac-deployment-foundation", "dotmac_deployment_foundation"):
+        assert ledger_key(f"{root}-0.3.0a1/EXTRACTION.toml") == "EXTRACTION.toml"
 
 
 # ── Both artifact kinds, and every member of them ──────────────────────────
 
 
-def _sdist_with(tmp_path: Path, members: dict[str, str]) -> Path:
+def _sdist_with(
+    tmp_path: Path,
+    members: dict[str, str],
+    root: str = "dotmac-deployment-foundation-0.3.0a1",
+) -> Path:
     import io
     import tarfile
 
-    root = "dotmac-deployment-foundation-0.3.0a1"
     path = tmp_path / f"{root}.tar.gz"
     with tarfile.open(path, "w:gz") as tar:
         for name, text in members.items():
@@ -575,6 +599,26 @@ def test_an_sdist_is_scanned_as_well_as_a_wheel(tmp_path: Path):
         tmp_path, {"dotmac_deployment_foundation/x.py": f'T = "{_PLANTED_V4}"\n'}
     )
     assert _values(scan_archive(sdist)) == {_PLANTED_V4}
+
+
+@pytest.mark.parametrize(
+    "root",
+    ["dotmac-deployment-foundation-0.3.0a1", "dotmac_deployment_foundation-0.3.0a1"],
+)
+def test_both_sdist_root_spellings_reach_the_same_ledger_entry(
+    tmp_path: Path, root: str
+):
+    """The ledger is keyed by tree path, so an sdist whose root is spelled the
+    other way would miss it and report `ledger allows 0` for debt it carries."""
+    sdist = _sdist_with(
+        tmp_path,
+        {"dotmac_deployment_foundation/exposure.py": f'T = "{_PLANTED_V4}"\n'},
+        root=root,
+    )
+    findings = scan_archive(sdist)
+    assert {ledger_key(f.where) for f in findings} == {
+        "src/dotmac_deployment_foundation/exposure.py"
+    }
 
 
 @pytest.mark.parametrize(
@@ -611,3 +655,37 @@ def test_an_archive_the_scanner_cannot_open_is_refused_not_reported_clean(
     bogus.write_bytes(b"this is not a zip or a tar")
     with pytest.raises(EmbeddedTargetError):
         scan_archive(bogus)
+
+
+# ── The real artifacts ─────────────────────────────────────────────────────
+
+
+def test_the_REAL_sdist_and_wheel_scan_clean_against_the_ledger(tmp_path: Path):
+    """The regression guard for the PEP 625 sdist root.
+
+    Hand-built archives only prove what their author thought of. poetry-core
+    spells the sdist root `dotmac_deployment_foundation-<ver>/`, which the
+    hyphenated fixtures above never exercised, so the candidate lane failed on
+    `ledger allows 0` while every test here passed. This builds the same two
+    artifacts CI builds (`poetry build`) and checks each against the ledger.
+    """
+    masonry = pytest.importorskip(
+        "poetry.core.masonry.api",
+        reason="poetry-core is not installed, so the real sdist cannot be built",
+    )
+    package = PROJECT_ROOT / "packages" / "dotmac-deployment-foundation"
+    out = tmp_path / "dist"
+    out.mkdir()
+    previous = Path.cwd()
+    os.chdir(package)  # the backend reads pyproject.toml from the cwd
+    try:
+        sdist = out / masonry.build_sdist(str(out))
+        wheel = out / masonry.build_wheel(str(out))
+    finally:
+        os.chdir(previous)
+    for artifact in (sdist, wheel):
+        findings = scan_archive(artifact)
+        complaints = check_debt(
+            findings, inspected={ledger_key(f.where) for f in findings}
+        )
+        assert not complaints, f"{artifact.name}: {complaints}"
