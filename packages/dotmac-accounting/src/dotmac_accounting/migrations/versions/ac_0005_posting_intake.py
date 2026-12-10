@@ -51,6 +51,7 @@ _WAITING = (
     "predecessor_pending",
     "source_window_open",
     "fx_unsupported",
+    "opening_seal_pending",
 )
 _REFUSALS = (
     "integrity_digest_conflict",

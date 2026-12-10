@@ -47,6 +47,18 @@ against the producer's opening-clearing role plus an ``opening`` object). The
 producer never chooses between carried and clearing: the intake applies the
 ``opening_items`` setting.
 
+``opening = {window_ref, admission}``: ``window_ref`` is the producer's opening
+custody unit (for billing, the opening window id as text); ``admission`` is
+``pre_seal`` if and only if no seal row existed for that window in the emitting
+transaction, else ``post_seal``. No instant is carried: the seal does not exist
+when pre-seal facts are emitted, so it arrives separately as an
+``OpeningSealSummary`` (``record_opening_seal``). Intake rule (A2): under
+``clearing`` post the lines whatever the admission; under ``carried`` a
+``pre_seal`` row waits ``opening_seal_pending`` until a seal summary for its
+``window_ref`` reconciles (count and chained digest equal to the intake's
+``pre_seal`` rows) and then becomes ``no_posting``; a ``post_seal`` row is
+``refused(opening_after_seal)``.
+
 ``source.fingerprint`` is the *producer's* fact digest (it is part of the
 journal source identity). ``digest`` is this message's own digest; the intake
 stores both, so the same identity re-sent with a different ``digest`` is an
@@ -136,6 +148,7 @@ class WaitingReason(enum.StrEnum):
     PREDECESSOR_PENDING = "predecessor_pending"
     SOURCE_WINDOW_OPEN = "source_window_open"
     FX_UNSUPPORTED = "fx_unsupported"  # design section 4 (functional currency only)
+    OPENING_SEAL_PENDING = "opening_seal_pending"
 
 
 class RefusalReason(enum.StrEnum):
@@ -197,10 +210,15 @@ class ConsequenceLine:
         return dict(self.keys)
 
 
+class OpeningAdmission(enum.StrEnum):
+    PRE_SEAL = "pre_seal"
+    POST_SEAL = "post_seal"
+
+
 @dataclass(frozen=True, slots=True)
 class OpeningInfo:
-    sealed_at: datetime
-    committed_before_seal: bool
+    window_ref: str
+    admission: OpeningAdmission
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,8 +347,8 @@ def _canonical_document(message: PostingConsequenceV1) -> dict[str, Any]:
             None
             if message.opening is None
             else {
-                "sealed_at": canonical_instant(message.opening.sealed_at),
-                "committed_before_seal": message.opening.committed_before_seal,
+                "window_ref": message.opening.window_ref,
+                "admission": message.opening.admission.value,
             }
         ),
     }
@@ -383,7 +401,7 @@ _SOURCE_FIELDS: Final = (
     "fingerprint",
 )
 _LINE_FIELDS: Final = ("role", "keys", "amount", "memo_code")
-_OPENING_FIELDS: Final = ("sealed_at", "committed_before_seal")
+_OPENING_FIELDS: Final = ("window_ref", "admission")
 
 
 def _is_int(value: object) -> bool:
@@ -543,12 +561,13 @@ def _validate_payload(payload: object) -> list[tuple[str, str]]:
                 out.append(("$.opening", "not_an_object"))
             else:
                 _fields_exact(opening, _OPENING_FIELDS, "$.opening", out)
-                if "sealed_at" in opening and not _instant_ok(opening["sealed_at"]):
-                    out.append(("$.opening.sealed_at", "invalid_instant"))
-                if "committed_before_seal" in opening and not isinstance(
-                    opening["committed_before_seal"], bool
+                if "window_ref" in opening and not _text_ok(opening["window_ref"]):
+                    out.append(("$.opening.window_ref", "invalid_text"))
+                if "admission" in opening and (
+                    not isinstance(opening["admission"], str)
+                    or opening["admission"] not in {a.value for a in OpeningAdmission}
                 ):
-                    out.append(("$.opening.committed_before_seal", "not_a_boolean"))
+                    out.append(("$.opening.admission", "invalid_admission"))
         if disposition == "opening" and opening is None:
             out.append(("$.opening", "requires_opening"))
         if disposition in {"post", "no_posting"} and opening is not None:
@@ -659,8 +678,8 @@ def _build(payload: Mapping[str, Any]) -> PostingConsequenceV1:
             None
             if opening is None
             else OpeningInfo(
-                sealed_at=_instant(opening["sealed_at"]),
-                committed_before_seal=opening["committed_before_seal"],
+                window_ref=opening["window_ref"],
+                admission=OpeningAdmission(opening["admission"]),
             )
         ),
         digest=payload["digest"],
@@ -778,8 +797,8 @@ def consequence_schema_v1() -> dict[str, Any]:
                         "additionalProperties": False,
                         "required": list(_OPENING_FIELDS),
                         "properties": {
-                            "sealed_at": instant,
-                            "committed_before_seal": {"type": "boolean"},
+                            "window_ref": text,
+                            "admission": {"enum": [a.value for a in OpeningAdmission]},
                         },
                     },
                 ]
@@ -836,7 +855,7 @@ def schema_digest(schema: Mapping[str, Any] | None = None) -> str:
 #: published schema no longer hashes to it. A change to the schema is a new
 #: schema version (``.v2``), never an edit of this constant.
 SCHEMA_DIGEST_V1: Final = (
-    "c5b8095088051ece6e9ce70aeac6136da211a9f2124d135cc3f9ad4c25046713"
+    "a83ce2037efaaaa10b3fd9be713bbefde169c7141519707635bcd6d4e1a59a88"
 )
 
 
@@ -903,6 +922,18 @@ class WindowSummary:
     chained_digest: str
 
 
+@dataclass(frozen=True, slots=True)
+class OpeningSealSummary:
+    """The producer's statement that an opening window is sealed: the real seal
+    instant (informational) plus the count and chained digest of the window's
+    ``pre_seal`` consequences. The chaining rule is A2's, with ``WindowSummary``."""
+
+    window_ref: str
+    sealed_at: datetime
+    pre_seal_count: int
+    chained_digest: str
+
+
 @runtime_checkable
 class PostingIntake(Protocol):
     """The accounting public intake surface (implemented by A2)."""
@@ -925,6 +956,10 @@ class PostingIntake(Protocol):
         self, db: Session, scope: TenantScope, *, owner: str, summary: WindowSummary
     ) -> WindowState: ...
 
+    def record_opening_seal(
+        self, db: Session, scope: TenantScope, *, owner: str, seal: OpeningSealSummary
+    ) -> WindowState: ...
+
 
 __all__ = [
     "ISSUE_DATE_KEY",
@@ -941,7 +976,9 @@ __all__ = [
     "IntakeResult",
     "IntakeState",
     "IntakeStatus",
+    "OpeningAdmission",
     "OpeningInfo",
+    "OpeningSealSummary",
     "PostingConsequenceV1",
     "PostingIntake",
     "PreviewJournal",

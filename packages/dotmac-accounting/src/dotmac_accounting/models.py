@@ -658,6 +658,7 @@ INTAKE_WAITING_REASONS = (
     "predecessor_pending",
     "source_window_open",
     "fx_unsupported",
+    "opening_seal_pending",
 )
 INTAKE_REFUSAL_REASONS = (
     "integrity_digest_conflict",

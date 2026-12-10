@@ -137,10 +137,7 @@ def logical_vectors() -> dict[str, dict[str, Any]]:
             "memo_code": None,
         },
     ]
-    opening["opening"] = {
-        "sealed_at": "2026-11-30T23:59:59.000000Z",
-        "committed_before_seal": True,
-    }
+    opening["opening"] = {"window_ref": "window-0001", "admission": "pre_seal"}
 
     unsorted = copy.deepcopy(base)
     unsorted["source"].update(document_id="fact-0005", fingerprint="e" * 64)
@@ -172,7 +169,7 @@ GOLDEN_DIGESTS: Final[Mapping[str, str]] = {
     "no_posting_lane_neutral": (
         "b704f5927835caafa38a5d2d9a23f94167d7403e09c83822e1e66e8132e1a19e"
     ),
-    "opening": ("82081fb96758e61862ad2c08118b3e0e5ae4a69829ab1cb91a859d768ca2a974"),
+    "opening": ("838f0cbf0303951875626688c5da786a165fa19540775500b7ffaf340f8ab0a2"),
     "non_canonical_input": (
         "6d23e110aa8f1e0a18b295c9746d9371a03da7543fc197c2e7b127ea67e628a2"
     ),
@@ -240,10 +237,7 @@ def broken_vectors() -> dict[str, tuple[dict[str, Any], str]]:
         "post_with_opening": (
             mutate(
                 lambda p: p.update(
-                    opening={
-                        "sealed_at": "2026-11-30T23:59:59.000000Z",
-                        "committed_before_seal": True,
-                    }
+                    opening={"window_ref": "window-0001", "admission": "pre_seal"}
                 )
             ),
             "opening_forbidden",
@@ -251,6 +245,30 @@ def broken_vectors() -> dict[str, tuple[dict[str, Any], str]]:
         "opening_without_object": (
             mutate(lambda p: p.update(disposition="opening")),
             "requires_opening",
+        ),
+        "opening_bad_admission": (
+            mutate(
+                lambda p: p.update(
+                    disposition="opening",
+                    reason_code=None,
+                    opening={"window_ref": "window-0001", "admission": "sealed"},
+                )
+            ),
+            "invalid_admission",
+        ),
+        "opening_with_sealed_at": (
+            mutate(
+                lambda p: p.update(
+                    disposition="opening",
+                    reason_code=None,
+                    opening={
+                        "window_ref": "window-0001",
+                        "admission": "pre_seal",
+                        "sealed_at": "2026-11-30T23:59:59.000000Z",
+                    },
+                )
+            ),
+            "unknown_field",
         ),
         "lone_surrogate": (
             mutate(lambda p: p.update(partition_key="a\ud800")),

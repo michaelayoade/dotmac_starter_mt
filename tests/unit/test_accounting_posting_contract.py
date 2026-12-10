@@ -527,3 +527,55 @@ def test_sequence_and_digest_rules_are_documented_in_the_contract() -> None:
 
     text = contract.__doc__ or ""
     assert "RFC 8785" in text and "code point" in text and "never decides" in text
+
+
+# ---- R1b: the seal leaves the message ---------------------------------------------
+
+
+def test_opening_carries_a_window_ref_and_an_admission_only() -> None:
+    from dotmac_accounting.posting_contract import (
+        OpeningAdmission,
+        OpeningSealSummary,
+        WaitingReason,
+    )
+
+    golden = kit.golden_payloads()["opening"]
+    assert golden["opening"] == {"window_ref": "window-0001", "admission": "pre_seal"}
+    assert {a.value for a in OpeningAdmission} == {"pre_seal", "post_seal"}
+    assert WaitingReason.OPENING_SEAL_PENDING.value == "opening_seal_pending"
+    assert set(OpeningSealSummary.__dataclass_fields__) == {
+        "window_ref",
+        "sealed_at",
+        "pre_seal_count",
+        "chained_digest",
+    }
+    assert "record_opening_seal" in dir(PostingIntake)
+    for bad, code in (
+        ({"window_ref": "w", "admission": "sealed"}, "invalid_admission"),
+        ({"window_ref": "", "admission": "pre_seal"}, "invalid_text"),
+        ({"window_ref": "w"}, "missing_field"),
+        (
+            {"window_ref": "w", "admission": "post_seal", "sealed_at": "x"},
+            "unknown_field",
+        ),
+    ):
+        assert code in {c for _, c in validate_payload({**golden, "opening": bad})}
+    assert not validate_payload(
+        {**golden, "opening": {"window_ref": "w", "admission": "post_seal"}}
+    )
+
+
+def test_only_the_opening_golden_changed_with_the_new_opening_shape() -> None:
+    # These four have opening = null, so their digests are independent of it.
+    pinned = {
+        "post_invoice": "57512b0f1f99cd85fcaae0fc7d9f786a686ca7c9"
+        "c8a989722f8e900b955a16ca",
+        "exact_negation_reversal": "cf9bbefe326056ae31b8fa1fb8f4e7d2"
+        "39f7ccbca396f18c315ee47481e0ad9b",
+        "no_posting_lane_neutral": "b704f5927835caafa38a5d2d9a23f941"
+        "67d7403e09c83822e1e66e8132e1a19e",
+        "non_canonical_input": "6d23e110aa8f1e0a18b295c9746d9371"
+        "a03da7543fc197c2e7b127ea67e628a2",
+    }
+    for name, digest in pinned.items():
+        assert kit.GOLDEN_DIGESTS[name] == digest
