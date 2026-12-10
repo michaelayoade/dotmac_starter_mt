@@ -3,7 +3,8 @@
 Pinned to accounting's FINAL ``SCHEMA_DIGEST_V1`` (architect diff-check
 REVIEW-R1b). The kit-backed tests in ``tests/test_billing_posting_conformance.py``
 skip themselves until accounting PR #1225 is on main (its conformance kit cannot
-be imported before), then run against this value. Nothing else in billing refers
+be imported before), then run against this value (verified against #1225 at
+51462e13: nothing skipped). Nothing else in billing refers
 to the digest; never compute it here.
 """
 

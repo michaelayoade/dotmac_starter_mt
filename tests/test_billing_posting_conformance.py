@@ -5,7 +5,9 @@ A1). Billing never imports accounting in ``src``; this TEST binds billing to the
 published schema through accounting's producer conformance kit, pinned to the FINAL
 ``SCHEMA_DIGEST_V1`` in ``dotmac_billing.posting_pin``.
 
-The kit-backed tests skip while ``dotmac_accounting.posting_conformance`` is not
+The kit-backed tests (schema pin, goldens, catalogue, real messages, chain,
+seal summary) all run and pass against a scratch checkout of #1225 at 51462e13.
+They skip while ``dotmac_accounting.posting_conformance`` is not
 importable, that is until #1225 is on main. TODO(#1225): once it merges, replace the
 skip with a hard import so a later rename cannot make these skip forever (R B1 M3).
 The self-contained tests at the top need no accounting code and cover billing's own
