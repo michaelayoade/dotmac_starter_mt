@@ -2,6 +2,38 @@
 
 All notable changes follow Semantic Versioning.
 
+## 0.1.0a17 — UNRELEASED
+
+GAP-7 B1: the billing posting projection (design GAP7-DESIGN-20261207 section 9;
+accounting's intake is PR #1225). Allocated after the tagged a16. Adds `bi_0022`
+(append-only, tenant plane); no fact V1-V7 byte, no released migration and no
+existing grant changes.
+
+- Every accounting fact now has exactly one account-free **posting consequence**,
+  an instance of `accounting.posting.consequence.v1` with `owner = billing`: roles
+  (`receivable`, `customer_credit`, `prepaid_funding`, `revenue`, `sales_discount`,
+  `output_tax_unsettled`, `output_tax_settled`, `withholding_receivable`, `cash`,
+  `non_cash_credit_cost`, `opening_*`), structural keys (`revenue_class`,
+  `tax_code_id` else `treatment_code`, `destination` else `source`, ...) and signed
+  integer minor units. It is written in the fact's own transaction at
+  `_post_group` and enqueued as the new outbox type `billing.posting.consequence.v1`;
+  a refused projection refuses the money command. Platform-plane facts write none
+  (the intake scope is a tenant).
+- `posting_catalogue.catalogue_data()`: the role catalogue as published data (never
+  an import in accounting). `posting_projection` / `posting_vat` re-home the ERP v2
+  dispatch, lane rule and settled-tax share arithmetic (cash-basis release formula,
+  verbatim) onto roles. Billing always emits both tax roles; accounting applies the
+  output-tax timing setting.
+- `bi_0022`: `posting_consequences`, `posting_tax_positions`,
+  `posting_tax_movements` (a trigger keeps `0 <= R <= D`) and
+  `settlement_cash_destinations`.
+- `AcceptSettlementV2(AcceptSettlementV1)` adds `cash_destination_ref`; the V1
+  command, fingerprint and stored bytes are unchanged.
+- `unprojected_fact_ids` is a read-only completeness check (no repair).
+- `WHT`: a discharge whose frozen component has no `tax_code_id` is refused
+  (`wht_tax_code_unresolved`), so stamp duty can never fall into WHT.
+- Not in this version: the accounting-digest pin (`posting_pin`, pending PR #1225).
+
 ## 0.1.0a16 — UNRELEASED
 
 Withholding transaction-side refusal and a discharge record read (W04 follow-ups;

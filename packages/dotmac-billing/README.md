@@ -526,6 +526,33 @@ guards.
   `HeldOpeningHoldApprovalV1 | None` with a new last field `dual_control`.
 
 
+## Posting consequences (GAP-7 B1, unreleased a17)
+
+Billing states each accounting fact's economic meaning, never an account. In the
+fact's own transaction `_post_group` writes one **posting consequence**
+(`posting_consequences`, outbox type `billing.posting.consequence.v1`), an
+instance of accounting's `accounting.posting.consequence.v1` with `owner =
+billing`: role lines (`posting_catalogue.catalogue_data()`, published as data) in
+signed integer minor units under structural keys (`revenue_class`, `tax_code_id`
+else `treatment_code`, `destination` else `source`, `document_issued_on` on tax
+lines). Accounting alone maps roles to accounts, chooses the period and applies
+the output-tax timing setting; billing always emits both tax roles.
+
+- Dispositions: `post`; `no_posting` (`lines: []`, a stable reason); `opening`
+  (clearing-form lines plus an `opening` object; accounting applies
+  `opening_items`).
+- Settled-tax shares (`posting_tax_positions` / `posting_tax_movements`) are
+  billing's own derivation of each document's unsettled and settled tax (the ERP v2
+  cash-basis release formula, re-homed in `posting_vat`). They repair and correct
+  nothing and need no backfill; facts before this release have no consequence
+  (design 5.6: everything earlier is opening).
+- `AcceptSettlementV2` adds `cash_destination_ref`; V1 is unchanged.
+- `unprojected_fact_ids` is a read-only completeness check.
+- The pin of accounting's published schema digest lives only in `posting_pin`
+  (pending accounting PR #1225); `tests/test_billing_posting_conformance.py` is its
+  consumer.
+- The platform plane writes no consequence (the intake scope is a tenant).
+
 ## Final release and adoption gates
 
 The final serial publication train is Payroll a2 → Tax a7 → Billing a10.
