@@ -710,20 +710,20 @@ def test_summary_chain_is_the_documented_rule_and_pre_seal_items_are_selected():
     from dotmac_billing.posting_contract import summary_chain_digest
     from dotmac_billing.posting_seal import pre_seal_items
 
-    items = [("f1", "1", "a" * 64), ("f2", "5", "b" * 64), ("f|3", "1", "c" * 64)]
+    items = [
+        (("a", "1"), "f1", "1", "a" * 64),
+        (("a", "2"), "f2", "5", "b" * 64),
+        (("a", "3"), "f|3", "1", "c" * 64),
+    ]
     expected = "0" * 64
-    for item in items:  # independent restatement of the rule
+    for _sequence, *rest in items:  # independent restatement of the rule
         expected = hashlib.sha256(
             json.dumps(
-                [expected, *item],
-                separators=(",", ":"),
-                ensure_ascii=False,
-                sort_keys=True,
+                [expected, *rest], separators=(",", ":"), ensure_ascii=False
             ).encode()
         ).hexdigest()
     assert summary_chain_digest(items) == expected
     assert summary_chain_digest([]) == "0" * 64
-    assert summary_chain_digest(items[::-1]) != expected  # order matters
 
     def payload(doc, sequence, admission, window="w1"):
         opening = (
@@ -740,7 +740,7 @@ def test_summary_chain_is_the_documented_rule_and_pre_seal_items_are_selected():
     chosen = pre_seal_items(
         [
             payload("late", ["b", "9"], "pre_seal"),
-            payload("early", ["b", "10"], "pre_seal"),  # code point order: "10" < "9"
+            payload("early", ["b", "10"], "pre_seal"),
             payload("post", ["a"], "post_seal"),
             payload("held", ["a"], "held_release"),
             payload("other", ["a"], "pre_seal", window="w2"),
@@ -748,4 +748,11 @@ def test_summary_chain_is_the_documented_rule_and_pre_seal_items_are_selected():
         ],
         "w1",
     )
-    assert [c[0] for c in chosen] == ["early", "late"]
+    assert sorted(c[1] for c in chosen) == ["early", "late"]
+    # Code point order puts "10" before "9", and the caller's order is irrelevant.
+    forward = summary_chain_digest(chosen)
+    assert summary_chain_digest(list(reversed(chosen))) == forward
+    ordered = sorted(chosen, key=lambda c: list(c[0]))
+    assert [c[1] for c in ordered] == ["early", "late"]
+    assert summary_chain_digest(ordered) == forward
+    assert summary_chain_digest(chosen[:1]) != forward

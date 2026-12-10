@@ -173,3 +173,24 @@ def test_the_seal_summary_counts_pre_seal_rows_and_lists_held_partitions(scratch
             if c.payload["opening"]
         }
         assert admissions == {"pre_seal", "held_release"}
+
+
+def test_an_opening_fact_with_no_provisioned_window_is_refused(scratch):
+    """R B1 N1: a window_ref no seal summary could match would wait forever."""
+    from dotmac_billing import opening_window_queries as owq
+
+    w = li._world(scratch, stage="provisioned")
+    with cash._session(scratch, w.url, w.scope) as db:
+        # Only the projection's own lazy lookup is blinded; the import still sees
+        # its window.
+        with mock.patch.object(owq, "get_opening_window", return_value=None):
+            with pytest.raises(BillingRuleViolation) as refused:
+                cash._import_command(
+                    db,
+                    scope=w.scope,
+                    command=w.cmd,
+                    verifier=ar.evidence.TrustedVerifier(),
+                    version=2,
+                )
+        assert refused.value.code == "billing.opening_window_unprovisioned"
+        db.rollback()

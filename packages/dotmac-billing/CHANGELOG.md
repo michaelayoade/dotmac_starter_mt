@@ -72,8 +72,9 @@ no declarative home in this repository beyond the migration docstrings).
   window, else the window ref, the real seal instant, `pre_seal_count`, the chain digest and
   `held_partition_keys`. Item set: the window's `pre_seal` consequences only
   (`post_seal` and `held_release` are excluded), ordered by `sequence` by code
-  point; chain: `h0 = 64 zeros`, `h = sha256(canonical_json([h, document_id,
-  version, fingerprint]))`; held keys ascending and unique.
+  point; chain: `summary_chain_digest` takes `(sequence, document_id, version, fingerprint)`
+  items, sorts them by `sequence` itself and chains `h0 = 64 zeros`,
+  `h = sha256(canonical_json([h, document_id, version, fingerprint]))`; held keys ascending and unique.
 - A reversal whose predecessor has no consequence (a fact from before this release)
   is a `post` with `exact_negation = true`, `reverses` set and `lines: []`:
   accounting reverses the posted journal itself.

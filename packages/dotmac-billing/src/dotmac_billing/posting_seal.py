@@ -8,9 +8,9 @@ port is the composition's. Read-only: no write, nothing on the money path.
 
 Item set: every stored consequence of the window with ``admission = "pre_seal"``
 (``post_seal`` and ``held_release`` are excluded: the intake checks the summary
-against its own ``pre_seal`` rows). Order: the consequence ``sequence``, compared
-element by element by code point. Chain: ``summary_chain_digest`` over
-``(document_id, version, fingerprint)`` of each consequence's source identity.
+against its own ``pre_seal`` rows). Chain: ``summary_chain_digest`` over
+``(sequence, document_id, version, fingerprint)`` of each; it orders by ``sequence``
+element by element by code point, whatever the input order.
 ``held_partition_keys``: the seal's held accounts as text, ascending and unique.
 """
 
@@ -56,8 +56,9 @@ class OpeningSealSummaryV1:
 
 def pre_seal_items(
     payloads: Iterable[Mapping[str, Any]], window_ref: str
-) -> list[tuple[str, str, str]]:
-    """The chain items of a window: pre_seal consequences, in ``sequence`` order."""
+) -> list[tuple[tuple[str, ...], str, str, str]]:
+    """The chain items ``(sequence, document_id, version, fingerprint)`` of a window:
+    its ``pre_seal`` consequences (the chain function orders them)."""
     chosen = [
         p
         for p in payloads
@@ -65,9 +66,13 @@ def pre_seal_items(
         and p["opening"]["window_ref"] == window_ref
         and p["opening"]["admission"] == "pre_seal"
     ]
-    chosen.sort(key=lambda p: tuple(p["sequence"]))  # str tuples: code point order
     return [
-        (p["source"]["document_id"], p["source"]["version"], p["source"]["fingerprint"])
+        (
+            tuple(p["sequence"]),
+            p["source"]["document_id"],
+            p["source"]["version"],
+            p["source"]["fingerprint"],
+        )
         for p in chosen
     ]
 

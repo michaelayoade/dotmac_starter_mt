@@ -31,7 +31,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -225,16 +225,20 @@ class PostingConsequence:
 CHAIN_SEED: Final = "0" * 64
 
 
-def summary_chain_digest(items: Iterable[tuple[str, str, str]]) -> str:
+def summary_chain_digest(items: Iterable[tuple[Sequence[str], str, str, str]]) -> str:
     """The chain digest of a seal or window summary (accounting's rule, restated).
 
-    ``h`` starts as 64 zeros; for each ``(document_id, version, fingerprint)`` in
-    the caller's order, ``h = sha256(canonical_json([h, document_id, version,
-    fingerprint]))``. The JSON array keeps it unambiguous even if a value contains
-    a separator character.
+    ``items`` are ``(sequence, document_id, version, fingerprint)``, in any order:
+    they are sorted by ``sequence`` (element by element, by code point) here, so the
+    result never depends on the caller's order. Then ``h`` starts as 64 zeros and,
+    for each item, ``h = sha256(canonical_json([h, document_id, version,
+    fingerprint]))`` (the JSON array keeps it unambiguous even if a value contains
+    a separator character); an empty set is the seed.
     """
     chained = CHAIN_SEED
-    for document_id, version, fingerprint in items:
+    for _sequence, document_id, version, fingerprint in sorted(
+        items, key=lambda item: list(item[0])
+    ):
         chained = hashlib.sha256(
             canonical_json_bytes([chained, document_id, version, fingerprint])
         ).hexdigest()
