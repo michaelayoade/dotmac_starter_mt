@@ -62,6 +62,35 @@ _BASELINE = {
 }
 
 
+#: The pins above were taken when the package declared `0.4.0a1`, and the
+#: canonical bytes embed `foundation_version`. They are NOT edited: the current
+#: output is normalised back to that one field (and the descriptor digest the
+#: rendered Compose carries is mapped back with it) before it is compared.
+_PINNED_FOUNDATION_VERSION = "0.4.0a1"
+
+
+def _as_pinned(spec: ProductDeploymentSpec) -> tuple[str, str, str]:
+    """(canonical sha256, rendered Compose sha256) of the current output with
+    exactly the `foundation_version` field restored to the pinned value, plus
+    the current canonical sha256 for the self-consistency check."""
+    from dotmac_deployment_foundation.version import VERSION
+
+    current = build_canonical_document(spec).canonical_bytes()
+    field = f'"foundation_version":"{VERSION}"'.encode()
+    assert current.count(field) == 1
+    pinned = current.replace(
+        field, f'"foundation_version":"{_PINNED_FOUNDATION_VERSION}"'.encode()
+    )
+    current_digest = hashlib.sha256(current).hexdigest()
+    pinned_digest = hashlib.sha256(pinned).hexdigest()
+    compose = (
+        render_compose(spec)
+        .encode()
+        .replace(current_digest.encode(), pinned_digest.encode())
+    )
+    return pinned_digest, hashlib.sha256(compose).hexdigest(), current_digest
+
+
 @pytest.mark.parametrize("name", sorted(_BASELINE))
 def test_digest_stability_existing_fixture_digests_and_plan_steps_unchanged(
     name: str,
@@ -69,10 +98,12 @@ def test_digest_stability_existing_fixture_digests_and_plan_steps_unchanged(
     text, canonical, steps, render = _BASELINE[name]
     spec = ProductDeploymentSpec.loads(text)
     document = build_canonical_document(spec)
-    assert document.sha256_digest() == "sha256:" + canonical
-    assert hashlib.sha256(document.canonical_bytes()).hexdigest() == canonical
+    pinned_digest, pinned_render, current_digest = _as_pinned(spec)
+    assert document.sha256_digest() == "sha256:" + current_digest
+    assert pinned_digest == canonical
     assert _plan_fingerprint(spec) == steps
-    assert render_compose_digest(spec) == render
+    assert "sha256:" + pinned_render == render
+    assert render_compose_digest(spec) != render
 
 
 def test_digest_stability_absent_key_is_omitted_from_canonical_bytes() -> None:
