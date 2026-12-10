@@ -9566,7 +9566,9 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-assets": frozenset(),
     "dotmac-banking": frozenset(),
     "dotmac-brand-profiles": frozenset({"bp_0002_tagline.py"}),
-    "dotmac-campaigns": frozenset({"ca_0002_delivery_deadline.py"}),
+    "dotmac-campaigns": frozenset(
+        {"ca_0002_delivery_deadline.py", "ca_0003_recipient_stop.py"}
+    ),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
     # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the
