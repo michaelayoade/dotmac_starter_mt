@@ -557,7 +557,9 @@ class CampaignRecipientStop(Base):
     reason: Mapped[str] = mapped_column(String(32), nullable=False)
     source_owner: Mapped[str] = mapped_column(String(120), nullable=False)
     source_event_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
 
 
 class CampaignUnsubscribeRequest(Base):

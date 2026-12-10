@@ -1105,7 +1105,9 @@ def test_recipient_stop_blocks_reminder(
     command = StopRecipient(
         recipient_id=snapshot.recipients[0].id,
         reason=reason,
-        source_owner="sub.inbox" if reason is RecipientStopReason.REPLY else "sub.sales",
+        source_owner="sub.inbox"
+        if reason is RecipientStopReason.REPLY
+        else "sub.sales",
         source_event_id="stop-source-event",
         recorded_at=trigger.due_at,
     )
