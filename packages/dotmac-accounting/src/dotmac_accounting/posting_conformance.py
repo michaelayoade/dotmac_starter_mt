@@ -118,16 +118,21 @@ def logical_vectors() -> dict[str, dict[str, Any]]:
     no_posting["source"].update(document_id="fact-0003", fingerprint="c" * 64)
     no_posting["disposition"] = "no_posting"
     no_posting["reason_code"] = "lane_neutral"
-    no_posting["lines"] = [
-        {"role": "receivable", "keys": [], "amount": 5000, "memo_code": None},
-        {"role": "customer_credit", "keys": [], "amount": -5000, "memo_code": None},
-    ]
+    no_posting["lines"] = []
 
     opening = copy.deepcopy(base)
     opening["source"].update(document_id="fact-0004", fingerprint="d" * 64)
-    opening["disposition"] = "opening_carried"
-    opening["reason_code"] = "carried_behind_seal"
-    opening["lines"] = []
+    opening["disposition"] = "opening"
+    opening["reason_code"] = None
+    opening["lines"] = [
+        {"role": "receivable", "keys": [], "amount": 5000, "memo_code": None},
+        {
+            "role": "opening_clearing",
+            "keys": [["lane", "receivable"]],
+            "amount": -5000,
+            "memo_code": None,
+        },
+    ]
     opening["opening"] = {
         "sealed_at": "2026-11-30T23:59:59.000000Z",
         "committed_before_seal": True,
@@ -146,7 +151,7 @@ def logical_vectors() -> dict[str, dict[str, Any]]:
         "post_invoice": base,
         "exact_negation_reversal": reversal,
         "no_posting_lane_neutral": no_posting,
-        "opening_carried": opening,
+        "opening": opening,
         "non_canonical_input": unsorted,
     }
 
@@ -161,11 +166,9 @@ GOLDEN_DIGESTS: Final[Mapping[str, str]] = {
         "cf9bbefe326056ae31b8fa1fb8f4e7d239f7ccbca396f18c315ee47481e0ad9b"
     ),
     "no_posting_lane_neutral": (
-        "c818808634bf92056fb4e80e7a722bc256d8517dc09ad6a8f47ba8860f4d4eb2"
+        "b704f5927835caafa38a5d2d9a23f94167d7403e09c83822e1e66e8132e1a19e"
     ),
-    "opening_carried": (
-        "80ebfc13a8998299c2ac37f2fa45b4fc671ad07e2858496b27a8846d2873cc18"
-    ),
+    "opening": ("82081fb96758e61862ad2c08118b3e0e5ae4a69829ab1cb91a859d768ca2a974"),
     "non_canonical_input": (
         "6d23e110aa8f1e0a18b295c9746d9371a03da7543fc197c2e7b127ea67e628a2"
     ),
@@ -218,6 +221,41 @@ def broken_vectors() -> dict[str, tuple[dict[str, Any], str]]:
             "requires_reverses",
         ),
         "short_digest": (mutate(lambda p: p.update(digest="abc")), "invalid_sha256"),
+        "zero_amount": (
+            mutate(lambda p: p["lines"][0].update(amount=0)),
+            "amount_zero",
+        ),
+        "amount_beyond_2_pow_53": (
+            mutate(lambda p: p["lines"][0].update(amount=2**53)),
+            "amount_not_integer_minor_units",
+        ),
+        "no_posting_with_lines": (
+            mutate(lambda p: p.update(disposition="no_posting", reason_code="x")),
+            "lines_forbidden",
+        ),
+        "post_with_opening": (
+            mutate(
+                lambda p: p.update(
+                    opening={
+                        "sealed_at": "2026-11-30T23:59:59.000000Z",
+                        "committed_before_seal": True,
+                    }
+                )
+            ),
+            "opening_forbidden",
+        ),
+        "opening_without_object": (
+            mutate(lambda p: p.update(disposition="opening")),
+            "requires_opening",
+        ),
+        "lone_surrogate": (
+            mutate(lambda p: p.update(partition_key="a\ud800")),
+            "invalid_text",
+        ),
+        "instant_overflow": (
+            mutate(lambda p: p.update(occurred_at="0001-01-01T00:00:00+05:00")),
+            "invalid_instant",
+        ),
     }
 
 

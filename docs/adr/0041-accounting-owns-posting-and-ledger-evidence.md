@@ -223,7 +223,10 @@ governed `save_posting_rules`, `schedule_output_tax_timing` and
 `withdraw_output_tax_timing` commands, a producer conformance kit, and
 `ac_0005_posting_intake` (`posting_intake_rows`, `posting_intake_windows`:
 no DELETE, a column-limited UPDATE grant, terminal states terminal, evidence
-immutable). The kernel floor rises to `0.1.0a105` for `resolve_strict`. A
+immutable; a reconciled window may only move to mismatch; `posted` binds the
+source fingerprint). The posting-intake dispositions are post, no_posting
+(no lines) and a policy-neutral opening that the intake applies under
+`opening_items`. The kernel floor rises to `0.1.0a105` for `resolve_strict`. A
 posted financial record is corrected by a reversal consequence, never edited or
 removed. The receive, retry, preview and window behaviour is A2. This source
 candidate allocates no publication, adoption or production change.

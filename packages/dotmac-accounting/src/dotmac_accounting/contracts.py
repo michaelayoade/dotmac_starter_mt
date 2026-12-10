@@ -427,12 +427,23 @@ class ActivateAccount:
         }
 
 
+def _canon(value: object) -> object:
+    """Recursively sort mapping keys so a rule map fingerprints stably."""
+    if isinstance(value, Mapping):
+        return {str(k): _canon(v) for k, v in sorted(value.items())}
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class SavePostingRules:
-    """Replace the rule map of one producer (``rules.<owner>``)."""
+    """Replace the rule map of one producer (``rules.<owner>``).
+
+    ``rules`` is ``{role: account_id}`` for a keyless role and
+    ``{role: {key_name: {value | "*": account_id}}}`` for a keyed role.
+    """
 
     owner: str
-    rules: Mapping[str, Mapping[str, str]]
+    rules: Mapping[str, object]
     reason: str
     actor: str
     actor_party_id: UUID | None = None
@@ -440,10 +451,7 @@ class SavePostingRules:
     def fingerprint_payload(self) -> dict[str, object]:
         return {
             "owner": _required(self.owner, "rules owner", maximum=60),
-            "rules": {
-                role: dict(sorted(mapping.items()))
-                for role, mapping in sorted(self.rules.items())
-            },
+            "rules": _canon(self.rules),
             "reason": _required(self.reason, "change reason", maximum=2000),
             "actor": _required(self.actor, "actor", maximum=255),
         }
@@ -463,7 +471,7 @@ class ScheduleOutputTaxTiming:
     reason: str
     actor: str
     actor_party_id: UUID | None = None
-    rules: Mapping[str, Mapping[str, Mapping[str, str]]] | None = None
+    rules: Mapping[str, Mapping[str, object]] | None = None
 
     def fingerprint_payload(self) -> dict[str, object]:
         return {
@@ -471,29 +479,57 @@ class ScheduleOutputTaxTiming:
             "timing": _required(self.timing, "timing", maximum=20),
             "reason": _required(self.reason, "change reason", maximum=2000),
             "actor": _required(self.actor, "actor", maximum=255),
-            "rules": None
-            if self.rules is None
-            else {
-                owner: {role: dict(sorted(m.items())) for role, m in sorted(r.items())}
-                for owner, r in sorted(self.rules.items())
-            },
+            "rules": None if self.rules is None else _canon(self.rules),
         }
 
 
 @dataclass(frozen=True, slots=True)
 class WithdrawOutputTaxTiming:
-    """Withdraw a scheduled row while its fiscal period is still FUTURE."""
+    """Withdraw a scheduled row while its fiscal period is still FUTURE.
+
+    ``rules`` optionally carries replacement rule maps saved in the same
+    transaction (a withdrawn ``on_settlement`` row may leave a deferred-tax
+    mapping that must go with it).
+    """
 
     effective_from: date
     reason: str
     actor: str
     actor_party_id: UUID | None = None
+    rules: Mapping[str, Mapping[str, object]] | None = None
 
     def fingerprint_payload(self) -> dict[str, object]:
         return {
             "effective_from": self.effective_from.isoformat(),
             "reason": _required(self.reason, "change reason", maximum=2000),
             "actor": _required(self.actor, "actor", maximum=255),
+            "rules": None if self.rules is None else _canon(self.rules),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SetOutputTaxTimingBaseline:
+    """Initialise the whole ``output_tax_timing`` list.
+
+    Allowed only while the tenant has no intake row for any owner. This
+    relaxes the future-period-start rule for a tenant with no posting history
+    (nothing posted is affected); it is how a deployment seed such as a
+    cash-basis regime from a history floor is set, with no direct write.
+    ``rows`` are ``(effective_from, timing)`` pairs, strictly ascending.
+    """
+
+    rows: tuple[tuple[date, str], ...]
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+    rules: Mapping[str, Mapping[str, object]] | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "rows": [[d.isoformat(), t] for d, t in self.rows],
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+            "rules": None if self.rules is None else _canon(self.rules),
         }
 
 
@@ -565,6 +601,7 @@ __all__ = [
     "ReverseJournal",
     "SavePostingRules",
     "ScheduleOutputTaxTiming",
+    "SetOutputTaxTimingBaseline",
     "SourceIdentity",
     "UpdateAccountFlags",
     "VoidDraftJournal",

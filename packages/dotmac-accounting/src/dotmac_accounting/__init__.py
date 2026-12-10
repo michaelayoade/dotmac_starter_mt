@@ -33,6 +33,7 @@ from dotmac_accounting.contracts import (
     ReverseJournal,
     SavePostingRules,
     ScheduleOutputTaxTiming,
+    SetOutputTaxTimingBaseline,
     SourceIdentity,
     UpdateAccountFlags,
     VoidDraftJournal,
@@ -67,6 +68,7 @@ from dotmac_accounting.posting_config import (
     TaxKeyDirectory,
     save_posting_rules,
     schedule_output_tax_timing,
+    set_output_tax_timing_baseline,
     withdraw_output_tax_timing,
 )
 from dotmac_accounting.posting_contract import (
@@ -114,10 +116,12 @@ __all__ = [
     "RoleSpec",
     "SavePostingRules",
     "ScheduleOutputTaxTiming",
+    "SetOutputTaxTimingBaseline",
     "TaxKeyDirectory",
     "WithdrawOutputTaxTiming",
     "save_posting_rules",
     "schedule_output_tax_timing",
+    "set_output_tax_timing_baseline",
     "withdraw_output_tax_timing",
     "Account",
     "AccountCategory",

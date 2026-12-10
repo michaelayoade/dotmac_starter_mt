@@ -8,7 +8,7 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
   unknown fields refused), canonical SHA-256 digest (UTC microsecond instants,
   keys sorted by name, JSON with sorted keys and compact separators), the
   published JSON Schema (draft 2020-12) and its pinned `SCHEMA_DIGEST_V1`
-  (`2b4fee29a0fb67b175537c9bd21d7f878eb554ae6b9e5648a50ddf0b737978aa`), and the
+  (`c5b8095088051ece6e9ce70aeac6136da211a9f2124d135cc3f9ad4c25046713`), and the
   `PostingIntake` Protocol with `IntakeResult`, `PreviewJournal` and states.
 - Add `posting_catalogue`: role catalogue as data, validated registry.
 - Add `posting_settings`: `accounting.posting` domain declarations with
@@ -25,6 +25,20 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
   row becomes `posted` only against its own POSTED/REVERSED journal. Downgrade
   refuses once any row exists.
 - Raise the kernel floor to `>=0.1.0a105` (`resolve_strict`).
+- R1 review fix-up (PR #1225): `amount` is an integer within +/-(2**53 - 1) and
+  never zero; `no_posting` carries no lines; the policy-neutral `opening`
+  disposition (non-empty clearing-form lines plus an `opening` object, applied by
+  the intake under the `opening_items` setting) replaces `opening_carried`; the
+  digest is defined as RFC 8785 JCS and `sequence` has a stated comparison rule.
+  The rule map is namespaced by key name; catalogue constraints (shared tax-phase
+  mapping keys, mandatory `document_issued_on`, wire-valid names);
+  `output_tax_timing` never inherits; `validate_payload` never raises and never
+  echoes caller field names; `withdraw_output_tax_timing` accepts replacement
+  rules; `set_output_tax_timing_baseline` initialises the timing list while the
+  tenant has no intake row. ac_0005: `posted` also binds `source_fingerprint`; a
+  reconciled window may move to `mismatch`; refusal codes `role_key_mismatch`,
+  `negation_mismatch`, `currency_inconsistent`; the downgrade probe runs with
+  row security off. `rules_dual_control` is dropped until its mechanism exists.
 
 ## 0.1.0a3 — unreleased candidate
 

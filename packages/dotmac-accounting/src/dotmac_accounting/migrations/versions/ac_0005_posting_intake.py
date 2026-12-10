@@ -19,7 +19,12 @@ Immutability, enforced by the database:
 * ``posted``, ``no_posting`` and ``refused`` are terminal; ``waiting`` may only
   move forward; a row becomes ``posted`` only against a POSTED or REVERSED
   journal carrying exactly its source identity;
-* a reconciled window's summary never changes (only ``last_checked_at``).
+* a reconciled window's summary never changes (only ``last_checked_at``); the
+  one exception is the move to ``mismatch`` when the two sides now differ, so a
+  back-dated fact that lands in a reconciled day is recorded, not hidden;
+* ``posted`` also binds the journal's ``source_fingerprint`` to the row's, so a
+  journal booked from a different fact digest (for example a predecessor
+  writer's) is an integrity conflict, never a posting.
 """
 
 from __future__ import annotations
@@ -51,6 +56,9 @@ _REFUSALS = (
     "unbalanced",
     "undeclared_role",
     "opening_after_seal",
+    "role_key_mismatch",
+    "negation_mismatch",
+    "currency_inconsistent",
 )
 _WINDOW_STATES = ("open", "reconciled", "mismatch")
 
@@ -133,6 +141,7 @@ _ROW_GUARD = """
               AND journal.source_document_kind=NEW.document_kind
               AND journal.source_document_id=NEW.document_id
               AND journal.source_version=NEW.version
+              AND journal.source_fingerprint=NEW.source_fingerprint
               AND journal.status IN ('POSTED','REVERSED')
           ) THEN
             RAISE EXCEPTION USING ERRCODE='integrity_constraint_violation', MESSAGE='posting intake row can be posted only against its own posted journal';
@@ -155,13 +164,22 @@ _WINDOW_GUARD = """
              OR NEW.window_date<>OLD.window_date OR NEW.created_at<>OLD.created_at THEN
             RAISE EXCEPTION USING ERRCODE='integrity_constraint_violation', MESSAGE='posting intake window identity is immutable';
           END IF;
-          IF OLD.state = 'reconciled' AND (
-             NEW.state<>OLD.state OR NEW.intake_count<>OLD.intake_count
-             OR NEW.intake_digest<>OLD.intake_digest
-             OR NEW.producer_count IS DISTINCT FROM OLD.producer_count
-             OR NEW.producer_digest IS DISTINCT FROM OLD.producer_digest
-             OR NEW.reconciled_at IS DISTINCT FROM OLD.reconciled_at) THEN
-            RAISE EXCEPTION USING ERRCODE='integrity_constraint_violation', MESSAGE='posting intake reconciled window is immutable';
+          IF OLD.state = 'reconciled' THEN
+            IF NEW.state = 'mismatch'
+               AND NEW.producer_count IS NOT DISTINCT FROM OLD.producer_count
+               AND NEW.producer_digest IS NOT DISTINCT FROM OLD.producer_digest
+               AND NEW.reconciled_at IS NOT DISTINCT FROM OLD.reconciled_at
+               AND (NEW.intake_count IS DISTINCT FROM NEW.producer_count
+                    OR NEW.intake_digest IS DISTINCT FROM NEW.producer_digest) THEN
+              RETURN NEW;
+            END IF;
+            IF NEW.state<>OLD.state OR NEW.intake_count<>OLD.intake_count
+               OR NEW.intake_digest<>OLD.intake_digest
+               OR NEW.producer_count IS DISTINCT FROM OLD.producer_count
+               OR NEW.producer_digest IS DISTINCT FROM OLD.producer_digest
+               OR NEW.reconciled_at IS DISTINCT FROM OLD.reconciled_at THEN
+              RAISE EXCEPTION USING ERRCODE='integrity_constraint_violation', MESSAGE='posting intake reconciled window is immutable';
+            END IF;
           END IF;
           RETURN NEW;
         END; $$;
@@ -249,7 +267,7 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(_in("state", _STATES), name="ck_posting_intake_rows_state"),
         sa.CheckConstraint(
-            _in("disposition", ("post", "no_posting", "opening_carried")),
+            _in("disposition", ("post", "no_posting", "opening")),
             name="ck_posting_intake_rows_disposition",
         ),
         sa.CheckConstraint(
@@ -402,6 +420,11 @@ def downgrade() -> None:
         bind.scalar(sa.text("SELECT pg_catalog.current_setting('lock_timeout')"))
     )
     bind.execute(sa.text("SELECT pg_catalog.set_config('lock_timeout', '5s', true)"))
+    # FORCE RLS filters a table owner without BYPASSRLS to zero rows when the
+    # tenant setting is unset, which would make the evidence probe below read
+    # "empty". With row_security off Postgres errors instead of filtering, so
+    # the probe fails closed.
+    bind.execute(sa.text("SELECT pg_catalog.set_config('row_security', 'off', true)"))
     op.execute(f"LOCK TABLE mod_accounting.{_ROWS} IN ACCESS EXCLUSIVE MODE")
     op.execute(f"LOCK TABLE mod_accounting.{_WINDOWS} IN ACCESS EXCLUSIVE MODE")
     # Intake rows and windows are the only evidence of what was received and

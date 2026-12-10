@@ -6,6 +6,7 @@ import copy
 from datetime import date
 from zoneinfo import ZoneInfo
 
+import jsonschema
 import pytest
 from dotmac_accounting import posting_conformance as kit
 from dotmac_accounting.contracts import AccountClass, PostingConfigRefused
@@ -69,6 +70,12 @@ BILLING_CATALOGUE = {
             "role": "withholding_receivable",
             "mapping_keys": ["tax_code_id"],
             "allowed_classes": ["ASSET"],
+        },
+        {
+            "role": "opening_clearing",
+            "mapping_keys": ["lane"],
+            "allowed_classes": ["ANY"],
+            "wildcard_allowed": True,
         },
         {
             "role": "cash",
@@ -159,9 +166,6 @@ def test_violations_never_echo_values() -> None:
     assert "1075.5" not in str(ContractViolation(validate_payload(payload)))
 
 
-jsonschema = pytest.importorskip("jsonschema")
-
-
 def test_hand_validator_agrees_with_the_published_schema() -> None:
     validator = jsonschema.Draft202012Validator(consequence_schema_v1())
     jsonschema.Draft202012Validator.check_schema(consequence_schema_v1())
@@ -169,8 +173,10 @@ def test_hand_validator_agrees_with_the_published_schema() -> None:
         assert not validate_payload(payload), name
         assert not list(validator.iter_errors(payload)), name
     for name, (payload, _code) in kit.broken_vectors().items():
-        if name == "duplicate_key_name":
-            continue  # uniqueness of pair names is not expressible in JSON Schema
+        if name in {"duplicate_key_name", "lone_surrogate", "instant_overflow"}:
+            # not expressible in JSON Schema (pair-name uniqueness, UTF-8
+            # encodability, calendar range); the wire validator enforces them
+            continue
         assert list(validator.iter_errors(payload)), f"schema accepted {name}"
 
 
@@ -299,7 +305,8 @@ def test_product_defaults_fail_closed() -> None:
     assert by_key["rules.billing"].default == {}
     assert by_key["rules.billing"].inherits is False
     assert by_key["enabled.billing"].default is False
-    assert by_key["rules_dual_control"].default is False
+    assert "rules_dual_control" not in by_key  # dropped until its mechanism exists
+    assert by_key["output_tax_timing"].inherits is False
     assert by_key["closed_period_policy"].default == "next_open_period"
     assert by_key["opening_items"].default == "clearing"
     assert by_key["journal_number_prefix"].default == "PST-"
@@ -325,6 +332,7 @@ def test_product_defaults_fail_closed() -> None:
         ("closed_period_policy", "someday"),
         ("opening_items", "maybe"),
         ("posting_timezone", "Mars/Olympus"),
+        ("opening_items", "carried_or_not"),
         ("history_floor", "yesterday"),
         ("journal_number_prefix", "bad prefix!"),
         ("rescan_days", 0),
@@ -339,10 +347,11 @@ def test_validators_refuse_bad_values(key: str, bad) -> None:
         validate_spec_value(spec, bad)
 
 
-def test_command_owned_keys_name_rules_and_timing_only() -> None:
+def test_command_owned_keys_name_rules_enabled_and_timing() -> None:
     assert command_owned_keys(["billing"]) == {
         ("accounting.posting", "output_tax_timing"),
         ("accounting.posting", "rules.billing"),
+        ("accounting.posting", "enabled.billing"),
     }
 
 
@@ -365,3 +374,156 @@ def test_timing_regime_follows_the_issue_date() -> None:
                 {"effective_from": "2026-01-01", "timing": "on_settlement"},
             ]
         )
+
+
+# ---- R1 fix-up: digest-changing rules -----------------------------------------
+
+
+def _logical(**changes):
+    base = copy.deepcopy(kit.logical_vectors()["post_invoice"])
+    base.update(changes)
+    return base
+
+
+def test_amount_is_bounded_and_non_zero() -> None:
+    top = 2**53 - 1
+    for amount in (top, -top):
+        assert not validate_payload(
+            seal_payload(
+                _logical(
+                    lines=[
+                        {"role": "r", "keys": [], "amount": amount, "memo_code": None}
+                    ]
+                )
+            )
+        )
+    for amount in (top + 1, -top - 1, 2**80):
+        codes = {
+            c
+            for _, c in validate_payload(
+                {
+                    **kit.golden_payloads()["post_invoice"],
+                    "lines": [
+                        {"role": "r", "keys": [], "amount": amount, "memo_code": None}
+                    ],
+                }
+            )
+        }
+        assert "amount_not_integer_minor_units" in codes
+    codes = {
+        c
+        for _, c in validate_payload(
+            {
+                **kit.golden_payloads()["post_invoice"],
+                "lines": [{"role": "r", "keys": [], "amount": 0, "memo_code": None}],
+            }
+        )
+    }
+    assert "amount_zero" in codes
+
+
+def test_no_posting_carries_no_lines() -> None:
+    golden = kit.golden_payloads()["no_posting_lane_neutral"]
+    assert golden["lines"] == [] and golden["disposition"] == "no_posting"
+    bad = {**golden, "lines": kit.golden_payloads()["post_invoice"]["lines"]}
+    assert ("$.lines", "lines_forbidden") in validate_payload(bad)
+
+
+def test_opening_disposition_is_policy_neutral_and_needs_its_object() -> None:
+    golden = kit.golden_payloads()["opening"]
+    assert golden["disposition"] == "opening" and golden["lines"]
+    assert golden["reason_code"] is None and golden["opening"] is not None
+    assert "opening_carried" not in {
+        d.value
+        for d in __import__(
+            "dotmac_accounting.posting_contract", fromlist=["Disposition"]
+        ).Disposition
+    }
+    no_object = {**golden, "opening": None}
+    assert ("$.opening", "requires_opening") in validate_payload(no_object)
+    empty = {**golden, "lines": []}
+    assert ("$.lines", "lines_required") in validate_payload(empty)
+    stray = {**kit.golden_payloads()["post_invoice"], "opening": golden["opening"]}
+    assert ("$.opening", "opening_forbidden") in validate_payload(stray)
+    assert kit.check_payload(golden, catalogue=_catalogue()).ok
+
+
+def test_schema_enforces_the_same_disposition_rules() -> None:
+    validator = jsonschema.Draft202012Validator(consequence_schema_v1())
+    golden = kit.golden_payloads()
+    for bad in (
+        {**golden["no_posting_lane_neutral"], "lines": golden["post_invoice"]["lines"]},
+        {**golden["opening"], "opening": None},
+        {**golden["post_invoice"], "opening": golden["opening"]["opening"]},
+        {
+            **golden["post_invoice"],
+            "lines": [{"role": "r", "keys": [], "amount": 0, "memo_code": None}],
+        },
+    ):
+        assert list(validator.iter_errors(bad))
+
+
+# ---- R1 fix-up: validator never raises -----------------------------------------
+
+
+def test_validate_payload_never_raises_on_hostile_input() -> None:
+    golden = kit.golden_payloads()["post_invoice"]
+    for field, value in (
+        ("partition_key", "a\ud800"),
+        ("occurred_at", "0001-01-01T00:00:00+05:00"),
+        ("disposition", ["x"]),
+        ("lines", [None, 3, {"role": {}, "keys": [[1, 2]]}]),
+        ("sequence", [["x"]]),
+        ("reverses", 5),
+        ("minor_units", float("nan")),
+    ):
+        assert validate_payload({**golden, field: value})
+    assert validate_payload({"a\nINJECT": 1}) and "INJECT" not in str(
+        validate_payload({"a\nINJECT": 1})
+    )
+    assert validate_payload(object()) == [("$", "not_an_object")]
+
+
+def test_instant_year_one_with_positive_offset_is_refused_not_crashing() -> None:
+    payload = {
+        **kit.golden_payloads()["post_invoice"],
+        "committed_at": "0001-01-01T00:00:00+05:00",
+    }
+    assert ("$.committed_at", "invalid_instant") in validate_payload(payload)
+
+
+# ---- R1 fix-up: catalogue constraints ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d["roles"][4].update(required_keys=[]),  # tax role w/o issue date
+        lambda d: d["roles"][5].update(mapping_keys=["tax_code_id"]),  # keys differ
+        lambda d: d["roles"].append({**d["roles"][4], "role": "second_deferred"}),
+        lambda d: d["roles"][0].update(role="Bad-Name"),
+        lambda d: d["roles"][3].update(mapping_keys=["Bad Key"]),
+    ],
+)
+def test_catalogue_constraints_are_enforced(mutate) -> None:
+    data = copy.deepcopy(BILLING_CATALOGUE)
+    mutate(data)
+    with pytest.raises(CatalogueError):
+        RoleCatalogue.from_data(data)
+
+
+def test_issue_date_value_must_be_an_iso_date() -> None:
+    logical = copy.deepcopy(kit.logical_vectors()["post_invoice"])
+    logical["lines"][2]["keys"] = [
+        ["document_issued_on", "01/12/2026"],
+        ["tax_code_id", "vat-std"],
+    ]
+    report = kit.check_payload(seal_payload(logical), catalogue=_catalogue())
+    assert ("output_tax_unsettled", "issue_date_invalid") in report.key_problems
+
+
+def test_sequence_and_digest_rules_are_documented_in_the_contract() -> None:
+    import dotmac_accounting.posting_contract as contract
+
+    text = contract.__doc__ or ""
+    assert "RFC 8785" in text and "code point" in text and "never decides" in text

@@ -6,13 +6,18 @@ design sections 3 and 5.8 first (refuse at save), then write through the kernel
 settings writer so history, actor and reason are recorded. They add/flush only:
 no session is created, nothing is committed.
 
+Rule-map shape: ``{role: account_id}`` for a keyless role;
+``{role: {key_name: {value | "*": account_id}}}`` for a keyed role. Tax-phase
+maps are keyed by ``(key_name, value)``, so the two key namespaces never collide.
+
 Refusal codes (``PostingConfigRefused.code``): ``role_not_in_catalogue``,
 ``wildcard_not_allowed``, ``rule_key_invalid``, ``account_not_found``,
 ``account_not_postable``, ``account_class_not_allowed``,
 ``unknown_tax_code``, ``tax_timing_mapping_conflict``,
 ``tu_mapping_without_settlement_timing``, ``deferred_tax_balance_open``,
 ``tax_timing_not_future_period_start``, ``tax_timing_not_withdrawable``,
-``dual_control_mechanism_undecided``.
+``tax_timing_invalid``, ``baseline_not_allowed_intake_exists``,
+``rule_shape_invalid``.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
@@ -40,6 +45,7 @@ from dotmac_accounting.contracts import (
     PostingConfigRefused,
     SavePostingRules,
     ScheduleOutputTaxTiming,
+    SetOutputTaxTimingBaseline,
     WithdrawOutputTaxTiming,
 )
 from dotmac_accounting.models import (
@@ -60,7 +66,6 @@ from dotmac_accounting.posting_settings import (
     DOMAIN,
     ON_SETTLEMENT,
     OUTPUT_TAX_TIMING,
-    RULES_DUAL_CONTROL,
     TIMINGS,
     normalise_rules,
     parse_timing_rows,
@@ -70,7 +75,10 @@ from dotmac_accounting.posting_settings import (
 
 TAX_CODE_KEY = "tax_code_id"
 
-Rules = dict[str, dict[str, str]]
+#: Normalised rule map (see ``normalise_rules``).
+Rules = dict[str, Any]
+#: One mapping entry: (role, key_name | None, key_value | None, account id).
+Entry = tuple[str, str | None, str | None, str]
 
 
 @runtime_checkable
@@ -83,15 +91,11 @@ class TaxKeyDirectory(Protocol):
     def is_known_tax_key(self, db: Session, tenant_id: UUID, value: str) -> bool: ...
 
 
-def rules_digest(rules: Mapping[str, Mapping[str, str]]) -> str:
-    return hashlib.sha256(
-        canonical_json_bytes(
-            {r: dict(sorted(m.items())) for r, m in sorted(rules.items())}
-        )
-    ).hexdigest()
+def rules_digest(rules: Mapping[str, object]) -> str:
+    return hashlib.sha256(canonical_json_bytes(rules)).hexdigest()
 
 
-def rules_approval_reference(owner: str, rules: Mapping[str, Mapping[str, str]]) -> str:
+def rules_approval_reference(owner: str, rules: Mapping[str, object]) -> str:
     """``posting_rules:<owner>@<rules_sha12>``: recorded on every journal."""
     return f"posting_rules:{owner}@{rules_digest(rules)[:12]}"
 
@@ -100,15 +104,26 @@ def timing_digest(rows: list[tuple[date, str]]) -> str:
     return hashlib.sha256(canonical_json_bytes(timing_rows_to_value(rows))).hexdigest()
 
 
+def _normalise(raw: object) -> Rules:
+    try:
+        return normalise_rules(raw)
+    except ValueError as exc:
+        raise PostingConfigRefused("rule_shape_invalid", str(exc)) from None
+
+
+def _entries(rules: Rules) -> list[Entry]:
+    out: list[Entry] = []
+    for role, entry in sorted(rules.items()):
+        if isinstance(entry, str):
+            out.append((role, None, None, entry))
+        else:
+            for key_name, values in sorted(entry.items()):
+                for value, account in sorted(values.items()):
+                    out.append((role, key_name, value, account))
+    return out
+
+
 # ---- validators ------------------------------------------------------------
-
-
-def _require_no_dual_control(db: Session, tenant_id: UUID) -> None:
-    if resolve_strict(db, RULES_DUAL_CONTROL, scope=SettingScope.tenant(tenant_id)):
-        raise PostingConfigRefused(
-            "dual_control_mechanism_undecided",
-            "rules_dual_control is on but no enforcement mechanism is decided",
-        )
 
 
 def validate_rules(
@@ -119,7 +134,8 @@ def validate_rules(
     tax_keys: TaxKeyDirectory,
 ) -> None:
     """Per-owner checks that do not depend on timing."""
-    account_ids = {UUID(a) for mapping in rules.values() for a in mapping.values()}
+    entries = _entries(rules)
+    account_ids = {UUID(account) for *_, account in entries}
     accounts: dict[UUID, tuple[Account, AccountCategory]] = {}
     if account_ids:
         for account, category in db.execute(
@@ -132,46 +148,50 @@ def validate_rules(
             .where(Account.tenant_id == tenant_id, Account.id.in_(account_ids))
         ):
             accounts[account.id] = (account, category)
-    for role, mapping in sorted(rules.items()):
+    for role, key_name, key_value, account_id in entries:
         spec = catalogue.roles.get(role)
         if spec is None:
             raise PostingConfigRefused("role_not_in_catalogue", role)
-        for key, account_id in sorted(mapping.items()):
-            if key == WILDCARD:
-                # A keyless role maps through its single "*" entry (provisional
-                # shape, see the PR's open questions); only a keyed role's
-                # wildcard is governed by ``wildcard_allowed``.
-                if spec.mapping_keys and not spec.wildcard_allowed:
+        label = f"{role}:{key_name}:{key_value}"
+        if spec.mapping_keys:
+            if key_name is None or key_name not in spec.mapping_keys:
+                raise PostingConfigRefused("rule_key_invalid", label)
+            if key_value == WILDCARD:
+                if not spec.wildcard_allowed:
                     raise PostingConfigRefused("wildcard_not_allowed", role)
-            elif not spec.mapping_keys:
-                raise PostingConfigRefused("rule_key_invalid", f"{role}: keyless role")
-            elif TAX_CODE_KEY in spec.mapping_keys and not tax_keys.is_known_tax_key(
-                db, tenant_id, key
+            elif key_name == TAX_CODE_KEY and not tax_keys.is_known_tax_key(
+                db, tenant_id, str(key_value)
             ):
-                raise PostingConfigRefused("unknown_tax_code", f"{role}:{key}")
-            found = accounts.get(UUID(account_id))
-            if found is None:
-                raise PostingConfigRefused("account_not_found", f"{role}:{key}")
-            account, category = found
-            if (
-                not account.is_active
-                or not account.posting_allowed
-                or account.kind is not AccountKind.POSTING
-            ):
-                raise PostingConfigRefused("account_not_postable", f"{role}:{key}")
-            if not spec.admits_class(category.account_class):
-                raise PostingConfigRefused("account_class_not_allowed", f"{role}:{key}")
+                raise PostingConfigRefused("unknown_tax_code", label)
+        elif key_name is not None:
+            raise PostingConfigRefused("rule_key_invalid", f"{role}: keyless role")
+        found = accounts.get(UUID(account_id))
+        if found is None:
+            raise PostingConfigRefused("account_not_found", label)
+        account, category = found
+        if (
+            not account.is_active
+            or not account.posting_allowed
+            or account.kind is not AccountKind.POSTING
+        ):
+            raise PostingConfigRefused("account_not_postable", label)
+        if not spec.admits_class(category.account_class):
+            raise PostingConfigRefused("account_class_not_allowed", label)
 
 
 def _phase_maps(
     rules: Rules, catalogue: RoleCatalogue
-) -> tuple[dict[str, str], dict[str, str]]:
-    deferred: dict[str, str] = {}
-    due: dict[str, str] = {}
-    for role, spec in catalogue.roles.items():
+) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
+    """Deferred and due maps keyed by ``(key_name, value)``."""
+    deferred: dict[tuple[str, str], str] = {}
+    due: dict[tuple[str, str], str] = {}
+    for role, key_name, key_value, account in _entries(rules):
+        spec = catalogue.roles.get(role)
+        if spec is None or key_name is None or key_value is None:
+            continue
         target = {"deferred": deferred, "due": due}.get(spec.tax_phase or "")
         if target is not None:
-            target.update(rules.get(role, {}))
+            target[(key_name, key_value)] = account
     return deferred, due
 
 
@@ -179,13 +199,13 @@ def check_timing_mapping(
     timing_rows: list[tuple[date, str]], rules: Rules, catalogue: RoleCatalogue
 ) -> None:
     """Design 5.8: the role mapping must agree with the timing setting."""
-    deferred, due = _phase_maps(rules, catalogue)
     if not any(spec.tax_phase for spec in catalogue.roles.values()):
         return
+    deferred, due = _phase_maps(rules, catalogue)
     if any(timing == ON_SETTLEMENT for _, timing in timing_rows):
         for key in sorted(set(deferred) | set(due)):
             if deferred.get(key) is None or deferred[key] == due.get(key):
-                raise PostingConfigRefused("tax_timing_mapping_conflict", key)
+                raise PostingConfigRefused("tax_timing_mapping_conflict", ":".join(key))
     elif deferred:
         raise PostingConfigRefused("tu_mapping_without_settlement_timing", "")
 
@@ -218,7 +238,7 @@ def check_deferred_balances(
         if new_deferred.get(key) != account and _has_balance(
             db, tenant_id, UUID(account)
         ):
-            raise PostingConfigRefused("deferred_tax_balance_open", key)
+            raise PostingConfigRefused("deferred_tax_balance_open", ":".join(key))
 
 
 def _read_rules(db: Session, tenant_id: UUID, owner: str) -> Rules:
@@ -278,8 +298,7 @@ def save_posting_rules(
     owner = str(payload["owner"])
 
     def operation(session: Session) -> Mapping[str, object]:
-        _require_no_dual_control(session, tenant_id)
-        rules = normalise_rules(command.rules)
+        rules = _normalise(command.rules)
         catalogue = catalogues.get(owner)
         validate_rules(session, tenant_id, rules, catalogue, tax_keys)
         check_timing_mapping(_read_timing(session, tenant_id), rules, catalogue)
@@ -323,12 +342,12 @@ def _all_owner_rules(
     db: Session,
     tenant_id: UUID,
     catalogues: RoleCatalogueRegistry,
-    overrides: Mapping[str, Mapping[str, Mapping[str, str]]] | None,
+    overrides: Mapping[str, Mapping[str, object]] | None,
 ) -> dict[str, Rules]:
     out: dict[str, Rules] = {}
     for owner in sorted(catalogues.owners()):
         if overrides and owner in overrides:
-            out[owner] = normalise_rules(overrides[owner])
+            out[owner] = _normalise(overrides[owner])
         else:
             out[owner] = _read_rules(db, tenant_id, owner)
     return out
@@ -339,6 +358,48 @@ def _rows_of(result: Mapping[str, object]) -> list[dict[str, str]]:
     if not isinstance(rows, list):
         raise PostingConfigRefused("replay_result_invalid")
     return [dict(row) for row in rows]
+
+
+def _commit_timing(
+    session: Session,
+    tenant_id: UUID,
+    *,
+    new_rows: list[tuple[date, str]],
+    overrides: Mapping[str, Mapping[str, object]] | None,
+    catalogues: RoleCatalogueRegistry,
+    tax_keys: TaxKeyDirectory | None,
+    context: SettingChangeContext,
+) -> list[dict[str, str]]:
+    """Validate ``new_rows`` against every owner's mapping (supplied rule maps
+    replace the stored ones, in this transaction), then write rules and timing."""
+    owner_rules = _all_owner_rules(session, tenant_id, catalogues, overrides)
+    for owner, rules in owner_rules.items():
+        catalogue = catalogues.get(owner)
+        supplied = bool(overrides) and owner in (overrides or {})
+        if supplied:
+            if tax_keys is None:
+                raise PostingConfigRefused("tax_directory_required", owner)
+            validate_rules(session, tenant_id, rules, catalogue, tax_keys)
+        check_timing_mapping(new_rows, rules, catalogue)
+        if supplied:
+            check_deferred_balances(
+                session,
+                tenant_id,
+                _read_rules(session, tenant_id, owner),
+                rules,
+                catalogue,
+            )
+            _write_rules(session, tenant_id, owner, rules, context)
+    value = timing_rows_to_value(new_rows)
+    upsert_by_key(
+        session,
+        DOMAIN,
+        OUTPUT_TAX_TIMING.key,
+        value,
+        tenant_id=tenant_id,
+        changed_by=context,
+    )
+    return value
 
 
 def schedule_output_tax_timing(
@@ -354,16 +415,15 @@ def schedule_output_tax_timing(
     """Append an effective-dated timing row (design 5.8); returns the new list.
 
     ``effective_from`` must be the first day of a fiscal period still FUTURE and
-    after the business date of every posted or waiting intake row; anything else
-    is refused ``tax_timing_not_future_period_start``. Existing rows are never
-    edited. A switch moves no balance and generates no journal: each document
-    keeps the regime in force on its issue date.
+    after the business date of every received, posted or waiting intake row;
+    anything else is refused ``tax_timing_not_future_period_start``. Existing
+    rows are never edited. A switch moves no balance and generates no journal:
+    each document keeps the regime in force on its issue date.
     """
     payload = command.fingerprint_payload()
     tenant_id = scope.tenant_id
 
     def operation(session: Session) -> Mapping[str, object]:
-        _require_no_dual_control(session, tenant_id)
         if command.timing not in TIMINGS:
             raise PostingConfigRefused("tax_timing_invalid", command.timing)
         rows = _read_timing(session, tenant_id)
@@ -371,7 +431,7 @@ def schedule_output_tax_timing(
         latest_business = session.scalar(
             select(func.max(PostingIntakeRow.business_date)).where(
                 PostingIntakeRow.tenant_id == tenant_id,
-                PostingIntakeRow.state.in_(("posted", "waiting")),
+                PostingIntakeRow.state.in_(("received", "posted", "waiting")),
             )
         )
         if (
@@ -386,32 +446,16 @@ def schedule_output_tax_timing(
             raise PostingConfigRefused(
                 "tax_timing_not_future_period_start", command.effective_from.isoformat()
             )
-        new_rows = [*rows, (command.effective_from, command.timing)]
-        owner_rules = _all_owner_rules(session, tenant_id, catalogues, command.rules)
-        context = _context(
-            str(payload["reason"]), str(payload["actor"]), command.actor_party_id
-        )
-        for owner, rules in owner_rules.items():
-            catalogue = catalogues.get(owner)
-            validate_rules(session, tenant_id, rules, catalogue, tax_keys)
-            check_timing_mapping(new_rows, rules, catalogue)
-            if command.rules and owner in command.rules:
-                check_deferred_balances(
-                    session,
-                    tenant_id,
-                    _read_rules(session, tenant_id, owner),
-                    rules,
-                    catalogue,
-                )
-                _write_rules(session, tenant_id, owner, rules, context)
-        value = timing_rows_to_value(new_rows)
-        upsert_by_key(
+        value = _commit_timing(
             session,
-            DOMAIN,
-            OUTPUT_TAX_TIMING.key,
-            value,
-            tenant_id=tenant_id,
-            changed_by=context,
+            tenant_id,
+            new_rows=[*rows, (command.effective_from, command.timing)],
+            overrides=command.rules,
+            catalogues=catalogues,
+            tax_keys=tax_keys,
+            context=_context(
+                str(payload["reason"]), str(payload["actor"]), command.actor_party_id
+            ),
         )
         return {"rows": value}
 
@@ -433,19 +477,21 @@ def withdraw_output_tax_timing(
     scope: TenantScope,
     command: WithdrawOutputTaxTiming,
     catalogues: RoleCatalogueRegistry,
+    tax_keys: TaxKeyDirectory,
     idempotency_key: str,
     idempotency_expires_at: datetime | None,
 ) -> list[dict[str, str]]:
     """Withdraw a scheduled row while its fiscal period is still FUTURE.
 
     The baseline (first) row is never withdrawable. The remaining list must
-    still agree with every owner's mapping.
+    still agree with every owner's mapping; ``command.rules`` replaces rule
+    maps in the same transaction, so a deferred-tax mapping set for the
+    withdrawn row can go with it.
     """
     payload = command.fingerprint_payload()
     tenant_id = scope.tenant_id
 
     def operation(session: Session) -> Mapping[str, object]:
-        _require_no_dual_control(session, tenant_id)
         rows = _read_timing(session, tenant_id)
         period = _period_starting(session, tenant_id, command.effective_from)
         index = next(
@@ -460,19 +506,14 @@ def withdraw_output_tax_timing(
             raise PostingConfigRefused(
                 "tax_timing_not_withdrawable", command.effective_from.isoformat()
             )
-        remaining = [r for i, r in enumerate(rows) if i != index]
-        for owner, rules in _all_owner_rules(
-            session, tenant_id, catalogues, None
-        ).items():
-            check_timing_mapping(remaining, rules, catalogues.get(owner))
-        value = timing_rows_to_value(remaining)
-        upsert_by_key(
+        value = _commit_timing(
             session,
-            DOMAIN,
-            OUTPUT_TAX_TIMING.key,
-            value,
-            tenant_id=tenant_id,
-            changed_by=_context(
+            tenant_id,
+            new_rows=[r for i, r in enumerate(rows) if i != index],
+            overrides=command.rules,
+            catalogues=catalogues,
+            tax_keys=tax_keys,
+            context=_context(
                 str(payload["reason"]), str(payload["actor"]), command.actor_party_id
             ),
         )
@@ -490,6 +531,63 @@ def withdraw_output_tax_timing(
     return _rows_of(outcome.result)
 
 
+def set_output_tax_timing_baseline(
+    db: Session,
+    *,
+    scope: TenantScope,
+    command: SetOutputTaxTimingBaseline,
+    catalogues: RoleCatalogueRegistry,
+    tax_keys: TaxKeyDirectory,
+    idempotency_key: str,
+    idempotency_expires_at: datetime | None,
+) -> list[dict[str, str]]:
+    """Replace the whole timing list while the tenant has NO intake row.
+
+    Explicit widening of the future-period-start rule (R1, Q7): with no intake
+    row for any owner nothing has been posted or is waiting through the intake,
+    so no document has yet taken a regime. Validated with the supplied rules in
+    the same transaction. Once any intake row exists this is refused
+    ``baseline_not_allowed_intake_exists`` and only ``schedule`` applies.
+    """
+    payload = command.fingerprint_payload()
+    tenant_id = scope.tenant_id
+
+    def operation(session: Session) -> Mapping[str, object]:
+        if session.scalar(
+            select(func.count())
+            .select_from(PostingIntakeRow)
+            .where(PostingIntakeRow.tenant_id == tenant_id)
+        ):
+            raise PostingConfigRefused("baseline_not_allowed_intake_exists")
+        try:
+            new_rows = parse_timing_rows(timing_rows_to_value(list(command.rows)))
+        except ValueError as exc:
+            raise PostingConfigRefused("tax_timing_invalid", str(exc)) from None
+        value = _commit_timing(
+            session,
+            tenant_id,
+            new_rows=new_rows,
+            overrides=command.rules,
+            catalogues=catalogues,
+            tax_keys=tax_keys,
+            context=_context(
+                str(payload["reason"]), str(payload["actor"]), command.actor_party_id
+            ),
+        )
+        return {"rows": value}
+
+    outcome = execute_once(
+        db,
+        tenant_id=tenant_id,
+        scope="accounting.set_output_tax_timing_baseline",
+        key=idempotency_key,
+        operation=operation,
+        fingerprint=fingerprint_of(payload),
+        expires_at=idempotency_expires_at,
+    )
+    return _rows_of(outcome.result)
+
+
 __all__ = [
     "AT_ISSUE",
     "TaxKeyDirectory",
@@ -499,6 +597,7 @@ __all__ = [
     "rules_digest",
     "save_posting_rules",
     "schedule_output_tax_timing",
+    "set_output_tax_timing_baseline",
     "timing_digest",
     "validate_rules",
     "withdraw_output_tax_timing",

@@ -24,6 +24,7 @@ from dotmac_accounting.contracts import (
     PostingConfigRefused,
     SavePostingRules,
     ScheduleOutputTaxTiming,
+    SetOutputTaxTimingBaseline,
     SourceIdentity,
     WithdrawOutputTaxTiming,
 )
@@ -33,12 +34,12 @@ from dotmac_accounting.posting_config import (
     rules_approval_reference,
     save_posting_rules,
     schedule_output_tax_timing,
+    set_output_tax_timing_baseline,
     withdraw_output_tax_timing,
 )
 from dotmac_accounting.posting_settings import (
     DOMAIN,
     OUTPUT_TAX_TIMING,
-    RULES_DUAL_CONTROL,
     posting_setting_specs,
     rules_spec,
 )
@@ -58,7 +59,7 @@ from dotmac_kernel.models import Tenant
 from dotmac_kernel.setting_domains import SettingDomainRegistry, install_setting_domains
 from dotmac_kernel.setting_scopes import SettingScope
 from dotmac_kernel.settings_models import DomainSetting, DomainSettingHistory
-from dotmac_kernel.settings_resolver import resolve, upsert_by_key
+from dotmac_kernel.settings_resolver import resolve
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -229,9 +230,11 @@ def _refused(code, fn, *args, **kw):
 
 def test_save_rules_writes_history_and_returns_the_journal_reference(db, chart) -> None:
     rules = {
-        "receivable": {"*": chart.ids["ar"]},
-        "revenue": {"*": chart.ids["rev"]},
-        "withholding_receivable": {"wht-a": chart.ids["wht"], "stamp": chart.ids["ar"]},
+        "receivable": chart.ids["ar"],
+        "revenue": {"revenue_class": {"*": chart.ids["rev"]}},
+        "withholding_receivable": {
+            "tax_code_id": {"wht-a": chart.ids["wht"], "stamp": chart.ids["ar"]}
+        },
     }
     ref = _save(db, chart, rules, key="k1")
     assert ref == rules_approval_reference("billing", rules)
@@ -249,47 +252,48 @@ def test_withholding_cannot_map_to_a_liability_or_wildcard(db, chart) -> None:
         _save,
         db,
         chart,
-        {"withholding_receivable": {"wht-a": chart.ids["payable"]}},
+        {"withholding_receivable": {"tax_code_id": {"wht-a": chart.ids["payable"]}}},
     )
     _refused(
         "wildcard_not_allowed",
         _save,
         db,
         chart,
-        {"withholding_receivable": {"*": chart.ids["wht"]}},
+        {"withholding_receivable": {"tax_code_id": {"*": chart.ids["wht"]}}},
     )
 
 
 def test_other_save_refusals(db, chart) -> None:
-    _refused(
-        "role_not_in_catalogue", _save, db, chart, {"mystery": {"*": chart.ids["ar"]}}
-    )
+    _refused("role_not_in_catalogue", _save, db, chart, {"mystery": chart.ids["ar"]})
     _refused(
         "unknown_tax_code",
         _save,
         db,
         chart,
-        {"withholding_receivable": {"nope": chart.ids["wht"]}},
+        {"withholding_receivable": {"tax_code_id": {"nope": chart.ids["wht"]}}},
     )
     _refused(
         "account_not_postable",
         _save,
         db,
         chart,
-        {"receivable": {"*": chart.ids["control"]}},
+        {"receivable": chart.ids["control"]},
     )
+    _refused("account_not_found", _save, db, chart, {"receivable": str(uuid.uuid4())})
+    _refused("rule_shape_invalid", _save, db, chart, {"receivable": {"*": 5}})
     _refused(
-        "account_not_found", _save, db, chart, {"receivable": {"*": str(uuid.uuid4())}}
-    )
-    _refused(
-        "rule_key_invalid", _save, db, chart, {"receivable": {"x": chart.ids["ar"]}}
+        "rule_key_invalid",
+        _save,
+        db,
+        chart,
+        {"receivable": {"x": {"y": chart.ids["ar"]}}},
     )
     _refused(
         "account_class_not_allowed",
         _save,
         db,
         chart,
-        {"revenue": {"*": chart.ids["ar"]}},
+        {"revenue": {"revenue_class": {"*": chart.ids["ar"]}}},
     )
     # nothing was written by any refusal
     assert not db.scalars(select(DomainSettingHistory)).all()
@@ -301,27 +305,10 @@ def test_tu_mapping_is_refused_while_every_timing_row_is_at_issue(db, chart) -> 
         _save,
         db,
         chart,
-        {"output_tax_unsettled": {"vat-std": chart.ids["tu"]}},
+        {"output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["tu"]}}},
     )
-    _save(db, chart, {"output_tax_settled": {"vat-std": chart.ids["ts"]}})
-
-
-def test_dual_control_on_refuses_closed(db, chart) -> None:
-    upsert_by_key(db, DOMAIN, RULES_DUAL_CONTROL.key, True, tenant_id=TENANT)
-    _refused(
-        "dual_control_mechanism_undecided",
-        _save,
-        db,
-        chart,
-        {"receivable": {"*": chart.ids["ar"]}},
-    )
-    _refused(
-        "dual_control_mechanism_undecided",
-        _schedule,
-        db,
-        chart,
-        date(2027, 1, 1),
-        "on_settlement",
+    _save(
+        db, chart, {"output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}}}
     )
 
 
@@ -340,7 +327,9 @@ def test_schedule_requires_a_future_period_start(db, chart) -> None:
 
 def test_switch_to_settlement_needs_distinct_tu_and_ts_mapping(db, chart) -> None:
     # nothing mapped yet: vacuously consistent (the intake would wait unmapped)
-    _save(db, chart, {"output_tax_settled": {"vat-std": chart.ids["ts"]}})
+    _save(
+        db, chart, {"output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}}}
+    )
     _refused(
         "tax_timing_mapping_conflict",
         _schedule,
@@ -351,8 +340,8 @@ def test_switch_to_settlement_needs_distinct_tu_and_ts_mapping(db, chart) -> Non
     )
     same = {
         "billing": {
-            "output_tax_settled": {"vat-std": chart.ids["ts"]},
-            "output_tax_unsettled": {"vat-std": chart.ids["ts"]},
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
         }
     }
     _refused(
@@ -366,8 +355,8 @@ def test_switch_to_settlement_needs_distinct_tu_and_ts_mapping(db, chart) -> Non
     )
     good = {
         "billing": {
-            "output_tax_settled": {"vat-std": chart.ids["ts"]},
-            "output_tax_unsettled": {"vat-std": chart.ids["tu"]},
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["tu"]}},
         }
     }
     rows = _schedule(db, chart, date(2027, 1, 1), "on_settlement", good, key="s1")
@@ -387,8 +376,8 @@ def test_switch_to_settlement_needs_distinct_tu_and_ts_mapping(db, chart) -> Non
         db,
         chart,
         {
-            "output_tax_settled": {"vat-std": chart.ids["ts"]},
-            "output_tax_unsettled": {"vat-std": chart.ids["ts"]},
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
         },
     )
     # appended rows must come strictly after the latest one
@@ -441,13 +430,17 @@ def test_posted_or_waiting_business_dates_block_the_effective_date(db, chart) ->
 def test_withdraw_only_scheduled_rows_in_future_periods(db, chart) -> None:
     good = {
         "billing": {
-            "output_tax_settled": {"vat-std": chart.ids["ts"]},
-            "output_tax_unsettled": {"vat-std": chart.ids["tu"]},
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["tu"]}},
         }
     }
     _schedule(db, chart, date(2027, 1, 1), "on_settlement", good)
     cmd = WithdrawOutputTaxTiming
-    kwargs = {"catalogues": _registry(), "idempotency_expires_at": None}
+    kwargs = {
+        "catalogues": _registry(),
+        "tax_keys": TAX,
+        "idempotency_expires_at": None,
+    }
     _refused(
         "tax_timing_not_withdrawable",
         withdraw_output_tax_timing,
@@ -484,8 +477,8 @@ def test_withdraw_only_scheduled_rows_in_future_periods(db, chart) -> None:
 def test_repointing_a_deferred_account_with_a_balance_is_refused(db, chart) -> None:
     good = {
         "billing": {
-            "output_tax_settled": {"vat-std": chart.ids["ts"]},
-            "output_tax_unsettled": {"vat-std": chart.ids["tu"]},
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["tu"]}},
         }
     }
     _schedule(db, chart, date(2027, 1, 1), "on_settlement", good)
@@ -522,9 +515,236 @@ def test_repointing_a_deferred_account_with_a_balance_is_refused(db, chart) -> N
         posted_at=NOW,
     )
     moved = {
-        "output_tax_settled": {"vat-std": chart.ids["ts"]},
-        "output_tax_unsettled": {"vat-std": chart.ids["payable"]},
+        "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+        "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["payable"]}},
     }
     _refused("deferred_tax_balance_open", _save, db, chart, moved)
-    removed = {"output_tax_settled": {"vat-std": chart.ids["ts"]}}
+    removed = {"output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}}}
     _refused("tax_timing_mapping_conflict", _save, db, chart, removed)
+
+
+# ---- R1 fix-up ---------------------------------------------------------------------
+
+
+def test_rule_map_is_namespaced_by_key_name(db, chart) -> None:
+    # a treatment_code fallback is savable and never read as a tax code id
+    rules = {
+        "output_tax_settled": {"treatment_code": {"zero_rated": chart.ids["ts"]}},
+        "cash": {"source": {"*": chart.ids["ar"]}},
+    }
+    _save(db, chart, rules)
+    # the same value under the two namespaces is two different entries
+    both = {
+        "output_tax_settled": {
+            "tax_code_id": {"vat-std": chart.ids["ts"]},
+            "treatment_code": {"vat-std": chart.ids["ts"]},
+        }
+    }
+    _save(db, chart, both)
+    _refused(
+        "rule_key_invalid",
+        _save,
+        db,
+        chart,
+        {"revenue": {"not_a_key": {"*": chart.ids["rev"]}}},
+    )
+    _refused(
+        "rule_key_invalid",
+        _save,
+        db,
+        chart,
+        {"receivable": {"revenue_class": {"*": chart.ids["ar"]}}},
+    )
+    _refused(
+        "rule_key_invalid",
+        _save,
+        db,
+        chart,
+        {"revenue": chart.ids["rev"]},  # a keyed role cannot be a bare id
+    )
+    # tax namespace: only tax_code_id values are checked against the tax module
+    _refused(
+        "unknown_tax_code",
+        _save,
+        db,
+        chart,
+        {"output_tax_settled": {"tax_code_id": {"unknown": chart.ids["ts"]}}},
+    )
+
+
+def test_deferred_and_due_maps_do_not_collide_across_key_namespaces(db, chart) -> None:
+    # TU on treatment_code "x" and TS on tax_code_id "x" are different keys
+    both = {
+        "billing": {
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"treatment_code": {"vat-std": chart.ids["tu"]}},
+        }
+    }
+    _refused(
+        "tax_timing_mapping_conflict",
+        _schedule,
+        db,
+        chart,
+        date(2027, 1, 1),
+        "on_settlement",
+        both,
+    )
+
+
+def test_timing_setting_never_inherits() -> None:
+    assert OUTPUT_TAX_TIMING.inherits is False
+
+
+def test_withdraw_can_carry_the_rules_that_must_go_with_it(db, chart) -> None:
+    good = {
+        "billing": {
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["tu"]}},
+        }
+    }
+    _schedule(db, chart, date(2027, 1, 1), "on_settlement", good)
+    base = {
+        "catalogues": _registry(),
+        "tax_keys": TAX,
+        "idempotency_expires_at": None,
+        "scope": chart.scope,
+    }
+    # without the override the withdrawal is refused: a TU mapping would remain
+    _refused(
+        "tu_mapping_without_settlement_timing",
+        withdraw_output_tax_timing,
+        db,
+        command=WithdrawOutputTaxTiming(date(2027, 1, 1), "undo", "user:f"),
+        idempotency_key="n5a",
+        **base,
+    )
+    rows = withdraw_output_tax_timing(
+        db,
+        command=WithdrawOutputTaxTiming(
+            date(2027, 1, 1),
+            "undo",
+            "user:f",
+            rules={
+                "billing": {
+                    "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}}
+                }
+            },
+        ),
+        idempotency_key="n5b",
+        **base,
+    )
+    assert rows == [{"effective_from": "2000-01-01", "timing": "at_issue"}]
+    stored = resolve(db, rules_spec("billing"), scope=SettingScope.tenant(TENANT))
+    assert "output_tax_unsettled" not in stored
+
+
+def _baseline(db, chart, rows, rules=None, key=None):
+    return set_output_tax_timing_baseline(
+        db,
+        scope=chart.scope,
+        command=SetOutputTaxTimingBaseline(
+            tuple(rows), "seed", "user:ops", rules=rules
+        ),
+        catalogues=_registry(),
+        tax_keys=TAX,
+        idempotency_key=key or f"base:{next(_n)}",
+        idempotency_expires_at=None,
+    )
+
+
+def test_baseline_replaces_the_list_only_while_no_intake_row_exists(db, chart) -> None:
+    good = {
+        "billing": {
+            "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}},
+            "output_tax_unsettled": {"tax_code_id": {"vat-std": chart.ids["tu"]}},
+        }
+    }
+    # a history-floor start is not a future period: only the baseline path allows it
+    rows = _baseline(db, chart, [(date(2000, 1, 1), "on_settlement")], good, key="b1")
+    assert rows == [{"effective_from": "2000-01-01", "timing": "on_settlement"}]
+    assert _timing(db) == rows
+    assert (
+        resolve(db, rules_spec("billing"), scope=SettingScope.tenant(TENANT))
+        == good["billing"]
+    )
+    # contradictory with the supplied mapping, or malformed, is refused
+    _refused(
+        "tax_timing_mapping_conflict",
+        _baseline,
+        db,
+        chart,
+        [(date(2000, 1, 1), "on_settlement")],
+        {
+            "billing": {
+                "output_tax_settled": {"tax_code_id": {"vat-std": chart.ids["ts"]}}
+            }
+        },
+    )
+    _refused(
+        "tax_timing_invalid",
+        _baseline,
+        db,
+        chart,
+        [(date(2001, 1, 1), "at_issue"), (date(2000, 1, 1), "at_issue")],
+    )
+    # any intake row (even received) closes the path
+    db.add(
+        PostingIntakeRow(
+            tenant_id=TENANT,
+            owner="billing",
+            document_kind="accounting_fact",
+            document_id="f9",
+            version="1",
+            source_fingerprint="a" * 64,
+            consequence_digest="b" * 64,
+            partition_key="p",
+            sequence=["1"],
+            occurred_at=NOW,
+            committed_at=NOW,
+            business_date=date(2026, 12, 1),
+            currency="NGN",
+            minor_units=2,
+            disposition="post",
+            payload={},
+        )
+    )
+    db.flush()
+    _refused(
+        "baseline_not_allowed_intake_exists",
+        _baseline,
+        db,
+        chart,
+        [(date(2000, 1, 1), "at_issue")],
+    )
+
+
+def test_received_rows_also_block_an_effective_date(db, chart) -> None:
+    db.add(
+        PostingIntakeRow(
+            tenant_id=TENANT,
+            owner="billing",
+            document_kind="accounting_fact",
+            document_id="f8",
+            version="1",
+            source_fingerprint="a" * 64,
+            consequence_digest="b" * 64,
+            partition_key="p",
+            sequence=["1"],
+            occurred_at=NOW,
+            committed_at=NOW,
+            business_date=date(2027, 1, 20),
+            currency="NGN",
+            minor_units=2,
+            disposition="post",
+            payload={},
+        )
+    )
+    db.flush()
+    _refused(
+        "tax_timing_not_future_period_start",
+        _schedule,
+        db,
+        chart,
+        date(2027, 1, 1),
+        "at_issue",
+    )

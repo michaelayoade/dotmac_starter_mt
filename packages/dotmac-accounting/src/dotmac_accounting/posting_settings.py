@@ -123,24 +123,54 @@ def _validate_rules_shape(value: object) -> None:
     normalise_rules(value)
 
 
-def normalise_rules(value: object) -> dict[str, dict[str, str]]:
-    """Shape check: ``{role: {key_value or "*": account_id}}``; ids are UUIDs."""
+def normalise_rules(value: object) -> dict[str, Any]:
+    """Shape check of a rule map; ids are UUIDs, normalised to canonical text.
+
+    ``{role: account_id}`` for a keyless role;
+    ``{role: {key_name: {value | "*": account_id}}}`` for a keyed role.
+    Whether a role is keyed, which key names it allows and whether ``*`` is
+    permitted are catalogue facts, checked by ``posting_config.validate_rules``.
+    Resolution order (A2): the exact value under the line's mapping key, then
+    that key's ``*`` where the role allows a wildcard.
+    """
     from uuid import UUID
 
+    def account(raw: object) -> str:
+        try:
+            return str(UUID(str(raw)))
+        except ValueError as exc:
+            raise ValueError("rule values must be account ids (UUID)") from exc
+
     if not isinstance(value, Mapping):
-        raise ValueError("rules must be an object {role: {key: account_id}}")
-    out: dict[str, dict[str, str]] = {}
-    for role, mapping in value.items():
-        if not isinstance(role, str) or not isinstance(mapping, Mapping) or not mapping:
-            raise ValueError("each role maps to a non-empty object")
-        out[role] = {}
-        for key, account in mapping.items():
-            if not isinstance(key, str) or not key or key != key.strip():
-                raise ValueError("rule keys must be non-empty text")
-            try:
-                out[role][key] = str(UUID(str(account)))
-            except ValueError as exc:
-                raise ValueError("rule values must be account ids (UUID)") from exc
+        raise ValueError("rules must be an object keyed by role")
+    out: dict[str, Any] = {}
+    for role, entry in value.items():
+        if not isinstance(role, str) or not role:
+            raise ValueError("rule roles must be non-empty text")
+        if isinstance(entry, str):
+            out[role] = account(entry)
+            continue
+        if not isinstance(entry, Mapping) or not entry:
+            raise ValueError("each role maps to an account id or {key: {value: id}}")
+        by_key: dict[str, dict[str, str]] = {}
+        for key_name, values in entry.items():
+            if (
+                not isinstance(key_name, str)
+                or not key_name
+                or not isinstance(values, Mapping)
+                or not values
+            ):
+                raise ValueError("a keyed role maps key names to {value: account id}")
+            by_key[key_name] = {}
+            for key_value, raw in values.items():
+                if (
+                    not isinstance(key_value, str)
+                    or not key_value
+                    or key_value != key_value.strip()
+                ):
+                    raise ValueError("rule key values must be non-empty text")
+                by_key[key_name][key_value] = account(raw)
+        out[role] = by_key
     return out
 
 
@@ -219,8 +249,10 @@ OUTPUT_TAX_TIMING: SettingSpec[list[Any]] = SettingSpec(
     description=(
         "Effective-dated list of {effective_from, timing}; timing is at_issue "
         "or on_settlement. The regime in force on a document's issue date "
-        "applies to it. Written only through the schedule command."
+        "applies to it. Written only through the schedule command. Never "
+        "inherited: a platform row must not answer for a tenant's periods."
     ),
+    inherits=False,
     validator=_validate_timing_rows,
 )
 OPENING_ITEMS: SettingSpec[str] = SettingSpec(
@@ -288,19 +320,6 @@ JOURNAL_NUMBER_PREFIX: SettingSpec[str] = SettingSpec(
     label="Journal number prefix",
     validator=_validate_prefix,
 )
-RULES_DUAL_CONTROL: SettingSpec[bool] = SettingSpec(
-    domain=DOMAIN,
-    key="rules_dual_control",
-    value_type=SettingValueType.boolean,
-    default=False,
-    label="Dual control on posting-rule changes",
-    description=(
-        "Optional, off by default (no compulsory two-person control). The "
-        "enforcement mechanism is not yet decided: while on, the rule and "
-        "timing commands refuse (dual_control_mechanism_undecided)."
-    ),
-)
-
 STATIC_SPECS: Final[tuple[SettingSpec[Any], ...]] = (
     POSTING_TIMEZONE,
     CLOSED_PERIOD_POLICY,
@@ -312,7 +331,6 @@ STATIC_SPECS: Final[tuple[SettingSpec[Any], ...]] = (
     RESCAN_BATCH,
     HISTORY_FLOOR,
     JOURNAL_NUMBER_PREFIX,
-    RULES_DUAL_CONTROL,
 )
 
 
@@ -338,6 +356,7 @@ def command_owned_keys(owners: Iterable[str]) -> frozenset[tuple[str, str]]:
     keys = {(str(DOMAIN), OUTPUT_TAX_TIMING.key)}
     for owner in owners:
         keys.add((str(DOMAIN), f"rules.{owner}"))
+        keys.add((str(DOMAIN), f"enabled.{owner}"))
     return frozenset(keys)
 
 
@@ -349,7 +368,6 @@ __all__ = [
     "NEXT_OPEN_PERIOD",
     "ON_SETTLEMENT",
     "OUTPUT_TAX_TIMING",
-    "RULES_DUAL_CONTROL",
     "STATIC_SPECS",
     "command_owned_keys",
     "enabled_spec",

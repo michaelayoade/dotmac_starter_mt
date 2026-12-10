@@ -19,6 +19,9 @@ from typing import Any, Final
 
 from dotmac_accounting.contracts import AccountClass, AccountingError
 from dotmac_accounting.posting_contract import (
+    _KEY_NAME,
+    _ROLE,
+    ISSUE_DATE_KEY,
     ConsequenceLine,
     canonical_json_bytes,
 )
@@ -91,6 +94,8 @@ class RoleCatalogue:
         valid_classes = {c.value for c in AccountClass} | {ANY_CLASS}
         roles: dict[str, RoleSpec] = {}
         for item in raw_roles:
+            if not isinstance(item, Mapping) or "role" not in item:
+                raise CatalogueError("each catalogue role is an object with a role")
             extra = set(item) - {
                 "role",
                 "mapping_keys",
@@ -103,11 +108,16 @@ class RoleCatalogue:
             if extra:
                 raise CatalogueError(f"unknown role field(s): {sorted(extra)}")
             name = str(item["role"])
+            if _ROLE.fullmatch(name) is None:
+                raise CatalogueError(f"role name {name!r} is not a valid wire name")
             classes = frozenset(item["allowed_classes"])
             if not classes or not classes <= valid_classes:
                 raise CatalogueError(f"role {name}: invalid allowed_classes")
             mapping = tuple(item.get("mapping_keys", ()))
             required = tuple(item.get("required_keys", ()))
+            for key in (*mapping, *required):
+                if not isinstance(key, str) or _KEY_NAME.fullmatch(key) is None:
+                    raise CatalogueError(f"role {name}: invalid key name")
             wildcard = bool(item.get("wildcard_allowed", False))
             if wildcard and not mapping:
                 raise CatalogueError(f"role {name}: a keyless role has no wildcard")
@@ -120,6 +130,10 @@ class RoleCatalogue:
                 raise CatalogueError(
                     f"role {name}: tax-phase roles are keyed, no wildcard"
                 )
+            if phase is not None and ISSUE_DATE_KEY not in required:
+                raise CatalogueError(
+                    f"role {name}: a tax-phase role must require {ISSUE_DATE_KEY}"
+                )
             if name in roles:
                 raise CatalogueError(f"role {name} declared twice")
             roles[name] = RoleSpec(
@@ -131,6 +145,12 @@ class RoleCatalogue:
                 meaning=str(item.get("meaning", "")),
                 tax_phase=phase,
             )
+        phased = [r for r in roles.values() if r.tax_phase is not None]
+        for phase_name in ("deferred", "due"):
+            if sum(r.tax_phase == phase_name for r in phased) > 1:
+                raise CatalogueError(f"more than one {phase_name} tax-phase role")
+        if len({tuple(sorted(r.mapping_keys)) for r in phased}) > 1:
+            raise CatalogueError("tax-phase roles must share the same mapping keys")
         return cls(owner=owner, version=version, roles=roles)
 
     def to_data(self) -> dict[str, Any]:
@@ -164,7 +184,20 @@ class RoleCatalogue:
             problems.append("unexpected_key")
         if set(spec.required_keys) - present:
             problems.append("required_key_missing")
+        if ISSUE_DATE_KEY in spec.required_keys:
+            value = dict(line.keys).get(ISSUE_DATE_KEY)
+            if value is not None and not _is_iso_date(value):
+                problems.append("issue_date_invalid")
         return problems
+
+
+def _is_iso_date(value: str) -> bool:
+    from datetime import date
+
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 class RoleCatalogueRegistry:

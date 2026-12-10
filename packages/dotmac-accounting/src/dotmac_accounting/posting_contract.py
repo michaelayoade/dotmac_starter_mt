@@ -28,6 +28,25 @@ the standard library:
    ``ensure_ascii=False`` and ``allow_nan=False``, encoded as UTF-8;
 4. SHA-256, lowercase hex, 64 characters, with no prefix.
 
+The serialisation in step 3 equals RFC 8785 (JCS) of the canonical document:
+object keys are fixed ASCII names, strings use the JCS escaping, and every
+number is an integer bounded by +/-(2**53 - 1) (``amount``) or a small
+``minor_units``, so a JCS implementation in any language produces the same
+bytes. ``digest`` is the SHA-256 of those JCS bytes.
+
+``sequence`` orders posting within one ``partition_key``; it never decides
+exactly-once (identity does). Its parts are compared element-wise by Unicode
+code point; the number of parts is fixed per (owner, document_kind); the
+producer renders fixed-width parts (a canonical instant, zero-padded integers,
+lowercase UUIDs). Unpadded integers would otherwise sort ``"10" < "9"``.
+
+Dispositions: ``post`` (non-empty lines, no reason, no ``opening``);
+``no_posting`` (lines ``[]``, a stable ``reason_code``: there is nothing to
+post, never a hidden movement); ``opening`` (non-empty clearing-form lines
+against the producer's opening-clearing role plus an ``opening`` object). The
+producer never chooses between carried and clearing: the intake applies the
+``opening_items`` setting.
+
 ``source.fingerprint`` is the *producer's* fact digest (it is part of the
 journal source identity). ``digest`` is this message's own digest; the intake
 stores both, so the same identity re-sent with a different ``digest`` is an
@@ -66,6 +85,11 @@ _INSTANT = re.compile(
 )
 _DECIMAL = re.compile(r"^(0|[1-9][0-9]{0,19})(\.[0-9]{1,10})?$")
 
+MAX_AMOUNT: Final = 2**53 - 1
+#: The memo key every tax-phase line carries: the issue date (ISO YYYY-MM-DD) of
+#: the document whose tax it is. It selects the output-VAT regime (section 5.8)
+#: and is never an account-selecting key.
+ISSUE_DATE_KEY: Final = "document_issued_on"
 MAX_LINES: Final = 500
 MAX_KEYS_PER_LINE: Final = 8
 MAX_SEQUENCE_PARTS: Final = 8
@@ -92,7 +116,7 @@ class ContractViolation(AccountingError):
 class Disposition(enum.StrEnum):
     POST = "post"
     NO_POSTING = "no_posting"
-    OPENING_CARRIED = "opening_carried"
+    OPENING = "opening"
 
 
 class IntakeState(enum.StrEnum):
@@ -119,6 +143,9 @@ class RefusalReason(enum.StrEnum):
     UNBALANCED = "unbalanced"
     UNDECLARED_ROLE = "undeclared_role"
     OPENING_AFTER_SEAL = "opening_after_seal"
+    ROLE_KEY_MISMATCH = "role_key_mismatch"
+    NEGATION_MISMATCH = "negation_mismatch"
+    CURRENCY_INCONSISTENT = "currency_inconsistent"
 
 
 class WindowState(enum.StrEnum):
@@ -364,20 +391,27 @@ def _is_int(value: object) -> bool:
 
 
 def _text_ok(value: object, *, maximum: int = MAX_TEXT) -> bool:
-    return (
+    if not (
         isinstance(value, str)
         and 0 < len(value) <= maximum
         and value == value.strip()
         and "\x00" not in value
-    )
+    ):
+        return False
+    try:
+        value.encode("utf-8")  # a lone surrogate cannot be digested
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _instant_ok(value: object) -> bool:
     if not isinstance(value, str) or _INSTANT.fullmatch(value) is None:
         return False
     try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed.astimezone(UTC)  # year 1 with a positive offset overflows
+    except (ValueError, OverflowError):
         return False
     return True
 
@@ -411,7 +445,8 @@ def _fields_exact(
 ) -> None:
     for name in value:
         if name not in allowed:
-            out.append((f"{path}.{name}", "unknown_field"))
+            # Never echo a caller-chosen field name.
+            out.append((f"{path}.<unknown>", "unknown_field"))
     for name in allowed:
         if name not in value:
             out.append((f"{path}.{name}", "missing_field"))
@@ -423,6 +458,13 @@ def validate_payload(payload: object) -> list[tuple[str, str]]:
     Never raises and never echoes a value. An empty list means the payload is
     well-formed (the digest is checked separately by ``from_payload``).
     """
+    try:
+        return _validate_payload(payload)
+    except Exception:
+        return [("$", "invalid_payload")]
+
+
+def _validate_payload(payload: object) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if not isinstance(payload, Mapping):
         return [("$", "not_an_object")]
@@ -465,26 +507,30 @@ def validate_payload(payload: object) -> list[tuple[str, str]]:
     ):
         out.append(("$.exchange_rate", "invalid_exchange_rate"))
     disposition = payload.get("disposition")
-    if "disposition" in payload and disposition not in {d.value for d in Disposition}:
+    if "disposition" in payload and (
+        not isinstance(disposition, str)
+        or disposition not in {d.value for d in Disposition}
+    ):
         out.append(("$.disposition", "invalid_disposition"))
+        disposition = None
     reason = payload.get("reason_code")
     if "reason_code" in payload:
         if reason is not None and (
             not isinstance(reason, str) or _CODE.fullmatch(reason) is None
         ):
             out.append(("$.reason_code", "invalid_reason_code"))
-        if disposition in {"no_posting", "opening_carried"} and reason is None:
+        if disposition == "no_posting" and reason is None:
             out.append(("$.reason_code", "reason_required"))
-        if disposition == "post" and reason is not None:
+        if disposition in {"post", "opening"} and reason is not None:
             out.append(("$.reason_code", "reason_forbidden"))
     if "lines" in payload:
         _check_lines(payload["lines"], out)
-        if (
-            disposition == "post"
-            and isinstance(payload["lines"], list)
-            and not payload["lines"]
-        ):
-            out.append(("$.lines", "lines_required"))
+        lines = payload["lines"]
+        if isinstance(lines, list):
+            if disposition in {"post", "opening"} and not lines:
+                out.append(("$.lines", "lines_required"))
+            if disposition == "no_posting" and lines:
+                out.append(("$.lines", "lines_forbidden"))
     if "exact_negation" in payload:
         if not isinstance(payload["exact_negation"], bool):
             out.append(("$.exact_negation", "not_a_boolean"))
@@ -503,8 +549,10 @@ def validate_payload(payload: object) -> list[tuple[str, str]]:
                     opening["committed_before_seal"], bool
                 ):
                     out.append(("$.opening.committed_before_seal", "not_a_boolean"))
-        if disposition == "opening_carried" and opening is None:
+        if disposition == "opening" and opening is None:
             out.append(("$.opening", "requires_opening"))
+        if disposition in {"post", "no_posting"} and opening is not None:
+            out.append(("$.opening", "opening_forbidden"))
     if "digest" in payload and (
         not isinstance(payload["digest"], str)
         or _HEX64.fullmatch(payload["digest"]) is None
@@ -528,8 +576,12 @@ def _check_lines(lines: object, out: list[tuple[str, str]]) -> None:
             not isinstance(role, str) or _ROLE.fullmatch(role) is None
         ):
             out.append((f"{path}.role", "invalid_role"))
-        if "amount" in line and not _is_int(line["amount"]):
-            out.append((f"{path}.amount", "amount_not_integer_minor_units"))
+        if "amount" in line:
+            amount = line["amount"]
+            if not _is_int(amount) or abs(amount) > MAX_AMOUNT:
+                out.append((f"{path}.amount", "amount_not_integer_minor_units"))
+            elif amount == 0:
+                out.append((f"{path}.amount", "amount_zero"))
         memo = line.get("memo_code")
         if (
             "memo_code" in line
@@ -706,7 +758,12 @@ def consequence_schema_v1() -> dict[str, Any]:
                                 ],
                             },
                         },
-                        "amount": {"type": "integer"},
+                        "amount": {
+                            "type": "integer",
+                            "minimum": -MAX_AMOUNT,
+                            "maximum": MAX_AMOUNT,
+                            "not": {"const": 0},
+                        },
                         "memo_code": {"oneOf": [{"type": "null"}, code]},
                     },
                 },
@@ -736,17 +793,33 @@ def consequence_schema_v1() -> dict[str, Any]:
                     "properties": {
                         "reason_code": {"type": "null"},
                         "lines": {"minItems": 1},
+                        "opening": {"type": "null"},
                     }
                 },
-                "else": {"properties": {"reason_code": {"type": "string"}}},
+            },
+            {
+                "if": {"properties": {"disposition": {"const": "no_posting"}}},
+                "then": {
+                    "properties": {
+                        "reason_code": {"type": "string"},
+                        "lines": {"maxItems": 0},
+                        "opening": {"type": "null"},
+                    }
+                },
+            },
+            {
+                "if": {"properties": {"disposition": {"const": "opening"}}},
+                "then": {
+                    "properties": {
+                        "reason_code": {"type": "null"},
+                        "lines": {"minItems": 1},
+                        "opening": {"type": "object"},
+                    }
+                },
             },
             {
                 "if": {"properties": {"exact_negation": {"const": True}}},
                 "then": {"properties": {"reverses": {"type": "object"}}},
-            },
-            {
-                "if": {"properties": {"disposition": {"const": "opening_carried"}}},
-                "then": {"properties": {"opening": {"type": "object"}}},
             },
         ],
     }
@@ -763,7 +836,7 @@ def schema_digest(schema: Mapping[str, Any] | None = None) -> str:
 #: published schema no longer hashes to it. A change to the schema is a new
 #: schema version (``.v2``), never an edit of this constant.
 SCHEMA_DIGEST_V1: Final = (
-    "2b4fee29a0fb67b175537c9bd21d7f878eb554ae6b9e5648a50ddf0b737978aa"
+    "c5b8095088051ece6e9ce70aeac6136da211a9f2124d135cc3f9ad4c25046713"
 )
 
 
@@ -854,6 +927,8 @@ class PostingIntake(Protocol):
 
 
 __all__ = [
+    "ISSUE_DATE_KEY",
+    "MAX_AMOUNT",
     "MAX_KEYS_PER_LINE",
     "MAX_LINES",
     "SCHEMA_DIGEST_V1",

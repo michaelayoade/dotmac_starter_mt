@@ -664,6 +664,9 @@ INTAKE_REFUSAL_REASONS = (
     "unbalanced",
     "undeclared_role",
     "opening_after_seal",
+    "role_key_mismatch",
+    "negation_mismatch",
+    "currency_inconsistent",
 )
 INTAKE_WINDOW_STATES = ("open", "reconciled", "mismatch")
 
@@ -704,7 +707,7 @@ class PostingIntakeRow(Base):
             _in("state", INTAKE_STATES), name="ck_posting_intake_rows_state"
         ),
         CheckConstraint(
-            _in("disposition", ("post", "no_posting", "opening_carried")),
+            _in("disposition", ("post", "no_posting", "opening")),
             name="ck_posting_intake_rows_disposition",
         ),
         CheckConstraint(

@@ -45,6 +45,7 @@ def _insert(
     state: str = "received",
     waiting: str | None = None,
     refusal: str | None = None,
+    fingerprint: str = "a" * 64,
 ) -> uuid.UUID:
     row = uuid.uuid4()
     conn.execute(
@@ -56,7 +57,7 @@ def _insert(
             "k": kind,
             "d": document,
             "v": "1",
-            "fp": "a" * 64,
+            "fp": fingerprint,
             "cd": "b" * 64,
             "s": state,
             "term": state in {"posted", "no_posting", "refused"},
@@ -149,7 +150,15 @@ def test_state_machine_terminal_states_and_forward_only_waiting(
             with conn.begin():
                 _insert(conn, tenant, document=f"x-{state}", state=state, **kwargs)
     with engine.begin() as conn:
-        _insert(conn, tenant, document="r1", state="refused", refusal="undeclared_role")
+        for index, reason in enumerate(
+            (
+                "undeclared_role",
+                "role_key_mismatch",
+                "negation_mismatch",
+                "currency_inconsistent",
+            )
+        ):
+            _insert(conn, tenant, document=f"r{index}", state="refused", refusal=reason)
     engine.dispose()
 
 
@@ -177,6 +186,24 @@ def test_posted_only_against_its_own_posted_journal(migrated_finance) -> None:
         "UPDATE mod_accounting.posting_intake_rows SET state='no_posting',"
         "journal_id=NULL WHERE id=:i",
         {"i": own},
+    )
+    engine.dispose()
+
+
+def test_posted_binds_the_source_fingerprint(migrated_finance) -> None:
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=True).tenant
+    engine = create_engine(admin_url)
+    with engine.begin() as conn:
+        # same identity as the posted journal, but a different fact digest
+        other = _insert(conn, tenant, document="source", fingerprint="f" * 64)
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_rows SET state='posted',"
+        "journal_id=(SELECT id FROM mod_accounting.journal_entries "
+        "WHERE source_document_id='source'),resolved_at=now() WHERE id=:i",
+        {"i": other},
+        "own posted journal",
     )
     engine.dispose()
 
@@ -274,6 +301,37 @@ def test_windows_are_never_deleted_and_reconciled_summary_is_immutable(
         {"i": window},
         "reconciled window",
     )
+    # a back-dated fact lands in the reconciled day: the difference is recorded
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_windows SET state='mismatch',"
+        "intake_count=2 WHERE id=:i",  # sides still equal: not a mismatch
+        {"i": window},
+        "reconciled window",
+    )
+    _fails(
+        engine,
+        "UPDATE mod_accounting.posting_intake_windows SET state='mismatch',"
+        "intake_count=3,producer_count=9 WHERE id=:i",  # producer evidence edited
+        {"i": window},
+        "reconciled window",
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_windows SET state='mismatch',"
+                "intake_count=3,intake_digest=:d WHERE id=:i"
+            ),
+            {"i": window, "d": "9" * 64},
+        )
+        # a mismatch is not terminal: it can be re-opened
+        conn.execute(
+            text(
+                "UPDATE mod_accounting.posting_intake_windows SET state='open' "
+                "WHERE id=:i"
+            ),
+            {"i": window},
+        )
     _fails(
         engine,
         "DELETE FROM mod_accounting.posting_intake_windows WHERE id=:i",
