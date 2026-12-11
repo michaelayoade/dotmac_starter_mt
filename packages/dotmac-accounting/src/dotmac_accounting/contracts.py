@@ -593,6 +593,34 @@ class SetFrozenPostingSetting:
 
 
 @dataclass(frozen=True, slots=True)
+class PostInReopenedPeriod:
+    """Governed Finance command (design 5.7): post one waiting intake row into a
+    REOPENED period with that period's current reopen token."""
+
+    owner: str
+    document_kind: str
+    document_id: str
+    version: str
+    reopen_token: UUID
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "owner": _required(self.owner, "owner", maximum=60),
+            "document_kind": _required(
+                self.document_kind, "document kind", maximum=120
+            ),
+            "document_id": _required(self.document_id, "document id", maximum=255),
+            "version": _required(self.version, "version", maximum=120),
+            "reopen_token": str(self.reopen_token),
+            "reason": _required(self.reason, "reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class CloseCheck:
     code: str
     passed: bool
@@ -656,6 +684,7 @@ __all__ = [
     "PeriodCloseEvidence",
     "PeriodStatus",
     "RecodeAccount",
+    "PostInReopenedPeriod",
     "PostingConfigRefused",
     "PostingIntakeIncomplete",
     "RetireAccount",

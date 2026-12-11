@@ -18,15 +18,20 @@ here returns ``(count, digest)``.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
 from uuid import UUID
 
+from dotmac_kernel.setting_scopes import SettingScope
 from dotmac_kernel.settings_models import DomainSetting
-from dotmac_kernel.settings_resolver import get_spec
-from sqlalchemy import select
+from dotmac_kernel.settings_resolver import (
+    StrictSettingResolutionError,
+    get_spec,
+    resolve_strict,
+)
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from dotmac_accounting.contracts import PostingIntakeIncomplete
@@ -52,7 +57,7 @@ from dotmac_accounting.posting_health import (
     PostingObservation,
     emit,
 )
-from dotmac_accounting.posting_settings import DOMAIN, POSTING_TIMEZONE
+from dotmac_accounting.posting_settings import DOMAIN, POSTING_TIMEZONE, enabled_spec
 
 GENESIS: Final = "0" * 64
 
@@ -90,43 +95,62 @@ def day_bounds(day: date) -> tuple[datetime, datetime]:
     return start, start + timedelta(days=1)
 
 
-def intake_side(db: Session, tenant_id: UUID, owner: str, day: date) -> tuple[int, str]:
+def _day_filter(tenant_id: UUID, owner: str, day: date) -> tuple[Any, ...]:
     start, end = day_bounds(day)
-    rows = db.scalars(
-        select(PostingIntakeRow).where(
-            PostingIntakeRow.tenant_id == tenant_id,
-            PostingIntakeRow.owner == owner,
-            PostingIntakeRow.occurred_at >= start,
-            PostingIntakeRow.occurred_at < end,
+    return (
+        PostingIntakeRow.tenant_id == tenant_id,
+        PostingIntakeRow.owner == owner,
+        PostingIntakeRow.occurred_at >= start,
+        PostingIntakeRow.occurred_at < end,
+    )
+
+
+def intake_count(db: Session, tenant_id: UUID, owner: str, day: date) -> int:
+    """SQL count of the day's rows (cheap; the chain is computed only when this
+    equals the producer's count)."""
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(PostingIntakeRow)
+            .where(*_day_filter(tenant_id, owner, day))
         )
+        or 0
+    )
+
+
+def intake_side(db: Session, tenant_id: UUID, owner: str, day: date) -> tuple[int, str]:
+    rows = db.scalars(
+        select(PostingIntakeRow).where(*_day_filter(tenant_id, owner, day))
     )
     return chain_digest(_entry(row) for row in rows)
 
 
-def _opening_rows(
-    db: Session, tenant_id: UUID, owner: str, window_ref: str, admission: str
-) -> list[PostingIntakeRow]:
-    rows = db.scalars(
-        select(PostingIntakeRow).where(
-            PostingIntakeRow.tenant_id == tenant_id,
-            PostingIntakeRow.owner == owner,
-            PostingIntakeRow.disposition == "opening",
-        )
+def _seal_filter(tenant_id: UUID, owner: str, window_ref: str) -> tuple[Any, ...]:
+    return (
+        PostingIntakeRow.tenant_id == tenant_id,
+        PostingIntakeRow.owner == owner,
+        PostingIntakeRow.opening_window_ref == window_ref,
+        PostingIntakeRow.opening_admission == "pre_seal",
     )
-    out: list[PostingIntakeRow] = []
-    for row in rows:
-        opening: Any = (row.payload or {}).get("opening") or {}
-        if opening.get("window_ref") == window_ref and (
-            opening.get("admission") == admission
-        ):
-            out.append(row)
-    return out
+
+
+def seal_intake_count(db: Session, tenant_id: UUID, owner: str, window_ref: str) -> int:
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(PostingIntakeRow)
+            .where(*_seal_filter(tenant_id, owner, window_ref))
+        )
+        or 0
+    )
 
 
 def seal_intake_side(
     db: Session, tenant_id: UUID, owner: str, window_ref: str
 ) -> tuple[int, str]:
-    rows = _opening_rows(db, tenant_id, owner, window_ref, "pre_seal")
+    rows = db.scalars(
+        select(PostingIntakeRow).where(*_seal_filter(tenant_id, owner, window_ref))
+    )
     return chain_digest(_entry(row) for row in rows)
 
 
@@ -151,28 +175,54 @@ def _observe(
     )
 
 
-def _settled(day: date, settle_seconds: int, now: datetime) -> bool:
-    return now >= day_bounds(day)[1] + timedelta(seconds=settle_seconds)
+#: A side that lags its producer for longer than this is an alarm; until then the
+#: rows are still arriving (relay backlog, a late T2 batch) and nothing is raised.
+STALE_AFTER: Final = timedelta(hours=1)
 
 
-def _next_state(
+@dataclass(frozen=True, slots=True)
+class SideDecision:
+    state: str
+    reconciled_at: datetime | None
+    digest: str
+    #: ``None`` raises nothing; otherwise the reason code of the alarm.
+    alarm: str | None
+
+
+def decide_side(
+    *,
     old_state: str,
     old_reconciled_at: datetime | None,
-    intake: tuple[int, str],
+    old_digest: str,
+    count: int,
+    chain: Callable[[], tuple[int, str]],
     producer: tuple[int, str] | None,
-    *,
-    settled: bool,
+    stale: bool,
     now: datetime,
-) -> tuple[str, datetime | None]:
+) -> SideDecision:
+    """Count first (SQL); compute the chain only when the counts are equal.
+
+    ``intake < producer`` is arrival lag: ``open`` with no alarm until stale (a
+    reconciled day that falls behind becomes ``mismatch``, the trigger allows no
+    other move, but still alarms only when stale). ``intake > producer`` or equal
+    counts with different chains is a real mismatch.
+    """
     if producer is None:
-        return ("open" if old_state == "open" else old_state), old_reconciled_at
-    if intake == producer:
-        if old_state == "reconciled":
-            return "reconciled", old_reconciled_at
-        return "reconciled", now
-    if old_state in {"reconciled", "mismatch"} or settled:
-        return "mismatch", old_reconciled_at
-    return "open", old_reconciled_at
+        return SideDecision(old_state, old_reconciled_at, old_digest, None)
+    producer_count, producer_digest = producer
+    if count < producer_count:
+        state = "mismatch" if old_state in {"reconciled", "mismatch"} else "open"
+        return SideDecision(
+            state, old_reconciled_at, old_digest, "lagging_stale" if stale else None
+        )
+    if count > producer_count:
+        return SideDecision("mismatch", old_reconciled_at, old_digest, "intake_ahead")
+    _, digest = chain()
+    if digest == producer_digest:
+        reconciled_at = old_reconciled_at if old_state == "reconciled" else now
+        return SideDecision("reconciled", reconciled_at, digest, None)
+    reason = "duplicate_sequence" if digest == DUPLICATE_SEQUENCE_DIGEST else "digest"
+    return SideDecision("mismatch", old_reconciled_at, digest, reason)
 
 
 def refresh_window(
@@ -186,37 +236,42 @@ def refresh_window(
     now: datetime,
     health: PostingHealthSink | None,
 ) -> WindowState:
-    """Recompute the intake side of ``window``, apply ``producer`` (or keep its
-    stored producer side) and move its state. Emits an observation on mismatch."""
-    intake = intake_side(db, tenant_id, owner, window.window_date)
+    """Re-evaluate ``window`` against ``producer`` (or its stored producer side).
+    A SQL count decides first; the chain is read only when the counts match."""
+    day = window.window_date
     if producer is None and window.producer_count is not None:
         producer = (window.producer_count, window.producer_digest or GENESIS)
-    state, reconciled_at = _next_state(
-        window.state,
-        window.reconciled_at,
-        intake,
-        producer,
-        settled=_settled(window.window_date, settle_seconds, now),
+    count = intake_count(db, tenant_id, owner, day)
+    closes_at = day_bounds(day)[1] + timedelta(seconds=settle_seconds)
+    decision = decide_side(
+        old_state=window.state,
+        old_reconciled_at=window.reconciled_at,
+        old_digest=window.intake_digest,
+        count=count,
+        chain=lambda: intake_side(db, tenant_id, owner, day),
+        producer=producer,
+        stale=now >= closes_at + STALE_AFTER,
         now=now,
     )
-    window.intake_count, window.intake_digest = intake
+    window.intake_count = count
+    window.intake_digest = decision.digest
     if producer is not None:
         window.producer_count, window.producer_digest = producer
-    window.state = state
-    window.reconciled_at = reconciled_at
+    window.state = decision.state
+    window.reconciled_at = decision.reconciled_at
     window.last_checked_at = now
     window.updated_at = now
     db.flush()
-    if state == "mismatch":
+    if decision.alarm is not None:
         _observe(
             health,
             ObservationCode.WINDOW_MISMATCH,
             tenant_id,
             owner,
-            f"window:{owner}:{window.window_date.isoformat()}",
-            {"window_date": window.window_date.isoformat()},
+            f"window:{owner}:{day.isoformat()}",
+            {"window_date": day.isoformat(), "reason": decision.alarm},
         )
-    return WindowState(state)
+    return WindowState(decision.state)
 
 
 def get_window(
@@ -350,34 +405,40 @@ def refresh_seal(
     now: datetime,
     health: PostingHealthSink | None,
 ) -> WindowState:
-    intake = seal_intake_side(db, tenant_id, seal.owner, seal.window_ref)
-    producer = (seal.producer_count, seal.producer_digest)
-    state, reconciled_at = _next_state(
-        seal.state, seal.reconciled_at, intake, producer, settled=True, now=now
+    count = seal_intake_count(db, tenant_id, seal.owner, seal.window_ref)
+    decision = decide_side(
+        old_state=seal.state,
+        old_reconciled_at=seal.reconciled_at,
+        old_digest=seal.intake_digest,
+        count=count,
+        chain=lambda: seal_intake_side(db, tenant_id, seal.owner, seal.window_ref),
+        producer=(seal.producer_count, seal.producer_digest),
+        stale=now >= aware(seal.created_at) + STALE_AFTER,
+        now=now,
     )
-    seal.intake_count, seal.intake_digest = intake
-    seal.state = state
-    seal.reconciled_at = reconciled_at
+    seal.intake_count = count
+    seal.intake_digest = decision.digest
+    seal.state = decision.state
+    seal.reconciled_at = decision.reconciled_at
     seal.last_checked_at = now
     seal.updated_at = now
     db.flush()
-    if state == "mismatch":
+    if decision.alarm is not None:
         _observe(
             health,
             ObservationCode.OPENING_SEAL_MISMATCH,
             tenant_id,
             seal.owner,
             f"seal:{seal.owner}:{seal.window_ref}",
-            {"window_ref": seal.window_ref},
+            {"window_ref": seal.window_ref, "reason": decision.alarm},
         )
-    return WindowState(state)
+    return WindowState(decision.state)
 
 
 def admission_of(row: PostingIntakeRow) -> tuple[str, OpeningAdmission] | None:
-    opening: Any = (row.payload or {}).get("opening")
-    if not opening:
+    if row.opening_window_ref is None or row.opening_admission is None:
         return None
-    return str(opening["window_ref"]), OpeningAdmission(opening["admission"])
+    return row.opening_window_ref, OpeningAdmission(row.opening_admission)
 
 
 # ---- close guard -----------------------------------------------------------
@@ -426,7 +487,21 @@ def _owners(db: Session, tenant_id: UUID) -> list[str]:
                 DomainSetting.key.like("enabled.%"),
             )
         ):
-            owners.add(str(key).removeprefix("enabled."))
+            owner = str(key).removeprefix("enabled.")
+            # an ``enabled=false`` row alone (a seeded default) must not block a
+            # close (R2 Q9): only a currently enabled owner is in scope
+            try:
+                on = bool(
+                    resolve_strict(
+                        db,
+                        enabled_spec(owner),
+                        scope=SettingScope.tenant(tenant_id),
+                    )
+                )
+            except StrictSettingResolutionError:
+                on = False
+            if on:
+                owners.add(owner)
     return sorted(owners)
 
 
@@ -443,6 +518,15 @@ def period_utc_days(
         days.append(day)
         day += timedelta(days=1)
     return days
+
+
+def settings_adopted() -> bool:
+    return _settings_adopted()
+
+
+def intake_owners(db: Session, tenant_id: UUID) -> list[str]:
+    """Owners with an intake row, a window, or ``enabled.<owner>`` currently true."""
+    return _owners(db, tenant_id)
 
 
 def assert_posting_intake_complete(

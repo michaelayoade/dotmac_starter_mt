@@ -111,6 +111,35 @@ def check_enable_guard(
         raise PostingConfigRefused("source_before_projection_floor", f"facts={outside}")
 
 
+def _freeze_timezone(
+    db: Session, scope: TenantScope, command: SetPostingEnabled
+) -> None:
+    """Write the resolved zone into ``posting_timezone`` when it is empty (R2 F4),
+    so the ledger's business dates stop depending on the display preference."""
+    from dotmac_kernel.setting_scopes import SettingScope
+    from dotmac_kernel.settings_resolver import resolve_strict
+
+    from dotmac_accounting.posting_runtime import (
+        resolve_display_timezone_name,
+    )
+
+    if str(
+        resolve_strict(db, POSTING_TIMEZONE, scope=SettingScope.tenant(scope.tenant_id))
+    ):
+        return
+    upsert_by_key(
+        db,
+        DOMAIN,
+        POSTING_TIMEZONE.key,
+        resolve_display_timezone_name(db, scope.tenant_id),
+        tenant_id=scope.tenant_id,
+        changed_by=SettingChangeContext(
+            actor_party_id=command.actor_party_id,
+            reason=f"frozen at enable [actor={command.actor}]",
+        ),
+    )
+
+
 def _lock_tenant(db: Session, scope: TenantScope) -> None:
     from dotmac_accounting.service import _tenant_lock
 
@@ -136,6 +165,7 @@ def set_posting_enabled(
     def operation(session: Session) -> Mapping[str, object]:
         _lock_tenant(session, scope)
         if command.enabled:
+            _freeze_timezone(session, scope, command)
             check_enable_guard(
                 session,
                 scope,
@@ -174,6 +204,7 @@ def set_frozen_posting_setting(
     *,
     scope: TenantScope,
     command: SetFrozenPostingSetting,
+    catalogues: RoleCatalogueRegistry,
     idempotency_key: str,
     idempotency_expires_at: datetime | None,
 ) -> str:
@@ -185,6 +216,10 @@ def set_frozen_posting_setting(
 
     def operation(session: Session) -> Mapping[str, object]:
         _lock_tenant(session, scope)
+        # enabling checked these values; changing them while an owner is enabled
+        # (even with zero rows) would undo that check (R2 F5)
+        if any_owner_enabled(session, scope, catalogues):
+            raise PostingConfigRefused("setting_frozen_owner_enabled", key)
         if session.scalar(
             select(PostingIntakeRow.id)
             .where(PostingIntakeRow.tenant_id == scope.tenant_id)

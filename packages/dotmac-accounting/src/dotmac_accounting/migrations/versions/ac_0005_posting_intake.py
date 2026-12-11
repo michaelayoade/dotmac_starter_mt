@@ -141,6 +141,8 @@ _ROW_GUARD = """
              OR NEW.reverses_version IS DISTINCT FROM OLD.reverses_version
              OR NEW.exact_negation<>OLD.exact_negation
              OR NEW.payload IS DISTINCT FROM OLD.payload
+             OR NEW.opening_window_ref IS DISTINCT FROM OLD.opening_window_ref
+             OR NEW.opening_admission IS DISTINCT FROM OLD.opening_admission
              OR NEW.received_at<>OLD.received_at THEN
             RAISE EXCEPTION USING ERRCODE='integrity_constraint_violation', MESSAGE='posting intake evidence is immutable';
           END IF;
@@ -297,6 +299,8 @@ def upgrade() -> None:
             "exact_negation", sa.Boolean(), nullable=False, server_default=sa.false()
         ),
         sa.Column("payload", postgresql.JSONB(), nullable=False),
+        sa.Column("opening_window_ref", sa.String(255)),
+        sa.Column("opening_admission", sa.String(16)),
         sa.Column("state", sa.String(16), nullable=False, server_default="received"),
         sa.Column("waiting_reason", sa.String(32)),
         sa.Column("refusal_reason", sa.String(40)),
@@ -396,6 +400,12 @@ def upgrade() -> None:
         "ix_posting_intake_rows_due",
         _ROWS,
         ["tenant_id", "state", "next_attempt_at"],
+        schema=_SCHEMA,
+    )
+    op.create_index(
+        "ix_posting_intake_rows_opening",
+        _ROWS,
+        ["tenant_id", "owner", "opening_window_ref", "opening_admission"],
         schema=_SCHEMA,
     )
     op.create_index(

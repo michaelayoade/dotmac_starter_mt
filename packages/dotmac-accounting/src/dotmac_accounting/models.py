@@ -769,6 +769,13 @@ class PostingIntakeRow(Base):
             "state",
             "next_attempt_at",
         ),
+        Index(
+            "ix_posting_intake_rows_opening",
+            "tenant_id",
+            "owner",
+            "opening_window_ref",
+            "opening_admission",
+        ),
         Index("ix_posting_intake_rows_business_date", "tenant_id", "business_date"),
         schema_table_args(SCHEMA),
     )
@@ -802,6 +809,10 @@ class PostingIntakeRow(Base):
         Boolean, nullable=False, default=False, server_default=sa.false()
     )
     payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    #: Set at insert for ``opening`` rows (immutable evidence copied from the
+    #: payload), so seal reconciliation counts with an index, not a payload scan.
+    opening_window_ref: Mapped[str | None] = mapped_column(String(255))
+    opening_admission: Mapped[str | None] = mapped_column(String(16))
     state: Mapped[str] = mapped_column(
         String(16), nullable=False, default="received", server_default="received"
     )

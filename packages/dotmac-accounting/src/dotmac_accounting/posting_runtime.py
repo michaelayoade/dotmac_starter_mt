@@ -93,7 +93,12 @@ class WindowSummaryLike(Protocol):
 @runtime_checkable
 class WindowSummarySource(Protocol):
     """Per-owner read port the composition registers (the producer's own
-    window summary function). ``None`` when the day is unavailable."""
+    window summary function).
+
+    Contract (R2 F8): for EVERY settled UTC day at or after ``history_floor`` the
+    producer returns a summary, ``(0, CHAIN_SEED)`` when it has no consequences
+    that day (pre-projection days have none). It returns ``None`` only for a day
+    it has not settled yet. A permanently ``None`` day would hold a close open."""
 
     def __call__(
         self, db: Session, scope: Any, *, window_date: date
@@ -178,7 +183,7 @@ class PostingRuntime:
     """What the engine needs from the assembly."""
 
     catalogues: RoleCatalogueRegistry
-    health: PostingHealthSink | None = None
+    health: PostingHealthSink
     clock: Callable[[], datetime] = _utc_now
     projection: ProjectionFloorPort | None = None
     window_sources: Mapping[str, WindowSummarySource] = field(default_factory=dict)
@@ -205,23 +210,37 @@ def _read(db: Session, spec: Any, tenant_id: UUID) -> Any:
 
 
 def effective_timezone(db: Session, tenant_id: UUID) -> ZoneInfo:
-    """``posting_timezone``, else the tenant display timezone. Raises
-    ``posting_timezone_unset`` when neither resolves."""
+    """The STORED ``posting_timezone``. There is no fallback: a ledger date must
+    not follow a UI preference that can change at any time (R2 F4). Enabling an
+    owner writes the resolved zone into the setting; until then this raises
+    ``posting_timezone_unset``."""
     configured = str(_read(db, POSTING_TIMEZONE, tenant_id))
-    if configured:
-        return ZoneInfo(configured)
-    try:
-        from dotmac_kernel.settings_models import SettingDomain
-        from dotmac_kernel.settings_resolver import get_spec
+    if not configured:
+        raise PostingConfigRefused("posting_timezone_unset")
+    return ZoneInfo(configured)
 
-        name = resolve_strict(
-            db,
-            get_spec(SettingDomain.display, "timezone"),
-            scope=SettingScope.tenant(tenant_id),
+
+def resolve_display_timezone_name(db: Session, tenant_id: UUID) -> str:
+    """Used ONLY by the enable command to seed ``posting_timezone`` from the
+    tenant's display timezone once. Raises ``posting_timezone_unset``."""
+    from dotmac_kernel.settings_models import SettingDomain
+    from dotmac_kernel.settings_resolver import (
+        StrictSettingResolutionError,
+        get_spec,
+    )
+
+    try:
+        name = str(
+            resolve_strict(
+                db,
+                get_spec(SettingDomain.display, "timezone"),
+                scope=SettingScope.tenant(tenant_id),
+            )
         )
-        return ZoneInfo(str(name))
-    except Exception as exc:
+        ZoneInfo(name)
+    except (StrictSettingResolutionError, KeyError, ValueError, OSError) as exc:
         raise PostingConfigRefused("posting_timezone_unset") from exc
+    return name
 
 
 def load_settings(db: Session, tenant_id: UUID) -> PostingSettings:
@@ -259,6 +278,7 @@ __all__ = [
     "ProjectionFloorPort",
     "UnprojectedFact",
     "effective_timezone",
+    "resolve_display_timezone_name",
     "is_enabled",
     "load_settings",
     "read_rules",

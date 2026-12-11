@@ -48,6 +48,9 @@ class ObservationCode(enum.StrEnum):
     FX_UNSUPPORTED = "posting_fx_unsupported"
     #: A summary read through a producer port failed validation (code only).
     SUMMARY_INVALID = "posting_summary_invalid"
+    #: One row (or seal pull) raised an unexpected error; it was rolled back,
+    #: backed off and the pass carried on. Detail names the exception class only.
+    ROW_ERROR = "posting_row_error"
     #: Rows have waited beyond the stale threshold (they still retry).
     WAITING_STALE = "posting_waiting_stale"
 

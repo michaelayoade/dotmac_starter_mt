@@ -26,6 +26,7 @@ from dotmac_accounting.contracts import (
     PeriodCloseEvidence,
     PostingConfigRefused,
     PostingIntakeIncomplete,
+    PostInReopenedPeriod,
     SavePostingRules,
     SetFrozenPostingSetting,
     SetOutputTaxTimingBaseline,
@@ -87,6 +88,7 @@ from dotmac_accounting.service import (
     soft_close_period,
 )
 from dotmac_kernel.jobs import resolve_job_handler
+from dotmac_kernel.setting_scopes import SettingScope
 from dotmac_kernel.settings_resolver import SettingChangeContext, upsert_by_key
 from sqlalchemy import func, select
 
@@ -189,6 +191,7 @@ class Env:
             self.db,
             scope=self.scope,
             command=SetFrozenPostingSetting(key, value, "setup", "user:finance"),
+            catalogues=_registry(),
             idempotency_key=_key("frozen"),
             idempotency_expires_at=None,
         )
@@ -774,29 +777,36 @@ def test_reopened_period_needs_its_token(env: Env) -> None:
     )
     held = env.receive(invoice("f1", "1", occurred="2026-12-20T10:00:00.000000Z"))
     assert held.waiting_reason is WaitingReason.PERIOD_NOT_OPEN
-    wrong = post_in_reopened_period(
-        env.db,
-        env.scope,
-        env.rt,
-        owner="billing",
-        document_kind="accounting_fact",
-        document_id="f1",
-        version="1",
-        reopen_token=UUID(int=1),
-    )
+
+    def reopen(token: UUID):
+        return post_in_reopened_period(
+            env.db,
+            env.scope,
+            env.rt,
+            command=PostInReopenedPeriod(
+                owner="billing",
+                document_kind="accounting_fact",
+                document_id="f1",
+                version="1",
+                reopen_token=token,
+                reason="late supplier invoice",
+                actor="user:finance",
+            ),
+            idempotency_key=_key("reopen"),
+            idempotency_expires_at=None,
+        )
+
+    wrong = reopen(UUID(int=1))
     assert wrong.state is IntakeState.WAITING
     token = env.db.get(models.FiscalPeriod, period.id).reopen_token
-    right = post_in_reopened_period(
-        env.db,
-        env.scope,
-        env.rt,
-        owner="billing",
-        document_kind="accounting_fact",
-        document_id="f1",
-        version="1",
-        reopen_token=token,
-    )
+    right = reopen(token)
     assert right.state is IntakeState.POSTED
+    journal = env.db.get(JournalEntry, right.journal_id)
+    assert "reopen_by=user:finance" in journal.approval_reference
+    # the command is governed: a disabled owner is refused
+    env.enable(value=False)
+    with pytest.raises(IntakeNotEnabled):
+        reopen(token)
     assert env.row("f1").posting_date == date(2026, 12, 20)
 
 
@@ -876,8 +886,9 @@ def record_seal(env: Env, seal: OpeningSealSummary) -> WindowState:
 def test_carried_seal_reconciles_and_releases_pre_seal_rows(carried: Env) -> None:
     rows = [_opening("o1", "1", "pre_seal"), _opening("o2", "2", "pre_seal")]
     carried.receive(rows[0])
-    state = record_seal(carried, _seal(carried, rows=rows))  # one row still in flight
-    assert state == WindowState.MISMATCH
+    state = record_seal(carried, _seal(carried, rows=rows))  # one row in flight
+    assert state == WindowState.OPEN  # arrival lag is not an alarm
+    assert carried.health.observations == []
     carried.receive(rows[1])  # the late row reconciles the seal
     assert (
         carried.row("o1").state == "no_posting"
@@ -1003,7 +1014,9 @@ def test_close_guard_is_inert_for_a_tenant_that_never_used_the_intake(
     db, chart
 ) -> None:
     env_ = Env(db, chart, RecordingHealthSink())
-    _close_dec(env_)  # no owner, no rows, no windows: unchanged behaviour
+    _close_dec(
+        env_, windows=False
+    )  # no owner, no rows, no windows: unchanged behaviour
 
 
 def test_stale_reconciled_window_blocks_a_close(env: Env) -> None:
@@ -1080,6 +1093,12 @@ def test_enable_guard(db, chart) -> None:
 
 def test_frozen_settings_are_refused_once_an_intake_row_exists(env: Env) -> None:
     env.receive(vec("no_posting_lane_neutral"))
+    with pytest.raises(
+        PostingConfigRefused
+    ) as exc:  # enabled: refused even with 0 rows
+        env.frozen("opening_items", "carried")
+    assert exc.value.code == "setting_frozen_owner_enabled"
+    env.enable(value=False)
     with pytest.raises(PostingConfigRefused) as exc:
         env.frozen("opening_items", "carried")
     assert exc.value.code == "setting_frozen_intake_exists"
@@ -1200,8 +1219,9 @@ def test_rescan_pulls_missing_days_in_a_bounded_batch(env: Env) -> None:
     env.window_sources["billing"] = port
     env.clock[0] = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
     assert rescan_windows(env.db, env.scope, env.rt) == 24  # rescan_batch
-    assert port.calls == sorted(port.calls) and len(set(port.calls)) == 24
-    # the next run continues with the days still missing (oldest first)
+    assert port.calls == sorted(port.calls, reverse=True)  # newest missing first
+    assert len(set(port.calls)) == 24
+    # the next run continues with the days still missing (newest first)
     assert rescan_windows(env.db, env.scope, env.rt) == 21
     states = {w.state for w in env.db.scalars(select(PostingIntakeWindow))}
     assert states == {"reconciled"}
@@ -1374,3 +1394,257 @@ def test_a_duplicate_sequence_in_an_intake_side_is_a_mismatch() -> None:
         2,
         DUPLICATE_SEQUENCE_DIGEST,
     )
+
+
+# ---- R2 fix-up -------------------------------------------------------------------
+
+
+def _other_partition(doc: str, seq: str, partition: str) -> dict[str, Any]:
+    logical = copy.deepcopy(invoice(doc, seq))
+    logical.pop("digest")
+    logical["partition_key"] = partition
+    logical["sequence"][1] = partition
+    return seal_payload(logical)
+
+
+def test_f1_one_poisoned_row_does_not_stop_other_partitions(env: Env) -> None:
+    env.save_rules({"receivable": env.chart.ids["ar"]})
+    env.receive(invoice("bad", "1"))
+    env.receive(_other_partition("good", "2", "acct-0009"))
+    env.save_rules(env.rules())
+    env.row("bad").payload = {"corrupt": True}  # a stored payload no parser accepts
+    env.db.flush()
+    env.clock[0] = NOW + timedelta(minutes=10)
+    assert env.retry() == 1  # the pass survives and posts the other partition
+    assert env.row("good").state == "posted" and env.row("bad").state == "waiting"
+    assert env.row("bad").attempts >= 2 and env.row("bad").next_attempt_at is not None
+    errors = [o for o in env.health.observations if o.code is ObservationCode.ROW_ERROR]
+    assert errors and errors[0].detail["exception"] == "ContractViolation"
+    assert "corrupt" not in str(errors[0].detail)
+
+
+def test_f2_arrival_lag_is_open_not_critical_until_stale(env: Env) -> None:
+    one = invoice("f1", "1")
+    env.receive(one)
+    two = invoice("f2", "2", occurred="2026-12-01T12:00:00.000000Z")
+    day = date(2026, 12, 1)
+    env.clock[0] = datetime(2026, 12, 2, 0, 10, tzinfo=UTC)  # settled, not stale
+    assert _reconcile(env, _day_summary(env, day, [one, two])) == WindowState.OPEN
+    assert env.health.observations == []  # the second row is still on its way
+    env.clock[0] = datetime(2026, 12, 2, 4, 0, tzinfo=UTC)
+    from dotmac_accounting.posting_windows import refresh_window
+
+    window = env.db.scalar(select(PostingIntakeWindow))
+    refresh_window(
+        env.db,
+        tenant_id=TENANT,
+        owner="billing",
+        window=window,
+        producer=None,
+        settle_seconds=300,
+        now=env.clock[0],
+        health=env.health,
+    )
+    assert ObservationCode.WINDOW_MISMATCH.value in codes(env)  # stale: now an alarm
+    env.receive(two)
+    assert env.db.scalar(select(PostingIntakeWindow)).state == "reconciled"
+
+
+def test_f2_an_intake_ahead_of_its_producer_is_a_mismatch(env: Env) -> None:
+    one = invoice("f1", "1")
+    two = invoice("f2", "2", occurred="2026-12-01T12:00:00.000000Z")
+    env.receive(one)
+    env.receive(two)
+    assert _reconcile(env, _day_summary(env, date(2026, 12, 1), [one])) == (
+        WindowState.MISMATCH
+    )
+    assert env.health.observations[-1].detail["reason"] == "intake_ahead"
+
+
+def test_f2_seal_counting_uses_the_opening_columns(carried: Env) -> None:
+    carried.receive(_opening("o1", "1", "pre_seal"))
+    carried.receive(invoice("f1", "2"))  # not an opening row
+    row = carried.row("o1")
+    assert (row.opening_window_ref, row.opening_admission) == (
+        "window-0001",
+        "pre_seal",
+    )
+    assert carried.row("f1").opening_window_ref is None
+    from dotmac_accounting.posting_windows import seal_intake_count
+
+    assert seal_intake_count(carried.db, TENANT, "billing", "window-0001") == 1
+
+
+def test_f3_a_reversal_before_its_predecessor_waits_and_then_posts(env: Env) -> None:
+    original = invoice("f1", "1")
+    early = env.receive(reverse_of(original, "f2", "2"))  # arrives first
+    assert early.waiting_reason is WaitingReason.PREDECESSOR_PENDING
+    assert env.row("f2").wait_detail["why"] == "predecessor_not_received"
+    env.receive(original)
+    env.clock[0] = NOW + timedelta(minutes=10)
+    env.retry()
+    assert env.row("f2").state == "posted"
+    assert env.row("f1").state == "posted"
+    # the empty-line form (the producer says the predecessor is unprojected) refuses
+    ghost = invoice("g1", "3")
+    refused = env.receive(reverse_of(ghost, "g2", "4", lines=False))
+    assert refused.refusal_reason is RefusalReason.PREDECESSOR_UNPOSTED
+
+
+def test_f4_a_stored_zone_dates_the_rows_and_unset_is_refused_at_load(
+    db, chart
+) -> None:
+    from dotmac_accounting.posting_runtime import effective_timezone
+
+    e = Env(db, chart, RecordingHealthSink())
+    with pytest.raises(PostingConfigRefused) as exc:  # no display fallback
+        effective_timezone(db, TENANT)
+    assert exc.value.code == "posting_timezone_unset"
+    e.frozen("posting_timezone", "Africa/Lagos")
+    e.frozen("functional_currency", "NGN")
+    e.frozen("opening_items", "clearing")
+    e.save_rules(e.rules())
+    e.enable()
+    late = invoice("f1", "1", occurred="2026-12-01T23:30:00.000000Z")
+    e.receive(late)
+    assert e.row("f1").business_date == date(2026, 12, 2)  # Lagos is UTC+1
+
+
+def test_f4_the_display_zone_is_frozen_into_the_setting_at_enable(db, chart) -> None:
+    from dotmac_accounting import posting_runtime
+    from dotmac_accounting.posting_settings import POSTING_TIMEZONE
+    from dotmac_kernel.settings_resolver import resolve
+
+    e = Env(db, chart, RecordingHealthSink())
+    e.frozen("functional_currency", "NGN")
+    e.frozen("opening_items", "clearing")
+    e.save_rules(e.rules())
+    original = posting_runtime.resolve_display_timezone_name
+    posting_runtime.resolve_display_timezone_name = lambda db_, tenant: "Asia/Tokyo"
+    try:
+        e.enable()
+    finally:
+        posting_runtime.resolve_display_timezone_name = original
+    assert resolve(db, POSTING_TIMEZONE, scope=SettingScope.tenant(TENANT)) == (
+        "Asia/Tokyo"
+    )
+
+
+def test_f6_a_disabled_owner_neither_starves_nor_bypasses_the_kill_switch(
+    carried: Env,
+) -> None:
+    rows = [_opening("o1", "1", "pre_seal")]
+    carried.receive(rows[0])
+    carried.enable(value=False)
+    carried.clock[0] = NOW + timedelta(minutes=10)
+    assert carried.retry() == 0
+    # a pushed seal cannot release a disabled owner's rows
+    record_seal(carried, _seal(carried, rows=rows))
+    assert carried.row("o1").state == "waiting"
+    carried.enable()
+    carried.clock[0] = NOW + timedelta(minutes=20)
+    assert carried.retry() == 1 and carried.row("o1").state == "no_posting"
+
+
+def test_f7_jobs_are_an_ok_noop_when_the_intake_is_not_adopted(db, chart) -> None:
+    from dotmac_durable_timers.jobs import JobRunContext
+
+    context = JobRunContext(
+        tenant_id=TENANT,
+        module_code="accounting",
+        job_code="x",
+        generation=1,
+        timer_id=UUID(int=2),
+        idempotency_key="k",
+        attempt=1,
+        scheduled_for=NOW,
+        started_at=NOW,
+    )
+    unbind_posting_runtime()  # nothing bound, nothing enabled: still no dead letter
+    for handler in (retry_waiting_job, rescan_windows_job):
+        outcome = handler(db, chart.scope, context)
+        assert outcome.detail == "intake_not_in_use"
+
+
+def test_f9_a_foreign_draft_or_void_journal_is_a_conflict(env: Env) -> None:
+    from dotmac_accounting.contracts import VoidDraftJournal
+    from dotmac_accounting.service import void_draft_journal
+
+    payload = invoice("d1", "1")
+    draft = _prior_journal(env, payload["source"], posted=False)  # other lines
+    result = env.receive(payload)
+    assert result.refusal_reason is RefusalReason.INTEGRITY_DIGEST_CONFLICT
+    assert env.count(PostingIntakeConflict) == 1
+    assert env.db.get(JournalEntry, draft.id).status is JournalStatus.DRAFT
+    other = invoice("d2", "2")
+    voided = _prior_journal(env, other["source"], posted=False)
+    void_draft_journal(
+        env.db,
+        scope=env.scope,
+        command=VoidDraftJournal(voided.id, "mistake", "a", "b", "ref"),
+        idempotency_key=_key("void"),
+        idempotency_expires_at=None,
+        voided_at=NOW,
+    )
+    assert env.receive(other).refusal_reason is (
+        RefusalReason.INTEGRITY_DIGEST_CONFLICT
+    )
+
+
+def test_f9_a_draft_with_exactly_the_planned_lines_is_posted(env: Env) -> None:
+    preview_ = preview(env.db, env.scope, env.rt, invoice("d3", "1"))
+    payload = invoice("d3", "1")
+    from dotmac_accounting.service import create_journal
+
+    create_journal(
+        env.db,
+        scope=env.scope,
+        command=CreateJournal(
+            number="DRAFT-3",
+            kind=JournalKind.STANDARD,
+            entry_date=date(2026, 12, 1),
+            posting_date=date(2026, 12, 1),
+            currency_code="NGN",
+            exchange_rate=Decimal(1),
+            description="staged by another writer",
+            source=SourceIdentity(
+                "billing",
+                "accounting_fact",
+                "d3",
+                "1",
+                payload["source"]["fingerprint"],
+            ),
+            lines=tuple(
+                JournalLineInput(p.account_id, debit=p.debit, credit=p.credit)
+                for p in preview_.lines
+            ),
+        ),
+        idempotency_key=_key("stage"),
+        idempotency_expires_at=None,
+        recorded_at=NOW,
+    )
+    assert env.receive(payload).state is IntakeState.POSTED
+    assert env.count(JournalEntry) == 1
+
+
+def test_f10_the_runtime_requires_a_health_sink() -> None:
+    with pytest.raises(TypeError):
+        PostingRuntime(catalogues=_registry())  # type: ignore[call-arg]
+
+
+def test_q9_a_disabled_row_alone_does_not_put_an_owner_in_close_scope(env: Env) -> None:
+    from dotmac_accounting.posting_windows import intake_owners
+
+    assert intake_owners(env.db, TENANT) == ["billing"]  # enabled
+    env.enable(value=False)
+    assert intake_owners(env.db, TENANT) == []
+
+
+def test_nit5_a_journal_conflict_records_fact_digests_on_both_sides(env: Env) -> None:
+    payload = invoice("f1", "1")
+    _prior_journal(env, payload["source"], posted=True, fingerprint="9" * 64)
+    env.receive(payload)
+    conflict = env.db.scalar(select(PostingIntakeConflict))
+    assert conflict.subject_kind == "journal"
+    assert conflict.existing_digest == "9" * 64
+    assert conflict.received_digest == payload["source"]["fingerprint"]

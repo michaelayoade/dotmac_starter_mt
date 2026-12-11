@@ -22,7 +22,9 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
 - Add `ac_0005_posting_intake`: `posting_intake_rows`, `posting_intake_windows`.
   No DELETE; the runtime role gets INSERT and a column-limited UPDATE; evidence
   columns are immutable; `posted`, `no_posting` and `refused` are terminal; a
-  row becomes `posted` only against its own POSTED/REVERSED journal. Downgrade
+  row becomes `posted` only against its own POSTED/REVERSED journal (A2 adds one
+  arm: an exact-negation row posts against the reversal journal of the identity
+  it names). Downgrade
   refuses once any row exists.
 - Raise the kernel floor to `>=0.1.0a105` (`resolve_strict`).
 - R1 review fix-up (PR #1225): `amount` is an integer within +/-(2**53 - 1) and
@@ -68,10 +70,25 @@ GAP-7 A2 (same 0.1.0a4): the posting-intake ENGINE. No tag, no publication.
 - Add `posting_health` (assembly-bound `PostingHealthSink`; observations
   `posting_intake_refused`, `posting_intake_conflict`, `posting_payload_rejected`,
   `posting_window_mismatch`, `posting_opening_seal_mismatch`,
-  `posting_fx_unsupported`, `posting_waiting_stale`) and `posting_jobs` (JobSpecs
+  `posting_fx_unsupported`, `posting_waiting_stale`, `posting_summary_invalid`,
+  `posting_row_error`) and `posting_jobs` (JobSpecs
   `posting_intake.retry` every 60 s and `posting_intake.rescan_windows` every
   300 s, `concurrency='single'`, on the manifest).
 - Add the `functional_currency` setting (default empty, fail closed).
+- R2 fix-up: each row, seal pull and day pull runs in its own savepoint (one bad
+  row never stalls the tenant; `posting_row_error`); seal and window counting is
+  SQL-first with indexed `opening_window_ref`/`opening_admission` columns, and
+  arrival lag is `open`, alarming only when stale; a reversal that arrives before
+  its (projected) predecessor waits; enable writes the resolved zone into
+  `posting_timezone` and stored rows keep their business date (no display-zone
+  fallback); frozen settings are refused while any owner is enabled; disabled
+  owners are filtered in SQL and gated on every evaluation path; the jobs are an
+  OK no-op when the intake is not adopted or not in use; rescan is round-robin
+  and fair across owners; a foreign DRAFT with other lines or a VOID journal under
+  an identity is a conflict; the runtime requires a health sink;
+  `post_in_reopened_period` is a governed, idempotent command. A producer's
+  `document_kind` must be at most 80 characters (the journal source identity
+  limit; billing uses `accounting_fact`).
 - ac_0005 (additive, unreleased): `posting_opening_seals`,
   `posting_intake_conflicts` (append-only), and the `posted` guard accepts an
   exact-negation row against the reversal journal of the identity it names.

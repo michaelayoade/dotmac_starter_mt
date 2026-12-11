@@ -31,6 +31,7 @@ from typing import Any
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.transactions import conflict_savepoint
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -50,6 +51,7 @@ from dotmac_accounting.contracts import (
     JournalStatus,
     PeriodStatus,
     PostingConfigRefused,
+    PostInReopenedPeriod,
     ReverseJournal,
     SourceIdentity,
 )
@@ -107,6 +109,7 @@ from dotmac_accounting.posting_settings import (
     timing_in_force,
 )
 from dotmac_accounting.posting_windows import (
+    STALE_AFTER,
     admission_of,
     aware,
     get_seal,
@@ -127,8 +130,6 @@ _TERMINAL = ("posted", "no_posting", "refused")
 _OPEN_STATES = ("received", "waiting")
 #: Most rows one ``retry_due`` pass evaluates.
 RETRY_BATCH = 500
-#: A waiting row older than this raises a stale-waiting observation.
-STALE_AFTER = timedelta(hours=1)
 _BACKOFF_STEP_SECONDS = 60
 _BACKOFF_MAX_SECONDS = 300
 
@@ -189,10 +190,18 @@ class Ctx:
     runtime: PostingRuntime
     settings: PostingSettings
     now: datetime
+    _enabled: dict[str, bool] = field(default_factory=dict)
+    reopen_note: str | None = None
 
     @property
     def tenant_id(self) -> UUID:
         return self.scope.tenant_id
+
+    def is_enabled(self, owner: str) -> bool:
+        """``enabled.<owner>``, read once per owner per pass (the kill switch)."""
+        if owner not in self._enabled:
+            self._enabled[owner] = is_enabled(self.db, self.tenant_id, owner)
+        return self._enabled[owner]
 
 
 def make_ctx(db: Session, scope: TenantScope, runtime: PostingRuntime) -> Ctx:
@@ -541,9 +550,11 @@ def plan_consequence(
         src.version,
     ):
         return _refuse(RefusalReason.NEGATION_MISMATCH, why="reverses_itself")
-    if m.minor_units != currency_exponent(m.currency) or (
-        m.currency == s.functional_currency and m.exchange_rate != Decimal(1)
+    if m.currency == s.functional_currency and (
+        m.minor_units != currency_exponent(m.currency) or m.exchange_rate != Decimal(1)
     ):
+        # a non-functional currency waits fx_unsupported, so a gap in the ISO
+        # exponent table can never become a terminal refusal (R2 nit 3)
         return _refuse(RefusalReason.CURRENCY_INCONSISTENT)
     if m.lines:
         undeclared = catalogue.undeclared_roles(m.lines)
@@ -590,7 +601,11 @@ def plan_consequence(
             return decided
         reverse_target = decided
 
-    business_date = m.business_date_in(s.timezone)
+    # stored rows keep the date they were received under; only a preview
+    # recomputes it (R2 F4)
+    business_date = (
+        row.business_date if row is not None else m.business_date_in(s.timezone)
+    )
     when = _period_plan(ctx, business_date, reopen_token)
     if isinstance(when, Plan):
         return when
@@ -626,6 +641,8 @@ def plan_consequence(
     if refusal is not None:
         return refusal
     approval = f"{rules_approval_reference(owner, rules)};timing@{timing_hash[:12]}"
+    if reopen_token is not None and ctx.reopen_note:
+        approval = f"{approval};{ctx.reopen_note}"[:255]
     scale = Decimal(10) ** -m.minor_units
     journal_lines: list[JournalLineInput] = []
     preview: list[PreviewLine] = []
@@ -723,6 +740,11 @@ def _plan_negation(ctx: Ctx, m: PostingConsequenceV1) -> JournalEntry | Plan:
         journal = _journal_by_identity(ctx.db, ctx.tenant_id, rev)
         if journal is not None and journal.source_fingerprint != rev.fingerprint:
             return _refuse(RefusalReason.PREDECESSOR_UNPOSTED, why="fingerprint")
+    if journal is None and pred is None and m.lines:
+        # Non-empty lines mean the producer DID project the predecessor, so its
+        # consequence will arrive (an unordered at-least-once transport can
+        # deliver the reversal first): wait, never refuse (R2 F3).
+        return _wait(WaitingReason.PREDECESSOR_PENDING, why="predecessor_not_received")
     if journal is None or journal.status not in (
         JournalStatus.POSTED,
         JournalStatus.REVERSED,
@@ -853,6 +875,31 @@ def _record_conflict(
     )
 
 
+def _journal_fingerprint(ctx: Ctx, src: Any) -> str:
+    """Fact digest the journal under this identity carries (both sides of a
+    journal conflict are fact digests, never a mix with the consequence digest)."""
+    journal = _journal_by_identity(ctx.db, ctx.tenant_id, src)
+    return journal.source_fingerprint if journal is not None else src.fingerprint
+
+
+def _draft_matches_plan(ctx: Ctx, draft: JournalEntry, plan: Plan) -> bool:
+    """A DRAFT under the identity may be posted only if its lines are exactly the
+    plan's (account, debit, credit)."""
+    have = sorted(
+        (str(line.account_id), line.debit, line.credit)
+        for line in ctx.db.scalars(
+            select(JournalLine).where(
+                JournalLine.tenant_id == ctx.tenant_id,
+                JournalLine.journal_id == draft.id,
+            )
+        )
+    )
+    want = sorted(
+        (str(line.account_id), line.debit, line.credit) for line in plan.journal_lines
+    )
+    return have == want
+
+
 def _apply(
     ctx: Ctx,
     row: PostingIntakeRow,
@@ -900,11 +947,17 @@ def _apply(
                 plan.approval_reference = reversal.approval_reference
             else:
                 existing = _journal_by_identity(ctx.db, ctx.tenant_id, src)
-                if (
-                    existing is not None
-                    and existing.source_fingerprint != src.fingerprint
+                if existing is not None and (
+                    existing.source_fingerprint != src.fingerprint
+                    or existing.status is JournalStatus.VOID
+                    or (
+                        existing.status is JournalStatus.DRAFT
+                        and not _draft_matches_plan(ctx, existing, plan)
+                    )
                 ):
-                    raise Conflict("journal identity holds a different fact digest")
+                    # a foreign DRAFT with other lines, or a VOID journal: never
+                    # post, never reuse (R2 F9)
+                    raise Conflict("journal identity holds content the plan does not")
                 if existing is not None and existing.status in (
                     JournalStatus.POSTED,
                     JournalStatus.REVERSED,
@@ -952,12 +1005,12 @@ def _apply(
         _record_conflict(
             ctx,
             owner=row.owner,
-            subject_kind="consequence",
+            subject_kind="journal",
             kind=row.document_kind,
             document_id=row.document_id,
             version=row.version,
-            existing_digest=src.fingerprint,
-            received_digest=row.consequence_digest,
+            existing_digest=_journal_fingerprint(ctx, src),
+            received_digest=src.fingerprint,
             existing_state="journal",
         )
         _settle(row, _refuse(RefusalReason.INTEGRITY_DIGEST_CONFLICT), ctx)
@@ -1006,11 +1059,54 @@ def evaluate_row(
     ctx: Ctx, row: PostingIntakeRow, *, reopen_token: UUID | None = None
 ) -> PostingIntakeRow:
     """(Re)evaluate one non-terminal row and write its outcome."""
-    if row.state in _TERMINAL:
-        return row
+    if row.state in _TERMINAL or not ctx.is_enabled(row.owner):
+        return row  # a disabled owner is never evaluated, by any path (kill switch)
     message = PostingConsequenceV1.from_payload(row.payload)
     plan = plan_consequence(ctx, message, row, ordering=True, reopen_token=reopen_token)
     _apply(ctx, row, message, plan, reopen_token)
+    return row
+
+
+def _row_error(ctx: Ctx, owner: str, key: str, exc: Exception, **detail: str) -> None:
+    emit(
+        ctx.runtime.health,
+        PostingObservation(
+            code=ObservationCode.ROW_ERROR,
+            severity=ObservationSeverity.CRITICAL,
+            tenant_id=ctx.tenant_id,
+            owner=owner,
+            key=f"row_error:{key}",
+            detail={"exception": type(exc).__name__, **detail},
+        ),
+    )
+
+
+def evaluate_guarded(ctx: Ctx, row: PostingIntakeRow) -> PostingIntakeRow:
+    """Evaluate one row in its own savepoint (R2 F1): an unmapped exception rolls
+    back that row only, backs it off and raises ``posting_row_error``; the pass
+    carries on with the next row. The failed row stays open, so later rows of its
+    partition stay ordered behind it."""
+    row_id = row.id
+    try:
+        with conflict_savepoint(ctx.db):
+            evaluate_row(ctx, row)
+    except Exception as exc:
+        fresh = ctx.db.get(PostingIntakeRow, row_id)
+        if fresh is not None:
+            ctx.db.refresh(fresh)
+            if fresh.state in _OPEN_STATES:
+                fresh.attempts = (fresh.attempts or 0) + 1
+                fresh.last_attempt_at = ctx.now
+                fresh.next_attempt_at = ctx.now + _backoff(fresh.attempts)
+                ctx.db.flush()
+        _row_error(
+            ctx,
+            row.owner,
+            f"{row.owner}:{row_id}",
+            exc,
+            document_kind=row.document_kind,
+        )
+        return fresh or row
     return row
 
 
@@ -1040,6 +1136,8 @@ def _new_row(ctx: Ctx, m: PostingConsequenceV1) -> PostingIntakeRow:
         reverses_version=rev.version if rev else None,
         exact_negation=m.exact_negation,
         payload=m.to_payload(),
+        opening_window_ref=m.opening.window_ref if m.opening else None,
+        opening_admission=m.opening.admission.value if m.opening else None,
         state="received",
         received_at=ctx.now,
         state_changed_at=ctx.now,
@@ -1087,7 +1185,20 @@ def receive(
         )
         raise
     src = message.source
-    if len(src.document_kind) > 80:  # the journal SourceIdentity limit
+    if (
+        len(src.document_kind) > 80
+    ):  # the journal SourceIdentity limit (producer constraint)
+        emit(
+            runtime.health,
+            PostingObservation(
+                code=ObservationCode.PAYLOAD_REJECTED,
+                severity=ObservationSeverity.WARNING,
+                tenant_id=scope.tenant_id,
+                owner=src.owner,
+                key=f"rejected:{scope.tenant_id}:{src.owner}:document_kind_limit",
+                detail={"reason": "document_kind_exceeds_journal_limit"},
+            ),
+        )
         raise ContractViolation([("$.source.document_kind", "exceeds_journal_limit")])
     runtime.catalogues.get(src.owner)
     if not is_enabled(db, scope.tenant_id, src.owner):
@@ -1209,43 +1320,52 @@ def retry_due(
     sequence) order; refresh unreconciled opening seals. Returns the number of
     rows that reached a terminal state in this pass. Idempotent."""
     ctx = make_ctx(db, scope, runtime)
-    rows = list(
-        db.scalars(
-            select(PostingIntakeRow)
-            .where(
-                PostingIntakeRow.tenant_id == ctx.tenant_id,
-                PostingIntakeRow.state.in_(_OPEN_STATES),
-                (PostingIntakeRow.next_attempt_at.is_(None))
-                | (PostingIntakeRow.next_attempt_at <= ctx.now),
-            )
-            .order_by(PostingIntakeRow.occurred_at)
-            .limit(limit)
-        )
-    )
-    enabled: dict[str, bool] = {}
+    owners = [o for o in sorted(runtime.catalogues.owners()) if ctx.is_enabled(o)]
     resolved = 0
-    _pull_opening_seals(ctx)
-    for seal in db.scalars(
-        select(PostingOpeningSeal).where(
-            PostingOpeningSeal.tenant_id == ctx.tenant_id,
-            PostingOpeningSeal.state != "reconciled",
+    if owners:
+        # filter enabled owners in SQL: a disabled owner's due rows must not
+        # fill the batch and starve everyone else (R2 F6)
+        rows = list(
+            db.scalars(
+                select(PostingIntakeRow)
+                .where(
+                    PostingIntakeRow.tenant_id == ctx.tenant_id,
+                    PostingIntakeRow.owner.in_(owners),
+                    PostingIntakeRow.state.in_(_OPEN_STATES),
+                    (PostingIntakeRow.next_attempt_at.is_(None))
+                    | (PostingIntakeRow.next_attempt_at <= ctx.now),
+                )
+                .order_by(PostingIntakeRow.occurred_at)
+                .limit(limit)
+            )
         )
-    ):
-        _after_opening_row(ctx, seal.owner, seal.window_ref)
-    for row in sorted(
-        rows, key=lambda r: (r.owner, r.partition_key, tuple(r.sequence))
-    ):
-        if row.state in _TERMINAL:
-            continue
-        if row.owner not in enabled:
-            enabled[row.owner] = is_enabled(db, ctx.tenant_id, row.owner)
-        if not enabled[row.owner]:
-            continue
-        evaluate_row(ctx, row)
-        if row.state in _TERMINAL:
-            resolved += 1
+        _pull_opening_seals(ctx)
+        for seal in db.scalars(
+            select(PostingOpeningSeal).where(
+                PostingOpeningSeal.tenant_id == ctx.tenant_id,
+                PostingOpeningSeal.owner.in_(owners),
+                PostingOpeningSeal.state != "reconciled",
+            )
+        ):
+            _guard_seal(ctx, seal.owner, seal.window_ref)
+        for row in sorted(
+            rows, key=lambda r: (r.owner, r.partition_key, tuple(r.sequence))
+        ):
+            if row.state in _TERMINAL:
+                continue
+            evaluate_guarded(ctx, row)
+            if row.state in _TERMINAL:
+                resolved += 1
     _stale_sweep(ctx)
     return resolved
+
+
+def _guard_seal(ctx: Ctx, owner: str, window_ref: str) -> None:
+    try:
+        with conflict_savepoint(ctx.db):
+            _after_opening_row(ctx, owner, window_ref)
+    except Exception as exc:
+        _row_error(ctx, owner, f"seal:{owner}:{window_ref}", exc, window_ref=window_ref)
 
 
 def _pull_opening_seals(ctx: Ctx) -> None:
@@ -1266,18 +1386,25 @@ def _pull_opening_seals(ctx: Ctx) -> None:
         if pair is not None and row.owner in ctx.runtime.seal_sources:
             wanted.add((row.owner, pair[0]))
     for owner, window_ref in sorted(wanted):
+        if not ctx.is_enabled(owner):
+            continue
         seal = get_seal(ctx.db, ctx.tenant_id, owner, window_ref)
         if seal is not None and seal.state == "reconciled":
             continue
         try:
-            value = ctx.runtime.seal_sources[owner](
-                ctx.db, ctx.scope, window_ref=window_ref
-            )
-            summary = (
-                None
-                if value is None
-                else coerce_seal_summary(value, expected_ref=window_ref)
-            )
+            with conflict_savepoint(ctx.db):
+                value = ctx.runtime.seal_sources[owner](
+                    ctx.db, ctx.scope, window_ref=window_ref
+                )
+                summary = (
+                    None
+                    if value is None
+                    else coerce_seal_summary(value, expected_ref=window_ref)
+                )
+                if summary is not None:
+                    record_opening_seal(
+                        ctx.db, ctx.scope, ctx.runtime, owner=owner, seal=summary
+                    )
         except SummaryInvalid as exc:
             emit(
                 ctx.runtime.health,
@@ -1290,10 +1417,13 @@ def _pull_opening_seals(ctx: Ctx) -> None:
                     detail={"code": exc.code},
                 ),
             )
-            continue
-        if summary is not None:
-            record_opening_seal(
-                ctx.db, ctx.scope, ctx.runtime, owner=owner, seal=summary
+        except Exception as exc:
+            _row_error(
+                ctx,
+                owner,
+                f"seal_pull:{owner}:{window_ref}",
+                exc,
+                window_ref=window_ref,
             )
 
 
@@ -1516,22 +1646,50 @@ def post_in_reopened_period(
     scope: TenantScope,
     runtime: PostingRuntime,
     *,
-    owner: str,
-    document_kind: str,
-    document_id: str,
-    version: str,
-    reopen_token: UUID,
+    command: PostInReopenedPeriod,
+    idempotency_key: str,
+    idempotency_expires_at: datetime | None,
 ) -> IntakeResult:
     """Governed command (design 5.7): post one waiting row into a REOPENED
-    period with that period's current reopen token. A wrong token changes
+    period with that period's current reopen token. Idempotent (``execute_once``);
+    the actor and a reason digest are written into the journal's approval
+    reference. A disabled owner raises ``IntakeNotEnabled``; a wrong token changes
     nothing (the row keeps waiting)."""
+    payload = command.fingerprint_payload()
     ctx = make_ctx(db, scope, runtime)
-    row = _row_by_identity(
-        db, ctx.tenant_id, owner, document_kind, document_id, version
+    if not ctx.is_enabled(command.owner):
+        raise IntakeNotEnabled(f"owner {command.owner!r} is not enabled")
+
+    def operation(session: Session) -> Mapping[str, object]:
+        row = _row_by_identity(
+            session,
+            ctx.tenant_id,
+            command.owner,
+            command.document_kind,
+            command.document_id,
+            command.version,
+        )
+        if row is None:
+            raise InvalidTransition("no such intake row")
+        ctx.reopen_note = (
+            f"reopen_by={payload['actor']};"
+            f"why@{hashlib.sha256(str(payload['reason']).encode()).hexdigest()[:12]}"
+        )
+        evaluate_row(ctx, row, reopen_token=command.reopen_token)
+        return {"row_id": str(row.id)}
+
+    outcome = execute_once(
+        db,
+        tenant_id=ctx.tenant_id,
+        scope="accounting.post_in_reopened_period",
+        key=idempotency_key,
+        operation=operation,
+        fingerprint=fingerprint_of(payload),
+        expires_at=idempotency_expires_at,
     )
+    row = db.get(PostingIntakeRow, UUID(str(outcome.result["row_id"])))
     if row is None:
         raise InvalidTransition("no such intake row")
-    evaluate_row(ctx, row, reopen_token=reopen_token)
     return _result(row)
 
 

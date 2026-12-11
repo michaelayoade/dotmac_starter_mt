@@ -29,6 +29,7 @@ from dotmac_accounting.contracts import (
     PeriodStatus,
     PostingConfigRefused,
     PostingIntakeIncomplete,
+    PostInReopenedPeriod,
     RecodeAccount,
     RetireAccount,
     ReverseJournal,
@@ -139,6 +140,7 @@ __version__ = "0.1.0a4"
 __all__ = [
     "POSTING_JOBS",
     "LoggingHealthSink",
+    "PostInReopenedPeriod",
     "PostingEngine",
     "PostingHealthSink",
     "PostingIntakeConflict",
