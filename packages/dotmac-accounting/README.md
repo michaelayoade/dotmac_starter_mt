@@ -29,6 +29,22 @@ lines keep the `account_code` they were posted under; reports follow the
 account by `account_id` and show its current code. Callers must always pass the tenant's pinned numeric `code_pattern` to `recode_account`; accounting has no chart-policy store and the pattern is optional only in the type. The guard also refuses any change to `category_id`, `normal_balance`, `parent_id` and `currency_code`, and a kind change away from POSTING is refused once the account has posted ledger lines. Retirement refuses a balance,
 a draft journal line, an active child or attested open subledger items.
 
+## Posting-intake contract (0.1.0a4, GAP-7 A1; contract only)
+
+`accounting.posting.consequence.v1` is the account-free message producers send;
+accounting alone resolves accounts, period, date and numbering from posting
+rules held as `accounting.posting.*` settings. This package publishes the
+contract, never the engine: `posting_contract` (typed message, canonical digest,
+JSON schema, pinned `SCHEMA_DIGEST_V1`, `PostingIntake` Protocol),
+`posting_catalogue` (producer role catalogues are registered data),
+`posting_settings` (declarations and fail-closed defaults; registered by the
+adopting assembly, not at import), `posting_config` (governed
+`save_posting_rules`, `schedule_output_tax_timing`, `withdraw_output_tax_timing`
+and their validators), and `posting_conformance` (the kit a producer runs
+against the pinned digest). `ac_0005_posting_intake` adds the append-only
+`posting_intake_rows` and `posting_intake_windows` evidence tables. Neither
+side imports the other: a producer pins the digest in its own repository.
+
 `ac_0003_draft_void` adds the governed void of a never-posted DRAFT journal
 (`void_draft_journal`): reason, requester, a distinct approver and an approval
 reference are appended as an immutable `JOURNAL_VOID` period event, and the

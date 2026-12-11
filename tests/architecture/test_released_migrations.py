@@ -9560,7 +9560,7 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # `0036_typed_claim_grant` (its one EXECUTE grant to `outbox_dispatcher`)
     # are editable until a verified published tag carries them.
     "dotmac-kernel": frozenset(),
-    "dotmac-accounting": frozenset(),
+    "dotmac-accounting": frozenset({"ac_0005_posting_intake.py"}),
     "dotmac-analytics": frozenset(),
     "dotmac-application-directory": frozenset(),
     "dotmac-assets": frozenset(),
