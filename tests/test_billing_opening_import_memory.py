@@ -60,21 +60,21 @@ PARTITIONS = 2565
 MIN_ITEMS = 4279
 EXTRA = 400  # invented partitions that keep a second invoice (sets the byte size)
 MIN_STORED_BYTES = 23_500_000
-# Per-receipt apply time, about 1.5x what the hosted runner measured after the
-# apply-time work (cold first receipt: 15.7 s wall, 10.1 s client CPU; steady state
-# 11.6 s wall, 5.9 s CPU, 5.7 s database; 8.2 h projected for 2,565): a regression
-# of half the gain fails. 0.1.0a16 took 98.8 s per receipt (about 70 h) there.
-# Database time per receipt = wall minus client CPU (inserts, the deferred checks at
-# COMMIT, lock waits); an S1 or commit-check regression that is time-only shows up
-# there. The projection (steady-state receipt x 2,565) is the overnight window.
-RECEIPT_SECONDS_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "25"))
-RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "15"))
+# Per-receipt apply time, about 1.5x what the hosted runner measured with the
+# private commit-check queue (cold first receipt: 14.1 s wall, 9.1 s client CPU;
+# steady state 10.4 s wall, 5.4 s CPU, 5.1 s database; 7.4 h projected for 2,565
+# including the seal): a regression of half the gain fails. 0.1.0a16 took 98.8 s per
+# receipt (about 70 h) there. Database time per receipt = wall minus client CPU
+# (inserts, the commit-time checks, lock waits). The projection is the steady-state
+# receipt x 2,565 plus the seal, the overnight window; held admissions are extra.
+RECEIPT_SECONDS_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "22"))
+RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "14"))
 RECEIPT_DB_SECONDS_CEILING = float(
-    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "9")
+    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "8")
 )
 PROJECTED_HOURS_CEILING = float(os.environ.get("BILLING_OPENING_PROJECTED_HOURS", "10"))
 # Client (pytest process) memory high-water mark: the apply caches are scoped to
-# one run, so this must not grow with a long-lived worker's history. Hosted: 0.63 GB
+# one run, so this must not grow with a long-lived worker's history. Hosted: 0.67 GB
 # (macOS counts differently: 1.5 GB locally).
 CLIENT_RSS_CEILING = int(
     os.environ.get("BILLING_OPENING_CLIENT_RSS_BYTES", str(1024**3))
