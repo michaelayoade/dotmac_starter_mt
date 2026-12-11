@@ -156,8 +156,12 @@ def catalogue_data() -> dict[str, Any]:
                 OPENING_VARIANCE_SUSPENSE,
                 ("ANY",),
                 mapping=(LANE,),
-                wildcard=True,
-                meaning="opening variance suspense",
+                wildcard=False,
+                meaning=(
+                    "the account that holds an unrecognised opening variance for "
+                    "this lane: the suspense account under clearing, the lane's own "
+                    "control account under carried"
+                ),
             ),
             _role(
                 OPENING_VARIANCE_TARGET,

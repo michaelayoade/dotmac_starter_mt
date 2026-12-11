@@ -455,7 +455,10 @@ def test_variance_and_late_items():
         ),
         fake,
     )
-    assert _by_role(won, "receivable") == [({}, -400)]
+    assert _by_role(won, "receivable") == []  # posts to suspense{lane} instead
+    assert _by_role(won, "opening_variance_suspense") == [
+        ({"lane": "receivable"}, -400)
+    ]
     assert _by_role(won, "opening_variance_target") == [
         ({"gl_target_class": "bad_debt"}, 400)
     ]
@@ -662,9 +665,9 @@ def test_serialised_amounts_are_integer_literals_never_floats():
 @pytest.mark.parametrize("lane", ["receivable", "customer_credit", "prepaid_funding"])
 @pytest.mark.parametrize("variance", [D("4.00"), D("-4.00")])
 def test_recorded_then_recognised_variance_nets_the_suspense_to_zero(lane, variance):
-    """Under ``clearing`` the intake replaces the lane line of a recognised variance
-    with the suspense; record + recognise must then leave the suspense at 0 on every
-    lane, whatever the sign of V (design 4's credit-lane row has this backwards)."""
+    """``recognised`` posts against ``opening_variance_suspense{lane}`` (R2c), the
+    negation of what ``recorded`` put there, so the suspense nets to 0 on every
+    lane whatever the sign of V; no lane-role line is emitted by a V6 fact."""
     fake = Fake()
     recorded = project(
         _view(
@@ -680,20 +683,23 @@ def test_recorded_then_recognised_variance_nets_the_suspense_to_zero(lane, varia
         ),
         fake,
     )
-    suspense = sum(
-        ln.amount for ln in recorded.lines if ln.role == "opening_variance_suspense"
+
+    def suspense(proj):
+        return sum(
+            ln.amount for ln in proj.lines if ln.role == "opening_variance_suspense"
+        )
+
+    assert suspense(recorded) + suspense(won) == 0
+    assert all(
+        ln.keys == (("lane", lane),)
+        for ln in won.lines
+        if ln.role == "opening_variance_suspense"
     )
-    lane_role = {
-        "receivable": "receivable",
-        "customer_credit": "customer_credit",
-        "prepaid_funding": "prepaid_funding",
-    }[lane]
-    lane_line = sum(ln.amount for ln in won.lines if ln.role == lane_role)
-    assert suspense + lane_line == 0  # suspense replaces the lane line under clearing
-    assert (
-        sum(ln.amount for ln in recorded.lines) == 0
-        and sum(ln.amount for ln in won.lines) == 0
-    )
+    for proj in (recorded, won):
+        assert not {"receivable", "customer_credit", "prepaid_funding"} & {
+            ln.role for ln in proj.lines
+        }
+        assert sum(ln.amount for ln in proj.lines) == 0
     voided = project(
         _view(
             "opening_variance_voided", 6, variance=VarianceView(lane, variance, None)

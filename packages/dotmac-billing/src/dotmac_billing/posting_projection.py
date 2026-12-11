@@ -661,15 +661,12 @@ def _variance(view: FactView, src: ProjectionSource) -> Projection:
         return _finish(bag, Projection(OPENING), disposition=OPENING)
     if not v.gl_target_class:
         raise ProjectionRefused("posting_variance_target_unresolved")
-    # [I] recognised: the carried form; accounting substitutes suspense
-    # under 'clearing'.
-    lane_role = {
-        "receivable": cat.RECEIVABLE,
-        "customer_credit": cat.CUSTOMER_CREDIT,
-        "prepaid_funding": cat.PREPAID_FUNDING,
-    }[v.lane]
+    # Recognised posts against the lane's suspense role, the negation of what
+    # ``recorded`` put there, so it nets to 0 per lane. The tenant's mapping says
+    # which account that is (clearing: the suspense account; carried: the lane's
+    # control account). No engine substitution (R2 section R2c, option a).
     lane_amount = -v.amount if v.lane == "receivable" else v.amount
-    bag.add(lane_role, (), lane_amount)
+    bag.add(cat.OPENING_VARIANCE_SUSPENSE, lane_key, lane_amount)
     bag.add(
         cat.OPENING_VARIANCE_TARGET,
         ((cat.GL_TARGET_CLASS, v.gl_target_class),),
