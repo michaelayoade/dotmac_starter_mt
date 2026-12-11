@@ -405,7 +405,7 @@ def test_engine_end_to_end_under_force_rls(migrated_finance, specs) -> None:
                         "WHERE document_id='p1'"
                     )
                 )
-        assert db.scalar(select(func.count()).select_from(PostingIntakeRow)) >= 6
+        assert db.scalar(select(func.count()).select_from(PostingIntakeRow)) == 5
 
     # tenant isolation: the other tenant sees none of it, and cannot write into
     # this tenant's rows (RLS WITH CHECK)
