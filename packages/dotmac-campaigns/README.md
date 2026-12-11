@@ -42,8 +42,12 @@ An accepted enrollment stores one frozen audience and recipient snapshot.
 The existing consent check decides whether to issue a first-step timer. A
 changed replay conflicts, another source event for the same subject returns the
 original enrollment, and a pause blocks a new enrollment. Ordinary broadcast
-audience ingestion still requires a draft. An empty continuous campaign stays
-open until its deadline. The assembly owns the event binding and retries.
+audience ingestion still requires a draft. The assembly declares `campaigns.enrollment_deadline.v1` in its outbox event
+registry and routes that Durable Timers trigger to `accept_enrollment_deadline`.
+At the deadline, campaigns with no unresolved work complete even if no
+recipient ever enrolled. Campaigns with unresolved work close enrollment at
+the deadline and reconcile as their remaining delivery evidence settles. The
+assembly owns event binding and retries.
 
 ## Dated greetings (source preparation)
 

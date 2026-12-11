@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 from dotmac_campaigns import (
@@ -22,16 +23,21 @@ from dotmac_campaigns import (
     AudienceCandidate,
     CampaignKind,
     CampaignNotFound,
+    CampaignStatus,
     CreateCampaign,
     DeliveryState,
+    EnrollmentResult,
+    InvalidTransition,
     RecipientStopReason,
     SequenceBlocked,
     SequenceStep,
     StopRecipient,
     accept_due_work,
+    accept_enrollment_deadline,
     authorize_delivery,
     campaign_snapshot,
     create_campaign,
+    enroll_campaign_recipient,
     ingest_audience,
     repair_missing_publications,
     report_drift,
@@ -44,6 +50,8 @@ from dotmac_campaigns.manifest import module
 from dotmac_campaigns.models import (
     ALL_MODELS,
     CampaignDeliveryIntent,
+    CampaignRecipient,
+    CampaignRecipientStep,
     CampaignRecipientStop,
 )
 from dotmac_kernel.consent import register_marketing_categories, suppress
@@ -760,3 +768,142 @@ def test_committed_recipient_stop_blocks_transport_and_is_tenant_scoped(
             evaluated_at=NOW + timedelta(minutes=2),
         )
         assert not gate.allowed and gate.reason == "campaign_recipient_stopped"
+
+
+def _activate_continuous_campaign(
+    db: Session, *, tenant_id: uuid.UUID, timers: FakeTimerPort, deadline: datetime
+) -> tuple[uuid.UUID, uuid.UUID]:
+    campaign = create_campaign(
+        db,
+        tenant_id=tenant_id,
+        command=replace(
+            _command(),
+            kind=CampaignKind.CONTINUOUS,
+            delivery_expires_at=deadline,
+        ),
+        idempotency_key="create-continuous",
+        idempotency_expires_at=deadline + timedelta(days=1),
+        recorded_at=NOW,
+    )
+    schedule_campaign(
+        db,
+        tenant_id=tenant_id,
+        campaign_id=campaign.id,
+        timers=timers,
+        idempotency_key="activate-continuous",
+        idempotency_expires_at=deadline + timedelta(days=1),
+        recorded_at=NOW,
+    )
+    assert campaign.active_revision_id is not None
+    return campaign.id, campaign.active_revision_id
+
+
+def test_empty_continuous_campaign_closes_on_deadline_trigger(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, other_tenant = _seed_tenants(admin_url)
+    deadline = NOW + timedelta(days=2)
+    timers = FakeTimerPort()
+    with _tenant_session(app_url, tenant) as db:
+        campaign_id, _ = _activate_continuous_campaign(
+            db, tenant_id=tenant, timers=timers, deadline=deadline
+        )
+        db.commit()
+
+    trigger = timers.only_current_trigger()
+    assert trigger.due_at == deadline
+    with _tenant_session(app_url, tenant) as db:
+        with pytest.raises(InvalidTransition, match="deadline is not due"):
+            accept_enrollment_deadline(
+                db=db,
+                tenant_id=tenant,
+                campaign_id=campaign_id,
+                trigger=trigger,
+                timers=timers,
+                accepted_at=deadline - timedelta(seconds=1),
+            )
+    with _tenant_session(app_url, other_tenant) as db:
+        with pytest.raises(CampaignNotFound):
+            accept_enrollment_deadline(
+                db=db,
+                tenant_id=other_tenant,
+                campaign_id=campaign_id,
+                trigger=trigger,
+                timers=timers,
+                accepted_at=deadline,
+            )
+    with _tenant_session(app_url, tenant) as db:
+        result = accept_enrollment_deadline(
+            db=db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            trigger=trigger,
+            timers=timers,
+            accepted_at=deadline,
+        )
+        assert result.accepted and not result.replayed
+        assert result.status is CampaignStatus.COMPLETED
+        db.commit()
+    with _tenant_session(app_url, tenant) as db:
+        replay = accept_enrollment_deadline(
+            db=db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            trigger=trigger,
+            timers=timers,
+            accepted_at=deadline + timedelta(minutes=1),
+        )
+        snapshot = campaign_snapshot(db, tenant_id=tenant, campaign_id=campaign_id)
+        assert replay.accepted and replay.replayed
+        assert snapshot.status is CampaignStatus.COMPLETED
+
+
+def test_concurrent_continuous_events_enroll_one_recipient_and_schedule_once(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, other_tenant = _seed_tenants(admin_url)
+    deadline = NOW + timedelta(days=2)
+    with _tenant_session(app_url, tenant) as db:
+        campaign_id, revision_id = _activate_continuous_campaign(
+            db, tenant_id=tenant, timers=FakeTimerPort(), deadline=deadline
+        )
+        db.commit()
+
+    ready = Barrier(2)
+
+    def enroll(key: str) -> tuple[EnrollmentResult, int]:
+        timers = FakeTimerPort()
+        with _tenant_session(app_url, tenant) as db:
+            ready.wait(timeout=10)
+            result = enroll_campaign_recipient(
+                db=db,
+                tenant_id=tenant,
+                campaign_id=campaign_id,
+                revision_id=revision_id,
+                batch=_audience(),
+                timers=timers,
+                idempotency_key=key,
+                idempotency_expires_at=deadline + timedelta(days=1),
+                evaluated_at=NOW,
+            )
+            db.commit()
+        return result, len(timers.current_triggers())
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(enroll, ("source-event-1", "source-event-2")))
+    assert sum(result.created for result, _ in outcomes) == 1
+    assert sum(timer_count for _, timer_count in outcomes) == 1
+    recipient_ids = {result.recipient_id for result, _ in outcomes}
+    assert len(recipient_ids) == 1
+
+    with _tenant_session(app_url, tenant) as db:
+        recipient = db.scalars(select(CampaignRecipient)).one()
+        assert recipient.id in recipient_ids
+        assert recipient.frozen_at is not None
+        step = db.scalars(select(CampaignRecipientStep)).one()
+        assert step.recipient_id == recipient.id and step.timer_generation == 1
+    with _tenant_session(app_url, other_tenant) as db:
+        assert db.scalar(select(func.count()).select_from(CampaignRecipient)) == 0
+        assert db.scalar(select(func.count()).select_from(CampaignRecipientStep)) == 0

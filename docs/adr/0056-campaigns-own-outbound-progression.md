@@ -186,3 +186,10 @@ source path uses the same canonical identity, as resolved by the assembly.
 
 The source candidate defines no product event subscription or release.
 Adoption still follows the gates above.
+
+Activation also schedules one campaign-scoped Durable Timers trigger for the
+frozen enrollment deadline. The assembly registers the event and delegates to
+the campaign owner to attest the generation and reconcile. Empty campaigns
+and campaigns with terminal recipients therefore close without a recipient
+event. Remaining delivery evidence can settle after enrollment closes. The
+product-first delta is recorded in [the campaign source audit](../inventories/campaigns-sources.md).

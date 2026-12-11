@@ -177,8 +177,15 @@ class CreateCampaign:
         actual = [step.position for step in self.steps]
         if actual != expected:
             raise ContractError("step positions must be contiguous and start at zero")
-        if self.kind == CampaignKind.CONTINUOUS and self.delivery_expires_at is None:
-            raise ContractError("a continuous campaign requires a delivery deadline")
+        if self.kind == CampaignKind.CONTINUOUS:
+            if self.delivery_expires_at is None:
+                raise ContractError(
+                    "a continuous campaign requires a delivery deadline"
+                )
+            if self.delivery_expires_at >= self.evidence_expires_at:
+                raise ContractError(
+                    "continuous campaign evidence must outlive its deadline"
+                )
         if self.kind == CampaignKind.ONE_TIME and len(self.steps) != 1:
             raise ContractError("a one-time campaign has exactly one step")
         if self.steps[0].delay != timedelta(0):
@@ -559,6 +566,14 @@ class AudienceIngestionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class CampaignDeadlineResult:
+    campaign_id: UUID
+    status: CampaignStatus
+    accepted: bool
+    replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class EnrollmentResult:
     recipient_id: UUID
     created: bool
@@ -831,6 +846,7 @@ __all__ = [
     "AudienceCandidate",
     "AudienceIngestionResult",
     "EnrollmentResult",
+    "CampaignDeadlineResult",
     "CampaignKind",
     "CampaignSnapshot",
     "CampaignStatus",

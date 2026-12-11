@@ -25,6 +25,7 @@ from dotmac_campaigns.contracts import (
     AudienceBatch,
     AudienceCandidate,
     AudienceIngestionResult,
+    CampaignDeadlineResult,
     CampaignKind,
     CampaignSnapshot,
     CampaignStatus,
@@ -78,6 +79,7 @@ from dotmac_campaigns.models import (
 
 CAMPAIGN_CATEGORY: Final[str] = "campaign"
 DUE_EVENT_TYPE: Final[str] = "campaigns.recipient_step_due.v1"
+DEADLINE_EVENT_TYPE: Final[str] = "campaigns.enrollment_deadline.v1"
 DELIVERY_EVENT_TYPE: Final[str] = "campaigns.delivery_intent.v1"
 RESPONSE_EVENT_TYPE: Final[str] = "campaigns.response.v1"
 
@@ -618,6 +620,12 @@ def _schedule_first_step(
     recipient_step.timer_generation = scheduled.generation
 
 
+def _deadline_identity(campaign_id: UUID) -> TimerIdentity:
+    return TimerIdentity(
+        "campaigns", "campaign", str(campaign_id), "enrollment_deadline"
+    )
+
+
 def schedule_campaign(
     db: Session,
     *,
@@ -674,6 +682,20 @@ def schedule_campaign(
         campaign.active_revision_id = revision.id
         campaign.status = CampaignStatus.SCHEDULED.value
         campaign.updated_at = recorded_at
+        if revision.kind == CampaignKind.CONTINUOUS.value:
+            if revision.delivery_expires_at is None:
+                raise CampaignError(
+                    "continuous campaign is missing its delivery deadline"
+                )
+            timers.schedule(
+                session,
+                tenant_id=tenant_id,
+                identity=_deadline_identity(campaign.id),
+                due_at=_as_utc(revision.delivery_expires_at),
+                output=TimerOutput(DEADLINE_EVENT_TYPE),
+                recorded_at=recorded_at,
+                expires_at=_as_utc(campaign.evidence_expires_at),
+            )
         created_steps = 0
         for recipient in recipients:
             audience_receipt = _latest_audience_receipt(
@@ -963,6 +985,12 @@ def accept_due_work(
     campaign = _campaign(db, tenant_id, row.campaign_id, lock=True)
     if campaign.status == CampaignStatus.CANCELLED.value:
         return DueWorkResult(row.id, "cancelled")
+    revision = _revision(db, tenant_id, campaign)
+    continuous_expired = (
+        revision.kind == CampaignKind.CONTINUOUS.value
+        and revision.delivery_expires_at is not None
+        and accepted_at >= _as_utc(revision.delivery_expires_at)
+    )
     if db.get(CampaignRecipientStop, (tenant_id, row.recipient_id)) is not None:
         if row.resolved_at is None:
             row.status = RecipientStepStatus.CANCELLED.value
@@ -972,13 +1000,22 @@ def accept_due_work(
             rebuild_counters(
                 db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
             )
+        if continuous_expired:
+            reconcile_campaign(
+                db,
+                tenant_id=tenant_id,
+                campaign_id=campaign.id,
+                reconciled_at=accepted_at,
+            )
         return DueWorkResult(row.id, "campaign_recipient_stopped")
-    if campaign.status == CampaignStatus.PAUSED.value:
+    if campaign.status == CampaignStatus.PAUSED.value and not continuous_expired:
         return DueWorkResult(row.id, "paused")
+    if campaign.status == CampaignStatus.COMPLETED.value and continuous_expired:
+        return DueWorkResult(row.id, "expired")
     if campaign.status not in {
         CampaignStatus.SCHEDULED.value,
         CampaignStatus.SENDING.value,
-    }:
+    } and not (campaign.status == CampaignStatus.PAUSED.value and continuous_expired):
         raise InvalidTransition(
             f"campaign cannot accept due work while {campaign.status}"
         )
@@ -1002,7 +1039,6 @@ def accept_due_work(
     if not acceptance.current:
         return DueWorkResult(row.id, acceptance.reason, replayed=acceptance.replayed)
 
-    revision = _revision(db, tenant_id, campaign)
     due = next_send_at(
         accepted_at,
         timezone=revision.timezone,
@@ -1045,6 +1081,13 @@ def accept_due_work(
             db.flush()
             rebuild_counters(
                 db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
+            )
+        if continuous_expired:
+            reconcile_campaign(
+                db,
+                tenant_id=tenant_id,
+                campaign_id=campaign.id,
+                reconciled_at=accepted_at,
             )
         return DueWorkResult(
             row.id,
@@ -1331,6 +1374,15 @@ def authorize_delivery(
             db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=evaluated_at
         )
     db.flush()
+    if (
+        not receipt.allowed
+        and revision.kind == CampaignKind.CONTINUOUS.value
+        and revision.delivery_expires_at is not None
+        and evaluated_at >= _as_utc(revision.delivery_expires_at)
+    ):
+        reconcile_campaign(
+            db, tenant_id=tenant_id, campaign_id=campaign.id, reconciled_at=evaluated_at
+        )
     return DeliveryGateResult(
         dispatch_id=dispatch_id,
         allowed=receipt.allowed,
@@ -1744,6 +1796,15 @@ def cancel_campaign(
     campaign.cancelled_at = cancelled_at
     campaign.cancellation_reason = reason.strip() or "cancelled"
     campaign.updated_at = cancelled_at
+    if campaign.active_revision_id is not None:
+        revision = _revision(db, tenant_id, campaign)
+        if revision.kind == CampaignKind.CONTINUOUS.value:
+            timers.cancel(
+                db,
+                tenant_id=tenant_id,
+                identity=_deadline_identity(campaign.id),
+                recorded_at=cancelled_at,
+            )
     for row in db.scalars(
         select(CampaignRecipientStep).where(
             CampaignRecipientStep.tenant_id == tenant_id,
@@ -1771,6 +1832,50 @@ def cancel_campaign(
         db, tenant_id=tenant_id, campaign_id=campaign_id, rebuilt_at=cancelled_at
     )
     return campaign
+
+
+def accept_enrollment_deadline(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    trigger: DueWorkTrigger,
+    timers: TimerPort,
+    accepted_at: datetime,
+) -> CampaignDeadlineResult:
+    """Consume the campaign's close timer even when no recipient work exists."""
+    _aware("accepted_at", accepted_at)
+    if (
+        trigger.identity != _deadline_identity(campaign_id)
+        or trigger.output_event_type != DEADLINE_EVENT_TYPE
+    ):
+        raise InvalidTransition("trigger does not match the campaign deadline")
+    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    revision = _revision(db, tenant_id, campaign)
+    if (
+        campaign.active_revision_id != revision.id
+        or revision.kind != CampaignKind.CONTINUOUS.value
+        or revision.delivery_expires_at is None
+        or _as_utc(trigger.due_at) != _as_utc(revision.delivery_expires_at)
+        or accepted_at < _as_utc(revision.delivery_expires_at)
+    ):
+        raise InvalidTransition("campaign enrollment deadline is not due")
+    acceptance = timers.accept(
+        db, tenant_id=tenant_id, trigger=trigger, accepted_at=accepted_at
+    )
+    if acceptance.current:
+        campaign = reconcile_campaign(
+            db,
+            tenant_id=tenant_id,
+            campaign_id=campaign_id,
+            reconciled_at=accepted_at,
+        )
+    return CampaignDeadlineResult(
+        campaign_id=campaign_id,
+        status=CampaignStatus(campaign.status),
+        accepted=acceptance.current,
+        replayed=acceptance.replayed,
+    )
 
 
 def reconcile_campaign(
@@ -1805,6 +1910,14 @@ def reconcile_campaign(
             CampaignRecipientStep.resolved_at.is_(None),
         )
     )
+    if int(unresolved or 0) == 0 and revision.kind == CampaignKind.CONTINUOUS.value:
+        # After enrollment closes, resolved recipients cannot require a future
+        # step merely to satisfy the batch completion rule.
+        campaign.status = CampaignStatus.COMPLETED.value
+        campaign.completed_at = reconciled_at
+        campaign.updated_at = reconciled_at
+        db.flush()
+        return campaign
     if int(unresolved or 0) == 0:
         last_position = db.scalar(
             select(func.max(CampaignStep.position)).where(
@@ -2327,6 +2440,7 @@ __all__ = [
     "SequenceBlocked",
     "SnapshotImmutable",
     "accept_due_work",
+    "accept_enrollment_deadline",
     "authorize_delivery",
     "campaign_snapshot",
     "cancel_campaign",
