@@ -550,7 +550,7 @@ the output-tax timing setting; billing always emits both tax roles.
 - `unprojected_fact_ids` is a read-only completeness check.
 - The pin of accounting's published schema digest lives only in `posting_pin`
   (final `7b7c31ba...`); `tests/test_billing_posting_conformance.py` is its consumer
-  and its kit-backed tests run once accounting PR #1225 is on main.
+  and its kit-backed tests run against accounting's kit (on main with #1225).
 - The restricted opening principal needs `SELECT, INSERT ON
   mod_billing.posting_consequences` (tenant plane) in addition to the bi_0009
   closure, granted by product provisioning before the upgrade (bi_0022 issues no

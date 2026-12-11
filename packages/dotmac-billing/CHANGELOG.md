@@ -85,7 +85,7 @@ no declarative home in this repository beyond the migration docstrings).
   is a `post` with `exact_negation = true`, `reverses` set and `lines: []`:
   accounting reverses the posted journal itself.
 - The accounting digest pin lives in `posting_pin` (final `7b7c31ba...`); its
-  kit-backed tests run once accounting PR #1225 is on main.
+  kit-backed tests run against accounting's kit (on main with #1225).
 
 ## 0.1.0a16 — UNRELEASED
 
