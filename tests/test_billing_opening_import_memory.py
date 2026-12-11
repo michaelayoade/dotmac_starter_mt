@@ -28,7 +28,9 @@ from __future__ import annotations
 # ruff: noqa: S608, S603, S607, E501
 import json
 import os
+import resource
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -39,6 +41,7 @@ import pytest
 from dotmac_billing.opening_contracts import OpeningPopulationCountsV1
 from dotmac_kernel.planes import ModulePlane
 from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
 
 from tests import test_billing_isolation as b
 from tests import test_billing_non_cash_credit as noncash
@@ -64,6 +67,16 @@ RECEIPT_SECONDS_CEILING = float(
     os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "150")
 )
 RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "40"))
+# Database time per receipt = wall minus client CPU (inserts, deferred checks at
+# COMMIT, lock waits); an S1 regression that is time-only shows up here.
+RECEIPT_DB_SECONDS_CEILING = float(
+    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "30")
+)
+# Client (pytest process) memory high-water mark: the apply caches are scoped to
+# one run, so this must not grow with a long-lived worker's history.
+CLIENT_RSS_CEILING = int(
+    os.environ.get("BILLING_OPENING_CLIENT_RSS_BYTES", str(6 * 1024**3))
+)
 PROJECTED_HOURS_CEILING = float(os.environ.get("BILLING_OPENING_PROJECTED_HOURS", "80"))
 # Window TOAST may not be rewritten by touches: allow one page-sized slack only.
 TOAST_GROWTH_LIMIT = 1_000_000
@@ -82,6 +95,25 @@ def _docker(*args: str) -> str:
 
 def container_limit_bytes() -> int:
     return int(_docker("inspect", "-f", "{{.HostConfig.Memory}}", CONTAINER))
+
+
+def container_oom_max_events() -> int:
+    """memory.events ``max``: how often the cgroup hit its limit (reclaim pressure)."""
+    done = subprocess.run(
+        ["docker", "exec", CONTAINER, "cat", "/sys/fs/cgroup/memory.events"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    for line in done.stdout.splitlines():
+        if line.startswith("max "):
+            return int(line.split()[1])
+    pytest.fail("memory.events is not readable in the container")
+
+
+def client_rss_bytes() -> int:
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024
 
 
 def container_peak_bytes() -> int:
@@ -348,6 +380,9 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     assert _docker("inspect", "-f", "{{.State.OOMKilled}}", CONTAINER) == "false"
     growth = _toast_bytes(scratch, "opening_windows") - window_toast
     assert growth < TOAST_GROWTH_LIMIT, f"window TOAST grew by {growth} bytes"
+    events_max = container_oom_max_events()
+    db_seconds = [wall - c for wall, c in zip(elapsed, cpu, strict=True)]
+    client_rss = client_rss_bytes()
     mean_receipt = sum(elapsed) / len(elapsed)
     projected_hours = mean_receipt * PARTITIONS / 3600
     report = {
@@ -369,6 +404,10 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
         "window_toast_growth_bytes": growth,
         "container_cap_bytes": CAP_BYTES,
         "container_peak_bytes": peak,
+        "container_memory_events_max": events_max,
+        "db_seconds_per_receipt": [round(x, 1) for x in db_seconds],
+        "receipt_db_seconds_ceiling": RECEIPT_DB_SECONDS_CEILING,
+        "client_rss_peak_bytes": client_rss,
         "container_anon_peak_sampled_bytes": sampler.anon,
         "anon_peak_by_phase_bytes": sampler.by_phase,
     }
@@ -381,9 +420,148 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     # reclaimable (the cgroup peak, reported below, includes it).
     assert sampler.anon > 0, "no anonymous-memory samples were read"
     assert sampler.anon < CAP_BYTES * 0.75, f"anon memory peaked at {sampler.anon}"
-    assert peak < CAP_BYTES, f"container peak {peak} reached the cap"
+    assert events_max == 0, f"the cgroup hit its memory limit {events_max} times"
+    assert client_rss < CLIENT_RSS_CEILING, f"client peak RSS {client_rss}"
 
     # Apply time: the ceiling on one receipt and what it projects to for 2,565.
     assert max(cpu) <= RECEIPT_CPU_CEILING, report
+    assert max(db_seconds) <= RECEIPT_DB_SECONDS_CEILING, report
     assert max(elapsed) <= RECEIPT_SECONDS_CEILING, report
     assert projected_hours <= PROJECTED_HOURS_CEILING, report
+
+
+# ---------------------------------------------------------------------------
+# Seal-time closure at the real receipt count (review G2).
+#
+# The seal calls ``opening_closure_defects`` over every admitted account, and the
+# function reads each import receipt's evidence. The gate above seals with two
+# receipts; this inserts one receipt row per partition directly (guards and FKs
+# off for the insert only, in a scratch database) and runs both overloads over
+# all of them under the same 2 GiB cap. Each row's evidence is padded to
+# EVIDENCE_PAD_BYTES of distinct text: 2,565 rows of 1 MiB parsed at once would
+# need over 28 GB, so any per-row parse that accumulates instead of being released
+# fails here. (A full 23 MB manifest per row is 59 GB and cannot be stored in CI.)
+# ---------------------------------------------------------------------------
+RECEIPT_ROWS = 2565
+EVIDENCE_PAD_BYTES = 1_048_576
+
+
+@pytest.fixture(scope="module")
+def scratch_both():
+    with b._scratch_database((ModulePlane.TENANT, ModulePlane.PLATFORM)) as urls:
+        yield urls
+
+
+def _closure_inputs(rows: int):
+    accounts = [str(uuid4()) for _ in range(rows)]
+    controls = [
+        {
+            "partition": {"account_id": a},
+            "collectible_receivable_minor": 1000,
+            "unapplied_customer_credit_minor": 0,
+            "prepaid_funding_reserved_minor": 0,
+        }
+        for a in accounts
+    ]
+    measures = [
+        {
+            "partition": {"account_id": a},
+            "document_residual_minor": 1000,
+            "stored_balance_minor": 1000,
+            "rebuild_minor": 600,
+        }
+        for a in accounts
+    ]
+    return accounts, {"controls": controls, "measures": measures, "cash_lots": []}
+
+
+_RECEIPT_SQL = """
+INSERT INTO mod_billing.{table} (id, {tenant_col} billing_account_id, posting_group_id,
+  currency, minor_units, evidence_digest, evidence, recorded_at, receipt_kind,
+  manifest_fingerprint, request_identity, request_digest, total_residual,
+  expected_target_fingerprint, expected_target_watermark, migration_authority_ref)
+SELECT gen_random_uuid(), {tenant_val} a, gen_random_uuid(), 'NGN', 2, repeat('a', 64),
+  json_build_object(
+    'total_receivable', json_build_object('amount', '10.00', 'minor_units', 2),
+    'total_residual', json_build_object('amount', '4.00', 'minor_units', 2),
+    'pad', repeat(md5(a::text), :pad / 32))::json,
+  now(), 'import', repeat('b', 64), 'req-' || a::text, repeat('c', 64), 4.00,
+  repeat('d', 64), 'none', 'authority'
+FROM unnest(CAST(:accounts AS uuid[])) a
+"""
+
+
+def _insert_receipts(scratch_both, *, platform: bool, accounts, tenant_id):
+    table = (
+        "platform_opening_import_receipts" if platform else "opening_import_receipts"
+    )
+    sql = _RECEIPT_SQL.format(
+        table=table,
+        tenant_col="" if platform else "tenant_id,",
+        tenant_val="" if platform else ":tenant,",
+    )
+    admin = create_engine(
+        b._url_for(b._superuser_url(), make_url(scratch_both[0]).database)
+    )
+    try:
+        with admin.begin() as connection:
+            # Superuser, this transaction only: no guard or FK trigger fires, so
+            # evidence-bearing rows can be generated in bulk.
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            params = {"pad": EVIDENCE_PAD_BYTES, "accounts": accounts}
+            if not platform:
+                params["tenant"] = tenant_id
+            connection.execute(text(sql), params)
+    finally:
+        admin.dispose()
+
+
+@pytest.mark.parametrize("platform", [False, True], ids=["tenant", "platform"])
+def test_closure_defects_over_every_receipt_stay_flat_in_memory(scratch_both, platform):
+    assert container_limit_bytes() == CAP_BYTES, "Postgres must run capped at 2 GiB"
+    tenant = b._create_tenants(scratch_both[0], 1)[0]
+    accounts, manifest = _closure_inputs(RECEIPT_ROWS)
+    _insert_receipts(
+        scratch_both, platform=platform, accounts=accounts, tenant_id=tenant
+    )
+    identity = uuid4()
+    args = {"w": identity, "m": json.dumps(manifest), "a": accounts}
+    call = (
+        "SELECT mod_billing.opening_closure_defects(:t, :w, CAST(:m AS jsonb), CAST(:a AS text[]), false)"
+        if not platform
+        else "SELECT mod_billing.opening_closure_defects(:w, CAST(:m AS jsonb), CAST(:a AS text[]), false)"
+    )
+    if not platform:
+        args["t"] = tenant
+    admin = create_engine(
+        b._url_for(b._superuser_url(), make_url(scratch_both[0]).database)
+    )
+    sampler = _AnonSampler()
+    sampler.thread.start()
+    try:
+        with admin.connect() as connection:
+            began = time.monotonic()
+            closed = connection.execute(text(call), args).scalar_one()
+            seconds = time.monotonic() - began
+            # Negative control: the function really evaluates every receipt row.
+            manifest["controls"][0]["collectible_receivable_minor"] = 999
+            args["m"] = json.dumps(manifest)
+            defects = connection.execute(text(call), args).scalar_one()
+    finally:
+        sampler.stop.set()
+        sampler.thread.join(timeout=60)
+        admin.dispose()
+    assert closed == 0 and defects == 1, (closed, defects)
+    report = {
+        "closure_rows": RECEIPT_ROWS,
+        "closure_plane": "platform" if platform else "tenant",
+        "closure_seconds": round(seconds, 1),
+        "closure_anon_peak_sampled_bytes": sampler.anon,
+        "container_memory_events_max": container_oom_max_events(),
+    }
+    print("OPENING_CLOSURE_REPORT " + json.dumps(report, sort_keys=True))
+    assert sampler.anon > 0
+    assert sampler.anon < CAP_BYTES * 0.5, f"closure anon peak {sampler.anon}"
+    assert report["container_memory_events_max"] == 0
+    assert _docker("inspect", "-f", "{{.State.OOMKilled}}", CONTAINER) == "false"
+    assert seconds < 300, f"closure over {RECEIPT_ROWS} receipts took {seconds:.0f} s"

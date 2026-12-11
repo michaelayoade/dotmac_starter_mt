@@ -97,6 +97,11 @@ no declarative home in this repository beyond the migration docstrings).
   per class, and each decoded value validates its own subtree once. No validation is
   removed: every distinct payload is still fully decoded and checked, and the digest is
   recomputed on every read. No contract, digest or fingerprint changes.
+- The deferred `check_opening_account` / `check_opening_posting` row triggers run their full
+  check once per posting group and table state within a transaction (a token over the
+  write counters of every table they read), instead of once per row; only a passed check
+  is remembered. Decoded evidence and construction-time validation are scoped to one
+  apply call; the just-written receipt is seeded; equal manifests share one fingerprint.
 
 ## 0.1.0a16 — UNRELEASED
 

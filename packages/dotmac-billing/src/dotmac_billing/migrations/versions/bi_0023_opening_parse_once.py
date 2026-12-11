@@ -31,6 +31,16 @@ per row (``CROSS JOIN LATERAL (SELECT r.evidence::jsonb OFFSET 0)``) instead of
 four times. The overloads are called by the seal guard for every admitted
 account. Predicates, joins and filters are unchanged.
 
+Commit-time cost (Michael: the apply must fit an overnight window): the deferred
+row triggers ``check_[platform_]opening_account`` and ``check_[platform_]opening_posting``
+fire once per inserted row at COMMIT, all over the same final state. Each now
+computes a token (the transaction-local insert/update/delete counters of every
+table it reads, directly or through ``opening_invoice_room_at``) and skips only
+when the same group already PASSED under the same token in this transaction; a
+write to any read table changes the token, a refusal raises before anything is
+remembered, and with ``track_counts`` off nothing is skipped. A test derives the
+read tables from the installed definitions and requires them all in the token.
+
 Out of scope (decided by Michael): receipts still embed the full manifest and
 no DB-side check is weakened or removed. Not touched: any function whose
 ``evidence`` is a single small per-row value.
@@ -360,7 +370,7 @@ _CHECK_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.check_openin
  RETURNS trigger
  LANGUAGE plpgsql
 AS $function$
-    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb;
+    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb; memo_state text;
             v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
             v_principal_id uuid; v_owner text; v_correlation text;
     BEGIN
@@ -378,6 +388,18 @@ AS $function$
         RETURN NEW;
       ELSE v_group_id := NEW.posting_group_id; END IF;
       IF v_group_id IS NULL THEN RETURN NEW; END IF;
+      -- Once per group and state: these deferred row triggers all fire at COMMIT
+      -- over the same final state, and every table the check reads is in the token
+      -- (transaction-local insert/update/delete counters). Any write to one of
+      -- them changes the token, so a changed state is always re-checked, and only
+      -- a check that PASSED is remembered (a refusal raises before it is stored).
+      IF current_setting('track_counts') = 'on' THEN
+        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
+                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
+          INTO memo_state FROM unnest(ARRAY['mod_billing.accounting_facts', 'mod_billing.allocation_effects', 'mod_billing.billing_accounts', 'mod_billing.confirmed_settlements', 'mod_billing.document_events', 'mod_billing.documents', 'mod_billing.non_cash_credit_effects', 'mod_billing.opening_cash_effects', 'mod_billing.opening_cash_lots', 'mod_billing.opening_historical_discharge_claims', 'mod_billing.opening_import_receipts', 'mod_billing.opening_late_items', 'mod_billing.opening_receivable_bases', 'mod_billing.posting_effects', 'mod_billing.posting_groups', 'mod_billing.receivable_exposure_facts_v2', 'mod_billing.withholding_discharges', 'public.outbox_events']::regclass[]) t;
+        memo_state = NEW.tenant_id::text || ':' || v_group_id::text || ':' || memo_state;
+        IF coalesce(current_setting('dotmac.opening_account_checked', true), '') = memo_state THEN RETURN NEW; END IF;
+      END IF;
       SELECT * INTO grp FROM mod_billing.posting_groups x WHERE x.id = v_group_id AND x.tenant_id = NEW.tenant_id;
       PERFORM 1 FROM mod_billing.billing_accounts x WHERE x.id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id FOR UPDATE;
       IF grp.group_kind IN ('opening_account_imported','opening_account_import_reversed') THEN
@@ -532,6 +554,7 @@ AS $function$
           RAISE EXCEPTION 'opening history requires every permanent replay binding' USING ERRCODE = 'check_violation';
         END IF;
       END LOOP;
+      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_account_checked', memo_state, true); END IF;
       RETURN NEW;
     END;
     $function$"""
@@ -540,12 +563,24 @@ _CHECK_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.check_openin
  RETURNS trigger
  LANGUAGE plpgsql
 AS $function$
-    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb;
+    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb; memo_state text;
             expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
             invoice_id uuid; expected_room numeric; affected_count bigint;
     BEGIN
       IF TG_TABLE_NAME = 'posting_groups' THEN group_id := NEW.id;
       ELSE group_id := NEW.posting_group_id; END IF;
+      -- Once per group and state: these deferred row triggers all fire at COMMIT
+      -- over the same final state, and every table the check reads is in the token
+      -- (transaction-local insert/update/delete counters). Any write to one of
+      -- them changes the token, so a changed state is always re-checked, and only
+      -- a check that PASSED is remembered (a refusal raises before it is stored).
+      IF current_setting('track_counts') = 'on' THEN
+        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
+                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
+          INTO memo_state FROM unnest(ARRAY['mod_billing.accounting_facts', 'mod_billing.allocation_effects', 'mod_billing.billing_accounts', 'mod_billing.document_events', 'mod_billing.documents', 'mod_billing.non_cash_credit_effects', 'mod_billing.opening_cash_effects', 'mod_billing.opening_cash_lots', 'mod_billing.opening_import_receipts', 'mod_billing.opening_late_items', 'mod_billing.opening_receivable_bases', 'mod_billing.posting_effects', 'mod_billing.posting_groups', 'mod_billing.receivable_exposure_facts', 'mod_billing.receivable_exposure_facts_v2', 'mod_billing.withholding_discharges', 'public.outbox_events']::regclass[]) t;
+        memo_state = NEW.tenant_id::text || ':' || group_id::text || ':' || memo_state;
+        IF coalesce(current_setting('dotmac.opening_posting_checked', true), '') = memo_state THEN RETURN NEW; END IF;
+      END IF;
       SELECT * INTO grp FROM mod_billing.posting_groups x WHERE x.id = group_id AND x.tenant_id = NEW.tenant_id;
       IF grp.group_kind NOT IN ('opening_cash_imported', 'opening_cash_applied', 'cash_credit_draw_reversed',
           'opening_cash_refunded', 'opening_cash_refund_corrected', 'opening_cash_import_reversed') THEN RETURN NEW; END IF;
@@ -701,6 +736,7 @@ AS $function$
       IF NOT EXISTS (SELECT 1 FROM public.outbox_events x WHERE x.event_type = 'billing.accounting.fact.v4' AND x.payload::jsonb = expected_v4_payload AND x.tenant_id = NEW.tenant_id) THEN
         RAISE EXCEPTION 'opening V4 requires its atomic outbox evidence' USING ERRCODE = 'check_violation';
       END IF;
+      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_posting_checked', memo_state, true); END IF;
       RETURN NEW;
     END;
     $function$"""
@@ -1218,7 +1254,7 @@ _CHECK_PLATFORM_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.che
  RETURNS trigger
  LANGUAGE plpgsql
 AS $function$
-    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb;
+    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb; memo_state text;
             v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
             v_principal_id uuid; v_owner text; v_correlation text;
     BEGIN
@@ -1236,6 +1272,18 @@ AS $function$
         RETURN NEW;
       ELSE v_group_id := NEW.posting_group_id; END IF;
       IF v_group_id IS NULL THEN RETURN NEW; END IF;
+      -- Once per group and state: these deferred row triggers all fire at COMMIT
+      -- over the same final state, and every table the check reads is in the token
+      -- (transaction-local insert/update/delete counters). Any write to one of
+      -- them changes the token, so a changed state is always re-checked, and only
+      -- a check that PASSED is remembered (a refusal raises before it is stored).
+      IF current_setting('track_counts') = 'on' THEN
+        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
+                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
+          INTO memo_state FROM unnest(ARRAY['mod_billing.platform_accounting_facts', 'mod_billing.platform_allocation_effects', 'mod_billing.platform_billing_accounts', 'mod_billing.platform_confirmed_settlements', 'mod_billing.platform_document_events', 'mod_billing.platform_documents', 'mod_billing.platform_non_cash_credit_effects', 'mod_billing.platform_opening_cash_effects', 'mod_billing.platform_opening_cash_lots', 'mod_billing.platform_opening_historical_discharge_claims', 'mod_billing.platform_opening_import_receipts', 'mod_billing.platform_opening_receivable_bases', 'mod_billing.platform_posting_effects', 'mod_billing.platform_posting_groups', 'mod_billing.platform_receivable_exposure_facts_v2', 'mod_billing.platform_withholding_discharges', 'public.platform_outbox_events']::regclass[]) t;
+        memo_state = v_group_id::text || ':' || memo_state;
+        IF coalesce(current_setting('dotmac.opening_account_checked', true), '') = memo_state THEN RETURN NEW; END IF;
+      END IF;
       SELECT * INTO grp FROM mod_billing.platform_posting_groups x WHERE x.id = v_group_id;
       PERFORM 1 FROM mod_billing.platform_billing_accounts x WHERE x.id = grp.billing_account_id FOR UPDATE;
       IF grp.group_kind IN ('opening_account_imported','opening_account_import_reversed') THEN
@@ -1390,6 +1438,7 @@ AS $function$
           RAISE EXCEPTION 'opening history requires every permanent replay binding' USING ERRCODE = 'check_violation';
         END IF;
       END LOOP;
+      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_account_checked', memo_state, true); END IF;
       RETURN NEW;
     END;
     $function$"""
@@ -1398,12 +1447,24 @@ _CHECK_PLATFORM_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.che
  RETURNS trigger
  LANGUAGE plpgsql
 AS $function$
-    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb;
+    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb; memo_state text;
             expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
             invoice_id uuid; expected_room numeric; affected_count bigint;
     BEGIN
       IF TG_TABLE_NAME = 'platform_posting_groups' THEN group_id := NEW.id;
       ELSE group_id := NEW.posting_group_id; END IF;
+      -- Once per group and state: these deferred row triggers all fire at COMMIT
+      -- over the same final state, and every table the check reads is in the token
+      -- (transaction-local insert/update/delete counters). Any write to one of
+      -- them changes the token, so a changed state is always re-checked, and only
+      -- a check that PASSED is remembered (a refusal raises before it is stored).
+      IF current_setting('track_counts') = 'on' THEN
+        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
+                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
+          INTO memo_state FROM unnest(ARRAY['mod_billing.platform_accounting_facts', 'mod_billing.platform_allocation_effects', 'mod_billing.platform_billing_accounts', 'mod_billing.platform_document_events', 'mod_billing.platform_documents', 'mod_billing.platform_non_cash_credit_effects', 'mod_billing.platform_opening_cash_effects', 'mod_billing.platform_opening_cash_lots', 'mod_billing.platform_opening_import_receipts', 'mod_billing.platform_opening_receivable_bases', 'mod_billing.platform_posting_effects', 'mod_billing.platform_posting_groups', 'mod_billing.platform_receivable_exposure_facts', 'mod_billing.platform_receivable_exposure_facts_v2', 'mod_billing.platform_withholding_discharges', 'public.platform_outbox_events']::regclass[]) t;
+        memo_state = group_id::text || ':' || memo_state;
+        IF coalesce(current_setting('dotmac.opening_posting_checked', true), '') = memo_state THEN RETURN NEW; END IF;
+      END IF;
       SELECT * INTO grp FROM mod_billing.platform_posting_groups x WHERE x.id = group_id;
       IF grp.group_kind NOT IN ('opening_cash_imported', 'opening_cash_applied', 'cash_credit_draw_reversed',
           'opening_cash_refunded', 'opening_cash_refund_corrected', 'opening_cash_import_reversed') THEN RETURN NEW; END IF;
@@ -1559,6 +1620,7 @@ AS $function$
       IF NOT EXISTS (SELECT 1 FROM public.platform_outbox_events x WHERE x.event_type = 'billing.accounting.fact.v4' AND x.payload::jsonb = expected_v4_payload) THEN
         RAISE EXCEPTION 'opening V4 requires its atomic outbox evidence' USING ERRCODE = 'check_violation';
       END IF;
+      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_posting_checked', memo_state, true); END IF;
       RETURN NEW;
     END;
     $function$"""

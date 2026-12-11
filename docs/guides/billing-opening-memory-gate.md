@@ -13,10 +13,15 @@ Fixed by migration `bi_0023_opening_parse_once`:
 - S1 also covers the seal and hold-admission path: `guard_opening_hold_admission`
   parses the window evidence once and `opening_closure_defects` parses each
   receipt's evidence once per row instead of four times.
-- Apply time (service, no schema change): decoded evidence is reused instead of
+- Apply time: decoded evidence is reused within one apply call instead of
   re-decoded (type hints and type shapes are cached per class; each decoded value
   validates its own subtree once; a window or receipt is decoded once per content
-  digest). Every validation still runs on every distinct input.
+  digest and the receipt just written is seeded; equal manifests share one
+  fingerprint). The `check_opening_account` and `check_opening_posting` deferred
+  row triggers, which all fire at COMMIT over the same final state, run their
+  full check once per group and state: a transaction-local token over every table
+  they read (write counters) must be unchanged, and only a check that passed is
+  remembered. Every validation still runs on every distinct input.
 - S2: the window UPDATE guard compares columns (evidence by exact text) instead
   of `to_jsonb(NEW)` / `to_jsonb(OLD)`, so a touch no longer rewrites the evidence.
 - Not changed: receipts still embed the full manifest.
@@ -29,20 +34,33 @@ window, imports two real partitions, seals the window (every other partition
 held) and admits one held partition after the seal, all against a Postgres
 container capped at 2 GiB with no swap. It asserts:
 
-- the server was not restarted and Docker did not OOM-kill it;
-- the container's cgroup peak stays under 90% of the cap;
+- the server was not restarted, Docker did not OOM-kill it, and the cgroup's
+  `memory.events` `max` counter is 0 (the limit was never even reached);
+- sampled anonymous (non-cache) memory stays under 75% of the cap. `memory.peak`
+  is reported but not used as a bound: it includes reclaimable page cache and can
+  never exceed the cap;
 - the window's TOAST relation grew by less than 1 MB during the apply;
-- one receipt (import + commit) stays under `BILLING_OPENING_RECEIPT_SECONDS`
-  and the apply time projected over 2,565 partitions stays under
-  `BILLING_OPENING_PROJECTED_HOURS`.
+- per receipt: client CPU, database time (wall minus client CPU) and wall time stay
+  under `BILLING_OPENING_RECEIPT_CPU_SECONDS`, `BILLING_OPENING_RECEIPT_DB_SECONDS`
+  and `BILLING_OPENING_RECEIPT_SECONDS`, and the wall-time projection over 2,565
+  partitions stays under `BILLING_OPENING_PROJECTED_HOURS` (the overnight window);
+- the test process's peak RSS is recorded (and bounded), because the decode and
+  validation caches are scoped to one apply call and must not pin a manifest
+  between runs.
+
+A second test inserts 2,565 receipt rows directly (guards and foreign keys off for
+that insert only, in a scratch database) and runs both `opening_closure_defects`
+overloads over all of them under the same cap: memory must stay flat in the row
+count, and the function must really evaluate every row (a one-unit control change
+must produce exactly one defect).
 
 It runs only when `BILLING_OPENING_MEMORY_CONTAINER` names that container, which
 the `billing-opening-memory` CI job does. The ordinary integration job skips it
 (its Postgres is uncapped). The measured numbers are printed as
 `OPENING_MEMORY_REPORT {...}` and uploaded as `billing-opening-memory-report.json`.
 
-Not covered: only two receipts exist when the seal runs, so the seal's per-receipt
-evidence parse (one per receipt since bi_0023) is measured for two rows, not 2,565.
+Not covered: the seal and closure rows carry padded (1 MiB) evidence, not 23 MB
+manifests; storing 2,565 full manifests (about 59 GB) is not possible in CI.
 
 Local equivalent:
 

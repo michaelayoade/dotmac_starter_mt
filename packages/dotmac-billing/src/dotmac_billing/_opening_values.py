@@ -120,6 +120,9 @@ def validation_memo() -> Iterator[None]:
     walked again. Outside any scope behaviour is unchanged: the memo is private
     to the caller's own context, never shared, and dropped on exit.
     """
+    if _MEMO.get() is not None:  # re-entered: keep the outer scope's memo
+        yield
+        return
     token = _MEMO.set({})
     try:
         yield

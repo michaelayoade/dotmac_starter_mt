@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import threading
 from collections import Counter, OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from decimal import DecimalException, localcontext
 from typing import Any, TypeVar, cast
 from uuid import UUID
@@ -76,13 +77,42 @@ def _row(db: Session, scope: Scope, name: str, row_id: UUID) -> Any:
     return row
 
 
-#: Decoded evidence by (schema, normaliser, recomputed content digest). A window
-#: or receipt is read several times per import and the window by every import;
-#: each read re-decoded the same ~23 MB manifest. Frozen values, content-keyed,
-#: small and bounded so a long-running worker never accumulates manifests.
-_DECODED: OrderedDict[tuple[object, object, str], object] = OrderedDict()
-_DECODED_LOCK = threading.Lock()
+#: Decoded evidence by (schema, normaliser, recomputed content digest), scoped to
+#: ONE apply run (``decode_scope``): a window or receipt is read several times per
+#: import and each read re-decoded the same ~23 MB manifest. Frozen values,
+#: content-keyed, and dropped when the scope exits, so a long-running worker
+#: never pins a manifest graph between runs. Outside a scope nothing is cached.
+_DECODED: ContextVar[OrderedDict[tuple[object, object, str], object] | None] = (
+    ContextVar("opening_decoded_evidence", default=None)
+)
 _DECODED_LIMIT = 4
+
+
+@contextmanager
+def decode_scope() -> Iterator[None]:
+    """Reuse decoded evidence within this scope; re-entering reuses the outer one."""
+    if _DECODED.get() is not None:
+        yield
+        return
+    token = _DECODED.set(OrderedDict())
+    try:
+        yield
+    finally:
+        _DECODED.reset(token)
+
+
+def seed_decoded(schema: object, payload: Any, decoded: object) -> None:
+    """Remember a value that was just encoded into ``payload`` (its stored form).
+
+    The next read of the row recomputes the digest of what was actually stored,
+    so a stored payload that differs from this one simply misses the cache.
+    """
+    cache = _DECODED.get()
+    if cache is None:
+        return
+    cache[(schema, None, fingerprint_of(payload))] = decoded
+    while len(cache) > _DECODED_LIMIT:
+        cache.popitem(last=False)
 
 
 def _decode_row(
@@ -107,20 +137,21 @@ def _decode_row(
         # never trusted from the row's own digest column. A changed payload (even
         # with a recomputed digest) has a different key and is decoded afresh.
         key = (schema, legacy, computed)
-        with _DECODED_LOCK:
-            hit = _DECODED.get(key)
+        cache = _DECODED.get()
+        if cache is not None:
+            hit = cache.get(key)
             if hit is not None:
-                _DECODED.move_to_end(key)
+                cache.move_to_end(key)
                 return cast(_T, hit)
         value = row[payload] if legacy is None else legacy(row[payload])
         # Each decoded value validates its own subtree once; parents must not
         # re-walk children that just passed (O(depth x N) on a full manifest).
         with localcontext(cash_decimal_context()), validation_memo():
             decoded = _decode(value, schema)
-        with _DECODED_LOCK:
-            _DECODED[key] = decoded
-            while len(_DECODED) > _DECODED_LIMIT:
-                _DECODED.popitem(last=False)
+        if cache is not None:
+            cache[key] = decoded
+            while len(cache) > _DECODED_LIMIT:
+                cache.popitem(last=False)
         return cast(_T, decoded)
     except (ValueError, TypeError, DecimalException) as exc:
         raise BillingRuleViolation(

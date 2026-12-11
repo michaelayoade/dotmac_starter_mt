@@ -71,7 +71,10 @@ def _entry(manifest: OpeningManifestV2) -> _ManifestEntry:
     object for every partition, so its digest and analysis are computed once."""
     with _CACHE_LOCK:
         for index, entry in enumerate(_CACHE):
-            if entry.manifest is manifest:
+            # Identity first; then equal content (frozen values, so the digest and
+            # analysis of an equal manifest are the same ones). A decoded copy of
+            # the window/receipt manifest is a different object with equal content.
+            if entry.manifest is manifest or entry.manifest == manifest:
                 _CACHE.insert(0, _CACHE.pop(index))
                 return entry
         entry = _ManifestEntry(manifest)
