@@ -503,7 +503,7 @@ SEAL = (
     "INSERT INTO mod_accounting.posting_opening_seals (id,tenant_id,owner,"
     "window_ref,sealed_at,producer_count,producer_digest,held_partition_keys,"
     "state,intake_count,intake_digest,reconciled_at) VALUES (:id,:t,'test',:w,"
-    "now(),2,:d,CAST(:held AS jsonb),:s,:ic,:id2,CASE WHEN :s='reconciled' "
+    "now(),2,:d,CAST(:held AS jsonb),CAST(:s AS varchar),:ic,:id2,CASE WHEN CAST(:s AS varchar)='reconciled' "
     "THEN now() END)"
 )
 
