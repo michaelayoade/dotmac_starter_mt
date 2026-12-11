@@ -5,26 +5,25 @@ A1). Billing never imports accounting in ``src``; this TEST binds billing to the
 published schema through accounting's producer conformance kit, pinned to the FINAL
 ``SCHEMA_DIGEST_V1`` in ``dotmac_billing.posting_pin``.
 
-The kit-backed tests (schema pin, goldens, catalogue, real messages, chain,
-seal summary) all run and pass against a scratch checkout of #1225 at ef04e706.
-They skip while ``dotmac_accounting.posting_conformance`` is not
-importable, that is until #1225 is on main. TODO(#1225): once it merges, replace the
-skip with a hard import so a later rename cannot make these skip forever (R B1 M3).
-The self-contained tests at the top need no accounting code and cover billing's own
-serialiser, including the real ``sequence_parts``, every opening admission and the
-empty-line exact negation.
+The kit-backed tests (schema pin, goldens, catalogue, real messages, chain, seal
+summary) use hard imports of accounting's published kit (accounting is on main since
+#1225); a rename fails collection instead of skipping. The accounting import is
+test-only: billing's runtime never imports accounting. The self-contained tests at
+the top need no accounting code and cover billing's own serialiser, including the
+real ``sequence_parts``, every opening admission and the empty-line exact negation.
 """
 
 from __future__ import annotations
 
 import copy
-import importlib.util
 import re
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-import pytest
+from dotmac_accounting import posting_conformance as kit
+from dotmac_accounting.posting_catalogue import RoleCatalogue
+from dotmac_accounting.posting_contract import SCHEMA_DIGEST_V1
 from dotmac_billing import posting_catalogue as cat
 from dotmac_billing.posting_contract import (
     ConsequenceLine,
@@ -33,16 +32,7 @@ from dotmac_billing.posting_contract import (
     SourceIdentity,
     digest_of,
 )
-from dotmac_billing.posting_pin import A1_PIN_PENDING_REASON, A1_SCHEMA_DIGEST_V1
-
-_KIT = "dotmac_accounting.posting_conformance"
-try:
-    _KIT_PRESENT = importlib.util.find_spec(_KIT) is not None
-except ImportError:
-    _KIT_PRESENT = False
-pending = pytest.mark.skipif(
-    A1_SCHEMA_DIGEST_V1 is None or not _KIT_PRESENT, reason=A1_PIN_PENDING_REASON
-)
+from dotmac_billing.posting_pin import A1_SCHEMA_DIGEST_V1
 
 
 def from_logical(content: dict[str, Any]) -> dict[str, Any]:
@@ -144,36 +134,25 @@ def test_the_pin_is_isolated_in_one_constant():
         if "SCHEMA_DIGEST_V1" in p.read_text() and p.name != "posting_pin.py"
     ]
     assert holders == []
-    assert A1_SCHEMA_DIGEST_V1 is None or re.fullmatch(
-        r"[0-9a-f]{64}", A1_SCHEMA_DIGEST_V1
-    )
+    assert re.fullmatch(r"[0-9a-f]{64}", A1_SCHEMA_DIGEST_V1)
 
 
-# --------------------------------------------- kit-backed (pending PR #1225)
+# ------------------------------------------------- kit-backed (accounting kit)
 
 
 def check_schema_pin(pin: str) -> None:
-    from dotmac_accounting import posting_conformance as kit
-
     kit.assert_schema_pin(pin)
 
 
 def check_roundtrip() -> None:
-    from dotmac_accounting import posting_conformance as kit
-
     kit.assert_roundtrip(from_logical)
 
 
 def check_catalogue_is_accepted() -> None:
-    from dotmac_accounting.posting_catalogue import RoleCatalogue
-
     RoleCatalogue.from_data(cat.catalogue_data())
 
 
 def check_real_messages_conform(messages: list[dict[str, Any]]) -> None:
-    from dotmac_accounting import posting_conformance as kit
-    from dotmac_accounting.posting_catalogue import RoleCatalogue
-
     catalogue = RoleCatalogue.from_data(cat.catalogue_data())
     for wire in messages:
         report = kit.check_payload(wire, catalogue=catalogue)
@@ -286,53 +265,36 @@ def _sample_messages() -> list[dict[str, Any]]:
     return out
 
 
-@pending
 def test_schema_digest_matches_accountings_published_pin():
-    check_schema_pin(A1_SCHEMA_DIGEST_V1)  # type: ignore[arg-type]
+    check_schema_pin(A1_SCHEMA_DIGEST_V1)
+    assert A1_SCHEMA_DIGEST_V1 == SCHEMA_DIGEST_V1
+    assert A1_SCHEMA_DIGEST_V1 == (
+        "7b7c31ba7752db9a68fac59fed618a58d2efda1cbbea89d426189d5b556fdcf0"
+    )
 
 
-@pending
 def test_serialiser_reproduces_the_golden_vectors():
     check_roundtrip()
 
 
-@pending
 def test_catalogue_is_accepted_by_accountings_registry_rules():
     check_catalogue_is_accepted()
 
 
-@pending
 def test_real_projected_messages_pass_the_intake_checks():
     check_real_messages_conform(_sample_messages())
 
 
-def _kit_has(*names: str) -> bool:
-    if not _KIT_PRESENT:
-        return False
-    from dotmac_accounting import posting_conformance as kit
-
-    return all(hasattr(kit, name) for name in names)
-
-
-_CHAIN_SKIP = (
-    "accounting's chain and seal-summary kit (CHAIN_ROWS, CHAIN_ITEMS, CHAIN_GOLDEN, "
-    "assert_chain, assert_seal_summary_conforms) is not on main: PR #1225 (GAP-7 A1) "
-    "has not merged it"
-)
-_CHAIN_NAMES = ("CHAIN_ROWS", "CHAIN_ITEMS", "CHAIN_GOLDEN", "assert_chain")
-
-
-@pytest.mark.skipif(not _kit_has(*_CHAIN_NAMES), reason=_CHAIN_SKIP)
 def test_billings_summary_chain_reproduces_accountings_golden():
-    from dotmac_accounting import posting_conformance as kit
     from dotmac_billing.posting_contract import summary_chain_digest
 
     kit.assert_chain(summary_chain_digest)
+    assert kit.CHAIN_GOLDEN == (
+        "1ff759f67eb5aef84512deb5077c28ff23da39c05a07be99a515924617b48573"
+    )
 
 
-@pytest.mark.skipif(not _kit_has(*_CHAIN_NAMES), reason=_CHAIN_SKIP)
 def test_billings_sequence_ordering_turns_chain_rows_into_chain_items():
-    from dotmac_accounting import posting_conformance as kit
     from dotmac_billing.posting_contract import sequence_ordered, summary_chain_digest
 
     assert sequence_ordered(kit.CHAIN_ROWS) == list(kit.CHAIN_ITEMS)
@@ -340,11 +302,9 @@ def test_billings_sequence_ordering_turns_chain_rows_into_chain_items():
     assert summary_chain_digest(sequence_ordered(kit.CHAIN_ROWS)) == kit.CHAIN_GOLDEN
 
 
-@pytest.mark.skipif(not _kit_has("assert_seal_summary_conforms"), reason=_CHAIN_SKIP)
 def test_billings_seal_summary_satisfies_accountings_protocol():
     from datetime import UTC
 
-    from dotmac_accounting import posting_conformance as kit
     from dotmac_billing.posting_seal import OpeningSealSummaryV1
 
     summary = OpeningSealSummaryV1(

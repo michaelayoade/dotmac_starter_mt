@@ -1,5 +1,50 @@
 # Changelog — dotmac-accounting
 
+## 0.1.0a4 — unreleased candidate
+
+GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
+
+- Add `posting_contract`: `PostingConsequenceV1` (frozen, strict wire parse,
+  unknown fields refused), canonical SHA-256 digest (UTC microsecond instants,
+  keys sorted by name, JSON with sorted keys and compact separators), the
+  published JSON Schema (draft 2020-12) and its pinned `SCHEMA_DIGEST_V1`
+  (`7b7c31ba7752db9a68fac59fed618a58d2efda1cbbea89d426189d5b556fdcf0`), and the
+  `PostingIntake` Protocol with `IntakeResult`, `PreviewJournal` and states.
+- Add `posting_catalogue`: role catalogue as data, validated registry.
+- Add `posting_settings`: `accounting.posting` domain declarations with
+  fail-closed defaults, registered by the adopting assembly (not at import).
+- Add `posting_config`: `save_posting_rules`, `schedule_output_tax_timing`,
+  `withdraw_output_tax_timing` with database-aware validators (role, account
+  active/postable/class, wildcard, tax code via the `TaxKeyDirectory` port,
+  timing/mapping agreement, deferred-balance guard, future-period-start rule).
+- Add `posting_conformance`: pin check, golden vectors with pinned digests,
+  broken vectors, payload checks against a producer catalogue.
+- Add `ac_0005_posting_intake`: `posting_intake_rows`, `posting_intake_windows`.
+  No DELETE; the runtime role gets INSERT and a column-limited UPDATE; evidence
+  columns are immutable; `posted`, `no_posting` and `refused` are terminal; a
+  row becomes `posted` only against its own POSTED/REVERSED journal. Downgrade
+  refuses once any row exists.
+- Raise the kernel floor to `>=0.1.0a105` (`resolve_strict`).
+- R1 review fix-up (PR #1225): `amount` is an integer within +/-(2**53 - 1) and
+  never zero; `no_posting` carries no lines; the policy-neutral `opening`
+  disposition (non-empty clearing-form lines plus an `opening` object, applied by
+  the intake under the `opening_items` setting) replaces `opening_carried`; the
+  digest is defined as RFC 8785 JCS and `sequence` has a stated comparison rule.
+  The rule map is namespaced by key name; catalogue constraints (shared tax-phase
+  mapping keys, mandatory `document_issued_on`, wire-valid names);
+  `output_tax_timing` never inherits; `validate_payload` never raises and never
+  echoes caller field names; `withdraw_output_tax_timing` accepts replacement
+  rules; `set_output_tax_timing_baseline` initialises the timing list while the
+  tenant has no intake row. ac_0005: `posted` also binds `source_fingerprint`; a
+  reconciled window may move to `mismatch`; refusal codes `role_key_mismatch`,
+  `negation_mismatch`, `currency_inconsistent`; the downgrade probe runs with
+  row security off. R1b: the opening seal leaves the message (`opening = {window_ref,
+  admission}`; `OpeningSealSummary` + `record_opening_seal`; waiting reason
+  `opening_seal_pending`); a reconciled window moves to `mismatch` on a producer-side
+  change too. R1b section 10: `OpeningAdmission.held_release`, `OpeningSealSummary.held_partition_keys`,
+  an empty-line exact negation for a `post` that reverses an unprojected predecessor,
+  refusal `predecessor_unposted`. `rules_dual_control` is dropped until its mechanism exists.
+
 ## 0.1.0a3 — unreleased candidate
 
 - Add `ac_0004_account_maintenance`: the append-only `account_changes` history

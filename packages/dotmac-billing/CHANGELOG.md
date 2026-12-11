@@ -85,7 +85,7 @@ no declarative home in this repository beyond the migration docstrings).
   is a `post` with `exact_negation = true`, `reverses` set and `lines: []`:
   accounting reverses the posted journal itself.
 - The accounting digest pin lives in `posting_pin` (final `7b7c31ba...`); its
-  kit-backed tests run once accounting PR #1225 is on main.
+  kit-backed tests run against accounting's kit (on main with #1225).
 - `bi_0023`: the opening receipt, window, capture, lot, basis and posting guards parse the
   large `evidence` json once per trigger invocation (the ~23.5 MB manifest needed several GB
   for one receipt INSERT), and the window UPDATE guard compares columns instead of

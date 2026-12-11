@@ -181,3 +181,34 @@ def test_account_maintenance_migration_guards_identity_and_history() -> None:
     # Append-only history: the application role can read and add, never alter.
     assert "GRANT SELECT, INSERT ON mod_accounting.account_changes" in source
     assert "cannot downgrade ac_0004" in source
+
+
+def test_posting_intake_migration_is_append_only_and_terminal() -> None:
+    source = (MIGRATION.parent / "ac_0005_posting_intake.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'down_revision = "ac_0004_account_maintenance"' in source
+    assert "posting intake rows are never deleted" in source
+    assert "posting intake terminal state is terminal" in source
+    assert "posting intake evidence is immutable" in source
+    # The runtime role: INSERT and a column-limited UPDATE, never DELETE.
+    assert "GRANT SELECT, INSERT ON mod_accounting.posting_intake_rows" in source
+    assert "GRANT UPDATE (" in source
+    import re
+
+    assert re.search(r"GRANT[^;]*DELETE", source) is None
+    assert "cannot downgrade ac_0005" in source
+
+
+def test_accounting_names_no_producer_and_imports_no_sibling() -> None:
+    src = ROOT
+    for name in (
+        "posting_contract.py",
+        "posting_catalogue.py",
+        "posting_settings.py",
+        "posting_config.py",
+        "posting_conformance.py",
+    ):
+        text = (src / name).read_text(encoding="utf-8")
+        for sibling in ("dotmac_billing", "dotmac_tax", "dotmac_payables"):
+            assert sibling not in text, (name, sibling)
