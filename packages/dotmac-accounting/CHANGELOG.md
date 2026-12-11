@@ -22,7 +22,9 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
 - Add `ac_0005_posting_intake`: `posting_intake_rows`, `posting_intake_windows`.
   No DELETE; the runtime role gets INSERT and a column-limited UPDATE; evidence
   columns are immutable; `posted`, `no_posting` and `refused` are terminal; a
-  row becomes `posted` only against its own POSTED/REVERSED journal. Downgrade
+  row becomes `posted` only against its own POSTED/REVERSED journal (A2 adds one
+  arm: an exact-negation row posts against the reversal journal of the identity
+  it names). Downgrade
   refuses once any row exists.
 - Raise the kernel floor to `>=0.1.0a105` (`resolve_strict`).
 - R1 review fix-up (PR #1225): `amount` is an integer within +/-(2**53 - 1) and
@@ -44,6 +46,57 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
   change too. R1b section 10: `OpeningAdmission.held_release`, `OpeningSealSummary.held_partition_keys`,
   an empty-line exact negation for a `post` that reverses an unprojected predecessor,
   refusal `predecessor_unposted`. `rules_dual_control` is dropped until its mechanism exists.
+
+GAP-7 A2 (same 0.1.0a4): the posting-intake ENGINE. No tag, no publication.
+
+- Add `posting_engine`: `receive` (exactly once per source identity; same
+  identity with another digest is a recorded conflict), `retry_due`, `preview`
+  (no writes), `intake_status`, `reconcile_window`, `record_opening_seal`,
+  `post_in_reopened_period`, and `PostingEngine` (the `PostingIntake` Protocol).
+  Ordering per partition by `sequence`; opening items (`carried`/`clearing`,
+  seal reconciliation, `held_release`); output-VAT timing per issue date with
+  at-issue netting (`transfer_suppressed`); closed-period policy; exact negation
+  through `reverse_journal`, including the empty-line form; a v2-posted journal
+  under the identical identity is adopted, never re-posted.
+- Add `posting_windows`: UTC-day windows with a chained digest (`chain_digest`
+  is the producer's reference), reopening on both sides, and the built-in close
+  guard: `soft_close_period` and `lock_period` refuse `posting_intake_incomplete`.
+- Add `posting_enable`: `set_posting_enabled` (enable guard:
+  `source_before_projection_floor` only when an unprojected fact is neither
+  seal-covered nor journaled under its identical identity), and
+  `set_frozen_posting_setting` (`posting_timezone`, `opening_items`,
+  `history_floor`, `functional_currency` frozen after the first intake row).
+  The baseline command refuses while any owner is enabled.
+- Add `posting_health` (assembly-bound `PostingHealthSink`; observations
+  `posting_intake_refused`, `posting_intake_conflict`, `posting_payload_rejected`,
+  `posting_window_mismatch`, `posting_opening_seal_mismatch`,
+  `posting_fx_unsupported`, `posting_waiting_stale`, `posting_summary_invalid`,
+  `posting_row_error`) and `posting_jobs` (JobSpecs
+  `posting_intake.retry` every 60 s and `posting_intake.rescan_windows` every
+  300 s, `concurrency='single'`, on the manifest).
+- Add the `functional_currency` setting (default empty, fail closed).
+- R2 fix-up: each row, seal pull and day pull runs in its own savepoint (one bad
+  row never stalls the tenant; `posting_row_error`); seal and window counting is
+  SQL-first with indexed `opening_window_ref`/`opening_admission` columns, and
+  arrival lag is `open`, alarming only when stale; a reversal that arrives before
+  its (projected) predecessor waits; enable writes the resolved zone into
+  `posting_timezone` and stored rows keep their business date (no display-zone
+  fallback); frozen settings are refused while any owner is enabled; disabled
+  owners are filtered in SQL and gated on every evaluation path; the jobs are an
+  OK no-op when the intake is not adopted or not in use; rescan is round-robin
+  and fair across owners; a foreign DRAFT with other lines or a VOID journal under
+  an identity is a conflict; the runtime requires a health sink;
+  `post_in_reopened_period` is a governed, idempotent command. A producer's
+  `document_kind` must be at most 80 characters (the journal source identity
+  limit; billing uses `accounting_fact`).
+- ac_0005 (additive, unreleased): `posting_opening_seals`,
+  `posting_intake_conflicts` (append-only), and the `posted` guard accepts an
+  exact-negation row against the reversal journal of the identity it names.
+- Contract unchanged: `posting_contract.py`, `SCHEMA_DIGEST_V1` and the goldens
+  are exactly as A1 froze them; summaries read through a port or pushed are
+  validated (`coerce_seal_summary`, `coerce_window_summary`) and chained with
+  A1's `sequence_ordered` and `summary_chain_digest`; a duplicate `sequence` in a
+  summary's item set is a mismatch.
 
 ## 0.1.0a3 — unreleased candidate
 

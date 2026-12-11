@@ -208,7 +208,40 @@ def test_accounting_names_no_producer_and_imports_no_sibling() -> None:
         "posting_settings.py",
         "posting_config.py",
         "posting_conformance.py",
+        "posting_engine.py",
+        "posting_windows.py",
+        "posting_runtime.py",
+        "posting_enable.py",
+        "posting_health.py",
+        "posting_jobs.py",
     ):
         text = (src / name).read_text(encoding="utf-8")
         for sibling in ("dotmac_billing", "dotmac_tax", "dotmac_payables"):
             assert sibling not in text, (name, sibling)
+
+
+def test_posting_intake_a2_additions_are_append_only_and_guarded() -> None:
+    source = (MIGRATION.parent / "ac_0005_posting_intake.py").read_text(
+        encoding="utf-8"
+    )
+    # the exact-negation row posts against the REVERSAL of the identity it names
+    assert (
+        "original.source_fingerprint=(NEW.payload #>> '{reverses,fingerprint}')"
+        in source
+    )
+    assert "posting opening seal evidence is immutable" in source
+    assert "posting intake conflicts are append-only" in source
+    assert "GRANT SELECT, INSERT ON mod_accounting.posting_intake_conflicts" in source
+    assert "GRANT SELECT, INSERT ON mod_accounting.posting_opening_seals" in source
+    import re
+
+    assert (
+        re.search(r"GRANT[^;]*(UPDATE|DELETE)[^;]*posting_intake_conflicts", source)
+        is None
+    )
+
+
+def test_posting_jobs_never_import_the_runner_package() -> None:
+    text = (ROOT / "posting_jobs.py").read_text(encoding="utf-8")
+    assert "dotmac_durable_timers" not in text.replace("durable-timers", "")
+    assert "JobOutcome" in text  # taken from the run context's own module

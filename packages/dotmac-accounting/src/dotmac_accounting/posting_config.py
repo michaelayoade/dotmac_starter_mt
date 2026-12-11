@@ -17,6 +17,7 @@ Refusal codes (``PostingConfigRefused.code``): ``role_not_in_catalogue``,
 ``tu_mapping_without_settlement_timing``, ``deferred_tax_balance_open``,
 ``tax_timing_not_future_period_start``, ``tax_timing_not_withdrawable``,
 ``tax_timing_invalid``, ``baseline_not_allowed_intake_exists``,
+``baseline_not_allowed_owner_enabled``,
 ``rule_shape_invalid``.
 """
 
@@ -36,7 +37,7 @@ from dotmac_kernel.settings_resolver import (
     resolve_strict,
     upsert_by_key,
 )
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from dotmac_accounting.contracts import (
@@ -67,6 +68,7 @@ from dotmac_accounting.posting_settings import (
     ON_SETTLEMENT,
     OUTPUT_TAX_TIMING,
     TIMINGS,
+    enabled_spec,
     normalise_rules,
     parse_timing_rows,
     rules_spec,
@@ -253,6 +255,21 @@ def _read_timing(db: Session, tenant_id: UUID) -> list[tuple[date, str]]:
     )
 
 
+def wake_waiting_rows(db: Session, tenant_id: UUID, owner: str | None = None) -> None:
+    """A rule or timing change re-evaluates waiting rows on the next retry pass
+    (design 2.2): clear their backoff. Writes only ``next_attempt_at``."""
+    stmt = (
+        update(PostingIntakeRow)
+        .where(
+            PostingIntakeRow.tenant_id == tenant_id, PostingIntakeRow.state == "waiting"
+        )
+        .values(next_attempt_at=None)
+    )
+    if owner is not None:
+        stmt = stmt.where(PostingIntakeRow.owner == owner)
+    db.execute(stmt)
+
+
 def _context(reason: str, actor: str, party: UUID | None) -> SettingChangeContext:
     return SettingChangeContext(
         actor_party_id=party, reason=f"{reason} [actor={actor}]"
@@ -314,6 +331,7 @@ def save_posting_rules(
                 str(payload["reason"]), str(payload["actor"]), command.actor_party_id
             ),
         )
+        wake_waiting_rows(session, tenant_id, owner)
         return {"reference": rules_approval_reference(owner, rules)}
 
     outcome = execute_once(
@@ -399,6 +417,7 @@ def _commit_timing(
         tenant_id=tenant_id,
         changed_by=context,
     )
+    wake_waiting_rows(session, tenant_id)
     return value
 
 
@@ -553,6 +572,18 @@ def set_output_tax_timing_baseline(
     tenant_id = scope.tenant_id
 
     def operation(session: Session) -> Mapping[str, object]:
+        # Serialise with ``set_posting_enabled`` (same tenant-row lock) and
+        # refuse while ANY owner is enabled: intake rows can only appear for an
+        # enabled owner, so "no row and none enabled" cannot be raced by a first
+        # delivery (R1b nit f; the intake refuses rows for a disabled owner).
+        from dotmac_accounting.service import _tenant_lock
+
+        _tenant_lock(session, tenant_id)
+        for owner in sorted(catalogues.owners()):
+            if resolve_strict(
+                session, enabled_spec(owner), scope=SettingScope.tenant(tenant_id)
+            ):
+                raise PostingConfigRefused("baseline_not_allowed_owner_enabled", owner)
         if session.scalar(
             select(func.count())
             .select_from(PostingIntakeRow)
@@ -599,6 +630,7 @@ __all__ = [
     "schedule_output_tax_timing",
     "set_output_tax_timing_baseline",
     "timing_digest",
+    "wake_waiting_rows",
     "validate_rules",
     "withdraw_output_tax_timing",
 ]
