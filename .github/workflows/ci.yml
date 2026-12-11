@@ -884,7 +884,7 @@ jobs:
     # tests/test_billing_opening_import_memory.py against a dedicated container
     # with a hard 2 GiB cgroup limit and swap disabled; the test asserts the
     # server was not restarted or OOM-killed and prints the measured peak.
-    # See docs/runbooks/billing-opening-memory-gate.md.
+    # See docs/guides/billing-opening-memory-gate.md.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

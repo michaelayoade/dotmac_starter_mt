@@ -9,7 +9,7 @@ against a Postgres whose container is capped at 2 GiB.
 The cap is a property of the database server, not of the test, so the scale
 proof only runs when ``BILLING_OPENING_MEMORY_CONTAINER`` names the capped
 Postgres container (the dedicated ``billing-opening-memory`` CI job sets it;
-see docs/runbooks/billing-opening-memory-gate.md). In the ordinary integration
+see docs/guides/billing-opening-memory-gate.md). In the ordinary integration
 job it is skipped, and the refusal canaries in
 ``test_billing_opening_guard_refusals_pg.py`` keep running there.
 
