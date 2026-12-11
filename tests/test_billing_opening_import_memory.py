@@ -59,26 +59,25 @@ PARTITIONS = 2565
 MIN_ITEMS = 4279
 EXTRA = 400  # invented partitions that keep a second invoice (sets the byte size)
 MIN_STORED_BYTES = 23_500_000
-# Per-receipt apply time. The hosted runner has two shared vCPUs that Postgres
-# and the test both use, so wall time is noisy (63-93 s for the same receipt);
-# the client CPU seconds (time.process_time, decode and validation) are what the
-# apply-time fix changed, so they carry the tight bound. 0.1.0a16 spent roughly
-# 55 s of client CPU per receipt locally and ~99 s wall on the runner.
-RECEIPT_SECONDS_CEILING = float(
-    os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "150")
-)
-RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "40"))
-# Database time per receipt = wall minus client CPU (inserts, deferred checks at
-# COMMIT, lock waits); an S1 regression that is time-only shows up here.
+# Per-receipt apply time, about 1.5x what the hosted runner measured after the
+# apply-time work (cold first receipt: 15.7 s wall, 10.1 s client CPU; steady state
+# 11.6 s wall, 5.9 s CPU, 5.7 s database; 8.2 h projected for 2,565): a regression
+# of half the gain fails. 0.1.0a16 took 98.8 s per receipt (about 70 h) there.
+# Database time per receipt = wall minus client CPU (inserts, the deferred checks at
+# COMMIT, lock waits); an S1 or commit-check regression that is time-only shows up
+# there. The projection (steady-state receipt x 2,565) is the overnight window.
+RECEIPT_SECONDS_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "25"))
+RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "15"))
 RECEIPT_DB_SECONDS_CEILING = float(
-    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "30")
+    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "9")
 )
+PROJECTED_HOURS_CEILING = float(os.environ.get("BILLING_OPENING_PROJECTED_HOURS", "10"))
 # Client (pytest process) memory high-water mark: the apply caches are scoped to
-# one run, so this must not grow with a long-lived worker's history.
+# one run, so this must not grow with a long-lived worker's history. Hosted: 0.63 GB
+# (macOS counts differently: 1.5 GB locally).
 CLIENT_RSS_CEILING = int(
-    os.environ.get("BILLING_OPENING_CLIENT_RSS_BYTES", str(6 * 1024**3))
+    os.environ.get("BILLING_OPENING_CLIENT_RSS_BYTES", str(1024**3))
 )
-PROJECTED_HOURS_CEILING = float(os.environ.get("BILLING_OPENING_PROJECTED_HOURS", "80"))
 # Window TOAST may not be rewritten by touches: allow one page-sized slack only.
 TOAST_GROWTH_LIMIT = 1_000_000
 

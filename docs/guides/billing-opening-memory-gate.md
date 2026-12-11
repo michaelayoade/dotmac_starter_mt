@@ -43,7 +43,7 @@ container capped at 2 GiB with no swap. It asserts:
 - per receipt: client CPU, database time (wall minus client CPU) and wall time stay
   under `BILLING_OPENING_RECEIPT_CPU_SECONDS`, `BILLING_OPENING_RECEIPT_DB_SECONDS`
   and `BILLING_OPENING_RECEIPT_SECONDS`, and the wall-time projection over 2,565
-  partitions stays under `BILLING_OPENING_PROJECTED_HOURS` (the overnight window);
+  partitions stays under `BILLING_OPENING_PROJECTED_HOURS` (the overnight window, 10 h);
 - the test process's peak RSS is recorded (and bounded), because the decode and
   validation caches are scoped to one apply call and must not pin a manifest
   between runs.
