@@ -50,9 +50,10 @@ NOW = datetime(2026, 12, 1, 12, 0, 0)
 ISSUED = "2026-11-30T11:00:00Z"
 RECORDED = "2026-11-30T10:00:00Z"
 #: Pinned from the reviewed bytes: this slice must not change the policy or the
-#: publication gate (the gate script is a release-authority input).
+#: publication gate (the gate script is a release-authority input). F-gate
+#: re-pinned the gate bytes for the E3 PYTHONPATH fix.
 _POLICY_SHA = "b17bd3bb38ab382192cd3096d9ff603f3c168ffb635bfcdb22b2ee6f699abaca"
-_GATE_SHA = "c9634b274a57dc243bba65b0b9c4c8d2928ebf62b8e8e7360da1f2befa732dec"
+_GATE_SHA = "3ae0aab3e479b04590ae19b7784e9ebd02cd42dea5cc0dc2d05d4800adb2f836"
 PINNED_BYTES = {
     "docs/inventories/foundation-publication-gates.json": _POLICY_SHA,
     "scripts/foundation_publication_gate.py": _GATE_SHA,

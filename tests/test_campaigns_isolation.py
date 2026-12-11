@@ -24,8 +24,10 @@ from dotmac_campaigns import (
     CampaignNotFound,
     CreateCampaign,
     DeliveryState,
+    RecipientStopReason,
     SequenceBlocked,
     SequenceStep,
+    StopRecipient,
     accept_due_work,
     authorize_delivery,
     campaign_snapshot,
@@ -34,11 +36,16 @@ from dotmac_campaigns import (
     repair_missing_publications,
     report_drift,
     schedule_campaign,
+    stop_recipient,
 )
 from dotmac_campaigns.contracts import DueWorkTrigger, TimerIdentity
 from dotmac_campaigns.fakes import FakeRenderer, FakeSenderResolver, FakeTimerPort
 from dotmac_campaigns.manifest import module
-from dotmac_campaigns.models import ALL_MODELS, CampaignDeliveryIntent
+from dotmac_campaigns.models import (
+    ALL_MODELS,
+    CampaignDeliveryIntent,
+    CampaignRecipientStop,
+)
 from dotmac_kernel.consent import register_marketing_categories, suppress
 from dotmac_kernel.migrations.catalog import audit_live_schemas
 from dotmac_kernel.namespaces import NamespaceRegistry
@@ -695,3 +702,61 @@ def test_missing_outbox_publication_is_reported_and_repaired_once(
         assert intent is not None
         assert intent.dispatch_id == accepted.dispatch_id
         assert intent.outbox_event_id != lost_event
+
+
+def test_committed_recipient_stop_blocks_transport_and_is_tenant_scoped(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, other_tenant = _seed_tenants(admin_url)
+    with _tenant_session(app_url, tenant) as db:
+        campaign = _seed_campaign(db, tenant)
+        timers = FakeTimerPort()
+        schedule_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign.id,
+            timers=timers,
+            idempotency_key="stop-schedule",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            recorded_at=NOW,
+        )
+        result = accept_due_work(
+            db,
+            tenant_id=tenant,
+            trigger=timers.only_current_trigger(),
+            timers=timers,
+            renderer=FakeRenderer(),
+            senders=FakeSenderResolver(),
+            idempotency_key="stop-due",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            accepted_at=NOW,
+        )
+        assert result.dispatch_id is not None
+        snapshot = campaign_snapshot(db, tenant_id=tenant, campaign_id=campaign.id)
+        command = StopRecipient(
+            recipient_id=snapshot.recipients[0].id,
+            reason=RecipientStopReason.QUOTE_REQUEST,
+            source_owner="sub.sales",
+            source_event_id="quote-request-1",
+            recorded_at=NOW + timedelta(minutes=1),
+        )
+        db.commit()
+
+    with _tenant_session(app_url, tenant) as db:
+        assert not stop_recipient(db, tenant_id=tenant, command=command).already_stopped
+        db.commit()
+
+    with _tenant_session(app_url, other_tenant) as db:
+        assert db.scalar(select(func.count()).select_from(CampaignRecipientStop)) == 0
+        with pytest.raises(CampaignNotFound):
+            stop_recipient(db, tenant_id=other_tenant, command=command)
+
+    with _tenant_session(app_url, tenant) as db:
+        gate = authorize_delivery(
+            db,
+            tenant_id=tenant,
+            dispatch_id=result.dispatch_id,
+            evaluated_at=NOW + timedelta(minutes=2),
+        )
+        assert not gate.allowed and gate.reason == "campaign_recipient_stopped"

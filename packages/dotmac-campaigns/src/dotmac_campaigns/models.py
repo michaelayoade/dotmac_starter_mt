@@ -537,6 +537,31 @@ class CampaignObservation(Base):
     )
 
 
+class CampaignRecipientStop(Base):
+    __tablename__ = "campaign_recipient_stops"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "recipient_id"],
+            [
+                f"{SCHEMA}.campaign_recipients.tenant_id",
+                f"{SCHEMA}.campaign_recipients.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_campaign_recipient_stops_recipient",
+        ),
+        {"schema": SCHEMA},
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    recipient_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_owner: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_event_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
 class CampaignUnsubscribeRequest(Base):
     __tablename__ = "campaign_unsubscribe_requests"
     __table_args__ = (
@@ -706,6 +731,7 @@ ALL_MODELS = (
     CampaignStep,
     CampaignAudience,
     CampaignRecipient,
+    CampaignRecipientStop,
     CampaignConsentReceipt,
     CampaignRecipientStep,
     CampaignDeliveryIntent,
@@ -728,6 +754,7 @@ __all__ = [
     "CampaignObservation",
     "CampaignRecipient",
     "CampaignRecipientStep",
+    "CampaignRecipientStop",
     "CampaignResponse",
     "CampaignRevision",
     "CampaignStep",

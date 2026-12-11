@@ -617,6 +617,32 @@ class ObservationResult:
     replayed: bool
 
 
+class RecipientStopReason(str, Enum):
+    REPLY = "reply"
+    QUOTE_REQUEST = "quote_request"
+
+
+@dataclass(frozen=True, slots=True)
+class StopRecipient:
+    recipient_id: UUID
+    reason: RecipientStopReason
+    source_owner: str
+    source_event_id: str
+    recorded_at: datetime
+
+    def __post_init__(self) -> None:
+        _required("source_owner", self.source_owner, 120)
+        _required("source_event_id", self.source_event_id)
+        _aware("recorded_at", self.recorded_at)
+
+
+@dataclass(frozen=True, slots=True)
+class RecipientStopResult:
+    reason: RecipientStopReason
+    recorded_at: datetime
+    already_stopped: bool
+
+
 @dataclass(frozen=True, slots=True)
 class UnsubscribeRequest:
     channel: str

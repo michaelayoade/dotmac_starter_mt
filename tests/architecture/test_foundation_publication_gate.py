@@ -872,6 +872,74 @@ def test_e3_refuses_an_unknown_source_commit(wired, monkeypatch, capsys, tmp_pat
     _refused(result, "gate2_e3.source_unknown")
 
 
+def _foundation_repo(tmp_path: pathlib.Path) -> tuple[pathlib.Path, str]:
+    """A repo whose E3 test imports Foundation, as the real isolation test does."""
+    repo = tmp_path / "foundation-repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _write(repo, "engine/run.py", "one\n")
+    base = _commit(repo, "pre-change")
+    _write(repo, BASELINE, _baseline_text(base, "one\n"))
+    src = "packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation"
+    _write(repo, f"{src}/__init__.py", "")
+    _write(repo, f"{src}/spec.py", "class ComposeJob:\n    pass\n")
+    _write(
+        repo,
+        gate.E3_TEST,
+        "import pathlib\n\n\n"
+        "def test_imports_the_candidates_own_foundation():\n"
+        "    from dotmac_deployment_foundation.spec import ComposeJob\n\n"
+        "    root = pathlib.Path.cwd().resolve()\n"
+        "    assert pathlib.Path(\n"
+        "        __import__('sys').modules['dotmac_deployment_foundation'].__file__\n"
+        "    ).resolve().is_relative_to(root)\n"
+        "    assert ComposeJob\n",
+    )
+    return repo, _commit(repo, "candidate source")
+
+
+def test_e3_runs_against_the_candidates_own_foundation_source(monkeypatch, tmp_path):
+    # Real run: the interpreter is not given Foundation by the caller. The
+    # E3 test must resolve it from the worktree via the gate's PYTHONPATH,
+    # even when the caller exports a hostile PYTHONPATH of its own.
+    repo, source = _foundation_repo(tmp_path)
+    decoy = tmp_path / "decoy" / "dotmac_deployment_foundation"
+    decoy.mkdir(parents=True)
+    (decoy / "__init__.py").write_text("")
+    monkeypatch.setenv("PYTHONPATH", str(decoy.parent))
+    monkeypatch.setattr(gate, "REPO_ROOT", repo)
+    digest = gate.recheck_e3(source, sys.executable)
+    assert (
+        digest == "sha256:" + hashlib.sha256((repo / BASELINE).read_bytes()).hexdigest()
+    )
+
+
+def test_e3_subprocess_env_pins_pythonpath_to_the_worktree_source(
+    monkeypatch, tmp_path
+):
+    repo, source = _foundation_repo(tmp_path)
+    monkeypatch.setattr(gate, "REPO_ROOT", repo)
+    monkeypatch.setenv("PYTHONPATH", "/caller/supplied")
+    seen: dict = {}
+    real_run = subprocess.run
+
+    def spy(args, **kwargs):
+        if "pytest" in args:
+            seen["env"] = kwargs["env"]
+            seen["cwd"] = pathlib.Path(kwargs["cwd"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(gate.subprocess, "run", spy)
+    gate.recheck_e3(source, sys.executable)
+    env, tree = seen["env"], seen["cwd"]
+    assert set(env) == {"LC_ALL", "PATH", "PYTHONDONTWRITEBYTECODE", "PYTHONPATH"}
+    assert env["PYTHONPATH"] == str(
+        tree / "packages" / "dotmac-deployment-foundation" / "src"
+    )
+    assert tree.is_absolute()
+    assert tree.name == "tree" and tree.parent.name.startswith("gate2-e3-")
+
+
 def test_e3_leaves_no_worktree_behind(wired, monkeypatch, capsys, tmp_path):
     _verify(wired, monkeypatch, capsys, tmp_path, wired.manifest())
     listing = _git(wired.repo, "worktree", "list", "--porcelain")
@@ -1368,9 +1436,16 @@ def test_the_other_lanes_and_the_lane3_oracle_are_byte_unchanged(path):
 
 
 def test_no_foundation_package_source_is_part_of_this_change():
-    """A static pin: the gate module never reads or writes package source."""
+    """A static pin: the gate module never reads or writes package source.
+
+    The one permitted mention is the E3 import root, handed to the isolation
+    test's interpreter as PYTHONPATH (F-gate); it is a path, never opened here.
+    """
     source = (REPO / "scripts" / "foundation_publication_gate.py").read_text()
-    assert "packages/dotmac-deployment-foundation/src" not in source
+    needle = "packages/dotmac-deployment-foundation/src"
+    assert source.count(needle) == 1
+    assert f'E3_FOUNDATION_SRC = "{needle}"' in source
+    assert source.count("E3_FOUNDATION_SRC") == 2
 
 
 # ── F-1: the DR3_DR5 adoption condition is structured policy data ───────────

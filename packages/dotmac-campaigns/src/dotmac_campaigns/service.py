@@ -40,6 +40,8 @@ from dotmac_campaigns.contracts import (
     ObservationResult,
     RecipientStepStatus,
     RecipientStepView,
+    RecipientStopReason,
+    RecipientStopResult,
     RecipientView,
     Renderer,
     RenderRequest,
@@ -47,6 +49,7 @@ from dotmac_campaigns.contracts import (
     ReviseCampaign,
     SenderRequest,
     SenderResolver,
+    StopRecipient,
     TimerIdentity,
     TimerOutput,
     TimerPort,
@@ -63,6 +66,7 @@ from dotmac_campaigns.models import (
     CampaignObservation,
     CampaignRecipient,
     CampaignRecipientStep,
+    CampaignRecipientStop,
     CampaignResponse,
     CampaignRevision,
     CampaignStep,
@@ -760,6 +764,16 @@ def accept_due_work(
     campaign = _campaign(db, tenant_id, row.campaign_id, lock=True)
     if campaign.status == CampaignStatus.CANCELLED.value:
         return DueWorkResult(row.id, "cancelled")
+    if db.get(CampaignRecipientStop, (tenant_id, row.recipient_id)) is not None:
+        if row.resolved_at is None:
+            row.status = RecipientStepStatus.CANCELLED.value
+            row.delivery_state = DeliveryState.CANCELLED.value
+            row.resolved_at = accepted_at
+            row.updated_at = accepted_at
+            rebuild_counters(
+                db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
+            )
+        return DueWorkResult(row.id, "campaign_recipient_stopped")
     if campaign.status == CampaignStatus.PAUSED.value:
         return DueWorkResult(row.id, "paused")
     if campaign.status not in {
@@ -1007,6 +1021,38 @@ def accept_due_work(
     )
 
 
+def stop_recipient(
+    db: Session, *, tenant_id: UUID, command: StopRecipient
+) -> RecipientStopResult:
+    """Keep the first stop for this enrollment and serialize with admission."""
+    recipient = db.scalar(
+        select(CampaignRecipient).where(
+            CampaignRecipient.tenant_id == tenant_id,
+            CampaignRecipient.id == command.recipient_id,
+        )
+    )
+    if recipient is None:
+        raise CampaignNotFound("campaign recipient was not found")
+    _campaign(db, tenant_id, recipient.campaign_id, lock=True)
+    existing = db.get(CampaignRecipientStop, (tenant_id, recipient.id))
+    if existing is not None:
+        return RecipientStopResult(
+            RecipientStopReason(existing.reason), existing.recorded_at, True
+        )
+    db.add(
+        CampaignRecipientStop(
+            tenant_id=tenant_id,
+            recipient_id=recipient.id,
+            reason=command.reason.value,
+            source_owner=command.source_owner,
+            source_event_id=command.source_event_id,
+            recorded_at=command.recorded_at,
+        )
+    )
+    db.flush()
+    return RecipientStopResult(command.reason, command.recorded_at, False)
+
+
 def authorize_delivery(
     db: Session,
     *,
@@ -1052,6 +1098,11 @@ def authorize_delivery(
         if campaign.status == CampaignStatus.CANCELLED.value
         else None
     )
+    if (
+        forced_reason is None
+        and db.get(CampaignRecipientStop, (tenant_id, recipient.id)) is not None
+    ):
+        forced_reason = "campaign_recipient_stopped"
     revision = _revision(db, tenant_id, campaign)
     if (
         forced_reason is None
@@ -1070,7 +1121,8 @@ def authorize_delivery(
         forced_reason=forced_reason,
     )
     if not receipt.allowed and not (
-        forced_reason == "campaign_delivery_expired" and step.resolved_at is not None
+        forced_reason in {"campaign_delivery_expired", "campaign_recipient_stopped"}
+        and step.resolved_at is not None
     ):
         step.status = RecipientStepStatus.SUPPRESSED.value
         step.delivery_state = DeliveryState.SUPPRESSED.value
@@ -1177,7 +1229,10 @@ def _materialize_successor(
         raise SequenceBlocked(
             "an unresolved predecessor cannot materialize a successor"
         )
-    allowed = current.delivery_state in next_step.advance_on
+    allowed = (
+        current.delivery_state in next_step.advance_on
+        and db.get(CampaignRecipientStop, (tenant_id, current.recipient_id)) is None
+    )
     due_at = occurred_at + timedelta(seconds=next_step.delay_seconds)
     successor = CampaignRecipientStep(
         tenant_id=tenant_id,
@@ -2067,6 +2122,7 @@ __all__ = [
     "authorize_delivery",
     "campaign_snapshot",
     "cancel_campaign",
+    "stop_recipient",
     "complete_campaign",
     "create_campaign",
     "ingest_audience",
