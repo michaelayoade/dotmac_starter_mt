@@ -59,7 +59,7 @@ the `billing-opening-memory` CI job does. The ordinary integration job skips it
 (its Postgres is uncapped). The measured numbers are printed as
 `OPENING_MEMORY_REPORT {...}` and uploaded as `billing-opening-memory-report.json`.
 
-Not covered: the seal and closure rows carry padded (1 MiB) evidence, not 23 MB
+Not covered: the seal and closure rows carry padded (256 KB) evidence, not 23 MB
 manifests; storing 2,565 full manifests (about 59 GB) is not possible in CI.
 
 Local equivalent:

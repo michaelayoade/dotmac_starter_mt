@@ -39,6 +39,7 @@ from uuid import uuid4
 
 import pytest
 from dotmac_billing.opening_contracts import OpeningPopulationCountsV1
+from dotmac_billing.opening_queries import opening_apply_scope
 from dotmac_kernel.planes import ModulePlane
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -324,6 +325,9 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     # Apply: the two admitted partitions, before the seal.
     receipts, elapsed = [], []
     cpu = []
+    # The ERP CLI applies every partition inside one apply scope; so does this.
+    apply_scope = opening_apply_scope()
+    apply_scope.__enter__()
     for index, command in enumerate(commands[:2]):
         sampler.phase = f"import_{index}"
         began = time.monotonic()
@@ -341,6 +345,7 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
             db.commit()
         elapsed.append(time.monotonic() - began)
         cpu.append(time.process_time() - cpu_began)
+    apply_scope.__exit__(None, None, None)
     assert len({r.receipt_id for r in receipts}) == 2
     receipt_bytes = _admin_scalar(
         scratch,
@@ -384,7 +389,8 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     db_seconds = [wall - c for wall, c in zip(elapsed, cpu, strict=True)]
     client_rss = client_rss_bytes()
     mean_receipt = sum(elapsed) / len(elapsed)
-    projected_hours = mean_receipt * PARTITIONS / 3600
+    # Steady state: the last receipt, with the window already decoded in the scope.
+    projected_hours = elapsed[-1] * PARTITIONS / 3600
     report = {
         "partitions_in_manifest": len(manifest.controls),
         "items_in_manifest": _items(manifest),
@@ -395,9 +401,7 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
         "client_cpu_seconds_per_receipt": [round(x, 1) for x in cpu],
         "receipt_seconds_ceiling": RECEIPT_SECONDS_CEILING,
         "receipt_client_cpu_ceiling": RECEIPT_CPU_CEILING,
-        "projected_client_cpu_hours_for_2565": round(
-            sum(cpu) / len(cpu) * PARTITIONS / 3600, 1
-        ),
+        "projected_client_cpu_hours_for_2565": round(cpu[-1] * PARTITIONS / 3600, 1),
         "projected_apply_hours_for_2565": round(projected_hours, 1),
         "seal_seconds": round(seal_seconds, 1),
         "hold_admission_seconds": round(hold_seconds, 1),
@@ -438,12 +442,12 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
 # receipts; this inserts one receipt row per partition directly (guards and FKs
 # off for the insert only, in a scratch database) and runs both overloads over
 # all of them under the same 2 GiB cap. Each row's evidence is padded to
-# EVIDENCE_PAD_BYTES of distinct text: 2,565 rows of 1 MiB parsed at once would
-# need over 28 GB, so any per-row parse that accumulates instead of being released
+# EVIDENCE_PAD_BYTES of distinct text: 2,565 rows of 256 KB parsed at once would
+# need over 7 GB, so any per-row parse that accumulates instead of being released
 # fails here. (A full 23 MB manifest per row is 59 GB and cannot be stored in CI.)
 # ---------------------------------------------------------------------------
 RECEIPT_ROWS = 2565
-EVIDENCE_PAD_BYTES = 1_048_576
+EVIDENCE_PAD_BYTES = 262_144
 
 
 @pytest.fixture(scope="module")

@@ -101,6 +101,19 @@ def decode_scope() -> Iterator[None]:
         _DECODED.reset(token)
 
 
+@contextmanager
+def opening_apply_scope() -> Iterator[None]:
+    """Scope for a whole opening apply run (the ERP CLI's loop over partitions).
+
+    Reuses decoded evidence (the window is identical for every partition) and
+    construction-time validation across every import made inside it, and drops
+    both on exit. A single ``import_opening_account_v2`` call opens its own scope
+    when none is active, so entering this is an optimisation, never a requirement.
+    """
+    with validation_memo(), decode_scope():
+        yield
+
+
 def seed_decoded(schema: object, payload: Any, decoded: object) -> None:
     """Remember a value that was just encoded into ``payload`` (its stored form).
 
