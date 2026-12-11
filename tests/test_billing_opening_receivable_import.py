@@ -3191,10 +3191,21 @@ def test_v5_sql_duplicate_arrays_cannot_omit_actual_sources_with_matching_outbox
             db.scalar(
                 text(
                     "SELECT count(*) FROM pg_trigger "
-                    "WHERE tgrelid=CAST(:table AS regclass) "
+                    "WHERE tgrelid IN (CAST(:table AS regclass), "
+                    "CAST(:queue AS regclass)) "
                     "AND tgdeferrable AND tginitdeferred"
                 ),
-                {"table": f"mod_billing.{table.name}"},
+                # bi_0023: the completeness check is deferred on the private queue
+                # (one constraint trigger per group), no longer on the data table.
+                {
+                    "table": f"mod_billing.{table.name}",
+                    "queue": "mod_billing."
+                    + (
+                        "opening_check_queue"
+                        if plane == "tenant"
+                        else "platform_opening_check_queue"
+                    ),
+                },
             )
             > 0
         )
