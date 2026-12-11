@@ -876,6 +876,70 @@ jobs:
             ${{ env.LEARNING_PROBE_DIR }}/installed-learning-pair.json
             ${{ env.LEARNING_PROBE_DIR }}/source-expectation.json
 
+  billing-opening-memory:
+    # Production-scale opening import under a Postgres capped at 2 GiB (bi_0023).
+    # Billing 0.1.0a16 needed several GB in ONE backend for a single receipt
+    # INSERT (the guards re-parsed the ~23 MB manifest once per check), so the
+    # ordinary uncapped integration job could never have caught it. This job runs
+    # tests/test_billing_opening_import_memory.py against a dedicated container
+    # with a hard 2 GiB cgroup limit and swap disabled; the test asserts the
+    # server was not restarted or OOM-killed and prints the measured peak.
+    # See docs/runbooks/billing-opening-memory-gate.md.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TEST_DB_PORT: "5434"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+      BILLING_OPENING_MEMORY_CONTAINER: billing-opening-memory-pg
+      BILLING_OPENING_MEMORY_REPORT: billing-opening-memory-report.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: Start Postgres with a hard 2 GiB memory limit and no swap
+        run: |
+          docker run -d --name "$BILLING_OPENING_MEMORY_CONTAINER" \
+            --memory=2g --memory-swap=2g \
+            -e POSTGRES_USER="$TEST_DB_ADMIN_USER" \
+            -e POSTGRES_PASSWORD="$TEST_DB_ADMIN_PASSWORD" \
+            -e POSTGRES_DB="$TEST_DB_NAME" \
+            -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -p "127.0.0.1:${TEST_DB_PORT}:5432" postgres:16
+          until docker exec "$BILLING_OPENING_MEMORY_CONTAINER" pg_isready -U "$TEST_DB_ADMIN_USER"; do sleep 2; done
+          test "$(docker inspect -f '{{.HostConfig.Memory}}' "$BILLING_OPENING_MEMORY_CONTAINER")" = 2147483648
+      - name: Migrate the capped database
+        run: |
+          URL="postgresql+psycopg://${TEST_DB_ADMIN_USER}:${TEST_DB_ADMIN_PASSWORD}@${TEST_DB_HOST}:${TEST_DB_PORT}/${TEST_DB_NAME}"
+          MIGRATION_DATABASE_URL="$URL" DATABASE_URL="$URL" poetry run alembic upgrade heads
+      - name: Opening import at production manifest scale under 2 GiB
+        run: |
+          TEST_DATABASE_URL=postgresql+psycopg://${TEST_DB_USER}:${TEST_DB_PASSWORD}@${TEST_DB_HOST}:${TEST_DB_PORT}/${TEST_DB_NAME} \
+          TEST_MIGRATION_DATABASE_URL=postgresql+psycopg://${TEST_DB_ADMIN_USER}:${TEST_DB_ADMIN_PASSWORD}@${TEST_DB_HOST}:${TEST_DB_PORT}/${TEST_DB_NAME} \
+          poetry run pytest tests/test_billing_opening_import_memory.py -q -s -p no:cacheprovider
+      - name: Preserve measured memory report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: billing-opening-memory-${{ github.sha }}
+          path: billing-opening-memory-report.json
+          if-no-files-found: warn
+      - name: Postgres log on failure
+        if: failure()
+        run: docker logs --tail 80 "$BILLING_OPENING_MEMORY_CONTAINER" || true
+
   consumer-boot:
     runs-on: ubuntu-latest
     # K4 empty-consumer WHEEL proof: build the kernel wheel, install it into a
