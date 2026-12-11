@@ -65,6 +65,7 @@ from dotmac_accounting.service import (
     create_fiscal_year,
     open_period,
 )
+from dotmac_kernel import setting_domains
 from dotmac_kernel import settings_resolver as sr
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.setting_domains import SettingDomainRegistry, install_setting_domains
@@ -104,10 +105,12 @@ class _Seals:
 
 @pytest.fixture
 def specs() -> Iterator[None]:
+    previous = setting_domains._active_registry  # restore: later tests need it
     install_setting_domains(SettingDomainRegistry([("accounting", str(DOMAIN))]))
     registered = posting_setting_specs(["billing"])
     sr.register_specs(registered)
     yield
+    setting_domains._active_registry = previous
     for spec in registered:  # the registry is process-global: leave it as found
         sr._REGISTRY.pop((spec.domain, spec.key), None)
 
@@ -381,9 +384,10 @@ def test_engine_end_to_end_under_force_rls(migrated_finance, specs) -> None:
     assert bad["state"] == "waiting" and bad["attempts"] >= 2 and bad["next"]
     assert ObservationCode.ROW_ERROR.value in a.health.codes()
 
-    # a trigger exception inside a savepoint leaves the transaction usable
+    # the column-limited grants refuse evidence columns outright, and a trigger
+    # exception inside a savepoint leaves the transaction usable
     with _as_app(app, tenant) as db:
-        with pytest.raises(DBAPIError, match="immutable"):
+        with pytest.raises(DBAPIError, match="permission denied"):
             with conflict_savepoint(db):
                 db.execute(
                     text(
@@ -391,6 +395,15 @@ def test_engine_end_to_end_under_force_rls(migrated_finance, specs) -> None:
                         "SET consequence_digest=:d WHERE document_id='p1'"
                     ),
                     {"d": "e" * 64},
+                )
+        with pytest.raises(DBAPIError, match="terminal"):  # a granted column
+            with conflict_savepoint(db):
+                db.execute(
+                    text(
+                        "UPDATE mod_accounting.posting_intake_rows "
+                        "SET state='waiting',waiting_reason='account_unmapped' "
+                        "WHERE document_id='p1'"
+                    )
                 )
         assert db.scalar(select(func.count()).select_from(PostingIntakeRow)) >= 6
 
