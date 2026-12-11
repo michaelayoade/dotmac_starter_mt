@@ -82,6 +82,10 @@ no declarative home in this repository beyond the migration docstrings).
   accounting reverses the posted journal itself.
 - The accounting digest pin lives in `posting_pin` (final `7b7c31ba...`); its
   kit-backed tests run once accounting PR #1225 is on main.
+- `bi_0023`: the opening receipt, window, capture, lot, basis and posting guards parse the
+  large `evidence` json once per trigger invocation (the ~23.5 MB manifest needed several GB
+  for one receipt INSERT), and the window UPDATE guard compares columns instead of
+  `to_jsonb(NEW/OLD)`. Every check keeps its meaning; receipts still embed the full manifest.
 
 ## 0.1.0a16 — UNRELEASED
 
