@@ -93,6 +93,7 @@ def test_billing_declares_exactly_the_events_its_module_emits() -> None:
             "billing.invoice.document.fact.v2",
             "billing.invoice.document.fact.v3",
             "billing.obligation.accepted.v1",
+            "billing.posting.consequence.v1",
             "billing.receivable.exposure.v1",
             "billing.receivable.position.v1",
             "billing.receivable.position.v2",

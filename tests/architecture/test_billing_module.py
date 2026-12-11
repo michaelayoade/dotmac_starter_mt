@@ -38,6 +38,22 @@ KERNEL_VERSIONS = (
 )
 
 _TENANT_ONLY_RELATIONS = (
+    # GAP-7 B1 (bi_0022): the posting projection, tenant plane only.
+    ("posting_consequences", ("accounting_fact_id",), "accounting_facts", ("id",)),
+    (
+        "posting_tax_positions",
+        ("document_id", "billing_account_id"),
+        "documents",
+        ("id", "billing_account_id"),
+    ),
+    ("posting_tax_movements", ("position_id",), "posting_tax_positions", ("id",)),
+    ("posting_tax_movements", ("posting_group_id",), "posting_groups", ("id",)),
+    (
+        "settlement_cash_destinations",
+        ("settlement_id",),
+        "confirmed_settlements",
+        ("id",),
+    ),
     ("opening_late_items", ("window_id",), "opening_windows", ("id",)),
     (
         "opening_late_items",

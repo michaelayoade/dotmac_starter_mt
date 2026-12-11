@@ -362,6 +362,27 @@ class AcceptSettlementV1:
 
 
 @dataclass(frozen=True, slots=True)
+class AcceptSettlementV2(AcceptSettlementV1):
+    """``AcceptSettlementV1`` plus the structural cash destination (GAP-7 B1).
+
+    ``cash_destination_ref`` names the bank/cash destination the receipt landed on
+    (an opaque ref the GL deployment maps to an account; billing never names an
+    account). ``None`` leaves the consequence keyed on the settlement's source
+    system, exactly as a V1 acceptance. The V1 command, its fingerprint and its
+    stored bytes are unchanged.
+    """
+
+    cash_destination_ref: str | None = None
+
+    def __post_init__(self) -> None:
+        ref = self.cash_destination_ref
+        if ref is not None and (
+            not ref.strip() or ref != ref.strip() or len(ref) > 255
+        ):
+            raise ValueError("cash destination ref must be non-empty trimmed text")
+
+
+@dataclass(frozen=True, slots=True)
 class InvoiceDocumentFactV1:
     scope: Scope
     invoice_id: UUID
@@ -1493,6 +1514,7 @@ __all__ = [
     "SETTLEMENT_CONTRACT",
     "AcceptRatedObligationV1",
     "AcceptSettlementV1",
+    "AcceptSettlementV2",
     "AccountingAllocationEffectV1",
     "AccountingEffectV1",
     "AccountingFactV1",
