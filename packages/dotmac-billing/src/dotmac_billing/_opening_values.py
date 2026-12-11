@@ -141,10 +141,21 @@ def _validate_closed(value: object, expected: object) -> None:
     _validate_closed_walk(value, expected)
 
 
+@cache
+def _shape_of(expected: object) -> tuple[object, tuple[object, ...]]:
+    """``(get_origin, get_args)`` of a type: a property of the type, not the value."""
+    return get_origin(expected), get_args(expected)
+
+
+@cache
+def _field_names_of(cls: type) -> tuple[str, ...]:
+    return tuple(field.name for field in fields(cls))
+
+
 def _validate_closed_walk(value: object, expected: object) -> None:
-    origin = get_origin(expected)
+    origin, arguments = _shape_of(expected)
     if origin is UnionType or origin is Union:
-        for member in get_args(expected):
+        for member in arguments:
             try:
                 _validate_closed(value, member)
                 return
@@ -152,15 +163,13 @@ def _validate_closed_walk(value: object, expected: object) -> None:
                 continue
         raise OpeningEvidenceError("opening value does not match its closed union")
     if origin is Literal:
-        if not any(
-            type(value) is type(item) and value == item for item in get_args(expected)
-        ):
+        if not any(type(value) is type(item) and value == item for item in arguments):
             raise OpeningEvidenceError("unsupported opening discriminator")
         return
     if origin is tuple:
         if type(value) is not tuple:
             raise OpeningEvidenceError("opening sequences must be immutable tuples")
-        member = get_args(expected)[0]
+        member = arguments[0]
         for item in value:
             _validate_closed(item, member)
         return
@@ -171,8 +180,8 @@ def _validate_closed_walk(value: object, expected: object) -> None:
         return
     if is_dataclass(value) and not isinstance(value, type):
         hints = _hints_of(type(value))
-        for field in fields(value):
-            _validate_closed(getattr(value, field.name), hints[field.name])
+        for name in _field_names_of(type(value)):
+            _validate_closed(getattr(value, name), hints[name])
         return
     if isinstance(value, str) and not value.strip():
         raise OpeningEvidenceError("empty opening field")

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
+import threading
+from collections import Counter, OrderedDict
 from collections.abc import Callable
 from decimal import DecimalException, localcontext
 from typing import Any, TypeVar, cast
@@ -19,6 +20,7 @@ from dotmac_billing._opening_values import (
     cash_decimal_context,
     minor_units_of,
     money_from_minor,
+    validation_memo,
 )
 from dotmac_billing.engine import Effect, EffectLane, rebuild_position
 from dotmac_billing.errors import BillingRuleViolation
@@ -74,6 +76,15 @@ def _row(db: Session, scope: Scope, name: str, row_id: UUID) -> Any:
     return row
 
 
+#: Decoded evidence by (schema, normaliser, recomputed content digest). A window
+#: or receipt is read several times per import and the window by every import;
+#: each read re-decoded the same ~23 MB manifest. Frozen values, content-keyed,
+#: small and bounded so a long-running worker never accumulates manifests.
+_DECODED: OrderedDict[tuple[object, object, str], object] = OrderedDict()
+_DECODED_LOCK = threading.Lock()
+_DECODED_LIMIT = 4
+
+
 def _decode_row(
     row: Any,
     schema: type[_T],
@@ -88,11 +99,29 @@ def _decode_row(
     hide tampering; it only supplies the explicit default for a missing key.
     """
     try:
-        if fingerprint_of(row[payload]) != row[digest]:
+        computed = fingerprint_of(row[payload])
+        if computed != row[digest]:
             raise ValueError("original opening digest disagrees")
+        # The digest was just recomputed from these very bytes, so equal digests
+        # mean equal payloads: a value decoded and validated from them is reused,
+        # never trusted from the row's own digest column. A changed payload (even
+        # with a recomputed digest) has a different key and is decoded afresh.
+        key = (schema, legacy, computed)
+        with _DECODED_LOCK:
+            hit = _DECODED.get(key)
+            if hit is not None:
+                _DECODED.move_to_end(key)
+                return cast(_T, hit)
         value = row[payload] if legacy is None else legacy(row[payload])
-        with localcontext(cash_decimal_context()):
-            return cast(_T, _decode(value, schema))
+        # Each decoded value validates its own subtree once; parents must not
+        # re-walk children that just passed (O(depth x N) on a full manifest).
+        with localcontext(cash_decimal_context()), validation_memo():
+            decoded = _decode(value, schema)
+        with _DECODED_LOCK:
+            _DECODED[key] = decoded
+            while len(_DECODED) > _DECODED_LIMIT:
+                _DECODED.popitem(last=False)
+        return cast(_T, decoded)
     except (ValueError, TypeError, DecimalException) as exc:
         raise BillingRuleViolation(
             "opening_evidence_integrity", "stored opening evidence is invalid"

@@ -90,6 +90,13 @@ no declarative home in this repository beyond the migration docstrings).
   large `evidence` json once per trigger invocation (the ~23.5 MB manifest needed several GB
   for one receipt INSERT), and the window UPDATE guard compares columns instead of
   `to_jsonb(NEW/OLD)`. Every check keeps its meaning; receipts still embed the full manifest.
+  The seal and hold-admission guards (`guard_opening_hold_admission`,
+  `opening_closure_defects`) parse the large evidence once too.
+- Opening apply time: stored opening evidence (window, receipt, basis rows) is decoded
+  once per content digest instead of once per read, type hints and type shapes are cached
+  per class, and each decoded value validates its own subtree once. No validation is
+  removed: every distinct payload is still fully decoded and checked, and the digest is
+  recomputed on every read. No contract, digest or fingerprint changes.
 
 ## 0.1.0a16 — UNRELEASED
 

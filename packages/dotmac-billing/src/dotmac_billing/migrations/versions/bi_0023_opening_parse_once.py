@@ -23,6 +23,14 @@ stored as text, so this is a byte comparison with no jsonb parse and no
 rewrite). The binding is therefore at least as strict as before. A test pins
 that the explicit list covers every column of the table.
 
+The seal and hold-admission path is covered too (review H1):
+``guard_[platform_]opening_hold_admission`` parses the window evidence once
+(a MATERIALIZED CTE, so the planner cannot re-inline the cast), and both
+``opening_closure_defects`` overloads parse each import receipt's evidence once
+per row (``CROSS JOIN LATERAL (SELECT r.evidence::jsonb OFFSET 0)``) instead of
+four times. The overloads are called by the seal guard for every admitted
+account. Predicates, joins and filters are unchanged.
+
 Out of scope (decided by Michael): receipts still embed the full manifest and
 no DB-side check is weakened or removed. Not touched: any function whose
 ``evidence`` is a single small per-row value.
@@ -1555,6 +1563,246 @@ AS $function$
     END;
     $function$"""
 
+_GUARD_OPENING_HOLD_ADMISSION = r"""CREATE OR REPLACE FUNCTION mod_billing.guard_opening_hold_admission()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE bound uuid; receipt record; refs jsonb; ev jsonb; manifest jsonb; dual text;
+    BEGIN
+      bound := mod_billing.touch_opening_window_held(NEW.tenant_id, NEW.billing_account_id);
+      SELECT * INTO receipt FROM mod_billing.opening_import_receipts x WHERE x.id = NEW.receipt_id AND x.tenant_id = NEW.tenant_id;
+      refs := NEW.approver_refs::jsonb; ev := NEW.evidence::jsonb;
+      WITH s AS MATERIALIZED (SELECT w.evidence::jsonb AS wev FROM mod_billing.opening_windows w WHERE w.id = bound AND w.tenant_id = NEW.tenant_id)
+      SELECT s.wev->'window'->'manifest', coalesce(s.wev->'window'->>'dual_control', 'on')
+        INTO manifest, dual FROM s;
+      -- Everything that is not an approval stays mandatory under both policies.
+      IF bound <> NEW.window_id OR receipt.id IS NULL OR receipt.receipt_kind <> 'import'
+        OR receipt.billing_account_id <> NEW.billing_account_id
+        OR NEW.disposition_digest !~ '^sha256:[0-9a-f]{64}$'
+        OR nullif(trim(NEW.maker_ref),'') IS NULL
+        OR ev->>'maker_ref' IS DISTINCT FROM NEW.maker_ref
+        OR ev->>'receipt_id' IS DISTINCT FROM NEW.receipt_id::text
+        OR ev->>'billing_account_id' IS DISTINCT FROM NEW.billing_account_id::text
+        OR ev->>'window_id' IS DISTINCT FROM NEW.window_id::text
+        OR ev->'disposition'->>'disposition_digest' IS DISTINCT FROM NEW.disposition_digest
+        OR dual IS NULL OR dual NOT IN ('on','off')
+      THEN RAISE EXCEPTION 'hold admission requires exact receipt, disposition and maker-checker evidence' USING ERRCODE = '23514'; END IF;
+      IF dual = 'on' THEN
+        IF NEW.approval_request_id IS NULL
+          OR jsonb_typeof(refs) IS DISTINCT FROM 'array' OR jsonb_array_length(refs) = 0
+          OR refs ? NEW.maker_ref
+          OR ev->'approval'->>'requester_ref' IS DISTINCT FROM NEW.maker_ref
+          OR ev->'approval'->'approver_refs' IS DISTINCT FROM refs
+          OR ev->'approval'->>'request_id' IS DISTINCT FROM NEW.approval_request_id::text
+          OR (ev ? 'dual_control' AND ev->>'dual_control' IS DISTINCT FROM 'on')
+        THEN RAISE EXCEPTION 'hold admission requires exact receipt, disposition and maker-checker evidence' USING ERRCODE = '23514'; END IF;
+      ELSE
+        IF NEW.approval_request_id IS NOT NULL
+          OR jsonb_typeof(refs) IS DISTINCT FROM 'array' OR jsonb_array_length(refs) <> 0
+          OR ev->'approval' IS DISTINCT FROM 'null'::jsonb
+          OR ev->>'dual_control' IS DISTINCT FROM 'off'
+        THEN RAISE EXCEPTION 'hold admission under dual_control off carries no approval and records it' USING ERRCODE = '23514'; END IF;
+      END IF;
+      -- ST-4c: the admitted partition closes exactly like a pre-seal one.
+      IF NOT mod_billing.opening_variance_set_matches(NEW.tenant_id, bound, manifest, ARRAY[NEW.billing_account_id::text], false)
+        OR mod_billing.opening_closure_defects(NEW.tenant_id, bound, manifest, ARRAY[NEW.billing_account_id::text], false) <> 0
+      THEN RAISE EXCEPTION 'held partition does not close: recorded variances differ from the manifest or a control row is not zero' USING ERRCODE = '23514'; END IF;
+      RETURN NEW;
+    END $function$"""
+
+_GUARD_PLATFORM_OPENING_HOLD_ADMISSION = r"""CREATE OR REPLACE FUNCTION mod_billing.guard_platform_opening_hold_admission()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE bound uuid; receipt record; refs jsonb; ev jsonb; manifest jsonb; dual text;
+    BEGIN
+      bound := mod_billing.touch_platform_opening_window_held(NEW.billing_account_id);
+      SELECT * INTO receipt FROM mod_billing.platform_opening_import_receipts x WHERE x.id = NEW.receipt_id;
+      refs := NEW.approver_refs::jsonb; ev := NEW.evidence::jsonb;
+      WITH s AS MATERIALIZED (SELECT w.evidence::jsonb AS wev FROM mod_billing.platform_opening_windows w WHERE w.id = bound)
+      SELECT s.wev->'window'->'manifest', coalesce(s.wev->'window'->>'dual_control', 'on')
+        INTO manifest, dual FROM s;
+      -- Everything that is not an approval stays mandatory under both policies.
+      IF bound <> NEW.window_id OR receipt.id IS NULL OR receipt.receipt_kind <> 'import'
+        OR receipt.billing_account_id <> NEW.billing_account_id
+        OR NEW.disposition_digest !~ '^sha256:[0-9a-f]{64}$'
+        OR nullif(trim(NEW.maker_ref),'') IS NULL
+        OR ev->>'maker_ref' IS DISTINCT FROM NEW.maker_ref
+        OR ev->>'receipt_id' IS DISTINCT FROM NEW.receipt_id::text
+        OR ev->>'billing_account_id' IS DISTINCT FROM NEW.billing_account_id::text
+        OR ev->>'window_id' IS DISTINCT FROM NEW.window_id::text
+        OR ev->'disposition'->>'disposition_digest' IS DISTINCT FROM NEW.disposition_digest
+        OR dual IS NULL OR dual NOT IN ('on','off')
+      THEN RAISE EXCEPTION 'hold admission requires exact receipt, disposition and maker-checker evidence' USING ERRCODE = '23514'; END IF;
+      IF dual = 'on' THEN
+        IF NEW.approval_request_id IS NULL
+          OR jsonb_typeof(refs) IS DISTINCT FROM 'array' OR jsonb_array_length(refs) = 0
+          OR refs ? NEW.maker_ref
+          OR ev->'approval'->>'requester_ref' IS DISTINCT FROM NEW.maker_ref
+          OR ev->'approval'->'approver_refs' IS DISTINCT FROM refs
+          OR ev->'approval'->>'request_id' IS DISTINCT FROM NEW.approval_request_id::text
+          OR (ev ? 'dual_control' AND ev->>'dual_control' IS DISTINCT FROM 'on')
+        THEN RAISE EXCEPTION 'hold admission requires exact receipt, disposition and maker-checker evidence' USING ERRCODE = '23514'; END IF;
+      ELSE
+        IF NEW.approval_request_id IS NOT NULL
+          OR jsonb_typeof(refs) IS DISTINCT FROM 'array' OR jsonb_array_length(refs) <> 0
+          OR ev->'approval' IS DISTINCT FROM 'null'::jsonb
+          OR ev->>'dual_control' IS DISTINCT FROM 'off'
+        THEN RAISE EXCEPTION 'hold admission under dual_control off carries no approval and records it' USING ERRCODE = '23514'; END IF;
+      END IF;
+      -- ST-4c: the admitted partition closes exactly like a pre-seal one.
+      IF NOT mod_billing.opening_variance_set_matches(bound, manifest, ARRAY[NEW.billing_account_id::text], false)
+        OR mod_billing.opening_closure_defects(bound, manifest, ARRAY[NEW.billing_account_id::text], false) <> 0
+      THEN RAISE EXCEPTION 'held partition does not close: recorded variances differ from the manifest or a control row is not zero' USING ERRCODE = '23514'; END IF;
+      RETURN NEW;
+    END $function$"""
+
+_OPENING_CLOSURE_DEFECTS_TENANT = r"""CREATE OR REPLACE FUNCTION mod_billing.opening_closure_defects(tenant uuid, identity uuid, manifest jsonb, accounts text[], include_batch boolean)
+ RETURNS bigint
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE bad bigint; batch_bad bigint;
+    BEGIN
+      WITH ctl AS (
+        SELECT (c->'partition'->>'account_id')::uuid AS acct,
+          (c->>'collectible_receivable_minor')::numeric AS rec,
+          (c->>'unapplied_customer_credit_minor')::numeric AS cred,
+          (c->>'prepaid_funding_reserved_minor')::numeric AS fund
+        FROM jsonb_array_elements(manifest->'controls') c
+        WHERE (c->'partition'->>'account_id') = ANY(accounts)),
+      mea AS (
+        SELECT (m->'partition'->>'account_id')::uuid AS acct, (m->>'document_residual_minor')::numeric AS doc,
+          (m->>'stored_balance_minor')::numeric AS sto, (m->>'rebuild_minor')::numeric AS reb
+        FROM jsonb_array_elements(coalesce(manifest->'measures','[]'::jsonb)) m),
+      tr AS (
+        SELECT r.billing_account_id AS acct,
+          sum((e.ev->'total_receivable'->>'amount')::numeric
+              * power(10::numeric, (e.ev->'total_receivable'->>'minor_units')::int)) AS t,
+          sum((e.ev->'total_residual'->>'amount')::numeric
+              * power(10::numeric, (e.ev->'total_residual'->>'minor_units')::int)) AS lot
+        FROM mod_billing.opening_import_receipts r
+          CROSS JOIN LATERAL (SELECT r.evidence::jsonb AS ev OFFSET 0) e
+        WHERE r.receipt_kind = 'import' AND r.tenant_id = tenant AND r.billing_account_id::text = ANY(accounts)
+          AND NOT EXISTS (SELECT 1 FROM mod_billing.opening_import_receipts u
+                WHERE u.original_receipt_id = r.id AND u.receipt_kind = 'unwind' AND u.tenant_id = tenant)
+        GROUP BY 1),
+      lots AS (
+        SELECT DISTINCT c->'partition'->>'account_id' AS acct
+        FROM jsonb_array_elements(coalesce(manifest->'cash_lots','[]'::jsonb)) c),
+      va AS (
+        SELECT x.billing_account_id AS acct, x.lane, x.basis, sum(x.amount_minor)::numeric AS v
+        FROM mod_billing.opening_variances x
+        WHERE x.window_id = identity AND x.tenant_id = tenant AND x.billing_account_id IS NOT NULL
+          AND coalesce((SELECT e.kind FROM mod_billing.opening_variance_events e
+                WHERE e.variance_id = x.id AND e.tenant_id = tenant ORDER BY e.seq DESC LIMIT 1), '') = 'recorded'
+        GROUP BY 1, 2, 3)
+      SELECT count(*) INTO bad FROM ctl
+        LEFT JOIN mea ON mea.acct = ctl.acct LEFT JOIN tr ON tr.acct = ctl.acct
+      WHERE mea.acct IS NULL
+        OR ctl.rec <> coalesce(tr.t, 0) + coalesce((SELECT v FROM va WHERE va.acct = ctl.acct AND lane = 'receivable' AND basis = 'ledger_lane'), 0)
+        OR ctl.cred <> coalesce((SELECT v FROM va WHERE va.acct = ctl.acct AND lane = 'customer_credit' AND basis = 'ledger_lane'), 0)
+        OR ctl.fund <> coalesce((SELECT v FROM va WHERE va.acct = ctl.acct AND lane = 'prepaid_funding' AND basis = 'ledger_lane'), 0)
+        OR mea.doc <> coalesce(tr.t, 0) + coalesce((SELECT sum(v) FROM va WHERE va.acct = ctl.acct AND basis = 'document_residual'), 0)
+        OR mea.sto <> coalesce(tr.t, 0) + coalesce((SELECT sum(v) FROM va WHERE va.acct = ctl.acct AND basis = 'stored_balance'), 0)
+        OR (mea.reb IS NOT NULL AND mea.reb <> coalesce(tr.t, 0) - coalesce(tr.lot, 0) + coalesce((SELECT sum(v) FROM va WHERE va.acct = ctl.acct AND basis = 'rebuild'), 0))
+        OR (ctl.acct::text IN (SELECT acct FROM lots) AND (ctl.cred <> 0 OR ctl.fund <> 0
+            OR EXISTS (SELECT 1 FROM va WHERE va.acct = ctl.acct AND lane IN ('customer_credit','prepaid_funding'))))
+        OR (mea.reb IS NULL AND EXISTS (SELECT 1 FROM va WHERE va.acct = ctl.acct AND basis = 'rebuild'));
+      batch_bad := 0;
+      IF include_batch THEN
+        WITH stated AS (
+          SELECT b->>'currency' AS currency, b->>'lane' AS lane, b->>'basis' AS basis,
+            (b->>'source_minor')::numeric AS source
+          FROM jsonb_array_elements(coalesce(manifest->'batch_controls','[]'::jsonb)) b),
+        got AS (
+          SELECT x.currency, x.lane, x.basis, sum(x.amount_minor)::numeric AS v
+          FROM mod_billing.opening_variances x
+          WHERE x.window_id = identity AND x.tenant_id = tenant AND x.billing_account_id IS NULL
+            AND coalesce((SELECT e.kind FROM mod_billing.opening_variance_events e
+                  WHERE e.variance_id = x.id AND e.tenant_id = tenant ORDER BY e.seq DESC LIMIT 1), '') = 'recorded'
+          GROUP BY 1, 2, 3)
+        SELECT count(*) INTO batch_bad FROM stated FULL JOIN got USING (currency, lane, basis)
+          WHERE coalesce(stated.source, 0) <> coalesce(got.v, 0);
+      END IF;
+      RETURN bad + batch_bad;
+    END $function$"""
+
+_OPENING_CLOSURE_DEFECTS_PLATFORM = r"""CREATE OR REPLACE FUNCTION mod_billing.opening_closure_defects(identity uuid, manifest jsonb, accounts text[], include_batch boolean)
+ RETURNS bigint
+ LANGUAGE plpgsql
+ STABLE
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE bad bigint; batch_bad bigint;
+    BEGIN
+      WITH ctl AS (
+        SELECT (c->'partition'->>'account_id')::uuid AS acct,
+          (c->>'collectible_receivable_minor')::numeric AS rec,
+          (c->>'unapplied_customer_credit_minor')::numeric AS cred,
+          (c->>'prepaid_funding_reserved_minor')::numeric AS fund
+        FROM jsonb_array_elements(manifest->'controls') c
+        WHERE (c->'partition'->>'account_id') = ANY(accounts)),
+      mea AS (
+        SELECT (m->'partition'->>'account_id')::uuid AS acct, (m->>'document_residual_minor')::numeric AS doc,
+          (m->>'stored_balance_minor')::numeric AS sto, (m->>'rebuild_minor')::numeric AS reb
+        FROM jsonb_array_elements(coalesce(manifest->'measures','[]'::jsonb)) m),
+      tr AS (
+        SELECT r.billing_account_id AS acct,
+          sum((e.ev->'total_receivable'->>'amount')::numeric
+              * power(10::numeric, (e.ev->'total_receivable'->>'minor_units')::int)) AS t,
+          sum((e.ev->'total_residual'->>'amount')::numeric
+              * power(10::numeric, (e.ev->'total_residual'->>'minor_units')::int)) AS lot
+        FROM mod_billing.platform_opening_import_receipts r
+          CROSS JOIN LATERAL (SELECT r.evidence::jsonb AS ev OFFSET 0) e
+        WHERE r.receipt_kind = 'import' AND r.billing_account_id::text = ANY(accounts)
+          AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_import_receipts u
+                WHERE u.original_receipt_id = r.id AND u.receipt_kind = 'unwind')
+        GROUP BY 1),
+      lots AS (
+        SELECT DISTINCT c->'partition'->>'account_id' AS acct
+        FROM jsonb_array_elements(coalesce(manifest->'cash_lots','[]'::jsonb)) c),
+      va AS (
+        SELECT x.billing_account_id AS acct, x.lane, x.basis, sum(x.amount_minor)::numeric AS v
+        FROM mod_billing.platform_opening_variances x
+        WHERE x.window_id = identity AND x.billing_account_id IS NOT NULL
+          AND coalesce((SELECT e.kind FROM mod_billing.platform_opening_variance_events e
+                WHERE e.variance_id = x.id ORDER BY e.seq DESC LIMIT 1), '') = 'recorded'
+        GROUP BY 1, 2, 3)
+      SELECT count(*) INTO bad FROM ctl
+        LEFT JOIN mea ON mea.acct = ctl.acct LEFT JOIN tr ON tr.acct = ctl.acct
+      WHERE mea.acct IS NULL
+        OR ctl.rec <> coalesce(tr.t, 0) + coalesce((SELECT v FROM va WHERE va.acct = ctl.acct AND lane = 'receivable' AND basis = 'ledger_lane'), 0)
+        OR ctl.cred <> coalesce((SELECT v FROM va WHERE va.acct = ctl.acct AND lane = 'customer_credit' AND basis = 'ledger_lane'), 0)
+        OR ctl.fund <> coalesce((SELECT v FROM va WHERE va.acct = ctl.acct AND lane = 'prepaid_funding' AND basis = 'ledger_lane'), 0)
+        OR mea.doc <> coalesce(tr.t, 0) + coalesce((SELECT sum(v) FROM va WHERE va.acct = ctl.acct AND basis = 'document_residual'), 0)
+        OR mea.sto <> coalesce(tr.t, 0) + coalesce((SELECT sum(v) FROM va WHERE va.acct = ctl.acct AND basis = 'stored_balance'), 0)
+        OR (mea.reb IS NOT NULL AND mea.reb <> coalesce(tr.t, 0) - coalesce(tr.lot, 0) + coalesce((SELECT sum(v) FROM va WHERE va.acct = ctl.acct AND basis = 'rebuild'), 0))
+        OR (ctl.acct::text IN (SELECT acct FROM lots) AND (ctl.cred <> 0 OR ctl.fund <> 0
+            OR EXISTS (SELECT 1 FROM va WHERE va.acct = ctl.acct AND lane IN ('customer_credit','prepaid_funding'))))
+        OR (mea.reb IS NULL AND EXISTS (SELECT 1 FROM va WHERE va.acct = ctl.acct AND basis = 'rebuild'));
+      batch_bad := 0;
+      IF include_batch THEN
+        WITH stated AS (
+          SELECT b->>'currency' AS currency, b->>'lane' AS lane, b->>'basis' AS basis,
+            (b->>'source_minor')::numeric AS source
+          FROM jsonb_array_elements(coalesce(manifest->'batch_controls','[]'::jsonb)) b),
+        got AS (
+          SELECT x.currency, x.lane, x.basis, sum(x.amount_minor)::numeric AS v
+          FROM mod_billing.platform_opening_variances x
+          WHERE x.window_id = identity AND x.billing_account_id IS NULL
+            AND coalesce((SELECT e.kind FROM mod_billing.platform_opening_variance_events e
+                  WHERE e.variance_id = x.id ORDER BY e.seq DESC LIMIT 1), '') = 'recorded'
+          GROUP BY 1, 2, 3)
+        SELECT count(*) INTO batch_bad FROM stated FULL JOIN got USING (currency, lane, basis)
+          WHERE coalesce(stated.source, 0) <> coalesce(got.v, 0);
+      END IF;
+      RETURN bad + batch_bad;
+    END $function$"""
+
 
 def _require(bind: Connection, name: str) -> None:
     installed = bind.exec_driver_sql(
@@ -1562,6 +1810,14 @@ def _require(bind: Connection, name: str) -> None:
     ).scalar()
     if not installed:
         raise RuntimeError(f"mod_billing.{name}() is not installed; refusing")
+
+
+def _require_signature(bind: Connection, signature: str) -> None:
+    installed = bind.exec_driver_sql(
+        "SELECT to_regprocedure('mod_billing." + signature + "') IS NOT NULL"
+    ).scalar()
+    if not installed:
+        raise RuntimeError(f"mod_billing.{signature} is not installed; refusing")
 
 
 def upgrade() -> None:
@@ -1584,6 +1840,13 @@ def upgrade() -> None:
         op.execute(_CHECK_OPENING_POSTING)
         _require(bind, "admit_opening_late_item")
         op.execute(_ADMIT_OPENING_LATE_ITEM)
+        _require_signature(
+            bind,
+            "opening_closure_defects(uuid,uuid,jsonb,text[],boolean)",
+        )
+        op.execute(_OPENING_CLOSURE_DEFECTS_TENANT)
+        _require(bind, "guard_opening_hold_admission")
+        op.execute(_GUARD_OPENING_HOLD_ADMISSION)
     if ModulePlane.PLATFORM in planes:
         _require(bind, "admit_platform_opening_receipt")
         op.execute(_ADMIT_PLATFORM_OPENING_RECEIPT)
@@ -1599,6 +1862,10 @@ def upgrade() -> None:
         op.execute(_CHECK_PLATFORM_OPENING_ACCOUNT)
         _require(bind, "check_platform_opening_posting")
         op.execute(_CHECK_PLATFORM_OPENING_POSTING)
+        _require_signature(bind, "opening_closure_defects(uuid,jsonb,text[],boolean)")
+        op.execute(_OPENING_CLOSURE_DEFECTS_PLATFORM)
+        _require(bind, "guard_platform_opening_hold_admission")
+        op.execute(_GUARD_PLATFORM_OPENING_HOLD_ADMISSION)
 
 
 def downgrade() -> None:

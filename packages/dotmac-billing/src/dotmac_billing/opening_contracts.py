@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields
 from datetime import datetime
+from functools import cache
 from types import UnionType
-from typing import Literal, Protocol, get_args, get_origin, get_type_hints
+from typing import Any, Literal, Protocol, get_args, get_origin, get_type_hints
 from uuid import UUID
 
 from dotmac_kernel.cache import Scope, TenantScope
@@ -36,11 +37,17 @@ class OpeningVerificationUnavailable(RuntimeError):
     """Verifier cannot qualify evidence; a counted refusal, not a grant."""
 
 
+@cache
+def _closed_hints(cls: type) -> dict[str, Any]:
+    """Resolved field types are a property of the class, not of the instance."""
+    return get_type_hints(cls)
+
+
 class _ClosedEvidence:
     __slots__ = ()
 
     def __post_init__(self) -> None:
-        annotations = get_type_hints(type(self))
+        annotations = _closed_hints(type(self))  # type: ignore[arg-type]
         for field in fields(self):  # type: ignore[arg-type]
             value = getattr(self, field.name)
             if not _matches(value, annotations[field.name]):

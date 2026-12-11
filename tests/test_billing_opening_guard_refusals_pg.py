@@ -440,12 +440,24 @@ def test_installed_guards_parse_large_evidence_once(scratch):
                 ("check_opening_posting", "receipt"),
                 ("check_platform_opening_posting", "receipt"),
                 ("admit_opening_late_item", "win"),
+                ("guard_opening_hold_admission", "w"),
+                ("guard_platform_opening_hold_admission", "w"),
+                ("opening_closure_defects", "r"),
             ):
-                source = connection.execute(
-                    text("SELECT pg_get_functiondef(to_regprocedure(:f))"),
-                    {"f": f"mod_billing.{name}()"},
-                ).scalar_one()
-                casts = len(re.findall(rf"\b{record}\.evidence::jsonb", source))
-                assert casts == 1, (name, record, casts)
+                sources = [
+                    row[0]
+                    for row in connection.execute(
+                        text(
+                            "SELECT pg_get_functiondef(p.oid) FROM pg_proc p "
+                            "JOIN pg_namespace n ON n.oid = p.pronamespace "
+                            "WHERE n.nspname = 'mod_billing' AND p.proname = :n"
+                        ),
+                        {"n": name},
+                    )
+                ]
+                assert sources, name  # every overload is checked
+                for source in sources:
+                    casts = len(re.findall(rf"\b{record}\.evidence::jsonb", source))
+                    assert casts == 1, (name, record, casts)
     finally:
         admin.dispose()
