@@ -104,13 +104,11 @@ PUBLISHED = ("0.1.0a1", "0.2.0a1", "0.2.0a2")
 #: `0.3.0a5` left it the same day for the same reason — both are still refused
 #: for a second build, exercised via `SUPERSEDED` below.
 #:
-#: It is down to ONE member, which is exactly the state the paragraph above
-#: warns about, so it is recorded rather than left to be noticed: the
-#: second-build refusal is still exercised on all four frozen candidates
-#: through `SUPERSEDED`, and this constant now covers only the narrower
-#: property that a live candidate is ADMITTED for its own release. The next
-#: candidate build restores it to two.
-BUILT_CANDIDATES = ("0.3.0a1",)
+#: `0.4.0a2` joined on 2026-12-11 when its receipt was recorded (run
+#: 48738528214, artifact 16497413252): built once, ADMITTED for its own
+#: release, REFUSED for a second candidate build. That restores this set to two
+#: members, as the earlier revision of this comment predicted.
+BUILT_CANDIDATES = ("0.3.0a1", "0.4.0a2")
 
 #: Spent with NO ordinary lifecycle record at all — the fourth binding source,
 #: read from `docs/inventories/spent-version-identities.json` by
@@ -203,33 +201,42 @@ def _bindings(version: str, purpose: str = "candidate"):
 # ── the real-target ADMIT (ADR 0034) ────────────────────────────────────────
 
 
-def test_the_version_this_tree_declares_is_admitted_while_a1_stays_refused() -> None:
-    """The real-target ADMIT (ADR 0034), after the a2 allocation.
+def test_the_declared_version_is_admitted_for_release_while_a1_stays_refused() -> None:
+    """The real-target ADMIT (ADR 0034), after the a2 candidate was recorded.
 
-    This tree declares `0.4.0a2`, which is allocated and unbuilt: it has no
-    receipt, no tag and no spent-identity row, so the guard ADMITS it for both
-    purposes. That is the ordinary state of a freshly declared name and not a
-    silenced guard, which is why the spent predecessor is asserted in the same
-    test: `0.4.0a1` (built once, unrecorded, drifted) is still REFUSED for both
-    purposes by `spent_identity_bindings`, offline, whatever this tree declares.
+    This tree declares `0.4.0a2`, which was BUILT ONCE (run 48738528214,
+    candidate artifact 16497413252, from `98cfa2d2`) and is recorded by
+    `docs/inventories/foundation-candidate-0.4.0a2.json`. The guard therefore
+    ADMITS it for `--purpose release` (nothing forbids releasing those exact
+    bytes) and REFUSES it for `--purpose candidate` (a second build under the
+    same name would produce different bytes with the same identity). This is the
+    same transition `0.3.0a3`, `0.3.0a4` and `0.3.0a5` each made: a state
+    machine advancing, not a constraint being relaxed.
+
+    The spent predecessor is asserted in the same test: `0.4.0a1` (built once,
+    unrecorded, drifted) is still REFUSED for both purposes by
+    `spent_identity_bindings`, offline, whatever this tree declares.
 
     The declared version is pinned by name so that a later bump moves the
-    coordinate under test deliberately rather than silently. Read the history of
-    this test in git: before the allocation it asserted that the declared
-    `0.4.0a1` was refused, which was the correct measurement of that tree.
+    coordinate under test deliberately rather than silently.
     """
     declared = _declared_version()
     assert declared == "0.4.0a2", (
-        "this test narrates the 0.4.0a2 allocation by name; a version bump "
+        "this test narrates the 0.4.0a2 record by name; a version bump "
         "changes which coordinate is under test and must be reflected here, not "
         "silently inherited"
     )
+    found = _bindings(declared, purpose="release")
+    assert not found, (
+        f"{FACILITY} declares {declared}, built once, and must be admitted for "
+        "release: " + "; ".join(str(binding) for binding in found)
+    )
+    refused = _bindings(declared, purpose="candidate")
+    assert any(binding.kind == "candidate artifact" for binding in refused), (
+        f"{declared} is built once and must be refused for a second candidate "
+        "build by its receipt: " + "; ".join(str(binding) for binding in refused)
+    )
     for purpose in ("release", "candidate"):
-        assert not _bindings(declared, purpose=purpose), (
-            f"{FACILITY} declares {declared}, allocated and unbuilt, and must be "
-            f"admitted for {purpose}: "
-            + "; ".join(str(binding) for binding in _bindings(declared, purpose))
-        )
         found = _bindings("0.4.0a1", purpose=purpose)
         assert found, f"0.4.0a1 is spent and must be refused for {purpose}"
         assert any(binding.kind.startswith("spent identity") for binding in found), (
@@ -238,39 +245,24 @@ def test_the_version_this_tree_declares_is_admitted_while_a1_stays_refused() -> 
         )
 
 
-def test_the_declared_version_still_has_no_candidate_artifact_receipt() -> None:
-    """The narrower, still-true half of the old
-    `test_the_declared_version_has_no_candidate_artifact_yet`.
+def test_the_declared_version_has_exactly_one_candidate_artifact_receipt() -> None:
+    """Replaces `test_the_declared_version_still_has_no_candidate_artifact_receipt`.
 
-    This is deliberately a record-stage assertion rather than a lifecycle
-    invariant, and it is a DIFFERENT fact from "the guard refuses this
-    version" above: the build oracle proves `0.4.0a1` was built; this reader
-    proves only that no `CandidateArtifact.v1` reached the repository. Both
-    are true at once, for different reasons — the refusal comes from
-    `spent_identity_bindings`, not from a phantom candidate receipt.
-
-    **READ THIS BEFORE TAKING IT AS EVIDENCE `0.4.0a1` IS UNBUILT. It is not.**
-    Run 33920058598 built the candidate from `753a004e` on 2026-09-04 and the
-    receipt was never committed, so this assertion is true of the LEDGER and
-    false of the artifact — and its passing was one of the four green signals
-    that let `#628` and `#631` move the facility source underneath the name.
-    The population a record-reader cannot see on its own is `AGENTS.md` rule
-    50's, answered from the build oracle by `candidate_source_binding.py
-    --window` and frozen in `tests/architecture/candidate_window_baseline.json`.
-    Do not "repair" this by hand-writing the receipt — the line above says
-    why, and the repair is a decision recorded in the window baseline, not in
-    this test.
+    The old assertion was a record-stage claim that held only while `0.4.0a2`
+    was allocated and unbuilt. It is built now, so the receipt is the record and
+    this asserts it directly: the second-build refusal comes from a real
+    `CandidateArtifact.v1` receipt naming run 48738528214 and artifact
+    16497413252, and `0.4.0a1` is NOT given a receipt (its refusal still comes
+    from `spent_identity_bindings`; do not hand-write one).
     """
     declared = _declared_version()
     found = _bindings(declared, purpose="candidate")
-    assert not any(binding.kind == "candidate artifact" for binding in found), (
-        f"{FACILITY} declares {declared}, which is now recorded as already "
-        "BUILT via a real CandidateArtifact.v1 receipt: "
-        + "; ".join(str(binding) for binding in found)
-        + ". If the 0.4.0a1 candidate has now been committed as a receipt, "
-        "the spent-identity row for it must be REMOVED in the same change "
-        "(see docs/inventories/spent-version-identities.json's transition "
-        "discipline) — do not leave both records refusing the same coordinate"
+    receipts = [binding for binding in found if binding.kind == "candidate artifact"]
+    assert len(receipts) == 1, found
+    assert "16497413252" in str(receipts[0]), receipts[0]
+    assert not any(
+        binding.kind == "candidate artifact"
+        for binding in _bindings("0.4.0a1", purpose="candidate")
     )
 
 
