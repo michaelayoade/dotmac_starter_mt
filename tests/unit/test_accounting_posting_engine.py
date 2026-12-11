@@ -1648,3 +1648,48 @@ def test_nit5_a_journal_conflict_records_fact_digests_on_both_sides(env: Env) ->
     assert conflict.subject_kind == "journal"
     assert conflict.existing_digest == "9" * 64
     assert conflict.received_digest == payload["source"]["fingerprint"]
+
+
+# ---- R2b-1: every evaluation site is isolated -------------------------------------
+
+
+def test_r2b1_a_bad_follower_does_not_fail_the_healthy_rows_receive(env: Env) -> None:
+    env.save_rules({"receivable": env.chart.ids["ar"]})
+    env.receive(invoice("b0", "1"))  # waits unmapped: holds its partition
+    env.receive(invoice("f2", "3", occurred="2026-12-01T11:00:00.000000Z"))
+    assert env.row("f2").waiting_reason == "predecessor_pending"
+    env.row("f2").payload = {"corrupt": True}  # a follower no parser accepts
+    env.db.flush()
+    flat = logical_vectors()["no_posting_lane_neutral"]
+    flat = copy.deepcopy(flat)
+    flat["source"].update(document_id="n1")
+    flat["sequence"] = ["2026-12-01T10:30:00.000000Z", "acct-0001", "1", "2", "n1"]
+    result = env.receive(seal_payload(flat))  # terminal at once: releases followers
+    assert result.state is IntakeState.NO_POSTING
+    assert env.row("f2").state == "waiting" and env.row("f2").attempts >= 1
+    assert ObservationCode.ROW_ERROR.value in codes(env)
+
+
+def test_r2b1_a_bad_opening_row_does_not_roll_back_the_seal(carried: Env) -> None:
+    rows = [_opening("o1", "1", "pre_seal"), _opening("o2", "2", "pre_seal")]
+    for payload in rows:
+        carried.receive(payload)
+    seal = _seal(carried, rows=rows)
+    carried.row("o2").payload = {"corrupt": True}
+    carried.db.flush()
+    assert record_seal(carried, seal) == WindowState.RECONCILED
+    stored = carried.db.scalar(select(models.PostingOpeningSeal))
+    assert stored.state == "reconciled"  # the seal survived the bad row
+    assert carried.row("o1").state == "no_posting"
+    assert carried.row("o2").state == "waiting"
+    assert ObservationCode.ROW_ERROR.value in codes(carried)
+
+
+def test_r2b1_a_bad_row_on_replay_returns_its_state(env: Env) -> None:
+    env.save_rules({"receivable": env.chart.ids["ar"]})
+    payload = invoice("f1", "1")
+    env.receive(payload)
+    env.row("f1").payload = {"corrupt": True}
+    env.db.flush()
+    again = env.receive(payload)  # same digest: replay, evaluation is isolated
+    assert again.replay and again.state is IntakeState.WAITING

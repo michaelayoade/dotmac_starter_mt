@@ -403,6 +403,12 @@ def upgrade() -> None:
         schema=_SCHEMA,
     )
     op.create_index(
+        "ix_posting_intake_rows_occurred",
+        _ROWS,
+        ["tenant_id", "owner", "occurred_at"],
+        schema=_SCHEMA,
+    )
+    op.create_index(
         "ix_posting_intake_rows_opening",
         _ROWS,
         ["tenant_id", "owner", "opening_window_ref", "opening_admission"],

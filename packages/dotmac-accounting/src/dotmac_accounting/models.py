@@ -769,6 +769,7 @@ class PostingIntakeRow(Base):
             "state",
             "next_attempt_at",
         ),
+        Index("ix_posting_intake_rows_occurred", "tenant_id", "owner", "occurred_at"),
         Index(
             "ix_posting_intake_rows_opening",
             "tenant_id",

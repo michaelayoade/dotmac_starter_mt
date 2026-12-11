@@ -1157,7 +1157,7 @@ def _reevaluate_opening(ctx: Ctx, owner: str, window_ref: str) -> None:
     for row in sorted(rows, key=lambda r: (r.partition_key, tuple(r.sequence))):
         pair = admission_of(row)
         if pair is not None and pair[0] == window_ref:
-            evaluate_row(ctx, row)
+            evaluate_guarded(ctx, row)
 
 
 def receive(
@@ -1226,7 +1226,7 @@ def receive(
         if existing is None:
             raise
         return _replay(ctx, existing, message)
-    evaluate_row(ctx, row)
+    row = evaluate_guarded(ctx, row)
     touch_window_for_row(
         db,
         tenant_id=ctx.tenant_id,
@@ -1278,7 +1278,7 @@ def _release_followers(ctx: Ctx, row: PostingIntakeRow) -> None:
         key=lambda r: tuple(r.sequence),
     )
     for follower in later:
-        evaluate_row(ctx, follower)
+        follower = evaluate_guarded(ctx, follower)
         if follower.state not in _TERMINAL:
             break
 
@@ -1288,7 +1288,7 @@ def _replay(
 ) -> IntakeResult:
     if existing.consequence_digest == message.digest:
         if existing.state not in _TERMINAL:
-            evaluate_row(ctx, existing)
+            existing = evaluate_guarded(ctx, existing)
         return _result(existing, replay=True)
     _record_conflict(
         ctx,
