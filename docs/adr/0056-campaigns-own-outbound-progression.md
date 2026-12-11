@@ -171,8 +171,9 @@ explicit in [the dated-port inventory](../inventories/dated-holiday-campaigns.md
 ## 2026-12-11 source candidate: continuous enrollment
 
 Continuous journeys activate a frozen revision with an explicit delivery
-deadline. Each accepted event can append a new frozen audience and recipient
-snapshot through the campaign owner. Existing snapshots remain immutable.
+deadline. Each accepted event can append a frozen recipient snapshot through
+the campaign owner. Subjects from the same source snapshot share the frozen
+audience record. Existing snapshots remain immutable.
 Ordinary broadcasts and nurture campaigns continue to use a draft audience
 that freezes at scheduling.
 

@@ -38,7 +38,9 @@ affirmative marketing eligibility and a canonical subject owner and ID.
 Different event paths for the same subject must use the same owner and ID;
 event keys identify individual source events within the campaign.
 
-An accepted enrollment stores one frozen audience and recipient snapshot.
+An accepted enrollment stores a frozen recipient linked to its immutable
+source audience. Distinct subjects from the same source snapshot share that
+audience record.
 The existing consent check decides whether to issue a first-step timer. A
 changed replay conflicts, another source event for the same subject returns the
 original enrollment, and a pause blocks a new enrollment. Ordinary broadcast

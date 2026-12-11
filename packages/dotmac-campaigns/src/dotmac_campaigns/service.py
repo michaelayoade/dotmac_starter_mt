@@ -808,14 +808,26 @@ def enroll_campaign_recipient(
         )
         if next_window >= closes_at:
             raise InvalidTransition("campaign enrollment window has closed")
-        audience = _snapshot_audience(
-            session,
-            campaign=campaign,
-            batch=batch,
-            request_fingerprint=request_fingerprint,
-            evaluated_at=evaluated_at,
-            frozen_at=evaluated_at,
+        audience = session.scalar(
+            select(CampaignAudience).where(
+                CampaignAudience.tenant_id == tenant_id,
+                CampaignAudience.campaign_id == campaign_id,
+                CampaignAudience.source_owner == batch.source_owner,
+                CampaignAudience.source_version == batch.source_version,
+                CampaignAudience.source_fingerprint == batch.source_fingerprint,
+            )
         )
+        if audience is None:
+            audience = _snapshot_audience(
+                session,
+                campaign=campaign,
+                batch=batch,
+                request_fingerprint=request_fingerprint,
+                evaluated_at=evaluated_at,
+                frozen_at=evaluated_at,
+            )
+        elif audience.eligibility_reason != batch.eligibility_reason:
+            raise CampaignError("source audience fingerprint has conflicting evidence")
         recipient, receipt = _snapshot_recipient(
             session,
             campaign=campaign,

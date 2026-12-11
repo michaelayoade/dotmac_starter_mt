@@ -49,6 +49,7 @@ from dotmac_campaigns.fakes import FakeRenderer, FakeSenderResolver, FakeTimerPo
 from dotmac_campaigns.manifest import module
 from dotmac_campaigns.models import (
     ALL_MODELS,
+    CampaignAudience,
     CampaignDeliveryIntent,
     CampaignRecipient,
     CampaignRecipientStep,
@@ -907,3 +908,26 @@ def test_concurrent_continuous_events_enroll_one_recipient_and_schedule_once(
     with _tenant_session(app_url, other_tenant) as db:
         assert db.scalar(select(func.count()).select_from(CampaignRecipient)) == 0
         assert db.scalar(select(func.count()).select_from(CampaignRecipientStep)) == 0
+
+    with _tenant_session(app_url, tenant) as db:
+        batch = _audience()
+        second = replace(
+            batch.candidates[0],
+            source_subject_id="person-2",
+            address="second@example.com",
+        )
+        enrolled = enroll_campaign_recipient(
+            db=db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            revision_id=revision_id,
+            batch=replace(batch, candidates=(second,)),
+            timers=FakeTimerPort(),
+            idempotency_key="source-event-3",
+            idempotency_expires_at=deadline + timedelta(days=1),
+            evaluated_at=NOW,
+        )
+        assert enrolled.created
+        assert db.scalar(select(func.count()).select_from(CampaignRecipient)) == 2
+        assert db.scalar(select(func.count()).select_from(CampaignAudience)) == 1
+        db.commit()
