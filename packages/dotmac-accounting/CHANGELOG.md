@@ -98,6 +98,16 @@ GAP-7 A2 (same 0.1.0a4): the posting-intake ENGINE. No tag, no publication.
   A1's `sequence_ordered` and `summary_chain_digest`; a duplicate `sequence` in a
   summary's item set is a mismatch.
 
+- Pre-a4 follow-up (version-neutral): a PostgreSQL end-to-end canary of the
+  engine as a non-owner role under FORCE RLS (`tests/test_accounting_posting_engine_postgres.py`);
+  `ac_0005` (unreleased) gains a partial unique index so two rows can never bind
+  the same posted journal and a seal INSERT must be created `open` with an empty
+  intake side; the enable guard checks unprojected facts in set-based chunks; the
+  enable-time zone freeze accepts only an EXPLICIT tenant display zone (a
+  deployment seeds `posting_timezone` with `SetFrozenPostingSetting`; the
+  settings-admin default is never frozen silently); `intake_digest` is documented
+  as the chain at the last equal-count check.
+
 ## 0.1.0a3 — unreleased candidate
 
 - Add `ac_0004_account_maintenance`: the append-only `account_changes` history

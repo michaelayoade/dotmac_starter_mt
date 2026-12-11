@@ -25,7 +25,7 @@ from datetime import datetime
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.settings_resolver import SettingChangeContext, upsert_by_key
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from dotmac_accounting.contracts import (
@@ -61,6 +61,9 @@ _SPECS = {
 }
 
 
+_GUARD_CHUNK = 500
+
+
 def check_enable_guard(
     db: Session,
     scope: TenantScope,
@@ -89,24 +92,37 @@ def check_enable_guard(
             # every pre_seal and held_release row would otherwise wait silently
             raise PostingConfigRefused("opening_seal_source_unbound", owner)
     outside = 0
-    for fact in projection.unprojected_facts(db, scope, owner):
-        if fact.covered_by_seal:
-            continue
-        journal = db.scalar(
-            select(JournalEntry).where(
-                JournalEntry.tenant_id == scope.tenant_id,
-                JournalEntry.source_owner == owner,
-                JournalEntry.source_document_kind == fact.document_kind,
-                JournalEntry.source_document_id == fact.document_id,
-                JournalEntry.source_version == fact.version,
+    pending = [
+        fact
+        for fact in projection.unprojected_facts(db, scope, owner)
+        if not fact.covered_by_seal
+    ]
+    # set-based, in chunks: one query per chunk, not one per fact (R2 nit 4)
+    for start in range(0, len(pending), _GUARD_CHUNK):
+        chunk = pending[start : start + _GUARD_CHUNK]
+        keys = {(f.document_kind, f.document_id, f.version) for f in chunk}
+        found = {
+            (j.source_document_kind, j.source_document_id, j.source_version): j
+            for j in db.scalars(
+                select(JournalEntry).where(
+                    JournalEntry.tenant_id == scope.tenant_id,
+                    JournalEntry.source_owner == owner,
+                    tuple_(
+                        JournalEntry.source_document_kind,
+                        JournalEntry.source_document_id,
+                        JournalEntry.source_version,
+                    ).in_(keys),
+                )
             )
-        )
-        if (
-            journal is None
-            or journal.source_fingerprint != fact.fingerprint
-            or journal.status not in (JournalStatus.POSTED, JournalStatus.REVERSED)
-        ):
-            outside += 1
+        }
+        for fact in chunk:
+            journal = found.get((fact.document_kind, fact.document_id, fact.version))
+            if (
+                journal is None
+                or journal.source_fingerprint != fact.fingerprint
+                or journal.status not in (JournalStatus.POSTED, JournalStatus.REVERSED)
+            ):
+                outside += 1
     if outside:
         raise PostingConfigRefused("source_before_projection_floor", f"facts={outside}")
 
