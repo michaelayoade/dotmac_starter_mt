@@ -167,3 +167,22 @@ establish Sub or reference-app adoption. No new scheduler, holiday module,
 SystemJob ledger, country calendar or product authority switch is introduced.
 The remaining assembly UI, audience, timer, transport and cutover duties are
 explicit in [the dated-port inventory](../inventories/dated-holiday-campaigns.md).
+
+## 2026-12-11 source candidate: continuous enrollment
+
+Continuous journeys activate a frozen revision with an explicit delivery
+deadline. Each accepted event can append a new frozen audience and recipient
+snapshot through the campaign owner. Existing snapshots remain immutable.
+Ordinary broadcasts and nurture campaigns continue to use a draft audience
+that freezes at scheduling.
+
+The assembly supplies one typed candidate with a canonical owner and subject
+ID, the active revision ID, and a stable source event identity. The campaign
+row lock serializes enrollment with lifecycle transitions. The existing
+recipient identity and kernel idempotency ledger deduplicate subject and
+event replay respectively. The first-step timer and consent receipt share
+the enrollment transaction. An existing subscriber or lead with a different
+source path uses the same canonical identity, as resolved by the assembly.
+
+The source candidate defines no product event subscription or release.
+Adoption still follows the gates above.

@@ -28,6 +28,23 @@ All mutators receive a caller-owned SQLAlchemy `Session`, mutate/flush and never
 commit or roll back. The package is tenant-only in V1 and the independent `ca`
 lineage creates every table in `mod_campaigns` with forced RLS.
 
+## Continuous enrollment (source candidate)
+
+A continuous campaign uses the existing campaign steps and an explicit delivery
+deadline. Schedule it to activate and freeze its revision, even with an empty
+audience. For each committed source event, call `enroll_campaign_recipient` with
+the active revision and a one-candidate audience batch. The product supplies
+affirmative marketing eligibility and a canonical subject owner and ID.
+Different event paths for the same subject must use the same owner and ID;
+event keys identify individual source events within the campaign.
+
+An accepted enrollment stores one frozen audience and recipient snapshot.
+The existing consent check decides whether to issue a first-step timer. A
+changed replay conflicts, another source event for the same subject returns the
+original enrollment, and a pause blocks a new enrollment. Ordinary broadcast
+audience ingestion still requires a draft. An empty continuous campaign stays
+open until its deadline. The assembly owns the event binding and retries.
+
 ## Dated greetings (source preparation)
 
 `0.1.0a1+dev` is unpublished source preparation; the published a1 stays immutable.

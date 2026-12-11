@@ -28,6 +28,7 @@ class ContractError(ValueError):
 class CampaignKind(str, Enum):
     ONE_TIME = "one_time"
     NURTURE = "nurture"
+    CONTINUOUS = "continuous"
 
 
 class CampaignStatus(str, Enum):
@@ -176,6 +177,8 @@ class CreateCampaign:
         actual = [step.position for step in self.steps]
         if actual != expected:
             raise ContractError("step positions must be contiguous and start at zero")
+        if self.kind == CampaignKind.CONTINUOUS and self.delivery_expires_at is None:
+            raise ContractError("a continuous campaign requires a delivery deadline")
         if self.kind == CampaignKind.ONE_TIME and len(self.steps) != 1:
             raise ContractError("a one-time campaign has exactly one step")
         if self.steps[0].delay != timedelta(0):
@@ -556,6 +559,14 @@ class AudienceIngestionResult:
 
 
 @dataclass(frozen=True, slots=True)
+class EnrollmentResult:
+    recipient_id: UUID
+    created: bool
+    eligible: bool
+    replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
 class DueWorkResult:
     recipient_step_id: UUID
     status: str
@@ -791,6 +802,7 @@ class CampaignSnapshot:
     revision_number: int
     counters: CounterView
     recipients: tuple[RecipientView, ...]
+    active_revision_id: UUID | None = None
     scheduled_at: datetime | None = None
     timezone: str | None = None
     delivery_expires_at: datetime | None = None
@@ -818,6 +830,7 @@ __all__ = [
     "AudienceBatch",
     "AudienceCandidate",
     "AudienceIngestionResult",
+    "EnrollmentResult",
     "CampaignKind",
     "CampaignSnapshot",
     "CampaignStatus",

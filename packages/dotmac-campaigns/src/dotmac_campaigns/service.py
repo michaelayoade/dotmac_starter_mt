@@ -23,7 +23,9 @@ from sqlalchemy.orm import Session
 
 from dotmac_campaigns.contracts import (
     AudienceBatch,
+    AudienceCandidate,
     AudienceIngestionResult,
+    CampaignKind,
     CampaignSnapshot,
     CampaignStatus,
     ConsentReceiptView,
@@ -35,6 +37,7 @@ from dotmac_campaigns.contracts import (
     DriftReport,
     DueWorkResult,
     DueWorkTrigger,
+    EnrollmentResult,
     Observation,
     ObservationKind,
     ObservationResult,
@@ -127,7 +130,9 @@ def _campaign(
         Campaign.tenant_id == tenant_id, Campaign.id == campaign_id
     )
     if lock:
-        statement = statement.with_for_update()
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
     row = db.scalar(statement)
     if row is None:
         raise CampaignNotFound(f"campaign {campaign_id} was not found")
@@ -409,6 +414,84 @@ def _consent_receipt(
     return receipt
 
 
+def _snapshot_audience(
+    db: Session,
+    *,
+    campaign: Campaign,
+    batch: AudienceBatch,
+    request_fingerprint: str,
+    evaluated_at: datetime,
+    frozen_at: datetime | None = None,
+) -> CampaignAudience:
+    tenant_id = campaign.tenant_id
+    audience = CampaignAudience(
+        tenant_id=tenant_id,
+        campaign_id=campaign.id,
+        source_owner=batch.source_owner,
+        source_version=batch.source_version,
+        source_fingerprint=batch.source_fingerprint,
+        eligibility_reason=batch.eligibility_reason,
+        request_fingerprint=request_fingerprint,
+        created_at=evaluated_at,
+        frozen_at=frozen_at,
+    )
+    db.add(audience)
+    db.flush()
+    return audience
+
+
+def _snapshot_recipient(
+    db: Session,
+    *,
+    campaign: Campaign,
+    audience: CampaignAudience,
+    candidate: AudienceCandidate,
+    evaluated_at: datetime,
+    frozen_at: datetime | None = None,
+) -> tuple[CampaignRecipient, CampaignConsentReceipt]:
+    tenant_id = campaign.tenant_id
+    address_hash = _address_hash(candidate.channel, candidate.address)
+    snapshot_fingerprint = fingerprint(
+        {
+            "source_owner": audience.source_owner,
+            "source_version": audience.source_version,
+            "source_subject_id": candidate.source_subject_id,
+            "channel": candidate.channel,
+            "address_hash": address_hash,
+            "context": dict(candidate.context),
+            "eligibility_reason": candidate.eligibility_reason,
+        }
+    )
+    recipient = CampaignRecipient(
+        tenant_id=tenant_id,
+        campaign_id=campaign.id,
+        audience_id=audience.id,
+        source_owner=audience.source_owner,
+        source_subject_id=candidate.source_subject_id,
+        channel=candidate.channel,
+        address=candidate.address,
+        address_hash=address_hash,
+        context=dict(candidate.context),
+        eligibility_reason=candidate.eligibility_reason,
+        snapshot_fingerprint=snapshot_fingerprint,
+        pii_expires_at=campaign.pii_expires_at,
+        created_at=evaluated_at,
+        frozen_at=frozen_at,
+    )
+    db.add(recipient)
+    db.flush()
+    receipt = _consent_receipt(
+        db,
+        tenant_id=tenant_id,
+        campaign_id=campaign.id,
+        recipient=recipient,
+        recipient_step_id=None,
+        phase="audience",
+        evaluated_at=evaluated_at,
+    )
+    return recipient, receipt
+
+
 def ingest_audience(
     db: Session,
     *,
@@ -435,56 +518,20 @@ def ingest_audience(
     request_fingerprint = fingerprint(batch.fingerprint_payload())
 
     def operation(session: Session) -> Mapping[str, object]:
-        audience = CampaignAudience(
-            tenant_id=tenant_id,
-            campaign_id=campaign_id,
-            source_owner=batch.source_owner,
-            source_version=batch.source_version,
-            source_fingerprint=batch.source_fingerprint,
-            eligibility_reason=batch.eligibility_reason,
+        audience = _snapshot_audience(
+            session,
+            campaign=campaign,
+            batch=batch,
             request_fingerprint=request_fingerprint,
-            created_at=evaluated_at,
+            evaluated_at=evaluated_at,
         )
-        session.add(audience)
-        session.flush()
         suppressed_count = 0
         for candidate in batch.candidates:
-            address_hash = _address_hash(candidate.channel, candidate.address)
-            snapshot_fingerprint = fingerprint(
-                {
-                    "source_owner": batch.source_owner,
-                    "source_version": batch.source_version,
-                    "source_subject_id": candidate.source_subject_id,
-                    "channel": candidate.channel,
-                    "address_hash": address_hash,
-                    "context": dict(candidate.context),
-                    "eligibility_reason": candidate.eligibility_reason,
-                }
-            )
-            recipient = CampaignRecipient(
-                tenant_id=tenant_id,
-                campaign_id=campaign_id,
-                audience_id=audience.id,
-                source_owner=batch.source_owner,
-                source_subject_id=candidate.source_subject_id,
-                channel=candidate.channel,
-                address=candidate.address,
-                address_hash=address_hash,
-                context=dict(candidate.context),
-                eligibility_reason=candidate.eligibility_reason,
-                snapshot_fingerprint=snapshot_fingerprint,
-                pii_expires_at=campaign.pii_expires_at,
-                created_at=evaluated_at,
-            )
-            session.add(recipient)
-            session.flush()
-            receipt = _consent_receipt(
+            _, receipt = _snapshot_recipient(
                 session,
-                tenant_id=tenant_id,
-                campaign_id=campaign_id,
-                recipient=recipient,
-                recipient_step_id=None,
-                phase="audience",
+                campaign=campaign,
+                audience=audience,
+                candidate=candidate,
                 evaluated_at=evaluated_at,
             )
             if not receipt.allowed:
@@ -534,6 +581,43 @@ def _latest_audience_receipt(
     )
 
 
+def _schedule_first_step(
+    db: Session,
+    *,
+    campaign: Campaign,
+    recipient: CampaignRecipient,
+    first_step: CampaignStep,
+    timers: TimerPort,
+    due_at: datetime,
+    recorded_at: datetime,
+) -> None:
+    tenant_id = campaign.tenant_id
+    recipient_step = CampaignRecipientStep(
+        tenant_id=tenant_id,
+        campaign_id=campaign.id,
+        recipient_id=recipient.id,
+        step_id=first_step.id,
+        position=0,
+        status=RecipientStepStatus.SCHEDULED.value,
+        delivery_state=DeliveryState.PENDING.value,
+        due_at=due_at,
+        created_at=recorded_at,
+        updated_at=recorded_at,
+    )
+    db.add(recipient_step)
+    db.flush()
+    scheduled = timers.schedule(
+        db,
+        tenant_id=tenant_id,
+        identity=_step_identity(recipient_step),
+        due_at=due_at,
+        output=TimerOutput(DUE_EVENT_TYPE),
+        recorded_at=recorded_at,
+        expires_at=_as_utc(campaign.evidence_expires_at),
+    )
+    recipient_step.timer_generation = scheduled.generation
+
+
 def schedule_campaign(
     db: Session,
     *,
@@ -565,7 +649,7 @@ def schedule_campaign(
                 )
             )
         )
-        if not recipients:
+        if not recipients and revision.kind != CampaignKind.CONTINUOUS.value:
             raise InvalidTransition("a campaign needs an audience before scheduling")
         first_step = _steps(session, tenant_id, revision.id)[0]
         revision.frozen_at = recorded_at
@@ -598,30 +682,15 @@ def schedule_campaign(
             if audience_receipt is None or not audience_receipt.allowed:
                 continue
             due_at = _as_utc(campaign.scheduled_at)
-            recipient_step = CampaignRecipientStep(
-                tenant_id=tenant_id,
-                campaign_id=campaign_id,
-                recipient_id=recipient.id,
-                step_id=first_step.id,
-                position=0,
-                status=RecipientStepStatus.SCHEDULED.value,
-                delivery_state=DeliveryState.PENDING.value,
-                due_at=due_at,
-                created_at=recorded_at,
-                updated_at=recorded_at,
-            )
-            session.add(recipient_step)
-            session.flush()
-            scheduled = timers.schedule(
+            _schedule_first_step(
                 session,
-                tenant_id=tenant_id,
-                identity=_step_identity(recipient_step),
+                campaign=campaign,
+                recipient=recipient,
+                first_step=first_step,
+                timers=timers,
                 due_at=due_at,
-                output=TimerOutput(DUE_EVENT_TYPE),
                 recorded_at=recorded_at,
-                expires_at=_as_utc(campaign.evidence_expires_at),
             )
-            recipient_step.timer_generation = scheduled.generation
             created_steps += 1
         session.flush()
         return {"campaign_id": str(campaign.id), "steps": created_steps}
@@ -641,6 +710,136 @@ def schedule_campaign(
         db, tenant_id=tenant_id, campaign_id=campaign_id, rebuilt_at=recorded_at
     )
     return campaign
+
+
+def enroll_campaign_recipient(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    revision_id: UUID,
+    batch: AudienceBatch,
+    timers: TimerPort,
+    idempotency_key: str,
+    idempotency_expires_at: datetime,
+    evaluated_at: datetime,
+) -> EnrollmentResult:
+    """Enroll one canonical subject into an activated continuous campaign."""
+    _aware("evaluated_at", evaluated_at)
+    if not idempotency_key.strip():
+        raise CampaignError("enrollment requires a stable source event key")
+    if len(batch.candidates) != 1:
+        raise CampaignError("continuous enrollment requires exactly one candidate")
+    candidate = batch.candidates[0]
+    request_fingerprint = fingerprint(
+        {
+            "campaign_id": str(campaign_id),
+            "revision_id": str(revision_id),
+            "batch": batch.fingerprint_payload(),
+        }
+    )
+
+    def operation(session: Session) -> Mapping[str, object]:
+        campaign = _campaign(session, tenant_id, campaign_id, lock=True)
+        if campaign.active_revision_id != revision_id:
+            raise InvalidTransition("enrollment revision is not active")
+        revision = _revision(session, tenant_id, campaign)
+        if revision.kind != CampaignKind.CONTINUOUS.value:
+            raise InvalidTransition("campaign does not accept continuous enrollment")
+        if candidate.channel != revision.channel:
+            raise CampaignError("candidate channel does not match campaign channel")
+        existing = session.scalar(
+            select(CampaignRecipient).where(
+                CampaignRecipient.tenant_id == tenant_id,
+                CampaignRecipient.campaign_id == campaign_id,
+                CampaignRecipient.source_owner == batch.source_owner,
+                CampaignRecipient.source_subject_id == candidate.source_subject_id,
+            )
+        )
+        if existing is not None:
+            receipt = _latest_audience_receipt(session, tenant_id, existing.id)
+            if receipt is None:
+                raise CampaignError(
+                    "existing enrollment has no audience consent receipt"
+                )
+            return {
+                "recipient_id": str(existing.id),
+                "created": False,
+                "eligible": receipt.allowed,
+            }
+        if campaign.status not in {
+            CampaignStatus.SCHEDULED.value,
+            CampaignStatus.SENDING.value,
+        }:
+            raise InvalidTransition("campaign is not accepting new enrollments")
+        due_at = max(_as_utc(campaign.scheduled_at), _as_utc(evaluated_at))
+        closes_at = min(
+            _as_utc(campaign.pii_expires_at), _as_utc(campaign.evidence_expires_at)
+        )
+        if revision.delivery_expires_at is not None:
+            closes_at = min(closes_at, _as_utc(revision.delivery_expires_at))
+        next_window = next_send_at(
+            due_at,
+            timezone=revision.timezone,
+            window_start=revision.send_window_start,
+            window_end=revision.send_window_end,
+        )
+        if next_window >= closes_at:
+            raise InvalidTransition("campaign enrollment window has closed")
+        audience = _snapshot_audience(
+            session,
+            campaign=campaign,
+            batch=batch,
+            request_fingerprint=request_fingerprint,
+            evaluated_at=evaluated_at,
+            frozen_at=evaluated_at,
+        )
+        recipient, receipt = _snapshot_recipient(
+            session,
+            campaign=campaign,
+            audience=audience,
+            candidate=candidate,
+            evaluated_at=evaluated_at,
+            frozen_at=evaluated_at,
+        )
+        if receipt.allowed:
+            _schedule_first_step(
+                session,
+                campaign=campaign,
+                recipient=recipient,
+                first_step=_steps(session, tenant_id, revision.id)[0],
+                timers=timers,
+                due_at=due_at,
+                recorded_at=evaluated_at,
+            )
+        rebuild_counters(
+            session,
+            tenant_id=tenant_id,
+            campaign_id=campaign_id,
+            rebuilt_at=evaluated_at,
+        )
+        return {
+            "recipient_id": str(recipient.id),
+            "created": True,
+            "eligible": receipt.allowed,
+        }
+
+    outcome = execute_once(
+        db,
+        tenant_id=tenant_id,
+        scope="campaigns.enroll_recipient",
+        key=fingerprint([str(campaign_id), idempotency_key]),
+        operation=operation,
+        fingerprint=request_fingerprint,
+        correlation_id=str(campaign_id),
+        expires_at=idempotency_expires_at,
+    )
+    return EnrollmentResult(
+        recipient_id=UUID(str(outcome.result["recipient_id"])),
+        created=outcome.result["created"] is True and not outcome.replayed,
+        eligible=outcome.result["eligible"] is True,
+        replayed=outcome.replayed,
+    )
 
 
 def next_send_at(
@@ -1588,6 +1787,15 @@ def reconcile_campaign(
         CampaignStatus.DRAFT.value,
     }:
         return campaign
+    revision = _revision(db, tenant_id, campaign)
+    if revision.kind == CampaignKind.CONTINUOUS.value:
+        closes_at = min(
+            _as_utc(campaign.pii_expires_at), _as_utc(campaign.evidence_expires_at)
+        )
+        if revision.delivery_expires_at is not None:
+            closes_at = min(closes_at, _as_utc(revision.delivery_expires_at))
+        if _as_utc(reconciled_at) < closes_at:
+            return campaign
     unresolved = db.scalar(
         select(func.count())
         .select_from(CampaignRecipientStep)
@@ -1598,7 +1806,6 @@ def reconcile_campaign(
         )
     )
     if int(unresolved or 0) == 0:
-        revision = _revision(db, tenant_id, campaign)
         last_position = db.scalar(
             select(func.max(CampaignStep.position)).where(
                 CampaignStep.tenant_id == tenant_id,
@@ -2071,6 +2278,7 @@ def campaign_snapshot(
         name=campaign.name,
         status=CampaignStatus(campaign.status),
         revision_number=revision.revision_number,
+        active_revision_id=campaign.active_revision_id,
         counters=CounterView(
             total_recipients=counter.total_recipients,
             pending=counter.pending,
@@ -2126,6 +2334,7 @@ __all__ = [
     "complete_campaign",
     "create_campaign",
     "ingest_audience",
+    "enroll_campaign_recipient",
     "next_send_at",
     "pause_campaign",
     "purge_expired_pii",
