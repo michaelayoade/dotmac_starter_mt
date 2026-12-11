@@ -55,6 +55,25 @@ class PostingConfigRefused(AccountingError):
         super().__init__(f"{code}: {detail}" if detail else code)
 
 
+class IntakeNotEnabled(AccountingError):
+    """``enabled.<owner>`` is false: the producer keeps the fact queued and
+    redelivers; no intake row is created while an owner is disabled."""
+
+
+class PostingIntakeIncomplete(InvalidPeriod):
+    """A period close was refused: the posting intake is not complete for it.
+
+    ``code`` is always ``posting_intake_incomplete``; ``detail`` names the owner
+    and the reason code only.
+    """
+
+    code = "posting_intake_incomplete"
+
+    def __init__(self, detail: str = "") -> None:
+        self.detail = detail
+        super().__init__(f"{self.code}: {detail}" if detail else self.code)
+
+
 class AccountClass(enum.StrEnum):
     ASSET = "ASSET"
     LIABILITY = "LIABILITY"
@@ -534,6 +553,74 @@ class SetOutputTaxTimingBaseline:
 
 
 @dataclass(frozen=True, slots=True)
+class SetPostingEnabled:
+    """Switch ``enabled.<owner>``. Enabling runs the enable guard (A2)."""
+
+    owner: str
+    enabled: bool
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "owner": _required(self.owner, "owner", maximum=60),
+            "enabled": self.enabled,
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SetFrozenPostingSetting:
+    """Write ``posting_timezone``, ``opening_items``, ``history_floor`` or
+    ``functional_currency``: refused once the tenant has any intake row, because
+    changing them would reinterpret evidence already received."""
+
+    key: str
+    value: str
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "key": _required(self.key, "setting key", maximum=120),
+            "value": self.value,
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PostInReopenedPeriod:
+    """Governed Finance command (design 5.7): post one waiting intake row into a
+    REOPENED period with that period's current reopen token."""
+
+    owner: str
+    document_kind: str
+    document_id: str
+    version: str
+    reopen_token: UUID
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "owner": _required(self.owner, "owner", maximum=60),
+            "document_kind": _required(
+                self.document_kind, "document kind", maximum=120
+            ),
+            "document_id": _required(self.document_id, "document id", maximum=255),
+            "version": _required(self.version, "version", maximum=120),
+            "reopen_token": str(self.reopen_token),
+            "reason": _required(self.reason, "reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class CloseCheck:
     code: str
     passed: bool
@@ -587,6 +674,7 @@ __all__ = [
     "InvalidDimension",
     "InvalidJournal",
     "InvalidPeriod",
+    "IntakeNotEnabled",
     "InvalidTransition",
     "JournalKind",
     "JournalLineInput",
@@ -596,12 +684,16 @@ __all__ = [
     "PeriodCloseEvidence",
     "PeriodStatus",
     "RecodeAccount",
+    "PostInReopenedPeriod",
     "PostingConfigRefused",
+    "PostingIntakeIncomplete",
     "RetireAccount",
     "ReverseJournal",
     "SavePostingRules",
     "ScheduleOutputTaxTiming",
+    "SetFrozenPostingSetting",
     "SetOutputTaxTimingBaseline",
+    "SetPostingEnabled",
     "SourceIdentity",
     "UpdateAccountFlags",
     "VoidDraftJournal",
