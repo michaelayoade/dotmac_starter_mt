@@ -59,6 +59,10 @@ no declarative home in this repository beyond the migration docstrings).
 - A structural placeholder is stated under its own key name `unkeyed_reason`
   (`no_revenue_class`, `tax_evidence_mismatch`) with a matching `memo_code`, so a
   `revenue_class` or `treatment_code` wildcard cannot absorb it.
+- V6 `recognised` posts against `opening_variance_suspense{lane}` (not the lane role)
+  and the role is no longer a wildcard: each lane is mapped explicitly (clearing: the
+  suspense account; carried: the lane's control account). It nets recorded's suspense
+  to 0 per lane (R2 section R2c, option a).
 - V6 recorded/voided: suspense is the negation of the lane line a recognised
   variance emits, so record then recognise nets suspense to 0 on every lane
   (design section 4's credit-lane row has the sign backwards).
