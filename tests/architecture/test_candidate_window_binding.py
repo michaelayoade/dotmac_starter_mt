@@ -422,10 +422,12 @@ def test_present_tense_candidate_documents_bind_the_live_build() -> None:
         LIVE_ARTIFACT_ID,
         LIVE_SOURCE_SHA,
     )
-    # The tree declares the allocated successor; the row says so and still
-    # carries the three immutable coordinates of the spent a1 build.
+    # The tree declares the successor, now built once and recorded; the row
+    # says so and still carries the three immutable coordinates of the spent a1
+    # build.
     assert row["declared"] == "0.4.0a2"
-    assert row["reason"].startswith("ALLOCATED, NOT BUILT.")
+    assert row["reason"].startswith("DECLARED, BUILT ONCE, RECORDED, NOT PUBLISHED.")
+    assert "16497413252" in row["reason"]
     assert all(value in row["reason"] for value in expected)
     assert "spent-version-identities.json" in row["reason"]
 

@@ -94,6 +94,7 @@ EXPECTED_SIGNATURE_ENV = "FOUNDATION_EXPECTED_GATE2_SIGNATURE_SHA256"
 
 E3_BASELINE = "tests/architecture/foundation_operator_job_baseline.json"
 E3_TEST = "tests/architecture/test_foundation_operator_job_isolation.py"
+E3_FOUNDATION_SRC = "packages/dotmac-deployment-foundation/src"
 E3_ID = "E3"
 #: The machine re-check can never be waived, whatever the policy lists.
 NEVER_WAIVABLE = frozenset({E3_ID})
@@ -797,6 +798,11 @@ def recheck_e3(source_sha: str, e3_python: str) -> str:
                     "LC_ALL": "C",
                     "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                     "PYTHONDONTWRITEBYTECODE": "1",
+                    # The E3 venv holds pytest only, so the isolation test
+                    # imports Foundation from the candidate's own source tree,
+                    # never from the runner. The caller's PYTHONPATH is not
+                    # inherited and no other path is added.
+                    "PYTHONPATH": str(tree / E3_FOUNDATION_SRC),
                 },
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
