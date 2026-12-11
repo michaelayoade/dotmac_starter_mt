@@ -42,13 +42,28 @@ An accepted enrollment stores a frozen recipient linked to its immutable
 source audience. Distinct subjects from the same source snapshot share that
 audience record.
 The existing consent check decides whether to issue a first-step timer. A
-changed replay conflicts, another source event for the same subject returns the
-original enrollment, and a pause blocks a new enrollment. Ordinary broadcast
-audience ingestion still requires a draft. The assembly declares `campaigns.enrollment_deadline.v1` in its outbox event
-registry and routes that Durable Timers trigger to `accept_enrollment_deadline`.
-At the deadline, campaigns with no unresolved work complete even if no
-recipient ever enrolled. Campaigns with unresolved work close enrollment at
-the deadline and reconcile as their remaining delivery evidence settles. The
+changed replay conflicts and another source event for the same subject returns
+the original enrollment. Enrollment is accepted while the campaign is paused:
+the recipient is recorded and its first-step timer is scheduled, but due work
+returns `paused` and nothing sends; `resume_campaign` re-arms the step. A
+cancelled or completed campaign refuses new subjects. There is one enrollment
+per subject per campaign for its whole life, so a stopped or suppressed
+subject never re-enters, and `EnrollmentResult.eligible` for an existing
+subject reports its current standing (false once stopped, denied by a later
+consent check, or when the campaign is cancelled or completed).
+
+`evaluated_at` must be the assembly's processing time, not the source event's
+`occurred_at`. The enrollment window closes against it, so an event-time value
+could enroll a late-processed event after the real deadline.
+
+Ordinary broadcast audience ingestion still requires a draft. The assembly
+declares `campaigns.enrollment_deadline.v1` in its outbox event registry and
+routes that Durable Timers trigger to `accept_enrollment_deadline`. At the
+deadline every step still scheduled or deferred (including one whose timer fired
+during a pause and was consumed) is suppressed with `campaign_delivery_expired`
+and its timer cancelled, then the campaign reconciles. Campaigns with no
+in-flight delivery therefore complete, paused or not, even if no recipient ever
+enrolled; deliveries already published keep settling as evidence arrives. The
 assembly owns event binding and retries.
 
 ## Dated greetings (source preparation)

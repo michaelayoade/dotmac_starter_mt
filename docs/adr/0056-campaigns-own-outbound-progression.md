@@ -184,6 +184,10 @@ recipient identity and kernel idempotency ledger deduplicate subject and
 event replay respectively. The first-step timer and consent receipt share
 the enrollment transaction. An existing subscriber or lead with a different
 source path uses the same canonical identity, as resolved by the assembly.
+Enrollment is accepted while a campaign is paused (nothing sends until it
+resumes, and the deadline settles anything still pending). The enrollment window
+closes against the caller's `evaluated_at`, which must be processing time, not
+event time.
 
 The source candidate defines no product event subscription or release.
 Adoption still follows the gates above.
@@ -192,5 +196,9 @@ Activation also schedules one campaign-scoped Durable Timers trigger for the
 frozen enrollment deadline. The assembly registers the event and delegates to
 the campaign owner to attest the generation and reconcile. Empty campaigns
 and campaigns with terminal recipients therefore close without a recipient
-event. Remaining delivery evidence can settle after enrollment closes. The
+event, including a paused campaign: the deadline handler suppresses every
+step still scheduled or deferred (a step timer consumed during a pause never
+fires again, and resume is refused after the deadline) before it reconciles.
+Remaining delivery evidence for already published intents can settle after
+enrollment closes. The
 product-first delta is recorded in [the campaign source audit](../inventories/campaigns-sources.md).

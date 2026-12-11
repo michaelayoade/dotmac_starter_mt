@@ -734,6 +734,35 @@ def schedule_campaign(
     return campaign
 
 
+def _still_eligible(
+    db: Session,
+    campaign: Campaign,
+    recipient: CampaignRecipient,
+    audience_receipt: CampaignConsentReceipt,
+) -> bool:
+    """Report the recipient's current standing, not its first-enrollment verdict."""
+
+    if not audience_receipt.allowed:
+        return False
+    if campaign.status in {
+        CampaignStatus.CANCELLED.value,
+        CampaignStatus.COMPLETED.value,
+    }:
+        return False
+    if db.get(CampaignRecipientStop, (campaign.tenant_id, recipient.id)) is not None:
+        return False
+    denied = db.scalar(
+        select(func.count())
+        .select_from(CampaignConsentReceipt)
+        .where(
+            CampaignConsentReceipt.tenant_id == campaign.tenant_id,
+            CampaignConsentReceipt.recipient_id == recipient.id,
+            CampaignConsentReceipt.allowed.is_(False),
+        )
+    )
+    return int(denied or 0) == 0
+
+
 def enroll_campaign_recipient(
     db: Session,
     *,
@@ -746,8 +775,22 @@ def enroll_campaign_recipient(
     idempotency_expires_at: datetime,
     evaluated_at: datetime,
 ) -> EnrollmentResult:
-    """Enroll one canonical subject into an activated continuous campaign."""
+    """Enroll one canonical subject into an activated continuous campaign.
+
+    ``evaluated_at`` must be the assembly's processing time (when it handles the
+    event), never the source event's own ``occurred_at``. The enrollment window
+    closes against it, so an event-time value would let a late-processed event
+    enroll after the real deadline.
+
+    A paused campaign still accepts enrollment. The first-step timer is
+    scheduled as usual; while the campaign is paused due work returns "paused"
+    and sends nothing, and ``resume_campaign`` re-arms the step. One enrollment
+    exists per subject per campaign for its whole life, so a stopped or
+    suppressed subject never re-enters; ``EnrollmentResult.eligible`` reports
+    the subject's current standing.
+    """
     _aware("evaluated_at", evaluated_at)
+    _aware("idempotency_expires_at", idempotency_expires_at)
     if not idempotency_key.strip():
         raise CampaignError("enrollment requires a stable source event key")
     if len(batch.candidates) != 1:
@@ -787,11 +830,12 @@ def enroll_campaign_recipient(
             return {
                 "recipient_id": str(existing.id),
                 "created": False,
-                "eligible": receipt.allowed,
+                "eligible": _still_eligible(session, campaign, existing, receipt),
             }
         if campaign.status not in {
             CampaignStatus.SCHEDULED.value,
             CampaignStatus.SENDING.value,
+            CampaignStatus.PAUSED.value,
         }:
             raise InvalidTransition("campaign is not accepting new enrollments")
         due_at = max(_as_utc(campaign.scheduled_at), _as_utc(evaluated_at))
@@ -1846,6 +1890,68 @@ def cancel_campaign(
     return campaign
 
 
+def _settle_pending_steps_at_deadline(
+    db: Session,
+    *,
+    campaign: Campaign,
+    timers: TimerPort,
+    settled_at: datetime,
+) -> None:
+    """Suppress every SCHEDULED/DEFERRED step once delivery has expired."""
+
+    tenant_id = campaign.tenant_id
+    rows = list(
+        db.scalars(
+            select(CampaignRecipientStep).where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.campaign_id == campaign.id,
+                CampaignRecipientStep.resolved_at.is_(None),
+                CampaignRecipientStep.status.in_(
+                    [
+                        RecipientStepStatus.SCHEDULED.value,
+                        RecipientStepStatus.DEFERRED.value,
+                    ]
+                ),
+            )
+        )
+    )
+    if not rows:
+        return
+    for row in rows:
+        timers.cancel(
+            db,
+            tenant_id=tenant_id,
+            identity=_step_identity(row),
+            recorded_at=settled_at,
+        )
+        recipient = db.scalar(
+            select(CampaignRecipient).where(
+                CampaignRecipient.tenant_id == tenant_id,
+                CampaignRecipient.id == row.recipient_id,
+            )
+        )
+        if recipient is None:
+            raise CampaignError("recipient-step snapshot is incomplete")
+        _consent_receipt(
+            db,
+            tenant_id=tenant_id,
+            campaign_id=campaign.id,
+            recipient=recipient,
+            recipient_step_id=row.id,
+            phase="delayed_step",
+            evaluated_at=settled_at,
+            forced_reason="campaign_delivery_expired",
+        )
+        row.status = RecipientStepStatus.SUPPRESSED.value
+        row.delivery_state = DeliveryState.SUPPRESSED.value
+        row.resolved_at = settled_at
+        row.updated_at = settled_at
+    db.flush()
+    rebuild_counters(
+        db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=settled_at
+    )
+
+
 def accept_enrollment_deadline(
     db: Session,
     *,
@@ -1876,6 +1982,15 @@ def accept_enrollment_deadline(
         db, tenant_id=tenant_id, trigger=trigger, accepted_at=accepted_at
     )
     if acceptance.current:
+        # A step timer that fired while the campaign was paused was consumed and
+        # will not fire again, and resume is refused after the deadline. Settle
+        # every still-pending step here so the campaign can close.
+        _settle_pending_steps_at_deadline(
+            db,
+            campaign=campaign,
+            timers=timers,
+            settled_at=accepted_at,
+        )
         campaign = reconcile_campaign(
             db,
             tenant_id=tenant_id,

@@ -17,6 +17,7 @@ import pytest
 from dotmac_campaigns import (
     AudienceBatch,
     AudienceCandidate,
+    CampaignError,
     CampaignKind,
     CampaignStatus,
     ContractError,
@@ -35,6 +36,7 @@ from dotmac_campaigns import (
     StopRecipient,
     UnsubscribeRequest,
     accept_due_work,
+    accept_enrollment_deadline,
     authorize_delivery,
     campaign_snapshot,
     cancel_campaign,
@@ -65,6 +67,7 @@ from dotmac_campaigns.models import (
     CampaignRecipientStep,
     CampaignResponse,
 )
+from dotmac_campaigns.service import DEADLINE_EVENT_TYPE, DUE_EVENT_TYPE
 from dotmac_kernel.consent import may_send, register_marketing_categories, suppress
 from dotmac_kernel.consent_models import CommunicationSuppression
 from dotmac_kernel.idempotency import IdempotencyConflict
@@ -1242,5 +1245,338 @@ def test_continuous_enrollment_replays_and_schedules_one_first_step(
             replace(_audience().candidates[0], source_subject_id="subscriber-44"),
         ),
     )
+    paused_newcomer = enroll("lead-44-created", newcomer)
+    assert paused_newcomer.created and paused_newcomer.eligible
+    assert len(list(db.scalars(select(CampaignRecipientStep)))) == 2
+
+
+# --- continuous enrollment: deadline, pause and eligibility ---------------
+
+CONT_EXPIRY = NOW + timedelta(days=7)
+
+
+def _subject_batch(subject: str, fp: str = "a" * 64) -> AudienceBatch:
+    base = _audience(f"{subject}@example.com")
+    return replace(
+        base,
+        source_fingerprint=fp,
+        candidates=(replace(base.candidates[0], source_subject_id=subject),),
+    )
+
+
+class _Continuous:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        self.timers = FakeTimerPort()
+        self.campaign = create_campaign(
+            db,
+            tenant_id=TENANT_ID,
+            command=replace(
+                _command(),
+                kind=CampaignKind.CONTINUOUS,
+                delivery_expires_at=CONT_EXPIRY,
+            ),
+            idempotency_key="create-continuous",
+            idempotency_expires_at=CONT_EXPIRY,
+            recorded_at=NOW,
+        )
+        schedule_campaign(
+            db,
+            tenant_id=TENANT_ID,
+            campaign_id=self.campaign.id,
+            timers=self.timers,
+            idempotency_key="activate-continuous",
+            idempotency_expires_at=CONT_EXPIRY,
+            recorded_at=NOW,
+        )
+        assert self.campaign.active_revision_id is not None
+        self.revision_id = self.campaign.active_revision_id
+        (self.deadline_timer,) = self.triggers(DEADLINE_EVENT_TYPE)
+
+    def enroll(
+        self,
+        subject: str = "subscriber-42",
+        *,
+        key: str | None = None,
+        at: datetime = NOW,
+        batch: AudienceBatch | None = None,
+        revision_id: uuid.UUID | None = None,
+    ):
+        return enroll_campaign_recipient(
+            self.db,
+            tenant_id=TENANT_ID,
+            campaign_id=self.campaign.id,
+            revision_id=revision_id or self.revision_id,
+            batch=batch or _subject_batch(subject),
+            timers=self.timers,
+            idempotency_key=key or f"{subject}-event",
+            idempotency_expires_at=CONT_EXPIRY,
+            evaluated_at=at,
+        )
+
+    def triggers(self, event_type: str):
+        return [
+            t
+            for t in self.timers.current_triggers()
+            if t.output_event_type == event_type
+        ]
+
+    def due(self, trigger, *, at: datetime, key: str):
+        return accept_due_work(
+            self.db,
+            tenant_id=TENANT_ID,
+            trigger=trigger,
+            timers=self.timers,
+            renderer=FakeRenderer(),
+            senders=FakeSenderResolver(),
+            idempotency_key=key,
+            idempotency_expires_at=CONT_EXPIRY,
+            accepted_at=at,
+        )
+
+    def deadline(self, *, at: datetime = CONT_EXPIRY):
+        return accept_enrollment_deadline(
+            self.db,
+            tenant_id=TENANT_ID,
+            campaign_id=self.campaign.id,
+            trigger=self.deadline_timer,
+            timers=self.timers,
+            accepted_at=at,
+        )
+
+    def status(self) -> str:
+        self.db.refresh(self.campaign)
+        return self.campaign.status
+
+    def pause(self) -> None:
+        pause_campaign(
+            self.db, tenant_id=TENANT_ID, campaign_id=self.campaign.id, paused_at=NOW
+        )
+
+    def snapshot(self):
+        return campaign_snapshot(
+            self.db, tenant_id=TENANT_ID, campaign_id=self.campaign.id
+        )
+
+
+def test_paused_continuous_campaign_closes_at_its_deadline(db: Session) -> None:
+    """Regression: a step timer firing in a pause left the campaign PAUSED."""
+    c = _Continuous(db)
+    c.enroll()
+    c.pause()
+    (step_trigger,) = c.triggers(DUE_EVENT_TYPE)
+    assert c.due(step_trigger, at=NOW + timedelta(hours=1), key="due-p").status == (
+        "paused"
+    )
+    with pytest.raises(InvalidTransition, match="deadline"):
+        resume_campaign(
+            db,
+            tenant_id=TENANT_ID,
+            campaign_id=c.campaign.id,
+            timers=c.timers,
+            resumed_at=CONT_EXPIRY,
+        )
+    result = c.deadline()
+    assert result.accepted and result.status is CampaignStatus.COMPLETED
+    assert c.status() == CampaignStatus.COMPLETED.value
+    step = db.scalars(select(CampaignRecipientStep)).one()
+    assert step.delivery_state == DeliveryState.SUPPRESSED.value
+    assert step.resolved_at is not None
+    assert (
+        c.snapshot().recipients[0].consent_receipts[-1].reason
+        == "campaign_delivery_expired"
+    )
+    assert c.triggers(DUE_EVENT_TYPE) == []
+    assert db.scalars(select(OutboxEvent)).all() == []
+    replay = c.deadline(at=CONT_EXPIRY + timedelta(minutes=1))
+    assert replay.replayed and replay.status is CampaignStatus.COMPLETED
+
+
+def test_enrollment_while_paused_is_recorded_and_resume_rearms_it(
+    db: Session,
+) -> None:
+    c = _Continuous(db)
+    c.pause()
+    result = c.enroll()
+    assert result.created and result.eligible
+    step = db.scalars(select(CampaignRecipientStep)).one()
+    assert step.status == "scheduled"
+    (trigger,) = c.triggers(DUE_EVENT_TYPE)
+    refused = c.due(trigger, at=NOW + timedelta(hours=1), key="due-paused")
+    assert refused.status == "paused" and refused.dispatch_id is None
+    assert db.scalars(select(OutboxEvent)).all() == []
+
+    resumed_at = NOW + timedelta(hours=2)
+    resume_campaign(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=c.campaign.id,
+        timers=c.timers,
+        resumed_at=resumed_at,
+    )
+    (rearmed,) = c.triggers(DUE_EVENT_TYPE)
+    assert rearmed.generation > trigger.generation
+    sent = c.due(rearmed, at=resumed_at, key="due-resumed")
+    assert sent.dispatch_id is not None
+
+
+def test_enrollment_while_paused_is_settled_by_the_deadline(db: Session) -> None:
+    c = _Continuous(db)
+    c.pause()
+    assert c.enroll().created
+    result = c.deadline()
+    assert result.status is CampaignStatus.COMPLETED
+    step = db.scalars(select(CampaignRecipientStep)).one()
+    assert step.delivery_state == DeliveryState.SUPPRESSED.value
+    assert db.scalars(select(OutboxEvent)).all() == []
+
+
+def test_existing_subject_reports_its_real_eligibility(db: Session) -> None:
+    c = _Continuous(db)
+    first = c.enroll()
+    assert first.created and first.eligible
+    assert c.enroll(key="again").eligible
+    recipient_id = first.recipient_id
+    stop_recipient(
+        db,
+        tenant_id=TENANT_ID,
+        command=StopRecipient(
+            recipient_id=recipient_id,
+            reason=RecipientStopReason.REPLY,
+            source_owner="sub.inbox",
+            source_event_id="stop-1",
+            recorded_at=NOW,
+        ),
+    )
+    again = c.enroll(key="after-stop")
+    assert not again.created and not again.eligible
+    assert again.recipient_id == recipient_id
+
+    cancelled = c.enroll("subscriber-50")
+    assert cancelled.eligible
+    cancel_campaign(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=c.campaign.id,
+        timers=c.timers,
+        reason="done",
+        cancelled_at=NOW,
+    )
+    assert not c.enroll("subscriber-50", key="after-cancel").eligible
     with pytest.raises(InvalidTransition, match="not accepting"):
-        enroll("lead-44-created", newcomer)
+        c.enroll("subscriber-51")
+
+
+def test_enrollment_window_revision_and_channel_are_enforced(db: Session) -> None:
+    c = _Continuous(db)
+    with pytest.raises(InvalidTransition, match="window has closed"):
+        c.enroll(at=CONT_EXPIRY)
+    with pytest.raises(InvalidTransition, match="revision is not active"):
+        c.enroll("subscriber-60", revision_id=uuid.uuid4())
+    base = _subject_batch("subscriber-61")
+    sms = replace(base, candidates=(replace(base.candidates[0], channel="sms"),))
+    with pytest.raises(CampaignError, match="channel"):
+        c.enroll("subscriber-61", batch=sms)
+    two = replace(
+        base,
+        candidates=(
+            base.candidates[0],
+            replace(base.candidates[0], source_subject_id="subscriber-62"),
+        ),
+    )
+    with pytest.raises(CampaignError, match="exactly one"):
+        c.enroll("subscriber-61", key="multi", batch=two)
+    assert db.scalars(select(CampaignRecipient)).all() == []
+
+
+def test_due_work_after_the_deadline_never_sends_and_reconciles(db: Session) -> None:
+    c = _Continuous(db)
+    c.enroll("subscriber-70")
+    c.enroll("subscriber-71")
+    c.enroll("subscriber-72")
+    by_subject = {
+        r.source_subject_id: next(
+            t
+            for t in c.triggers(DUE_EVENT_TYPE)
+            if t.identity.entity_id
+            == str(
+                db.scalars(
+                    select(CampaignRecipientStep.id).where(
+                        CampaignRecipientStep.recipient_id == r.id
+                    )
+                ).one()
+            )
+        )
+        for r in db.scalars(select(CampaignRecipient))
+    }
+    t70, t71, t72 = (by_subject[f"subscriber-{n}"] for n in (70, 71, 72))
+    c.pause()
+    # Paused bypass: past the deadline the pause no longer blocks settlement.
+    assert c.due(t70, at=CONT_EXPIRY, key="d70").status == "expired"
+    assert c.status() == CampaignStatus.PAUSED.value
+    # Stopped and expired: the stop wins and still settles the step.
+    stopped = db.scalars(
+        select(CampaignRecipient).where(
+            CampaignRecipient.source_subject_id == "subscriber-71"
+        )
+    ).one()
+    stop_recipient(
+        db,
+        tenant_id=TENANT_ID,
+        command=StopRecipient(
+            recipient_id=stopped.id,
+            reason=RecipientStopReason.REPLY,
+            source_owner="sub.inbox",
+            source_event_id="stop-71",
+            recorded_at=NOW,
+        ),
+    )
+    assert c.due(t71, at=CONT_EXPIRY, key="d71").status == "campaign_recipient_stopped"
+    assert c.status() == CampaignStatus.PAUSED.value
+    # The last unresolved step settles and the campaign closes.
+    assert c.due(t72, at=CONT_EXPIRY, key="d72").status == "expired"
+    assert c.status() == CampaignStatus.COMPLETED.value
+    # A replay against a completed campaign still answers "expired".
+    assert c.due(t70, at=CONT_EXPIRY, key="d70").status == "expired"
+    assert db.scalars(select(OutboxEvent)).all() == []
+
+
+def test_authorize_delivery_after_the_deadline_reconciles(db: Session) -> None:
+    c = _Continuous(db)
+    c.enroll()
+    (trigger,) = c.triggers(DUE_EVENT_TYPE)
+    published = c.due(trigger, at=NOW, key="due-before")
+    assert published.dispatch_id is not None
+    # In-flight delivery keeps the campaign open at the deadline.
+    assert c.deadline().status is CampaignStatus.SENDING
+    gate = authorize_delivery(
+        db,
+        tenant_id=TENANT_ID,
+        dispatch_id=published.dispatch_id,
+        evaluated_at=CONT_EXPIRY + timedelta(minutes=1),
+    )
+    assert not gate.allowed and gate.reason == "campaign_delivery_expired"
+    assert c.status() == CampaignStatus.COMPLETED.value
+
+
+def test_cancel_cancels_the_continuous_deadline_timer(db: Session) -> None:
+    c = _Continuous(db)
+    trigger = c.deadline_timer
+    cancel_campaign(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=c.campaign.id,
+        timers=c.timers,
+        reason="stop",
+        cancelled_at=NOW,
+    )
+    assert c.triggers(DEADLINE_EVENT_TYPE) == []
+    result = accept_enrollment_deadline(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=c.campaign.id,
+        trigger=trigger,
+        timers=c.timers,
+        accepted_at=CONT_EXPIRY,
+    )
+    assert not result.accepted and result.status is CampaignStatus.CANCELLED
