@@ -435,10 +435,10 @@ def test_installed_guards_parse_large_evidence_once(scratch):
                 ("admit_platform_opening_lot", "receipt"),
                 ("admit_receivable_basis", "receipt"),
                 ("admit_platform_receivable_basis", "receipt"),
-                ("check_opening_account", "receipt"),
-                ("check_platform_opening_account", "receipt"),
-                ("check_opening_posting", "receipt"),
-                ("check_platform_opening_posting", "receipt"),
+                ("run_opening_account_check", "receipt"),
+                ("run_platform_opening_account_check", "receipt"),
+                ("run_opening_posting_check", "receipt"),
+                ("run_platform_opening_posting_check", "receipt"),
                 ("admit_opening_late_item", "win"),
                 ("guard_opening_hold_admission", "w"),
                 ("guard_platform_opening_hold_admission", "w"),
@@ -459,66 +459,5 @@ def test_installed_guards_parse_large_evidence_once(scratch):
                 for source in sources:
                     casts = len(re.findall(rf"\b{record}\.evidence::jsonb", source))
                     assert casts == 1, (name, record, casts)
-    finally:
-        admin.dispose()
-
-
-def test_commit_time_check_memo_token_covers_every_table_the_checks_read(scratch):
-    """The once-per-group memo skips a re-check only if no table it reads changed.
-
-    Its token sums the transaction-local write counters of an explicit table list.
-    This derives every table each check reads (directly and through the mod_billing
-    functions it calls) from the installed definitions and requires them all in
-    that list, so a later change to a check cannot leave the token stale.
-    """
-    admin = create_engine(scratch[0])
-    try:
-        with admin.connect() as connection:
-            tables = {
-                (row[0], row[1])
-                for row in connection.execute(
-                    text(
-                        "SELECT n.nspname, c.relname FROM pg_class c "
-                        "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                        "WHERE n.nspname IN ('mod_billing', 'public') AND c.relkind IN ('r', 'p')"
-                    )
-                )
-            }
-            functions = {
-                row[0]: row[1]
-                for row in connection.execute(
-                    text(
-                        "SELECT p.proname, string_agg(pg_get_functiondef(p.oid), E'\\n') "
-                        "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
-                        "WHERE n.nspname = 'mod_billing' GROUP BY p.proname"
-                    )
-                )
-            }
-
-            def read(name, seen):
-                found = set()
-                for schema, ident in re.findall(
-                    r"\b(mod_billing|public)\.([a-z_0-9]+)", functions[name]
-                ):
-                    if (schema, ident) in tables:
-                        found.add(f"{schema}.{ident}")
-                    elif ident in functions and ident not in seen:
-                        seen.add(ident)
-                        found |= read(ident, seen)
-                return found
-
-            for name in (
-                "check_opening_account",
-                "check_opening_posting",
-                "check_platform_opening_account",
-                "check_platform_opening_posting",
-            ):
-                source = functions[name]
-                listed = set(
-                    re.findall(r"'((?:mod_billing|public)\.[a-z_0-9]+)'", source)
-                )
-                needed = read(name, {name})
-                assert needed <= listed, (name, sorted(needed - listed))
-                assert "pg_stat_get_xact_tuples_inserted" in source
     finally:
         admin.dispose()

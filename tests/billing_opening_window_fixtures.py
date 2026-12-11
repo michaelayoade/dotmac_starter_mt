@@ -131,7 +131,7 @@ def _principal(scratch, plane):
                 continue
             # The opening principal holds no grant on the post-seal late-item
             # table: every principal path proves it needs none.
-            if name == "opening_late_items":
+            if name in ("opening_late_items", "opening_check_queue"):
                 continue
             privileges = (
                 "SELECT, INSERT"

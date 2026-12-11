@@ -18,10 +18,11 @@ Fixed by migration `bi_0023_opening_parse_once`:
   validates its own subtree once; a window or receipt is decoded once per content
   digest and the receipt just written is seeded; equal manifests share one
   fingerprint). The `check_opening_account` and `check_opening_posting` deferred
-  row triggers, which all fire at COMMIT over the same final state, run their
-  full check once per group and state: a transaction-local token over every table
-  they read (write counters) must be unchanged, and only a check that passed is
-  remembered. Every validation still runs on every distinct input.
+  row triggers, which fired the full check once per row at COMMIT, now only enqueue
+  `(transaction, kind, group)` into a private table (`opening_check_queue`, no grant
+  for any application role, written by SECURITY DEFINER triggers) and one deferred
+  constraint trigger on that table runs the unchanged full check once per group.
+  Nothing a caller can set decides whether a check runs. Every validation still runs on every distinct input.
 - S2: the window UPDATE guard compares columns (evidence by exact text) instead
   of `to_jsonb(NEW)` / `to_jsonb(OLD)`, so a touch no longer rewrites the evidence.
 - Not changed: receipts still embed the full manifest.
@@ -73,3 +74,23 @@ Local equivalent:
 
 Refusal canaries (`tests/test_billing_opening_guard_refusals_pg.py`) run in the
 ordinary integration job and pass on both bi_0022 and bi_0023.
+
+## The ERP CLI must wrap the partition loop in `opening_apply_scope()`
+
+The gate projects the apply from a steady-state receipt measured inside
+`dotmac_billing.opening_queries.opening_apply_scope()`: the window manifest decodes
+once for the run instead of once per partition. A single `import_opening_account_v2`
+call opens its own scope when none is active, so nothing breaks without it, but each
+receipt then pays the cold cost (about 15 s instead of 11 s on the hosted runner,
+which is about 11 h instead of 8 h over 2,565 partitions). The ERP repin must wrap the
+whole partition loop in `opening_apply_scope()` and the F6.5 packet must read that
+back. That change belongs to the ERP side and is not part of this repository.
+
+## Reading the projection
+
+The reported projection is 2,565 x the steady-state receipt time plus the seal time
+measured by the gate (two receipts). Held-partition admissions are not in it: each
+takes `hold_admission_seconds` and their number comes from the F6 plan. The seal at
+the full receipt count is bounded for memory by the closure test (2,565 inserted
+rows) but its time at 23 MB evidence per row is estimated, not measured in CI.
+

@@ -40,6 +40,7 @@ from uuid import uuid4
 import pytest
 from dotmac_billing.opening_contracts import OpeningPopulationCountsV1
 from dotmac_billing.opening_queries import opening_apply_scope
+from dotmac_billing.opening_receivable_queries import get_opening_import_receipt_v2
 from dotmac_kernel.planes import ModulePlane
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -346,6 +347,13 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
         cpu.append(time.process_time() - cpu_began)
     apply_scope.__exit__(None, None, None)
     assert len({r.receipt_id for r in receipts}) == 2
+    # Read-back at scale, outside the scope (nothing seeded): the stored receipt
+    # decodes to exactly the receipt the import returned and wrote.
+    with cash._session(scratch, url, scope) as db:
+        stored_receipt = get_opening_import_receipt_v2(
+            db, scope=scope, receipt_id=receipts[0].receipt_id
+        )
+    assert stored_receipt == receipts[0]
     receipt_bytes = _admin_scalar(
         scratch,
         "SELECT min(octet_length(evidence::text)) FROM mod_billing.opening_import_receipts",
@@ -388,8 +396,10 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     db_seconds = [wall - c for wall, c in zip(elapsed, cpu, strict=True)]
     client_rss = client_rss_bytes()
     mean_receipt = sum(elapsed) / len(elapsed)
-    # Steady state: the last receipt, with the window already decoded in the scope.
-    projected_hours = elapsed[-1] * PARTITIONS / 3600
+    # Steady state: the last receipt, with the window already decoded in the scope,
+    # times every partition, plus the seal. Held-partition admissions are separate
+    # (hold_admission_seconds each, count unknown until the F6 plan).
+    projected_hours = (elapsed[-1] * PARTITIONS + seal_seconds) / 3600
     report = {
         "partitions_in_manifest": len(manifest.controls),
         "items_in_manifest": _items(manifest),

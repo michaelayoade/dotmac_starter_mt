@@ -33,13 +33,24 @@ account. Predicates, joins and filters are unchanged.
 
 Commit-time cost (Michael: the apply must fit an overnight window): the deferred
 row triggers ``check_[platform_]opening_account`` and ``check_[platform_]opening_posting``
-fire once per inserted row at COMMIT, all over the same final state. Each now
-computes a token (the transaction-local insert/update/delete counters of every
-table it reads, directly or through ``opening_invoice_room_at``) and skips only
-when the same group already PASSED under the same token in this transaction; a
-write to any read table changes the token, a refusal raises before anything is
-remembered, and with ``track_counts`` off nothing is skipped. A test derives the
-read tables from the installed definitions and requires them all in the token.
+used to run the full check, which parses the 23 MB receipt evidence, once per inserted
+row at COMMIT. They now only ENQUEUE (transaction, kind, group) into
+``opening_check_queue`` / ``platform_opening_check_queue`` (``ON CONFLICT DO NOTHING``),
+and one DEFERRABLE INITIALLY DEFERRED constraint trigger on the queue runs the full,
+unchanged check (``run_[platform_]opening_account_check`` /
+``run_[platform_]opening_posting_check``) once per group at COMMIT. The queue entry is
+deleted as the check starts, so ``SET CONSTRAINTS IMMEDIATE`` followed by more writes
+enqueues and checks again. The queue has no grant for PUBLIC, ``app_user`` or
+``platform_api`` and is written and drained only by SECURITY DEFINER trigger functions
+with a fixed ``search_path``; no GUC, counter or other caller-writable state decides
+whether a check runs. (An earlier draft memoised on transaction-local write counters
+and a custom GUC; the caller could forge that token, so it was removed.) Every refusal
+predicate in the full check is byte-identical; only where the group id comes from
+changed. The row triggers are plain AFTER INSERT row triggers (not deferred) except on
+``documents`` and ``opening_historical_discharge_claims``, whose group is only
+derivable at COMMIT; enqueueing at statement time puts the queue's deferred event at
+the position the first per-row check used to have, so the order in which independent
+deferred refusals are raised is unchanged.
 
 Out of scope (decided by Michael): receipts still embed the full manifest and
 no DB-side check is weakened or removed. Not touched: any function whose
@@ -369,10 +380,10 @@ AS $function$
 _CHECK_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.check_opening_account()
  RETURNS trigger
  LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
 AS $function$
-    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb; memo_state text;
-            v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
-            v_principal_id uuid; v_owner text; v_correlation text;
+    DECLARE v_group_id uuid;
     BEGIN
       IF TG_TABLE_NAME = 'posting_groups' THEN v_group_id := NEW.id;
       ELSIF TG_TABLE_NAME = 'opening_historical_discharge_claims' THEN
@@ -388,173 +399,11 @@ AS $function$
         RETURN NEW;
       ELSE v_group_id := NEW.posting_group_id; END IF;
       IF v_group_id IS NULL THEN RETURN NEW; END IF;
-      -- Once per group and state: these deferred row triggers all fire at COMMIT
-      -- over the same final state, and every table the check reads is in the token
-      -- (transaction-local insert/update/delete counters). Any write to one of
-      -- them changes the token, so a changed state is always re-checked, and only
-      -- a check that PASSED is remembered (a refusal raises before it is stored).
-      IF current_setting('track_counts') = 'on' THEN
-        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
-                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
-          INTO memo_state FROM unnest(ARRAY['mod_billing.accounting_facts', 'mod_billing.allocation_effects', 'mod_billing.billing_accounts', 'mod_billing.confirmed_settlements', 'mod_billing.document_events', 'mod_billing.documents', 'mod_billing.non_cash_credit_effects', 'mod_billing.opening_cash_effects', 'mod_billing.opening_cash_lots', 'mod_billing.opening_historical_discharge_claims', 'mod_billing.opening_import_receipts', 'mod_billing.opening_late_items', 'mod_billing.opening_receivable_bases', 'mod_billing.posting_effects', 'mod_billing.posting_groups', 'mod_billing.receivable_exposure_facts_v2', 'mod_billing.withholding_discharges', 'public.outbox_events']::regclass[]) t;
-        memo_state = NEW.tenant_id::text || ':' || v_group_id::text || ':' || memo_state;
-        IF coalesce(current_setting('dotmac.opening_account_checked', true), '') = memo_state THEN RETURN NEW; END IF;
-      END IF;
-      SELECT * INTO grp FROM mod_billing.posting_groups x WHERE x.id = v_group_id AND x.tenant_id = NEW.tenant_id;
-      PERFORM 1 FROM mod_billing.billing_accounts x WHERE x.id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id FOR UPDATE;
-      IF grp.group_kind IN ('opening_account_imported','opening_account_import_reversed') THEN
-        SELECT count(*) INTO v_n FROM mod_billing.accounting_facts x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
-        SELECT * INTO fact FROM mod_billing.accounting_facts x WHERE x.posting_group_id = v_group_id AND x.fact_version = 5 AND x.tenant_id = NEW.tenant_id;
-        SELECT * INTO receipt FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
-        ev_receipt := receipt.evidence::jsonb;
-        v_payload := fact.fact_payload::jsonb;
-        IF v_n <> 1 OR fact.id IS NULL OR receipt.id IS NULL OR grp.reverses_group_id IS NOT NULL
-          OR fact.effect_kind <> grp.group_kind OR fact.source_system <> 'dotmac-billing' OR fact.source_authority <> 'internal'
-          OR fact.fact_digest !~ '^[0-9a-f]{64}$' OR fact.occurred_at <> grp.occurred_at
-          OR v_payload->'scope' IS DISTINCT FROM jsonb_build_object('tenant_id', NEW.tenant_id::text)
-          OR v_payload->>'fact_id' IS DISTINCT FROM fact.id::text OR (v_payload->>'fact_version')::integer IS DISTINCT FROM 5
-          OR v_payload->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
-          OR v_payload->>'posting_group_id' IS DISTINCT FROM grp.id::text
-          OR v_payload->>'effect_kind' IS DISTINCT FROM grp.group_kind
-          OR v_payload->>'source_ref' IS DISTINCT FROM grp.source_ref
-          OR v_payload->>'source_system' IS DISTINCT FROM fact.source_system
-          OR v_payload->>'source_authority' IS DISTINCT FROM fact.source_authority
-          OR (v_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
-          OR v_payload->'import_receipt' IS DISTINCT FROM ev_receipt
-          OR jsonb_typeof(v_payload->'effects') IS DISTINCT FROM 'array'
-          OR jsonb_typeof(v_payload->'receivable_bases') IS DISTINCT FROM 'array'
-          OR jsonb_typeof(v_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
-          OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
-          OR EXISTS (SELECT 1 FROM mod_billing.withholding_discharges x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
-          OR EXISTS (SELECT 1 FROM mod_billing.non_cash_credit_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
-          OR (receipt.receipt_kind = 'import' AND EXISTS (SELECT 1 FROM mod_billing.confirmed_settlements x WHERE x.billing_account_id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id
-            AND NOT EXISTS (SELECT 1 FROM mod_billing.posting_groups g
-              WHERE g.source_ref = 'settlement:' || x.id::text AND g.group_kind = 'settlement_accepted' AND g.reverses_group_id IS NULL
-                AND g.billing_account_id = x.billing_account_id AND g.currency = x.currency AND g.minor_units = x.minor_units
-                AND g.source_version > grp.source_version AND g.tenant_id = x.tenant_id)))
-        THEN RAISE EXCEPTION 'opening account recognition needs exact V5 documentary receipt and no native issuance or settlement' USING ERRCODE = 'check_violation'; END IF;
-        SELECT coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'receivable'),0),
-          coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'available_credit'),0) INTO v_ar,v_cash
-          FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
-        v_expected := (ev_receipt->'total_receivable'->>'amount')::numeric;
-        IF v_expected IS NULL OR v_expected < 0 OR v_expected::text IN ('NaN','Infinity','-Infinity')
-          OR receipt.total_residual < 0 OR v_expected + receipt.total_residual <= 0
-          OR v_ar <> (CASE WHEN receipt.receipt_kind = 'import' THEN v_expected ELSE -v_expected END)
-          OR v_cash <> (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.total_residual ELSE -receipt.total_residual END)
-          OR (SELECT count(*) FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id) <> 2
-          OR jsonb_array_length(v_payload->'effects') <> 2
-          OR (SELECT count(DISTINCT p->>'lane') FROM jsonb_array_elements(v_payload->'effects') p) <> 2
-          OR (SELECT count(DISTINCT x.lane) FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id) <> 2
-          OR EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
-              AND (x.billing_account_id <> grp.billing_account_id OR x.currency <> grp.currency OR x.minor_units <> grp.minor_units OR x.lane NOT IN ('receivable','available_credit')))
-          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'effects') p WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
-                AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
-                AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
-        THEN RAISE EXCEPTION 'opening account recognizes exact residual AR and cash availability only' USING ERRCODE = 'check_violation'; END IF;
-        v_principal_id := (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.id ELSE receipt.original_receipt_id END);
-        IF receipt.receipt_kind = 'import' THEN
-          IF v_payload->>'corrects_posting_group_id' IS NOT NULL
-            OR nullif(trim(ev_receipt->'verification'->>'receivable_lifecycle_proof_ref'),'') IS NULL
-            OR nullif(trim(ev_receipt->'verification'->>'documentary_tax_mapping_proof_ref'),'') IS NULL
-            OR nullif(trim(ev_receipt->'verification'->>'historical_discharge_mapping_proof_ref'),'') IS NULL
-          THEN RAISE EXCEPTION 'opening account requires exact documentary, tax and replay mappings' USING ERRCODE = 'check_violation'; END IF;
-        ELSE
-          SELECT * INTO original FROM mod_billing.opening_import_receipts x WHERE x.id = v_principal_id AND x.tenant_id = NEW.tenant_id;
-          ev_original := original.evidence::jsonb;
-          IF original.receipt_kind <> 'import' OR ev_original->'basis_ids' IS DISTINCT FROM ev_receipt->'basis_ids'
-            OR ev_original->'total_receivable' IS DISTINCT FROM ev_receipt->'total_receivable'
-            OR v_payload->>'corrects_posting_group_id' IS DISTINCT FROM original.posting_group_id::text
-          THEN RAISE EXCEPTION 'complete opening unwind requires exact original basis and amount' USING ERRCODE = 'check_violation'; END IF;
-        END IF;
-        IF (SELECT coalesce(sum(x.initial_receivable),0) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> v_expected
-          OR (SELECT count(*) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(ev_receipt->'basis_ids')
-          OR (SELECT count(*) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(v_payload->'receivable_bases')
-          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'receivable_bases') p WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id AND x.evidence::jsonb = p))
-          OR EXISTS (SELECT 1 FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
-              AND (v_payload->'receivable_bases'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
-          OR (SELECT coalesce(sum(x.residual_amount),0) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> receipt.total_residual
-          OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(ev_receipt->'lot_ids')
-          OR EXISTS (SELECT 1 FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
-            AND (ev_receipt->'basis_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
-          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
-            AND (ev_receipt->'lot_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
-        THEN RAISE EXCEPTION 'opening account receipt must contain every actual ordered source' USING ERRCODE = 'check_violation'; END IF;
-        IF receipt.receipt_kind = 'import' AND (
-            (SELECT count(*) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <>
-              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'receivables') p WHERE p->'partition' = ev_receipt->'partition')
-            OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <>
-              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
-        ) THEN RAISE EXCEPTION 'opening principal cannot stage a partial partition' USING ERRCODE = 'check_violation'; END IF;
-        IF jsonb_array_length(v_payload->'opening_cash_effects') <>
-            (SELECT count(*) FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
-          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'opening_cash_effects') p WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id AND x.evidence::jsonb = p))
-          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
-              AND (v_payload->'opening_cash_effects'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
-          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
-            AND (receipt.receipt_kind = 'import' OR x.residual_amount > 0)
-            AND NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = v_group_id AND e.tenant_id = x.tenant_id
-                AND e.effect_kind = (CASE WHEN receipt.receipt_kind = 'import' THEN 'recognition' ELSE 'import_unwind' END)
-                AND e.amount_delta = (CASE WHEN receipt.receipt_kind = 'import' THEN x.residual_amount ELSE -x.residual_amount END)))
-        THEN RAISE EXCEPTION 'opening cash recognition/inverse must cover each actual source exactly' USING ERRCODE = 'check_violation'; END IF;
-        IF NOT EXISTS (SELECT 1 FROM public.outbox_events x WHERE x.event_type = 'billing.accounting.fact.v5' AND x.payload::jsonb = v_payload AND x.tenant_id = NEW.tenant_id) THEN
-          RAISE EXCEPTION 'opening V5 requires its atomic outbox evidence' USING ERRCODE = 'check_violation'; END IF;
-      END IF;
-      -- All imported discharges use real current sources. Historical components
-      -- are documentary basis evidence and never contribute a second time.
-      FOR v_invoice_id IN (
-        SELECT x.document_id FROM mod_billing.opening_receivable_bases x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.document_id FROM mod_billing.allocation_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.document_id FROM mod_billing.withholding_discharges x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.document_id FROM mod_billing.non_cash_credit_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.document_id FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.credits_document_id FROM mod_billing.documents x WHERE x.document_kind = 'credit_note' AND grp.source_ref = 'credit_note:' || x.id::text AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.credits_document_id FROM mod_billing.documents x
-          JOIN mod_billing.posting_groups g ON g.id = grp.reverses_group_id AND g.source_ref = 'credit_note:' || x.id::text AND g.tenant_id = x.tenant_id
-          WHERE x.document_kind = 'credit_note' AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.document_id FROM mod_billing.opening_receivable_bases x
-          JOIN mod_billing.opening_import_receipts r ON r.original_receipt_id = x.receipt_id AND r.tenant_id = x.tenant_id
-          WHERE r.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
-      ) LOOP
-        SELECT * INTO basis FROM mod_billing.opening_receivable_bases x WHERE x.document_id = v_invoice_id AND x.tenant_id = NEW.tenant_id;
-        IF basis.id IS NULL THEN CONTINUE; END IF;
-        v_expected := mod_billing.opening_invoice_room_at(v_invoice_id, grp.billing_account_id, grp.source_version, NEW.tenant_id);
-        SELECT count(*) INTO v_n FROM mod_billing.receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
-        SELECT * INTO exposure FROM mod_billing.receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
-        IF v_n <> 1 OR exposure.basis_id <> basis.id OR exposure.billing_account_id <> grp.billing_account_id
-          OR exposure.source_version <> grp.source_version OR exposure.currency <> grp.currency OR exposure.minor_units <> grp.minor_units
-          OR exposure.collectible_receivable <> v_expected
-          OR exposure.evidence_digest !~ '^[0-9a-f]{64}$'
-          OR exposure.evidence::jsonb->'scope' IS DISTINCT FROM jsonb_build_object('tenant_id', NEW.tenant_id::text)
-          OR exposure.evidence::jsonb->>'basis_id' IS DISTINCT FROM basis.id::text
-          OR exposure.evidence::jsonb->>'document_id' IS DISTINCT FROM v_invoice_id::text
-          OR exposure.evidence::jsonb->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
-          OR exposure.evidence::jsonb->>'posting_group_watermark' IS DISTINCT FROM grp.id::text
-          OR (exposure.evidence::jsonb->>'source_version')::bigint IS DISTINCT FROM grp.source_version
-          OR (exposure.evidence::jsonb->'collectible_receivable'->>'amount')::numeric IS DISTINCT FROM v_expected
-          OR exposure.evidence::jsonb->'collectible_receivable'->>'currency' IS DISTINCT FROM grp.currency
-          OR (exposure.evidence::jsonb->'collectible_receivable'->>'minor_units')::integer IS DISTINCT FROM grp.minor_units
-          OR exposure.evidence::jsonb->>'source_owner' IS DISTINCT FROM 'dotmac-billing'
-          OR exposure.evidence::jsonb->>'source_authority' IS DISTINCT FROM 'internal'
-          OR exposure.evidence::jsonb->>'projection_mode' IS DISTINCT FROM 'authoritative'
-          OR exposure.evidence::jsonb->>'derived_from' IS DISTINCT FROM 'posting_groups'
-          OR exposure.evidence::jsonb->>'completeness' IS DISTINCT FROM 'complete'
-          OR exposure.evidence::jsonb->'collection' IS DISTINCT FROM basis.evidence::jsonb->'source'->'collection'
-          OR NOT EXISTS (SELECT 1 FROM public.outbox_events x WHERE x.event_type = 'billing.receivable.exposure.v2' AND x.payload::jsonb = exposure.evidence::jsonb AND x.tenant_id = NEW.tenant_id)
-        THEN RAISE EXCEPTION 'imported exposure must match exact immutable source-version backing' USING ERRCODE = 'check_violation'; END IF;
-      END LOOP;
-      FOR basis IN SELECT * FROM mod_billing.opening_receivable_bases x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id LOOP
-        IF EXISTS (SELECT 1 FROM jsonb_array_elements(basis.evidence::jsonb->'source'->'historical_discharges') d,
-            jsonb_array_elements(d->'replay_bindings') b WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.opening_historical_discharge_claims x WHERE x.operation = b->>'operation'
-                AND x.source_owner = b->>'source_owner' AND x.source_ref = b->>'source_ref'
-                AND x.evidence_digest = b->>'evidence_digest' AND x.tenant_id = basis.tenant_id)) THEN
-          RAISE EXCEPTION 'opening history requires every permanent replay binding' USING ERRCODE = 'check_violation';
-        END IF;
-      END LOOP;
-      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_account_checked', memo_state, true); END IF;
+      -- Queue one commit-time check per (transaction, group); the queue is private
+      -- to this definer, so no caller can add, hide or alter an entry.
+      INSERT INTO mod_billing.opening_check_queue (txid, tenant_id, kind, group_id)
+        VALUES (pg_current_xact_id()::text::bigint, NEW.tenant_id, 'account', v_group_id)
+        ON CONFLICT DO NOTHING;
       RETURN NEW;
     END;
     $function$"""
@@ -562,181 +411,18 @@ AS $function$
 _CHECK_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.check_opening_posting()
  RETURNS trigger
  LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
 AS $function$
-    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb; memo_state text;
-            expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
-            invoice_id uuid; expected_room numeric; affected_count bigint;
+    DECLARE group_id uuid;
     BEGIN
       IF TG_TABLE_NAME = 'posting_groups' THEN group_id := NEW.id;
       ELSE group_id := NEW.posting_group_id; END IF;
-      -- Once per group and state: these deferred row triggers all fire at COMMIT
-      -- over the same final state, and every table the check reads is in the token
-      -- (transaction-local insert/update/delete counters). Any write to one of
-      -- them changes the token, so a changed state is always re-checked, and only
-      -- a check that PASSED is remembered (a refusal raises before it is stored).
-      IF current_setting('track_counts') = 'on' THEN
-        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
-                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
-          INTO memo_state FROM unnest(ARRAY['mod_billing.accounting_facts', 'mod_billing.allocation_effects', 'mod_billing.billing_accounts', 'mod_billing.document_events', 'mod_billing.documents', 'mod_billing.non_cash_credit_effects', 'mod_billing.opening_cash_effects', 'mod_billing.opening_cash_lots', 'mod_billing.opening_import_receipts', 'mod_billing.opening_late_items', 'mod_billing.opening_receivable_bases', 'mod_billing.posting_effects', 'mod_billing.posting_groups', 'mod_billing.receivable_exposure_facts', 'mod_billing.receivable_exposure_facts_v2', 'mod_billing.withholding_discharges', 'public.outbox_events']::regclass[]) t;
-        memo_state = NEW.tenant_id::text || ':' || group_id::text || ':' || memo_state;
-        IF coalesce(current_setting('dotmac.opening_posting_checked', true), '') = memo_state THEN RETURN NEW; END IF;
-      END IF;
-      SELECT * INTO grp FROM mod_billing.posting_groups x WHERE x.id = group_id AND x.tenant_id = NEW.tenant_id;
-      IF grp.group_kind NOT IN ('opening_cash_imported', 'opening_cash_applied', 'cash_credit_draw_reversed',
-          'opening_cash_refunded', 'opening_cash_refund_corrected', 'opening_cash_import_reversed') THEN RETURN NEW; END IF;
-      PERFORM 1 FROM mod_billing.billing_accounts x WHERE x.id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id FOR UPDATE;
-      SELECT count(*) INTO n FROM mod_billing.accounting_facts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
-      SELECT * INTO fact FROM mod_billing.accounting_facts x WHERE x.posting_group_id = group_id AND x.fact_version = 4 AND x.tenant_id = NEW.tenant_id;
-      expected_v4_payload := fact.fact_payload::jsonb;
-      IF grp.id IS NULL OR grp.reverses_group_id IS NOT NULL OR n <> 1 OR fact.id IS NULL
-        OR fact.source_authority <> 'internal' OR fact.source_system <> 'dotmac-billing' OR fact.effect_kind <> grp.group_kind
-        OR fact.occurred_at <> grp.occurred_at OR fact.fact_digest !~ '^[0-9a-f]{64}$'
-        OR (expected_v4_payload->'scope'->>'tenant_id') IS DISTINCT FROM NEW.tenant_id::text
-        OR (expected_v4_payload->>'fact_id') IS DISTINCT FROM fact.id::text OR (expected_v4_payload->>'fact_version')::integer IS DISTINCT FROM 4
-        OR (expected_v4_payload->>'billing_account_id') IS DISTINCT FROM grp.billing_account_id::text
-        OR (expected_v4_payload->>'posting_group_id') IS DISTINCT FROM grp.id::text
-        OR (expected_v4_payload->>'effect_kind') IS DISTINCT FROM grp.group_kind
-        OR (expected_v4_payload->>'source_system') IS DISTINCT FROM 'dotmac-billing'
-        OR (expected_v4_payload->>'source_authority') IS DISTINCT FROM 'internal'
-        OR (expected_v4_payload->>'source_ref') IS DISTINCT FROM grp.source_ref
-        OR (expected_v4_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
-        OR jsonb_typeof(expected_v4_payload->'effects') IS DISTINCT FROM 'array'
-        OR jsonb_typeof(expected_v4_payload->'settlement_allocations') IS DISTINCT FROM 'array'
-        OR jsonb_typeof(expected_v4_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
-        OR jsonb_typeof(expected_v4_payload->'cash_source_order') IS DISTINCT FROM 'array'
-      THEN RAISE EXCEPTION 'opening posting requires its exact source-bound V4 fact' USING ERRCODE = 'check_violation'; END IF;
-      SELECT coalesce(sum(x.amount_delta), 0), count(*) INTO cash, opening_count
-        FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
-      SELECT coalesce(sum(x.amount_delta), 0) INTO ar FROM mod_billing.opening_cash_effects x
-        WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id;
-      cash := cash - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id);
-      ar := ar - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id);
-      SELECT count(*) INTO ordinary_count FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
-      IF cash = 0 OR (grp.group_kind IN ('opening_cash_applied', 'opening_cash_refunded', 'opening_cash_import_reversed') AND cash >= 0)
-        OR (grp.group_kind IN ('opening_cash_imported', 'cash_credit_draw_reversed', 'opening_cash_refund_corrected') AND cash <= 0)
-        OR (SELECT count(*) FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id) <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
-        OR NOT EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'available_credit' AND x.amount_delta = cash AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id)
-        OR (ar <> 0 AND NOT EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'receivable' AND x.amount_delta = ar AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id))
-        OR EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.lane NOT IN ('receivable', 'available_credit') AND x.tenant_id = NEW.tenant_id)
-        OR EXISTS (SELECT 1 FROM mod_billing.withholding_discharges x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)
-        OR EXISTS (SELECT 1 FROM mod_billing.non_cash_credit_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)
-        OR jsonb_array_length(expected_v4_payload->'effects') <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'effects') p WHERE NOT EXISTS (
-            SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
-              AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
-              AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
-        OR jsonb_array_length(expected_v4_payload->'opening_cash_effects') <> opening_count
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE NOT EXISTS (
-            SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.id = (p->>'effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id AND x.evidence::jsonb = p))
-        OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
-            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE (p->>'effect_id')::uuid = x.id))
-        OR jsonb_array_length(expected_v4_payload->'settlement_allocations') <> ordinary_count
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE NOT EXISTS (
-            SELECT 1 FROM mod_billing.allocation_effects x WHERE x.id = (p->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
-              AND (p->'allocation'->>'settlement_id') IS NOT DISTINCT FROM x.settlement_id::text
-              AND (p->'allocation'->>'document_id') IS NOT DISTINCT FROM x.document_id::text
-              AND (p->'allocation'->>'effect_kind') IS NOT DISTINCT FROM x.effect_kind
-              AND (p->'allocation'->>'offsets_allocation_id') IS NOT DISTINCT FROM x.offsets_allocation_id::text
-              AND (p->'allocation'->'amount_delta'->>'amount')::numeric = x.amount_delta
-              AND (p->'allocation'->'amount_delta'->>'currency') = x.currency
-              AND (p->'allocation'->'amount_delta'->>'minor_units')::integer = x.minor_units))
-        OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
-            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE (p->>'allocation_effect_id')::uuid = x.id))
-      THEN RAISE EXCEPTION 'opening V4 must exactly represent every posting and concrete source effect' USING ERRCODE = 'check_violation'; END IF;
-      IF jsonb_array_length(expected_v4_payload->'cash_source_order') <> ordinary_count + opening_count
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') WITH ORDINALITY p(value, ordinality)
-            WHERE (p.value->>'sequence')::bigint IS DISTINCT FROM p.ordinality
-              OR ((p.value->>'allocation_effect_id') IS NULL) = ((p.value->>'opening_effect_id') IS NULL)
-              OR (p.value->>'allocation_effect_id' IS NOT NULL AND NOT EXISTS (
-                  SELECT 1 FROM mod_billing.allocation_effects x WHERE x.id = (p.value->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id))
-              OR (p.value->>'opening_effect_id' IS NOT NULL AND NOT EXISTS (
-                  SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.id = (p.value->>'opening_effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)))
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') p
-            GROUP BY p->>'allocation_effect_id', p->>'opening_effect_id' HAVING count(*) <> 1)
-      THEN RAISE EXCEPTION 'V4 source ordering must bind each actual source effect once' USING ERRCODE = 'check_violation'; END IF;
-      IF grp.group_kind IN ('opening_cash_imported', 'opening_cash_import_reversed') THEN
-        SELECT count(*) INTO n FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
-        SELECT * INTO receipt FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
-        ev_receipt := receipt.evidence::jsonb;
-        IF n <> 1 OR expected_v4_payload->'import_receipt' IS DISTINCT FROM ev_receipt OR ordinary_count <> 0
-          OR ar <> 0 OR abs(cash) <> receipt.total_residual THEN
-            RAISE EXCEPTION 'opening recognition/unwind requires its exact receipt and no new cash settlement or invoice' USING ERRCODE = 'check_violation';
-        END IF;
-        IF grp.group_kind = 'opening_cash_imported' THEN
-          IF receipt.receipt_kind <> 'import'
-            OR (SELECT coalesce(sum(x.residual_amount), 0) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <> receipt.total_residual
-            OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(ev_receipt->'lot_ids')
-            OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <> (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
-            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id
-                AND ((ev_receipt->'lot_ids'->>(x.sequence - 1)) IS DISTINCT FROM x.id::text
-                    OR NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.tenant_id = x.tenant_id AND e.effect_kind = 'recognition' AND e.amount_delta = x.residual_amount)))
-            OR opening_count <> jsonb_array_length(ev_receipt->'lot_ids') THEN
-              RAISE EXCEPTION 'opening import must represent every ordered selected lot exactly' USING ERRCODE = 'check_violation';
-          END IF;
-        ELSE
-          IF receipt.receipt_kind <> 'unwind' OR (expected_v4_payload->>'corrects_posting_group_id') IS DISTINCT FROM (ev_receipt->'verification'->>'original_posting_group_id')
-            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.tenant_id = NEW.tenant_id AND x.residual_amount > 0
-                AND NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.tenant_id = x.tenant_id AND e.effect_kind = 'import_unwind' AND e.amount_delta = -x.residual_amount))
-            OR opening_count <> (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.residual_amount > 0 AND x.tenant_id = NEW.tenant_id) THEN
-              RAISE EXCEPTION 'opening unwind must reverse each nonzero principal exactly' USING ERRCODE = 'check_violation';
-          END IF;
-        END IF;
-      ELSE
-        IF expected_v4_payload->>'import_receipt' IS NOT NULL
-          OR EXISTS (SELECT 1 FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)
-          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id) THEN
-            RAISE EXCEPTION 'opening use cannot create new principal or receipts' USING ERRCODE = 'check_violation';
-        END IF;
-        IF grp.group_kind = 'opening_cash_applied' AND (opening_count = 0 OR ar <> cash
-            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.effect_kind <> 'application' AND x.tenant_id = NEW.tenant_id)
-            OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND (x.effect_kind <> 'allocation' OR x.amount_delta <= 0 OR x.offsets_allocation_id IS NOT NULL OR x.document_id IS NULL) AND x.tenant_id = NEW.tenant_id)) THEN
-          RAISE EXCEPTION 'opening-bearing draw requires exact positive application sources' USING ERRCODE = 'check_violation';
-        END IF;
-        IF grp.group_kind = 'cash_credit_draw_reversed' THEN
-          SELECT * INTO original FROM mod_billing.posting_groups x WHERE x.id = (expected_v4_payload->>'corrects_posting_group_id')::uuid AND x.tenant_id = NEW.tenant_id;
-          IF original.id IS NULL OR original.group_kind <> 'opening_cash_applied' OR original.billing_account_id <> grp.billing_account_id
-            OR original.currency <> grp.currency OR original.minor_units <> grp.minor_units OR ar <> cash
-            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
-                AND (x.effect_kind <> 'application_inverse' OR NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.id = x.original_effect_id AND e.posting_group_id = original.id AND e.tenant_id = x.tenant_id)))
-            OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
-                AND (x.effect_kind <> 'reversal' OR x.amount_delta >= 0 OR NOT EXISTS (SELECT 1 FROM mod_billing.allocation_effects e WHERE e.id = x.offsets_allocation_id AND e.posting_group_id = original.id AND e.tenant_id = x.tenant_id))) THEN
-              RAISE EXCEPTION 'mixed draw inverse requires both-source concrete original affinity' USING ERRCODE = 'check_violation';
-          END IF;
-        END IF;
-        IF grp.group_kind IN ('opening_cash_refunded', 'opening_cash_refund_corrected') AND (ordinary_count <> 0 OR opening_count <> 1 OR ar <> 0) THEN
-          RAISE EXCEPTION 'opening refund/correction has one exact lot and no invoice allocation' USING ERRCODE = 'check_violation';
-        END IF;
-      END IF;
-      SELECT count(*) INTO affected_count FROM (
-        SELECT x.document_id FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.document_id FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
-      ) documents;
-      IF (SELECT count(*) FROM mod_billing.receivable_exposure_facts x WHERE x.posting_group_watermark = group_id AND x.tenant_id = NEW.tenant_id)
-          + (SELECT count(*) FROM mod_billing.receivable_exposure_facts_v2 x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id) <> affected_count THEN
-        RAISE EXCEPTION 'opening posting requires one exact exposure per affected invoice' USING ERRCODE = 'check_violation';
-      END IF;
-      FOR invoice_id IN (
-        SELECT x.document_id FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
-        UNION SELECT x.document_id FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
-      ) LOOP
-        expected_room := mod_billing.opening_invoice_room_at(invoice_id, grp.billing_account_id, grp.source_version, NEW.tenant_id);
-        IF expected_room IS NULL OR expected_room < 0 OR NOT EXISTS (
-          SELECT 1 FROM mod_billing.receivable_exposure_facts x WHERE x.document_id = invoice_id AND x.posting_group_watermark = group_id AND x.tenant_id = NEW.tenant_id
-            AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
-            AND x.currency = grp.currency AND x.minor_units = grp.minor_units
-            AND x.source_authority = 'internal' AND x.projection_mode = 'authoritative'
-            AND x.collectible_receivable = expected_room
-          UNION ALL SELECT 1 FROM mod_billing.receivable_exposure_facts_v2 x
-            WHERE x.document_id = invoice_id AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
-              AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
-              AND x.currency = grp.currency AND x.minor_units = grp.minor_units
-              AND x.collectible_receivable = expected_room
-        ) THEN RAISE EXCEPTION 'opening invoice exposure must match exact resolved source room' USING ERRCODE = 'check_violation'; END IF;
-      END LOOP;
-      IF NOT EXISTS (SELECT 1 FROM public.outbox_events x WHERE x.event_type = 'billing.accounting.fact.v4' AND x.payload::jsonb = expected_v4_payload AND x.tenant_id = NEW.tenant_id) THEN
-        RAISE EXCEPTION 'opening V4 requires its atomic outbox evidence' USING ERRCODE = 'check_violation';
-      END IF;
-      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_posting_checked', memo_state, true); END IF;
+      -- Queue one commit-time check per (transaction, group); the queue is private
+      -- to this definer, so no caller can add, hide or alter an entry.
+      INSERT INTO mod_billing.opening_check_queue (txid, tenant_id, kind, group_id)
+        VALUES (pg_current_xact_id()::text::bigint, NEW.tenant_id, 'posting', group_id)
+        ON CONFLICT DO NOTHING;
       RETURN NEW;
     END;
     $function$"""
@@ -1253,10 +939,10 @@ AS $function$
 _CHECK_PLATFORM_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.check_platform_opening_account()
  RETURNS trigger
  LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
 AS $function$
-    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb; memo_state text;
-            v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
-            v_principal_id uuid; v_owner text; v_correlation text;
+    DECLARE v_group_id uuid;
     BEGIN
       IF TG_TABLE_NAME = 'platform_posting_groups' THEN v_group_id := NEW.id;
       ELSIF TG_TABLE_NAME = 'platform_opening_historical_discharge_claims' THEN
@@ -1272,173 +958,11 @@ AS $function$
         RETURN NEW;
       ELSE v_group_id := NEW.posting_group_id; END IF;
       IF v_group_id IS NULL THEN RETURN NEW; END IF;
-      -- Once per group and state: these deferred row triggers all fire at COMMIT
-      -- over the same final state, and every table the check reads is in the token
-      -- (transaction-local insert/update/delete counters). Any write to one of
-      -- them changes the token, so a changed state is always re-checked, and only
-      -- a check that PASSED is remembered (a refusal raises before it is stored).
-      IF current_setting('track_counts') = 'on' THEN
-        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
-                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
-          INTO memo_state FROM unnest(ARRAY['mod_billing.platform_accounting_facts', 'mod_billing.platform_allocation_effects', 'mod_billing.platform_billing_accounts', 'mod_billing.platform_confirmed_settlements', 'mod_billing.platform_document_events', 'mod_billing.platform_documents', 'mod_billing.platform_non_cash_credit_effects', 'mod_billing.platform_opening_cash_effects', 'mod_billing.platform_opening_cash_lots', 'mod_billing.platform_opening_historical_discharge_claims', 'mod_billing.platform_opening_import_receipts', 'mod_billing.platform_opening_receivable_bases', 'mod_billing.platform_posting_effects', 'mod_billing.platform_posting_groups', 'mod_billing.platform_receivable_exposure_facts_v2', 'mod_billing.platform_withholding_discharges', 'public.platform_outbox_events']::regclass[]) t;
-        memo_state = v_group_id::text || ':' || memo_state;
-        IF coalesce(current_setting('dotmac.opening_account_checked', true), '') = memo_state THEN RETURN NEW; END IF;
-      END IF;
-      SELECT * INTO grp FROM mod_billing.platform_posting_groups x WHERE x.id = v_group_id;
-      PERFORM 1 FROM mod_billing.platform_billing_accounts x WHERE x.id = grp.billing_account_id FOR UPDATE;
-      IF grp.group_kind IN ('opening_account_imported','opening_account_import_reversed') THEN
-        SELECT count(*) INTO v_n FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = v_group_id;
-        SELECT * INTO fact FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = v_group_id AND x.fact_version = 5;
-        SELECT * INTO receipt FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = v_group_id;
-        ev_receipt := receipt.evidence::jsonb;
-        v_payload := fact.fact_payload::jsonb;
-        IF v_n <> 1 OR fact.id IS NULL OR receipt.id IS NULL OR grp.reverses_group_id IS NOT NULL
-          OR fact.effect_kind <> grp.group_kind OR fact.source_system <> 'dotmac-billing' OR fact.source_authority <> 'internal'
-          OR fact.fact_digest !~ '^[0-9a-f]{64}$' OR fact.occurred_at <> grp.occurred_at
-          OR v_payload->'scope' IS DISTINCT FROM '{}'::jsonb
-          OR v_payload->>'fact_id' IS DISTINCT FROM fact.id::text OR (v_payload->>'fact_version')::integer IS DISTINCT FROM 5
-          OR v_payload->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
-          OR v_payload->>'posting_group_id' IS DISTINCT FROM grp.id::text
-          OR v_payload->>'effect_kind' IS DISTINCT FROM grp.group_kind
-          OR v_payload->>'source_ref' IS DISTINCT FROM grp.source_ref
-          OR v_payload->>'source_system' IS DISTINCT FROM fact.source_system
-          OR v_payload->>'source_authority' IS DISTINCT FROM fact.source_authority
-          OR (v_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
-          OR v_payload->'import_receipt' IS DISTINCT FROM ev_receipt
-          OR jsonb_typeof(v_payload->'effects') IS DISTINCT FROM 'array'
-          OR jsonb_typeof(v_payload->'receivable_bases') IS DISTINCT FROM 'array'
-          OR jsonb_typeof(v_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = v_group_id)
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_withholding_discharges x WHERE x.posting_group_id = v_group_id)
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_non_cash_credit_effects x WHERE x.posting_group_id = v_group_id)
-          OR (receipt.receipt_kind = 'import' AND EXISTS (SELECT 1 FROM mod_billing.platform_confirmed_settlements x WHERE x.billing_account_id = grp.billing_account_id
-            AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_posting_groups g
-              WHERE g.source_ref = 'settlement:' || x.id::text AND g.group_kind = 'settlement_accepted' AND g.reverses_group_id IS NULL
-                AND g.billing_account_id = x.billing_account_id AND g.currency = x.currency AND g.minor_units = x.minor_units
-                AND g.source_version > grp.source_version )))
-        THEN RAISE EXCEPTION 'opening account recognition needs exact V5 documentary receipt and no native issuance or settlement' USING ERRCODE = 'check_violation'; END IF;
-        SELECT coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'receivable'),0),
-          coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'available_credit'),0) INTO v_ar,v_cash
-          FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id;
-        v_expected := (ev_receipt->'total_receivable'->>'amount')::numeric;
-        IF v_expected IS NULL OR v_expected < 0 OR v_expected::text IN ('NaN','Infinity','-Infinity')
-          OR receipt.total_residual < 0 OR v_expected + receipt.total_residual <= 0
-          OR v_ar <> (CASE WHEN receipt.receipt_kind = 'import' THEN v_expected ELSE -v_expected END)
-          OR v_cash <> (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.total_residual ELSE -receipt.total_residual END)
-          OR (SELECT count(*) FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id) <> 2
-          OR jsonb_array_length(v_payload->'effects') <> 2
-          OR (SELECT count(DISTINCT p->>'lane') FROM jsonb_array_elements(v_payload->'effects') p) <> 2
-          OR (SELECT count(DISTINCT x.lane) FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id) <> 2
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id
-              AND (x.billing_account_id <> grp.billing_account_id OR x.currency <> grp.currency OR x.minor_units <> grp.minor_units OR x.lane NOT IN ('receivable','available_credit')))
-          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'effects') p WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id
-                AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
-                AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
-        THEN RAISE EXCEPTION 'opening account recognizes exact residual AR and cash availability only' USING ERRCODE = 'check_violation'; END IF;
-        v_principal_id := (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.id ELSE receipt.original_receipt_id END);
-        IF receipt.receipt_kind = 'import' THEN
-          IF v_payload->>'corrects_posting_group_id' IS NOT NULL
-            OR nullif(trim(ev_receipt->'verification'->>'receivable_lifecycle_proof_ref'),'') IS NULL
-            OR nullif(trim(ev_receipt->'verification'->>'documentary_tax_mapping_proof_ref'),'') IS NULL
-            OR nullif(trim(ev_receipt->'verification'->>'historical_discharge_mapping_proof_ref'),'') IS NULL
-          THEN RAISE EXCEPTION 'opening account requires exact documentary, tax and replay mappings' USING ERRCODE = 'check_violation'; END IF;
-        ELSE
-          SELECT * INTO original FROM mod_billing.platform_opening_import_receipts x WHERE x.id = v_principal_id;
-          ev_original := original.evidence::jsonb;
-          IF original.receipt_kind <> 'import' OR ev_original->'basis_ids' IS DISTINCT FROM ev_receipt->'basis_ids'
-            OR ev_original->'total_receivable' IS DISTINCT FROM ev_receipt->'total_receivable'
-            OR v_payload->>'corrects_posting_group_id' IS DISTINCT FROM original.posting_group_id::text
-          THEN RAISE EXCEPTION 'complete opening unwind requires exact original basis and amount' USING ERRCODE = 'check_violation'; END IF;
-        END IF;
-        IF (SELECT coalesce(sum(x.initial_receivable),0) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id) <> v_expected
-          OR (SELECT count(*) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id) <> jsonb_array_length(ev_receipt->'basis_ids')
-          OR (SELECT count(*) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id) <> jsonb_array_length(v_payload->'receivable_bases')
-          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'receivable_bases') p WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.evidence::jsonb = p))
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id
-              AND (v_payload->'receivable_bases'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
-          OR (SELECT coalesce(sum(x.residual_amount),0) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id) <> receipt.total_residual
-          OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id) <> jsonb_array_length(ev_receipt->'lot_ids')
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id
-            AND (ev_receipt->'basis_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id
-            AND (ev_receipt->'lot_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
-        THEN RAISE EXCEPTION 'opening account receipt must contain every actual ordered source' USING ERRCODE = 'check_violation'; END IF;
-        IF receipt.receipt_kind = 'import' AND (
-            (SELECT count(*) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = receipt.id) <>
-              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'receivables') p WHERE p->'partition' = ev_receipt->'partition')
-            OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <>
-              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
-        ) THEN RAISE EXCEPTION 'opening principal cannot stage a partial partition' USING ERRCODE = 'check_violation'; END IF;
-        IF jsonb_array_length(v_payload->'opening_cash_effects') <>
-            (SELECT count(*) FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id)
-          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'opening_cash_effects') p WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.evidence::jsonb = p))
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id
-              AND (v_payload->'opening_cash_effects'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id
-            AND (receipt.receipt_kind = 'import' OR x.residual_amount > 0)
-            AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = v_group_id
-                AND e.effect_kind = (CASE WHEN receipt.receipt_kind = 'import' THEN 'recognition' ELSE 'import_unwind' END)
-                AND e.amount_delta = (CASE WHEN receipt.receipt_kind = 'import' THEN x.residual_amount ELSE -x.residual_amount END)))
-        THEN RAISE EXCEPTION 'opening cash recognition/inverse must cover each actual source exactly' USING ERRCODE = 'check_violation'; END IF;
-        IF NOT EXISTS (SELECT 1 FROM public.platform_outbox_events x WHERE x.event_type = 'billing.accounting.fact.v5' AND x.payload::jsonb = v_payload) THEN
-          RAISE EXCEPTION 'opening V5 requires its atomic outbox evidence' USING ERRCODE = 'check_violation'; END IF;
-      END IF;
-      -- All imported discharges use real current sources. Historical components
-      -- are documentary basis evidence and never contribute a second time.
-      FOR v_invoice_id IN (
-        SELECT x.document_id FROM mod_billing.platform_opening_receivable_bases x WHERE x.posting_group_id = v_group_id
-        UNION SELECT x.document_id FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL
-        UNION SELECT x.document_id FROM mod_billing.platform_withholding_discharges x WHERE x.posting_group_id = v_group_id
-        UNION SELECT x.document_id FROM mod_billing.platform_non_cash_credit_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL
-        UNION SELECT x.document_id FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL
-        UNION SELECT x.credits_document_id FROM mod_billing.platform_documents x WHERE x.document_kind = 'credit_note' AND grp.source_ref = 'credit_note:' || x.id::text
-        UNION SELECT x.credits_document_id FROM mod_billing.platform_documents x
-          JOIN mod_billing.platform_posting_groups g ON g.id = grp.reverses_group_id AND g.source_ref = 'credit_note:' || x.id::text
-          WHERE x.document_kind = 'credit_note'
-        UNION SELECT x.document_id FROM mod_billing.platform_opening_receivable_bases x
-          JOIN mod_billing.platform_opening_import_receipts r ON r.original_receipt_id = x.receipt_id
-          WHERE r.posting_group_id = v_group_id
-      ) LOOP
-        SELECT * INTO basis FROM mod_billing.platform_opening_receivable_bases x WHERE x.document_id = v_invoice_id;
-        IF basis.id IS NULL THEN CONTINUE; END IF;
-        v_expected := mod_billing.opening_platform_invoice_room_at(v_invoice_id, grp.billing_account_id, grp.source_version);
-        SELECT count(*) INTO v_n FROM mod_billing.platform_receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id;
-        SELECT * INTO exposure FROM mod_billing.platform_receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id;
-        IF v_n <> 1 OR exposure.basis_id <> basis.id OR exposure.billing_account_id <> grp.billing_account_id
-          OR exposure.source_version <> grp.source_version OR exposure.currency <> grp.currency OR exposure.minor_units <> grp.minor_units
-          OR exposure.collectible_receivable <> v_expected
-          OR exposure.evidence_digest !~ '^[0-9a-f]{64}$'
-          OR exposure.evidence::jsonb->'scope' IS DISTINCT FROM '{}'::jsonb
-          OR exposure.evidence::jsonb->>'basis_id' IS DISTINCT FROM basis.id::text
-          OR exposure.evidence::jsonb->>'document_id' IS DISTINCT FROM v_invoice_id::text
-          OR exposure.evidence::jsonb->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
-          OR exposure.evidence::jsonb->>'posting_group_watermark' IS DISTINCT FROM grp.id::text
-          OR (exposure.evidence::jsonb->>'source_version')::bigint IS DISTINCT FROM grp.source_version
-          OR (exposure.evidence::jsonb->'collectible_receivable'->>'amount')::numeric IS DISTINCT FROM v_expected
-          OR exposure.evidence::jsonb->'collectible_receivable'->>'currency' IS DISTINCT FROM grp.currency
-          OR (exposure.evidence::jsonb->'collectible_receivable'->>'minor_units')::integer IS DISTINCT FROM grp.minor_units
-          OR exposure.evidence::jsonb->>'source_owner' IS DISTINCT FROM 'dotmac-billing'
-          OR exposure.evidence::jsonb->>'source_authority' IS DISTINCT FROM 'internal'
-          OR exposure.evidence::jsonb->>'projection_mode' IS DISTINCT FROM 'authoritative'
-          OR exposure.evidence::jsonb->>'derived_from' IS DISTINCT FROM 'posting_groups'
-          OR exposure.evidence::jsonb->>'completeness' IS DISTINCT FROM 'complete'
-          OR exposure.evidence::jsonb->'collection' IS DISTINCT FROM basis.evidence::jsonb->'source'->'collection'
-          OR NOT EXISTS (SELECT 1 FROM public.platform_outbox_events x WHERE x.event_type = 'billing.receivable.exposure.v2' AND x.payload::jsonb = exposure.evidence::jsonb)
-        THEN RAISE EXCEPTION 'imported exposure must match exact immutable source-version backing' USING ERRCODE = 'check_violation'; END IF;
-      END LOOP;
-      FOR basis IN SELECT * FROM mod_billing.platform_opening_receivable_bases x WHERE x.posting_group_id = v_group_id LOOP
-        IF EXISTS (SELECT 1 FROM jsonb_array_elements(basis.evidence::jsonb->'source'->'historical_discharges') d,
-            jsonb_array_elements(d->'replay_bindings') b WHERE NOT EXISTS (
-              SELECT 1 FROM mod_billing.platform_opening_historical_discharge_claims x WHERE x.operation = b->>'operation'
-                AND x.source_owner = b->>'source_owner' AND x.source_ref = b->>'source_ref'
-                AND x.evidence_digest = b->>'evidence_digest')) THEN
-          RAISE EXCEPTION 'opening history requires every permanent replay binding' USING ERRCODE = 'check_violation';
-        END IF;
-      END LOOP;
-      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_account_checked', memo_state, true); END IF;
+      -- Queue one commit-time check per (transaction, group); the queue is private
+      -- to this definer, so no caller can add, hide or alter an entry.
+      INSERT INTO mod_billing.platform_opening_check_queue (txid, kind, group_id)
+        VALUES (pg_current_xact_id()::text::bigint, 'account', v_group_id)
+        ON CONFLICT DO NOTHING;
       RETURN NEW;
     END;
     $function$"""
@@ -1446,181 +970,18 @@ AS $function$
 _CHECK_PLATFORM_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.check_platform_opening_posting()
  RETURNS trigger
  LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
 AS $function$
-    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb; memo_state text;
-            expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
-            invoice_id uuid; expected_room numeric; affected_count bigint;
+    DECLARE group_id uuid;
     BEGIN
       IF TG_TABLE_NAME = 'platform_posting_groups' THEN group_id := NEW.id;
       ELSE group_id := NEW.posting_group_id; END IF;
-      -- Once per group and state: these deferred row triggers all fire at COMMIT
-      -- over the same final state, and every table the check reads is in the token
-      -- (transaction-local insert/update/delete counters). Any write to one of
-      -- them changes the token, so a changed state is always re-checked, and only
-      -- a check that PASSED is remembered (a refusal raises before it is stored).
-      IF current_setting('track_counts') = 'on' THEN
-        SELECT coalesce(sum(pg_stat_get_xact_tuples_inserted(t) + pg_stat_get_xact_tuples_updated(t)
-                            + pg_stat_get_xact_tuples_deleted(t)), 0)::text
-          INTO memo_state FROM unnest(ARRAY['mod_billing.platform_accounting_facts', 'mod_billing.platform_allocation_effects', 'mod_billing.platform_billing_accounts', 'mod_billing.platform_document_events', 'mod_billing.platform_documents', 'mod_billing.platform_non_cash_credit_effects', 'mod_billing.platform_opening_cash_effects', 'mod_billing.platform_opening_cash_lots', 'mod_billing.platform_opening_import_receipts', 'mod_billing.platform_opening_receivable_bases', 'mod_billing.platform_posting_effects', 'mod_billing.platform_posting_groups', 'mod_billing.platform_receivable_exposure_facts', 'mod_billing.platform_receivable_exposure_facts_v2', 'mod_billing.platform_withholding_discharges', 'public.platform_outbox_events']::regclass[]) t;
-        memo_state = group_id::text || ':' || memo_state;
-        IF coalesce(current_setting('dotmac.opening_posting_checked', true), '') = memo_state THEN RETURN NEW; END IF;
-      END IF;
-      SELECT * INTO grp FROM mod_billing.platform_posting_groups x WHERE x.id = group_id;
-      IF grp.group_kind NOT IN ('opening_cash_imported', 'opening_cash_applied', 'cash_credit_draw_reversed',
-          'opening_cash_refunded', 'opening_cash_refund_corrected', 'opening_cash_import_reversed') THEN RETURN NEW; END IF;
-      PERFORM 1 FROM mod_billing.platform_billing_accounts x WHERE x.id = grp.billing_account_id FOR UPDATE;
-      SELECT count(*) INTO n FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = group_id;
-      SELECT * INTO fact FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = group_id AND x.fact_version = 4;
-      expected_v4_payload := fact.fact_payload::jsonb;
-      IF grp.id IS NULL OR grp.reverses_group_id IS NOT NULL OR n <> 1 OR fact.id IS NULL
-        OR fact.source_authority <> 'internal' OR fact.source_system <> 'dotmac-billing' OR fact.effect_kind <> grp.group_kind
-        OR fact.occurred_at <> grp.occurred_at OR fact.fact_digest !~ '^[0-9a-f]{64}$'
-        OR expected_v4_payload->'scope' IS DISTINCT FROM '{}'::jsonb
-        OR (expected_v4_payload->>'fact_id') IS DISTINCT FROM fact.id::text OR (expected_v4_payload->>'fact_version')::integer IS DISTINCT FROM 4
-        OR (expected_v4_payload->>'billing_account_id') IS DISTINCT FROM grp.billing_account_id::text
-        OR (expected_v4_payload->>'posting_group_id') IS DISTINCT FROM grp.id::text
-        OR (expected_v4_payload->>'effect_kind') IS DISTINCT FROM grp.group_kind
-        OR (expected_v4_payload->>'source_system') IS DISTINCT FROM 'dotmac-billing'
-        OR (expected_v4_payload->>'source_authority') IS DISTINCT FROM 'internal'
-        OR (expected_v4_payload->>'source_ref') IS DISTINCT FROM grp.source_ref
-        OR (expected_v4_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
-        OR jsonb_typeof(expected_v4_payload->'effects') IS DISTINCT FROM 'array'
-        OR jsonb_typeof(expected_v4_payload->'settlement_allocations') IS DISTINCT FROM 'array'
-        OR jsonb_typeof(expected_v4_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
-        OR jsonb_typeof(expected_v4_payload->'cash_source_order') IS DISTINCT FROM 'array'
-      THEN RAISE EXCEPTION 'opening posting requires its exact source-bound V4 fact' USING ERRCODE = 'check_violation'; END IF;
-      SELECT coalesce(sum(x.amount_delta), 0), count(*) INTO cash, opening_count
-        FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id;
-      SELECT coalesce(sum(x.amount_delta), 0) INTO ar FROM mod_billing.platform_opening_cash_effects x
-        WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL;
-      cash := cash - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id);
-      ar := ar - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL);
-      SELECT count(*) INTO ordinary_count FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id;
-      IF cash = 0 OR (grp.group_kind IN ('opening_cash_applied', 'opening_cash_refunded', 'opening_cash_import_reversed') AND cash >= 0)
-        OR (grp.group_kind IN ('opening_cash_imported', 'cash_credit_draw_reversed', 'opening_cash_refund_corrected') AND cash <= 0)
-        OR (SELECT count(*) FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id) <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
-        OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'available_credit' AND x.amount_delta = cash AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id)
-        OR (ar <> 0 AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'receivable' AND x.amount_delta = ar AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id))
-        OR EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id AND x.lane NOT IN ('receivable', 'available_credit'))
-        OR EXISTS (SELECT 1 FROM mod_billing.platform_withholding_discharges x WHERE x.posting_group_id = group_id)
-        OR EXISTS (SELECT 1 FROM mod_billing.platform_non_cash_credit_effects x WHERE x.posting_group_id = group_id)
-        OR jsonb_array_length(expected_v4_payload->'effects') <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'effects') p WHERE NOT EXISTS (
-            SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id
-              AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
-              AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
-        OR jsonb_array_length(expected_v4_payload->'opening_cash_effects') <> opening_count
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE NOT EXISTS (
-            SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.id = (p->>'effect_id')::uuid AND x.posting_group_id = group_id AND x.evidence::jsonb = p))
-        OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id
-            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE (p->>'effect_id')::uuid = x.id))
-        OR jsonb_array_length(expected_v4_payload->'settlement_allocations') <> ordinary_count
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE NOT EXISTS (
-            SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.id = (p->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id
-              AND (p->'allocation'->>'settlement_id') IS NOT DISTINCT FROM x.settlement_id::text
-              AND (p->'allocation'->>'document_id') IS NOT DISTINCT FROM x.document_id::text
-              AND (p->'allocation'->>'effect_kind') IS NOT DISTINCT FROM x.effect_kind
-              AND (p->'allocation'->>'offsets_allocation_id') IS NOT DISTINCT FROM x.offsets_allocation_id::text
-              AND (p->'allocation'->'amount_delta'->>'amount')::numeric = x.amount_delta
-              AND (p->'allocation'->'amount_delta'->>'currency') = x.currency
-              AND (p->'allocation'->'amount_delta'->>'minor_units')::integer = x.minor_units))
-        OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id
-            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE (p->>'allocation_effect_id')::uuid = x.id))
-      THEN RAISE EXCEPTION 'opening V4 must exactly represent every posting and concrete source effect' USING ERRCODE = 'check_violation'; END IF;
-      IF jsonb_array_length(expected_v4_payload->'cash_source_order') <> ordinary_count + opening_count
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') WITH ORDINALITY p(value, ordinality)
-            WHERE (p.value->>'sequence')::bigint IS DISTINCT FROM p.ordinality
-              OR ((p.value->>'allocation_effect_id') IS NULL) = ((p.value->>'opening_effect_id') IS NULL)
-              OR (p.value->>'allocation_effect_id' IS NOT NULL AND NOT EXISTS (
-                  SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.id = (p.value->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id))
-              OR (p.value->>'opening_effect_id' IS NOT NULL AND NOT EXISTS (
-                  SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.id = (p.value->>'opening_effect_id')::uuid AND x.posting_group_id = group_id)))
-        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') p
-            GROUP BY p->>'allocation_effect_id', p->>'opening_effect_id' HAVING count(*) <> 1)
-      THEN RAISE EXCEPTION 'V4 source ordering must bind each actual source effect once' USING ERRCODE = 'check_violation'; END IF;
-      IF grp.group_kind IN ('opening_cash_imported', 'opening_cash_import_reversed') THEN
-        SELECT count(*) INTO n FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = group_id;
-        SELECT * INTO receipt FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = group_id;
-        ev_receipt := receipt.evidence::jsonb;
-        IF n <> 1 OR expected_v4_payload->'import_receipt' IS DISTINCT FROM ev_receipt OR ordinary_count <> 0
-          OR ar <> 0 OR abs(cash) <> receipt.total_residual THEN
-            RAISE EXCEPTION 'opening recognition/unwind requires its exact receipt and no new cash settlement or invoice' USING ERRCODE = 'check_violation';
-        END IF;
-        IF grp.group_kind = 'opening_cash_imported' THEN
-          IF receipt.receipt_kind <> 'import'
-            OR (SELECT coalesce(sum(x.residual_amount), 0) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <> receipt.total_residual
-            OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <> jsonb_array_length(ev_receipt->'lot_ids')
-            OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <> (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
-            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id
-                AND ((ev_receipt->'lot_ids'->>(x.sequence - 1)) IS DISTINCT FROM x.id::text
-                    OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.effect_kind = 'recognition' AND e.amount_delta = x.residual_amount)))
-            OR opening_count <> jsonb_array_length(ev_receipt->'lot_ids') THEN
-              RAISE EXCEPTION 'opening import must represent every ordered selected lot exactly' USING ERRCODE = 'check_violation';
-          END IF;
-        ELSE
-          IF receipt.receipt_kind <> 'unwind' OR (expected_v4_payload->>'corrects_posting_group_id') IS DISTINCT FROM (ev_receipt->'verification'->>'original_posting_group_id')
-            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.residual_amount > 0
-                AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.effect_kind = 'import_unwind' AND e.amount_delta = -x.residual_amount))
-            OR opening_count <> (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.residual_amount > 0) THEN
-              RAISE EXCEPTION 'opening unwind must reverse each nonzero principal exactly' USING ERRCODE = 'check_violation';
-          END IF;
-        END IF;
-      ELSE
-        IF expected_v4_payload->>'import_receipt' IS NOT NULL
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = group_id)
-          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.posting_group_id = group_id) THEN
-            RAISE EXCEPTION 'opening use cannot create new principal or receipts' USING ERRCODE = 'check_violation';
-        END IF;
-        IF grp.group_kind = 'opening_cash_applied' AND (opening_count = 0 OR ar <> cash
-            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id AND x.effect_kind <> 'application')
-            OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND (x.effect_kind <> 'allocation' OR x.amount_delta <= 0 OR x.offsets_allocation_id IS NOT NULL OR x.document_id IS NULL))) THEN
-          RAISE EXCEPTION 'opening-bearing draw requires exact positive application sources' USING ERRCODE = 'check_violation';
-        END IF;
-        IF grp.group_kind = 'cash_credit_draw_reversed' THEN
-          SELECT * INTO original FROM mod_billing.platform_posting_groups x WHERE x.id = (expected_v4_payload->>'corrects_posting_group_id')::uuid;
-          IF original.id IS NULL OR original.group_kind <> 'opening_cash_applied' OR original.billing_account_id <> grp.billing_account_id
-            OR original.currency <> grp.currency OR original.minor_units <> grp.minor_units OR ar <> cash
-            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id
-                AND (x.effect_kind <> 'application_inverse' OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.id = x.original_effect_id AND e.posting_group_id = original.id)))
-            OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id
-                AND (x.effect_kind <> 'reversal' OR x.amount_delta >= 0 OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects e WHERE e.id = x.offsets_allocation_id AND e.posting_group_id = original.id))) THEN
-              RAISE EXCEPTION 'mixed draw inverse requires both-source concrete original affinity' USING ERRCODE = 'check_violation';
-          END IF;
-        END IF;
-        IF grp.group_kind IN ('opening_cash_refunded', 'opening_cash_refund_corrected') AND (ordinary_count <> 0 OR opening_count <> 1 OR ar <> 0) THEN
-          RAISE EXCEPTION 'opening refund/correction has one exact lot and no invoice allocation' USING ERRCODE = 'check_violation';
-        END IF;
-      END IF;
-      SELECT count(*) INTO affected_count FROM (
-        SELECT x.document_id FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
-        UNION SELECT x.document_id FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
-      ) documents;
-      IF (SELECT count(*) FROM mod_billing.platform_receivable_exposure_facts x WHERE x.posting_group_watermark = group_id)
-          + (SELECT count(*) FROM mod_billing.platform_receivable_exposure_facts_v2 x WHERE x.posting_group_id = group_id) <> affected_count THEN
-        RAISE EXCEPTION 'opening posting requires one exact exposure per affected invoice' USING ERRCODE = 'check_violation';
-      END IF;
-      FOR invoice_id IN (
-        SELECT x.document_id FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
-        UNION SELECT x.document_id FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
-      ) LOOP
-        expected_room := mod_billing.opening_platform_invoice_room_at(invoice_id, grp.billing_account_id, grp.source_version);
-        IF expected_room IS NULL OR expected_room < 0 OR NOT EXISTS (
-          SELECT 1 FROM mod_billing.platform_receivable_exposure_facts x WHERE x.document_id = invoice_id AND x.posting_group_watermark = group_id
-            AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
-            AND x.currency = grp.currency AND x.minor_units = grp.minor_units
-            AND x.source_authority = 'internal' AND x.projection_mode = 'authoritative'
-            AND x.collectible_receivable = expected_room
-          UNION ALL SELECT 1 FROM mod_billing.platform_receivable_exposure_facts_v2 x
-            WHERE x.document_id = invoice_id AND x.posting_group_id = group_id
-              AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
-              AND x.currency = grp.currency AND x.minor_units = grp.minor_units
-              AND x.collectible_receivable = expected_room
-        ) THEN RAISE EXCEPTION 'opening invoice exposure must match exact resolved source room' USING ERRCODE = 'check_violation'; END IF;
-      END LOOP;
-      IF NOT EXISTS (SELECT 1 FROM public.platform_outbox_events x WHERE x.event_type = 'billing.accounting.fact.v4' AND x.payload::jsonb = expected_v4_payload) THEN
-        RAISE EXCEPTION 'opening V4 requires its atomic outbox evidence' USING ERRCODE = 'check_violation';
-      END IF;
-      IF memo_state IS NOT NULL THEN PERFORM set_config('dotmac.opening_posting_checked', memo_state, true); END IF;
+      -- Queue one commit-time check per (transaction, group); the queue is private
+      -- to this definer, so no caller can add, hide or alter an entry.
+      INSERT INTO mod_billing.platform_opening_check_queue (txid, kind, group_id)
+        VALUES (pg_current_xact_id()::text::bigint, 'posting', group_id)
+        ON CONFLICT DO NOTHING;
       RETURN NEW;
     END;
     $function$"""
@@ -1866,6 +1227,781 @@ AS $function$
     END $function$"""
 
 
+_RUN_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.run_opening_account_check()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb;
+            v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
+            v_principal_id uuid; v_owner text; v_correlation text;
+    BEGIN
+      DELETE FROM mod_billing.opening_check_queue q WHERE q.txid = NEW.txid AND q.kind = NEW.kind AND q.group_id = NEW.group_id AND q.tenant_id = NEW.tenant_id;
+      v_group_id := NEW.group_id;
+      SELECT * INTO grp FROM mod_billing.posting_groups x WHERE x.id = v_group_id AND x.tenant_id = NEW.tenant_id;
+      PERFORM 1 FROM mod_billing.billing_accounts x WHERE x.id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id FOR UPDATE;
+      IF grp.group_kind IN ('opening_account_imported','opening_account_import_reversed') THEN
+        SELECT count(*) INTO v_n FROM mod_billing.accounting_facts x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
+        SELECT * INTO fact FROM mod_billing.accounting_facts x WHERE x.posting_group_id = v_group_id AND x.fact_version = 5 AND x.tenant_id = NEW.tenant_id;
+        SELECT * INTO receipt FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
+        ev_receipt := receipt.evidence::jsonb;
+        v_payload := fact.fact_payload::jsonb;
+        IF v_n <> 1 OR fact.id IS NULL OR receipt.id IS NULL OR grp.reverses_group_id IS NOT NULL
+          OR fact.effect_kind <> grp.group_kind OR fact.source_system <> 'dotmac-billing' OR fact.source_authority <> 'internal'
+          OR fact.fact_digest !~ '^[0-9a-f]{64}$' OR fact.occurred_at <> grp.occurred_at
+          OR v_payload->'scope' IS DISTINCT FROM jsonb_build_object('tenant_id', NEW.tenant_id::text)
+          OR v_payload->>'fact_id' IS DISTINCT FROM fact.id::text OR (v_payload->>'fact_version')::integer IS DISTINCT FROM 5
+          OR v_payload->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
+          OR v_payload->>'posting_group_id' IS DISTINCT FROM grp.id::text
+          OR v_payload->>'effect_kind' IS DISTINCT FROM grp.group_kind
+          OR v_payload->>'source_ref' IS DISTINCT FROM grp.source_ref
+          OR v_payload->>'source_system' IS DISTINCT FROM fact.source_system
+          OR v_payload->>'source_authority' IS DISTINCT FROM fact.source_authority
+          OR (v_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
+          OR v_payload->'import_receipt' IS DISTINCT FROM ev_receipt
+          OR jsonb_typeof(v_payload->'effects') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(v_payload->'receivable_bases') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(v_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
+          OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
+          OR EXISTS (SELECT 1 FROM mod_billing.withholding_discharges x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
+          OR EXISTS (SELECT 1 FROM mod_billing.non_cash_credit_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
+          OR (receipt.receipt_kind = 'import' AND EXISTS (SELECT 1 FROM mod_billing.confirmed_settlements x WHERE x.billing_account_id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id
+            AND NOT EXISTS (SELECT 1 FROM mod_billing.posting_groups g
+              WHERE g.source_ref = 'settlement:' || x.id::text AND g.group_kind = 'settlement_accepted' AND g.reverses_group_id IS NULL
+                AND g.billing_account_id = x.billing_account_id AND g.currency = x.currency AND g.minor_units = x.minor_units
+                AND g.source_version > grp.source_version AND g.tenant_id = x.tenant_id)))
+        THEN RAISE EXCEPTION 'opening account recognition needs exact V5 documentary receipt and no native issuance or settlement' USING ERRCODE = 'check_violation'; END IF;
+        SELECT coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'receivable'),0),
+          coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'available_credit'),0) INTO v_ar,v_cash
+          FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
+        v_expected := (ev_receipt->'total_receivable'->>'amount')::numeric;
+        IF v_expected IS NULL OR v_expected < 0 OR v_expected::text IN ('NaN','Infinity','-Infinity')
+          OR receipt.total_residual < 0 OR v_expected + receipt.total_residual <= 0
+          OR v_ar <> (CASE WHEN receipt.receipt_kind = 'import' THEN v_expected ELSE -v_expected END)
+          OR v_cash <> (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.total_residual ELSE -receipt.total_residual END)
+          OR (SELECT count(*) FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id) <> 2
+          OR jsonb_array_length(v_payload->'effects') <> 2
+          OR (SELECT count(DISTINCT p->>'lane') FROM jsonb_array_elements(v_payload->'effects') p) <> 2
+          OR (SELECT count(DISTINCT x.lane) FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id) <> 2
+          OR EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
+              AND (x.billing_account_id <> grp.billing_account_id OR x.currency <> grp.currency OR x.minor_units <> grp.minor_units OR x.lane NOT IN ('receivable','available_credit')))
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'effects') p WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
+                AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
+                AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
+        THEN RAISE EXCEPTION 'opening account recognizes exact residual AR and cash availability only' USING ERRCODE = 'check_violation'; END IF;
+        v_principal_id := (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.id ELSE receipt.original_receipt_id END);
+        IF receipt.receipt_kind = 'import' THEN
+          IF v_payload->>'corrects_posting_group_id' IS NOT NULL
+            OR nullif(trim(ev_receipt->'verification'->>'receivable_lifecycle_proof_ref'),'') IS NULL
+            OR nullif(trim(ev_receipt->'verification'->>'documentary_tax_mapping_proof_ref'),'') IS NULL
+            OR nullif(trim(ev_receipt->'verification'->>'historical_discharge_mapping_proof_ref'),'') IS NULL
+          THEN RAISE EXCEPTION 'opening account requires exact documentary, tax and replay mappings' USING ERRCODE = 'check_violation'; END IF;
+        ELSE
+          SELECT * INTO original FROM mod_billing.opening_import_receipts x WHERE x.id = v_principal_id AND x.tenant_id = NEW.tenant_id;
+          ev_original := original.evidence::jsonb;
+          IF original.receipt_kind <> 'import' OR ev_original->'basis_ids' IS DISTINCT FROM ev_receipt->'basis_ids'
+            OR ev_original->'total_receivable' IS DISTINCT FROM ev_receipt->'total_receivable'
+            OR v_payload->>'corrects_posting_group_id' IS DISTINCT FROM original.posting_group_id::text
+          THEN RAISE EXCEPTION 'complete opening unwind requires exact original basis and amount' USING ERRCODE = 'check_violation'; END IF;
+        END IF;
+        IF (SELECT coalesce(sum(x.initial_receivable),0) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> v_expected
+          OR (SELECT count(*) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(ev_receipt->'basis_ids')
+          OR (SELECT count(*) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(v_payload->'receivable_bases')
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'receivable_bases') p WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id AND x.evidence::jsonb = p))
+          OR EXISTS (SELECT 1 FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
+              AND (v_payload->'receivable_bases'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
+          OR (SELECT coalesce(sum(x.residual_amount),0) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> receipt.total_residual
+          OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(ev_receipt->'lot_ids')
+          OR EXISTS (SELECT 1 FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
+            AND (ev_receipt->'basis_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
+          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
+            AND (ev_receipt->'lot_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
+        THEN RAISE EXCEPTION 'opening account receipt must contain every actual ordered source' USING ERRCODE = 'check_violation'; END IF;
+        IF receipt.receipt_kind = 'import' AND (
+            (SELECT count(*) FROM mod_billing.opening_receivable_bases x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <>
+              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'receivables') p WHERE p->'partition' = ev_receipt->'partition')
+            OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <>
+              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
+        ) THEN RAISE EXCEPTION 'opening principal cannot stage a partial partition' USING ERRCODE = 'check_violation'; END IF;
+        IF jsonb_array_length(v_payload->'opening_cash_effects') <>
+            (SELECT count(*) FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id)
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'opening_cash_effects') p WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id AND x.evidence::jsonb = p))
+          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
+              AND (v_payload->'opening_cash_effects'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
+          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = v_principal_id AND x.tenant_id = NEW.tenant_id
+            AND (receipt.receipt_kind = 'import' OR x.residual_amount > 0)
+            AND NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = v_group_id AND e.tenant_id = x.tenant_id
+                AND e.effect_kind = (CASE WHEN receipt.receipt_kind = 'import' THEN 'recognition' ELSE 'import_unwind' END)
+                AND e.amount_delta = (CASE WHEN receipt.receipt_kind = 'import' THEN x.residual_amount ELSE -x.residual_amount END)))
+        THEN RAISE EXCEPTION 'opening cash recognition/inverse must cover each actual source exactly' USING ERRCODE = 'check_violation'; END IF;
+        IF NOT EXISTS (SELECT 1 FROM public.outbox_events x WHERE x.event_type = 'billing.accounting.fact.v5' AND x.payload::jsonb = v_payload AND x.tenant_id = NEW.tenant_id) THEN
+          RAISE EXCEPTION 'opening V5 requires its atomic outbox evidence' USING ERRCODE = 'check_violation'; END IF;
+      END IF;
+      -- All imported discharges use real current sources. Historical components
+      -- are documentary basis evidence and never contribute a second time.
+      FOR v_invoice_id IN (
+        SELECT x.document_id FROM mod_billing.opening_receivable_bases x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.document_id FROM mod_billing.allocation_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.document_id FROM mod_billing.withholding_discharges x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.document_id FROM mod_billing.non_cash_credit_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.document_id FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.credits_document_id FROM mod_billing.documents x WHERE x.document_kind = 'credit_note' AND grp.source_ref = 'credit_note:' || x.id::text AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.credits_document_id FROM mod_billing.documents x
+          JOIN mod_billing.posting_groups g ON g.id = grp.reverses_group_id AND g.source_ref = 'credit_note:' || x.id::text AND g.tenant_id = x.tenant_id
+          WHERE x.document_kind = 'credit_note' AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.document_id FROM mod_billing.opening_receivable_bases x
+          JOIN mod_billing.opening_import_receipts r ON r.original_receipt_id = x.receipt_id AND r.tenant_id = x.tenant_id
+          WHERE r.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id
+      ) LOOP
+        SELECT * INTO basis FROM mod_billing.opening_receivable_bases x WHERE x.document_id = v_invoice_id AND x.tenant_id = NEW.tenant_id;
+        IF basis.id IS NULL THEN CONTINUE; END IF;
+        v_expected := mod_billing.opening_invoice_room_at(v_invoice_id, grp.billing_account_id, grp.source_version, NEW.tenant_id);
+        SELECT count(*) INTO v_n FROM mod_billing.receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
+        SELECT * INTO exposure FROM mod_billing.receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id;
+        IF v_n <> 1 OR exposure.basis_id <> basis.id OR exposure.billing_account_id <> grp.billing_account_id
+          OR exposure.source_version <> grp.source_version OR exposure.currency <> grp.currency OR exposure.minor_units <> grp.minor_units
+          OR exposure.collectible_receivable <> v_expected
+          OR exposure.evidence_digest !~ '^[0-9a-f]{64}$'
+          OR exposure.evidence::jsonb->'scope' IS DISTINCT FROM jsonb_build_object('tenant_id', NEW.tenant_id::text)
+          OR exposure.evidence::jsonb->>'basis_id' IS DISTINCT FROM basis.id::text
+          OR exposure.evidence::jsonb->>'document_id' IS DISTINCT FROM v_invoice_id::text
+          OR exposure.evidence::jsonb->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
+          OR exposure.evidence::jsonb->>'posting_group_watermark' IS DISTINCT FROM grp.id::text
+          OR (exposure.evidence::jsonb->>'source_version')::bigint IS DISTINCT FROM grp.source_version
+          OR (exposure.evidence::jsonb->'collectible_receivable'->>'amount')::numeric IS DISTINCT FROM v_expected
+          OR exposure.evidence::jsonb->'collectible_receivable'->>'currency' IS DISTINCT FROM grp.currency
+          OR (exposure.evidence::jsonb->'collectible_receivable'->>'minor_units')::integer IS DISTINCT FROM grp.minor_units
+          OR exposure.evidence::jsonb->>'source_owner' IS DISTINCT FROM 'dotmac-billing'
+          OR exposure.evidence::jsonb->>'source_authority' IS DISTINCT FROM 'internal'
+          OR exposure.evidence::jsonb->>'projection_mode' IS DISTINCT FROM 'authoritative'
+          OR exposure.evidence::jsonb->>'derived_from' IS DISTINCT FROM 'posting_groups'
+          OR exposure.evidence::jsonb->>'completeness' IS DISTINCT FROM 'complete'
+          OR exposure.evidence::jsonb->'collection' IS DISTINCT FROM basis.evidence::jsonb->'source'->'collection'
+          OR NOT EXISTS (SELECT 1 FROM public.outbox_events x WHERE x.event_type = 'billing.receivable.exposure.v2' AND x.payload::jsonb = exposure.evidence::jsonb AND x.tenant_id = NEW.tenant_id)
+        THEN RAISE EXCEPTION 'imported exposure must match exact immutable source-version backing' USING ERRCODE = 'check_violation'; END IF;
+      END LOOP;
+      FOR basis IN SELECT * FROM mod_billing.opening_receivable_bases x WHERE x.posting_group_id = v_group_id AND x.tenant_id = NEW.tenant_id LOOP
+        IF EXISTS (SELECT 1 FROM jsonb_array_elements(basis.evidence::jsonb->'source'->'historical_discharges') d,
+            jsonb_array_elements(d->'replay_bindings') b WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.opening_historical_discharge_claims x WHERE x.operation = b->>'operation'
+                AND x.source_owner = b->>'source_owner' AND x.source_ref = b->>'source_ref'
+                AND x.evidence_digest = b->>'evidence_digest' AND x.tenant_id = basis.tenant_id)) THEN
+          RAISE EXCEPTION 'opening history requires every permanent replay binding' USING ERRCODE = 'check_violation';
+        END IF;
+      END LOOP;
+      RETURN NEW;
+    END;
+    $function$"""
+
+_RUN_PLATFORM_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.run_platform_opening_account_check()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb;
+            v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
+            v_principal_id uuid; v_owner text; v_correlation text;
+    BEGIN
+      DELETE FROM mod_billing.platform_opening_check_queue q WHERE q.txid = NEW.txid AND q.kind = NEW.kind AND q.group_id = NEW.group_id;
+      v_group_id := NEW.group_id;
+      SELECT * INTO grp FROM mod_billing.platform_posting_groups x WHERE x.id = v_group_id;
+      PERFORM 1 FROM mod_billing.platform_billing_accounts x WHERE x.id = grp.billing_account_id FOR UPDATE;
+      IF grp.group_kind IN ('opening_account_imported','opening_account_import_reversed') THEN
+        SELECT count(*) INTO v_n FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = v_group_id;
+        SELECT * INTO fact FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = v_group_id AND x.fact_version = 5;
+        SELECT * INTO receipt FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = v_group_id;
+        ev_receipt := receipt.evidence::jsonb;
+        v_payload := fact.fact_payload::jsonb;
+        IF v_n <> 1 OR fact.id IS NULL OR receipt.id IS NULL OR grp.reverses_group_id IS NOT NULL
+          OR fact.effect_kind <> grp.group_kind OR fact.source_system <> 'dotmac-billing' OR fact.source_authority <> 'internal'
+          OR fact.fact_digest !~ '^[0-9a-f]{64}$' OR fact.occurred_at <> grp.occurred_at
+          OR v_payload->'scope' IS DISTINCT FROM '{}'::jsonb
+          OR v_payload->>'fact_id' IS DISTINCT FROM fact.id::text OR (v_payload->>'fact_version')::integer IS DISTINCT FROM 5
+          OR v_payload->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
+          OR v_payload->>'posting_group_id' IS DISTINCT FROM grp.id::text
+          OR v_payload->>'effect_kind' IS DISTINCT FROM grp.group_kind
+          OR v_payload->>'source_ref' IS DISTINCT FROM grp.source_ref
+          OR v_payload->>'source_system' IS DISTINCT FROM fact.source_system
+          OR v_payload->>'source_authority' IS DISTINCT FROM fact.source_authority
+          OR (v_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
+          OR v_payload->'import_receipt' IS DISTINCT FROM ev_receipt
+          OR jsonb_typeof(v_payload->'effects') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(v_payload->'receivable_bases') IS DISTINCT FROM 'array'
+          OR jsonb_typeof(v_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = v_group_id)
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_withholding_discharges x WHERE x.posting_group_id = v_group_id)
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_non_cash_credit_effects x WHERE x.posting_group_id = v_group_id)
+          OR (receipt.receipt_kind = 'import' AND EXISTS (SELECT 1 FROM mod_billing.platform_confirmed_settlements x WHERE x.billing_account_id = grp.billing_account_id
+            AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_posting_groups g
+              WHERE g.source_ref = 'settlement:' || x.id::text AND g.group_kind = 'settlement_accepted' AND g.reverses_group_id IS NULL
+                AND g.billing_account_id = x.billing_account_id AND g.currency = x.currency AND g.minor_units = x.minor_units
+                AND g.source_version > grp.source_version )))
+        THEN RAISE EXCEPTION 'opening account recognition needs exact V5 documentary receipt and no native issuance or settlement' USING ERRCODE = 'check_violation'; END IF;
+        SELECT coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'receivable'),0),
+          coalesce(sum(x.amount_delta) FILTER (WHERE x.lane = 'available_credit'),0) INTO v_ar,v_cash
+          FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id;
+        v_expected := (ev_receipt->'total_receivable'->>'amount')::numeric;
+        IF v_expected IS NULL OR v_expected < 0 OR v_expected::text IN ('NaN','Infinity','-Infinity')
+          OR receipt.total_residual < 0 OR v_expected + receipt.total_residual <= 0
+          OR v_ar <> (CASE WHEN receipt.receipt_kind = 'import' THEN v_expected ELSE -v_expected END)
+          OR v_cash <> (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.total_residual ELSE -receipt.total_residual END)
+          OR (SELECT count(*) FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id) <> 2
+          OR jsonb_array_length(v_payload->'effects') <> 2
+          OR (SELECT count(DISTINCT p->>'lane') FROM jsonb_array_elements(v_payload->'effects') p) <> 2
+          OR (SELECT count(DISTINCT x.lane) FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id) <> 2
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id
+              AND (x.billing_account_id <> grp.billing_account_id OR x.currency <> grp.currency OR x.minor_units <> grp.minor_units OR x.lane NOT IN ('receivable','available_credit')))
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'effects') p WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = v_group_id
+                AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
+                AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
+        THEN RAISE EXCEPTION 'opening account recognizes exact residual AR and cash availability only' USING ERRCODE = 'check_violation'; END IF;
+        v_principal_id := (CASE WHEN receipt.receipt_kind = 'import' THEN receipt.id ELSE receipt.original_receipt_id END);
+        IF receipt.receipt_kind = 'import' THEN
+          IF v_payload->>'corrects_posting_group_id' IS NOT NULL
+            OR nullif(trim(ev_receipt->'verification'->>'receivable_lifecycle_proof_ref'),'') IS NULL
+            OR nullif(trim(ev_receipt->'verification'->>'documentary_tax_mapping_proof_ref'),'') IS NULL
+            OR nullif(trim(ev_receipt->'verification'->>'historical_discharge_mapping_proof_ref'),'') IS NULL
+          THEN RAISE EXCEPTION 'opening account requires exact documentary, tax and replay mappings' USING ERRCODE = 'check_violation'; END IF;
+        ELSE
+          SELECT * INTO original FROM mod_billing.platform_opening_import_receipts x WHERE x.id = v_principal_id;
+          ev_original := original.evidence::jsonb;
+          IF original.receipt_kind <> 'import' OR ev_original->'basis_ids' IS DISTINCT FROM ev_receipt->'basis_ids'
+            OR ev_original->'total_receivable' IS DISTINCT FROM ev_receipt->'total_receivable'
+            OR v_payload->>'corrects_posting_group_id' IS DISTINCT FROM original.posting_group_id::text
+          THEN RAISE EXCEPTION 'complete opening unwind requires exact original basis and amount' USING ERRCODE = 'check_violation'; END IF;
+        END IF;
+        IF (SELECT coalesce(sum(x.initial_receivable),0) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id) <> v_expected
+          OR (SELECT count(*) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id) <> jsonb_array_length(ev_receipt->'basis_ids')
+          OR (SELECT count(*) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id) <> jsonb_array_length(v_payload->'receivable_bases')
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'receivable_bases') p WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id AND x.evidence::jsonb = p))
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id
+              AND (v_payload->'receivable_bases'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
+          OR (SELECT coalesce(sum(x.residual_amount),0) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id) <> receipt.total_residual
+          OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id) <> jsonb_array_length(ev_receipt->'lot_ids')
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = v_principal_id
+            AND (ev_receipt->'basis_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id
+            AND (ev_receipt->'lot_ids'->>(x.sequence-1)) IS DISTINCT FROM x.id::text)
+        THEN RAISE EXCEPTION 'opening account receipt must contain every actual ordered source' USING ERRCODE = 'check_violation'; END IF;
+        IF receipt.receipt_kind = 'import' AND (
+            (SELECT count(*) FROM mod_billing.platform_opening_receivable_bases x WHERE x.receipt_id = receipt.id) <>
+              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'receivables') p WHERE p->'partition' = ev_receipt->'partition')
+            OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <>
+              (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
+        ) THEN RAISE EXCEPTION 'opening principal cannot stage a partial partition' USING ERRCODE = 'check_violation'; END IF;
+        IF jsonb_array_length(v_payload->'opening_cash_effects') <>
+            (SELECT count(*) FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id)
+          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_payload->'opening_cash_effects') p WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.evidence::jsonb = p))
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id
+              AND (v_payload->'opening_cash_effects'->(x.sequence-1)) IS DISTINCT FROM x.evidence::jsonb)
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = v_principal_id
+            AND (receipt.receipt_kind = 'import' OR x.residual_amount > 0)
+            AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = v_group_id
+                AND e.effect_kind = (CASE WHEN receipt.receipt_kind = 'import' THEN 'recognition' ELSE 'import_unwind' END)
+                AND e.amount_delta = (CASE WHEN receipt.receipt_kind = 'import' THEN x.residual_amount ELSE -x.residual_amount END)))
+        THEN RAISE EXCEPTION 'opening cash recognition/inverse must cover each actual source exactly' USING ERRCODE = 'check_violation'; END IF;
+        IF NOT EXISTS (SELECT 1 FROM public.platform_outbox_events x WHERE x.event_type = 'billing.accounting.fact.v5' AND x.payload::jsonb = v_payload) THEN
+          RAISE EXCEPTION 'opening V5 requires its atomic outbox evidence' USING ERRCODE = 'check_violation'; END IF;
+      END IF;
+      -- All imported discharges use real current sources. Historical components
+      -- are documentary basis evidence and never contribute a second time.
+      FOR v_invoice_id IN (
+        SELECT x.document_id FROM mod_billing.platform_opening_receivable_bases x WHERE x.posting_group_id = v_group_id
+        UNION SELECT x.document_id FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL
+        UNION SELECT x.document_id FROM mod_billing.platform_withholding_discharges x WHERE x.posting_group_id = v_group_id
+        UNION SELECT x.document_id FROM mod_billing.platform_non_cash_credit_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL
+        UNION SELECT x.document_id FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = v_group_id AND x.document_id IS NOT NULL
+        UNION SELECT x.credits_document_id FROM mod_billing.platform_documents x WHERE x.document_kind = 'credit_note' AND grp.source_ref = 'credit_note:' || x.id::text
+        UNION SELECT x.credits_document_id FROM mod_billing.platform_documents x
+          JOIN mod_billing.platform_posting_groups g ON g.id = grp.reverses_group_id AND g.source_ref = 'credit_note:' || x.id::text
+          WHERE x.document_kind = 'credit_note'
+        UNION SELECT x.document_id FROM mod_billing.platform_opening_receivable_bases x
+          JOIN mod_billing.platform_opening_import_receipts r ON r.original_receipt_id = x.receipt_id
+          WHERE r.posting_group_id = v_group_id
+      ) LOOP
+        SELECT * INTO basis FROM mod_billing.platform_opening_receivable_bases x WHERE x.document_id = v_invoice_id;
+        IF basis.id IS NULL THEN CONTINUE; END IF;
+        v_expected := mod_billing.opening_platform_invoice_room_at(v_invoice_id, grp.billing_account_id, grp.source_version);
+        SELECT count(*) INTO v_n FROM mod_billing.platform_receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id;
+        SELECT * INTO exposure FROM mod_billing.platform_receivable_exposure_facts_v2 x WHERE x.document_id = v_invoice_id AND x.posting_group_id = v_group_id;
+        IF v_n <> 1 OR exposure.basis_id <> basis.id OR exposure.billing_account_id <> grp.billing_account_id
+          OR exposure.source_version <> grp.source_version OR exposure.currency <> grp.currency OR exposure.minor_units <> grp.minor_units
+          OR exposure.collectible_receivable <> v_expected
+          OR exposure.evidence_digest !~ '^[0-9a-f]{64}$'
+          OR exposure.evidence::jsonb->'scope' IS DISTINCT FROM '{}'::jsonb
+          OR exposure.evidence::jsonb->>'basis_id' IS DISTINCT FROM basis.id::text
+          OR exposure.evidence::jsonb->>'document_id' IS DISTINCT FROM v_invoice_id::text
+          OR exposure.evidence::jsonb->>'billing_account_id' IS DISTINCT FROM grp.billing_account_id::text
+          OR exposure.evidence::jsonb->>'posting_group_watermark' IS DISTINCT FROM grp.id::text
+          OR (exposure.evidence::jsonb->>'source_version')::bigint IS DISTINCT FROM grp.source_version
+          OR (exposure.evidence::jsonb->'collectible_receivable'->>'amount')::numeric IS DISTINCT FROM v_expected
+          OR exposure.evidence::jsonb->'collectible_receivable'->>'currency' IS DISTINCT FROM grp.currency
+          OR (exposure.evidence::jsonb->'collectible_receivable'->>'minor_units')::integer IS DISTINCT FROM grp.minor_units
+          OR exposure.evidence::jsonb->>'source_owner' IS DISTINCT FROM 'dotmac-billing'
+          OR exposure.evidence::jsonb->>'source_authority' IS DISTINCT FROM 'internal'
+          OR exposure.evidence::jsonb->>'projection_mode' IS DISTINCT FROM 'authoritative'
+          OR exposure.evidence::jsonb->>'derived_from' IS DISTINCT FROM 'posting_groups'
+          OR exposure.evidence::jsonb->>'completeness' IS DISTINCT FROM 'complete'
+          OR exposure.evidence::jsonb->'collection' IS DISTINCT FROM basis.evidence::jsonb->'source'->'collection'
+          OR NOT EXISTS (SELECT 1 FROM public.platform_outbox_events x WHERE x.event_type = 'billing.receivable.exposure.v2' AND x.payload::jsonb = exposure.evidence::jsonb)
+        THEN RAISE EXCEPTION 'imported exposure must match exact immutable source-version backing' USING ERRCODE = 'check_violation'; END IF;
+      END LOOP;
+      FOR basis IN SELECT * FROM mod_billing.platform_opening_receivable_bases x WHERE x.posting_group_id = v_group_id LOOP
+        IF EXISTS (SELECT 1 FROM jsonb_array_elements(basis.evidence::jsonb->'source'->'historical_discharges') d,
+            jsonb_array_elements(d->'replay_bindings') b WHERE NOT EXISTS (
+              SELECT 1 FROM mod_billing.platform_opening_historical_discharge_claims x WHERE x.operation = b->>'operation'
+                AND x.source_owner = b->>'source_owner' AND x.source_ref = b->>'source_ref'
+                AND x.evidence_digest = b->>'evidence_digest')) THEN
+          RAISE EXCEPTION 'opening history requires every permanent replay binding' USING ERRCODE = 'check_violation';
+        END IF;
+      END LOOP;
+      RETURN NEW;
+    END;
+    $function$"""
+
+_RUN_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.run_opening_posting_check()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb;
+            expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
+            invoice_id uuid; expected_room numeric; affected_count bigint;
+    BEGIN
+      DELETE FROM mod_billing.opening_check_queue q WHERE q.txid = NEW.txid AND q.kind = NEW.kind AND q.group_id = NEW.group_id AND q.tenant_id = NEW.tenant_id;
+      group_id := NEW.group_id;
+      SELECT * INTO grp FROM mod_billing.posting_groups x WHERE x.id = group_id AND x.tenant_id = NEW.tenant_id;
+      IF grp.group_kind NOT IN ('opening_cash_imported', 'opening_cash_applied', 'cash_credit_draw_reversed',
+          'opening_cash_refunded', 'opening_cash_refund_corrected', 'opening_cash_import_reversed') THEN RETURN NEW; END IF;
+      PERFORM 1 FROM mod_billing.billing_accounts x WHERE x.id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id FOR UPDATE;
+      SELECT count(*) INTO n FROM mod_billing.accounting_facts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
+      SELECT * INTO fact FROM mod_billing.accounting_facts x WHERE x.posting_group_id = group_id AND x.fact_version = 4 AND x.tenant_id = NEW.tenant_id;
+      expected_v4_payload := fact.fact_payload::jsonb;
+      IF grp.id IS NULL OR grp.reverses_group_id IS NOT NULL OR n <> 1 OR fact.id IS NULL
+        OR fact.source_authority <> 'internal' OR fact.source_system <> 'dotmac-billing' OR fact.effect_kind <> grp.group_kind
+        OR fact.occurred_at <> grp.occurred_at OR fact.fact_digest !~ '^[0-9a-f]{64}$'
+        OR (expected_v4_payload->'scope'->>'tenant_id') IS DISTINCT FROM NEW.tenant_id::text
+        OR (expected_v4_payload->>'fact_id') IS DISTINCT FROM fact.id::text OR (expected_v4_payload->>'fact_version')::integer IS DISTINCT FROM 4
+        OR (expected_v4_payload->>'billing_account_id') IS DISTINCT FROM grp.billing_account_id::text
+        OR (expected_v4_payload->>'posting_group_id') IS DISTINCT FROM grp.id::text
+        OR (expected_v4_payload->>'effect_kind') IS DISTINCT FROM grp.group_kind
+        OR (expected_v4_payload->>'source_system') IS DISTINCT FROM 'dotmac-billing'
+        OR (expected_v4_payload->>'source_authority') IS DISTINCT FROM 'internal'
+        OR (expected_v4_payload->>'source_ref') IS DISTINCT FROM grp.source_ref
+        OR (expected_v4_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
+        OR jsonb_typeof(expected_v4_payload->'effects') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(expected_v4_payload->'settlement_allocations') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(expected_v4_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(expected_v4_payload->'cash_source_order') IS DISTINCT FROM 'array'
+      THEN RAISE EXCEPTION 'opening posting requires its exact source-bound V4 fact' USING ERRCODE = 'check_violation'; END IF;
+      SELECT coalesce(sum(x.amount_delta), 0), count(*) INTO cash, opening_count
+        FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
+      SELECT coalesce(sum(x.amount_delta), 0) INTO ar FROM mod_billing.opening_cash_effects x
+        WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id;
+      cash := cash - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id);
+      ar := ar - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id);
+      SELECT count(*) INTO ordinary_count FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
+      IF cash = 0 OR (grp.group_kind IN ('opening_cash_applied', 'opening_cash_refunded', 'opening_cash_import_reversed') AND cash >= 0)
+        OR (grp.group_kind IN ('opening_cash_imported', 'cash_credit_draw_reversed', 'opening_cash_refund_corrected') AND cash <= 0)
+        OR (SELECT count(*) FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id) <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
+        OR NOT EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'available_credit' AND x.amount_delta = cash AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id)
+        OR (ar <> 0 AND NOT EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'receivable' AND x.amount_delta = ar AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id AND x.tenant_id = NEW.tenant_id))
+        OR EXISTS (SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.lane NOT IN ('receivable', 'available_credit') AND x.tenant_id = NEW.tenant_id)
+        OR EXISTS (SELECT 1 FROM mod_billing.withholding_discharges x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)
+        OR EXISTS (SELECT 1 FROM mod_billing.non_cash_credit_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)
+        OR jsonb_array_length(expected_v4_payload->'effects') <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'effects') p WHERE NOT EXISTS (
+            SELECT 1 FROM mod_billing.posting_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
+              AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
+              AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
+        OR jsonb_array_length(expected_v4_payload->'opening_cash_effects') <> opening_count
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE NOT EXISTS (
+            SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.id = (p->>'effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id AND x.evidence::jsonb = p))
+        OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE (p->>'effect_id')::uuid = x.id))
+        OR jsonb_array_length(expected_v4_payload->'settlement_allocations') <> ordinary_count
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE NOT EXISTS (
+            SELECT 1 FROM mod_billing.allocation_effects x WHERE x.id = (p->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
+              AND (p->'allocation'->>'settlement_id') IS NOT DISTINCT FROM x.settlement_id::text
+              AND (p->'allocation'->>'document_id') IS NOT DISTINCT FROM x.document_id::text
+              AND (p->'allocation'->>'effect_kind') IS NOT DISTINCT FROM x.effect_kind
+              AND (p->'allocation'->>'offsets_allocation_id') IS NOT DISTINCT FROM x.offsets_allocation_id::text
+              AND (p->'allocation'->'amount_delta'->>'amount')::numeric = x.amount_delta
+              AND (p->'allocation'->'amount_delta'->>'currency') = x.currency
+              AND (p->'allocation'->'amount_delta'->>'minor_units')::integer = x.minor_units))
+        OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE (p->>'allocation_effect_id')::uuid = x.id))
+      THEN RAISE EXCEPTION 'opening V4 must exactly represent every posting and concrete source effect' USING ERRCODE = 'check_violation'; END IF;
+      IF jsonb_array_length(expected_v4_payload->'cash_source_order') <> ordinary_count + opening_count
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') WITH ORDINALITY p(value, ordinality)
+            WHERE (p.value->>'sequence')::bigint IS DISTINCT FROM p.ordinality
+              OR ((p.value->>'allocation_effect_id') IS NULL) = ((p.value->>'opening_effect_id') IS NULL)
+              OR (p.value->>'allocation_effect_id' IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM mod_billing.allocation_effects x WHERE x.id = (p.value->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id))
+              OR (p.value->>'opening_effect_id' IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.id = (p.value->>'opening_effect_id')::uuid AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)))
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') p
+            GROUP BY p->>'allocation_effect_id', p->>'opening_effect_id' HAVING count(*) <> 1)
+      THEN RAISE EXCEPTION 'V4 source ordering must bind each actual source effect once' USING ERRCODE = 'check_violation'; END IF;
+      IF grp.group_kind IN ('opening_cash_imported', 'opening_cash_import_reversed') THEN
+        SELECT count(*) INTO n FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
+        SELECT * INTO receipt FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id;
+        ev_receipt := receipt.evidence::jsonb;
+        IF n <> 1 OR expected_v4_payload->'import_receipt' IS DISTINCT FROM ev_receipt OR ordinary_count <> 0
+          OR ar <> 0 OR abs(cash) <> receipt.total_residual THEN
+            RAISE EXCEPTION 'opening recognition/unwind requires its exact receipt and no new cash settlement or invoice' USING ERRCODE = 'check_violation';
+        END IF;
+        IF grp.group_kind = 'opening_cash_imported' THEN
+          IF receipt.receipt_kind <> 'import'
+            OR (SELECT coalesce(sum(x.residual_amount), 0) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <> receipt.total_residual
+            OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <> jsonb_array_length(ev_receipt->'lot_ids')
+            OR (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id) <> (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
+            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.id AND x.tenant_id = NEW.tenant_id
+                AND ((ev_receipt->'lot_ids'->>(x.sequence - 1)) IS DISTINCT FROM x.id::text
+                    OR NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.tenant_id = x.tenant_id AND e.effect_kind = 'recognition' AND e.amount_delta = x.residual_amount)))
+            OR opening_count <> jsonb_array_length(ev_receipt->'lot_ids') THEN
+              RAISE EXCEPTION 'opening import must represent every ordered selected lot exactly' USING ERRCODE = 'check_violation';
+          END IF;
+        ELSE
+          IF receipt.receipt_kind <> 'unwind' OR (expected_v4_payload->>'corrects_posting_group_id') IS DISTINCT FROM (ev_receipt->'verification'->>'original_posting_group_id')
+            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.tenant_id = NEW.tenant_id AND x.residual_amount > 0
+                AND NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.tenant_id = x.tenant_id AND e.effect_kind = 'import_unwind' AND e.amount_delta = -x.residual_amount))
+            OR opening_count <> (SELECT count(*) FROM mod_billing.opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.residual_amount > 0 AND x.tenant_id = NEW.tenant_id) THEN
+              RAISE EXCEPTION 'opening unwind must reverse each nonzero principal exactly' USING ERRCODE = 'check_violation';
+          END IF;
+        END IF;
+      ELSE
+        IF expected_v4_payload->>'import_receipt' IS NOT NULL
+          OR EXISTS (SELECT 1 FROM mod_billing.opening_import_receipts x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id)
+          OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_lots x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id) THEN
+            RAISE EXCEPTION 'opening use cannot create new principal or receipts' USING ERRCODE = 'check_violation';
+        END IF;
+        IF grp.group_kind = 'opening_cash_applied' AND (opening_count = 0 OR ar <> cash
+            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.effect_kind <> 'application' AND x.tenant_id = NEW.tenant_id)
+            OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND (x.effect_kind <> 'allocation' OR x.amount_delta <= 0 OR x.offsets_allocation_id IS NOT NULL OR x.document_id IS NULL) AND x.tenant_id = NEW.tenant_id)) THEN
+          RAISE EXCEPTION 'opening-bearing draw requires exact positive application sources' USING ERRCODE = 'check_violation';
+        END IF;
+        IF grp.group_kind = 'cash_credit_draw_reversed' THEN
+          SELECT * INTO original FROM mod_billing.posting_groups x WHERE x.id = (expected_v4_payload->>'corrects_posting_group_id')::uuid AND x.tenant_id = NEW.tenant_id;
+          IF original.id IS NULL OR original.group_kind <> 'opening_cash_applied' OR original.billing_account_id <> grp.billing_account_id
+            OR original.currency <> grp.currency OR original.minor_units <> grp.minor_units OR ar <> cash
+            OR EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
+                AND (x.effect_kind <> 'application_inverse' OR NOT EXISTS (SELECT 1 FROM mod_billing.opening_cash_effects e WHERE e.id = x.original_effect_id AND e.posting_group_id = original.id AND e.tenant_id = x.tenant_id)))
+            OR EXISTS (SELECT 1 FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
+                AND (x.effect_kind <> 'reversal' OR x.amount_delta >= 0 OR NOT EXISTS (SELECT 1 FROM mod_billing.allocation_effects e WHERE e.id = x.offsets_allocation_id AND e.posting_group_id = original.id AND e.tenant_id = x.tenant_id))) THEN
+              RAISE EXCEPTION 'mixed draw inverse requires both-source concrete original affinity' USING ERRCODE = 'check_violation';
+          END IF;
+        END IF;
+        IF grp.group_kind IN ('opening_cash_refunded', 'opening_cash_refund_corrected') AND (ordinary_count <> 0 OR opening_count <> 1 OR ar <> 0) THEN
+          RAISE EXCEPTION 'opening refund/correction has one exact lot and no invoice allocation' USING ERRCODE = 'check_violation';
+        END IF;
+      END IF;
+      SELECT count(*) INTO affected_count FROM (
+        SELECT x.document_id FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.document_id FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
+      ) documents;
+      IF (SELECT count(*) FROM mod_billing.receivable_exposure_facts x WHERE x.posting_group_watermark = group_id AND x.tenant_id = NEW.tenant_id)
+          + (SELECT count(*) FROM mod_billing.receivable_exposure_facts_v2 x WHERE x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id) <> affected_count THEN
+        RAISE EXCEPTION 'opening posting requires one exact exposure per affected invoice' USING ERRCODE = 'check_violation';
+      END IF;
+      FOR invoice_id IN (
+        SELECT x.document_id FROM mod_billing.opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
+        UNION SELECT x.document_id FROM mod_billing.allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL AND x.tenant_id = NEW.tenant_id
+      ) LOOP
+        expected_room := mod_billing.opening_invoice_room_at(invoice_id, grp.billing_account_id, grp.source_version, NEW.tenant_id);
+        IF expected_room IS NULL OR expected_room < 0 OR NOT EXISTS (
+          SELECT 1 FROM mod_billing.receivable_exposure_facts x WHERE x.document_id = invoice_id AND x.posting_group_watermark = group_id AND x.tenant_id = NEW.tenant_id
+            AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
+            AND x.currency = grp.currency AND x.minor_units = grp.minor_units
+            AND x.source_authority = 'internal' AND x.projection_mode = 'authoritative'
+            AND x.collectible_receivable = expected_room
+          UNION ALL SELECT 1 FROM mod_billing.receivable_exposure_facts_v2 x
+            WHERE x.document_id = invoice_id AND x.posting_group_id = group_id AND x.tenant_id = NEW.tenant_id
+              AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
+              AND x.currency = grp.currency AND x.minor_units = grp.minor_units
+              AND x.collectible_receivable = expected_room
+        ) THEN RAISE EXCEPTION 'opening invoice exposure must match exact resolved source room' USING ERRCODE = 'check_violation'; END IF;
+      END LOOP;
+      IF NOT EXISTS (SELECT 1 FROM public.outbox_events x WHERE x.event_type = 'billing.accounting.fact.v4' AND x.payload::jsonb = expected_v4_payload AND x.tenant_id = NEW.tenant_id) THEN
+        RAISE EXCEPTION 'opening V4 requires its atomic outbox evidence' USING ERRCODE = 'check_violation';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$"""
+
+_RUN_PLATFORM_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.run_platform_opening_posting_check()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog'
+AS $function$
+    DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb;
+            expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
+            invoice_id uuid; expected_room numeric; affected_count bigint;
+    BEGIN
+      DELETE FROM mod_billing.platform_opening_check_queue q WHERE q.txid = NEW.txid AND q.kind = NEW.kind AND q.group_id = NEW.group_id;
+      group_id := NEW.group_id;
+      SELECT * INTO grp FROM mod_billing.platform_posting_groups x WHERE x.id = group_id;
+      IF grp.group_kind NOT IN ('opening_cash_imported', 'opening_cash_applied', 'cash_credit_draw_reversed',
+          'opening_cash_refunded', 'opening_cash_refund_corrected', 'opening_cash_import_reversed') THEN RETURN NEW; END IF;
+      PERFORM 1 FROM mod_billing.platform_billing_accounts x WHERE x.id = grp.billing_account_id FOR UPDATE;
+      SELECT count(*) INTO n FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = group_id;
+      SELECT * INTO fact FROM mod_billing.platform_accounting_facts x WHERE x.posting_group_id = group_id AND x.fact_version = 4;
+      expected_v4_payload := fact.fact_payload::jsonb;
+      IF grp.id IS NULL OR grp.reverses_group_id IS NOT NULL OR n <> 1 OR fact.id IS NULL
+        OR fact.source_authority <> 'internal' OR fact.source_system <> 'dotmac-billing' OR fact.effect_kind <> grp.group_kind
+        OR fact.occurred_at <> grp.occurred_at OR fact.fact_digest !~ '^[0-9a-f]{64}$'
+        OR expected_v4_payload->'scope' IS DISTINCT FROM '{}'::jsonb
+        OR (expected_v4_payload->>'fact_id') IS DISTINCT FROM fact.id::text OR (expected_v4_payload->>'fact_version')::integer IS DISTINCT FROM 4
+        OR (expected_v4_payload->>'billing_account_id') IS DISTINCT FROM grp.billing_account_id::text
+        OR (expected_v4_payload->>'posting_group_id') IS DISTINCT FROM grp.id::text
+        OR (expected_v4_payload->>'effect_kind') IS DISTINCT FROM grp.group_kind
+        OR (expected_v4_payload->>'source_system') IS DISTINCT FROM 'dotmac-billing'
+        OR (expected_v4_payload->>'source_authority') IS DISTINCT FROM 'internal'
+        OR (expected_v4_payload->>'source_ref') IS DISTINCT FROM grp.source_ref
+        OR (expected_v4_payload->>'occurred_at')::timestamptz IS DISTINCT FROM grp.occurred_at
+        OR jsonb_typeof(expected_v4_payload->'effects') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(expected_v4_payload->'settlement_allocations') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(expected_v4_payload->'opening_cash_effects') IS DISTINCT FROM 'array'
+        OR jsonb_typeof(expected_v4_payload->'cash_source_order') IS DISTINCT FROM 'array'
+      THEN RAISE EXCEPTION 'opening posting requires its exact source-bound V4 fact' USING ERRCODE = 'check_violation'; END IF;
+      SELECT coalesce(sum(x.amount_delta), 0), count(*) INTO cash, opening_count
+        FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id;
+      SELECT coalesce(sum(x.amount_delta), 0) INTO ar FROM mod_billing.platform_opening_cash_effects x
+        WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL;
+      cash := cash - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id);
+      ar := ar - (SELECT coalesce(sum(x.amount_delta), 0) FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL);
+      SELECT count(*) INTO ordinary_count FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id;
+      IF cash = 0 OR (grp.group_kind IN ('opening_cash_applied', 'opening_cash_refunded', 'opening_cash_import_reversed') AND cash >= 0)
+        OR (grp.group_kind IN ('opening_cash_imported', 'cash_credit_draw_reversed', 'opening_cash_refund_corrected') AND cash <= 0)
+        OR (SELECT count(*) FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id) <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
+        OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'available_credit' AND x.amount_delta = cash AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id)
+        OR (ar <> 0 AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id AND x.lane = 'receivable' AND x.amount_delta = ar AND x.currency = grp.currency AND x.minor_units = grp.minor_units AND x.billing_account_id = grp.billing_account_id))
+        OR EXISTS (SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id AND x.lane NOT IN ('receivable', 'available_credit'))
+        OR EXISTS (SELECT 1 FROM mod_billing.platform_withholding_discharges x WHERE x.posting_group_id = group_id)
+        OR EXISTS (SELECT 1 FROM mod_billing.platform_non_cash_credit_effects x WHERE x.posting_group_id = group_id)
+        OR jsonb_array_length(expected_v4_payload->'effects') <> (CASE WHEN ar = 0 THEN 1 ELSE 2 END)
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'effects') p WHERE NOT EXISTS (
+            SELECT 1 FROM mod_billing.platform_posting_effects x WHERE x.posting_group_id = group_id
+              AND x.lane = p->>'lane' AND x.amount_delta = (p->'amount_delta'->>'amount')::numeric
+              AND x.currency = p->'amount_delta'->>'currency' AND x.minor_units = (p->'amount_delta'->>'minor_units')::integer))
+        OR jsonb_array_length(expected_v4_payload->'opening_cash_effects') <> opening_count
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE NOT EXISTS (
+            SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.id = (p->>'effect_id')::uuid AND x.posting_group_id = group_id AND x.evidence::jsonb = p))
+        OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'opening_cash_effects') p WHERE (p->>'effect_id')::uuid = x.id))
+        OR jsonb_array_length(expected_v4_payload->'settlement_allocations') <> ordinary_count
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE NOT EXISTS (
+            SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.id = (p->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id
+              AND (p->'allocation'->>'settlement_id') IS NOT DISTINCT FROM x.settlement_id::text
+              AND (p->'allocation'->>'document_id') IS NOT DISTINCT FROM x.document_id::text
+              AND (p->'allocation'->>'effect_kind') IS NOT DISTINCT FROM x.effect_kind
+              AND (p->'allocation'->>'offsets_allocation_id') IS NOT DISTINCT FROM x.offsets_allocation_id::text
+              AND (p->'allocation'->'amount_delta'->>'amount')::numeric = x.amount_delta
+              AND (p->'allocation'->'amount_delta'->>'currency') = x.currency
+              AND (p->'allocation'->'amount_delta'->>'minor_units')::integer = x.minor_units))
+        OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'settlement_allocations') p WHERE (p->>'allocation_effect_id')::uuid = x.id))
+      THEN RAISE EXCEPTION 'opening V4 must exactly represent every posting and concrete source effect' USING ERRCODE = 'check_violation'; END IF;
+      IF jsonb_array_length(expected_v4_payload->'cash_source_order') <> ordinary_count + opening_count
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') WITH ORDINALITY p(value, ordinality)
+            WHERE (p.value->>'sequence')::bigint IS DISTINCT FROM p.ordinality
+              OR ((p.value->>'allocation_effect_id') IS NULL) = ((p.value->>'opening_effect_id') IS NULL)
+              OR (p.value->>'allocation_effect_id' IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.id = (p.value->>'allocation_effect_id')::uuid AND x.posting_group_id = group_id))
+              OR (p.value->>'opening_effect_id' IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.id = (p.value->>'opening_effect_id')::uuid AND x.posting_group_id = group_id)))
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected_v4_payload->'cash_source_order') p
+            GROUP BY p->>'allocation_effect_id', p->>'opening_effect_id' HAVING count(*) <> 1)
+      THEN RAISE EXCEPTION 'V4 source ordering must bind each actual source effect once' USING ERRCODE = 'check_violation'; END IF;
+      IF grp.group_kind IN ('opening_cash_imported', 'opening_cash_import_reversed') THEN
+        SELECT count(*) INTO n FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = group_id;
+        SELECT * INTO receipt FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = group_id;
+        ev_receipt := receipt.evidence::jsonb;
+        IF n <> 1 OR expected_v4_payload->'import_receipt' IS DISTINCT FROM ev_receipt OR ordinary_count <> 0
+          OR ar <> 0 OR abs(cash) <> receipt.total_residual THEN
+            RAISE EXCEPTION 'opening recognition/unwind requires its exact receipt and no new cash settlement or invoice' USING ERRCODE = 'check_violation';
+        END IF;
+        IF grp.group_kind = 'opening_cash_imported' THEN
+          IF receipt.receipt_kind <> 'import'
+            OR (SELECT coalesce(sum(x.residual_amount), 0) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <> receipt.total_residual
+            OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <> jsonb_array_length(ev_receipt->'lot_ids')
+            OR (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id) <> (SELECT count(*) FROM jsonb_array_elements(ev_receipt->'manifest'->'cash_lots') p WHERE p->'partition' = ev_receipt->'partition')
+            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.id
+                AND ((ev_receipt->'lot_ids'->>(x.sequence - 1)) IS DISTINCT FROM x.id::text
+                    OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.effect_kind = 'recognition' AND e.amount_delta = x.residual_amount)))
+            OR opening_count <> jsonb_array_length(ev_receipt->'lot_ids') THEN
+              RAISE EXCEPTION 'opening import must represent every ordered selected lot exactly' USING ERRCODE = 'check_violation';
+          END IF;
+        ELSE
+          IF receipt.receipt_kind <> 'unwind' OR (expected_v4_payload->>'corrects_posting_group_id') IS DISTINCT FROM (ev_receipt->'verification'->>'original_posting_group_id')
+            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.residual_amount > 0
+                AND NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.lot_id = x.id AND e.posting_group_id = group_id AND e.effect_kind = 'import_unwind' AND e.amount_delta = -x.residual_amount))
+            OR opening_count <> (SELECT count(*) FROM mod_billing.platform_opening_cash_lots x WHERE x.receipt_id = receipt.original_receipt_id AND x.residual_amount > 0) THEN
+              RAISE EXCEPTION 'opening unwind must reverse each nonzero principal exactly' USING ERRCODE = 'check_violation';
+          END IF;
+        END IF;
+      ELSE
+        IF expected_v4_payload->>'import_receipt' IS NOT NULL
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_import_receipts x WHERE x.posting_group_id = group_id)
+          OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_lots x WHERE x.posting_group_id = group_id) THEN
+            RAISE EXCEPTION 'opening use cannot create new principal or receipts' USING ERRCODE = 'check_violation';
+        END IF;
+        IF grp.group_kind = 'opening_cash_applied' AND (opening_count = 0 OR ar <> cash
+            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id AND x.effect_kind <> 'application')
+            OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND (x.effect_kind <> 'allocation' OR x.amount_delta <= 0 OR x.offsets_allocation_id IS NOT NULL OR x.document_id IS NULL))) THEN
+          RAISE EXCEPTION 'opening-bearing draw requires exact positive application sources' USING ERRCODE = 'check_violation';
+        END IF;
+        IF grp.group_kind = 'cash_credit_draw_reversed' THEN
+          SELECT * INTO original FROM mod_billing.platform_posting_groups x WHERE x.id = (expected_v4_payload->>'corrects_posting_group_id')::uuid;
+          IF original.id IS NULL OR original.group_kind <> 'opening_cash_applied' OR original.billing_account_id <> grp.billing_account_id
+            OR original.currency <> grp.currency OR original.minor_units <> grp.minor_units OR ar <> cash
+            OR EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id
+                AND (x.effect_kind <> 'application_inverse' OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_opening_cash_effects e WHERE e.id = x.original_effect_id AND e.posting_group_id = original.id)))
+            OR EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id
+                AND (x.effect_kind <> 'reversal' OR x.amount_delta >= 0 OR NOT EXISTS (SELECT 1 FROM mod_billing.platform_allocation_effects e WHERE e.id = x.offsets_allocation_id AND e.posting_group_id = original.id))) THEN
+              RAISE EXCEPTION 'mixed draw inverse requires both-source concrete original affinity' USING ERRCODE = 'check_violation';
+          END IF;
+        END IF;
+        IF grp.group_kind IN ('opening_cash_refunded', 'opening_cash_refund_corrected') AND (ordinary_count <> 0 OR opening_count <> 1 OR ar <> 0) THEN
+          RAISE EXCEPTION 'opening refund/correction has one exact lot and no invoice allocation' USING ERRCODE = 'check_violation';
+        END IF;
+      END IF;
+      SELECT count(*) INTO affected_count FROM (
+        SELECT x.document_id FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
+        UNION SELECT x.document_id FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
+      ) documents;
+      IF (SELECT count(*) FROM mod_billing.platform_receivable_exposure_facts x WHERE x.posting_group_watermark = group_id)
+          + (SELECT count(*) FROM mod_billing.platform_receivable_exposure_facts_v2 x WHERE x.posting_group_id = group_id) <> affected_count THEN
+        RAISE EXCEPTION 'opening posting requires one exact exposure per affected invoice' USING ERRCODE = 'check_violation';
+      END IF;
+      FOR invoice_id IN (
+        SELECT x.document_id FROM mod_billing.platform_opening_cash_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
+        UNION SELECT x.document_id FROM mod_billing.platform_allocation_effects x WHERE x.posting_group_id = group_id AND x.document_id IS NOT NULL
+      ) LOOP
+        expected_room := mod_billing.opening_platform_invoice_room_at(invoice_id, grp.billing_account_id, grp.source_version);
+        IF expected_room IS NULL OR expected_room < 0 OR NOT EXISTS (
+          SELECT 1 FROM mod_billing.platform_receivable_exposure_facts x WHERE x.document_id = invoice_id AND x.posting_group_watermark = group_id
+            AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
+            AND x.currency = grp.currency AND x.minor_units = grp.minor_units
+            AND x.source_authority = 'internal' AND x.projection_mode = 'authoritative'
+            AND x.collectible_receivable = expected_room
+          UNION ALL SELECT 1 FROM mod_billing.platform_receivable_exposure_facts_v2 x
+            WHERE x.document_id = invoice_id AND x.posting_group_id = group_id
+              AND x.billing_account_id = grp.billing_account_id AND x.source_version = grp.source_version
+              AND x.currency = grp.currency AND x.minor_units = grp.minor_units
+              AND x.collectible_receivable = expected_room
+        ) THEN RAISE EXCEPTION 'opening invoice exposure must match exact resolved source room' USING ERRCODE = 'check_violation'; END IF;
+      END LOOP;
+      IF NOT EXISTS (SELECT 1 FROM public.platform_outbox_events x WHERE x.event_type = 'billing.accounting.fact.v4' AND x.payload::jsonb = expected_v4_payload) THEN
+        RAISE EXCEPTION 'opening V4 requires its atomic outbox evidence' USING ERRCODE = 'check_violation';
+      END IF;
+      RETURN NEW;
+    END;
+    $function$"""
+
+
+_QUEUE_TENANT = """
+CREATE TABLE mod_billing.opening_check_queue (
+    txid bigint NOT NULL,
+    tenant_id uuid NOT NULL,
+    kind varchar(16) NOT NULL,
+    group_id uuid NOT NULL,
+    CONSTRAINT pk_opening_check_queue PRIMARY KEY (txid, tenant_id, kind, group_id),
+    CONSTRAINT ck_opening_check_queue_kind CHECK (kind IN ('account', 'posting')),
+    CONSTRAINT fk_opening_check_queue_tenant FOREIGN KEY (tenant_id)
+      REFERENCES public.tenants (id) ON DELETE CASCADE
+);
+ALTER TABLE mod_billing.opening_check_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE mod_billing.opening_check_queue FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON mod_billing.opening_check_queue
+  USING (tenant_id = current_setting('app.current_tenant', true)::uuid)
+  WITH CHECK (tenant_id = current_setting('app.current_tenant', true)::uuid);
+REVOKE ALL ON mod_billing.opening_check_queue FROM PUBLIC, app_user, platform_api;
+CREATE CONSTRAINT TRIGGER opening_check_queue_account_run
+  AFTER INSERT ON mod_billing.opening_check_queue
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'account')
+  EXECUTE FUNCTION mod_billing.run_opening_account_check();
+CREATE CONSTRAINT TRIGGER opening_check_queue_posting_run
+  AFTER INSERT ON mod_billing.opening_check_queue
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'posting')
+  EXECUTE FUNCTION mod_billing.run_opening_posting_check();
+"""
+
+_QUEUE_PLATFORM = """
+CREATE TABLE mod_billing.platform_opening_check_queue (
+    txid bigint NOT NULL,
+    kind varchar(16) NOT NULL,
+    group_id uuid NOT NULL,
+    CONSTRAINT pk_platform_opening_check_queue PRIMARY KEY (txid, kind, group_id),
+    CONSTRAINT ck_platform_opening_check_queue_kind CHECK (kind IN ('account', 'posting'))
+);
+REVOKE ALL ON mod_billing.platform_opening_check_queue FROM PUBLIC, app_user, platform_api;
+CREATE CONSTRAINT TRIGGER platform_opening_check_queue_account_run
+  AFTER INSERT ON mod_billing.platform_opening_check_queue
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'account')
+  EXECUTE FUNCTION mod_billing.run_platform_opening_account_check();
+CREATE CONSTRAINT TRIGGER platform_opening_check_queue_posting_run
+  AFTER INSERT ON mod_billing.platform_opening_check_queue
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'posting')
+  EXECUTE FUNCTION mod_billing.run_platform_opening_posting_check();
+"""
+
+
+_IMMEDIATE_TENANT = """
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN
+    SELECT g.tgname AS trigger_name, c.relname AS table_name, p.proname AS function_name
+    FROM pg_catalog.pg_trigger g
+    JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'mod_billing'
+    JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
+    WHERE NOT g.tgisinternal AND g.tgdeferrable AND g.tginitdeferred
+      AND p.proname IN ('check_opening_account', 'check_opening_posting')
+      AND c.relname NOT IN ('documents', 'opening_historical_discharge_claims')
+  LOOP
+    EXECUTE format('DROP TRIGGER %I ON mod_billing.%I', t.trigger_name, t.table_name);
+    EXECUTE format(
+      'CREATE TRIGGER %I AFTER INSERT ON mod_billing.%I FOR EACH ROW EXECUTE FUNCTION mod_billing.%I()',
+      t.trigger_name, t.table_name, t.function_name);
+  END LOOP;
+END $$;
+"""
+
+_IMMEDIATE_PLATFORM = """
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN
+    SELECT g.tgname AS trigger_name, c.relname AS table_name, p.proname AS function_name
+    FROM pg_catalog.pg_trigger g
+    JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'mod_billing'
+    JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
+    WHERE NOT g.tgisinternal AND g.tgdeferrable AND g.tginitdeferred
+      AND p.proname IN ('check_platform_opening_account', 'check_platform_opening_posting')
+      AND c.relname NOT IN ('platform_documents', 'platform_opening_historical_discharge_claims')
+  LOOP
+    EXECUTE format('DROP TRIGGER %I ON mod_billing.%I', t.trigger_name, t.table_name);
+    EXECUTE format(
+      'CREATE TRIGGER %I AFTER INSERT ON mod_billing.%I FOR EACH ROW EXECUTE FUNCTION mod_billing.%I()',
+      t.trigger_name, t.table_name, t.function_name);
+  END LOOP;
+END $$;
+"""
+
+
 def _require(bind: Connection, name: str) -> None:
     installed = bind.exec_driver_sql(
         "SELECT to_regprocedure('mod_billing." + name + "()') IS NOT NULL"
@@ -1886,6 +2022,10 @@ def upgrade() -> None:
     bind = op.get_bind()
     planes = selected_module_planes("billing")
     if ModulePlane.TENANT in planes:
+        op.execute(_RUN_OPENING_ACCOUNT)
+        op.execute(_RUN_OPENING_POSTING)
+        op.execute(_QUEUE_TENANT)
+        op.execute(_IMMEDIATE_TENANT)
         _require(bind, "admit_opening_receipt")
         op.execute(_ADMIT_OPENING_RECEIPT)
         _require(bind, "guard_opening_window")
@@ -1910,6 +2050,10 @@ def upgrade() -> None:
         _require(bind, "guard_opening_hold_admission")
         op.execute(_GUARD_OPENING_HOLD_ADMISSION)
     if ModulePlane.PLATFORM in planes:
+        op.execute(_RUN_PLATFORM_OPENING_ACCOUNT)
+        op.execute(_RUN_PLATFORM_OPENING_POSTING)
+        op.execute(_QUEUE_PLATFORM)
+        op.execute(_IMMEDIATE_PLATFORM)
         _require(bind, "admit_platform_opening_receipt")
         op.execute(_ADMIT_PLATFORM_OPENING_RECEIPT)
         _require(bind, "guard_platform_opening_window")
