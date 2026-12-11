@@ -328,3 +328,28 @@ the released timer package before due-work, seal the Sub campaigns cutover, and
 only then prove independent reuse in Backoffice. Until those owners and Sub's
 local campaign writer are retired the package may be built and tested but must
 not claim `adopted` or become a second authority.
+
+## 2026-12-11 continuous enrollment and deadline qualification
+
+This delta reuses the batch campaign primitives extracted above. Continuous
+enrollment from a committed product event and deterministic deadline closure
+are new shared behavior. The source paths and pinned canaries below establish
+the boundary of the existing product implementations.
+
+| Product | Inspected evidence | Continuous-enrollment disposition |
+| --- | --- | --- |
+| Sub | `8c6ac7f5c55ae050fe64e2b689a2e89f9c25fcf2`, `app/services/comms_campaigns.py`, `app/tasks/campaigns.py`, `tests/test_campaign_parity.py` | `build_recipient_list` materializes a subscriber segment. `materialize_step_recipients` advances existing recipients. Admission occurs through a scan of scheduled campaigns. These are the batch audience, suppression and ordering reference. They contain no event-scoped enrollment into an already active revision or deadline trigger. |
+| CRM | `60daaa2dd305696636632f48505ab784110a55d2`, the campaign service, task and parity paths in Source 2 above | The manual audience and mutable campaign snapshot support batch selection. Reply correlation can create a lead. This provides observation parity and no committed lead-event enrollment into an immutable revision. |
+| ERP | `0f4b1698ddbf27a04f4562ecdaf8b93f19c3debf`, pinned Git-tree search recorded above | No outbound campaign lifecycle or tested enrollment owner. |
+| Backoffice | `fcdd8270262dea2a78d0d4d8c4116c1e8b7b3b2d`, Source 4 | No qualifying campaign owner. Remains the second-consumer proof after Sub. |
+| dotmac_mkt | `7f14ee598ceefed7ac3ba0963e5a36f5c4c5082d`, Source 3 | Editorial and advertising records carry no outbound recipient lifecycle. |
+
+The new command uses existing audience snapshots, recipient identity, consent
+receipts, idempotency and first-step scheduling. Durable Timers also supplies a
+campaign deadline trigger, so closure does not depend on a recipient event.
+The separate enrollment/transport cutoffs preserve the existing frozen
+revision and product consent boundaries. PostgreSQL canaries run through the
+Starter migration chain and online tenant role, with typed TimerPort fakes to
+assert the exact scheduling request count. Assembly admission, outbox event
+registration and event delivery remain cutover obligations. This candidate
+transfers no product authority.

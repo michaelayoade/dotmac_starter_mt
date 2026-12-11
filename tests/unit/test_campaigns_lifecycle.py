@@ -24,6 +24,7 @@ from dotmac_campaigns import (
     DatedCampaignOccurrence,
     DeliveryState,
     DueWorkResult,
+    InvalidTransition,
     Observation,
     ObservationKind,
     RecipientStopReason,
@@ -39,11 +40,13 @@ from dotmac_campaigns import (
     cancel_campaign,
     create_campaign,
     delivery_intent,
+    enroll_campaign_recipient,
     ingest_audience,
     next_send_at,
     pause_campaign,
     purge_expired_pii,
     rebuild_counters,
+    reconcile_campaign,
     record_observation,
     report_drift,
     request_unsubscribe,
@@ -59,10 +62,12 @@ from dotmac_campaigns.models import (
     CampaignCounter,
     CampaignDeliveryIntent,
     CampaignRecipient,
+    CampaignRecipientStep,
     CampaignResponse,
 )
 from dotmac_kernel.consent import may_send, register_marketing_categories, suppress
 from dotmac_kernel.consent_models import CommunicationSuppression
+from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.models import Base, Tenant
@@ -644,6 +649,22 @@ def test_snapshot_and_steps_cannot_change_once_sending_begins(db: Session) -> No
         accepted_at=NOW,
     )
 
+    assert campaign.active_revision_id is not None
+    with pytest.raises(
+        InvalidTransition, match="does not accept continuous enrollment"
+    ):
+        enroll_campaign_recipient(
+            db,
+            tenant_id=TENANT_ID,
+            campaign_id=campaign.id,
+            revision_id=campaign.active_revision_id,
+            batch=_audience(),
+            timers=timers,
+            idempotency_key="unexpected-late-enrollment",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            evaluated_at=NOW,
+        )
+
     with pytest.raises(SnapshotImmutable):
         ingest_audience(
             db,
@@ -1131,3 +1152,95 @@ def test_recipient_stop_blocks_reminder(
 
     timeline = campaign_snapshot(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
     assert timeline.recipients[0].steps[0].delivery_state is DeliveryState.DELIVERED
+
+
+def test_continuous_enrollment_replays_and_schedules_one_first_step(
+    db: Session,
+) -> None:
+    expiry = NOW + timedelta(days=7)
+    campaign = create_campaign(
+        db,
+        tenant_id=TENANT_ID,
+        command=replace(
+            _command(), kind=CampaignKind.CONTINUOUS, delivery_expires_at=expiry
+        ),
+        idempotency_key="create-continuous",
+        idempotency_expires_at=expiry,
+        recorded_at=NOW,
+    )
+    timers = FakeTimerPort()
+    schedule_campaign(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=campaign.id,
+        timers=timers,
+        idempotency_key="activate-continuous",
+        idempotency_expires_at=expiry,
+        recorded_at=NOW,
+    )
+    snapshot = campaign_snapshot(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
+    assert snapshot.active_revision_id is not None
+    active = reconcile_campaign(
+        db, tenant_id=TENANT_ID, campaign_id=campaign.id, reconciled_at=NOW
+    )
+    assert active.status == CampaignStatus.SCHEDULED.value
+
+    def enroll(event_key: str, batch: AudienceBatch = _audience()):
+        return enroll_campaign_recipient(
+            db,
+            tenant_id=TENANT_ID,
+            campaign_id=campaign.id,
+            revision_id=snapshot.active_revision_id,
+            batch=batch,
+            timers=timers,
+            idempotency_key=event_key,
+            idempotency_expires_at=expiry,
+            evaluated_at=NOW,
+        )
+
+    first = enroll("lead-42-created")
+    replay = enroll("lead-42-created")
+    duplicate = enroll(
+        "lead-42-form", replace(_audience(), source_fingerprint="b" * 64)
+    )
+    assert first.created and first.eligible and not first.replayed
+    assert not replay.created and replay.eligible and replay.replayed
+    assert not duplicate.created and duplicate.eligible and not duplicate.replayed
+    assert first.recipient_id == replay.recipient_id == duplicate.recipient_id
+    assert len(list(db.scalars(select(CampaignRecipient)))) == 1
+    step = db.scalars(select(CampaignRecipientStep)).one()
+    assert step.recipient_id == first.recipient_id
+    assert step.timer_generation == 1
+    with pytest.raises(IdempotencyConflict):
+        enroll("lead-42-created", _audience("changed@example.com"))
+
+    denied_batch = replace(
+        _audience("denied@example.com"),
+        candidates=(
+            replace(
+                _audience("denied@example.com").candidates[0],
+                source_subject_id="subscriber-43",
+            ),
+        ),
+    )
+    suppress(
+        db,
+        TENANT_ID,
+        channel="email",
+        address="denied@example.com",
+        reason="unsubscribe",
+    )
+    denied = enroll("lead-43-created", denied_batch)
+    assert denied.created and not denied.eligible
+    assert len(list(db.scalars(select(CampaignRecipientStep)))) == 1
+
+    pause_campaign(db, tenant_id=TENANT_ID, campaign_id=campaign.id, paused_at=NOW)
+    assert enroll("lead-42-created").replayed
+    newcomer = replace(
+        _audience(),
+        candidates=(
+            replace(_audience().candidates[0], source_subject_id="subscriber-44"),
+        ),
+    )
+    with pytest.raises(InvalidTransition, match="not accepting"):
+        enroll("lead-44-created", newcomer)
