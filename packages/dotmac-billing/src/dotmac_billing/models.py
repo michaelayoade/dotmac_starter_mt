@@ -6,7 +6,7 @@ position facts are immutable rebuild attestations over those effects.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -15,7 +15,9 @@ from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -3711,7 +3713,196 @@ class PlatformSettlementEarmarkEffect(Base, _SettlementEarmarkEffectColumns):
     __table_args__ = _earmark_constraints(tenant=False, kind="effect")
 
 
+class PostingConsequence(Base, _TenantRow):
+    """The account-free posting consequence of one accounting fact (bi_0022).
+
+    Append-only and tenant plane only. Exactly one row per accounting fact
+    (``uq_posting_consequences_fact``), written in the same transaction as the
+    fact; ``payload`` is the wire message with its digest. Nothing is updated.
+    """
+
+    __tablename__ = "posting_consequences"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "accounting_fact_id"],
+            [f"{SCHEMA}.accounting_facts.tenant_id", f"{SCHEMA}.accounting_facts.id"],
+            name="fk_posting_consequences_fact",
+            ondelete="RESTRICT",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_posting_consequences_id"),
+        UniqueConstraint(
+            "tenant_id", "accounting_fact_id", name="uq_posting_consequences_fact"
+        ),
+        CheckConstraint(
+            "disposition IN ('post', 'no_posting', 'opening') "
+            "AND length(consequence_digest) = 64",
+            name="ck_posting_consequences_shape",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    accounting_fact_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    posting_group_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    fact_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    effect_kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    disposition: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(64))
+    consequence_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PostingTaxPosition(Base, _TenantRow):
+    """One (document, tax key) settled-tax position, ``D`` deferred (bi_0022)."""
+
+    __tablename__ = "posting_tax_positions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id", "billing_account_id"],
+            [
+                f"{SCHEMA}.documents.tenant_id",
+                f"{SCHEMA}.documents.id",
+                f"{SCHEMA}.documents.billing_account_id",
+            ],
+            name="fk_posting_tax_positions_document",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_posting_tax_positions_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "document_id",
+            "key_name",
+            "key_value",
+            name="uq_posting_tax_positions_key",
+        ),
+        CheckConstraint(
+            "key_name IN ('tax_code_id', 'treatment_code', 'unkeyed_reason') "
+            "AND deferred > 0 "
+            "AND basis > 0 AND total >= basis AND open_initial >= 0 "
+            "AND open_initial <= basis",
+            name="ck_posting_tax_positions_shape",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    document_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    key_name: Mapped[str] = mapped_column(String(32), nullable=False)
+    key_value: Mapped[str] = mapped_column(String(255), nullable=False)
+    treatment_code: Mapped[str | None] = mapped_column(String(120))
+    issued_on: Mapped[date] = mapped_column(Date, nullable=False)
+    deferred: Mapped[Decimal] = money_column()
+    total: Mapped[Decimal] = money_column()
+    basis: Mapped[Decimal] = money_column()
+    open_initial: Mapped[Decimal] = money_column()
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PostingTaxMovement(Base, _TenantRow):
+    """One append-only movement of a settled-tax position (bi_0022).
+
+    ``deferral_delta`` moves the unsettled share ``R``; ``current_delta`` the
+    settled share; ``open_delta`` the document's open amount (carrier row only).
+    A trigger keeps ``0 <= R <= D``.
+    """
+
+    __tablename__ = "posting_tax_movements"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "position_id"],
+            [
+                f"{SCHEMA}.posting_tax_positions.tenant_id",
+                f"{SCHEMA}.posting_tax_positions.id",
+            ],
+            name="fk_posting_tax_movements_position",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "posting_group_id"],
+            [f"{SCHEMA}.posting_groups.tenant_id", f"{SCHEMA}.posting_groups.id"],
+            name="fk_posting_tax_movements_group",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_posting_tax_movements_id"),
+        CheckConstraint(
+            "kind IN ('defer', 'opening', 'release', 'unrelease', 'credit_reduce', "
+            "'credit_current', 'closeout', 'uncloseout', 'reverse')",
+            name="ck_posting_tax_movements_kind",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    position_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    posting_group_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    deferral_delta: Mapped[Decimal] = money_column()
+    current_delta: Mapped[Decimal] = money_column()
+    open_delta: Mapped[Decimal] = money_column()
+    carrier: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    allocation_ref: Mapped[str] = mapped_column(
+        String(255), nullable=False, server_default=""
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class SettlementCashDestination(Base, _TenantRow):
+    """The structural cash destination a settlement was received on (bi_0022).
+
+    Written by ``AcceptSettlementV2`` only; a settlement accepted by the V1 command
+    has no row and its consequence carries the settlement's source system instead.
+    """
+
+    __tablename__ = "settlement_cash_destinations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "settlement_id"],
+            [
+                f"{SCHEMA}.confirmed_settlements.tenant_id",
+                f"{SCHEMA}.confirmed_settlements.id",
+            ],
+            name="fk_settlement_cash_destinations_settlement",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "settlement_id",
+            name="uq_settlement_cash_destinations_settlement",
+        ),
+        CheckConstraint(
+            "length(trim(cash_destination_ref)) > 0",
+            name="ck_settlement_cash_destinations_ref",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    settlement_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    cash_destination_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 TENANT_TABLES = (
+    "posting_consequences",
+    "posting_tax_positions",
+    "posting_tax_movements",
+    "settlement_cash_destinations",
     "settlement_earmarks",
     "settlement_earmark_targets",
     "settlement_earmark_effects",
@@ -3808,6 +3999,10 @@ PLATFORM_TABLES = (
 )
 
 __all__ = [
+    "PostingConsequence",
+    "PostingTaxPosition",
+    "PostingTaxMovement",
+    "SettlementCashDestination",
     "SettlementEarmark",
     "PlatformSettlementEarmark",
     "SettlementEarmarkTarget",

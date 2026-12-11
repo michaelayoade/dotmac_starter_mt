@@ -54,6 +54,7 @@ from dotmac_billing.contracts import (
     AcceptRatedObligationV2,
     AcceptRatedObligationV3,
     AcceptSettlementV1,
+    AcceptSettlementV2,
     AccountingAllocationEffectV1,
     AccountingEffectV1,
     AccountingFactV1,
@@ -382,6 +383,7 @@ from dotmac_billing.opening_window_queries import (
     get_opening_window_admissions,
     get_opening_window_seal,
 )
+from dotmac_billing.posting_seal import OpeningSealSummaryV1, summarize_opening_seal
 from dotmac_billing.queries import (
     get_accounting_fact_v1,
     get_accounting_fact_v2,
@@ -418,7 +420,7 @@ from dotmac_billing.service import (
     void_document,
 )
 
-__version__ = "0.1.0a16"
+__version__ = "0.1.0a17"
 
 from dotmac_billing.opening_late_items import (
     AccountingFactV7,
@@ -807,6 +809,9 @@ __all__ = [
     "get_withholding_discharge_record",
     "AcceptRatedObligationV1",
     "AcceptSettlementV1",
+    "AcceptSettlementV2",
+    "OpeningSealSummaryV1",
+    "summarize_opening_seal",
     "AccountingAllocationEffectV1",
     "AccountingEffectV1",
     "AccountingFactV1",

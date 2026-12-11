@@ -72,6 +72,7 @@ from dotmac_billing.contracts import (
     AcceptRatedObligationV2,
     AcceptRatedObligationV3,
     AcceptSettlementV1,
+    AcceptSettlementV2,
     AccountingAllocationEffectV1,
     AccountingEffectV1,
     AccountingFactV1,
@@ -263,6 +264,7 @@ from dotmac_billing.opening_window_queries import (
     get_opening_window_admissions,
     get_opening_window_seal,
 )
+from dotmac_billing.posting_store import ProjectionHint, emit_posting_consequence
 from dotmac_billing.queries import (
     get_non_cash_credit_effect,
     get_non_cash_credit_grant,
@@ -2102,6 +2104,7 @@ def _post_group(
     corrects_posting_group_id: UUID | None = None,
     variance_fact: VarianceFactRequest | None = None,
     opening_late: OpeningLatePosting | None = None,
+    projection_hint: ProjectionHint | None = None,
     _earmark_permit: _EarmarkPermit | None = None,
 ) -> _PostingGroupRow:
     from dotmac_billing.opening_late_items import AccountingFactV7
@@ -2869,6 +2872,28 @@ def _post_group(
             scope=scope,
             event_type="billing.accounting.fact.v1",
             payload=fact_payload,
+        )
+    # GAP-7 B1: the account-free posting consequence of THIS fact, in this same
+    # transaction (the fact bytes above are unchanged).
+    consequence = emit_posting_consequence(
+        db,
+        scope=scope,
+        typed_fact=typed_fact,
+        fact_digest=digest,
+        group=group,
+        source_version=source_version,
+        currency=currency,
+        minor_units=minor_units,
+        effect_rows=effect_rows,
+        allocation_rows=allocation_rows,
+        hint=projection_hint,
+    )
+    if consequence is not None:
+        _emit(
+            db,
+            scope=scope,
+            event_type="billing.posting.consequence.v1",
+            payload=consequence,
         )
     _emit(
         db,
@@ -4183,6 +4208,7 @@ def issue_document(
             else (),
             tax_snapshots=accounting_taxes,
             fx_snapshot=accounting_fx,
+            projection_hint=ProjectionHint(document_id=document.id),
         )
         fact = _document_fact(
             session,
@@ -4624,6 +4650,7 @@ def issue_credit_note(
             exposure_document_ids=(original.id,),
             tax_snapshots=command.tax_snapshots,
             fx_snapshot=command.fx_snapshot,
+            projection_hint=ProjectionHint(document_id=document_id),
         )
         _document_fact(
             session,
@@ -4742,7 +4769,7 @@ def accept_settlement(
     db: Session,
     *,
     scope: Scope,
-    command: AcceptSettlementV1,
+    command: AcceptSettlementV1 | AcceptSettlementV2,
     accepted_confirmation_evidence: frozenset[str],
 ) -> _SettlementRow:
     _require_scope_matches(routed=scope, declared=command.scope)
@@ -4751,6 +4778,15 @@ def accept_settlement(
             "unconfirmed_settlement",
             "only independently confirmed settlement evidence moves money",
             evidence=command.confirmation_evidence,
+        )
+    if (
+        isinstance(command, AcceptSettlementV2)
+        and command.cash_destination_ref is not None
+        and not isinstance(scope, TenantScope)
+    ):
+        raise BillingRuleViolation(
+            "cash_destination_unsupported",
+            "a cash destination is carried by the tenant plane only",
         )
     plane = _models(scope)
     account = _one(
@@ -4769,6 +4805,14 @@ def accept_settlement(
             "minor_units": command.amount.currency.minor_units,
             "occurred_at": command.occurred_at,
             "source_version": command.source_version,
+            # Present only for a V2 command carrying a destination, so the V1
+            # fingerprint stays byte-identical.
+            **(
+                {"cash_destination_ref": command.cash_destination_ref}
+                if isinstance(command, AcceptSettlementV2)
+                and command.cash_destination_ref is not None
+                else {}
+            ),
         }
     )
 
@@ -4798,6 +4842,20 @@ def accept_settlement(
         session.add(settlement)
         session.flush()
         _claim_cash_source(session, scope=scope, settlement=settlement)
+        if (
+            isinstance(command, AcceptSettlementV2)
+            and command.cash_destination_ref is not None
+            and isinstance(scope, TenantScope)
+        ):
+            session.add(
+                models.SettlementCashDestination(
+                    id=uuid4(),
+                    tenant_id=scope.tenant_id,
+                    settlement_id=settlement_id,
+                    cash_destination_ref=command.cash_destination_ref,
+                )
+            )
+            session.flush()
         group = _post_group(
             session,
             scope=scope,
@@ -4808,6 +4866,7 @@ def accept_settlement(
             source_ref=f"settlement:{settlement_id}",
             occurred_at=command.occurred_at,
             effects=((EffectLane(command.funding_lane.value), command.amount.amount),),
+            projection_hint=ProjectionHint(settlement_id=settlement_id),
         )
         _emit(
             session,
@@ -7829,7 +7888,11 @@ def confirm_opening_variance_evidence(
 
 
 def _post_variance_fact(
-    session: Session, *, scope: Scope, request: VarianceFactRequest
+    session: Session,
+    *,
+    scope: Scope,
+    request: VarianceFactRequest,
+    held_release_partition: UUID | None = None,
 ) -> None:
     """One effect-free posting group and one AccountingFactV6 (the fact is emitted
     as ``billing.accounting.fact.v6`` by the normal ``_post_group`` path)."""
@@ -7845,6 +7908,7 @@ def _post_variance_fact(
         effects=(),
         opening_group_id=request.group_id,
         variance_fact=request,
+        projection_hint=ProjectionHint(held_release_partition=held_release_partition),
     )
 
 
@@ -9494,6 +9558,7 @@ def _import_opening_account_v2(
     fingerprint: str | None,
     admit: Callable[[Session, OpeningImportVerificationV2], object],
     after_import: Callable[[Session, OpeningImportReceiptV2], None] | None,
+    held_release: bool = False,
 ) -> OpeningImportReceiptV2:
     """Shared V2 import body: the window-entry rule and the idempotency scope vary."""
     if type(command) is not ImportOpeningAccountV2:
@@ -9739,6 +9804,11 @@ def _import_opening_account_v2(
             opening_lots=lots,
             opening_effects=opening,
             opening_bases=tuple(bases),
+            projection_hint=ProjectionHint(
+                held_release_partition=(
+                    command.partition.account_id if held_release else None
+                )
+            ),
         )
         window = get_opening_window(session, scope=scope)
         if window is not None:
@@ -9752,7 +9822,12 @@ def _import_opening_account_v2(
                 actor=command.migration_authority_ref,
                 occurred_at=command.occurred_at,
                 emit=lambda request: _post_variance_fact(
-                    session, scope=scope, request=request
+                    session,
+                    scope=scope,
+                    request=request,
+                    held_release_partition=(
+                        command.partition.account_id if held_release else None
+                    ),
                 ),
             )
         if after_import is not None:
@@ -9934,6 +10009,7 @@ def admit_held_opening_account_v2(
         fingerprint=fingerprint,
         admit=admit,
         after_import=record,
+        held_release=True,
     )
 
 
