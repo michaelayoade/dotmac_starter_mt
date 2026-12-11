@@ -35,6 +35,7 @@ from __future__ import annotations
 # Identifiers are closed Billing plane/table literals.
 # ruff: noqa: S608, E501
 from dotmac_kernel.planes import ModulePlane, selected_module_planes
+from sqlalchemy.engine import Connection
 
 from alembic import op
 
@@ -1555,7 +1556,7 @@ AS $function$
     $function$"""
 
 
-def _require(bind, name: str) -> None:
+def _require(bind: Connection, name: str) -> None:
     installed = bind.exec_driver_sql(
         "SELECT to_regprocedure('mod_billing." + name + "()') IS NOT NULL"
     ).scalar()
