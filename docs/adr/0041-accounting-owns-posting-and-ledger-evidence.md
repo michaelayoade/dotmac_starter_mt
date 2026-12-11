@@ -211,3 +211,22 @@ The full text is the 2026-12-07 amendment in ADR-0020. For Accounting:
   first date of the next OPEN period (adjustment periods excluded). Under `hold`,
   a soft-closed period waits and a LOCKED period still moves to the next open
   period.
+
+## Amendment, 2026-12-09 — posting-intake contract (GAP-7 A1)
+
+`0.1.0a4` adds the contract half of the intake and no engine:
+`PostingConsequenceV1` with its canonical digest and published JSON schema
+(`SCHEMA_DIGEST_V1`), the `PostingIntake` Protocol, a role-catalogue registry
+(producer catalogues are registered data, never imported code), the
+`accounting.posting.*` setting declarations with fail-closed defaults, the
+governed `save_posting_rules`, `schedule_output_tax_timing` and
+`withdraw_output_tax_timing` commands, a producer conformance kit, and
+`ac_0005_posting_intake` (`posting_intake_rows`, `posting_intake_windows`:
+no DELETE, a column-limited UPDATE grant, terminal states terminal, evidence
+immutable; a reconciled window may only move to mismatch; `posted` binds the
+source fingerprint). The posting-intake dispositions are post, no_posting
+(no lines) and a policy-neutral opening that the intake applies under
+`opening_items`. The kernel floor rises to `0.1.0a105` for `resolve_strict`. A
+posted financial record is corrected by a reversal consequence, never edited or
+removed. The receive, retry, preview and window behaviour is A2. This source
+candidate allocates no publication, adoption or production change.

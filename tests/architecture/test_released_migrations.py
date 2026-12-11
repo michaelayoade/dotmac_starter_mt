@@ -9561,13 +9561,15 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # `0036_typed_claim_grant` (its one EXECUTE grant to `outbox_dispatcher`)
     # are editable until a verified published tag carries them.
     "dotmac-kernel": frozenset(),
-    "dotmac-accounting": frozenset(),
+    "dotmac-accounting": frozenset({"ac_0005_posting_intake.py"}),
     "dotmac-analytics": frozenset(),
     "dotmac-application-directory": frozenset(),
     "dotmac-assets": frozenset(),
     "dotmac-banking": frozenset(),
     "dotmac-brand-profiles": frozenset({"bp_0002_tagline.py"}),
-    "dotmac-campaigns": frozenset({"ca_0002_delivery_deadline.py"}),
+    "dotmac-campaigns": frozenset(
+        {"ca_0002_delivery_deadline.py", "ca_0003_recipient_stop.py"}
+    ),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
     # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the

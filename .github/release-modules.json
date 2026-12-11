@@ -201,7 +201,7 @@
       "package_dir": "packages/dotmac-accounting",
       "import_name": "dotmac_accounting",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a98",
+      "kernel_floor": "0.1.0a105",
       "db_schema": "mod_accounting",
       "tag_prefix": "dotmac-accounting-v",
       "wheel_contents": {
@@ -214,7 +214,13 @@
           "dotmac_accounting/migrations/versions/ac_0002_posted_content.py",
           "dotmac_accounting/migrations/versions/ac_0003_draft_void.py",
           "dotmac_accounting/migrations/versions/ac_0004_account_maintenance.py",
+          "dotmac_accounting/migrations/versions/ac_0005_posting_intake.py",
           "dotmac_accounting/models.py",
+          "dotmac_accounting/posting_catalogue.py",
+          "dotmac_accounting/posting_config.py",
+          "dotmac_accounting/posting_conformance.py",
+          "dotmac_accounting/posting_contract.py",
+          "dotmac_accounting/posting_settings.py",
           "dotmac_accounting/service.py"
         ],
         "forbidden_prefixes": [
@@ -683,6 +689,7 @@
           "dotmac_campaigns/migrations/__init__.py",
           "dotmac_campaigns/migrations/versions/ca_0001_campaigns.py",
           "dotmac_campaigns/migrations/versions/ca_0002_delivery_deadline.py",
+          "dotmac_campaigns/migrations/versions/ca_0003_recipient_stop.py",
           "dotmac_campaigns/models.py",
           "dotmac_campaigns/service.py"
         ],

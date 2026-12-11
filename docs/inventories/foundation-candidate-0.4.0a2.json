@@ -1,0 +1,22 @@
+{
+  "artifact_id": "16497413252",
+  "artifact_size_bytes": 1160581,
+  "expires_at": "2027-03-11T07:42:25Z",
+  "facility": "dotmac-deployment-foundation",
+  "filename": "dotmac_deployment_foundation-0.4.0a2-py3-none-any.whl",
+  "published": false,
+  "repository": "michaelayoade/dotmac_starter_mt",
+  "retention_requested_days": 90,
+  "run_id": "48738528214",
+  "schema": "CandidateArtifact.v1",
+  "sdist": {
+    "filename": "dotmac_deployment_foundation-0.4.0a2.tar.gz",
+    "sha256": "78665ab38c17a19a5a4ba5d9c8fb038d90f724bc8b41894426e4f1cb1e7fdef4",
+    "size_bytes": 556480
+  },
+  "sha256": "c4a1c449b6310e7087ac5f80f1804ea5190115a2ab463b6a5b26a8c94669749d",
+  "size_bytes": 610601,
+  "source_sha": "98cfa2d26eb87c7ecc91a796c257dc27f682f937",
+  "tagged": false,
+  "version": "0.4.0a2"
+}

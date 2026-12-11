@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -39,6 +40,19 @@ class InvalidJournal(AccountingError):
 
 class InvalidTransition(AccountingError):
     """A journal lifecycle transition is not allowed."""
+
+
+class PostingConfigRefused(AccountingError):
+    """A posting-rule or output-tax-timing change was refused at save.
+
+    ``code`` is a stable refusal code (for example ``tax_timing_mapping_conflict``);
+    ``detail`` names the role/key/account involved and never a secret.
+    """
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        self.code = code
+        self.detail = detail
+        super().__init__(f"{code}: {detail}" if detail else code)
 
 
 class AccountClass(enum.StrEnum):
@@ -413,6 +427,112 @@ class ActivateAccount:
         }
 
 
+def _canon(value: object) -> object:
+    """Recursively sort mapping keys so a rule map fingerprints stably."""
+    if isinstance(value, Mapping):
+        return {str(k): _canon(v) for k, v in sorted(value.items())}
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class SavePostingRules:
+    """Replace the rule map of one producer (``rules.<owner>``).
+
+    ``rules`` is ``{role: account_id}`` for a keyless role and
+    ``{role: {key_name: {value | "*": account_id}}}`` for a keyed role.
+    """
+
+    owner: str
+    rules: Mapping[str, object]
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "owner": _required(self.owner, "rules owner", maximum=60),
+            "rules": _canon(self.rules),
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleOutputTaxTiming:
+    """Append an effective-dated ``output_tax_timing`` row.
+
+    ``rules`` optionally carries replacement rule maps (owner -> rules) saved
+    in the same transaction, so a switch and the mapping it requires are
+    validated together.
+    """
+
+    effective_from: date
+    timing: str
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+    rules: Mapping[str, Mapping[str, object]] | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "effective_from": self.effective_from.isoformat(),
+            "timing": _required(self.timing, "timing", maximum=20),
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+            "rules": None if self.rules is None else _canon(self.rules),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class WithdrawOutputTaxTiming:
+    """Withdraw a scheduled row while its fiscal period is still FUTURE.
+
+    ``rules`` optionally carries replacement rule maps saved in the same
+    transaction (a withdrawn ``on_settlement`` row may leave a deferred-tax
+    mapping that must go with it).
+    """
+
+    effective_from: date
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+    rules: Mapping[str, Mapping[str, object]] | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "effective_from": self.effective_from.isoformat(),
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+            "rules": None if self.rules is None else _canon(self.rules),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SetOutputTaxTimingBaseline:
+    """Initialise the whole ``output_tax_timing`` list.
+
+    Allowed only while the tenant has no intake row for any owner. This
+    relaxes the future-period-start rule for a tenant with no posting history
+    (nothing posted is affected); it is how a deployment seed such as a
+    cash-basis regime from a history floor is set, with no direct write.
+    ``rows`` are ``(effective_from, timing)`` pairs, strictly ascending.
+    """
+
+    rows: tuple[tuple[date, str], ...]
+    reason: str
+    actor: str
+    actor_party_id: UUID | None = None
+    rules: Mapping[str, Mapping[str, object]] | None = None
+
+    def fingerprint_payload(self) -> dict[str, object]:
+        return {
+            "rows": [[d.isoformat(), t] for d, t in self.rows],
+            "reason": _required(self.reason, "change reason", maximum=2000),
+            "actor": _required(self.actor, "actor", maximum=255),
+            "rules": None if self.rules is None else _canon(self.rules),
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class CloseCheck:
     code: str
@@ -476,9 +596,14 @@ __all__ = [
     "PeriodCloseEvidence",
     "PeriodStatus",
     "RecodeAccount",
+    "PostingConfigRefused",
     "RetireAccount",
     "ReverseJournal",
+    "SavePostingRules",
+    "ScheduleOutputTaxTiming",
+    "SetOutputTaxTimingBaseline",
     "SourceIdentity",
     "UpdateAccountFlags",
     "VoidDraftJournal",
+    "WithdrawOutputTaxTiming",
 ]

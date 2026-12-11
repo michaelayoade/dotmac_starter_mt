@@ -72,12 +72,16 @@ def test_no_product_or_provider_foreign_key_or_column_leaks_into_the_owner() -> 
 
 
 def test_migration_creates_forced_rls_and_composite_identity_for_every_table() -> None:
-    statements = re.sub(r"\s+", " ", MIGRATION_TEXT)
+    migration_text = "\n".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted(MIGRATION.parent.glob("ca_*.py"))
+    )
+    statements = re.sub(r"\s+", " ", migration_text)
     for table in module.tables:
         qualified = f"mod_campaigns.{table}"
         assert f"ALTER TABLE {qualified} ENABLE ROW LEVEL SECURITY" in statements
         assert f"ALTER TABLE {qualified} FORCE ROW LEVEL SECURITY" in statements
-        assert f"{table}_tenant_isolation" in MIGRATION_TEXT
+        assert f"{table}_tenant_isolation" in migration_text
     assert "UNIQUE (tenant_id, id)" in statements
 
 
