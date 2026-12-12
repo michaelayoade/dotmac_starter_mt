@@ -129,13 +129,23 @@ number of held admissions that still fits. The seal term is the seal measured wi
 four receipts; at 2,565 receipts it is estimated at 8-13 minutes and must be added
 by hand until it can be measured.
 
-### Recorded baselines (for the CI CPU ceilings)
+### Recorded measurements
 
-| Measure (minimum over the 3 steady receipts) | Hosted CI | Local Mac Docker |
+Local = this Mac, Docker Desktop, **native arm64** (`docker image inspect postgres:16`
+reports `arm64`, the container's `uname -m` is `aarch64`: no Rosetta/amd64 emulation),
+Postgres 16 capped at 2 GiB, run of 2026-12-12.
+
+| Measure (steady = minimum over the 3 steady receipts) | Hosted CI (two runs) | Local Mac Docker, arm64 |
 |---|---|---|
-| client CPU per receipt | 5.4 s (ceiling 7.0 s) | 4.0 s |
-| Postgres backend CPU per receipt | 6.0 s (6.0, 6.2, 6.1; ceiling 7.8 s) | 3.6 s |
-| wall per receipt | 11.5 s in the baseline run (10.4-16.2 s across runs, noisy) | 8.6 s |
-| seal (4 receipts) / held admission | 5.4 s / 23.2 s | 3.8 s / 16.7 s |
-| projection, no held partitions | 8.2 h (7.4-11.6 h across runs) | 6.1 h |
-| break-even held partitions inside 10 h | 277 | 836 |
+| steady receipt, wall | 10.7 s and 11.5 s (up to 16.6 s on a slow runner) | **8.3 s** |
+| client CPU / Postgres backend CPU per steady receipt | 5.3-5.4 s / 5.2-6.0 s (7.6 s / 8.8 s on a slow runner) | 4.0 s / 3.3 s |
+| seal (4 receipts) | 5.2-5.4 s | 3.5 s |
+| held admission | 21.4-23.2 s | 16.9 s |
+| projection, H = 0 | 7.6-8.2 h (11.8 h on a slow runner) | **5.90 h** |
+| break-even held partitions inside 10 h | 277-403 | **871** |
+
+CI CPU ceilings are expressed relative to a calibration run in the same job (client:
+closed-value construction and fingerprinting; backend: hashing and jsonb parsing in
+SQL), because identical code cost 5.4 s and 7.6 s of client CPU on two hosted runs.
+The baseline ratios are recorded in the test (`CLIENT_COST_BASELINE`,
+`BACKEND_COST_BASELINE`); the ceiling is 1.3x.
