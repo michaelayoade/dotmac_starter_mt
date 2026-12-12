@@ -42,8 +42,12 @@ unchanged check (``run_[platform_]opening_account_check`` /
 deleted as the check starts, so ``SET CONSTRAINTS IMMEDIATE`` followed by more writes
 enqueues and checks again. The queue has no grant for PUBLIC, ``app_user`` or
 ``platform_api`` and is written and drained only by SECURITY DEFINER trigger functions
-with a fixed ``search_path``; no GUC, counter or other caller-writable state decides
-whether a check runs. (An earlier draft memoised on transaction-local write counters
+with ``search_path = pg_catalog, pg_temp`` (``pg_temp`` last: PostgreSQL otherwise
+searches the caller's temporary schema FIRST for type and relation names, which let a
+caller hijack ``uuid`` with a temporary domain and run its own code as the owner), and
+EXECUTE on all eight functions is revoked from PUBLIC (the owner-created triggers keep
+firing; nobody else can attach them). No GUC, counter or other caller-writable state
+decides whether a check runs. (An earlier draft memoised on transaction-local write counters
 and a custom GUC; the caller could forge that token, so it was removed.) Every refusal
 predicate in the full check is byte-identical; only where the group id comes from
 changed. The row triggers are plain AFTER INSERT row triggers (not deferred) except on
@@ -381,7 +385,7 @@ _CHECK_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.check_openin
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE v_group_id uuid;
     BEGIN
@@ -412,7 +416,7 @@ _CHECK_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.check_openin
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE group_id uuid;
     BEGIN
@@ -940,7 +944,7 @@ _CHECK_PLATFORM_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.che
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE v_group_id uuid;
     BEGIN
@@ -971,7 +975,7 @@ _CHECK_PLATFORM_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.che
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE group_id uuid;
     BEGIN
@@ -1231,7 +1235,7 @@ _RUN_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.run_opening_ac
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb;
             v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
@@ -1401,7 +1405,7 @@ _RUN_PLATFORM_OPENING_ACCOUNT = r"""CREATE OR REPLACE FUNCTION mod_billing.run_p
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE v_group_id uuid; grp record; fact record; receipt record; original record; basis record; exposure record; ev_receipt jsonb; ev_original jsonb;
             v_payload jsonb; v_ar numeric; v_cash numeric; v_expected numeric; v_invoice_id uuid; v_n bigint;
@@ -1571,7 +1575,7 @@ _RUN_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.run_opening_po
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb;
             expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
@@ -1742,7 +1746,7 @@ _RUN_PLATFORM_OPENING_POSTING = r"""CREATE OR REPLACE FUNCTION mod_billing.run_p
  RETURNS trigger
  LANGUAGE plpgsql
  SECURITY DEFINER
- SET search_path TO 'pg_catalog'
+ SET search_path TO pg_catalog, pg_temp
 AS $function$
     DECLARE group_id uuid; grp record; fact record; receipt record; original record; ev_receipt jsonb;
             expected_v4_payload jsonb; cash numeric; ar numeric; ordinary_count bigint; opening_count bigint; n bigint;
@@ -2002,6 +2006,21 @@ END $$;
 """
 
 
+_REVOKE_TENANT = """
+REVOKE EXECUTE ON FUNCTION mod_billing.check_opening_account() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION mod_billing.check_opening_posting() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION mod_billing.run_opening_account_check() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION mod_billing.run_opening_posting_check() FROM PUBLIC;
+"""
+
+_REVOKE_PLATFORM = """
+REVOKE EXECUTE ON FUNCTION mod_billing.check_platform_opening_account() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION mod_billing.check_platform_opening_posting() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION mod_billing.run_platform_opening_account_check() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION mod_billing.run_platform_opening_posting_check() FROM PUBLIC;
+"""
+
+
 def _require(bind: Connection, name: str) -> None:
     installed = bind.exec_driver_sql(
         "SELECT to_regprocedure('mod_billing." + name + "()') IS NOT NULL"
@@ -2049,6 +2068,7 @@ def upgrade() -> None:
         op.execute(_OPENING_CLOSURE_DEFECTS_TENANT)
         _require(bind, "guard_opening_hold_admission")
         op.execute(_GUARD_OPENING_HOLD_ADMISSION)
+        op.execute(_REVOKE_TENANT)
     if ModulePlane.PLATFORM in planes:
         op.execute(_RUN_PLATFORM_OPENING_ACCOUNT)
         op.execute(_RUN_PLATFORM_OPENING_POSTING)
@@ -2072,6 +2092,7 @@ def upgrade() -> None:
         op.execute(_OPENING_CLOSURE_DEFECTS_PLATFORM)
         _require(bind, "guard_platform_opening_hold_admission")
         op.execute(_GUARD_PLATFORM_OPENING_HOLD_ADMISSION)
+        op.execute(_REVOKE_PLATFORM)
 
 
 def downgrade() -> None:

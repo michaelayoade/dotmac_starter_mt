@@ -19,10 +19,13 @@ Fixed by migration `bi_0023_opening_parse_once`:
   digest and the receipt just written is seeded; equal manifests share one
   fingerprint). The `check_opening_account` and `check_opening_posting` deferred
   row triggers, which fired the full check once per row at COMMIT, now only enqueue
-  `(transaction, kind, group)` into a private table (`opening_check_queue`, no grant
-  for any application role, written by SECURITY DEFINER triggers) and one deferred
-  constraint trigger on that table runs the unchanged full check once per group.
-  Nothing a caller can set decides whether a check runs. Every validation still runs on every distinct input.
+  `(transaction, kind, group)` into a private table (`opening_check_queue`: no
+  application role has any privilege on it). The enqueue and run functions are
+  SECURITY DEFINER with `search_path = pg_catalog, pg_temp` (`pg_temp` last, so a
+  caller cannot shadow `uuid` with a temporary domain) and EXECUTE on them is revoked
+  from PUBLIC (so nobody else can attach them to a table). One deferred constraint
+  trigger on the queue runs the unchanged full check once per group. No GUC, counter
+  or other caller-writable state decides whether a check runs. Every validation still runs on every distinct input.
 - S2: the window UPDATE guard compares columns (evidence by exact text) instead
   of `to_jsonb(NEW)` / `to_jsonb(OLD)`, so a touch no longer rewrites the evidence.
 - Not changed: receipts still embed the full manifest.
