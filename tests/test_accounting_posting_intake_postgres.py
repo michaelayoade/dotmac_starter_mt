@@ -502,9 +502,12 @@ def test_exact_negation_posts_only_against_the_reversal_of_its_predecessor(
 SEAL = (
     "INSERT INTO mod_accounting.posting_opening_seals (id,tenant_id,owner,"
     "window_ref,sealed_at,producer_count,producer_digest,held_partition_keys,"
-    "state,intake_count,intake_digest,reconciled_at) VALUES (:id,:t,'test',:w,"
-    "now(),2,:d,CAST(:held AS jsonb),CAST(:s AS varchar),:ic,:id2,"
-    "CASE WHEN CAST(:s AS varchar)='reconciled' THEN now() END)"
+    "state,intake_count,intake_digest) VALUES (:id,:t,'test',:w,"
+    "now(),2,:d,CAST(:held AS jsonb),'open',0,:id2)"
+)
+RECONCILE = (
+    "UPDATE mod_accounting.posting_opening_seals SET state='reconciled',"
+    "intake_count=:c,reconciled_at=now() WHERE id=:i"
 )
 
 
@@ -525,11 +528,10 @@ def test_opening_seals_keep_their_evidence_and_reconciled_summary(
                 "w": "w1",
                 "d": digest,
                 "held": '["a"]',
-                "s": "reconciled",
-                "ic": 2,
                 "id2": digest,
             },
         )
+        conn.execute(text(RECONCILE), {"c": 2, "i": seal})
     _fails(
         engine,
         "DELETE FROM mod_accounting.posting_opening_seals WHERE id=:i",
@@ -571,21 +573,91 @@ def test_opening_seals_keep_their_evidence_and_reconciled_summary(
             ),
             {"i": seal},
         )
-    with engine.connect() as conn, pytest.raises(DBAPIError, match="reconciled_equal"):
-        with conn.begin():
+    other = uuid.uuid4()
+    with engine.begin() as conn:
+        conn.execute(
+            text(SEAL),
+            {
+                "id": other,
+                "t": tenant,
+                "w": "w2",
+                "d": digest,
+                "held": "[]",
+                "id2": digest,
+            },
+        )
+    # reconciled only when both sides are equal
+    _fails(engine, RECONCILE, {"c": 1, "i": other}, "reconciled_equal")
+    # a seal is created open with an empty intake side (no forged reconciliation)
+    _fails(
+        engine,
+        "INSERT INTO mod_accounting.posting_opening_seals (id,tenant_id,owner,"
+        "window_ref,sealed_at,producer_count,producer_digest,held_partition_keys,"
+        "state,intake_count,intake_digest,reconciled_at) VALUES (:id,:t,'test','w3',"
+        "now(),2,:d,'[]'::jsonb,'reconciled',2,:d,now())",
+        {"id": uuid.uuid4(), "t": tenant, "d": digest},
+        "created open",
+    )
+    engine.dispose()
+
+
+def test_two_rows_can_never_bind_the_same_posted_journal(migrated_finance) -> None:
+    from dotmac_accounting.contracts import ReverseJournal
+    from dotmac_accounting.service import reverse_journal
+    from dotmac_kernel.cache import TenantScope
+    from sqlalchemy.orm import Session
+
+    admin_url, _ = migrated_finance
+    tenant = _seed(admin_url, posted=True).tenant
+    engine = create_engine(admin_url)
+    with Session(engine) as db, db.begin():
+        original = db.scalar(
+            text(
+                "SELECT id FROM mod_accounting.journal_entries "
+                "WHERE source_document_id='source'"
+            )
+        )
+        reversal_id = reverse_journal(
+            db,
+            scope=TenantScope(tenant),
+            command=ReverseJournal(
+                journal_id=original,
+                number="REV-2",
+                posting_date=NOW.date(),
+                reason="negation",
+                approval_reference="posting_negation",
+                reversed_by="test",
+            ),
+            idempotency_key="rev-2",
+            idempotency_expires_at=None,
+            reversed_at=NOW,
+        ).id
+    payload = json.dumps({"reverses": {"fingerprint": "a" * 64}})
+    rows = []
+    with engine.begin() as conn:
+        for name in ("one", "two"):  # two negations naming the SAME predecessor
+            rows.append(uuid.uuid4())
             conn.execute(
-                text(SEAL),
+                text(NEGATION_ROW),
                 {
-                    "id": uuid.uuid4(),
+                    "id": rows[-1],
                     "t": tenant,
-                    "w": "w2",
-                    "d": digest,
-                    "held": "[]",
-                    "s": "reconciled",
-                    "ic": 1,
-                    "id2": digest,
+                    "d": f"neg-{name}",
+                    "fp": "c" * 64,
+                    "cd": "d" * 64,
+                    "payload": payload,
                 },
             )
+    with engine.begin() as conn:
+        conn.execute(text(POST_AGAINST), {"i": rows[0], "j": str(reversal_id)})
+    # each row passes the posted-guard arm on its own; the partial unique index
+    # is what stops a second row from binding the same reversal journal
+    _fails(
+        engine,
+        POST_AGAINST,
+        {"i": rows[1], "j": str(reversal_id)},
+        "uq_posting_intake_rows_posted_journal",
+    )
     engine.dispose()
 
 

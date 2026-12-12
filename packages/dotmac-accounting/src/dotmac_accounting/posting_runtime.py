@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 from dotmac_kernel.setting_scopes import SettingScope
 from dotmac_kernel.settings_resolver import resolve_strict
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from dotmac_accounting.contracts import PostingConfigRefused
@@ -222,13 +223,34 @@ def effective_timezone(db: Session, tenant_id: UUID) -> ZoneInfo:
 
 def resolve_display_timezone_name(db: Session, tenant_id: UUID) -> str:
     """Used ONLY by the enable command to seed ``posting_timezone`` from the
-    tenant's display timezone once. Raises ``posting_timezone_unset``."""
-    from dotmac_kernel.settings_models import SettingDomain
+    tenant's display timezone once. The display zone must be an EXPLICIT tenant
+    row: the settings-admin spec default ("UTC") is never accepted, so a zone is
+    always chosen on purpose (a deployment seeds ``posting_timezone`` itself with
+    ``SetFrozenPostingSetting``). A platform-scope row (``tenant_id`` NULL) is not
+    adopted either: enable fails closed. Raises ``posting_timezone_unset``."""
+    from dotmac_kernel.settings_models import DomainSetting, SettingDomain
     from dotmac_kernel.settings_resolver import (
         StrictSettingResolutionError,
         get_spec,
     )
 
+    explicit = db.scalar(
+        select(DomainSetting.id).where(
+            DomainSetting.tenant_id == tenant_id,
+            DomainSetting.domain == SettingDomain.display,
+            DomainSetting.key == "timezone",
+            DomainSetting.is_active.is_(True),
+        )
+    )
+    if explicit is None:
+        # fail closed: a PLATFORM-level display row (tenant_id NULL) is not
+        # adopted either; the deployment seeds posting_timezone itself
+        raise PostingConfigRefused(
+            "posting_timezone_unset",
+            "seed posting_timezone with SetFrozenPostingSetting; only an "
+            "explicit tenant display.timezone row is adopted, never a "
+            "platform-level one",
+        )
     try:
         name = str(
             resolve_strict(

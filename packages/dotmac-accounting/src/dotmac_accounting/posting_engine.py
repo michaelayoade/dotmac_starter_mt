@@ -121,7 +121,12 @@ from dotmac_accounting.posting_windows import (
 from dotmac_accounting.posting_windows import (
     reconcile_window as _reconcile_window,
 )
-from dotmac_accounting.service import create_journal, post_journal, reverse_journal
+from dotmac_accounting.service import (
+    _tenant_lock,
+    create_journal,
+    post_journal,
+    reverse_journal,
+)
 
 logger = logging.getLogger("dotmac_accounting.posting_engine")
 
@@ -1200,6 +1205,10 @@ def receive(
             ),
         )
         raise ContractViolation([("$.source.document_kind", "exceeds_journal_limit")])
+    # shared: deliveries never block each other, but wait for (and are blocked by)
+    # a configuration command, so the enabled check and the row insert below see
+    # one consistent configuration (R1b nit f, R2 F5)
+    _tenant_lock(db, scope.tenant_id, shared=True)
     runtime.catalogues.get(src.owner)
     if not is_enabled(db, scope.tenant_id, src.owner):
         raise IntakeNotEnabled(f"owner {src.owner!r} is not enabled")

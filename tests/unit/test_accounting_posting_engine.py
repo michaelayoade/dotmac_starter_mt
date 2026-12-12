@@ -1693,3 +1693,83 @@ def test_r2b1_a_bad_row_on_replay_returns_its_state(env: Env) -> None:
     env.db.flush()
     again = env.receive(payload)  # same digest: replay, evaluation is isolated
     assert again.replay and again.state is IntakeState.WAITING
+
+
+# ---- pre-a4 follow-up ----------------------------------------------------------
+
+
+def test_e1_the_spec_default_display_zone_is_never_frozen_silently(db, chart) -> None:
+    from dotmac_accounting.posting_settings import POSTING_TIMEZONE
+    from dotmac_kernel.settings_models import DomainSetting
+    from dotmac_kernel.settings_resolver import resolve
+
+    e = Env(db, chart, RecordingHealthSink())
+    e.frozen("functional_currency", "NGN")
+    e.frozen("opening_items", "clearing")
+    e.save_rules(e.rules())
+    with pytest.raises(PostingConfigRefused) as exc:  # no explicit tenant row
+        e.enable()
+    assert exc.value.code == "posting_timezone_unset"
+    db.add(
+        DomainSetting(
+            tenant_id=TENANT,
+            scope_kind="tenant",
+            domain="display",
+            key="timezone",
+            value_type="string",
+            value_text="Asia/Tokyo",
+        )
+    )
+    db.flush()
+    e.enable()  # an explicit tenant choice is frozen once into the setting
+    assert resolve(db, POSTING_TIMEZONE, scope=SettingScope.tenant(TENANT)) == (
+        "Asia/Tokyo"
+    )
+
+
+def test_e1_a_deployment_seeds_the_zone_with_the_frozen_command(db, chart) -> None:
+    e = Env(db, chart, RecordingHealthSink())
+    e.frozen("posting_timezone", "Africa/Lagos")
+    e.frozen("functional_currency", "NGN")
+    e.frozen("opening_items", "clearing")
+    e.save_rules(e.rules())
+    assert e.enable() is True
+
+
+def test_nit4_the_enable_guard_is_set_based_in_chunks(env: Env, monkeypatch) -> None:
+    from dotmac_accounting import posting_enable
+
+    env.enable(value=False)
+    monkeypatch.setattr(posting_enable, "_GUARD_CHUNK", 2)
+    facts = []
+    for i in range(5):
+        fingerprint = str(i) * 64
+        _prior_journal(
+            env,
+            {
+                "owner": "billing",
+                "document_kind": "accounting_fact",
+                "document_id": f"old{i}",
+                "version": "1",
+                "fingerprint": fingerprint,
+            },
+            posted=True,
+        )
+        facts.append(UnprojectedFact("accounting_fact", f"old{i}", "1", fingerprint))
+    assert env.enable(facts) is True  # all journaled, three chunks
+    env.enable(value=False)
+    facts.append(UnprojectedFact("accounting_fact", "missing", "1", "f" * 64))
+    with pytest.raises(PostingConfigRefused) as exc:
+        env.enable(facts)
+    assert exc.value.code == "source_before_projection_floor"
+    assert "facts=1" in exc.value.detail
+
+
+def test_tenant_lock_checks_the_tenant_and_is_a_noop_off_postgres(env: Env) -> None:
+    from dotmac_accounting.contracts import NotFound
+    from dotmac_accounting.service import _tenant_lock
+
+    _tenant_lock(env.db, TENANT)  # exclusive: no-op on SQLite
+    _tenant_lock(env.db, TENANT, shared=True)  # shared: likewise
+    with pytest.raises(NotFound):
+        _tenant_lock(env.db, UUID(int=12345))

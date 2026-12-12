@@ -224,6 +224,9 @@ _SEAL_GUARD = """
             RAISE EXCEPTION USING ERRCODE='integrity_constraint_violation', MESSAGE='posting opening seals are never deleted';
           END IF;
           IF TG_OP = 'INSERT' THEN
+            IF NEW.state<>'open' OR NEW.intake_count<>0 OR NEW.reconciled_at IS NOT NULL THEN
+              RAISE EXCEPTION USING ERRCODE='integrity_constraint_violation', MESSAGE='posting opening seals are created open with an empty intake side';
+            END IF;
             RETURN NEW;
           END IF;
           IF NEW.id<>OLD.id OR NEW.tenant_id<>OLD.tenant_id OR NEW.owner<>OLD.owner
@@ -401,6 +404,9 @@ def upgrade() -> None:
         _ROWS,
         ["tenant_id", "state", "next_attempt_at"],
         schema=_SCHEMA,
+    )
+    op.execute(
+        "CREATE UNIQUE INDEX uq_posting_intake_rows_posted_journal ON mod_accounting.posting_intake_rows (tenant_id, journal_id) WHERE state = 'posted';"
     )
     op.create_index(
         "ix_posting_intake_rows_occurred",

@@ -315,6 +315,9 @@ def save_posting_rules(
     owner = str(payload["owner"])
 
     def operation(session: Session) -> Mapping[str, object]:
+        from dotmac_accounting.service import _tenant_lock
+
+        _tenant_lock(session, tenant_id)  # exclusive: a configuration command
         rules = _normalise(command.rules)
         catalogue = catalogues.get(owner)
         validate_rules(session, tenant_id, rules, catalogue, tax_keys)
@@ -389,7 +392,13 @@ def _commit_timing(
     context: SettingChangeContext,
 ) -> list[dict[str, str]]:
     """Validate ``new_rows`` against every owner's mapping (supplied rule maps
-    replace the stored ones, in this transaction), then write rules and timing."""
+    replace the stored ones, in this transaction), then write rules and timing.
+
+    Takes the exclusive tenant configuration lock first, so a timing change can
+    never race an intake delivery (R1b nit f; PR 1235 review B-1)."""
+    from dotmac_accounting.service import _tenant_lock
+
+    _tenant_lock(session, tenant_id)
     owner_rules = _all_owner_rules(session, tenant_id, catalogues, overrides)
     for owner, rules in owner_rules.items():
         catalogue = catalogues.get(owner)
@@ -443,6 +452,11 @@ def schedule_output_tax_timing(
     tenant_id = scope.tenant_id
 
     def operation(session: Session) -> Mapping[str, object]:
+        from dotmac_accounting.service import _tenant_lock
+
+        # before the "after every posted or waiting row" read below: a delivery
+        # in flight must commit first, a new one waits for this command
+        _tenant_lock(session, tenant_id)
         if command.timing not in TIMINGS:
             raise PostingConfigRefused("tax_timing_invalid", command.timing)
         rows = _read_timing(session, tenant_id)
@@ -511,6 +525,9 @@ def withdraw_output_tax_timing(
     tenant_id = scope.tenant_id
 
     def operation(session: Session) -> Mapping[str, object]:
+        from dotmac_accounting.service import _tenant_lock
+
+        _tenant_lock(session, tenant_id)
         rows = _read_timing(session, tenant_id)
         period = _period_starting(session, tenant_id, command.effective_from)
         index = next(
