@@ -73,24 +73,14 @@ STEADY_RECEIPTS = 3  # after the first (cold) receipt, which decodes the window
 ADMITTED = 1 + STEADY_RECEIPTS
 HELD_REAL = 2
 WINDOW_HOURS = 10.0
-CLIENT_CPU_BASELINE = 5.4  # seconds per steady receipt, hosted minimum of 3
-BACKEND_CPU_BASELINE: float | None = 6.0  # hosted minimum of 3 (6.0, 6.2, 6.1 s)
+# CPU time is not a constant either: identical code measured 5.4 s and 7.6 s of client
+# CPU (and 6.0 s and 8.8 s of backend CPU) on two hosted runs, because the runner's
+# CPU model and load differ. So each cost is divided by a fixed CPU workload run in the
+# same job (client: closed-value construction and fingerprinting; backend: parsing and
+# hashing in SQL), and the ceiling is 1.3x the recorded ratio. Baselines are ratios.
+CLIENT_COST_BASELINE: float | None = None  # steady client CPU / client calibration
+BACKEND_COST_BASELINE: float | None = None  # steady backend CPU / backend calibration
 CPU_CEILING_FACTOR = 1.3
-RECEIPT_CPU_CEILING = float(
-    os.environ.get(
-        "BILLING_OPENING_RECEIPT_CPU_SECONDS", CLIENT_CPU_BASELINE * CPU_CEILING_FACTOR
-    )
-)
-RECEIPT_BACKEND_CPU_CEILING = (
-    float(
-        os.environ.get(
-            "BILLING_OPENING_BACKEND_CPU_SECONDS",
-            BACKEND_CPU_BASELINE * CPU_CEILING_FACTOR,
-        )
-    )
-    if BACKEND_CPU_BASELINE is not None
-    else None
-)
 # F6 plan count of held partitions when known; until then the run reports the
 # break-even number that still fits the window.
 HELD_PARTITIONS = os.environ.get("BILLING_OPENING_HELD_PARTITIONS")
@@ -145,6 +135,46 @@ def backend_cpu_seconds(pid: int) -> float:
     ticks = int(fields[11]) + int(fields[12])
     per_second = int(_docker("exec", CONTAINER, "getconf", "CLK_TCK"))
     return ticks / per_second
+
+
+def calibrate_client() -> float:
+    """CPU seconds of a fixed client workload: closed-value construction + fingerprint."""
+    from dotmac_billing.opening_contracts import OpeningSourceIdentityV1
+    from dotmac_kernel.fingerprints import fingerprint_of
+
+    best = None
+    for _ in range(2):
+        began = time.process_time()
+        identities = [
+            OpeningSourceIdentityV1("invoice", f"key:{i}") for i in range(320_000)
+        ]
+        fingerprint_of({"identities": [[x.kind, x.key] for x in identities]})
+        took = time.process_time() - began
+        best = took if best is None else min(best, took)
+    return best
+
+
+def calibrate_backend(scratch) -> float:
+    """Backend CPU seconds of a fixed SQL workload (hashing, jsonb parse, aggregation)."""
+    engine = create_engine(scratch[0])
+    best = None
+    try:
+        with engine.connect() as connection:
+            pid = connection.execute(text("SELECT pg_backend_pid()")).scalar_one()
+            for _ in range(2):
+                began = backend_cpu_seconds(pid)
+                connection.execute(
+                    text(
+                        "SELECT count(*), jsonb_array_length(('[' || string_agg("
+                        "to_jsonb(md5(i::text))::text, ',') || ']')::jsonb) "
+                        "FROM generate_series(1, 3000000) i"
+                    )
+                ).all()
+                took = backend_cpu_seconds(pid) - began
+                best = took if best is None else min(best, took)
+    finally:
+        engine.dispose()
+    return best
 
 
 def container_peak_bytes() -> int:
@@ -340,6 +370,8 @@ def _items(manifest) -> int:
 def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     assert container_limit_bytes() == CAP_BYTES, "Postgres must run capped at 2 GiB"
     started = _admin_scalar(scratch, "SELECT pg_postmaster_start_time()")
+    client_cal = calibrate_client()
+    backend_cal = calibrate_backend(scratch)
     scope, url = noncash._scope_url(scratch, "tenant")
     commands, held_ids, manifest = _commands(scratch, scope, url)
     assert len(manifest.controls) >= PARTITIONS
@@ -462,8 +494,20 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
         "steady_min_wall_seconds": round(steady_wall, 1),
         "steady_min_client_cpu_seconds": round(steady_client_cpu, 1),
         "steady_min_backend_cpu_seconds": round(steady_backend_cpu, 1),
-        "client_cpu_ceiling": round(RECEIPT_CPU_CEILING, 1),
-        "backend_cpu_ceiling": RECEIPT_BACKEND_CPU_CEILING,
+        "client_calibration_seconds": round(client_cal, 3),
+        "backend_calibration_seconds": round(backend_cal, 3),
+        "client_cost_ratio": round(steady_client_cpu / client_cal, 2),
+        "backend_cost_ratio": round(steady_backend_cpu / backend_cal, 2),
+        "client_cost_ratio_ceiling": (
+            None
+            if CLIENT_COST_BASELINE is None
+            else round(CLIENT_COST_BASELINE * CPU_CEILING_FACTOR, 2)
+        ),
+        "backend_cost_ratio_ceiling": (
+            None
+            if BACKEND_COST_BASELINE is None
+            else round(BACKEND_COST_BASELINE * CPU_CEILING_FACTOR, 2)
+        ),
         "seal_seconds": round(seal_seconds, 1),
         "hold_admission_seconds": [round(x, 1) for x in holds],
         "hold_admission_backend_cpu_seconds": [round(x, 1) for x in hold_backend],
@@ -496,10 +540,16 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     assert events_max == 0, f"the cgroup hit its memory limit {events_max} times"
     assert client_rss < CLIENT_RSS_CEILING, f"client peak RSS {client_rss}"
 
-    # CPU cost, minimum over the steady receipts (runner load only ever adds to it).
-    assert steady_client_cpu <= RECEIPT_CPU_CEILING, report
-    if RECEIPT_BACKEND_CPU_CEILING is not None:
-        assert steady_backend_cpu <= RECEIPT_BACKEND_CPU_CEILING, report
+    # CPU cost relative to the same job's calibration, minimum over the steady receipts.
+    if CLIENT_COST_BASELINE is not None:
+        assert (
+            steady_client_cpu / client_cal <= CLIENT_COST_BASELINE * CPU_CEILING_FACTOR
+        ), report
+    if BACKEND_COST_BASELINE is not None:
+        assert (
+            steady_backend_cpu / backend_cal
+            <= BACKEND_COST_BASELINE * CPU_CEILING_FACTOR
+        ), report
 
 
 # ---------------------------------------------------------------------------
