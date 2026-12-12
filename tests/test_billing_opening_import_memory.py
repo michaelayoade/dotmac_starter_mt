@@ -60,20 +60,40 @@ PARTITIONS = 2565
 MIN_ITEMS = 4279
 EXTRA = 400  # invented partitions that keep a second invoice (sets the byte size)
 MIN_STORED_BYTES = 23_500_000
-# Per-receipt apply time, about 1.5x the mean of two hosted runs with the private
-# commit-check queue (cold first receipt 14.1 / 18.1 s wall and 9.1 / 11.3 s client
-# CPU; steady state 10.4 / 13.2 s wall, 5.4 / 6.5 s CPU, 5.1 / 6.7 s database;
-# 7.4 / 9.4 h projected for 2,565 including the seal; the runner varies by about a
-# quarter between runs): a regression of half the gain fails. 0.1.0a16 took 98.8 s
-# per receipt (about 70 h) there. Database time per receipt = wall minus client CPU
-# (inserts, the commit-time checks, lock waits). The projection is the steady-state
-# receipt x 2,565 plus the seal, the overnight window; held admissions are extra.
-RECEIPT_SECONDS_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "25"))
-RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "15"))
-RECEIPT_DB_SECONDS_CEILING = float(
-    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "9")
+# Timing is judged where it applies (Michael, 2026-12-12): the whole opening apply,
+# receipts + seal + held-partition admissions, must fit 10 h. Hosted CI is a shared
+# 2-vCPU runner whose wall time varies by about 1.5x between identical runs (7.4,
+# 8.0, 9.4, 10.3 and 11.6 h projected), so CI asserts CPU COST only: the client's
+# process CPU and the Postgres backend's own CPU (utime+stime of its PID from
+# /proc/<pid>/stat), each the MINIMUM over the steady-state receipts. Wall time and
+# the projection are reported, never asserted here; the local Docker run (see the
+# guide) prints the one projection and the break-even number of held partitions.
+# Baselines are the hosted minima recorded in the guide; ceilings are 1.3x.
+STEADY_RECEIPTS = 3  # after the first (cold) receipt, which decodes the window
+ADMITTED = 1 + STEADY_RECEIPTS
+HELD_REAL = 2
+WINDOW_HOURS = 10.0
+CLIENT_CPU_BASELINE = 5.2  # seconds per steady receipt, hosted minimum
+BACKEND_CPU_BASELINE: float | None = None  # set from the first hosted measurement
+CPU_CEILING_FACTOR = 1.3
+RECEIPT_CPU_CEILING = float(
+    os.environ.get(
+        "BILLING_OPENING_RECEIPT_CPU_SECONDS", CLIENT_CPU_BASELINE * CPU_CEILING_FACTOR
+    )
 )
-PROJECTED_HOURS_CEILING = float(os.environ.get("BILLING_OPENING_PROJECTED_HOURS", "10"))
+RECEIPT_BACKEND_CPU_CEILING = (
+    float(
+        os.environ.get(
+            "BILLING_OPENING_BACKEND_CPU_SECONDS",
+            BACKEND_CPU_BASELINE * CPU_CEILING_FACTOR,
+        )
+    )
+    if BACKEND_CPU_BASELINE is not None
+    else None
+)
+# F6 plan count of held partitions when known; until then the run reports the
+# break-even number that still fits the window.
+HELD_PARTITIONS = os.environ.get("BILLING_OPENING_HELD_PARTITIONS")
 # Client (pytest process) memory high-water mark: the apply caches are scoped to
 # one run, so this must not grow with a long-lived worker's history. Hosted: 0.67 GB
 # (macOS counts differently: 1.5 GB locally).
@@ -116,6 +136,15 @@ def container_oom_max_events() -> int:
 def client_rss_bytes() -> int:
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return peak if sys.platform == "darwin" else peak * 1024
+
+
+def backend_cpu_seconds(pid: int) -> float:
+    """utime + stime of one Postgres backend, from /proc/<pid>/stat in the container."""
+    stat = _docker("exec", CONTAINER, "cat", f"/proc/{pid}/stat")
+    fields = stat.rsplit(")", 1)[1].split()  # fields[0] is the state (field 3)
+    ticks = int(fields[11]) + int(fields[12])
+    per_second = int(_docker("exec", CONTAINER, "getconf", "CLK_TCK"))
+    return ticks / per_second
 
 
 def container_peak_bytes() -> int:
@@ -271,16 +300,19 @@ def _prune(manifest, *, receivables: int):
 
 
 def _commands(scratch, scope, url):
-    """Three real partitions (two admitted, one held) among PARTITIONS invented ones."""
+    """ADMITTED + HELD_REAL real partitions among PARTITIONS invented ones."""
+    real = ADMITTED + HELD_REAL
     with cash._session(scratch, url, scope) as db:
-        accounts = [cash._new_account(db, scope) for _ in range(3)]
+        accounts = [cash._new_account(db, scope) for _ in range(real)]
         commands = [ar._command(db, scope, account) for account in accounts]
         # Invented partitions need no account row: only the manifest pieces are
         # kept, so the (account-bound) target read is stubbed for them.
         with mock.patch.object(
             ar.cash_queries, "get_opening_cash_target", return_value=commands[0].target
         ):
-            invented = [ar._command(db, scope, uuid4()) for _ in range(PARTITIONS - 3)]
+            invented = [
+                ar._command(db, scope, uuid4()) for _ in range(PARTITIONS - real)
+            ]
         db.rollback()
     # F6.5 mix: every invented partition keeps one invoice and one payment; the
     # first EXTRA keep a second invoice (that sets the byte size).
@@ -293,8 +325,11 @@ def _commands(scratch, scope, url):
         [c.manifest for c in commands[1:]] + [c.manifest for c in invented],
     )
     commands = [replace(command, manifest=manifest) for command in commands]
-    commands[2] = replace(commands[2], idempotency_key=f"hold:{accounts[2]}")
-    held = {c.partition.account_id for c in invented} | {accounts[2]}
+    for index in range(ADMITTED, real):
+        commands[index] = replace(
+            commands[index], idempotency_key=f"hold:{accounts[index]}"
+        )
+    held = {c.partition.account_id for c in invented} | set(accounts[ADMITTED:])
     return commands, held, manifest
 
 
@@ -323,17 +358,19 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     )
     assert stored >= MIN_STORED_BYTES
 
-    # Apply: the two admitted partitions, before the seal.
-    receipts, elapsed = [], []
-    cpu = []
+    # Apply: the admitted partitions, before the seal. The first is cold (it decodes
+    # the window); the rest are the steady state the projection and the CPU bounds use.
+    receipts, elapsed, cpu, backend = [], [], [], []
     # The ERP CLI applies every partition inside one apply scope; so does this.
     apply_scope = opening_apply_scope()
     apply_scope.__enter__()
-    for index, command in enumerate(commands[:2]):
+    for index, command in enumerate(commands[:ADMITTED]):
         sampler.phase = f"import_{index}"
         began = time.monotonic()
         cpu_began = time.process_time()
         with cash._session(scratch, url, scope) as db:
+            pid = db.execute(text("SELECT pg_backend_pid()")).scalar_one()
+            backend_began = backend_cpu_seconds(pid)
             receipts.append(
                 cash._import_command(
                     db,
@@ -344,10 +381,11 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
                 )
             )
             db.commit()
+            backend.append(backend_cpu_seconds(pid) - backend_began)
         elapsed.append(time.monotonic() - began)
         cpu.append(time.process_time() - cpu_began)
     apply_scope.__exit__(None, None, None)
-    assert len({r.receipt_id for r in receipts}) == 2
+    assert len({r.receipt_id for r in receipts}) == ADMITTED
     # Read-back at scale, outside the scope (nothing seeded): the stored receipt
     # decodes to exactly the receipt the import returned and wrote.
     with cash._session(scratch, url, scope) as db:
@@ -361,7 +399,7 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     )
     assert receipt_bytes >= MIN_STORED_BYTES  # S3 not applied: full copy
 
-    # Seal: every other partition is held, so the seal closes the two admitted ones.
+    # Seal: every other partition is held, so the seal closes the admitted ones.
     sampler.phase = "seal"
     began = time.monotonic()
     with cash._session(scratch, url, scope) as db:
@@ -369,20 +407,25 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
         db.commit()
     seal_seconds = time.monotonic() - began
 
-    # Hold admission: the one real held partition is admitted after the seal.
+    # Hold admission: the real held partitions are admitted after the seal.
     sampler.phase = "hold_admission"
-    began = time.monotonic()
-    with cash._session(scratch, url, scope) as db:
-        released = holdt._admit(
-            db,
-            scope,
-            commands[2],
-            approvals=holdt.Approvals(),
-            approval_request_id=None,
-        )
-        db.commit()
-    hold_seconds = time.monotonic() - began
-    assert released.billing_account_id == commands[2].partition.account_id
+    holds, hold_backend = [], []
+    for command in commands[ADMITTED:]:
+        began = time.monotonic()
+        with cash._session(scratch, url, scope) as db:
+            pid = db.execute(text("SELECT pg_backend_pid()")).scalar_one()
+            backend_began = backend_cpu_seconds(pid)
+            released = holdt._admit(
+                db,
+                scope,
+                command,
+                approvals=holdt.Approvals(),
+                approval_request_id=None,
+            )
+            db.commit()
+            hold_backend.append(backend_cpu_seconds(pid) - backend_began)
+        holds.append(time.monotonic() - began)
+        assert released.billing_account_id == command.partition.account_id
 
     sampler.stop.set()
     sampler.thread.join(timeout=60)
@@ -394,54 +437,69 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     growth = _toast_bytes(scratch, "opening_windows") - window_toast
     assert growth < TOAST_GROWTH_LIMIT, f"window TOAST grew by {growth} bytes"
     events_max = container_oom_max_events()
-    db_seconds = [wall - c for wall, c in zip(elapsed, cpu, strict=True)]
     client_rss = client_rss_bytes()
-    mean_receipt = sum(elapsed) / len(elapsed)
-    # Steady state: the last receipt, with the window already decoded in the scope,
-    # times every partition, plus the seal. Held-partition admissions are separate
-    # (hold_admission_seconds each, count unknown until the F6 plan).
-    projected_hours = (elapsed[-1] * PARTITIONS + seal_seconds) / 3600
+
+    steady = slice(1, None)
+    steady_wall = min(elapsed[steady])
+    steady_client_cpu = min(cpu[steady])
+    steady_backend_cpu = min(backend[steady])
+    hold_seconds = min(holds)
+    # One projection for the whole window: every partition at the steady-state receipt
+    # time, the seal, and every held-partition admission. H is the F6 plan count when
+    # known; until then the report carries the break-even H that still fits.
+    held = int(HELD_PARTITIONS) if HELD_PARTITIONS is not None else 0
+    fixed = steady_wall * PARTITIONS + seal_seconds
+    projected_hours = (fixed + held * hold_seconds) / 3600
+    break_even_held = max(0, int((WINDOW_HOURS * 3600 - fixed) // hold_seconds))
     report = {
         "partitions_in_manifest": len(manifest.controls),
         "items_in_manifest": _items(manifest),
         "stored_window_evidence_bytes": stored,
         "receipts_imported": len(receipts),
         "seconds_per_receipt": [round(x, 1) for x in elapsed],
-        "mean_seconds_per_receipt": round(mean_receipt, 1),
         "client_cpu_seconds_per_receipt": [round(x, 1) for x in cpu],
-        "receipt_seconds_ceiling": RECEIPT_SECONDS_CEILING,
-        "receipt_client_cpu_ceiling": RECEIPT_CPU_CEILING,
-        "projected_client_cpu_hours_for_2565": round(cpu[-1] * PARTITIONS / 3600, 1),
-        "projected_apply_hours_for_2565": round(projected_hours, 1),
+        "backend_cpu_seconds_per_receipt": [round(x, 1) for x in backend],
+        "steady_min_wall_seconds": round(steady_wall, 1),
+        "steady_min_client_cpu_seconds": round(steady_client_cpu, 1),
+        "steady_min_backend_cpu_seconds": round(steady_backend_cpu, 1),
+        "client_cpu_ceiling": round(RECEIPT_CPU_CEILING, 1),
+        "backend_cpu_ceiling": RECEIPT_BACKEND_CPU_CEILING,
         "seal_seconds": round(seal_seconds, 1),
-        "hold_admission_seconds": round(hold_seconds, 1),
+        "hold_admission_seconds": [round(x, 1) for x in holds],
+        "hold_admission_backend_cpu_seconds": [round(x, 1) for x in hold_backend],
+        "held_partitions_assumed": held,
+        "projected_total_hours": round(projected_hours, 2),
+        "break_even_held_partitions_for_10h": break_even_held,
         "window_toast_growth_bytes": growth,
         "container_cap_bytes": CAP_BYTES,
         "container_peak_bytes": peak,
         "container_memory_events_max": events_max,
-        "db_seconds_per_receipt": [round(x, 1) for x in db_seconds],
-        "receipt_db_seconds_ceiling": RECEIPT_DB_SECONDS_CEILING,
         "client_rss_peak_bytes": client_rss,
         "container_anon_peak_sampled_bytes": sampler.anon,
         "anon_peak_by_phase_bytes": sampler.by_phase,
     }
     print("OPENING_MEMORY_REPORT " + json.dumps(report, sort_keys=True))
+    print(
+        "OPENING_TIMING_PROJECTION "
+        f"{PARTITIONS} x {steady_wall:.1f} s steady receipt + {seal_seconds:.1f} s seal "
+        f"+ {held} x {hold_seconds:.1f} s held admission = {projected_hours:.2f} h "
+        f"(window {WINDOW_HOURS:.0f} h; break-even held partitions {break_even_held})"
+    )
     target = os.environ.get("BILLING_OPENING_MEMORY_REPORT")
     if target:
         with open(target, "w") as handle:
             json.dump(report, handle, sort_keys=True, indent=2)
     # Anonymous memory is what a runaway statement consumes; page cache is
-    # reclaimable (the cgroup peak, reported below, includes it).
+    # reclaimable (the cgroup peak, reported above, includes it).
     assert sampler.anon > 0, "no anonymous-memory samples were read"
     assert sampler.anon < CAP_BYTES * 0.75, f"anon memory peaked at {sampler.anon}"
     assert events_max == 0, f"the cgroup hit its memory limit {events_max} times"
     assert client_rss < CLIENT_RSS_CEILING, f"client peak RSS {client_rss}"
 
-    # Apply time: the ceiling on one receipt and what it projects to for 2,565.
-    assert max(cpu) <= RECEIPT_CPU_CEILING, report
-    assert max(db_seconds) <= RECEIPT_DB_SECONDS_CEILING, report
-    assert max(elapsed) <= RECEIPT_SECONDS_CEILING, report
-    assert projected_hours <= PROJECTED_HOURS_CEILING, report
+    # CPU cost, minimum over the steady receipts (runner load only ever adds to it).
+    assert steady_client_cpu <= RECEIPT_CPU_CEILING, report
+    if RECEIPT_BACKEND_CPU_CEILING is not None:
+        assert steady_backend_cpu <= RECEIPT_BACKEND_CPU_CEILING, report
 
 
 # ---------------------------------------------------------------------------

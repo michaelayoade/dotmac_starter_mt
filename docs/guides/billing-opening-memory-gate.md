@@ -34,9 +34,9 @@ Fixed by migration `bi_0023_opening_parse_once`:
 
 `tests/test_billing_opening_import_memory.py` builds a synthetic window manifest
 of 2,565 partitions (at least 4,279 items and 23.5 MB stored), provisions the
-window, imports two real partitions, seals the window (every other partition
-held) and admits one held partition after the seal, all against a Postgres
-container capped at 2 GiB with no swap. It asserts:
+window, imports four real partitions (the first is cold, three are steady state),
+seals the window (every other partition held) and admits two held partitions after
+the seal, all against a Postgres container capped at 2 GiB with no swap. It asserts:
 
 - the server was not restarted, Docker did not OOM-kill it, and the cgroup's
   `memory.events` `max` counter is 0 (the limit was never even reached);
@@ -44,10 +44,13 @@ container capped at 2 GiB with no swap. It asserts:
   is reported but not used as a bound: it includes reclaimable page cache and can
   never exceed the cap;
 - the window's TOAST relation grew by less than 1 MB during the apply;
-- per receipt: client CPU, database time (wall minus client CPU) and wall time stay
-  under `BILLING_OPENING_RECEIPT_CPU_SECONDS`, `BILLING_OPENING_RECEIPT_DB_SECONDS`
-  and `BILLING_OPENING_RECEIPT_SECONDS`, and the wall-time projection over 2,565
-  partitions stays under `BILLING_OPENING_PROJECTED_HOURS` (the overnight window, 10 h);
+- CPU cost per steady receipt, each the MINIMUM over the three steady receipts: the
+  client's process CPU (`time.process_time`) and the Postgres backend's own CPU
+  (utime + stime of its PID from `/proc/<pid>/stat`, read with `docker exec`), both at
+  most 1.3x the baselines recorded below. Wall time, database time and the projection
+  are REPORTED, never asserted in CI: the hosted runner is a shared 2-vCPU machine
+  whose wall time varied 1.5x between identical runs (projections 7.4, 8.0, 9.4,
+  10.3 and 11.6 h);
 - the test process's peak RSS is recorded (and bounded), because the decode and
   validation caches are scoped to one apply call and must not pin a manifest
   between runs.
@@ -66,7 +69,7 @@ the `billing-opening-memory` CI job does. The ordinary integration job skips it
 Not covered: the seal and closure rows carry padded (256 KB) evidence, not 23 MB
 manifests; storing 2,565 full manifests (about 59 GB) is not possible in CI.
 
-Local equivalent:
+Local equivalent (the timing judgement lives here, see the next section):
 
     docker run -d --name pg-mem --memory=2g --memory-swap=2g \
       -e POSTGRES_PASSWORD=postgres -e POSTGRES_HOST_AUTH_METHOD=trust \
@@ -97,3 +100,42 @@ takes `hold_admission_seconds` and their number comes from the F6 plan. The seal
 the full receipt count is bounded for memory by the closure test (2,565 inserted
 rows) but its time at 23 MB evidence per row is estimated, not measured in CI.
 
+## Timing: everything inside 10 h, judged locally in Docker
+
+Michael's ruling: the opening apply must fit an overnight window of 10 h, counting
+EVERYTHING inside it: every receipt, the seal and every held-partition admission.
+CI guards the CPU cost per receipt (above). The wall-time judgement is the local
+Docker run of the same test, on a machine without noisy neighbours, with the same
+2 GiB cap:
+
+    docker run -d --name pg-mem --memory=2g --memory-swap=2g \
+      -e POSTGRES_PASSWORD=postgres -e POSTGRES_HOST_AUTH_METHOD=trust \
+      -e POSTGRES_DB=starter_test -p 127.0.0.1:5434:5432 postgres:16
+    # migrate: MIGRATION_DATABASE_URL=postgresql+psycopg://postgres:postgres@127.0.0.1:5434/starter_test \
+    #          alembic upgrade heads
+    BILLING_OPENING_MEMORY_CONTAINER=pg-mem BILLING_OPENING_HELD_PARTITIONS=<H> \
+      BILLING_OPENING_CLIENT_RSS_BYTES=3000000000 \
+      TEST_DATABASE_URL=... TEST_MIGRATION_DATABASE_URL=... \
+      pytest tests/test_billing_opening_import_memory.py -s
+
+(`BILLING_OPENING_CLIENT_RSS_BYTES` is only raised because macOS counts RSS
+differently from the hosted Linux runner.) It prints one line:
+
+    OPENING_TIMING_PROJECTION 2565 x <steady receipt> s + <seal> s + H x <held admission> s = <hours> h (window 10 h; break-even held partitions N)
+
+`H` is `BILLING_OPENING_HELD_PARTITIONS`, the number of held partitions in the F6
+plan; while that is unknown it is 0 and the line reports the break-even `N`, the
+number of held admissions that still fits. The seal term is the seal measured with
+four receipts; at 2,565 receipts it is estimated at 8-13 minutes and must be added
+by hand until it can be measured.
+
+### Recorded baselines (for the CI CPU ceilings)
+
+| Measure (minimum over the 3 steady receipts) | Hosted CI | Local Mac Docker |
+|---|---|---|
+| client CPU per receipt | 5.2 s (earlier hosted runs 5.2-7.5 s) | 4.0 s |
+| Postgres backend CPU per receipt | to be recorded from the first run of this gate | 3.6 s |
+| wall per receipt | 10.4-16.2 s (noisy) | 8.6 s |
+| seal (4 receipts) / held admission | 4.7-7.4 s / 22-34 s | 3.8 s / 16.7 s |
+| projection, no held partitions | 7.4-11.6 h | 6.1 h |
+| break-even held partitions inside 10 h | | 836 |
