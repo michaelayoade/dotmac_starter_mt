@@ -60,17 +60,18 @@ PARTITIONS = 2565
 MIN_ITEMS = 4279
 EXTRA = 400  # invented partitions that keep a second invoice (sets the byte size)
 MIN_STORED_BYTES = 23_500_000
-# Per-receipt apply time, about 1.5x what the hosted runner measured with the
-# private commit-check queue (cold first receipt: 14.1 s wall, 9.1 s client CPU;
-# steady state 10.4 s wall, 5.4 s CPU, 5.1 s database; 7.4 h projected for 2,565
-# including the seal): a regression of half the gain fails. 0.1.0a16 took 98.8 s per
-# receipt (about 70 h) there. Database time per receipt = wall minus client CPU
+# Per-receipt apply time, about 1.5x the mean of two hosted runs with the private
+# commit-check queue (cold first receipt 14.1 / 18.1 s wall and 9.1 / 11.3 s client
+# CPU; steady state 10.4 / 13.2 s wall, 5.4 / 6.5 s CPU, 5.1 / 6.7 s database;
+# 7.4 / 9.4 h projected for 2,565 including the seal; the runner varies by about a
+# quarter between runs): a regression of half the gain fails. 0.1.0a16 took 98.8 s
+# per receipt (about 70 h) there. Database time per receipt = wall minus client CPU
 # (inserts, the commit-time checks, lock waits). The projection is the steady-state
 # receipt x 2,565 plus the seal, the overnight window; held admissions are extra.
-RECEIPT_SECONDS_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "22"))
-RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "14"))
+RECEIPT_SECONDS_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_SECONDS", "25"))
+RECEIPT_CPU_CEILING = float(os.environ.get("BILLING_OPENING_RECEIPT_CPU_SECONDS", "15"))
 RECEIPT_DB_SECONDS_CEILING = float(
-    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "8")
+    os.environ.get("BILLING_OPENING_RECEIPT_DB_SECONDS", "9")
 )
 PROJECTED_HOURS_CEILING = float(os.environ.get("BILLING_OPENING_PROJECTED_HOURS", "10"))
 # Client (pytest process) memory high-water mark: the apply caches are scoped to
