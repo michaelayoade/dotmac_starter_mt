@@ -73,8 +73,8 @@ STEADY_RECEIPTS = 3  # after the first (cold) receipt, which decodes the window
 ADMITTED = 1 + STEADY_RECEIPTS
 HELD_REAL = 2
 WINDOW_HOURS = 10.0
-CLIENT_CPU_BASELINE = 5.2  # seconds per steady receipt, hosted minimum
-BACKEND_CPU_BASELINE: float | None = None  # set from the first hosted measurement
+CLIENT_CPU_BASELINE = 5.4  # seconds per steady receipt, hosted minimum of 3
+BACKEND_CPU_BASELINE: float | None = 6.0  # hosted minimum of 3 (6.0, 6.2, 6.1 s)
 CPU_CEILING_FACTOR = 1.3
 RECEIPT_CPU_CEILING = float(
     os.environ.get(

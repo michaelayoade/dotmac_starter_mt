@@ -133,9 +133,9 @@ by hand until it can be measured.
 
 | Measure (minimum over the 3 steady receipts) | Hosted CI | Local Mac Docker |
 |---|---|---|
-| client CPU per receipt | 5.2 s (earlier hosted runs 5.2-7.5 s) | 4.0 s |
-| Postgres backend CPU per receipt | to be recorded from the first run of this gate | 3.6 s |
-| wall per receipt | 10.4-16.2 s (noisy) | 8.6 s |
-| seal (4 receipts) / held admission | 4.7-7.4 s / 22-34 s | 3.8 s / 16.7 s |
-| projection, no held partitions | 7.4-11.6 h | 6.1 h |
-| break-even held partitions inside 10 h | | 836 |
+| client CPU per receipt | 5.4 s (ceiling 7.0 s) | 4.0 s |
+| Postgres backend CPU per receipt | 6.0 s (6.0, 6.2, 6.1; ceiling 7.8 s) | 3.6 s |
+| wall per receipt | 11.5 s in the baseline run (10.4-16.2 s across runs, noisy) | 8.6 s |
+| seal (4 receipts) / held admission | 5.4 s / 23.2 s | 3.8 s / 16.7 s |
+| projection, no held partitions | 8.2 h (7.4-11.6 h across runs) | 6.1 h |
+| break-even held partitions inside 10 h | 277 | 836 |
