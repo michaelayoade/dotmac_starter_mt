@@ -24,6 +24,7 @@ from dotmac_accounting.contracts import (
     CreateAccountCategory,
     CreateFiscalPeriod,
     CreateFiscalYear,
+    IntakeNotEnabled,
     JournalStatus,
     NormalBalance,
     SavePostingRules,
@@ -506,6 +507,15 @@ def test_opening_seal_reevaluation_under_force_rls(migrated_finance, specs) -> N
     app.dispose()
 
 
+def _lock_runtime() -> PostingRuntime:
+    return PostingRuntime(
+        catalogues=_registry(),
+        health=RecordingHealthSink(),
+        clock=lambda: NOW,
+        seal_sources={"billing": _Seals()},
+    )
+
+
 def _frozen(db: Session, tenant: uuid.UUID, key: str, value: str) -> str:
     return set_frozen_posting_setting(
         db,
@@ -552,4 +562,33 @@ def test_tenant_config_lock_is_shared_for_delivery_exclusive_for_config(
             with _as_app(app, tenant) as delivery:
                 delivery.execute(text("SET LOCAL lock_timeout='200ms'"))
                 _tenant_lock(delivery, tenant, shared=True)
+
+    # the REAL receive, as app_user: it times out while an exclusive lock is held
+    # (no row is created) and succeeds once the configuration command committed
+    payload = invoice("lk1", "1")
+    with _as_app(app, tenant) as config:
+        _tenant_lock(config, tenant)
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            with _as_app(app, tenant) as delivery:
+                delivery.execute(text("SET LOCAL lock_timeout='200ms'"))
+                receive(delivery, TenantScope(tenant), _lock_runtime(), payload)
+    with _as_app(app, tenant) as delivery:
+        delivery.execute(text("SET LOCAL lock_timeout='200ms'"))
+        with pytest.raises(IntakeNotEnabled):  # the lock is free; owner not enabled
+            receive(delivery, TenantScope(tenant), _lock_runtime(), payload)
+    with _as_app(app, tenant) as config:
+        set_posting_enabled(
+            config,
+            scope=TenantScope(tenant),
+            command=SetPostingEnabled("billing", True, "go", "user:finance"),
+            catalogues=_registry(),
+            projection=_Projection(),
+            seal_sources={"billing": _Seals()},
+            idempotency_key=_key("enable"),
+            idempotency_expires_at=None,
+        )
+    with _as_app(app, tenant) as delivery:
+        delivery.execute(text("SET LOCAL lock_timeout='200ms'"))
+        result = receive(delivery, TenantScope(tenant), _lock_runtime(), payload)
+    assert result.state is IntakeState.POSTED
     app.dispose()
