@@ -226,7 +226,8 @@ def resolve_display_timezone_name(db: Session, tenant_id: UUID) -> str:
     tenant's display timezone once. The display zone must be an EXPLICIT tenant
     row: the settings-admin spec default ("UTC") is never accepted, so a zone is
     always chosen on purpose (a deployment seeds ``posting_timezone`` itself with
-    ``SetFrozenPostingSetting``). Raises ``posting_timezone_unset``."""
+    ``SetFrozenPostingSetting``). A platform-scope row (``tenant_id`` NULL) is not
+    adopted either: enable fails closed. Raises ``posting_timezone_unset``."""
     from dotmac_kernel.settings_models import DomainSetting, SettingDomain
     from dotmac_kernel.settings_resolver import (
         StrictSettingResolutionError,
@@ -242,7 +243,14 @@ def resolve_display_timezone_name(db: Session, tenant_id: UUID) -> str:
         )
     )
     if explicit is None:
-        raise PostingConfigRefused("posting_timezone_unset")
+        # fail closed: a PLATFORM-level display row (tenant_id NULL) is not
+        # adopted either; the deployment seeds posting_timezone itself
+        raise PostingConfigRefused(
+            "posting_timezone_unset",
+            "seed posting_timezone with SetFrozenPostingSetting; only an "
+            "explicit tenant display.timezone row is adopted, never a "
+            "platform-level one",
+        )
     try:
         name = str(
             resolve_strict(

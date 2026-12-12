@@ -128,9 +128,13 @@ def _key(prefix: str) -> str:
     return f"{prefix}:{next(_n)}"
 
 
-def _seed_tenant(admin_url: str, *, opening_items: str) -> tuple[uuid.UUID, dict]:
-    """A tenant with a chart, an open December period, configured and ENABLED
-    (the configuration commands run as the owner; the engine does not)."""
+def _seed_tenant(
+    admin_url: str, app_url: str, *, opening_items: str
+) -> tuple[uuid.UUID, dict]:
+    """A tenant with a chart, an open December period and its configuration (run
+    as the owner), then ENABLED as ``app_user`` under FORCE RLS: the enable
+    command's tenant-row ``FOR UPDATE`` lock and its settings writes are exercised
+    with the application role's real privileges."""
     engine = create_engine(admin_url)
     tenant = uuid.uuid4()
     scope = TenantScope(tenant)
@@ -202,6 +206,9 @@ def _seed_tenant(admin_url: str, *, opening_items: str) -> tuple[uuid.UUID, dict
                 idempotency_expires_at=None,
             )
         _save_rules(db, scope, ids)
+    engine.dispose()
+    app = create_engine(app_url)
+    with _as_app(app, tenant) as db:
         set_posting_enabled(
             db,
             scope=scope,
@@ -212,7 +219,7 @@ def _seed_tenant(admin_url: str, *, opening_items: str) -> tuple[uuid.UUID, dict
             idempotency_key=_key("enable"),
             idempotency_expires_at=None,
         )
-    engine.dispose()
+    app.dispose()
     return tenant, ids
 
 
@@ -250,6 +257,24 @@ def _as_app(app_engine: Any, tenant: uuid.UUID) -> Iterator[Session]:
             {"t": str(tenant)},
         )
         yield db
+
+
+def _assert_least_privilege(app_engine: Any, tenant: uuid.UUID) -> None:
+    """The canary only means something if the role is NOT able to bypass RLS."""
+    with _as_app(app_engine, tenant) as db:
+        superuser, bypass = db.execute(
+            text(
+                "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user"
+            )
+        ).one()
+        owner = db.scalar(
+            text(
+                "SELECT tableowner FROM pg_tables WHERE schemaname='mod_accounting' "
+                "AND tablename='posting_intake_rows'"
+            )
+        )
+        assert (superuser, bypass) == (False, False)
+        assert db.scalar(text("SELECT current_user")) != owner
 
 
 class _Runner:
@@ -307,9 +332,10 @@ class _Runner:
 
 def test_engine_end_to_end_under_force_rls(migrated_finance, specs) -> None:
     admin_url, app_url = migrated_finance
-    tenant, ids = _seed_tenant(admin_url, opening_items="clearing")
-    other, _ = _seed_tenant(admin_url, opening_items="carried")
+    tenant, ids = _seed_tenant(admin_url, app_url, opening_items="clearing")
+    other, _ = _seed_tenant(admin_url, app_url, opening_items="carried")
     app = create_engine(app_url)
+    _assert_least_privilege(app, tenant)
     clock = [NOW]
     a = _Runner(app, tenant, clock)
 
@@ -443,9 +469,10 @@ def test_engine_end_to_end_under_force_rls(migrated_finance, specs) -> None:
 
 def test_opening_seal_reevaluation_under_force_rls(migrated_finance, specs) -> None:
     admin_url, app_url = migrated_finance
-    tenant, _ = _seed_tenant(admin_url, opening_items="carried")
-    other, _ = _seed_tenant(admin_url, opening_items="clearing")
+    tenant, _ = _seed_tenant(admin_url, app_url, opening_items="carried")
+    other, _ = _seed_tenant(admin_url, app_url, opening_items="clearing")
     app = create_engine(app_url)
+    _assert_least_privilege(app, tenant)
     b = _Runner(app, tenant, [NOW])
     rows = [_opening("o1", "1", "pre_seal"), _opening("o2", "2", "pre_seal")]
     for payload in rows:
