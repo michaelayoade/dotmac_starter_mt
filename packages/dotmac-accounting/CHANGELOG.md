@@ -98,6 +98,15 @@ GAP-7 A2 (same 0.1.0a4): the posting-intake ENGINE. No tag, no publication.
   A1's `sequence_ordered` and `summary_chain_digest`; a duplicate `sequence` in a
   summary's item set is a mismatch.
 
+- Fixed: `create_fiscal_year` (since a1) and the posting configuration commands
+  (enable, frozen settings, the timing baseline, rules) failed as `app_user`,
+  because a row lock on `public.tenants` needs UPDATE privilege that the kernel
+  grants only to `platform_api`. They now take a transaction-scoped tenant
+  advisory lock (`pg_advisory_xact_lock` on a module-namespaced key; a no-op off
+  PostgreSQL): exclusive for configuration commands, shared for intake delivery
+  (`receive`), so deliveries never block each other but wait for, and are blocked
+  by, a configuration change. No grant, migration or contract change. No a3
+  caller was affected (ERP v2 loads fiscal years through the owner-run importer).
 - Pre-a4 follow-up (version-neutral): a PostgreSQL end-to-end canary of the
   engine as a non-owner role under FORCE RLS (`tests/test_accounting_posting_engine_postgres.py`);
   `ac_0005` (unreleased) gains a partial unique index so two rows can never bind

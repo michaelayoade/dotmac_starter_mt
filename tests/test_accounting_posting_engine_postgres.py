@@ -129,21 +129,25 @@ def _key(prefix: str) -> str:
 
 
 def _seed_tenant(
-    admin_url: str, app_url: str, *, opening_items: str
+    admin_url: str, app_url: str, *, opening_items: str, enable: bool = True
 ) -> tuple[uuid.UUID, dict]:
-    """A tenant with a chart, an open December period and its configuration (run
-    as the owner), then ENABLED as ``app_user`` under FORCE RLS: the enable
-    command's tenant-row ``FOR UPDATE`` lock and its settings writes are exercised
-    with the application role's real privileges."""
+    """A tenant seeded ENTIRELY as ``app_user`` under FORCE RLS: only the tenant
+    row itself (a platform table) is inserted by the owner. The chart,
+    ``create_fiscal_year`` (the a3 regression: its tenant lock used to need UPDATE
+    on ``public.tenants``), the frozen settings, the rules and the enable command
+    all run with the application role's real privileges."""
     engine = create_engine(admin_url)
     tenant = uuid.uuid4()
     scope = TenantScope(tenant)
     ids: dict[str, str] = {}
-    with Session(engine) as db, db.begin():
-        db.execute(
+    with engine.begin() as conn:
+        conn.execute(
             text("INSERT INTO public.tenants (id,slug,name) VALUES (:i,:s,'Engine')"),
             {"i": tenant, "s": tenant.hex},
         )
+    engine.dispose()
+    app = create_engine(app_url)
+    with _as_app(app, tenant) as db:
         cats = {
             cls: create_account_category(
                 db,
@@ -206,19 +210,17 @@ def _seed_tenant(
                 idempotency_expires_at=None,
             )
         _save_rules(db, scope, ids)
-    engine.dispose()
-    app = create_engine(app_url)
-    with _as_app(app, tenant) as db:
-        set_posting_enabled(
-            db,
-            scope=scope,
-            command=SetPostingEnabled("billing", True, "go", "user:finance"),
-            catalogues=_registry(),
-            projection=_Projection(),
-            seal_sources={"billing": _Seals()},
-            idempotency_key=_key("enable"),
-            idempotency_expires_at=None,
-        )
+        if enable:
+            set_posting_enabled(
+                db,
+                scope=scope,
+                command=SetPostingEnabled("billing", True, "go", "user:finance"),
+                catalogues=_registry(),
+                projection=_Projection(),
+                seal_sources={"billing": _Seals()},
+                idempotency_key=_key("enable"),
+                idempotency_expires_at=None,
+            )
     app.dispose()
     return tenant, ids
 
@@ -241,9 +243,9 @@ def _save_rules(db: Session, scope: TenantScope, ids: dict, *, revenue: bool = T
     )
 
 
-def _rules(admin_url: str, tenant: uuid.UUID, ids: dict, *, revenue: bool) -> None:
-    engine = create_engine(admin_url)
-    with Session(engine) as db, db.begin():
+def _rules(app_url: str, tenant: uuid.UUID, ids: dict, *, revenue: bool) -> None:
+    engine = create_engine(app_url)
+    with _as_app(engine, tenant) as db:
         _save_rules(db, TenantScope(tenant), ids, revenue=revenue)
     engine.dispose()
 
@@ -373,11 +375,11 @@ def test_engine_end_to_end_under_force_rls(migrated_finance, specs) -> None:
 
     # one row poisoned while a second partition still posts: a trigger exception
     # inside a savepoint is rolled back, then the backoff UPDATE succeeds
-    _rules(admin_url, tenant, ids, revenue=False)
+    _rules(app_url, tenant, ids, revenue=False)
     a.receive(invoice("bad", "4", occurred="2026-12-03T10:00:00.000000Z"))
     a.receive(_other_partition("good", "5", "acct-0009"))
     assert a.row("bad")["waiting"] == "account_unmapped"
-    _rules(admin_url, tenant, ids, revenue=True)
+    _rules(app_url, tenant, ids, revenue=True)
     owner = create_engine(admin_url)
     with owner.begin() as conn:
         conn.execute(
@@ -501,4 +503,53 @@ def test_opening_seal_reevaluation_under_force_rls(migrated_finance, specs) -> N
     # the other tenant has no seal, no rows
     assert _Runner(app, other, [NOW]).count(PostingOpeningSeal) == 0
     assert _Runner(app, other, [NOW]).count(PostingIntakeRow) == 0
+    app.dispose()
+
+
+def _frozen(db: Session, tenant: uuid.UUID, key: str, value: str) -> str:
+    return set_frozen_posting_setting(
+        db,
+        scope=TenantScope(tenant),
+        command=SetFrozenPostingSetting(key, value, "concurrency", "user:finance"),
+        catalogues=_registry(),
+        idempotency_key=_key("frozen"),
+        idempotency_expires_at=None,
+    )
+
+
+def test_tenant_config_lock_is_shared_for_delivery_exclusive_for_config(
+    migrated_finance, specs
+) -> None:
+    from dotmac_accounting.service import _tenant_lock
+
+    admin_url, app_url = migrated_finance
+    tenant, _ = _seed_tenant(admin_url, app_url, opening_items="clearing", enable=False)
+    app = create_engine(app_url)
+    _assert_least_privilege(app, tenant)
+
+    # two shared holders (two concurrent deliveries) never block each other
+    with _as_app(app, tenant) as first, _as_app(app, tenant) as second:
+        _tenant_lock(first, tenant, shared=True)
+        second.execute(text("SET LOCAL lock_timeout='200ms'"))
+        _tenant_lock(second, tenant, shared=True)
+
+    # a configuration command waits for an in-flight delivery (it times out here),
+    # and succeeds once the delivery has committed
+    with _as_app(app, tenant) as delivery:
+        _tenant_lock(delivery, tenant, shared=True)
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            with _as_app(app, tenant) as config:
+                config.execute(text("SET LOCAL lock_timeout='200ms'"))
+                _frozen(config, tenant, "history_floor", "2001-01-01")
+    with _as_app(app, tenant) as config:
+        config.execute(text("SET LOCAL lock_timeout='200ms'"))
+        assert _frozen(config, tenant, "history_floor", "2001-01-01") == "2001-01-01"
+
+    # and a delivery waits for a configuration command in turn
+    with _as_app(app, tenant) as config:
+        _tenant_lock(config, tenant)
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            with _as_app(app, tenant) as delivery:
+                delivery.execute(text("SET LOCAL lock_timeout='200ms'"))
+                _tenant_lock(delivery, tenant, shared=True)
     app.dispose()

@@ -19,7 +19,7 @@ from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.models import Tenant
 from dotmac_kernel.transactions import conflict_savepoint
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -98,12 +98,37 @@ def _currency(value: str | None) -> str | None:
     return result
 
 
-def _tenant_lock(db: Session, tenant_id: UUID) -> None:
-    if (
-        db.scalar(select(Tenant.id).where(Tenant.id == tenant_id).with_for_update())
-        is None
-    ):
+TENANT_CONFIG_LOCK_NAMESPACE = "dotmac_accounting.tenant_config.v1"
+
+
+def _tenant_lock(db: Session, tenant_id: UUID, *, shared: bool = False) -> None:
+    """Serialise tenant-level configuration against intake delivery.
+
+    A transaction-scoped PostgreSQL advisory lock on a module-namespaced key,
+    never a row lock on ``public.tenants``: the kernel grants ``app_user`` only
+    SELECT there, and every row-locking clause (FOR UPDATE and FOR SHARE alike)
+    needs UPDATE privilege, so a row lock cannot run from a tenant route. Every
+    other Starter module serialises per tenant the same way.
+
+    * exclusive (default): configuration commands (enable, frozen settings, the
+      timing baseline, rules, ``create_fiscal_year``). It waits for in-flight
+      deliveries and blocks new ones until it commits.
+    * ``shared=True``: ``receive``. Deliveries never block each other.
+
+    It is taken first by both sides, so it adds no deadlock cycle; it is released
+    at commit or rollback (safe with pooled connections) and is a no-op off
+    PostgreSQL. The existence check is a plain SELECT (``app_user`` has SELECT).
+    """
+    if db.scalar(select(Tenant.id).where(Tenant.id == tenant_id)) is None:
         raise NotFound("tenant was not found")
+    bind = db.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+    function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+    db.execute(
+        text(f"SELECT {function}(hashtextextended(:key, 0))"),  # nosec B608
+        {"key": f"{TENANT_CONFIG_LOCK_NAMESPACE}:{tenant_id}"},
+    )
 
 
 def _flush_unique(db: Session, row: object, *, label: str) -> None:

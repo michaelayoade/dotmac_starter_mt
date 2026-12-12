@@ -1763,3 +1763,13 @@ def test_nit4_the_enable_guard_is_set_based_in_chunks(env: Env, monkeypatch) -> 
         env.enable(facts)
     assert exc.value.code == "source_before_projection_floor"
     assert "facts=1" in exc.value.detail
+
+
+def test_tenant_lock_checks_the_tenant_and_is_a_noop_off_postgres(env: Env) -> None:
+    from dotmac_accounting.contracts import NotFound
+    from dotmac_accounting.service import _tenant_lock
+
+    _tenant_lock(env.db, TENANT)  # exclusive: no-op on SQLite
+    _tenant_lock(env.db, TENANT, shared=True)  # shared: likewise
+    with pytest.raises(NotFound):
+        _tenant_lock(env.db, UUID(int=12345))

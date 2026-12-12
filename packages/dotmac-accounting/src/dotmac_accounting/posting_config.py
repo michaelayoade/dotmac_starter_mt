@@ -315,6 +315,9 @@ def save_posting_rules(
     owner = str(payload["owner"])
 
     def operation(session: Session) -> Mapping[str, object]:
+        from dotmac_accounting.service import _tenant_lock
+
+        _tenant_lock(session, tenant_id)  # exclusive: a configuration command
         rules = _normalise(command.rules)
         catalogue = catalogues.get(owner)
         validate_rules(session, tenant_id, rules, catalogue, tax_keys)
