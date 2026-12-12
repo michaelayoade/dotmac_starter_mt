@@ -8,6 +8,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 import pytest
+from dotmac_billing import models
 from dotmac_billing import opening_queries as cash_queries
 from dotmac_billing import opening_receivable_queries as ar_queries
 from dotmac_billing import service as s
@@ -23,7 +24,7 @@ from dotmac_billing.opening_window_queries import (
     get_opening_window_seal,
 )
 from dotmac_kernel.planes import ModulePlane
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.engine import make_url
 
 from tests import billing_opening_window_fixtures as window
@@ -227,6 +228,17 @@ def test_committed_seal_allows_only_fresh_authorized_linked_inverse(
             assert inverse.total_residual == original.total_residual
             if version == 2:
                 assert inverse.total_receivable == original.total_receivable
+            if plane == "tenant":
+                # GAP-7 B1: a post-seal unwind is admitted ``post_seal`` (a real
+                # Finance decision), never ``pre_seal`` or ``held_release``.
+                (consequence,) = ordinary.execute(
+                    select(models.PostingConsequence).where(
+                        models.PostingConsequence.posting_group_id
+                        == inverse.posting_group_id
+                    )
+                ).scalars()
+                assert consequence.disposition == "opening"
+                assert consequence.payload["opening"]["admission"] == "post_seal"
             ordinary.commit()
 
         _assert_authority_refusals(url, scope, plane, version, inverse_owner, unwind)

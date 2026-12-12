@@ -526,6 +526,47 @@ guards.
   `HeldOpeningHoldApprovalV1 | None` with a new last field `dual_control`.
 
 
+## Posting consequences (GAP-7 B1, unreleased a17)
+
+Billing states each accounting fact's economic meaning, never an account. In the
+fact's own transaction `_post_group` writes one **posting consequence**
+(`posting_consequences`, outbox type `billing.posting.consequence.v1`), an
+instance of accounting's `accounting.posting.consequence.v1` with `owner =
+billing`: role lines (`posting_catalogue.catalogue_data()`, published as data) in
+signed integer minor units under structural keys (`revenue_class`, `tax_code_id`
+else `treatment_code`, `destination` else `source`, `document_issued_on` on tax
+lines). Accounting alone maps roles to accounts, chooses the period and applies
+the output-tax timing setting; billing always emits both tax roles.
+
+- Dispositions: `post`; `no_posting` (`lines: []`, a stable reason); `opening`
+  (clearing-form lines plus an `opening` object; accounting applies
+  `opening_items`).
+- Settled-tax shares (`posting_tax_positions` / `posting_tax_movements`) are
+  billing's own derivation of each document's unsettled and settled tax (the ERP v2
+  cash-basis release formula, re-homed in `posting_vat`). They repair and correct
+  nothing and need no backfill; facts before this release have no consequence
+  (design 5.6: everything earlier is opening).
+- `AcceptSettlementV2` adds `cash_destination_ref`; V1 is unchanged.
+- `unprojected_fact_ids` is a read-only completeness check.
+- The pin of accounting's published schema digest lives only in `posting_pin`
+  (final `7b7c31ba...`); `tests/test_billing_posting_conformance.py` is its consumer
+  and its kit-backed tests run against accounting's kit (on main with #1225).
+- The restricted opening principal needs `SELECT, INSERT ON
+  mod_billing.posting_consequences` (tenant plane) in addition to the bi_0009
+  closure, granted by product provisioning before the upgrade (bi_0022 issues no
+  grant). Its paths touch no other new table.
+- `summarize_opening_seal(db, scope, *, window_ref)` is billing's read-only seal
+  summary (`OpeningSealSummaryV1`; `None` while unsealed or for another window): `pre_seal` consequences of the
+  window in `sequence` order chained with `summary_chain_digest`, plus the seal's
+  held partitions as ascending unique text. It structurally satisfies accounting's
+  `OpeningSealSummaryLike`; no import either way, and the source-port binding is the
+  composition's.
+- An opening message carries `{window_ref, admission}`: `pre_seal`, `post_seal`, or
+  `held_release` (only the hold-admission command, for a partition the seal lists
+  as held). Post-seal unwinds and inverses stay `post_seal`: a real Finance
+  decision.
+- The platform plane writes no consequence (the intake scope is a tenant).
+
 ## Final release and adoption gates
 
 The final serial publication train is Payroll a2 → Tax a7 → Billing a10.
