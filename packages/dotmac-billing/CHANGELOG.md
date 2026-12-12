@@ -86,6 +86,33 @@ no declarative home in this repository beyond the migration docstrings).
   accounting reverses the posted journal itself.
 - The accounting digest pin lives in `posting_pin` (final `7b7c31ba...`); its
   kit-backed tests run against accounting's kit (on main with #1225).
+- `bi_0023`: the opening receipt, window, capture, lot, basis and posting guards parse the
+  large `evidence` json once per trigger invocation (the ~23.5 MB manifest needed several GB
+  for one receipt INSERT), and the window UPDATE guard compares columns instead of
+  `to_jsonb(NEW/OLD)`. Every check keeps its meaning; receipts still embed the full manifest.
+  The seal and hold-admission guards (`guard_opening_hold_admission`,
+  `opening_closure_defects`) parse the large evidence once too.
+- Opening apply time: stored opening evidence (window, receipt, basis rows) is decoded
+  once per content digest instead of once per read, type hints and type shapes are cached
+  per class, and each decoded value validates its own subtree once. No validation is
+  removed: every distinct payload is still fully decoded and checked, and the digest is
+  recomputed on every read. No contract, digest or fingerprint changes.
+- Commit-time opening checks run once per group, from a private queue. The deferred row
+  triggers `check_[platform_]opening_account` / `check_[platform_]opening_posting` now only
+  enqueue `(transaction, kind, group)` into `opening_check_queue` (`platform_opening_check_queue`),
+  a table no application role has any privilege on (SECURITY DEFINER trigger functions with `search_path = pg_catalog, pg_temp` write it, and EXECUTE on them is revoked from PUBLIC); one
+  deferred constraint trigger on the queue runs the full, unchanged check
+  (`run_[platform_]opening_account_check` / `run_[platform_]opening_posting_check`) once per
+  group at COMMIT and deletes its entry first, so `SET CONSTRAINTS IMMEDIATE` followed by more
+  writes re-checks. Every refusal predicate is unchanged. The row triggers are now plain
+  `AFTER INSERT` triggers (still deferred on `documents` and `opening_historical_discharge_claims`,
+  whose group is only known at COMMIT), which keeps the order in which independent deferred
+  refusals are raised.
+- Opening apply time: decoded evidence and construction-time validation are scoped to one
+  apply call (`opening_apply_scope()` wraps a whole partition loop so the window decodes once;
+  the ERP CLI must wrap its loop in it); the just-written receipt is seeded into the decode
+  cache (the stored payload's digest is recomputed on read); equal manifests share one
+  fingerprint (pinned by a test against the canonical encoder).
 
 ## 0.1.0a16 — UNRELEASED
 

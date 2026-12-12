@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Callable
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from decimal import DecimalException, localcontext
 from typing import Any, TypeVar, cast
 from uuid import UUID
@@ -19,6 +21,7 @@ from dotmac_billing._opening_values import (
     cash_decimal_context,
     minor_units_of,
     money_from_minor,
+    validation_memo,
 )
 from dotmac_billing.engine import Effect, EffectLane, rebuild_position
 from dotmac_billing.errors import BillingRuleViolation
@@ -74,6 +77,57 @@ def _row(db: Session, scope: Scope, name: str, row_id: UUID) -> Any:
     return row
 
 
+#: Decoded evidence by (schema, normaliser, recomputed content digest), scoped to
+#: ONE apply run (``decode_scope``): a window or receipt is read several times per
+#: import and each read re-decoded the same ~23 MB manifest. Frozen values,
+#: content-keyed, and dropped when the scope exits, so a long-running worker
+#: never pins a manifest graph between runs. Outside a scope nothing is cached.
+_DECODED: ContextVar[OrderedDict[tuple[object, object, str], object] | None] = (
+    ContextVar("opening_decoded_evidence", default=None)
+)
+_DECODED_LIMIT = 4
+
+
+@contextmanager
+def decode_scope() -> Iterator[None]:
+    """Reuse decoded evidence within this scope; re-entering reuses the outer one."""
+    if _DECODED.get() is not None:
+        yield
+        return
+    token = _DECODED.set(OrderedDict())
+    try:
+        yield
+    finally:
+        _DECODED.reset(token)
+
+
+@contextmanager
+def opening_apply_scope() -> Iterator[None]:
+    """Scope for a whole opening apply run (the ERP CLI's loop over partitions).
+
+    Reuses decoded evidence (the window is identical for every partition) and
+    construction-time validation across every import made inside it, and drops
+    both on exit. A single ``import_opening_account_v2`` call opens its own scope
+    when none is active, so entering this is an optimisation, never a requirement.
+    """
+    with validation_memo(), decode_scope():
+        yield
+
+
+def seed_decoded(schema: object, payload: Any, decoded: object) -> None:
+    """Remember a value that was just encoded into ``payload`` (its stored form).
+
+    The next read of the row recomputes the digest of what was actually stored,
+    so a stored payload that differs from this one simply misses the cache.
+    """
+    cache = _DECODED.get()
+    if cache is None:
+        return
+    cache[(schema, None, fingerprint_of(payload))] = decoded
+    while len(cache) > _DECODED_LIMIT:
+        cache.popitem(last=False)
+
+
 def _decode_row(
     row: Any,
     schema: type[_T],
@@ -88,11 +142,30 @@ def _decode_row(
     hide tampering; it only supplies the explicit default for a missing key.
     """
     try:
-        if fingerprint_of(row[payload]) != row[digest]:
+        computed = fingerprint_of(row[payload])
+        if computed != row[digest]:
             raise ValueError("original opening digest disagrees")
+        # The digest was just recomputed from these very bytes, so equal digests
+        # mean equal payloads: a value decoded and validated from them is reused,
+        # never trusted from the row's own digest column. A changed payload (even
+        # with a recomputed digest) has a different key and is decoded afresh.
+        key = (schema, legacy, computed)
+        cache = _DECODED.get()
+        if cache is not None:
+            hit = cache.get(key)
+            if hit is not None:
+                cache.move_to_end(key)
+                return cast(_T, hit)
         value = row[payload] if legacy is None else legacy(row[payload])
-        with localcontext(cash_decimal_context()):
-            return cast(_T, _decode(value, schema))
+        # Each decoded value validates its own subtree once; parents must not
+        # re-walk children that just passed (O(depth x N) on a full manifest).
+        with localcontext(cash_decimal_context()), validation_memo():
+            decoded = _decode(value, schema)
+        if cache is not None:
+            cache[key] = decoded
+            while len(cache) > _DECODED_LIMIT:
+                cache.popitem(last=False)
+        return cast(_T, decoded)
     except (ValueError, TypeError, DecimalException) as exc:
         raise BillingRuleViolation(
             "opening_evidence_integrity", "stored opening evidence is invalid"

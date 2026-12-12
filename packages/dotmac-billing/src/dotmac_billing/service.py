@@ -37,6 +37,7 @@ from dotmac_billing._opening_values import (
     cash_decimal_context,
     minor_units_of,
     money_from_minor,
+    validation_memo,
 )
 from dotmac_billing._receivable_backing import resolve_receivable_backing
 from dotmac_billing.commands import (
@@ -176,12 +177,14 @@ from dotmac_billing.opening_hold_contracts import (
 from dotmac_billing.opening_queries import (
     _scoped,
     _table,
+    decode_scope,
     get_accounting_fact_v4,
     get_opening_cash_effect,
     get_opening_cash_lot,
     get_opening_cash_lot_position,
     get_opening_cash_target,
     get_opening_import_receipt,
+    seed_decoded,
 )
 from dotmac_billing.opening_receivable_contracts import (
     AccountingFactV5,
@@ -7245,6 +7248,11 @@ def _persist_opening_records(
             )
         )
         db.flush()
+        if isinstance(receipt, OpeningImportReceiptV2):
+            # The read-back of this very row decodes the same stored payload; the
+            # digest of what was stored is recomputed on read, so this only saves
+            # decoding a ~23 MB manifest we just built.
+            seed_decoded(OpeningImportReceiptV2, payload, receipt)
     for lot in lots:
         if lot.scope != scope or lot.posting_group_id != group_id:
             raise BillingRuleViolation(
@@ -9549,6 +9557,34 @@ def import_opening_account_v2(
 
 
 def _import_opening_account_v2(
+    db: Session,
+    *,
+    scope: Scope,
+    command: ImportOpeningAccountV2,
+    verifier: OpeningAccountImportVerifierV2 | None,
+    operation_scope: str,
+    fingerprint: str | None,
+    admit: Callable[[Session, OpeningImportVerificationV2], object],
+    after_import: Callable[[Session, OpeningImportReceiptV2], None] | None,
+    held_release: bool = False,
+) -> OpeningImportReceiptV2:
+    """One apply: decoded evidence and construction-time validation are reused
+    within the call (and dropped on return); no check is skipped."""
+    with decode_scope(), validation_memo():
+        return _import_opening_account_v2_body(
+            db,
+            scope=scope,
+            command=command,
+            verifier=verifier,
+            operation_scope=operation_scope,
+            fingerprint=fingerprint,
+            admit=admit,
+            after_import=after_import,
+            held_release=held_release,
+        )
+
+
+def _import_opening_account_v2_body(
     db: Session,
     *,
     scope: Scope,

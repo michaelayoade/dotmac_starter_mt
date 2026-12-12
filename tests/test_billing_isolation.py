@@ -116,6 +116,9 @@ ONLINE_MUTABLE_TABLES = frozenset({"documents", "document_artifacts"})
 
 def _expected_online_privileges(table_name: str) -> frozenset[str]:
     base_name = table_name.removeprefix("platform_")
+    if base_name == "opening_check_queue":
+        # bi_0023: private to the SECURITY DEFINER commit-time check; no role has any.
+        return frozenset()
     privileges = {"SELECT", "INSERT"}
     if base_name in {
         "opening_windows",

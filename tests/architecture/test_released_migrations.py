@@ -9528,7 +9528,10 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # withholding releases) shipped in a14 (tagged) and is frozen. `bi_0021`
     # (R8 opening late items) is a15's, editable until a15 is tagged.
     # `bi_0022` (GAP-7 B1 posting projection) is a17's, editable until a17 is tagged.
-    "dotmac-billing": frozenset({"bi_0022_posting_projection.py"}),
+    # `bi_0023` (opening guards parse large evidence once) is also a17's.
+    "dotmac-billing": frozenset(
+        {"bi_0022_posting_projection.py", "bi_0023_opening_parse_once.py"}
+    ),
     # `cl_0002` adds the per-account access hold (a3); editable until a3 is tagged.
     "dotmac-collections": frozenset(),
     "dotmac-fulfillment": frozenset(),
