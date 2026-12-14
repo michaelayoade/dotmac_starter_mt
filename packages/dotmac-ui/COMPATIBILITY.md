@@ -58,9 +58,30 @@ deprecation cycle**.
 | `dotmac_ui.contract` | `UI_CONTRACT_VERSION`, `SUPPORTED_UI_CONTRACT_VERSIONS`, `TOKEN_PREFIX`, `CLASS_PREFIX`, `DATA_ATTRIBUTE_PREFIX`, `PUBLISHED_COMPONENT_CLASSES`, `THEME_ATTRIBUTE`, `DARK_THEME_SELECTORS`, `ACCESSIBILITY_TARGET` |
 | `dotmac_ui.tokens` | `DesignToken`, `TOKENS`, `TOKENS_BY_NAME`, `CATEGORIES`, `MODES`, `RAMP_STEPS`, `SEMANTIC_INTENTS`, `ACTION_INTENTS`, `ACTION_STATES`, `REDUCED_MOTION_DURATION`, `token`, `tokens_in`, `token_names`, `variable_names`, `css_variable`, `resolve_color`, `reference_target`, `declarations`, `iter_categories`, `COLOUR_CATEGORIES`, `CHANNEL_SUFFIX`, `colour_tokens`, `channel_variable` |
 | `dotmac_ui.theme` | `bootstrap_script`, `set_theme_script`, `THEME_STORAGE_KEY`, `THEME_VALUES`, `DEFAULT_THEME` (pre-paint theme selection; returns source, not a `<script>` tag, so the host owns the CSP nonce) |
-| `dotmac_ui.assets` | `static_dir`, `stylesheet_path`, `stylesheet_url`, `manifest_path`, `asset_manifest`, `asset_digest`, `STYLESHEET_RELPATH`, `MANIFEST_RELPATH`, `ASSET_NAMESPACE`, `DIGEST_LENGTH` |
+| `dotmac_ui.assets` | `static_dir`, `stylesheet_path`, `stylesheet_url`, `table_columns_url`, `manifest_path`, `asset_manifest`, `asset_digest`, `STYLESHEET_RELPATH`, `TABLE_COLUMNS_RELPATH`, `MANIFEST_RELPATH`, `ASSET_NAMESPACE`, `DIGEST_LENGTH` |
 | `dotmac_ui.a11y` | `ACCESSIBILITY_TARGET`, `TEXT_CONTRAST_MINIMUM`, `NON_TEXT_CONTRAST_MINIMUM`, `ContrastRequirement`, `ContrastFailure`, `CONTRAST_REQUIREMENTS`, `check_contrast`, `token_contrast`, `contrast_ratio`, `relative_luminance` |
-| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `component_classes` |
+| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `TABLE_COLUMN_PICKER`, `component_classes` |
+
+### Table column picker
+
+`TABLE_COLUMN_PICKER` publishes the inert `table_column_picker(table_id,
+label)` macro. A host marks the matching table with `data-dmui-table` and loads
+the self-hosted `table_columns_url()` script. The component reads the table's
+rendered headers as its available columns; a host can set `data-dmui-column`
+and `data-dmui-label` on headers when labels are repeated or changed. Mark an
+essential control column with `data-dmui-fixed`; empty and Action/Actions/Set
+headers are fixed automatically. All other columns are selectable.
+
+The first five data columns and fixed controls are shown by default. A wider
+selection enables horizontal scrolling. Choices use browser local storage,
+scoped by the host's `data-dmui-table-scope` on `<body>` and the table id. A
+host may set `data-dmui-table-preferences-prefix` on `<body>` to a same-origin
+authenticated JSON endpoint prefix; the script reads `GET <prefix><table_id>`
+and saves `POST <prefix><table_id>` with `visible_columns`. The host supplies
+CSRF protection. The starter's staff portal uses this seam to synchronize
+preferences across devices; its platform operator tables remain browser local.
+The script reruns after HTMX swaps. It does not alter the host's search,
+filter, pagination, data query, or permission policy.
 
 The whole of that surface is also re-exported at the top level, and there is no
 DB-touching subset to keep out of it: `import dotmac_ui` has no side effect

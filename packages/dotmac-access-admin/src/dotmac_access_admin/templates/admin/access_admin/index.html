@@ -11,7 +11,9 @@
   <input type="search" name="q" value="{{ q }}" placeholder="Search name or email" style="padding:var(--dmui-space-xs) var(--dmui-space-sm); border:1px solid var(--dmui-border-default); border-radius:var(--dmui-radius-md); background:var(--dmui-surface-primary); color:var(--dmui-text-primary);">
   <button type="submit" style="border-radius:var(--dmui-radius-lg); background:var(--dmui-action-primary-default); color:var(--dmui-action-primary-on); padding:var(--dmui-space-xs) var(--dmui-space-md); border:none; font-size:var(--dmui-font-size-sm); cursor:pointer;">Search</button>
 </form>
-<table style="width:100%; font-size:var(--dmui-font-size-sm);">
+{% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+{{ table_column_picker("admin-access-admin-index") }}
+<table data-dmui-table="admin-access-admin-index" style="width:100%; font-size:var(--dmui-font-size-sm);">
   <thead><tr><th align="left">Name</th><th align="left">Email</th><th align="left">Roles</th><th align="left">Status</th></tr></thead>
   <tbody>
   {% for u in users %}

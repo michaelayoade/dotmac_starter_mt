@@ -1,0 +1,14 @@
+{# A host imports this macro and marks the matching table with data-dmui-table=table_id. #}
+{% macro table_column_picker(table_id="table", label="Columns") %}
+<div class="dmui-table-column-picker" data-dmui-table-picker="{{ table_id }}">
+  <details class="dmui-table-column-picker__details">
+    <summary class="dmui-table-column-picker__trigger">{{ label }}</summary>
+    <fieldset class="dmui-table-column-picker__options" aria-label="Visible columns">
+      <legend class="dmui-table-column-picker__legend">Visible columns</legend>
+      <div class="dmui-table-column-picker__list" data-dmui-table-picker-list></div>
+      <button class="dmui-table-column-picker__reset" type="button" data-dmui-table-reset>Reset to default</button>
+      <span class="dmui-table-column-picker__status" role="status" aria-live="polite" data-dmui-table-status></span>
+    </fieldset>
+  </details>
+</div>
+{% endmacro %}

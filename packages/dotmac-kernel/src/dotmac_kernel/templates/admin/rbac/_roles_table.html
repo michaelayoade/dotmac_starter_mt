@@ -10,7 +10,9 @@
 {% from "dotmac_ui/components/empty_state.html" import empty_state %}
 
 <div class="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-    <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
+    {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+    {{ table_column_picker("admin-rbac-roles-table") }}
+    <table data-dmui-table="admin-rbac-roles-table" class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
         {{ table_header([
             {"label": "Name"},
             {"label": "Slug"},

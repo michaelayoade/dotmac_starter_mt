@@ -584,6 +584,7 @@ class SurfaceContext:
     navigation: tuple[ResolvedWebNavItem, ...]
     stylesheets: tuple[str, ...]
     ui_contract_version: int | None
+    scripts: tuple[str, ...] = ()
     login_path: str | None = None
     landing_path: str | None = None
     logout_path: str | None = None

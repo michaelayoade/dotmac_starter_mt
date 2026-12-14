@@ -45,12 +45,14 @@ from dotmac_ui.assets import (
     MANIFEST_RELPATH,
     STYLESHEET_RELPATH,
     TAILWIND_PRESET_RELPATH,
+    TABLE_COLUMNS_RELPATH,
     asset_digest,
     asset_manifest,
     static_dir,
     stylesheet_path,
     stylesheet_url,
     tailwind_preset_path,
+    table_columns_url,
 )
 from dotmac_ui.brand import (
     BrandOverride,
@@ -70,6 +72,7 @@ from dotmac_ui.components import (
     METRIC_CARD,
     NOTICE_BANNER,
     NOTIFICATION_TOAST,
+    TABLE_COLUMN_PICKER,
     TEMPLATE_NAMESPACE,
     ComponentContract,
     component_classes,
@@ -113,7 +116,7 @@ from dotmac_ui.tokens import (
 #: `test_declared_version_matches_pyproject` — `importlib.metadata` is not used
 #: because the package must be importable straight from a source checkout (an
 #: air-gapped or vendored consumer) where no distribution is installed.
-__version__: Final[str] = "0.1.0a9"
+__version__: Final[str] = "0.1.0a10"
 
 #: Public submodules. `from dotmac_ui.<module> import X` is supported for any
 #: `X` in that module's `__all__`.
@@ -164,12 +167,14 @@ __all__ = [
     "NON_TEXT_CONTRAST_MINIMUM",
     "NOTICE_BANNER",
     "NOTIFICATION_TOAST",
+    "TABLE_COLUMN_PICKER",
     "PUBLISHED_COMPONENT_CLASSES",
     "SEMANTIC_INTENTS",
     "STYLESHEET_RELPATH",
     "SUPPORTED_MODULES",
     "SUPPORTED_UI_CONTRACT_VERSIONS",
     "TAILWIND_PRESET_RELPATH",
+    "TABLE_COLUMNS_RELPATH",
     "TEMPLATE_NAMESPACE",
     "TEXT_CONTRAST_MINIMUM",
     "THEME_ATTRIBUTE",
@@ -196,6 +201,7 @@ __all__ = [
     "stylesheet_path",
     "stylesheet_url",
     "tailwind_preset_path",
+    "table_columns_url",
     "template_dir",
     "token",
     "token_contrast",

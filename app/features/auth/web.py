@@ -1,4 +1,4 @@
-"""Auth's web (cookie) surface: `GET/POST /admin/login` + `POST /admin/logout`.
+"""Auth's web (cookie) surface: login, logout, and own table preferences.
 
 Relocated here from `app.features.web.web` per Task 3 review's required fix
 (see `.superpowers/sdd/task-3-report.md`'s fix note) — login/logout are
@@ -31,7 +31,7 @@ assertion would be testing the wrong thing here.
 
 No direct database-query calls in this file (see
 `tests/architecture/test_thin_wrappers.py`) — thin-wrapper rule; all of
-that lives in `app.features.auth.service`.
+that lives in `app.features.auth.service` or `table_preferences`.
 """
 
 from __future__ import annotations
@@ -41,19 +41,24 @@ from urllib.parse import quote
 from dotmac_kernel.branding import get_request_branding
 from dotmac_kernel.config import settings
 from dotmac_kernel.deps import get_db, require_tenant
-from dotmac_kernel.models import Tenant
+from dotmac_kernel.models import Party, Tenant
 from dotmac_kernel.templating import render
-from dotmac_kernel.web_deps import is_secure_request, safe_next_url
+from dotmac_kernel.web_deps import (
+    is_secure_request,
+    require_web_permission,
+    safe_next_url,
+)
 from dotmac_kernel.web_surfaces import (
     BrowserSessionPolicy,
     WebSurfaceError,
     current_session_policy,
 )
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.features.auth import service as auth_service
+from app.features.auth import service as auth_service, table_preferences
+from app.features.auth.schemas import TableColumnsRequest
 
 router = APIRouter(prefix="/admin", tags=["web"])
 
@@ -195,6 +200,45 @@ def logout(
     # as `login_submit`'s identical header above.
     response.headers["HX-Redirect"] = destination
     return response
+
+
+@router.get("/table-columns/{table_key}")
+def get_table_columns(
+    table_key: str,
+    db: Session = Depends(get_db),
+    tenant: Tenant = Depends(require_tenant),
+    party: Party = Depends(require_web_permission("web.portal.staff.access")),
+) -> JSONResponse:
+    return JSONResponse(
+        {
+            "visible_columns": table_preferences.read_selection(
+                db, tenant_id=tenant.id, party_id=party.id, table_key=table_key
+            )
+        },
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.post("/table-columns/{table_key}")
+def save_table_columns(
+    table_key: str,
+    payload: TableColumnsRequest,
+    db: Session = Depends(get_db),
+    tenant: Tenant = Depends(require_tenant),
+    party: Party = Depends(require_web_permission("web.portal.staff.access")),
+) -> JSONResponse:
+    return JSONResponse(
+        {
+            "visible_columns": table_preferences.write_selection(
+                db,
+                tenant_id=tenant.id,
+                party_id=party.id,
+                table_key=table_key,
+                visible_columns=payload.visible_columns,
+            )
+        },
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 __all__ = ["router"]

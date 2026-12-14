@@ -5,7 +5,11 @@
 {% block admin_content %}
 <div style="max-width:56rem;">
   {{ ui.heading("Feature flags") }}
-  <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
+  {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+  {{ table_column_picker("admin-settings-admin-flags") }}
+  <table data-dmui-table="admin-settings-admin-flags" style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
+    <thead><tr><th scope="col">Flag</th><th scope="col">Default</th><th scope="col">Owner</th></tr></thead>
+    <tbody>
     {% for r in rows %}
     <tr style="border-bottom:1px solid var(--dmui-border-default);">
       <td style="padding:var(--dmui-space-sm);"><code>{{ r.spec.code }}</code><br>
@@ -14,6 +18,7 @@
       <td style="padding:var(--dmui-space-sm);">{{ ui.badge(r.spec.owner) }}</td>
     </tr>
     {% endfor %}
+    </tbody>
   </table>
 </div>
 {% endblock %}

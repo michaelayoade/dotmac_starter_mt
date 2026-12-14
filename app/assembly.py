@@ -298,4 +298,6 @@ assembly = ProductAssemblySpec(
     # Template Studio: that module authors notification content; it owns no
     # brand precedence, token generation or stylesheet delivery.
     stylesheets=_presentation_stylesheets(_DISABLED_MODULES),
+    scripts=(dotmac_ui.table_columns_url(),),
+    table_preferences_prefix="/admin/table-columns/",
 )

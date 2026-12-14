@@ -267,6 +267,30 @@ NOTIFICATION_TOAST: Final[ComponentContract] = ComponentContract(
     ),
 )
 
+TABLE_COLUMN_PICKER: Final[ComponentContract] = ComponentContract(
+    template="dotmac_ui/components/table_column_picker.html",
+    macro="table_column_picker",
+    parameters=("table_id", "label"),
+    classes=frozenset(
+        {
+            "dmui-table-column-picker",
+            "dmui-table-column-picker__details",
+            "dmui-table-column-picker__trigger",
+            "dmui-table-column-picker__options",
+            "dmui-table-column-picker__legend",
+            "dmui-table-column-picker__list",
+            "dmui-table-column-picker__option",
+            "dmui-table-column-picker__checkbox",
+            "dmui-table-column-picker__name",
+            "dmui-table-column-picker__reset",
+            "dmui-table-column-picker__status",
+            "dmui-table-scroll",
+            "dmui-table",
+            "dmui-table--wide",
+        }
+    ),
+)
+
 #: Every component this contract version publishes.
 COMPONENTS: Final[tuple[ComponentContract, ...]] = (
     EMPTY_STATE,
@@ -277,6 +301,7 @@ COMPONENTS: Final[tuple[ComponentContract, ...]] = (
     NOTICE_BANNER,
     DASHBOARD_LINE_CHART,
     NOTIFICATION_TOAST,
+    TABLE_COLUMN_PICKER,
 )
 
 
@@ -306,6 +331,7 @@ __all__ = [
     "METRIC_CARD",
     "NOTICE_BANNER",
     "NOTIFICATION_TOAST",
+    "TABLE_COLUMN_PICKER",
     "TEMPLATE_NAMESPACE",
     "ComponentContract",
     "component_classes",

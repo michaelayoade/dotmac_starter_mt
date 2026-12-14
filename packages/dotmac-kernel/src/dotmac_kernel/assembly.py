@@ -296,6 +296,13 @@ class ProductAssemblySpec:
     # serves assets from a CDN-less external mount can point here instead.
     # Ignored entirely when `web_enabled` is False (no HTML surface, no <head>).
     stylesheets: Sequence[str] = ()
+    # Optional self-hosted browser scripts from the assembly's presentation
+    # packages. Like stylesheets, these are anonymous URLs to the kernel.
+    scripts: Sequence[str] = ()
+    # Optional same-origin endpoint prefix for user table display preferences.
+    # The owning assembly supplies the guarded route; the kernel stores no
+    # preference and knows no product-specific URL.
+    table_preferences_prefix: str | None = None
     # The assembly's own Alembic version directory (composed with the kernel
     # base migrations via `version_locations`). Consumed by the assembly's
     # Alembic config, not by `create_app`; carried here for a complete spec.
@@ -370,6 +377,7 @@ class ProductAssemblySpec:
             self, "packaged_template_dirs", tuple(self.packaged_template_dirs)
         )
         object.__setattr__(self, "stylesheets", tuple(self.stylesheets))
+        object.__setattr__(self, "scripts", tuple(self.scripts))
 
 
 __all__ = [

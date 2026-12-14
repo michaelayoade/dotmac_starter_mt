@@ -5,7 +5,11 @@
 {% block admin_content %}
 <div style="max-width:56rem;">
   {{ ui.heading(domain) }}
-  <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
+  {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+  {{ table_column_picker("admin-settings-admin-domain") }}
+  <table data-dmui-table="admin-settings-admin-domain" style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
+    <thead><tr><th scope="col">Setting</th><th scope="col">Value</th><th scope="col">Source</th><th scope="col" data-dmui-fixed>Actions</th></tr></thead>
+    <tbody>
     {% for item in items %}
     <tr style="border-bottom:1px solid var(--dmui-border-default);">
       <td style="padding:var(--dmui-space-sm);">
@@ -29,6 +33,7 @@
       </td>
     </tr>
     {% endfor %}
+    </tbody>
   </table>
 </div>
 {% endblock %}

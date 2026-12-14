@@ -35,3 +35,7 @@ class CurrentUserResponse(BaseModel):
     first_name: str
     last_name: str
     tenant_id: UUID
+
+
+class TableColumnsRequest(BaseModel):
+    visible_columns: list[str] = Field(min_length=1, max_length=128)

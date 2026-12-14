@@ -48,7 +48,9 @@
 
   <div class="comms-card">
     {% if rows %}
-    <table class="comms-table">
+    {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+    {{ table_column_picker("admin-comms-suppressions") }}
+    <table data-dmui-table="admin-comms-suppressions" class="comms-table">
       <thead>
         <tr>
           <th scope="col">Address</th>

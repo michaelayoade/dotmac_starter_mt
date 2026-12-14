@@ -4,7 +4,9 @@
 {% block admin_content %}
 <h1 style="font-size:var(--dmui-font-size-xl); font-weight:var(--dmui-font-weight-semibold); color:var(--dmui-text-primary); margin-bottom:var(--dmui-space-lg);">Roles</h1>
 {% if error %}<div role="alert" style="margin-bottom:var(--dmui-space-md); padding:var(--dmui-space-sm) var(--dmui-space-md); border:1px solid var(--dmui-status-negative-border); background:var(--dmui-status-negative-surface); color:var(--dmui-status-negative-foreground); border-radius:var(--dmui-radius-md); font-size:var(--dmui-font-size-sm);">{{ error }}</div>{% endif %}
-<table style="width:100%; font-size:var(--dmui-font-size-sm);">
+{% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+{{ table_column_picker("admin-access-admin-roles") }}
+<table data-dmui-table="admin-access-admin-roles" style="width:100%; font-size:var(--dmui-font-size-sm);">
   <thead><tr><th align="left">Slug</th><th align="left">Name</th><th align="left">Kind</th><th align="left">Holders</th><th align="left">Permissions</th></tr></thead>
   <tbody>
   {% for r in roles %}

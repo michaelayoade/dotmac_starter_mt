@@ -34,7 +34,13 @@
 
     {% block head %}{% endblock %}
 </head>
-<body class="min-h-screen bg-[var(--dmui-surface-background)] text-[var(--dmui-text-primary)] antialiased">
+{% set table_actor = request.state.facet_principal if request is defined and request.state.facet_principal is defined else none %}
+{% set table_tenant = request.state.tenant if request is defined and request.state.tenant is defined else none %}
+{% set table_preferences_prefix = request.app.state.table_preferences_prefix if request is defined and request.app.state.table_preferences_prefix is defined else none %}
+{# The host supplies this route; the UI package knows only the URL contract. #}
+<body class="min-h-screen bg-[var(--dmui-surface-background)] text-[var(--dmui-text-primary)] antialiased"
+      data-dmui-table-scope="{{ (table_tenant.id | string if table_tenant else 'platform') ~ ':' ~ (table_actor.subject_id | string if table_actor else 'browser') }}"
+      {% if table_actor and table_tenant and table_preferences_prefix %}data-dmui-table-preferences-prefix="{{ table_preferences_prefix }}"{% endif %}>
     <script src="{{ static_asset_url('/static/js/htmx.min.js') }}"></script>
 
     <!-- CSRF header bridge — see static/js/csrf.js. Native forms carry the
@@ -51,5 +57,6 @@
          'self' without 'unsafe-inline' (Task 5). The toast bridge that used
          to live here is in static/js/components.js. -->
     {% block scripts %}{% endblock %}
+    {% for src in extra_scripts %}<script defer src="{{ src }}"></script>{% endfor %}
 </body>
 </html>

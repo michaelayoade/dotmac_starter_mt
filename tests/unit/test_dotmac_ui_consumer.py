@@ -58,6 +58,14 @@ def test_the_reference_assembly_declares_the_design_system() -> None:
         dotmac_ui.stylesheet_url(),
         "/branding/theme.css",
     )
+    assert assembly.scripts == (dotmac_ui.table_columns_url(),)
+
+
+def test_the_static_mount_serves_the_column_picker_script() -> None:
+    with TestClient(app) as client:
+        response = client.get(f"/static/{dotmac_ui.TABLE_COLUMNS_RELPATH}")
+    assert response.status_code == 200
+    assert "resolveSelection" in response.text
 
 
 def test_disabling_presentation_removes_its_dynamic_link_not_ui_defaults() -> None:

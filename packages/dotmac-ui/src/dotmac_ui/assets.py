@@ -68,6 +68,7 @@ MANIFEST_RELPATH: Final[str] = f"{ASSET_NAMESPACE}/manifest.json"
 #: consumer's `tailwind.config.js`, never served to a browser, so a
 #: cache-busting digest would only make the import path churn.
 TAILWIND_PRESET_RELPATH: Final[str] = f"{ASSET_NAMESPACE}/tailwind-preset.js"
+TABLE_COLUMNS_RELPATH: Final[str] = f"{ASSET_NAMESPACE}/table-columns.js"
 
 #: Length of the truncated sha256 used as the cache-busting token.
 DIGEST_LENGTH: Final[int] = 12
@@ -125,6 +126,15 @@ def stylesheet_url(mount: str = "/static") -> str:
     return f"{prefix}/{STYLESHEET_RELPATH}?v={asset_digest()}"
 
 
+def table_columns_url(mount: str = "/static") -> str:
+    """The packaged column-picker script, with a content digest."""
+    prefix = "/" + mount.strip("/") if mount.strip("/") else ""
+    return (
+        f"{prefix}/{TABLE_COLUMNS_RELPATH}"
+        f"?v={asset_digest(TABLE_COLUMNS_RELPATH)}"
+    )
+
+
 def asset_manifest() -> dict[str, object]:
     """The published manifest as a dict (contract version, package version, and
     every asset's path + digest + byte size)."""
@@ -137,6 +147,7 @@ __all__ = [
     "MANIFEST_RELPATH",
     "STYLESHEET_RELPATH",
     "TAILWIND_PRESET_RELPATH",
+    "TABLE_COLUMNS_RELPATH",
     "asset_digest",
     "asset_manifest",
     "manifest_path",
@@ -144,4 +155,5 @@ __all__ = [
     "stylesheet_path",
     "stylesheet_url",
     "tailwind_preset_path",
+    "table_columns_url",
 ]

@@ -1,14 +1,19 @@
 {
   "assets": [
     {
-      "bytes": 43446,
+      "bytes": 45786,
       "path": "dotmac-ui/dotmac-ui-1.css",
-      "sha256": "ab1bd7808d2aadc39b5bec1d5f629e68e0b226afda1b981fa587e1d1be291034"
+      "sha256": "33181e927dba422ff79ffbfec2d37b984a6656d84d24f95f0cfb57d1c44d2b52"
+    },
+    {
+      "bytes": 8559,
+      "path": "dotmac-ui/table-columns.js",
+      "sha256": "6ae393cdd15e965bb02f900921521496fd5e69c9b5074658a4e2f951fbea07c7"
     }
   ],
   "name": "dotmac-ui",
   "token_count": 192,
   "token_prefix": "--dmui-",
   "ui_contract_version": 1,
-  "version": "0.1.0a9"
+  "version": "0.1.0a10"
 }

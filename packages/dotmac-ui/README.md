@@ -51,6 +51,23 @@ host's Jinja loader and import from the namespaced path:
 Jinja remains the host's dependency; installing `dotmac-ui` does not install a
 template engine.
 
+For a table with user-selectable columns, load `dotmac_ui.table_columns_url()`
+as a deferred script, then give the picker and table the same stable key:
+
+```jinja
+{% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+{{ table_column_picker("customer-invoices") }}
+<table data-dmui-table="customer-invoices">
+  <thead><tr><th>Invoice</th><th>Amount</th><th data-dmui-fixed>Actions</th></tr></thead>
+  <tbody>...</tbody>
+</table>
+```
+
+The first five data columns and action controls are visible initially. Users
+can choose any other column. The starter staff portal also saves the choice
+per tenant and user, so it follows them across devices. The host still owns
+server paging, queries, filtering, authorization, and lazy loading.
+
 The provider-neutral map frame is also inert template data:
 
 ```jinja

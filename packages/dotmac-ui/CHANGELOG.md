@@ -7,6 +7,26 @@ separate axis from the package version. Pre-1.0 (`0.x`, incl. this alpha) the
 surface is still settling — a `0.MINOR` bump may carry breaking changes, each
 called out here.
 
+## 0.1.0a10 — 2026-12-14
+
+`UI_CONTRACT_VERSION` stays **1**. The new table column picker is additive.
+
+### Added
+
+- An inert `table_column_picker` macro, a self-hosted browser script, and
+  token-styled controls. A table declares one stable key; its rendered headers
+  provide all available choices. The first five data columns and any action
+  columns are visible by default. Additional choices create horizontal overflow.
+- Browser-local preference keys include the host-provided tenant and actor
+  scope. A host can supply an authenticated preference endpoint for cross-device
+  synchronization. HTMX swaps reapply the selection immediately.
+
+### Evidence
+
+- The Sub grid and its separate legacy table configuration path were audited
+  in `docs/inventories/table-controls.md`. Starter is the reference consumer;
+  the Sub cutover remains separately authorized work.
+
 ## 0.1.0a9 — 2026-10-17
 
 `UI_CONTRACT_VERSION` stays **1**. This additive release publishes the
