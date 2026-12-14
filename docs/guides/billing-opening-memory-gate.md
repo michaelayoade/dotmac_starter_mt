@@ -154,10 +154,10 @@ Postgres 16 capped at 2 GiB, run of 2026-12-12.
 CI CPU ceilings are expressed relative to a calibration run in the same job (client:
 a stdlib-only dataclass/json/hashlib workload with no dotmac code, so a regression in
 the code under test cannot move it; backend: hashing and jsonb parsing in SQL), because identical code cost 5.4 s and 7.6 s of client CPU on two hosted runs.
-The baseline ratios are recorded in the test: client 4.1 and backend 1.8 (hosted
-measurements 4.07/4.03 and 1.77/1.74; local arm64 4.3 and 1.2, which differ because
-the calibration is a different mix of work, so the ceilings apply to hosted CI only);
-the ceiling is 1.3x.
+The baseline ratios are recorded in the test: client 5.9 (hosted measurements 5.86 and
+5.25 with the stdlib-only calibration) and backend 1.8 (hosted 1.74-1.81, one run
+2.17); local arm64 gives about 7.2 and 1.1, because the calibration is a different
+mix of work, so the ceilings apply to hosted CI only. The ceiling is 1.3x.
 
 ### Cost of the `search_path` pin on `opening_[platform_]invoice_room_at`
 

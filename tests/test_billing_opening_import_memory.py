@@ -79,9 +79,9 @@ WINDOW_HOURS = 10.0
 # CPU model and load differ. So each cost is divided by a fixed CPU workload run in the
 # same job (client: stdlib-only dataclass, json and hashlib work with no dotmac_*
 # code; backend: parsing and hashing in SQL), and the ceiling is 1.3x the recorded ratio. Baselines are ratios.
-CLIENT_COST_BASELINE: float | None = None  # re-record: stdlib-only calibration (M-3)
+CLIENT_COST_BASELINE: float | None = 5.9  # stdlib-only calibration; hosted 5.86, 5.25
 BACKEND_COST_BASELINE: float | None = (
-    1.8  # steady backend CPU / calibration (hosted 1.77, 1.74)
+    1.8  # steady backend CPU / calibration (hosted 1.74-1.81; one run 2.17)
 )
 CPU_CEILING_FACTOR = 1.3
 # F6 plan count of held partitions when known; until then the run reports the
