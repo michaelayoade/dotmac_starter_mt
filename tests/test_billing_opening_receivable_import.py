@@ -3187,16 +3187,38 @@ def test_v5_sql_duplicate_arrays_cannot_omit_actual_sources_with_matching_outbox
             item for item in actual_events if item.payload["fact_id"] == str(row["id"])
         ]
         assert len(matching) == 1
+        # bi_0023: the completeness check is queued by an enqueue trigger on the data
+        # table and run by a DEFERRABLE INITIALLY DEFERRED trigger on the private
+        # queue. Both halves must exist; either alone would not defer the check.
+        queue = "mod_billing." + (
+            "opening_check_queue"
+            if plane == "tenant"
+            else "platform_opening_check_queue"
+        )
         assert (
             db.scalar(
                 text(
-                    "SELECT count(*) FROM pg_trigger "
-                    "WHERE tgrelid=CAST(:table AS regclass) "
-                    "AND tgdeferrable AND tginitdeferred"
+                    "SELECT count(*) FROM pg_trigger g "
+                    "JOIN pg_proc p ON p.oid = g.tgfoid "
+                    "WHERE g.tgrelid = CAST(:table AS regclass) AND NOT g.tgisinternal "
+                    "AND p.proname IN ('check_opening_account', "
+                    "'check_platform_opening_account', 'check_opening_posting', "
+                    "'check_platform_opening_posting')"
                 ),
                 {"table": f"mod_billing.{table.name}"},
             )
             > 0
+        )
+        assert (
+            db.scalar(
+                text(
+                    "SELECT count(*) FROM pg_trigger "
+                    "WHERE tgrelid = CAST(:queue AS regclass) AND NOT tgisinternal "
+                    "AND tgdeferrable AND tginitdeferred"
+                ),
+                {"queue": queue},
+            )
+            == 2
         )
         if attack != "positive":
             key = {

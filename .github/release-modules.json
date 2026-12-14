@@ -533,6 +533,7 @@
           "dotmac_billing/migrations/versions/bi_0007_opening_cash.py",
           "dotmac_billing/models.py",
           "dotmac_billing/migrations/versions/bi_0022_posting_projection.py",
+          "dotmac_billing/migrations/versions/bi_0023_opening_parse_once.py",
           "dotmac_billing/posting_catalogue.py",
           "dotmac_billing/posting_contract.py",
           "dotmac_billing/posting_pin.py",
