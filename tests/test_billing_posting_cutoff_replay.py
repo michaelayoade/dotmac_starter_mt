@@ -781,11 +781,11 @@ def test_d5_conflicting_retry_never_mutates_the_original_consequence_pg(plain):
         key = str(uuid4())
         pg._accept(db, scope, account, source_key=key, amount="120.00")
         db.commit()
-        (original,) = [
+        (original,) = (
             r
             for r in pg._consequences(db, scope)
             if r.effect_kind == "settlement_accepted"
-        ]
+        )
         digest, payload, count = (
             original.consequence_digest,
             dict(original.payload),
@@ -794,11 +794,11 @@ def test_d5_conflicting_retry_never_mutates_the_original_consequence_pg(plain):
         with pytest.raises(IdempotencyConflict, match="different request"):
             pg._accept(db, scope, account, source_key=key, amount="130.00")
         db.rollback()
-        (after,) = [
+        (after,) = (
             r
             for r in pg._consequences(db, scope)
             if r.effect_kind == "settlement_accepted"
-        ]
+        )
         assert after.id == original.id
         assert after.consequence_digest == digest and dict(after.payload) == payload
         assert posting_store.count_posting_consequences(db, scope=scope) == count
