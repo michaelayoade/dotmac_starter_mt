@@ -129,10 +129,7 @@ def stylesheet_url(mount: str = "/static") -> str:
 def table_columns_url(mount: str = "/static") -> str:
     """The packaged column-picker script, with a content digest."""
     prefix = "/" + mount.strip("/") if mount.strip("/") else ""
-    return (
-        f"{prefix}/{TABLE_COLUMNS_RELPATH}"
-        f"?v={asset_digest(TABLE_COLUMNS_RELPATH)}"
-    )
+    return f"{prefix}/{TABLE_COLUMNS_RELPATH}?v={asset_digest(TABLE_COLUMNS_RELPATH)}"
 
 
 def asset_manifest() -> dict[str, object]:

@@ -44,15 +44,15 @@ from dotmac_ui.a11y import (
 from dotmac_ui.assets import (
     MANIFEST_RELPATH,
     STYLESHEET_RELPATH,
-    TAILWIND_PRESET_RELPATH,
     TABLE_COLUMNS_RELPATH,
+    TAILWIND_PRESET_RELPATH,
     asset_digest,
     asset_manifest,
     static_dir,
     stylesheet_path,
     stylesheet_url,
-    tailwind_preset_path,
     table_columns_url,
+    tailwind_preset_path,
 )
 from dotmac_ui.brand import (
     BrandOverride,

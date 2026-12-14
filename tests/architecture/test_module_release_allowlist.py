@@ -607,7 +607,7 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     for name, wheel in (
         ("module-dist", module_wheel),
         ("kernel-dist", kernel_wheel),
-        ("first-party-dist", "dotmac_ui-0.1.0a9-py3-none-any.whl"),
+        ("first-party-dist", "dotmac_ui-0.1.0a10-py3-none-any.whl"),
     ):
         directory = tmp_path / name
         directory.mkdir()
@@ -649,7 +649,7 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     assert sorted(Path(arg).name for arg in wheels) == [
         module_wheel,
         kernel_wheel,
-        "dotmac_ui-0.1.0a9-py3-none-any.whl",
+        "dotmac_ui-0.1.0a10-py3-none-any.whl",
     ]
     assert provenance[1] == "-I"
     assert "direct_url.json" in provenance[3]
@@ -658,7 +658,7 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     assert recorded["schema"] == "SmokeDependencyWheels.v1"
     assert [w["filename"] for w in recorded["wheels"]] == [
         kernel_wheel,
-        "dotmac_ui-0.1.0a9-py3-none-any.whl",
+        "dotmac_ui-0.1.0a10-py3-none-any.whl",
     ]
     assert all(len(w["sha256"]) == 64 for w in recorded["wheels"])
 
@@ -938,9 +938,9 @@ def test_the_release_sequence_matches_the_kernel_workflow() -> None:
     assert "environment: registry-release" in source
     assert "download-artifact" in source, "publish must use the built bytes"
     assert "poetry build" in source
-    assert source.index("poetry build") < source.index(
-        "twine upload"
-    ), "the build must precede the upload in the same file order"
+    assert source.index("poetry build") < source.index("twine upload"), (
+        "the build must precede the upload in the same file order"
+    )
     # Publication happens once, in the publish job.
     assert source.count("twine upload") == 1
     # The tag is written only in the verify job, after registry verification,

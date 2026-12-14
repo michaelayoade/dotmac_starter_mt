@@ -19,6 +19,16 @@
     <p class="text-sm text-slate-500 dark:text-slate-400">Recent admin actions in this tenant, bounded by the audit retention setting.</p>
 </div>
 
+<form method="get" action="{{ request.url.path }}" hx-get="{{ request.url.path }}" hx-target="#audit-table" hx-push-url="true" class="mb-4 flex flex-wrap gap-3">
+    <label class="text-sm text-slate-600 dark:text-slate-300">Search action or entity
+        <input type="search" name="q" value="{{ q }}" maxlength="200" class="block px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700" />
+    </label>
+    <label class="text-sm text-slate-600 dark:text-slate-300">Action
+        <input type="text" name="action" value="{{ action }}" maxlength="120" placeholder="All actions" class="block px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-700" />
+    </label>
+    <button type="submit" class="self-end px-3 py-2 rounded-lg bg-primary-600 text-white">Apply</button>
+</form>
+
 <div id="audit-table">
     {% include "admin/rbac/_audit_table.html" %}
 </div>

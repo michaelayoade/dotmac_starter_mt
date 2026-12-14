@@ -11,6 +11,7 @@
   blocked).
 #}
 {% extends "layouts/admin.html" %}
+{% from "components/table_macros.html" import table_page_navigation %}
 
 {% block admin_content %}
 {% include "admin/comms/_styles.html" %}
@@ -47,7 +48,6 @@
   </form>
 
   <div class="comms-card">
-    {% if rows %}
     {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
     {{ table_column_picker("admin-comms-suppressions") }}
     <table data-dmui-table="admin-comms-suppressions" class="comms-table">
@@ -87,25 +87,11 @@
           </td>
         </tr>
         {% endfor %}
+        {% if not rows %}<tr><td colspan="6" class="comms-empty">No suppressions found.</td></tr>{% endif %}
       </tbody>
     </table>
-    {% else %}
-    <p class="comms-empty">No suppressions found.</p>
-    {% endif %}
 
-    {% if total_pages > 1 %}
-    <div style="display:flex; align-items:center; justify-content:space-between; padding:var(--dmui-space-sm) var(--dmui-space-md); border-top:1px solid var(--dmui-border-subtle);">
-      <p style="font-size:var(--dmui-font-size-sm); color:var(--dmui-text-secondary);">Page {{ page }} of {{ total_pages }} ({{ total }} total)</p>
-      <div style="display:flex; gap:var(--dmui-space-xs);">
-        {% if page > 1 %}
-        <a href="{{ urls.suppressions }}?page={{ page - 1 }}&amp;channel={{ channel | urlencode }}&amp;scope={{ scope | urlencode }}&amp;address={{ address | urlencode }}" class="comms-button">Previous</a>
-        {% endif %}
-        {% if page < total_pages %}
-        <a href="{{ urls.suppressions }}?page={{ page + 1 }}&amp;channel={{ channel | urlencode }}&amp;scope={{ scope | urlencode }}&amp;address={{ address | urlencode }}" class="comms-button">Next</a>
-        {% endif %}
-      </div>
-    </div>
-    {% endif %}
+    {{ table_page_navigation(request, page, total_pages, total, page_size, "suppressions") }}
   </div>
 </div>
 {% endblock %}

@@ -85,6 +85,7 @@ def _render_suppressions(
             "page": page,
             "total": total,
             "total_pages": max(1, -(-total // PAGE_SIZE)),
+            "page_size": PAGE_SIZE,
             "channel": channel,
             "scope": scope,
             "address": address,
@@ -142,14 +143,23 @@ def _render_receipts(
     *,
     channel: str,
     address: str,
+    page: int = 1,
     notice: str | None = None,
     error: str | None = None,
 ) -> HTMLResponse:
     receipts: tuple[service.ReceiptRow, ...] = ()
     suppression = None
+    total = 0
     if address:
+        total = service.count_receipts(db, tenant.id, channel=channel, address=address)
         receipts = tuple(
-            service.list_receipts(db, tenant.id, channel=channel, address=address)
+            service.list_receipts(
+                db,
+                tenant.id,
+                channel=channel,
+                address=address,
+                offset=(page - 1) * service.RECEIPTS_LIMIT,
+            )
         )
         suppression = service.get_suppression(
             db, tenant.id, channel=channel, address=address
@@ -163,6 +173,10 @@ def _render_receipts(
             "channel": channel,
             "address": address,
             "receipts": receipts,
+            "page": page,
+            "total": total,
+            "total_pages": max(1, -(-total // service.RECEIPTS_LIMIT)),
+            "page_size": service.RECEIPTS_LIMIT,
             "suppression": suppression,
             "notice": notice,
             "error": error,
@@ -178,6 +192,7 @@ def receipts_index(
     address: str = "",
     suppression_id: UUID | None = None,
     restored: str = "",
+    page: int = Query(default=1, ge=1),
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission("comms_operations.receipts.read")),
@@ -196,6 +211,7 @@ def receipts_index(
         tenant,
         channel=channel,
         address=address,
+        page=page,
         notice=_RESTORED_NOTICES.get(restored),
     )
 

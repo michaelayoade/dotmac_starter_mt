@@ -59,8 +59,9 @@ from uuid import UUID
 
 from dotmac_kernel.exceptions import BadRequestError, ConflictError, NotFoundError
 from dotmac_kernel.flag_models import resolve_flag
+from dotmac_kernel.query import escape_like
 from dotmac_kernel.settings_resolver import resolve as resolve_setting
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from dotmac_template_studio.composition import (
@@ -180,6 +181,40 @@ def list_templates(
     if channel is not None:
         stmt = stmt.where(Template.channel == channel)
     return list(db.execute(stmt.order_by(Template.slug, Template.channel)).scalars())
+
+
+def search_templates_page(
+    db: Session,
+    tenant_id: UUID,
+    *,
+    q: str | None,
+    channel: str | None,
+    limit: int,
+    offset: int,
+) -> tuple[list[Template], int]:
+    """Count and fetch one bounded page with the same tenant-owned filters."""
+    predicates = [Template.tenant_id == tenant_id]
+    if channel:
+        predicates.append(Template.channel == channel)
+    if q:
+        needle = f"%{escape_like(q.strip())}%"
+        predicates.append(
+            or_(
+                Template.name.ilike(needle, escape="\\"),
+                Template.slug.ilike(needle, escape="\\"),
+            )
+        )
+    total = (
+        db.scalar(select(func.count()).select_from(Template).where(*predicates)) or 0
+    )
+    rows = db.scalars(
+        select(Template)
+        .where(*predicates)
+        .order_by(Template.slug, Template.channel, Template.id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return list(rows), total
 
 
 def get_template(db: Session, tenant_id: UUID, template_id: UUID) -> Template:
@@ -783,8 +818,7 @@ def restore_version(
     revision = get_version(db, tenant_id, template_id, version)
     if revision.published_at is None:
         raise ConflictError(
-            f"version {version} was never published; publish it instead of "
-            "restoring it"
+            f"version {version} was never published; publish it instead of restoring it"
         )
     previous = template.published_version
     if previous == version:

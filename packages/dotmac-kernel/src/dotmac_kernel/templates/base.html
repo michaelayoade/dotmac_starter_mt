@@ -36,7 +36,8 @@
 </head>
 {% set table_actor = request.state.facet_principal if request is defined and request.state.facet_principal is defined else none %}
 {% set table_tenant = request.state.tenant if request is defined and request.state.tenant is defined else none %}
-{% set table_preferences_prefix = request.app.state.table_preferences_prefix if request is defined and request.app.state.table_preferences_prefix is defined else none %}
+{% set table_app = request.scope.get('app') if request is defined and request.scope is defined else none %}
+{% set table_preferences_prefix = table_app.state.table_preferences_prefix if table_app and table_app.state is defined and table_app.state.table_preferences_prefix is defined else none %}
 {# The host supplies this route; the UI package knows only the URL contract. #}
 <body class="min-h-screen bg-[var(--dmui-surface-background)] text-[var(--dmui-text-primary)] antialiased"
       data-dmui-table-scope="{{ (table_tenant.id | string if table_tenant else 'platform') ~ ':' ~ (table_actor.subject_id | string if table_actor else 'browser') }}"

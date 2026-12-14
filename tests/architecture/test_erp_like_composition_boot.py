@@ -41,7 +41,7 @@ from dotmac_kernel.web_surfaces import (
     TemplateRef,
     WebFacetMount,
 )
-from dotmac_ui import UI_CONTRACT_VERSION
+from dotmac_ui import UI_CONTRACT_VERSION, template_dir
 from fastapi.routing import APIRoute
 
 ADMISSION_PERMISSION = "erp.web.access"
@@ -197,6 +197,7 @@ def _erp_like_spec(
             ),
         ),
         browser_capabilities=(BrowserCapabilityProvision("htmx", 2),),
+        packaged_template_dirs=(template_dir(),),
         surface_selection=selection if selection is not None else _explicit_selection(),
     )
 

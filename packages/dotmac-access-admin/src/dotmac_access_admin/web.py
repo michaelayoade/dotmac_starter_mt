@@ -91,6 +91,7 @@ def users_index(
             "page": page,
             "total": total,
             "total_pages": max(1, -(-total // PAGE_SIZE)),
+            "page_size": PAGE_SIZE,
         },
     )
 

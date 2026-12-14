@@ -48,7 +48,7 @@ from sqlalchemy.orm import Session
 AUDIT_ACTION_RESTORED = "communication.suppression.transactional_restored"
 AUDIT_ENTITY_TYPE = "communication_suppression"
 MAX_REASON_LENGTH = 500
-RECEIPTS_LIMIT = 50
+RECEIPTS_LIMIT = 25
 
 
 class RestoreRefused(BadRequestError):
@@ -183,13 +183,36 @@ class ReceiptRow:
 
 
 def list_receipts(
-    db: Session, tenant_id: UUID, *, channel: str, address: str
+    db: Session, tenant_id: UUID, *, channel: str, address: str, offset: int = 0
 ) -> list[ReceiptRow]:
     """Recent receipts for one address, newest first (no bodies, no payloads)."""
     rows = receipts_for_address(
-        db, tenant_id, channel=channel, address=address, limit=RECEIPTS_LIMIT
+        db,
+        tenant_id,
+        channel=channel,
+        address=address,
+        limit=RECEIPTS_LIMIT,
+        offset=offset,
     )
     return [_receipt_view(row) for row in rows if row.tenant_id == tenant_id]
+
+
+def count_receipts(db: Session, tenant_id: UUID, *, channel: str, address: str) -> int:
+    """Total receipts for the same normalized address as ``list_receipts``."""
+    normalized_channel = normalize_channel(channel)
+    normalized_address = normalize_address(normalized_channel, address)
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(CommunicationDelivery)
+            .where(
+                CommunicationDelivery.tenant_id == tenant_id,
+                CommunicationDelivery.channel == normalized_channel,
+                CommunicationDelivery.address == normalized_address,
+            )
+        )
+        or 0
+    )
 
 
 def _receipt_view(row: CommunicationDelivery) -> ReceiptRow:
@@ -280,6 +303,7 @@ __all__ = [
     "get_suppression_by_id",
     "restore_transactional_mail",
     "count_suppressions",
+    "count_receipts",
     "get_suppression",
     "list_receipts",
     "list_suppressions",

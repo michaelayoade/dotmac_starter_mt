@@ -86,8 +86,8 @@ owner_material = "MIGRATION_DATABASE_URL"
 expected_heads = [
   "0036_typed_claim_grant",
   "a005_table_column_preferences",
-  "ts_0005_layout_slug",
   "tk_0001_tickets",
+  "ts_0005_layout_slug",
 ]
 compatibility = "online"
 lock_timeout_seconds = 300

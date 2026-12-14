@@ -77,10 +77,13 @@ def test_preference_cannot_cross_tenants(
 
     b = _as_tenant(tenant_sessions, tenant_b.id)
     try:
-        assert b.execute(
-            text("SELECT id FROM table_column_preferences WHERE table_key = :key"),
-            {"key": table_key},
-        ).fetchall() == []
+        assert (
+            b.execute(
+                text("SELECT id FROM table_column_preferences WHERE table_key = :key"),
+                {"key": table_key},
+            ).fetchall()
+            == []
+        )
         with pytest.raises(DBAPIError):
             b.execute(
                 text(

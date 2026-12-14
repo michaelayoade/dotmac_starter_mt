@@ -251,6 +251,13 @@ def _simulate_v08(url: str) -> None:
     # Branch-aware `assembly@base` removes only a001 — `kernel@head` no longer
     # collapses it now the kernel head (0008) has advanced past a001's pin.
     _stamp(url, "assembly@base")
+    # v0.8 predates staff table preferences. The forward migration must create
+    # this table; stamping a current schema without removing it would simulate
+    # a state v0.8 never had and make a005 fail with DuplicateTable.
+    eng = create_engine(url)
+    with eng.begin() as conn:
+        conn.execute(text("DROP TABLE table_column_preferences"))
+    eng.dispose()
     assert _table_exists(url, "custom_field_definitions")
     # kernel@head is now 0011 (relay leasing added atop 0010 entitlements),
     # but a001 is un-recorded — the "table present, a001 not recorded" state adoption

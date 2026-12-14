@@ -2,9 +2,9 @@
   Templates table fragment. Context: `templates` (list[Template]).
   Token-styled for the reason index.html's header comment explains.
 #}
+{% from "components/table_macros.html" import table_page_navigation %}
 <div style="border:1px solid var(--dmui-border-default); border-radius:var(--dmui-radius-lg);
             background:var(--dmui-surface-elevated); overflow:hidden;">
-  {% if templates %}
   {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
   {{ table_column_picker("admin-template-studio-templates-table") }}
   <table data-dmui-table="admin-template-studio-templates-table" style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
@@ -48,11 +48,8 @@
         </td>
       </tr>
       {% endfor %}
+      {% if not templates %}<tr><td colspan="5" style="padding:var(--dmui-space-lg);color:var(--dmui-text-muted);">No templates found.</td></tr>{% endif %}
     </tbody>
   </table>
-  {% else %}
-  <p style="padding:var(--dmui-space-lg); color:var(--dmui-text-muted); font-size:var(--dmui-font-size-sm);">
-    No templates yet. Create one to get started.
-  </p>
-  {% endif %}
+  {{ table_page_navigation(request, page, total_pages, total, page_size, "templates", "#templates-table") }}
 </div>

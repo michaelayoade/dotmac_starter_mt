@@ -22,6 +22,7 @@ from dotmac_kernel.web_surfaces import (
     TemplateRef,
     WebFacetMount,
 )
+from dotmac_ui import template_dir
 
 from app.migration_bindings import ASSEMBLY_PREREQUISITE_BINDINGS
 
@@ -52,6 +53,7 @@ def _spec_for_prefix(prefix: str) -> ProductAssemblySpec:
         ),
         browser_capabilities=(BrowserCapabilityProvision("htmx", 2),),
         surface_selection=SELECT_ALL,
+        packaged_template_dirs=(template_dir(),),
         prerequisite_bindings=ASSEMBLY_PREREQUISITE_BINDINGS,
     )
 

@@ -10,8 +10,9 @@ from __future__ import annotations
 import os
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects import postgresql
+
+from alembic import op
 
 revision = "a005_table_column_preferences"
 down_revision = "a004_backfill_capability_grants"
@@ -30,15 +31,21 @@ def upgrade() -> None:
         sa.Column("table_key", sa.String(120), nullable=False),
         sa.Column("visible_columns", postgresql.JSONB(), nullable=False),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True),
-            server_default=sa.func.now(), nullable=False,
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.Column(
-            "updated_at", sa.DateTime(timezone=True),
-            server_default=sa.func.now(), nullable=False,
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
         ),
         sa.ForeignKeyConstraint(
-            ["tenant_id"], ["tenants.id"], ondelete="CASCADE",
+            ["tenant_id"],
+            ["tenants.id"],
+            ondelete="CASCADE",
             name="fk_table_column_preferences_tenant",
         ),
         sa.ForeignKeyConstraint(
@@ -48,7 +55,9 @@ def upgrade() -> None:
             name="fk_table_column_preferences_tenant_party",
         ),
         sa.UniqueConstraint(
-            "tenant_id", "party_id", "table_key",
+            "tenant_id",
+            "party_id",
+            "table_key",
             name="uq_table_column_preferences_owner_table",
         ),
     )

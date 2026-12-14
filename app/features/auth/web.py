@@ -57,7 +57,8 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.features.auth import service as auth_service, table_preferences
+from app.features.auth import service as auth_service
+from app.features.auth import table_preferences
 from app.features.auth.schemas import TableColumnsRequest
 
 router = APIRouter(prefix="/admin", tags=["web"])

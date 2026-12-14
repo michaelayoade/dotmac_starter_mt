@@ -12,7 +12,6 @@ import dotmac_ui
 import pytest
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -52,8 +51,10 @@ def test_selection_defaults_to_five_and_allows_hiding_actions() -> None:
         "resolveSelection(columns,[]),"
         "resolveSelection(columns,['a','b','c','d','e','f','actions'])]));"
     )
-    result = subprocess.run(
-        ["node", "-e", program, str(script)],
+    node = shutil.which("node")
+    assert node is not None  # skipif above covers hosts without Node.
+    result = subprocess.run(  # noqa: S603 - fixed program and local package asset
+        [node, "-e", program, str(script)],
         check=True,
         capture_output=True,
         text=True,

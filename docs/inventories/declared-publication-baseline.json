@@ -147,6 +147,11 @@
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. Released a1 remains unchanged. Candidate a2 adds separate Billing-shaped V2 rendering with honest recorded provenance, shared Kernel a103 canonical encoding and strict in-memory PDF validation. Hosted acceptance, authorized publication and install-back verification precede product qualification; no Sub pin, official-artifact authority or financial writer activation changes here.",
       "state": "declared-unpublished"
     },
+    "dotmac-durable-timers": {
+      "declared": "0.1.0a4",
+      "reason": "SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a3 is tagged and immutable. a4 adds the shared table column picker to the staff timer list and has no schema change. The reference assembly uses the local source; a consumer must wait for the independently authorized release, install-back verification and exact tag before pinning a4.",
+      "state": "declared-unpublished"
+    },
     "dotmac-files": {
       "declared": "0.1.0a8",
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a7 remains published and tagged as dotmac-files-v0.1.0a7. 0.1.0a8 adds a same-scope, bounded, verified read: read_verified refuses a foreign-scope target, reads at most limit+1 bytes, and checks the recorded size, sha256 and content-detected media type, with a canonical-UUID-only file reference. The release track publishes and tags it after merge.",
@@ -215,6 +220,11 @@
     "dotmac-template-studio": {
       "declared": "0.2.0a6+dev",
       "reason": "Unpublished source successor to verified 0.2.0a6. It adds context v2 declarations, save-time revision validation, a part-aware renderer and logic-less sections as library code only: no migration, no new dependency, no html column. This row records source awaiting a separately authorized allocation and verified publication record; it is not publication or adoption evidence and grants no release, adoption or deployment authority. Remove only with the independently verified release record.",
+      "state": "declared-unpublished"
+    },
+    "dotmac-ui": {
+      "declared": "0.1.0a10",
+      "reason": "SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a9 is tagged and immutable. a10 adds the product-neutral table column picker, compiled asset and presentation contract. Starter is reference proof; independent product adoption and registry publication require their own validation and authorization. Remove this row only after the exact a10 artifact is installed back and tagged.",
       "state": "declared-unpublished"
     },
     "dotmac-usage": {

@@ -1,5 +1,11 @@
 # Changelog
 
+## UNRELEASED - 0.1.0a4 (table controls)
+
+- Add the shared column picker to the staff timer table. This version is a
+  source candidate and requires the normal release process before consumers
+  can pin it.
+
 ## UNRELEASED - 0.1.0a3 (job runner)
 
 Source preparation only; not built or published. 0.1.0a2 is published and

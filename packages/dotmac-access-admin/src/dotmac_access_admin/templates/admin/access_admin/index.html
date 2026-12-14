@@ -1,5 +1,6 @@
 {# User list. Context: users, q, page, total_pages. #}
 {% extends surface.shell or "layouts/admin.html" %}
+{% from "components/table_macros.html" import table_page_navigation %}
 
 {% block admin_content %}
 <h1 style="font-size:var(--dmui-font-size-xl); font-weight:var(--dmui-font-weight-semibold); color:var(--dmui-text-primary); margin-bottom:var(--dmui-space-lg);">Users and access</h1>
@@ -28,5 +29,5 @@
   {% endfor %}
   </tbody>
 </table>
-<p style="font-size:var(--dmui-font-size-xs);">Page {{ page }} of {{ total_pages }}</p>
+{{ table_page_navigation(request, page, total_pages, total, page_size, "users") }}
 {% endblock %}

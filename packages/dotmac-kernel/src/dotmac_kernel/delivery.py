@@ -382,6 +382,7 @@ def receipts_for_address(
     channel: str,
     address: str,
     limit: int = 50,
+    offset: int = 0,
 ) -> list[CommunicationDelivery]:
     """Everything a provider has said about one address, newest first.
 
@@ -397,8 +398,13 @@ def receipts_for_address(
             CommunicationDelivery.address
             == consent.normalize_address(normalized_channel, address),
         )
-        .order_by(CommunicationDelivery.occurred_at.desc())
+        .order_by(
+            CommunicationDelivery.occurred_at.desc(),
+            CommunicationDelivery.created_at.desc(),
+            CommunicationDelivery.id.desc(),
+        )
         .limit(limit)
+        .offset(offset)
     )
     return list(db.execute(stmt).scalars())
 

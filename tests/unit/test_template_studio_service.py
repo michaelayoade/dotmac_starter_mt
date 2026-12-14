@@ -52,6 +52,27 @@ def _template(db, tenant: Tenant, **kwargs) -> Template:
     return service.create_template(db, tenant.id, **{**defaults, **kwargs})
 
 
+def test_template_search_counts_the_same_filtered_bounded_page(db, tenant) -> None:
+    _template(db, tenant, slug="alpha", name="Match alpha")
+    _template(db, tenant, slug="beta", name="Match beta")
+    _template(db, tenant, slug="gamma", channel="sms", name="Match gamma")
+
+    first, total = service.search_templates_page(
+        db, tenant.id, q="Match", channel="email", limit=1, offset=0
+    )
+    second, next_total = service.search_templates_page(
+        db, tenant.id, q="Match", channel="email", limit=1, offset=1
+    )
+    assert total == next_total == 2
+    assert [row.slug for row in first + second] == ["alpha", "beta"]
+
+    literal_wildcard, literal_total = service.search_templates_page(
+        db, tenant.id, q="%", channel=None, limit=1, offset=0
+    )
+    assert literal_wildcard == []
+    assert literal_total == 0
+
+
 # ── Variable extraction ─────────────────────────────────────────────────────
 
 

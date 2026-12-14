@@ -5,11 +5,10 @@ from __future__ import annotations
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 from sqlalchemy import ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, Uuid
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
-
-from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 
 
 class TableColumnPreference(Base, TimestampMixin):
@@ -18,7 +17,9 @@ class TableColumnPreference(Base, TimestampMixin):
     __tablename__ = "table_column_preferences"
     __table_args__ = (
         UniqueConstraint(
-            "tenant_id", "party_id", "table_key",
+            "tenant_id",
+            "party_id",
+            "table_key",
             name="uq_table_column_preferences_owner_table",
         ),
         ForeignKeyConstraint(
