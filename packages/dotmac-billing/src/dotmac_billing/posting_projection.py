@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
@@ -500,7 +500,40 @@ def _negation(view: FactView, src: ProjectionSource) -> Projection:
     # GL line): it is not part of the reversed economic event and is not undone.
     undo = [(d, m) for d, m in pred.movements if m.kind != "opening"]
     mirrored = vat.negate(tuple(m for _, m in undo))
-    proj.movements = [(d, m) for (d, _), m in zip(undo, mirrored, strict=True)]
+    # A deallocation can already have undone a credit's closeout. Only reverse
+    # the share still in force for this document, tax key and closeout tag.
+    docs: dict[UUID, vat.DocVat] = {}
+    corrections = _Bag(view.minor_units)
+    for (doc_id, original), inverse in zip(undo, mirrored, strict=True):
+        if original.kind == "closeout":
+            if doc_id not in docs:
+                doc = src.vat_state(doc_id).doc
+                if doc is None:
+                    raise ProjectionRefused("vat_position_unresolved")
+                docs[doc_id] = doc
+            current = docs[doc_id]
+            active = current.closeouts.get(original.allocation_ref, {}).get(
+                original.key
+            )
+            if active is None or not 0 <= active <= inverse.deferral_delta:
+                raise ProjectionRefused("vat_invariant")
+            difference = active - inverse.deferral_delta
+            if difference:
+                # Apply only the difference to the inverted lines. Rebuilding all
+                # tax from movements would discard taxes without a position.
+                adjustment = replace(
+                    inverse, deferral_delta=difference, current_delta=-difference
+                )
+                _tax_lines(corrections, current, (adjustment,))
+                proj.exact_negation = False
+                if active == 0:
+                    continue
+                inverse = replace(inverse, deferral_delta=active, current_delta=-active)
+        proj.movements.append((doc_id, inverse))
+    if not proj.exact_negation:
+        for line in proj.lines:
+            corrections.add(line.role, line.keys, line.amount)
+        return _finish(corrections, proj, disposition=pred.disposition)
     return proj
 
 

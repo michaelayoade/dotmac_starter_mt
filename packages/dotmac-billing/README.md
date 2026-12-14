@@ -546,6 +546,10 @@ the output-tax timing setting; billing always emits both tax roles.
   cash-basis release formula, re-homed in `posting_vat`). They repair and correct
   nothing and need no backfill; facts before this release have no consequence
   (design 5.6: everything earlier is opening).
+- On a credit void, the development version nets any closeout previously
+  restored by deallocation. An adjusted consequence keeps `reverses` and sets
+  `exact_negation` to false. Its explicit lines carry the residual tax change.
+  Unaffected reversals still request exact negation.
 - `AcceptSettlementV2` adds `cash_destination_ref`; V1 is unchanged.
 - `unprojected_fact_ids` is a read-only completeness check.
 - The pin of accounting's published schema digest lives only in `posting_pin`

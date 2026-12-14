@@ -792,3 +792,102 @@ def test_duplicate_sequences_in_a_seal_summary_fail_closed():
         with pytest.raises(BillingRuleViolation) as refused:
             summarize_opening_seal(db, scope, window_ref="w1")
     assert refused.value.code == "billing.opening_seal_sequence_duplicate"
+
+
+@pytest.mark.parametrize("deallocated", [False, True])
+def test_credit_void_mirrors_only_live_closeout_and_preserves_unpositioned_tax(
+    deallocated,
+):
+    fake = Fake()
+    invoice_id = _invoice(fake, tax="20.00")
+    doc = _issue_state(fake, invoice_id)
+    vat.apply(doc, vat.release(doc, D("90"), "payment"))
+    assert doc.positions[VAT].remaining == D("5")
+    other = vat.TaxKey(cat.TREATMENT_CODE, "other")
+    note = uuid4()
+    fake.plans[note] = DocPlan(
+        note,
+        "credit_note",
+        date(2026, 12, 5),
+        D("30"),
+        invoice_id,
+        (),
+        {VAT: (D("1"), None), other: (D("2"), None)},
+    )
+    credit = _view(
+        "credit_note_issued", effects=[("receivable", D("-30"))], document_id=note
+    )
+    original = project(credit, fake)
+    pred = Predecessor(
+        SourceIdentity(str(credit.fact_id), "1", "a" * 64),
+        "post",
+        original.lines,
+        tuple(original.movements),
+    )
+    fake.preds[credit.fact_id] = pred
+    tag = vat.CLOSEOUT_PREFIX + f"credit:{note}"
+    assert doc.closeouts[tag][VAT] == D("4")
+    if deallocated:
+        vat.apply(doc, vat.unrelease(doc, D("90"), "payment", "payment"))
+        assert doc.closeouts[tag][VAT] == 0
+    # Another closeout with a different tag must never be used for this note.
+    doc.closeouts[vat.CLOSEOUT_PREFIX + "other"][VAT] = D("3")
+    reversal = project(
+        _view(
+            "reversal",
+            effects=[("receivable", D("30"))],
+            reverses_fact_id=credit.fact_id,
+        ),
+        fake,
+    )
+    assert reversal.reverses == pred.identity
+    assert reversal.exact_negation is (not deallocated)
+    assert sum(line.amount for line in reversal.lines) == 0
+    assert _by_role(reversal, cat.RECEIVABLE) == [({}, 3000)]
+    assert _by_role(reversal, cat.REVENUE) == [({"revenue_class": "internet"}, -2700)]
+    keys = {"document_issued_on": str(ISSUED), "treatment_code": VAT.value}
+    assert _by_role(reversal, cat.OUTPUT_TAX_UNSETTLED) == [
+        (keys, -100 if deallocated else -500)
+    ]
+    settled = [(dict(keys, treatment_code=other.value), -200)]
+    if not deallocated:
+        settled.insert(0, (keys, 400))
+    assert _by_role(reversal, cat.OUTPUT_TAX_SETTLED) == settled
+    moves = tuple(m for d, m in reversal.movements if d == invoice_id)
+    assert [m.deferral_delta for m in moves if m.allocation_ref == tag] == (
+        [] if deallocated else [D("4")]
+    )
+    vat.apply(doc, moves)
+    assert (doc.open, doc.positions[VAT].remaining) == (
+        (D("120"), D("20")) if deallocated else (D("30"), D("5"))
+    )
+    assert doc.closeouts[tag][VAT] == 0
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing_doc", "wrong_key", "absent_tag", "negative", "excess"]
+)
+def test_closeout_reversal_refuses_missing_or_inconsistent_state(damage):
+    fake = Fake()
+    invoice_id = _invoice(fake)
+    doc = _issue_state(fake, invoice_id)
+    fact_id = uuid4()
+    tag = vat.CLOSEOUT_PREFIX + "credit:test"
+    move = vat.Move(VAT, "closeout", D("-4"), D("4"), allocation_ref=tag)
+    fake.preds[fact_id] = Predecessor(
+        SourceIdentity(str(fact_id), "1", "a" * 64),
+        "post",
+        (),
+        ((invoice_id, move),),
+    )
+    if damage == "missing_doc":
+        del fake.docs[invoice_id]
+    elif damage == "wrong_key":
+        doc.closeouts[tag][vat.TaxKey(cat.TREATMENT_CODE, "other")] = D("4")
+    elif damage != "absent_tag":
+        doc.closeouts[tag][VAT] = D("-1") if damage == "negative" else D("5")
+    with pytest.raises(ProjectionRefused) as refused:
+        project(_view("reversal", reverses_fact_id=fact_id), fake)
+    assert refused.value.code == (
+        "vat_position_unresolved" if damage == "missing_doc" else "vat_invariant"
+    )

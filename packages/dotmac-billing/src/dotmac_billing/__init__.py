@@ -420,7 +420,7 @@ from dotmac_billing.service import (
     void_document,
 )
 
-__version__ = "0.1.0a17"
+__version__ = "0.1.0a17+dev"
 
 from dotmac_billing.opening_late_items import (
     AccountingFactV7,

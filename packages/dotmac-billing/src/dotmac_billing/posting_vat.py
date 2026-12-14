@@ -23,7 +23,7 @@ Rules (VAT-spec 4.3/4.4, unchanged from v2):
   partial -> the same formula capped at it;
 * credit (tax ``t_k``): debit the unsettled share ``min(t_k, R_k)`` and the settled
   share the rest; if ``open`` then reaches 0, close out the remaining ``R_k``;
-* reversal: the exact negation of the predecessor's movements.
+* reversal: mirror predecessor movements, net of any closeout already undone.
 
 Invariants after every fact: ``0 <= R_k <= D_k``, ``0 <= open <= basis`` and
 ``open == 0`` implies every ``R_k == 0``. A violation is refused

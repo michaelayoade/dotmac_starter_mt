@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pathlib
 from dataclasses import replace
+from decimal import Decimal
 from uuid import uuid4
 
 import dotmac_billing
@@ -19,6 +20,7 @@ from dotmac_billing import models, service
 from dotmac_billing.commands import (
     AllocationCommand,
     DeallocationCommand,
+    IssueCreditNote,
     ReverseWithholdingDischarge,
 )
 from dotmac_billing.contracts import AcceptSettlementV2
@@ -226,6 +228,140 @@ def test_billing_never_reads_the_output_tax_timing_setting():
         text_ = path.read_text()
         assert "output_tax_timing" not in text_, path.name
         assert "resolve_value" not in text_ and "get_setting" not in text_, path.name
+
+
+def test_credit_void_after_deallocation_only_reverses_vat_still_in_force(scratch):
+    """ERP R5: deallocation already undid the credit's 4.00 VAT closeout."""
+    scope, url = _world(scratch)
+    with billing._session(url, scope) as db:
+        account, _, invoice = billing._seed_invoice(db, scope, suffix=str(uuid4()))
+        settlement = _accept(db, scope, account, amount="200.00")
+        group = service.allocate_settlement(
+            db,
+            scope=scope,
+            command=AllocationCommand(
+                settlement.id,
+                invoice.id,
+                billing._money("90"),
+                billing.NOW,
+                str(uuid4()),
+            ),
+        )
+        allocation = db.execute(
+            select(models.AllocationEffect).where(
+                models.AllocationEffect.posting_group_id == group.id
+            )
+        ).scalar_one()
+        db.commit()
+        tax = replace(
+            billing._obligation_command(account.id, scope=scope).tax_snapshots[0],
+            rate=Decimal("0.034483"),
+            taxable_basis=billing._money("29"),
+            tax_amount=billing._money("1"),
+        )
+        note = service.issue_credit_note(
+            db,
+            scope=scope,
+            command=IssueCreditNote(
+                original_document_id=invoice.id,
+                pre_tax_amount=billing._money("29"),
+                tax_amount=billing._money("1"),
+                total_amount=billing._money("30"),
+                reason="synthetic VAT closeout regression",
+                series_code="credit",
+                reference_date=billing.NOW.date(),
+                actor_ref="billing-test",
+                correlation_id=str(uuid4()),
+                occurred_at=billing.NOW,
+                document_profile_code="credit.standard",
+                document_profile_version="1",
+                tax_snapshots=(tax,),
+            ),
+            numbering=billing.NUMBERING,
+        )
+        db.commit()
+        credit = next(
+            r.payload
+            for r in _consequences(db, scope)
+            if r.effect_kind == "credit_note_issued"
+        )
+        assert _roles(credit, "output_tax_unsettled")[0][1] == 500
+        assert _roles(credit, "output_tax_settled")[0][1] == -400
+        position = db.execute(
+            select(models.PostingTaxPosition).where(
+                models.PostingTaxPosition.document_id == invoice.id
+            )
+        ).scalar_one()
+
+        def movements():
+            return (
+                db.execute(
+                    select(models.PostingTaxMovement).where(
+                        models.PostingTaxMovement.position_id == position.id
+                    )
+                )
+                .scalars()
+                .all()
+            )
+
+        assert sum(m.deferral_delta for m in movements()) == 0
+        service.deallocate_settlement(
+            db,
+            scope=scope,
+            command=DeallocationCommand(
+                allocation.id, billing._money("90"), billing.NOW, str(uuid4())
+            ),
+        )
+        db.commit()
+        assert sum(m.deferral_delta for m in movements()) == Decimal("19")
+        closeout_ref = f"closeout:credit:{note.id}"
+        closeout = [m for m in movements() if m.allocation_ref == closeout_ref]
+        assert sorted((m.kind, m.deferral_delta) for m in closeout) == [
+            ("closeout", Decimal("-4")),
+            ("uncloseout", Decimal("4")),
+        ]
+        void_group = service.void_document(
+            db,
+            scope=scope,
+            document_id=note.id,
+            actor_ref="billing-test",
+            occurred_at=billing.NOW,
+            source_ref=str(uuid4()),
+        )
+        db.commit()
+        wire = next(
+            r.payload
+            for r in _consequences(db, scope)
+            if r.posting_group_id == void_group.id
+        )
+        assert wire["exact_negation"] is False
+        assert wire["reverses"] == credit["source"]
+        assert _roles(wire, "output_tax_unsettled")[0][1] == -100
+        assert _roles(wire, "output_tax_settled") == []
+        rows = movements()
+        assert sum(m.deferral_delta for m in rows) == Decimal("20")
+        assert {m.id for m in rows if m.allocation_ref == closeout_ref} == {
+            m.id for m in closeout
+        }
+        # The complete projected tax ledger ties to R, as if never paid or credited.
+        consequences = _consequences(db, scope)
+        for role, expected in (
+            ("output_tax_unsettled", -2000),
+            ("output_tax_settled", 0),
+        ):
+            assert (
+                sum(
+                    amount
+                    for row in consequences
+                    for _, amount in _roles(row.payload, role)
+                )
+                == expected
+            )
+        assert all(
+            sum(line["amount"] for line in r.payload["lines"]) == 0
+            for r in consequences
+        )
+        assert unprojected_fact_ids(db, scope=scope) == []
 
 
 def test_settlement_v2_carries_the_cash_destination(scratch):

@@ -14,7 +14,7 @@ from dotmac_billing.models import PLATFORM_TABLES, TENANT_TABLES
 
 module = ModuleManifest(
     code="billing",
-    version="0.1.0a17",
+    version="0.1.0a17+dev",
     core=False,
     short_code="billing",
     migration_prefix="bi",
