@@ -83,8 +83,8 @@
       "state": "never-published"
     },
     "dotmac-billing": {
-      "declared": "0.1.0a17+dev",
-      "reason": "SOURCE PREPARATION ONLY. 0.1.0a17 is published. This unallocated development tree corrects credit voids after the original closeout has already been unwound. The posting schema, fact bytes and released migrations are unchanged. A future release requires a new version, approval, publication and verification before adoption.",
+      "declared": "0.1.0a18",
+      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a17 is published. The proposed 0.1.0a18 fixes a double reversal of VAT closeouts when voiding a credit after deallocation. The posting schema, fact bytes and released migrations are unchanged. Publication requires a separate release decision. Remove this row when the publication is recorded.",
       "state": "declared-unpublished"
     },
     "dotmac-brand-profiles": {

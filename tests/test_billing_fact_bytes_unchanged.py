@@ -221,4 +221,4 @@ def test_the_existing_fact_outbox_types_are_all_still_declared():
     for version in range(1, 8):
         assert f"billing.accounting.fact.v{version}" in declared
     assert "billing.posting.consequence.v1" in declared
-    assert module.version == "0.1.0a17+dev"
+    assert module.version == "0.1.0a18"

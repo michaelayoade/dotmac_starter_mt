@@ -2,7 +2,7 @@
 
 All notable changes follow Semantic Versioning.
 
-## Unreleased
+## 0.1.0a18 — UNRELEASED
 
 A credit void now restores only the tax closeout still active after deallocation.
 An adjusted reversal keeps its predecessor reference and states the balanced
