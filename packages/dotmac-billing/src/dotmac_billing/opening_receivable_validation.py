@@ -70,8 +70,15 @@ def _entry(manifest: OpeningManifestV2) -> _ManifestEntry:
     """Per-process identity cache: a Step 6 import pass reuses one manifest
     object for every partition, so its digest and analysis are computed once."""
     with _CACHE_LOCK:
+        # Identity first (cheap), then equal content: a decoded copy of the
+        # window/receipt manifest is a different object with the same value, and
+        # a frozen value's digest and analysis are the same ones.
         for index, entry in enumerate(_CACHE):
             if entry.manifest is manifest:
+                _CACHE.insert(0, _CACHE.pop(index))
+                return entry
+        for index, entry in enumerate(_CACHE):
+            if entry.manifest == manifest:
                 _CACHE.insert(0, _CACHE.pop(index))
                 return entry
         entry = _ManifestEntry(manifest)

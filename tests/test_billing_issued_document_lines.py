@@ -351,6 +351,9 @@ def test_full_credit_exact_replay_precedes_exhausted_receivable_without_new_rows
             tables = (
                 models.TENANT_TABLES if plane == "tenant" else models.PLATFORM_TABLES
             )
+            # The commit-check queue is private (no role may read it) and empty
+            # between transactions; it is not evidence or projection.
+            tables = tuple(t for t in tables if "opening_check_queue" not in t)
             return {
                 table: session.execute(
                     text(f"SELECT to_jsonb(t) FROM mod_billing.{table} t ORDER BY id")

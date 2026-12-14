@@ -513,6 +513,7 @@ def test_genuine_bi0005_upgrade_preserves_all_history_and_backfills_exact_identi
             "posting_tax_positions",
             "posting_tax_movements",
             "settlement_cash_destinations",
+            "opening_check_queue",
         }
         names = tuple(
             name for name in names if name.removeprefix("platform_") not in later_tables

@@ -11,6 +11,7 @@ from dataclasses import fields, is_dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, localcontext
 from enum import Enum
+from functools import cache
 from types import UnionType
 from typing import Any, Literal, Union, cast, get_args, get_origin, get_type_hints
 from uuid import UUID
@@ -29,7 +30,7 @@ from dotmac_billing.tax_dependency_evidence import (
 )
 
 
-def _object(value: object, names: set[str]) -> dict[str, object]:
+def _object(value: object, names: frozenset[str] | set[str]) -> dict[str, object]:
     if not isinstance(value, dict) or set(value) != names:
         raise ValueError("stored object must contain exactly the V1 fields")
     return cast(dict[str, object], value)
@@ -119,9 +120,30 @@ def _instant(value: object) -> datetime:
     )
 
 
+@cache
+def _schema_hints(schema: type) -> dict[str, Any]:
+    """Resolved field types are a property of the class, never of a value.
+
+    ``get_type_hints`` re-evaluates every annotation string on each call, which
+    made decoding a production-size opening manifest spend most of its time
+    here (one call per decoded dataclass instance).
+    """
+    return get_type_hints(schema)
+
+
+@cache
+def _shape_of(schema: Any) -> tuple[Any, tuple[Any, ...]]:
+    return get_origin(schema), get_args(schema)
+
+
+@cache
+def _field_names_of(schema: type) -> frozenset[str]:
+    return frozenset(field.name for field in fields(schema))
+
+
 def _decode(value: object, schema: Any) -> Any:
     """Private schema dispatch; every leaf is checked before construction."""
-    origin, arguments = get_origin(schema), get_args(schema)
+    origin, arguments = _shape_of(schema)
     if origin in (Union, UnionType):
         for member in arguments:
             try:
@@ -163,8 +185,8 @@ def _decode(value: object, schema: Any) -> Any:
             raise ValueError("stored enum must be text")
         return schema(value)
     if isinstance(schema, type) and is_dataclass(schema):
-        raw = _object(value, {field.name for field in fields(schema)})
-        hints = get_type_hints(schema)
+        raw = _object(value, _field_names_of(schema))
+        hints = _schema_hints(schema)
         return schema(
             **{name: _decode(item, hints[name]) for name, item in raw.items()}
         )

@@ -3898,7 +3898,33 @@ class SettlementCashDestination(Base, _TenantRow):
     )
 
 
+class OpeningCheckQueue(Base, _TenantRow):
+    """Commit-time check queue (bi_0023): one row per (transaction, kind, group).
+
+    Written only by the SECURITY DEFINER row-trigger functions and drained by the
+    deferred constraint trigger that runs the full opening check once per group.
+    No application role has any privilege on it.
+    """
+
+    __tablename__ = "opening_check_queue"
+    __table_args__ = (schema_table_args(SCHEMA),)
+
+    txid: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    group_id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+
+
+class PlatformOpeningCheckQueue(Base):
+    __tablename__ = "platform_opening_check_queue"
+    __table_args__ = (schema_table_args(SCHEMA),)
+
+    txid: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    group_id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+
+
 TENANT_TABLES = (
+    "opening_check_queue",
     "posting_consequences",
     "posting_tax_positions",
     "posting_tax_movements",
@@ -3952,6 +3978,7 @@ TENANT_TABLES = (
 )
 
 PLATFORM_TABLES = (
+    "platform_opening_check_queue",
     "platform_settlement_earmarks",
     "platform_settlement_earmark_targets",
     "platform_settlement_earmark_effects",
