@@ -1074,9 +1074,8 @@ def verify_tenant_audit_log(bind: Connection) -> None:
             name,
             "public.app_current_tenant_id() must use the accepted Kernel body "
             "as a scalar UUID, plpgsql, STABLE, SECURITY INVOKER function "
-            "with no function-local settings (0001 or 0037 body); "
-            "the same body with no settings (0037 body); equivalent alternative providers "
-            "require a separately reviewed proof",
+            "with no function-local settings (0001 or 0037 body); equivalent "
+            "alternative providers require a separately reviewed proof",
         )
     policies = bind.execute(
         sa.text(
@@ -1337,12 +1336,6 @@ _RELAY_PLANES: Final[tuple[_RelayPlane, ...]] = (
 #: enough — `USING (true)` is a policy, and it makes a FORCEd table read as
 #: protected while every dispatcher-adjacent session sees every tenant's events.
 _RELAY_POLICY_MARKER: Final[str] = "app_current_tenant_id()"
-
-
-#: The one `search_path` a kernel `SECURITY DEFINER` function may pin: the
-#: catalogue first, the temp schema explicitly LAST. (Contract change in kernel
-#: revision 0037; before it the contract was the EMPTY path, which does not stop
-#: `pg_temp` shadowing a type or relation name. See migration 0037.)
 
 
 def _search_path_is_pinned(proconfig: Sequence[str] | None) -> bool:
