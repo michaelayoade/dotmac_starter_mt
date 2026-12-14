@@ -8,7 +8,7 @@
   {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
   {{ table_column_picker("admin-settings-admin-domain") }}
   <table data-dmui-table="admin-settings-admin-domain" style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
-    <thead><tr><th scope="col">Setting</th><th scope="col">Value</th><th scope="col">Source</th><th scope="col" data-dmui-fixed>Actions</th></tr></thead>
+    <thead><tr><th scope="col">Setting</th><th scope="col">Value</th><th scope="col">Source</th><th scope="col" data-dmui-default>Actions</th></tr></thead>
     <tbody>
     {% for item in items %}
     <tr style="border-bottom:1px solid var(--dmui-border-default);">

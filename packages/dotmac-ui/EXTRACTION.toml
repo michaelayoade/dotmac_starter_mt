@@ -270,7 +270,7 @@ local_copy_retirement = "No product dashboard is replaced in this package-only c
 
 [[slices]]
 name = "table-column-picker"
-contract = "Product-neutral table column picker with a five-data-column default, action-column pinning, browser-local scoped preferences, optional host-owned durable synchronization, and overflow only when the selected columns need it"
+contract = "Product-neutral table column picker with a five-column default, user-selectable action columns, browser-local scoped preferences, optional host-owned durable synchronization, and overflow when more than five columns are selected"
 status = "audit-complete"
 source_paths = [
   "dotmac_sub:templates/components/data/data_grid.html",

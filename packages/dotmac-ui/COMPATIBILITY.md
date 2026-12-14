@@ -68,12 +68,13 @@ deprecation cycle**.
 label)` macro. A host marks the matching table with `data-dmui-table` and loads
 the self-hosted `table_columns_url()` script. The component reads the table's
 rendered headers as its available columns; a host can set `data-dmui-column`
-and `data-dmui-label` on headers when labels are repeated or changed. Mark an
-essential control column with `data-dmui-fixed`; empty and Action/Actions/Set
-headers are fixed automatically. All other columns are selectable.
+and `data-dmui-label` on headers when labels are repeated or changed. Mark a
+column with `data-dmui-default` to prioritize it in the initial view; empty
+and Action/Actions/Set/Restore headers receive that priority automatically.
+Every column is selectable.
 
-The first five data columns and fixed controls are shown by default. A wider
-selection enables horizontal scrolling. Choices use browser local storage,
+Up to five columns total are shown by default. Selecting more than five
+enables horizontal scrolling. Choices use browser local storage,
 scoped by the host's `data-dmui-table-scope` on `<body>` and the table id. A
 host may set `data-dmui-table-preferences-prefix` on `<body>` to a same-origin
 authenticated JSON endpoint prefix; the script reads `GET <prefix><table_id>`

@@ -7,6 +7,8 @@ Create Date: 2026-12-14
 
 from __future__ import annotations
 
+import os
+
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
@@ -62,5 +64,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    if os.getenv("DOTMAC_ALLOW_DESTRUCTIVE_TABLE_PREFERENCES_DOWNGRADE") != "1":
+        raise RuntimeError(
+            "refusing destructive downgrade: dropping table_column_preferences "
+            "deletes every staff user's saved table choices. Set "
+            "DOTMAC_ALLOW_DESTRUCTIVE_TABLE_PREFERENCES_DOWNGRADE=1 only "
+            "under an approved operator runbook."
+        )
     op.execute(f"DROP POLICY IF EXISTS {_TABLE}_tenant_isolation ON {_TABLE};")
     op.drop_table(_TABLE)

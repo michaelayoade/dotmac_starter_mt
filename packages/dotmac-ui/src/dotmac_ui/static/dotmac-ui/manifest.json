@@ -6,9 +6,9 @@
       "sha256": "33181e927dba422ff79ffbfec2d37b984a6656d84d24f95f0cfb57d1c44d2b52"
     },
     {
-      "bytes": 8559,
+      "bytes": 9357,
       "path": "dotmac-ui/table-columns.js",
-      "sha256": "6ae393cdd15e965bb02f900921521496fd5e69c9b5074658a4e2f951fbea07c7"
+      "sha256": "a36febe4537223cb8ff0bd8e78183d6761dcc94edaf413b4bdf4747d07c6376e"
     }
   ],
   "name": "dotmac-ui",

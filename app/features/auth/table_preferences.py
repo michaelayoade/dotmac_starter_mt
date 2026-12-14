@@ -12,7 +12,9 @@ import re
 from uuid import UUID
 
 from dotmac_kernel.exceptions import BadRequestError
+from dotmac_kernel.transactions import conflict_savepoint
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.features.auth.models import TableColumnPreference
@@ -72,17 +74,34 @@ def write_selection(
         )
     )
     if row is None:
-        db.add(
-            TableColumnPreference(
-                tenant_id=tenant_id,
-                party_id=party_id,
-                table_key=table_key,
-                visible_columns=columns,
+        try:
+            with conflict_savepoint(db):
+                db.add(
+                    TableColumnPreference(
+                        tenant_id=tenant_id,
+                        party_id=party_id,
+                        table_key=table_key,
+                        visible_columns=columns,
+                    )
+                )
+                db.flush()
+        except IntegrityError:
+            # Another tab may have created the same user's first row between
+            # the read and insert. Retry as an update without losing the
+            # request transaction or its tenant context.
+            row = db.scalar(
+                select(TableColumnPreference).where(
+                    TableColumnPreference.tenant_id == tenant_id,
+                    TableColumnPreference.party_id == party_id,
+                    TableColumnPreference.table_key == table_key,
+                )
             )
-        )
+            if row is None:
+                raise
+            row.visible_columns = columns
     else:
         row.visible_columns = columns
-    db.commit()
+    db.flush()
     return list(columns)
 
 

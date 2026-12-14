@@ -39,17 +39,18 @@ def test_picker_script_is_a_published_versioned_asset() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is unavailable")
-def test_selection_keeps_actions_and_limits_the_default_to_five() -> None:
+def test_selection_defaults_to_five_and_allows_hiding_actions() -> None:
     script = dotmac_ui.static_dir() / dotmac_ui.TABLE_COLUMNS_RELPATH
     program = (
         "const {resolveSelection} = require(process.argv[1]);"
         "const columns = ["
         "{key:'a'},{key:'b'},{key:'c'},{key:'d'},{key:'e'},"
-        "{key:'f'},{key:'actions',locked:true}];"
+        "{key:'f'},{key:'actions',defaultVisible:true}];"
         "console.log(JSON.stringify(["
         "resolveSelection(columns,null),"
         "resolveSelection(columns,['f','unknown']),"
-        "resolveSelection(columns,[])]));"
+        "resolveSelection(columns,[]),"
+        "resolveSelection(columns,['a','b','c','d','e','f','actions'])]));"
     )
     result = subprocess.run(
         ["node", "-e", program, str(script)],
@@ -57,10 +58,12 @@ def test_selection_keeps_actions_and_limits_the_default_to_five() -> None:
         capture_output=True,
         text=True,
     )
-    default, chosen, empty = json.loads(result.stdout)
-    assert default == ["a", "b", "c", "d", "e", "actions"]
-    assert chosen == ["f", "actions"]
+    default, chosen, empty, all_columns = json.loads(result.stdout)
+    assert len(default) == 5
+    assert set(default) == {"a", "b", "c", "d", "actions"}
+    assert chosen == ["f"]
     assert empty == default
+    assert len(all_columns) == 7
 
 
 def test_every_reference_table_has_a_stable_picker_key() -> None:
@@ -71,3 +74,6 @@ def test_every_reference_table_has_a_stable_picker_key() -> None:
             for table in re.findall(r"<table\b[^>]*>", source, re.DOTALL):
                 assert "data-dmui-table=" in table, template
                 assert "<thead" in source or "table_header(" in source, template
+                key = re.search(r'data-dmui-table="([a-z0-9-]+)"', table)
+                assert key is not None, template
+                assert f'table_column_picker("{key.group(1)}")' in source, template

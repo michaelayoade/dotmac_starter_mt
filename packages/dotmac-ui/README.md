@@ -58,13 +58,14 @@ as a deferred script, then give the picker and table the same stable key:
 {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
 {{ table_column_picker("customer-invoices") }}
 <table data-dmui-table="customer-invoices">
-  <thead><tr><th>Invoice</th><th>Amount</th><th data-dmui-fixed>Actions</th></tr></thead>
+  <thead><tr><th>Invoice</th><th>Amount</th><th data-dmui-default>Actions</th></tr></thead>
   <tbody>...</tbody>
 </table>
 ```
 
-The first five data columns and action controls are visible initially. Users
-can choose any other column. The starter staff portal also saves the choice
+Up to five columns are visible initially, with action controls prioritized.
+Users can show or hide every column, while keeping at least one visible. The
+starter staff portal also saves the choice
 per tenant and user, so it follows them across devices. The host still owns
 server paging, queries, filtering, authorization, and lazy loading.
 

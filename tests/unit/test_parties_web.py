@@ -266,6 +266,16 @@ def test_table_columns_refuse_invalid_keys(
     assert response.status_code == 400
 
 
+def test_table_columns_require_an_authenticated_staff_party(
+    web_client: TestClient,
+) -> None:
+    response = web_client.get(
+        "/admin/table-columns/admin-parties-table", follow_redirects=False
+    )
+    assert response.status_code == 302
+    assert response.headers["location"].startswith("/admin/login?next=")
+
+
 def test_index_search_filters_by_display_name_or_email(
     web_client: TestClient, provisioned_admin: dict, db: Session, tenant_row: Tenant
 ) -> None:

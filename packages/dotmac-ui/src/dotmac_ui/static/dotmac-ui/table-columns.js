@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
 
-  var DEFAULT_DATA_COLUMNS = 5;
+  var DEFAULT_COLUMNS = 5;
   var KEY_PREFIX = 'dmui.table.v1:';
 
   function resolveSelection(columns, saved) {
@@ -10,22 +10,22 @@
     if (!available.length) return [];
     var requested = Array.isArray(saved) ? saved : null;
     var selected = [];
-    var defaultCount = 0;
-
-    available.forEach(function (column) {
-      if (column.locked) {
-        selected.push(column.key);
-      } else if (requested === null && defaultCount < DEFAULT_DATA_COLUMNS) {
-        selected.push(column.key);
-        defaultCount += 1;
-      } else if (requested !== null && requested.indexOf(column.key) !== -1) {
-        selected.push(column.key);
-      }
-    });
-    if (requested !== null && selected.every(function (key) {
-      return available.some(function (column) { return column.key === key && column.locked; });
-    })) {
-      return resolveSelection(available, null);
+    if (requested === null) {
+      available.forEach(function (column) {
+        if (column.defaultVisible && selected.length < DEFAULT_COLUMNS) {
+          selected.push(column.key);
+        }
+      });
+      available.forEach(function (column) {
+        if (selected.length < DEFAULT_COLUMNS && selected.indexOf(column.key) === -1) {
+          selected.push(column.key);
+        }
+      });
+    } else {
+      available.forEach(function (column) {
+        if (requested.indexOf(column.key) !== -1) selected.push(column.key);
+      });
+      if (!selected.length) return resolveSelection(available, null);
     }
     return selected;
   }
@@ -43,8 +43,8 @@
       return {
         key: seen[base] === 1 ? base : base + '-' + seen[base],
         label: label || 'Actions',
-        locked: header.hasAttribute('data-dmui-fixed') ||
-          /^(actions?|manage|set)$/i.test(label) || label === ''
+        defaultVisible: header.hasAttribute('data-dmui-default') ||
+          /^(actions?|manage|set|restore)$/i.test(label) || label === ''
       };
     });
   }
@@ -82,15 +82,11 @@
         row.cells[0].colSpan = selection.length;
       }
     });
-    var dataCount = columns.filter(function (column) {
-      return !column.locked && selected.has(column.key);
-    }).length;
-    table.classList.toggle('dmui-table--wide', dataCount > DEFAULT_DATA_COLUMNS);
+    table.classList.toggle('dmui-table--wide', selection.length > DEFAULT_COLUMNS);
     table.classList.add('dmui-table');
   }
 
   function initPicker(picker) {
-    if (picker.hasAttribute('data-dmui-ready')) return;
     var tableId = picker.getAttribute('data-dmui-table-picker');
     var tables = document.querySelectorAll('table[data-dmui-table]');
     var table = Array.prototype.find.call(tables, function (candidate) {
@@ -99,6 +95,27 @@
     if (!table) return;
     var columns = columnsFor(table);
     if (!columns.length) return;
+
+    if (picker.hasAttribute('data-dmui-ready')) {
+      var existing = picker.querySelectorAll('[data-dmui-table-picker-list] input');
+      var sameColumns = existing.length === columns.length &&
+        Array.prototype.every.call(existing, function (box, index) {
+          return box.value === columns[index].key;
+        });
+      if (picker._dmuiTable === table && sameColumns) {
+        var checked = Array.prototype.filter.call(existing, function (box) {
+          return box.checked;
+        }).map(function (box) { return box.value; });
+        apply(table, columns, resolveSelection(columns, checked));
+        return;
+      }
+      var fresh = picker.cloneNode(true);
+      fresh.removeAttribute('data-dmui-ready');
+      fresh.querySelector('[data-dmui-table-picker-list]').textContent = '';
+      fresh.querySelector('[data-dmui-table-status]').textContent = '';
+      picker.parentNode.replaceChild(fresh, picker);
+      picker = fresh;
+    }
 
     var scroller = table.parentElement;
     if (!scroller.classList.contains('dmui-table-scroll')) {
@@ -117,6 +134,7 @@
       prefix.indexOf('://') === -1 ? prefix + encodeURIComponent(tableId) : '';
     var list = picker.querySelector('[data-dmui-table-picker-list]');
     var status = picker.querySelector('[data-dmui-table-status]');
+    var writeQueue = Promise.resolve();
     columns.forEach(function (column) {
       var option = document.createElement('label');
       option.className = 'dmui-table-column-picker__option';
@@ -125,7 +143,6 @@
       checkbox.type = 'checkbox';
       checkbox.value = column.key;
       checkbox.checked = selection.indexOf(column.key) !== -1;
-      checkbox.disabled = column.locked;
       var name = document.createElement('span');
       name.className = 'dmui-table-column-picker__name';
       name.textContent = column.label;
@@ -142,11 +159,14 @@
 
     function saveRemote(ticket) {
       if (!remoteUrl) return;
-      root.fetch(remoteUrl, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visible_columns: selection })
+      var snapshot = selection.slice();
+      writeQueue = writeQueue.then(function () {
+        return root.fetch(remoteUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ visible_columns: snapshot })
+        });
       }).then(function (response) {
         if (!response.ok) throw new Error('Preference save failed');
       }).catch(function () {
@@ -161,11 +181,9 @@
         list.querySelectorAll('input[type="checkbox"]'),
         function (box) { return box.checked; }
       ).map(function (box) { return box.value; });
-      if (!chosen.some(function (value) {
-        return columns.some(function (column) { return column.key === value && !column.locked; });
-      })) {
+      if (!chosen.length) {
         input.checked = true;
-        status.textContent = 'Keep at least one data column visible.';
+        status.textContent = 'Keep at least one column visible.';
         return;
       }
       var next = resolveSelection(columns, chosen);
@@ -188,6 +206,7 @@
     });
 
     apply(table, columns, selection);
+    picker._dmuiTable = table;
     picker.setAttribute('data-dmui-ready', '');
     if (remoteUrl) {
       root.fetch(remoteUrl, { credentials: 'same-origin' })

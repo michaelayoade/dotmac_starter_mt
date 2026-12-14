@@ -15,8 +15,9 @@ called out here.
 
 - An inert `table_column_picker` macro, a self-hosted browser script, and
   token-styled controls. A table declares one stable key; its rendered headers
-  provide all available choices. The first five data columns and any action
-  columns are visible by default. Additional choices create horizontal overflow.
+  provide all available choices. Up to five columns are visible by default,
+  prioritizing actions; every column remains selectable. Additional choices
+  create horizontal overflow.
 - Browser-local preference keys include the host-provided tenant and actor
   scope. A host can supply an authenticated preference endpoint for cross-device
   synchronization. HTMX swaps reapply the selection immediately.

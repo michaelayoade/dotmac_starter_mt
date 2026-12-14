@@ -8,10 +8,11 @@ Reviewed at `dotmac_sub:f7339e0539af4b6e9a4dd4d98ddada51e90d2654` and
 | Sub `templates/components/data/data_grid.html` | A picker hides DOM columns and stores a selection in browser local storage. Search, sorting and pagination are embedded in the same macro. | Extract only the product neutral picker behavior. Keep query construction and list URLs in each product. |
 | Sub `app/services/table_config.py`, `app/models/table_column_config.py`, `app/api/tables.py` | A separate registry and database preference path exists for two legacy table keys. Its user foreign key points to `subscribers.id`; it is not the active admin grid's preference path. | Do not port this model or its routes to a shared package. A later durable preference adapter needs an authenticated user identity in its host. |
 | Sub `tests/test_table_config_services.py` and `tests/test_customer_list_ui_contract.py` | Cover legacy configuration and one product list. | Preserve the allowed-column and query-boundary ideas in product tests; do not lift ORM or URL vocabulary into `dotmac-ui`. |
-| Starter `components/table_macros.html`, `dotmac_kernel.query.pagination_context` | Pagination presentation and page math are shared, but several lists still render their own controls. No picker exists. | Use one picker component and one explicit five-data-column default. Existing list queries stay bounded by their owners. |
+| Starter `components/table_macros.html`, `dotmac_kernel.query.pagination_context` | Pagination presentation and page math are shared, but several lists still render their own controls. No picker exists. | Use one picker component and one explicit five-column default. Existing list queries stay bounded by their owners. |
 
-The published UI contract has a stable table key, a column choice control, and
-an optional locked action column. It reads headers from the actual table, so a
+The published UI contract has a stable table key and a column choice control.
+Action columns are prioritized by default but remain selectable. It reads
+headers from the actual table, so a
 newly added eligible column appears in the picker without a second registry.
 The selection is immediately cached in the browser and namespaced by tenant,
 authenticated actor, and table key where those identities are available. The
