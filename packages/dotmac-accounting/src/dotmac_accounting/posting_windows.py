@@ -202,6 +202,9 @@ def decide_side(
 ) -> SideDecision:
     """Count first (SQL); compute the chain only when the counts are equal.
 
+    While the counts differ the stored ``intake_digest`` is not recomputed: it is
+    the chain at the LAST EQUAL-COUNT check (it is only compared when counts match).
+
     ``intake < producer`` is arrival lag: ``open`` with no alarm until stale (a
     reconciled day that falls behind becomes ``mismatch``, the trigger allows no
     other move, but still alarms only when stale). ``intake > producer`` or equal
