@@ -600,8 +600,9 @@ from platform audit. Its verifier checks the current 18 columns, historical
 nullability, defaults, keys/indexes, forced tenant RLS and effective append-only
 online privileges. The reference assembly binds it to `0029_audit_history_shape`;
 provider stamps alone are insufficient. The verifier accepts the canonical Kernel
-0001 tenant helper body and scalar-UUID, PL/pgSQL, STABLE, SECURITY INVOKER,
-no-function-local-configuration posture. Alternate helper implementations need
+0001 or the schema-qualified 0037 tenant helper body and scalar-UUID, PL/pgSQL,
+STABLE, SECURITY INVOKER, no-function-local-configuration posture
+(`outbox_relay.v1`, bound at 0037, additionally requires the 0037 body). Alternate helper implementations need
 separate provider qualification; marker words alone cannot establish isolation.
 Verification reads catalogs without changing caller tenant settings or owning
 transaction outcomes. The writer's action registry and explicit

@@ -34,7 +34,20 @@ allocation (this ships with the next allocated release).
     required an EMPTY `search_path`; they now require exactly
     `pg_catalog, pg_temp` and refuse `''`, an unpinned path, and any other
     order. The assembly binding for both prerequisites moves to `0037`.
-    A database at 0036 fails the verifier until 0037 is applied.
+    A database at 0036 fails the verifier until 0037 is applied. Only the
+    canonical stored form `pg_catalog, pg_temp` is accepted: a quoted literal
+    (`SET search_path = 'pg_catalog, pg_temp'`) stores one bogus schema name
+    and is capturable, so write the SET unquoted.
+  - **Adopters must act when they take a112:** Academy (a111/0036), ERP v2 and
+    Sub-thin must move their `outbox_relay.v1` and `outbox_typed_claim.v1`
+    prerequisite bindings to `0037_definer_search_path_pg_temp`. Otherwise a
+    fresh install, or a new requiring revision, fails closed in
+    `require_prerequisites` at the first `outbox_relay.v1` consumer. Existing
+    databases need 0037 applied before the app starts (the pipeline migrates
+    first). `outbox_relay.v1` also requires the schema-qualified
+    `app_current_tenant_id()` body from 0037 on.
+  - Module definers must treat `record` as capturable: a temp domain named
+    `record` captures `DECLARE r record`.
   - Module definers that call `app_current_tenant_id()` or use unqualified
     type names (durable-timers, approvals, ...) are fixed in their own
     modules; they are tracked separately and are not changed here.

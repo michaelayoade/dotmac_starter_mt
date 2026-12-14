@@ -230,25 +230,25 @@ BREAKS: tuple[tuple[str, tuple[str, ...], str], ...] = (
         "tenant-claim-function-search-path-reset",
         (f"ALTER FUNCTION {TENANT_CLAIM} RESET search_path",),
         r"public\.claim_outbox_batch\(.*\) is SECURITY DEFINER without "
-        r"search_path = 'pg_catalog, pg_temp'",
+        r"SET search_path = pg_catalog, pg_temp",
     ),
     (
         "platform-settle-function-search-path-mutable",
         (f"ALTER FUNCTION {PLATFORM_SETTLE} SET search_path TO public",),
         r"public\.settle_platform_outbox_event\(.*\) is SECURITY DEFINER "
-        r"without search_path = 'pg_catalog, pg_temp'",
+        r"without SET search_path = pg_catalog, pg_temp",
     ),
     (
         "tenant-claim-function-search-path-empty-is-no-longer-accepted",
         (f"ALTER FUNCTION {TENANT_CLAIM} SET search_path = ''",),
         r"public\.claim_outbox_batch\(.*\) is SECURITY DEFINER without "
-        r"search_path = 'pg_catalog, pg_temp'",
+        r"SET search_path = pg_catalog, pg_temp",
     ),
     (
         "platform-claim-function-pg-temp-not-last",
         (f"ALTER FUNCTION {PLATFORM_CLAIM} SET search_path = pg_temp, pg_catalog",),
         r"public\.claim_platform_outbox_batch\(.*\) is SECURITY DEFINER without "
-        r"search_path = 'pg_catalog, pg_temp'",
+        r"SET search_path = pg_catalog, pg_temp",
     ),
     (
         "tenant-claim-function-reowned",

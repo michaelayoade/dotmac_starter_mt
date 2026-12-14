@@ -121,6 +121,8 @@ _PLANT = (
     "CREATE DOMAIN pg_temp.bool AS pg_catalog.bool CHECK (pg_temp.pwn(VALUE, 'bool'))",
     "CREATE DOMAIN pg_temp.timestamptz AS pg_catalog.timestamptz "
     "CHECK (pg_temp.pwn(VALUE, 'timestamptz'))",
+    "CREATE DOMAIN pg_temp.record AS pg_catalog.int4 "
+    "CHECK (pg_temp.pwn(VALUE, 'record'))",
     "CREATE DOMAIN pg_temp.interval AS pg_catalog.interval "
     "CHECK (pg_temp.pwn(VALUE, 'interval'))",
     "CREATE DOMAIN pg_temp.jsonb AS pg_catalog.jsonb "
@@ -363,13 +365,192 @@ def test_the_tenant_id_function_is_fully_qualified_and_invoker(
         )
     ).one()
     assert row.prosecdef is False  # INVOKER: it must run as the (RLS-bound) caller
-    # E-3: pinned like a definer, because an unpinned plpgsql INVOKER stays
-    # compiled against the caller's temp types. (Costs a GUC save/restore per
-    # call, accepted.)
-    assert list(row.proconfig) == ["search_path=pg_catalog, pg_temp"]
+    # No SET: it costs +63% on RLS seq scans and is not needed (no DECLAREd
+    # type; body fully qualified; see the E-3 probe and its positive control).
+    assert row.proconfig is None
     assert row.ret == "uuid"
     assert "pg_catalog.current_setting" in row.prosrc
     assert "::pg_catalog.uuid" in row.prosrc
+
+
+@pytest.fixture
+def bound():
+    from dotmac_kernel.prerequisites import install_prerequisite_bindings
+
+    from app.migration_bindings import ASSEMBLY_PREREQUISITE_BINDINGS
+
+    install_prerequisite_bindings(ASSEMBLY_PREREQUISITE_BINDINGS)
+    yield
+    install_prerequisite_bindings(())
+
+
+# ── discriminating probes: a NOBYPASSRLS definer owner, and E-3 ─────────────
+#
+# The production relay owner (`app_admin`) is BYPASSRLS in the test cluster, so
+# the RLS policy never runs inside the relay definers and the probes above
+# cannot tell a hijackable `app_current_tenant_id()` from a safe one. These use
+# a test-only NOBYPASSRLS owner so the policy DOES run inside the definer.
+
+_OWNER = "zz_secdef_probe_owner"
+_OLD_BODY = """
+CREATE FUNCTION public.zz_old_tenant_id() RETURNS uuid LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN NULLIF(current_setting('app.current_tenant', true), '')::uuid;
+EXCEPTION WHEN invalid_text_representation THEN RETURN NULL;
+END; $$
+"""
+
+
+@pytest.fixture
+def rls_probe(admin_engine: Engine):
+    """Test-only owner, two FORCE-RLS tables (policy via the OLD unqualified
+    body, and via the real helper) and `''`-pinned definers that read them."""
+    statements = (
+        f"CREATE ROLE {_OWNER} NOLOGIN NOSUPERUSER NOBYPASSRLS",
+        _OLD_BODY,
+        "CREATE TABLE public.zz_probe_old (tenant_id uuid)",
+        "CREATE TABLE public.zz_probe_new (tenant_id uuid)",
+        "ALTER TABLE public.zz_probe_old ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE public.zz_probe_old FORCE ROW LEVEL SECURITY",
+        "ALTER TABLE public.zz_probe_new ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE public.zz_probe_new FORCE ROW LEVEL SECURITY",
+        "CREATE POLICY p ON public.zz_probe_old "
+        "USING (tenant_id = public.zz_old_tenant_id())",
+        "CREATE POLICY p ON public.zz_probe_new "
+        "USING (tenant_id = public.app_current_tenant_id())",
+        f"GRANT SELECT ON public.zz_probe_old, public.zz_probe_new TO {_OWNER}",
+        # the owner must be able to call both helpers; PUBLIC has EXECUTE
+        "CREATE FUNCTION public.zz_read_old() RETURNS bigint LANGUAGE sql "
+        "SECURITY DEFINER SET search_path = '' "
+        "AS $$ SELECT pg_catalog.count(*) FROM public.zz_probe_old $$",
+        "CREATE FUNCTION public.zz_read_new() RETURNS bigint LANGUAGE sql "
+        "SECURITY DEFINER SET search_path = '' "
+        "AS $$ SELECT pg_catalog.count(*) FROM public.zz_probe_new $$",
+        f"ALTER FUNCTION public.zz_read_old() OWNER TO {_OWNER}",
+        f"ALTER FUNCTION public.zz_read_new() OWNER TO {_OWNER}",
+        "GRANT EXECUTE ON FUNCTION public.zz_read_old(), public.zz_read_new() "
+        "TO outbox_dispatcher",
+        # E-3: an unpinned INVOKER with a DECLAREd generic type, and a PINNED
+        # definer that reaches it.
+        "CREATE FUNCTION public.zz_e3_invoker() RETURNS boolean LANGUAGE plpgsql "
+        "AS $$ DECLARE v uuid; BEGIN "
+        "v := '00000000-0000-0000-0000-000000000001'::pg_catalog.uuid; "
+        "RETURN v IS NOT NULL; END $$",
+        "CREATE FUNCTION public.zz_e3_definer() RETURNS boolean LANGUAGE sql "
+        "SECURITY DEFINER SET search_path = pg_catalog, pg_temp "
+        "AS $$ SELECT public.zz_e3_invoker() $$",
+        f"ALTER FUNCTION public.zz_e3_definer() OWNER TO {_OWNER}",
+        "GRANT EXECUTE ON FUNCTION public.zz_e3_definer() TO outbox_dispatcher",
+    )
+    cleanup = (
+        "DROP FUNCTION IF EXISTS public.zz_e3_definer()",
+        "DROP FUNCTION IF EXISTS public.zz_e3_invoker()",
+        "DROP FUNCTION IF EXISTS public.zz_read_old()",
+        "DROP FUNCTION IF EXISTS public.zz_read_new()",
+        "DROP TABLE IF EXISTS public.zz_probe_old",
+        "DROP TABLE IF EXISTS public.zz_probe_new",
+        "DROP FUNCTION IF EXISTS public.zz_old_tenant_id()",
+        f"DROP ROLE IF EXISTS {_OWNER}",
+    )
+
+    def run(batch) -> None:
+        with admin_engine.begin() as conn:
+            for statement in batch:
+                conn.execute(text(statement))
+
+    run(cleanup)  # a previous aborted run
+    run(statements)
+    try:
+        yield
+    finally:
+        run(cleanup)
+
+
+def _tenant_session(conn: Connection) -> _Notices:
+    notices = _plant(conn)
+    conn.execute(
+        text("SELECT set_config('app.current_tenant', :t, false)"),
+        {"t": str(uuid.uuid4())},
+    )
+    return notices
+
+
+def test_a_nobypassrls_definer_owner_is_not_hijacked_via_the_rls_helper(
+    rls_probe, tenant_dispatcher: Engine
+) -> None:
+    """T4. Positive control: the OLD unqualified body, evaluated by an
+    `''`-pinned NOBYPASSRLS definer, IS captured as the owner. The real helper
+    is not, with the same plant and the same definer shape."""
+    with tenant_dispatcher.connect() as conn:
+        notices = _tenant_session(conn)
+        conn.execute(text("SELECT public.zz_read_old()"))
+        control = [m for m in notices.hits if f"current_user={_OWNER}" in m]
+        assert control, "positive control: the old body must be capturable as the owner"
+        notices.messages.clear()
+        conn.execute(text("SELECT public.zz_read_new()"))
+        assert notices.hits == [], notices.hits
+        conn.rollback()
+
+
+def test_e3_positive_control_and_the_helper_is_not_vulnerable(
+    rls_probe, tenant_dispatcher: Engine
+) -> None:
+    """E-3. An unpinned plpgsql INVOKER with `DECLARE v uuid`, warmed by the
+    attacker first, is reused by a pinned definer and fires AS THE OWNER (so the
+    harness can see E-3). `app_current_tenant_id()` has no DECLAREd type and is
+    not exposed, which is why it carries no SET."""
+    with tenant_dispatcher.connect() as conn:
+        notices = _plant(conn)
+        conn.execute(text("SELECT public.zz_e3_invoker()"))  # warm as the attacker
+        notices.messages.clear()
+        conn.execute(text("SELECT public.zz_e3_definer()"))
+        assert any(
+            f"current_user={_OWNER}" in m for m in notices.hits
+        ), "E-3 positive control did not fire: the harness cannot see E-3"
+        notices.messages.clear()
+        conn.execute(
+            text("SELECT set_config('app.current_tenant', :t, false)"),
+            {"t": str(uuid.uuid4())},
+        )
+        for _ in range(8):
+            conn.execute(text("SELECT public.app_current_tenant_id()"))
+        conn.execute(text("SELECT public.zz_read_new()"))
+        assert notices.hits == [], notices.hits
+        conn.rollback()
+
+
+def test_the_relay_still_requires_the_qualified_tenant_helper(
+    admin_session: Session, bound
+) -> None:
+    """After 0037 `outbox_relay.v1` refuses the unqualified 0001 body (F-5), and
+    any function-local setting on the helper."""
+    from dotmac_kernel.migrations.verify import (
+        PrerequisiteNotSatisfiedError,
+        verify_outbox_relay,
+    )
+
+    connection = admin_session.connection()
+    verify_outbox_relay(connection)
+    for statement, pattern in (
+        (
+            "ALTER FUNCTION public.app_current_tenant_id() "
+            "SET search_path = pg_catalog",
+            "schema-qualified",
+        ),
+        (
+            _OLD_BODY.replace("zz_old_tenant_id", "app_current_tenant_id").replace(
+                "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION"
+            ),
+            "schema-qualified",
+        ),
+    ):
+        connection.execute(text(statement))
+        try:
+            with pytest.raises(PrerequisiteNotSatisfiedError, match=pattern):
+                verify_outbox_relay(connection)
+        finally:
+            admin_session.rollback()
+            connection = admin_session.connection()
 
 
 # ── catalogue contract ──────────────────────────────────────────────────────
@@ -422,7 +603,13 @@ def test_no_kernel_definer_keeps_the_empty_path(admin_session: Session) -> None:
     ("proconfig", "accepted"),
     (
         (["search_path=pg_catalog, pg_temp"], True),
-        (['search_path="pg_catalog", "pg_temp"'], True),
+        # PostgreSQL stores `pg_catalog, pg_temp` for unquoted and quoted-identifier
+        # input; anything else is not the canonical form and is refused.
+        (['search_path="pg_catalog", "pg_temp"'], False),
+        # A quoted LITERAL is ONE bogus schema named 'pg_catalog, pg_temp'
+        # (pg_temp is then effectively first): hijackable, proven.
+        (['search_path="pg_catalog, pg_temp"'], False),
+        (["search_path=PG_CATALOG, pg_temp"], False),
         (['search_path=""'], False),  # the pre-0037 contract: now refused
         (["search_path="], False),
         (["search_path=pg_temp, pg_catalog"], False),  # pg_temp must be LAST
@@ -446,7 +633,12 @@ def test_every_plpgsql_function_in_the_kernel_schema_is_pinned(
     the temp types the caller planted first, and a pinned definer that reaches it
     (directly, via an RLS policy or as a trigger) reuses that plan. No exemptions
     exist; document one here, with its reason, before adding it."""
-    exempt: dict[str, str] = {}
+    exempt: dict[str, str] = {
+        "app_current_tenant_id": (
+            "no DECLAREd type and a fully qualified body; a SET would add 63% to "
+            "RLS seq scans. Proven safe by the E-3 probes in this module."
+        ),
+    }
     admin_session.rollback()
     rows = admin_session.execute(
         text(

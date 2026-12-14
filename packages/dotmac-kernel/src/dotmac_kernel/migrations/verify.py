@@ -949,20 +949,14 @@ def _tenant_audit_function_body_matches(body: str) -> bool:
 
 
 def _tenant_function_settings_match(body: str, proconfig: Sequence[str] | None) -> bool:
-    """Function-local settings must agree with the accepted body.
+    """The tenant helper carries NO function-local settings, for either body.
 
-    The 0001 body carries none; the schema-qualified 0037 body carries exactly
-    `search_path = pg_catalog, pg_temp` (E-3: an unpinned plpgsql INVOKER function
-    stays compiled against whatever temp type the caller planted first).
+    A `SET search_path` costs +63% on RLS sequential scans, and is not needed:
+    the function has no DECLAREd type and the 0037 body is fully qualified, so
+    a temp type planted and warmed by the caller cannot reach it (E-3 probe in
+    `tests/test_kernel_definer_pg_temp.py`).
     """
-    lines = tuple(line.strip() for line in body.strip().splitlines())
-    if lines == _TENANT_AUDIT_FUNCTION_BODIES[0]:
-        return proconfig is None
-    return (
-        proconfig is not None
-        and len(proconfig) == 1
-        and _search_path_is_pinned(proconfig)
-    )
+    return proconfig is None
 
 
 def verify_tenant_audit_log(bind: Connection) -> None:
@@ -1080,8 +1074,8 @@ def verify_tenant_audit_log(bind: Connection) -> None:
             name,
             "public.app_current_tenant_id() must use the accepted Kernel body "
             "as a scalar UUID, plpgsql, STABLE, SECURITY INVOKER function "
-            "with no function-local settings (0001 body) or exactly "
-            "search_path = 'pg_catalog, pg_temp' (0037 body); equivalent alternative providers "
+            "with no function-local settings (0001 or 0037 body); "
+            "the same body with no settings (0037 body); equivalent alternative providers "
             "require a separately reviewed proof",
         )
     policies = bind.execute(
@@ -1349,7 +1343,6 @@ _RELAY_POLICY_MARKER: Final[str] = "app_current_tenant_id()"
 #: catalogue first, the temp schema explicitly LAST. (Contract change in kernel
 #: revision 0037; before it the contract was the EMPTY path, which does not stop
 #: `pg_temp` shadowing a type or relation name. See migration 0037.)
-_DEFINER_SEARCH_PATH: Final[tuple[str, ...]] = ("pg_catalog", "pg_temp")
 
 
 def _search_path_is_pinned(proconfig: Sequence[str] | None) -> bool:
@@ -1372,12 +1365,39 @@ def _search_path_is_pinned(proconfig: Sequence[str] | None) -> bool:
         key, _, value = str(entry).partition("=")
         if key.strip().lower() != "search_path":
             continue
-        parts = tuple(
-            part.strip().strip('"').strip("'").strip().lower()
-            for part in value.split(",")
-        )
-        return parts == _DEFINER_SEARCH_PATH
+        # Canonical stored form only. PostgreSQL stores `pg_catalog, pg_temp` for
+        # unquoted, quoted-identifier and `TO a, b` input alike. A quoted literal
+        # (`SET search_path = 'pg_catalog, pg_temp'`) stores ONE bogus schema named
+        # 'pg_catalog, pg_temp', so pg_temp is effectively first: hijackable. Do not
+        # split, unquote or case-fold.
+        return value.strip() == "pg_catalog, pg_temp"
     return False
+
+
+def _verify_tenant_function_qualified(bind: Connection, name: str) -> None:
+    """After 0037 the relay's RLS helper must be the schema-qualified body.
+
+    `tenant_audit_log.v1` accepts the 0001 body forever (it binds at 0029); the
+    relay binds at 0037, so it can and must insist on the qualified one.
+    """
+    row = bind.execute(
+        sa.text(
+            "SELECT prosrc, proconfig FROM pg_catalog.pg_proc "
+            "WHERE oid = pg_catalog.to_regprocedure(:signature)"
+        ),
+        {"signature": f"{HOST_SCHEMA}.app_current_tenant_id()"},
+    ).one_or_none()
+    if row is None:
+        _fail(name, f"{HOST_SCHEMA}.app_current_tenant_id() does not exist")
+    lines = tuple(line.strip() for line in str(row[0]).strip().splitlines())
+    if lines != _TENANT_AUDIT_FUNCTION_BODIES[1] or row[1] is not None:
+        _fail(
+            name,
+            f"{HOST_SCHEMA}.app_current_tenant_id() is not the schema-qualified "
+            "0037 body with no function-local settings; an unqualified `::uuid` "
+            "there is captured by a temp type when a SECURITY DEFINER path "
+            "evaluates an RLS policy",
+        )
 
 
 def verify_outbox_relay(bind: Connection) -> None:
@@ -1414,6 +1434,7 @@ def verify_outbox_relay(bind: Connection) -> None:
     if bind.dialect.name != "postgresql":
         return
 
+    _verify_tenant_function_qualified(bind, name)
     for plane in _RELAY_PLANES:
         _verify_relay_plane_posture(bind, name, plane)
         _verify_relay_dispatcher(bind, name, plane)
@@ -1580,8 +1601,8 @@ def _verify_relay_function(
     if not _search_path_is_pinned(proconfig):
         _fail(
             name,
-            f"{qualified} is SECURITY DEFINER without search_path = "
-            f"'pg_catalog, pg_temp' (proconfig={list(proconfig or ())!r}). "
+            f"{qualified} is SECURITY DEFINER without "
+            f"SET search_path = pg_catalog, pg_temp (proconfig={list(proconfig or ())!r}). "
             "Unpinned, or pinned to '', names then resolve through the CALLER's "
             "path or the temp schema, so anything the caller can "
             "shadow runs with the definer's privilege — this is a "
@@ -1831,7 +1852,7 @@ def verify_outbox_typed_claim(bind: Connection) -> None:
     if not bool(secdef):
         _fail(name, f"{qualified} is not SECURITY DEFINER")
     if not _search_path_is_pinned(proconfig):
-        _fail(name, f"{qualified} lacks search_path = 'pg_catalog, pg_temp'")
+        _fail(name, f"{qualified} lacks SET search_path = pg_catalog, pg_temp")
     if str(owner) != _DEFINER_OWNER:
         _fail(name, f"{qualified} is owned by {str(owner)!r}, expected app_admin")
     if not bool(dispatcher):

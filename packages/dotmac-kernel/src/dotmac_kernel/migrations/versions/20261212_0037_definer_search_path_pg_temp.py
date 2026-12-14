@@ -14,17 +14,17 @@ Two consequences, both fixed here:
    pinned path. It is called from RLS policies, and so from every definer that
    touches a FORCEd table (and from product definers that call it directly). A
    temp domain named `uuid` captured the cast and ran as the definer. It is now
-   `pg_catalog.current_setting(...)::pg_catalog.uuid` AND carries
-   `SET search_path = pg_catalog, pg_temp`. The SET is needed beyond the
-   qualification (E-3): a plpgsql INVOKER function with no SET is compiled
-   against the caller's path, so an attacker who calls it first in its own
-   session leaves a plan built against the attacker's temp type, which a pinned
-   definer later reuses. (It stays INVOKER; the SET costs a GUC save/restore per
-   call, which is accepted: it is a plpgsql function, so nothing is inlined
-   away.) Behaviour for legitimate callers is identical (same result, same
-   NULL-on-invalid handling).
+   `pg_catalog.current_setting(...)::pg_catalog.uuid`. It stays INVOKER and
+   carries NO `SET search_path`: a function-level SET costs +63% on RLS
+   sequential scans (+20% on bulk writes). It is not needed, because the
+   function has no DECLAREd type (E-3 needs a plpgsql DECLARE type, fixed at
+   compile time) and its one expression is fully qualified and re-planned
+   when the path differs. Proven by the E-3 probes in
+   `tests/test_kernel_definer_pg_temp.py`. Behaviour for legitimate callers is
+   identical (same result, same NULL-on-invalid handling).
    `public.communication_dispatches_guard()` (0032, an INVOKER trigger with a
-   `text[]` DECLARE) gets the same SET, for the same reason.
+   `text[]` DECLARE, which an attacker could compile first) DOES get the SET: it
+   fires once per UPDATE, so the cost is negligible.
 
 2. The five relay SECURITY DEFINER functions (0011, 0012, 0035) were pinned to
    the EMPTY `search_path`, which does not protect type or relation names from
@@ -171,7 +171,6 @@ _TENANT_ID_QUALIFIED = """
     RETURNS pg_catalog.uuid
     LANGUAGE plpgsql
     STABLE
-    SET search_path = pg_catalog, pg_temp
     AS $$
     BEGIN
         RETURN NULLIF(pg_catalog.current_setting('app.current_tenant', true), '')
