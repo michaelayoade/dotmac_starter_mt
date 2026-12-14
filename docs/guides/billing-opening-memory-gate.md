@@ -158,3 +158,22 @@ The baseline ratios are recorded in the test: client 4.1 and backend 1.8 (hosted
 measurements 4.07/4.03 and 1.77/1.74; local arm64 4.3 and 1.2, which differ because
 the calibration is a different mix of work, so the ceilings apply to hosted CI only);
 the ceiling is 1.3x.
+
+### Cost of the `search_path` pin on `opening_[platform_]invoice_room_at`
+
+A function-level `SET` has a cost (about +63% on a sequential scan and +20% on an
+insert for an RLS-using function on PG16), so it was measured where this one runs:
+- per call, 20,000 calls of `opening_invoice_room_at` against an imported invoice:
+  39.0 us pinned, 39.3 us unpinned (no difference);
+- per receipt (local arm64, 2 GiB, same test, paired runs): unpinned steady receipt
+  8.3 s wall / 3.3 s backend CPU / 4.1 s client CPU; pinned 8.2 s / 3.3 s / 4.0 s and
+  8.9 s / 3.5 s / 4.2 s, so between 0 and +7%, the run-to-run noise.
+`room_at` is called a handful of times per receipt (once per invoice, from the run
+trigger), not per row, so the clause is far below the 10% threshold and no rewrite
+(typed row variables / keyword-type scalars) was needed. Quoting matters: the pin is
+written as the unquoted list `SET search_path = pg_catalog, pg_temp`; the quoted
+literal `'pg_catalog, pg_temp'` stores one bogus schema name, `pg_temp` is then
+searched first and the function is capturable. The catalog test parses
+`proconfig` and requires exactly the two schemas in that order, and a negative unit
+case proves the quoted form fails it.
+

@@ -234,6 +234,49 @@ def test_each_group_is_checked_once_per_commit_not_once_per_row(scratch):
         owner.rollback()
 
 
+def search_path_schemas(config) -> list[str] | None:
+    """The schemas of a function's pinned ``search_path``, honouring quoting.
+
+    ``SET search_path = 'pg_catalog, pg_temp'`` (one quoted literal) stores ONE schema
+    named ``pg_catalog, pg_temp``, so ``pg_temp`` is then searched first and a definer
+    is capturable. Only the unquoted list is safe: this returns the list of names
+    split on commas OUTSIDE quotes, so the quoted form comes back as a single name.
+    """
+    for entry in config or ():
+        if entry.startswith("search_path="):
+            value = entry.split("=", 1)[1]
+            names, current, quoted = [], "", False
+            for char in value:
+                if char == '"':
+                    quoted = not quoted
+                elif char == "," and not quoted:
+                    names.append(current.strip())
+                    current = ""
+                else:
+                    current += char
+            names.append(current.strip())
+            return names
+    return None
+
+
+def pinned_safely(config) -> bool:
+    """Exactly two schemas, ``pg_catalog`` then ``pg_temp``."""
+    return search_path_schemas(config) == ["pg_catalog", "pg_temp"]
+
+
+def test_the_search_path_check_rejects_a_quoted_single_literal():
+    """Negative case: the quoted form is one bogus schema name and must fail."""
+    assert pinned_safely(["search_path=pg_catalog, pg_temp"])
+    assert not pinned_safely(['search_path="pg_catalog, pg_temp"'])
+    assert search_path_schemas(['search_path="pg_catalog, pg_temp"']) == [
+        "pg_catalog, pg_temp"
+    ]
+    assert not pinned_safely(["search_path=pg_temp, pg_catalog"])  # pg_temp not last
+    assert not pinned_safely(["search_path=pg_catalog"])  # pg_temp unlisted: first
+    assert not pinned_safely(["search_path=mod_billing, pg_catalog, pg_temp"])
+    assert not pinned_safely(None)
+
+
 DEFINERS = (
     "check_opening_account",
     "check_opening_posting",
@@ -265,15 +308,7 @@ def test_every_security_definer_function_has_pg_temp_last_in_its_search_path(scr
             ).all()
             assert {name for name, _ in rows} >= set(DEFINERS)
             for name, config in rows:
-                paths = [
-                    entry.split("=", 1)[1]
-                    for entry in (config or ())
-                    if entry.startswith("search_path=")
-                ]
-                assert len(paths) == 1, (name, config)
-                members = [part.strip().strip('"') for part in paths[0].split(",")]
-                assert members[-1] == "pg_temp", (name, paths[0])
-                assert members[0] == "pg_catalog", (name, paths[0])
+                assert pinned_safely(config), (name, config)
             for name in DEFINERS:
                 assert not connection.execute(
                     text(
@@ -497,14 +532,8 @@ def test_every_function_reachable_from_a_definer_is_pinned_or_keyword_only(scrat
                 for source, _, config, language in functions[name]:
                     if language != "plpgsql":
                         continue
-                    paths = [
-                        entry.split("=", 1)[1]
-                        for entry in (config or ())
-                        if entry.startswith("search_path=")
-                    ]
-                    pinned = bool(paths) and (
-                        paths[0].split(",")[-1].strip().strip('"') == "pg_temp"
-                    )
+                    pinned = pinned_safely(config)
+                    paths = search_path_schemas(config)
                     unsafe = _declared_types(source) - KEYWORD_TYPES
                     assert pinned or not unsafe, (name, paths, sorted(unsafe))
     finally:
