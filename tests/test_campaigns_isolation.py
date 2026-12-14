@@ -704,8 +704,11 @@ def test_missing_outbox_publication_is_reported_and_repaired_once(
         assert intent.outbox_event_id != lost_event
 
 
+@pytest.mark.parametrize(
+    "reason", [RecipientStopReason.QUOTE_REQUEST, RecipientStopReason.CONVERSION]
+)
 def test_committed_recipient_stop_blocks_transport_and_is_tenant_scoped(
-    migrated_scratch: tuple[str, str],
+    migrated_scratch: tuple[str, str], reason: RecipientStopReason
 ) -> None:
     admin_url, app_url = migrated_scratch
     tenant, other_tenant = _seed_tenants(admin_url)
@@ -736,9 +739,9 @@ def test_committed_recipient_stop_blocks_transport_and_is_tenant_scoped(
         snapshot = campaign_snapshot(db, tenant_id=tenant, campaign_id=campaign.id)
         command = StopRecipient(
             recipient_id=snapshot.recipients[0].id,
-            reason=RecipientStopReason.QUOTE_REQUEST,
+            reason=reason,
             source_owner="sub.sales",
-            source_event_id="quote-request-1",
+            source_event_id=f"{reason.value}-1",
             recorded_at=NOW + timedelta(minutes=1),
         )
         db.commit()
@@ -753,6 +756,8 @@ def test_committed_recipient_stop_blocks_transport_and_is_tenant_scoped(
             stop_recipient(db, tenant_id=other_tenant, command=command)
 
     with _tenant_session(app_url, tenant) as db:
+        replay = stop_recipient(db, tenant_id=tenant, command=command)
+        assert replay.already_stopped and replay.reason is reason
         gate = authorize_delivery(
             db,
             tenant_id=tenant,
