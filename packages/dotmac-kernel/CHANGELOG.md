@@ -46,6 +46,16 @@ allocation (this ships with the next allocated release).
     databases need 0037 applied before the app starts (the pipeline migrates
     first). `outbox_relay.v1` also requires the schema-qualified
     `app_current_tenant_id()` body from 0037 on.
+  - **Alembic bookkeeping after 0037:** (a) adopters that name explicit kernel
+    upgrade targets (for example `upgrade 0036_typed_claim_grant`) must move
+    them to `0037_definer_search_path_pg_temp`. (b) Upgrade-only paths
+    (`upgrade heads` on a database that has never been downgraded) are
+    unaffected. (c) After ANY downgrade of a revision whose `depends_on`
+    includes the kernel ledger (0018) while the database is at 0037, alembic
+    reinstates 0018 beside 0037 and every later upgrade, even `upgrade heads`,
+    refuses with "overlaps". Delete the strict-ancestor rows from
+    `alembic_version` (rows that are an ancestor of another row) before
+    upgrading again.
   - Module definers must treat `record` as capturable: a temp domain named
     `record` captures `DECLARE r record`.
   - Module definers that call `app_current_tenant_id()` or use unqualified

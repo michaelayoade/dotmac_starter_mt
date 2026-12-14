@@ -63,9 +63,11 @@ def _prune_redundant_versions(db) -> None:
 
     A downgrade reinstates the dependency heads of the revisions it removes. When
     one dependency is an ANCESTOR of another already present (the kernel's 0018
-    ledger below the relay binding at 0037), the two rows then overlap and
-    alembic refuses an explicit upgrade. Production only ever runs
-    `upgrade heads`, which is unaffected; this keeps the round trip honest.
+    ledger below the relay binding at 0037, which is now the kernel head), the
+    two rows overlap and alembic refuses EVERY later upgrade, including
+    `upgrade heads`. The trigger is new with the 0037 binding. Upgrade-only
+    paths never downgrade and are unaffected. Pruning deletes only strict
+    ancestors of another row, so the head set is unchanged.
     """
     from alembic.script import ScriptDirectory
 
