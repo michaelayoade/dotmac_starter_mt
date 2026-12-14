@@ -632,6 +632,8 @@ def _assert_stable_identity(db, row):
         )
     ).scalar_one()
     assert wire["source"] == {
+        "owner": "billing",
+        "document_kind": "accounting_fact",
         "document_id": str(fact.id),
         "version": str(fact.fact_version),
         "fingerprint": fact.fact_digest,
