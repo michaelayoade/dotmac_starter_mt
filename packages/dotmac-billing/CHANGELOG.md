@@ -100,7 +100,7 @@ no declarative home in this repository beyond the migration docstrings).
 - Commit-time opening checks run once per group, from a private queue. The deferred row
   triggers `check_[platform_]opening_account` / `check_[platform_]opening_posting` now only
   enqueue `(transaction, kind, group)` into `opening_check_queue` (`platform_opening_check_queue`),
-  a table no application role has any privilege on (SECURITY DEFINER trigger functions with `search_path = pg_catalog, pg_temp` write it, and EXECUTE on them is revoked from PUBLIC); one
+  a table no application role has any privilege on (SECURITY DEFINER trigger functions with `search_path = pg_catalog, pg_temp` write it, and EXECUTE on them is revoked from PUBLIC; `opening_[platform_]invoice_room_at`, which every run function calls, is pinned the same way because it declares `record` variables a temporary domain could capture); one
   deferred constraint trigger on the queue runs the full, unchanged check
   (`run_[platform_]opening_account_check` / `run_[platform_]opening_posting_check`) once per
   group at COMMIT and deletes its entry first, so `SET CONSTRAINTS IMMEDIATE` followed by more

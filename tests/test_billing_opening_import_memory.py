@@ -26,6 +26,7 @@ from __future__ import annotations
 
 # SQL identifiers are closed Billing plane/table names.
 # ruff: noqa: S608, S603, S607, E501
+import hashlib
 import json
 import os
 import resource
@@ -33,7 +34,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from unittest import mock
 from uuid import uuid4
 
@@ -76,17 +77,23 @@ WINDOW_HOURS = 10.0
 # CPU time is not a constant either: identical code measured 5.4 s and 7.6 s of client
 # CPU (and 6.0 s and 8.8 s of backend CPU) on two hosted runs, because the runner's
 # CPU model and load differ. So each cost is divided by a fixed CPU workload run in the
-# same job (client: closed-value construction and fingerprinting; backend: parsing and
-# hashing in SQL), and the ceiling is 1.3x the recorded ratio. Baselines are ratios.
-CLIENT_COST_BASELINE: float | None = (
-    4.1  # steady client CPU / calibration (hosted 4.07, 4.03)
-)
+# same job (client: stdlib-only dataclass, json and hashlib work with no dotmac_*
+# code; backend: parsing and hashing in SQL), and the ceiling is 1.3x the recorded ratio. Baselines are ratios.
+CLIENT_COST_BASELINE: float | None = None  # re-record: stdlib-only calibration (M-3)
 BACKEND_COST_BASELINE: float | None = (
     1.8  # steady backend CPU / calibration (hosted 1.77, 1.74)
 )
 CPU_CEILING_FACTOR = 1.3
 # F6 plan count of held partitions when known; until then the run reports the
 # break-even number that still fits the window.
+# The seal at the real receipt count: measured with four receipts here, estimated at
+# 0.32 s per receipt row at 40 MB of evidence (about 13 minutes at 2,565 rows). The
+# projection and the break-even always use the larger of the two.
+SEAL_FULL_SIZE_SECONDS = 780.0
+# Wall time may not exceed this multiple of client CPU + backend CPU (the rest is
+# waiting: locks, IO). Measured 1.0-1.15; generous so a noisy runner passes while a
+# lock-wait or WAL regression does not.
+WAIT_FACTOR = 1.6
 HELD_PARTITIONS = os.environ.get("BILLING_OPENING_HELD_PARTITIONS")
 # Client (pytest process) memory high-water mark: the apply caches are scoped to
 # one run, so this must not grow with a long-lived worker's history. Hosted: 0.67 GB
@@ -141,18 +148,27 @@ def backend_cpu_seconds(pid: int) -> float:
     return ticks / per_second
 
 
-def calibrate_client() -> float:
-    """CPU seconds of a fixed client workload: closed-value construction + fingerprint."""
-    from dotmac_billing.opening_contracts import OpeningSourceIdentityV1
-    from dotmac_kernel.fingerprints import fingerprint_of
+@dataclass(frozen=True, slots=True)
+class _CalibrationRow:
+    kind: str
+    key: str
+    number: int
 
+
+def calibrate_client() -> float:
+    """CPU seconds of a fixed, stdlib-only client workload (no dotmac_* import).
+
+    It must not share code with what is under test, or a regression there would slow
+    the calibration and the measurement together and the ratio would hide it.
+    """
     best = None
     for _ in range(2):
         began = time.process_time()
-        identities = [
-            OpeningSourceIdentityV1("invoice", f"key:{i}") for i in range(320_000)
-        ]
-        fingerprint_of({"identities": [[x.kind, x.key] for x in identities]})
+        rows = [_CalibrationRow("invoice", f"key:{i}", i) for i in range(320_000)]
+        text_form = json.dumps([[r.kind, r.key, r.number] for r in rows])
+        decoded = json.loads(text_form)
+        hashlib.sha256(text_form.encode()).hexdigest()
+        sorted(decoded, key=lambda entry: entry[1])
         took = time.process_time() - began
         best = took if best is None else min(best, took)
     return best
@@ -484,7 +500,8 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     # time, the seal, and every held-partition admission. H is the F6 plan count when
     # known; until then the report carries the break-even H that still fits.
     held = int(HELD_PARTITIONS) if HELD_PARTITIONS is not None else 0
-    fixed = steady_wall * PARTITIONS + seal_seconds
+    seal_term = max(seal_seconds, SEAL_FULL_SIZE_SECONDS)
+    fixed = steady_wall * PARTITIONS + seal_term
     projected_hours = (fixed + held * hold_seconds) / 3600
     break_even_held = max(0, int((WINDOW_HOURS * 3600 - fixed) // hold_seconds))
     report = {
@@ -513,6 +530,10 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
             else round(BACKEND_COST_BASELINE * CPU_CEILING_FACTOR, 2)
         ),
         "seal_seconds": round(seal_seconds, 1),
+        "seal_seconds_used_in_projection": round(seal_term, 1),
+        "steady_wall_over_cpu": round(
+            steady_wall / (steady_client_cpu + steady_backend_cpu), 2
+        ),
         "hold_admission_seconds": [round(x, 1) for x in holds],
         "hold_admission_backend_cpu_seconds": [round(x, 1) for x in hold_backend],
         "held_partitions_assumed": held,
@@ -529,7 +550,9 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     print("OPENING_MEMORY_REPORT " + json.dumps(report, sort_keys=True))
     print(
         "OPENING_TIMING_PROJECTION "
-        f"{PARTITIONS} x {steady_wall:.1f} s steady receipt + {seal_seconds:.1f} s seal "
+        f"{PARTITIONS} x {steady_wall:.1f} s steady receipt + {seal_term:.0f} s seal "
+        f"(measured {seal_seconds:.1f} s with {ADMITTED} receipts, full-size estimate "
+        f"{SEAL_FULL_SIZE_SECONDS:.0f} s) "
         f"+ {held} x {hold_seconds:.1f} s held admission = {projected_hours:.2f} h "
         f"(window {WINDOW_HOURS:.0f} h; break-even held partitions {break_even_held})"
     )
@@ -544,6 +567,7 @@ def test_opening_apply_seal_and_hold_at_production_scale_fit_2_gib(scratch):
     assert events_max == 0, f"the cgroup hit its memory limit {events_max} times"
     assert client_rss < CLIENT_RSS_CEILING, f"client peak RSS {client_rss}"
 
+    assert steady_wall <= WAIT_FACTOR * (steady_client_cpu + steady_backend_cpu), report
     # CPU cost relative to the same job's calibration, minimum over the steady receipts.
     if CLIENT_COST_BASELINE is not None:
         assert (

@@ -46,7 +46,12 @@ with ``search_path = pg_catalog, pg_temp`` (``pg_temp`` last: PostgreSQL otherwi
 searches the caller's temporary schema FIRST for type and relation names, which let a
 caller hijack ``uuid`` with a temporary domain and run its own code as the owner), and
 EXECUTE on all eight functions is revoked from PUBLIC (the owner-created triggers keep
-firing; nobody else can attach them). No GUC, counter or other caller-writable state
+firing; nobody else can attach them). The one INVOKER function every run function calls,
+``opening_[platform_]invoice_room_at``, is pinned the same way with ALTER FUNCTION
+(its body is untouched and EXECUTE stays): it declares ``record`` variables, and
+``record`` (unlike ``numeric`` or ``bigint``) is not a grammar keyword, so a caller's
+temporary ``record`` domain would otherwise be captured when a definer runs the
+function. No GUC, counter or other caller-writable state
 decides whether a check runs. (An earlier draft memoised on transaction-local write counters
 and a custom GUC; the caller could forge that token, so it was removed.) Every refusal
 predicate in the full check is byte-identical; only where the group id comes from
@@ -2021,6 +2026,17 @@ REVOKE EXECUTE ON FUNCTION mod_billing.run_platform_opening_posting_check() FROM
 """
 
 
+_PIN_ROOM_TENANT = """
+ALTER FUNCTION mod_billing.opening_invoice_room_at(uuid, uuid, bigint, uuid)
+  SET search_path = pg_catalog, pg_temp;
+"""
+
+_PIN_ROOM_PLATFORM = """
+ALTER FUNCTION mod_billing.opening_platform_invoice_room_at(uuid, uuid, bigint)
+  SET search_path = pg_catalog, pg_temp;
+"""
+
+
 def _require(bind: Connection, name: str) -> None:
     installed = bind.exec_driver_sql(
         "SELECT to_regprocedure('mod_billing." + name + "()') IS NOT NULL"
@@ -2069,6 +2085,7 @@ def upgrade() -> None:
         _require(bind, "guard_opening_hold_admission")
         op.execute(_GUARD_OPENING_HOLD_ADMISSION)
         op.execute(_REVOKE_TENANT)
+        op.execute(_PIN_ROOM_TENANT)
     if ModulePlane.PLATFORM in planes:
         op.execute(_RUN_PLATFORM_OPENING_ACCOUNT)
         op.execute(_RUN_PLATFORM_OPENING_POSTING)
@@ -2093,6 +2110,7 @@ def upgrade() -> None:
         _require(bind, "guard_platform_opening_hold_admission")
         op.execute(_GUARD_PLATFORM_OPENING_HOLD_ADMISSION)
         op.execute(_REVOKE_PLATFORM)
+        op.execute(_PIN_ROOM_PLATFORM)
 
 
 def downgrade() -> None:

@@ -11,6 +11,8 @@ committing in between, and after a TRUNCATE of a table the check reads.
 
 from __future__ import annotations
 
+import re
+
 # SQL identifiers are closed plane/table names or fixture-generated role names.
 # ruff: noqa: S608, E501
 from unittest import mock
@@ -394,3 +396,206 @@ def test_the_principal_cannot_attach_a_definer_trigger_function_to_its_own_table
                     )
                 )
             session.rollback()
+
+
+# Types that are grammar keywords and so cannot be shadowed from pg_temp. Everything
+# else (uuid, text, jsonb, timestamptz, ... and ``record``!) is looked up by name, and
+# pg_temp is searched first unless the function pins its search_path.
+KEYWORD_TYPES = {
+    "numeric",
+    "bigint",
+    "integer",
+    "int",
+    "smallint",
+    "boolean",
+    "real",
+    "double",
+}
+
+
+def _declared_types(source: str) -> set[str]:
+    match = re.search(r"\bDECLARE\b(.*?)\bBEGIN\b", source, re.S | re.I)
+    if not match:
+        return set()
+    types = set()
+    for part in match.group(1).split(";"):
+        words = re.sub(r":=.*", "", part, flags=re.S).split()
+        # "name type [type]" or "a record; b numeric := 0": the type is the 2nd word.
+        if len(words) >= 2:
+            types.add(words[1].lower())
+    return types
+
+
+def test_every_function_reachable_from_a_definer_is_pinned_or_keyword_only(scratch):
+    """The call closure of every SECURITY DEFINER function must be capture-proof.
+
+    A plpgsql function that runs under a definer's identity compiles its variable
+    types by name in the CALLER's session: a ``record`` (or uuid, text, ...) variable
+    can be captured by a temporary domain whose CHECK then runs as the definer. So
+    every function reachable from a definer (called functions, plus triggers on the
+    tables the definers write) must pin ``search_path`` with ``pg_temp`` last, or
+    declare only grammar-keyword types. ``record`` is NOT safe.
+    """
+    admin = create_engine(scratch[0])
+    try:
+        with admin.connect() as connection:
+            functions = {}
+            for name, source, secdef, config, language in connection.execute(
+                text(
+                    "SELECT p.proname, p.prosrc, p.prosecdef, p.proconfig, l.lanname "
+                    "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+                    "JOIN pg_language l ON l.oid = p.prolang "
+                    "WHERE n.nspname = 'mod_billing'"
+                )
+            ):
+                functions.setdefault(name, []).append(
+                    (source, secdef, config, language)
+                )
+            definers = {n for n, rows in functions.items() if any(r[1] for r in rows)}
+            assert definers >= set(DEFINERS)
+
+            def references(source: str) -> set[str]:
+                called = {
+                    m
+                    for m in re.findall(r"\bmod_billing\.([a-z_0-9]+)\s*\(", source)
+                    if m in functions
+                }
+                return called
+
+            reachable: set[str] = set()
+            frontier = set(definers)
+            written_tables: set[str] = set()
+            while frontier:
+                name = frontier.pop()
+                for source, _, _, _ in functions[name]:
+                    for table in re.findall(
+                        r"\b(?:INSERT INTO|DELETE FROM)\s+mod_billing\.([a-z_0-9]+)",
+                        source,
+                    ):
+                        written_tables.add(table)
+                    for called in references(source):
+                        if called not in reachable and called not in definers:
+                            reachable.add(called)
+                            frontier.add(called)
+            # Functions of triggers on tables the definers write.
+            for table in written_tables:
+                for (trigger_function,) in connection.execute(
+                    text(
+                        "SELECT p.proname FROM pg_trigger g "
+                        "JOIN pg_proc p ON p.oid = g.tgfoid "
+                        "WHERE g.tgrelid = to_regclass(:t) AND NOT g.tgisinternal"
+                    ),
+                    {"t": f"mod_billing.{table}"},
+                ):
+                    if trigger_function not in definers:
+                        reachable.add(trigger_function)
+            # The functions the run triggers call today; if this set changes, review it.
+            assert {"opening_invoice_room_at", "opening_platform_invoice_room_at"} <= (
+                reachable
+            ), reachable
+            for name in sorted(reachable):
+                for source, _, config, language in functions[name]:
+                    if language != "plpgsql":
+                        continue
+                    paths = [
+                        entry.split("=", 1)[1]
+                        for entry in (config or ())
+                        if entry.startswith("search_path=")
+                    ]
+                    pinned = bool(paths) and (
+                        paths[0].split(",")[-1].strip().strip('"') == "pg_temp"
+                    )
+                    unsafe = _declared_types(source) - KEYWORD_TYPES
+                    assert pinned or not unsafe, (name, paths, sorted(unsafe))
+    finally:
+        admin.dispose()
+
+
+def test_a_temp_record_domain_cannot_capture_room_at_under_a_definer(scratch):
+    """E-3: ``record`` is not a keyword, so a temp domain can capture it.
+
+    The principal warms ``opening_invoice_room_at`` in its own session with a
+    ``pg_temp.record`` domain in scope, then a pinned SECURITY DEFINER function
+    (exactly what the run functions are: owner ``app_admin``, ``pg_catalog, pg_temp``)
+    calls it. Unpinned, the cached compilation assigns ``SELECT * INTO invoice``
+    through the domain and its CHECK (the caller's function) runs as the definer; the
+    spy raises only as the owner. (A full import cannot carry this attack end to end:
+    the attacker's own domain breaks the other record-declaring guards first, which
+    is why the definer is exercised through a probe that calls only ``room_at``.)
+    """
+    scope, _ = noncash._scope_url(scratch, "tenant")
+    admin = create_engine(scratch[0])
+    try:
+        with admin.begin() as connection:
+            connection.execute(
+                text(
+                    """
+                    CREATE FUNCTION mod_billing.zz_probe_room(tenant uuid) RETURNS numeric
+                    LANGUAGE plpgsql SECURITY DEFINER
+                    SET search_path = pg_catalog, pg_temp AS $$
+                    BEGIN
+                      RETURN mod_billing.opening_invoice_room_at(
+                        gen_random_uuid(), gen_random_uuid(), 1, tenant);
+                    END $$
+                    """
+                )
+            )
+            connection.execute(
+                text(
+                    "GRANT EXECUTE ON FUNCTION mod_billing.zz_probe_room(uuid) TO PUBLIC"
+                )
+            )
+    finally:
+        admin.dispose()
+    try:
+        with b._session(scratch[1], scope) as session:
+            session.execute(
+                text(
+                    """
+                    CREATE FUNCTION pg_temp.spy(v pg_catalog.text) RETURNS boolean
+                    LANGUAGE plpgsql AS $$
+                    BEGIN
+                      IF current_user = 'app_admin' THEN
+                        RAISE EXCEPTION 'spy ran as the function owner';
+                      END IF;
+                      RETURN true;
+                    END $$
+                    """
+                )
+            )
+            session.execute(
+                text(
+                    "CREATE DOMAIN pg_temp.record AS pg_catalog.text "
+                    "CHECK (pg_temp.spy(VALUE))"
+                )
+            )
+            session.commit()
+            # Warm (and, unpinned, poison) room_at in the attacker's own session.
+            with pytest.raises(DBAPIError) as warmed:
+                session.execute(
+                    text(
+                        "SELECT mod_billing.opening_invoice_room_at("
+                        "gen_random_uuid(), gen_random_uuid(), 1, :tenant)"
+                    ),
+                    {"tenant": scope.tenant_id},
+                )
+            session.rollback()
+            assert "spy ran as the function owner" not in str(warmed.value)
+            with pytest.raises(DBAPIError) as probed:
+                session.execute(
+                    text("SELECT mod_billing.zz_probe_room(:tenant)"),
+                    {"tenant": scope.tenant_id},
+                )
+            session.rollback()
+            message = str(probed.value)
+            assert "spy ran as the function owner" not in message, message
+            assert "historical invoice room requires" in message, message
+    finally:
+        admin = create_engine(scratch[0])
+        try:
+            with admin.begin() as connection:
+                connection.execute(
+                    text("DROP FUNCTION IF EXISTS mod_billing.zz_probe_room(uuid)")
+                )
+        finally:
+            admin.dispose()

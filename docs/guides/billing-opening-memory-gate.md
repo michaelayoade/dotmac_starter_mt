@@ -23,7 +23,12 @@ Fixed by migration `bi_0023_opening_parse_once`:
   application role has any privilege on it). The enqueue and run functions are
   SECURITY DEFINER with `search_path = pg_catalog, pg_temp` (`pg_temp` last, so a
   caller cannot shadow `uuid` with a temporary domain) and EXECUTE on them is revoked
-  from PUBLIC (so nobody else can attach them to a table). One deferred constraint
+  from PUBLIC (so nobody else can attach them to a table). The INVOKER function they
+  all call, `opening_[platform_]invoice_room_at`, is pinned the same way (ALTER
+  FUNCTION, body untouched, EXECUTE kept): it declares `record` variables, and `record`,
+  unlike `numeric` or `bigint`, is not a grammar keyword, so a temporary `record`
+  domain could otherwise run the caller's code as the owner. A catalog test requires
+  every function reachable from a definer to be pinned or to declare only keyword types. One deferred constraint
   trigger on the queue runs the unchanged full check once per group. No GUC, counter
   or other caller-writable state decides whether a check runs. Every validation still runs on every distinct input.
 - S2: the window UPDATE guard compares columns (evidence by exact text) instead
@@ -125,9 +130,11 @@ differently from the hosted Linux runner.) It prints one line:
 
 `H` is `BILLING_OPENING_HELD_PARTITIONS`, the number of held partitions in the F6
 plan; while that is unknown it is 0 and the line reports the break-even `N`, the
-number of held admissions that still fits. The seal term is the seal measured with
-four receipts; at 2,565 receipts it is estimated at 8-13 minutes and must be added
-by hand until it can be measured.
+number of held admissions that still fits. The seal term is the larger of the seal
+measured with four receipts and the full-size estimate of 780 s (13 minutes, about
+0.32 s per receipt row at 40 MB of evidence), so the projection and the break-even
+include the seal automatically. The F6.5 packet must read back the actual seal time,
+and time the first N partitions on the real host under `opening_apply_scope()`.
 
 ### Recorded measurements
 
@@ -145,8 +152,8 @@ Postgres 16 capped at 2 GiB, run of 2026-12-12.
 | break-even held partitions inside 10 h | 277-403 | **871** |
 
 CI CPU ceilings are expressed relative to a calibration run in the same job (client:
-closed-value construction and fingerprinting; backend: hashing and jsonb parsing in
-SQL), because identical code cost 5.4 s and 7.6 s of client CPU on two hosted runs.
+a stdlib-only dataclass/json/hashlib workload with no dotmac code, so a regression in
+the code under test cannot move it; backend: hashing and jsonb parsing in SQL), because identical code cost 5.4 s and 7.6 s of client CPU on two hosted runs.
 The baseline ratios are recorded in the test: client 4.1 and backend 1.8 (hosted
 measurements 4.07/4.03 and 1.77/1.74; local arm64 4.3 and 1.2, which differ because
 the calibration is a different mix of work, so the ceilings apply to hosted CI only);
