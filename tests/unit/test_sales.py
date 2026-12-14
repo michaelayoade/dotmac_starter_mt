@@ -410,6 +410,144 @@ def test_accepted_quote_refuses_every_service_mutation(db: Session) -> None:
     assert error.value.code == "sales.accepted_quote_immutable"
 
 
+def _accept(db: Session, quote: Quote, output: RecordingOutput, command_id=None):
+    return accept_quote(
+        db,
+        AcceptQuoteCommand(TENANT, command_id or uuid.uuid4(), quote.id, ACTOR),
+        actor_port=ActorPort(),
+        subject_port=SubjectPort(),
+        output=output,
+        clock=FixedClock(),
+    )
+
+
+def test_two_line_handoff_has_exact_declared_boundary_and_stable_digest(
+    db: Session,
+) -> None:
+    from dotmac_sales.contracts import canonical_digest
+
+    quote = _author(db)
+    output = RecordingOutput()
+    first = _accept(db, quote, output)
+    replay = _accept(db, quote, output)  # a different command id on the same Quote
+
+    assert len(output.events) == 1
+    event_id, event_type, payload = output.events[0]
+    assert (event_id, event_type) == (first.event_id, "sales.accepted-quote.v1")
+    assert set(payload) == {
+        "schema_version", "event_id", "tenant_id", "quote_id", "lead_id",
+        "accepted_at", "accepted_by", "sales_subject", "sales_subject_label",
+        "currency", "subtotal", "discount_amount", "tax_total", "total",
+        "lines", "accepted_snapshot_sha256",
+    }  # fmt: skip
+    assert (payload["currency"], payload["total"]) == ("NGN", "241.89")
+    assert (payload["subtotal"], payload["discount_amount"], payload["tax_total"]) == (
+        "250.01",
+        "25.00",
+        "16.88",
+    )
+    assert payload["accepted_by"] == {"kind": "staff", "opaque_id": "staff-7"}
+    assert payload["sales_subject_label"] == "Prospect"
+
+    lines = cast("list[dict[str, object]]", payload["lines"])
+    line_keys = {
+        "line_id", "position", "description", "quantity", "unit_price",
+        "gross_amount", "discount_amount", "tax_amount", "amount",
+        "catalogue_ref", "pricing_snapshot_ref",
+    }  # fmt: skip
+    assert [set(line) for line in lines] == [line_keys, line_keys]
+    assert [
+        (ln["position"], ln["description"], ln["gross_amount"], ln["discount_amount"],
+         ln["tax_amount"], ln["amount"], ln["catalogue_ref"],
+         ln["pricing_snapshot_ref"])
+        for ln in lines
+    ] == [
+        (1, "Dedicated internet", "200.01", "20.00", "13.50", "193.51",
+         "offer:dia:v4", "price:dia:2026-08-18"),
+        (2, "Installation", "50.00", "5.00", "3.38", "48.38", None, None),
+    ]  # fmt: skip
+    assert (
+        Decimal(str(lines[0]["quantity"])),
+        Decimal(str(lines[0]["unit_price"])),
+    ) == (
+        Decimal("2"),
+        Decimal("100.005"),
+    )
+    assert sum((Decimal(str(ln["amount"])) for ln in lines), Decimal("0")) == Decimal(
+        payload["total"]  # type: ignore[arg-type]
+    )
+
+    unsigned = {k: v for k, v in payload.items() if k != "accepted_snapshot_sha256"}
+    digest = canonical_digest(unsigned, domain="dotmac.sales.accepted-quote.v1")
+    assert len(digest) == 64
+    assert (
+        payload["accepted_snapshot_sha256"] == first.accepted_snapshot_sha256 == digest
+    )
+
+    # Replay: no second event, identity and digest unchanged, stored handoff intact.
+    assert replay.replayed and not first.replayed
+    assert (replay.event_id, replay.accepted_at) == (first.event_id, first.accepted_at)
+    assert replay.accepted_snapshot_sha256 == first.accepted_snapshot_sha256
+    assert quote.accepted_snapshot_sha256 == digest
+    assert quote.accepted_handoff == payload
+
+
+def test_changed_content_after_acceptance_is_refused_and_leaves_snapshot_intact(
+    db: Session,
+) -> None:
+    from dotmac_kernel.idempotency import IdempotencyConflict
+
+    quote = _author(db)
+    output = RecordingOutput()
+    command_id = uuid.uuid4()
+    first = _accept(db, quote, output, command_id)
+    snapshot = dict(quote.accepted_handoff)
+
+    with pytest.raises(AcceptedQuoteImmutable) as error:
+        change_quote_discount(
+            db,
+            ChangeQuoteDiscountCommand(
+                TENANT,
+                uuid.uuid4(),
+                quote.id,
+                ACTOR,
+                quote.discount_revision,
+                DiscountInput(DiscountType.FIXED_AMOUNT, Decimal("20"), "late"),
+            ),
+            actor_port=ActorPort(),
+            clock=FixedClock(),
+        )
+    assert error.value.code == "sales.accepted_quote_immutable"
+    with pytest.raises(AcceptedQuoteImmutable):
+        transition_quote(
+            db,
+            tenant_id=TENANT,
+            quote_id=quote.id,
+            to_status=QuoteStatus.SENT,
+            clock=FixedClock(),
+        )
+
+    # The same command id with different content is a conflict, not a replay.
+    with pytest.raises(IdempotencyConflict):
+        accept_quote(
+            db,
+            AcceptQuoteCommand(
+                TENANT, command_id, quote.id, ACTOR, "other-correlation"
+            ),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=FixedClock(),
+        )
+
+    assert len(output.events) == 1
+    assert quote.total == Decimal("241.89") and quote.discount_amount == Decimal(
+        "25.00"
+    )
+    assert quote.accepted_snapshot_sha256 == first.accepted_snapshot_sha256
+    assert quote.accepted_handoff == snapshot
+
+
 def test_expired_quote_is_refused_before_output(db: Session) -> None:
     quote = _author(db, expires_at=FixedClock().now() - timedelta(seconds=1))
     output = RecordingOutput()
