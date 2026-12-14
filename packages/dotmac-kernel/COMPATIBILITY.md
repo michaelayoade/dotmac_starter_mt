@@ -649,7 +649,8 @@ kernel publishes both entry points from one module — a consumer cannot take th
 tenant half without linking code that references the platform table.
 `outbox_relay.v1` also verifies PRIVILEGE, not only shape: the claim is
 cross-tenant by design, so it is reachable only through `SECURITY DEFINER`
-functions owned by `app_admin` with an EMPTY `search_path`, executable by the
+functions owned by `app_admin` with `search_path = pg_catalog, pg_temp` (pg_temp last; the empty path was the
+contract before kernel 0037 and is now refused), executable by the
 dispatcher role and not by `PUBLIC`, and that role holds no table or column
 privilege on either relay table.
 

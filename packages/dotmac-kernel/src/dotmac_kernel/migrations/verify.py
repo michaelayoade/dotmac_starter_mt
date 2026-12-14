@@ -265,7 +265,9 @@ def verify_tenant_scope_catalog(bind: Connection) -> None:
     )
     if definition is None:
         _fail(name, f"{HOST_SCHEMA}.app_current_tenant_id() does not exist")
-    normalized = " ".join(str(definition).lower().split())
+    # Kernel 0037 schema-qualifies the body (`pg_catalog.current_setting(...)`,
+    # `::pg_catalog.uuid`); the semantic markers are the same either way.
+    normalized = " ".join(str(definition).lower().split()).replace("pg_catalog.", "")
     absent = [marker for marker in _TENANT_FUNCTION_MARKERS if marker not in normalized]
     if absent:
         _fail(
@@ -909,24 +911,57 @@ _TENANT_AUDIT_INDEXED: Final[tuple[str, ...]] = (
 )
 
 
-# Identity of the sole Kernel provider's 0001 body, not a semantic-marker test.
+# Identity of the sole Kernel provider's body, not a semantic-marker test. Two
+# bodies are accepted and nothing else: the 0001 body (a database at 0001..0036)
+# and the schema-qualified 0037 body (temp-schema hardening, kernel a112).
 # Strip indentation at line boundaries only: quoted literal contents and SQL
 # comments must never be collapsed or erased into an apparently safe body.
 # Equivalent alternative providers require their own separately reviewed proof.
-_TENANT_AUDIT_FUNCTION_BODY: Final[tuple[str, ...]] = (
-    "BEGIN",
-    "RETURN NULLIF(current_setting('app.current_tenant', true), '')::uuid;",
-    "EXCEPTION",
-    "WHEN invalid_text_representation THEN",
-    "RETURN NULL;",
-    "END;",
+_TENANT_AUDIT_FUNCTION_BODIES: Final[tuple[tuple[str, ...], ...]] = (
+    (
+        "BEGIN",
+        "RETURN NULLIF(current_setting('app.current_tenant', true), '')::uuid;",
+        "EXCEPTION",
+        "WHEN invalid_text_representation THEN",
+        "RETURN NULL;",
+        "END;",
+    ),
+    (
+        "BEGIN",
+        "RETURN NULLIF(pg_catalog.current_setting('app.current_tenant', true), '')",
+        "::pg_catalog.uuid;",
+        "EXCEPTION",
+        "WHEN invalid_text_representation THEN",
+        "RETURN NULL;",
+        "END;",
+    ),
 )
+
+#: The 0001 body (kept under its old name for the contract tests).
+_TENANT_AUDIT_FUNCTION_BODY: Final[tuple[str, ...]] = _TENANT_AUDIT_FUNCTION_BODIES[0]
 
 
 def _tenant_audit_function_body_matches(body: str) -> bool:
     return (
         tuple(line.strip() for line in body.strip().splitlines())
-        == _TENANT_AUDIT_FUNCTION_BODY
+        in _TENANT_AUDIT_FUNCTION_BODIES
+    )
+
+
+def _tenant_function_settings_match(body: str, proconfig: Sequence[str] | None) -> bool:
+    """Function-local settings must agree with the accepted body.
+
+    The 0001 body carries none; the schema-qualified 0037 body carries exactly
+    `search_path = pg_catalog, pg_temp` (E-3: an unpinned plpgsql INVOKER function
+    stays compiled against whatever temp type the caller planted first).
+    """
+    lines = tuple(line.strip() for line in body.strip().splitlines())
+    if lines == _TENANT_AUDIT_FUNCTION_BODIES[0]:
+        return proconfig is None
+    return (
+        proconfig is not None
+        and len(proconfig) == 1
+        and _search_path_is_pinned(proconfig)
     )
 
 
@@ -1039,13 +1074,14 @@ def verify_tenant_audit_log(bind: Connection) -> None:
         or helper[4] != "f"
         or helper[5] != "s"
         or helper[6]
-        or helper[7] is not None
+        or not _tenant_function_settings_match(helper[0], helper[7])
     ):
         _fail(
             name,
             "public.app_current_tenant_id() must use the accepted Kernel body "
             "as a scalar UUID, plpgsql, STABLE, SECURITY INVOKER function "
-            "without function-local settings; equivalent alternative providers "
+            "with no function-local settings (0001 body) or exactly "
+            "search_path = 'pg_catalog, pg_temp' (0037 body); equivalent alternative providers "
             "require a separately reviewed proof",
         )
     policies = bind.execute(
@@ -1309,8 +1345,15 @@ _RELAY_PLANES: Final[tuple[_RelayPlane, ...]] = (
 _RELAY_POLICY_MARKER: Final[str] = "app_current_tenant_id()"
 
 
-def _search_path_is_empty(proconfig: Sequence[str] | None) -> bool:
-    """Does this function pin `search_path` to the empty string?
+#: The one `search_path` a kernel `SECURITY DEFINER` function may pin: the
+#: catalogue first, the temp schema explicitly LAST. (Contract change in kernel
+#: revision 0037; before it the contract was the EMPTY path, which does not stop
+#: `pg_temp` shadowing a type or relation name. See migration 0037.)
+_DEFINER_SEARCH_PATH: Final[tuple[str, ...]] = ("pg_catalog", "pg_temp")
+
+
+def _search_path_is_pinned(proconfig: Sequence[str] | None) -> bool:
+    """Is this function's `search_path` exactly `pg_catalog, pg_temp`?
 
     Absence is False, deliberately. A `SECURITY DEFINER` function with no
     `search_path` of its own resolves unqualified names through the CALLER's
@@ -1318,12 +1361,22 @@ def _search_path_is_empty(proconfig: Sequence[str] | None) -> bool:
     function or operator the body uses and have it run as the definer. That is
     a privilege-escalation vector, not a lint, so an unpinned path is refused
     exactly as hard as a missing function.
+
+    The EMPTY path is refused too. PostgreSQL searches the temp schema first
+    for relation and type names unless `pg_temp` is listed, even under `''`, so
+    `''` leaves a capturable `uuid`/`text` type name capturable. `pg_temp` must
+    be present and LAST so `pg_catalog` always wins; any other order or extra
+    entry is refused.
     """
     for entry in proconfig or ():
         key, _, value = str(entry).partition("=")
         if key.strip().lower() != "search_path":
             continue
-        return value.strip().strip('"').strip("'").strip() == ""
+        parts = tuple(
+            part.strip().strip('"').strip("'").strip().lower()
+            for part in value.split(",")
+        )
+        return parts == _DEFINER_SEARCH_PATH
     return False
 
 
@@ -1524,12 +1577,13 @@ def _verify_relay_function(
             "privilege on the table, so an INVOKER function makes every claim "
             "permission denied while the catalogue still reads correct",
         )
-    if not _search_path_is_empty(proconfig):
+    if not _search_path_is_pinned(proconfig):
         _fail(
             name,
-            f"{qualified} is SECURITY DEFINER without an empty search_path "
-            f"(proconfig={list(proconfig or ())!r}). Unqualified names then "
-            "resolve through the CALLER's path, so anything the caller can "
+            f"{qualified} is SECURITY DEFINER without search_path = "
+            f"'pg_catalog, pg_temp' (proconfig={list(proconfig or ())!r}). "
+            "Unpinned, or pinned to '', names then resolve through the CALLER's "
+            "path or the temp schema, so anything the caller can "
             "shadow runs with the definer's privilege — this is a "
             "privilege-escalation vector, refused rather than warned about",
         )
@@ -1776,8 +1830,8 @@ def verify_outbox_typed_claim(bind: Connection) -> None:
     secdef, proconfig, owner, dispatcher, public, others = facts
     if not bool(secdef):
         _fail(name, f"{qualified} is not SECURITY DEFINER")
-    if not _search_path_is_empty(proconfig):
-        _fail(name, f"{qualified} lacks an empty pinned search_path")
+    if not _search_path_is_pinned(proconfig):
+        _fail(name, f"{qualified} lacks search_path = 'pg_catalog, pg_temp'")
     if str(owner) != _DEFINER_OWNER:
         _fail(name, f"{qualified} is owned by {str(owner)!r}, expected app_admin")
     if not bool(dispatcher):

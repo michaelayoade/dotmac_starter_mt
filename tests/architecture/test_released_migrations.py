@@ -9560,7 +9560,10 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # `0035_outbox_typed_claim` (event-type-filtered claim function) and
     # `0036_typed_claim_grant` (its one EXECUTE grant to `outbox_dispatcher`)
     # are editable until a verified published tag carries them.
-    "dotmac-kernel": frozenset(),
+    # `0037_definer_search_path_pg_temp` (temp-schema hardening of every kernel
+    # SECURITY DEFINER path and `app_current_tenant_id()`, kernel a112) is
+    # editable until a verified published tag carries it.
+    "dotmac-kernel": frozenset({"20261212_0037_definer_search_path_pg_temp.py"}),
     "dotmac-accounting": frozenset({"ac_0005_posting_intake.py"}),
     "dotmac-analytics": frozenset(),
     "dotmac-application-directory": frozenset(),

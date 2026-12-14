@@ -173,7 +173,7 @@ def learning_graph(tmp_path, installed_graph):
     from dotmac_learning.migrations import versions_dir as learning_versions
 
     head, _ = installed_graph
-    assert head == "0036_typed_claim_grant"
+    assert head == "0037_definer_search_path_pg_temp"
     assert set(module.requires) == {
         TENANT_SCOPE_CATALOG_V1.name,
         MODULE_DATABASE_ROLES_V1.name,

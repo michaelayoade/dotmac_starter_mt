@@ -13,6 +13,32 @@ allocation (this ships with the next allocated release).
 
 ### Security
 
+- **Kernel SECURITY DEFINER temp-schema (`pg_temp`) hardening, revision
+  `0037_definer_search_path_pg_temp` (CONTRACT CHANGE; every adopter).**
+  PostgreSQL searches the temp schema first for relation and TYPE names unless
+  `pg_temp` is listed, even under `search_path = ''`, and PUBLIC holds TEMP by
+  default, so a role with SQL execution could shadow a type (`uuid`) that a
+  definer or its callee resolves and run code as the definer's owner.
+  - `public.app_current_tenant_id()` is now fully schema-qualified
+    (`pg_catalog.current_setting(...)::pg_catalog.uuid`, returns
+    `pg_catalog.uuid`). It stays INVOKER with no `SET search_path` (a
+    function-level SET costs per row in RLS policies). Results and
+    NULL-on-invalid behaviour are unchanged for legitimate callers.
+  - The five relay definers (`claim_outbox_batch`, `settle_outbox_event`,
+    `claim_outbox_batch_by_type`, `claim_platform_outbox_batch`,
+    `settle_platform_outbox_event`) are re-created with
+    `SET search_path = pg_catalog, pg_temp` (pg_temp last) and every relation,
+    type and function schema-qualified. Owner, signatures and EXECUTE grants
+    are unchanged; PUBLIC EXECUTE is re-revoked; nothing is granted.
+  - **Verifier contract change:** `outbox_relay.v1` and `outbox_typed_claim.v1`
+    required an EMPTY `search_path`; they now require exactly
+    `pg_catalog, pg_temp` and refuse `''`, an unpinned path, and any other
+    order. The assembly binding for both prerequisites moves to `0037`.
+    A database at 0036 fails the verifier until 0037 is applied.
+  - Module definers that call `app_current_tenant_id()` or use unqualified
+    type names (durable-timers, approvals, ...) are fixed in their own
+    modules; they are tracked separately and are not changed here.
+  - Release: not bumped or tagged here (next allocated kernel release, a112).
 - `setup_logging` sets the `httpx` and `httpcore` loggers to WARNING. `httpx`
   logs every outbound request URL at INFO, query string included, so a
   connector call carrying a query parameter was written to the log. Canary
