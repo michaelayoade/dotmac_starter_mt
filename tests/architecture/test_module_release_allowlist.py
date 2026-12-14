@@ -938,9 +938,9 @@ def test_the_release_sequence_matches_the_kernel_workflow() -> None:
     assert "environment: registry-release" in source
     assert "download-artifact" in source, "publish must use the built bytes"
     assert "poetry build" in source
-    assert source.index("poetry build") < source.index("twine upload"), (
-        "the build must precede the upload in the same file order"
-    )
+    assert source.index("poetry build") < source.index(
+        "twine upload"
+    ), "the build must precede the upload in the same file order"
     # Publication happens once, in the publish job.
     assert source.count("twine upload") == 1
     # The tag is written only in the verify job, after registry verification,
