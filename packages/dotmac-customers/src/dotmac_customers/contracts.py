@@ -19,6 +19,33 @@ class Conflict(CustomerError):
     """An identity or lifecycle rule conflicts."""
 
 
+class PartyHolderAmbiguous(Conflict):
+    """More than one account holds the party reference and role."""
+
+
+class AccountNumberTaken(Conflict):
+    """The tenant already has an account with this number."""
+
+
+class PartyHolderClosed(Conflict):
+    """The party's only holder account is CLOSED (terminal).
+
+    Whether a returning customer gets a new account is an open policy
+    decision; Customers neither reuses nor replaces a CLOSED holder.
+    """
+
+
+class HolderIsolationRequired(CustomerError):
+    """Holder creation needs a READ WRITE READ COMMITTED transaction.
+
+    A configuration or programming error, deliberately not a ``Conflict``.
+    """
+
+
+class FieldTooLong(ValueError):
+    """A value exceeds its column width; values are never truncated."""
+
+
 class AccountStatus(enum.StrEnum):
     PROSPECT = "PROSPECT"
     ACTIVE = "ACTIVE"
@@ -55,12 +82,17 @@ class LinkPartyReference:
 
 
 __all__ = [
+    "AccountNumberTaken",
     "AccountStatus",
     "Conflict",
     "CreateCustomerAccount",
     "CustomerError",
+    "FieldTooLong",
+    "HolderIsolationRequired",
     "LinkPartyReference",
     "NotFound",
+    "PartyHolderAmbiguous",
+    "PartyHolderClosed",
     "PartyReferenceRole",
     "SetCustomerProfile",
 ]

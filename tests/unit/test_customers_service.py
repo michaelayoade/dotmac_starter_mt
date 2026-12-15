@@ -7,16 +7,23 @@ from collections.abc import Iterator
 
 import pytest
 from dotmac_customers.contracts import (
+    AccountNumberTaken,
     AccountStatus,
     Conflict,
     CreateCustomerAccount,
+    CustomerError,
+    FieldTooLong,
+    HolderIsolationRequired,
     LinkPartyReference,
     NotFound,
+    PartyHolderAmbiguous,
+    PartyHolderClosed,
     PartyReferenceRole,
     SetCustomerProfile,
 )
 from dotmac_customers.models import TENANT_TABLES
 from dotmac_customers.service import (
+    PartyHolder,
     create_account,
     ensure_party_account_holder,
     get_account,
@@ -291,7 +298,14 @@ def _ensure(
     number: str = "HOLD-1",
     name: str = "Ada Ltd",
     role: PartyReferenceRole = PartyReferenceRole.ACCOUNT_HOLDER,
-):
+    status: AccountStatus = AccountStatus.PROSPECT,
+    calls: list[str] | None = None,
+) -> PartyHolder:
+    def allocate() -> str:
+        if calls is not None:
+            calls.append(number)
+        return number
+
     return ensure_party_account_holder(
         db,
         scope=TenantScope(tenant),
@@ -299,24 +313,49 @@ def _ensure(
         party_reference=party,
         role=role,
         display_name=name,
-        account_number=number,
+        account_number=allocate,
+        status=status,
     )
 
 
-def test_ensure_holder_creates_account_and_link_then_reuses(db: Session) -> None:
-    first = _ensure(db)
-    assert first.display_name == "Ada Ltd"
-    assert first.account_number == "HOLD-1"
-    again = _ensure(db, number="HOLD-2", name="Other Name")
-    assert again.id == first.id
-    found = get_account_by_party_reference(
+def _link_second_holder(db: Session, number: str) -> uuid.UUID:
+    scope = TenantScope(TENANT_A)
+    account = create_account(
+        db, scope=scope, command=CreateCustomerAccount(number, number)
+    )
+    link_party_reference(
+        db,
+        scope=scope,
+        command=LinkPartyReference(
+            account.id, "dotmac-party", "party-9", PartyReferenceRole.ACCOUNT_HOLDER
+        ),
+    )
+    return account.id
+
+
+def _holder_or_none(db: Session, party: str = "party-9"):
+    return get_account_by_party_reference(
         db,
         scope=TenantScope(TENANT_A),
         party_system="dotmac-party",
-        party_reference="party-9",
+        party_reference=party,
         role=PartyReferenceRole.ACCOUNT_HOLDER,
+        required=False,
     )
-    assert found is not None and found.id == first.id
+
+
+def test_ensure_holder_creates_then_reuses_without_allocating(db: Session) -> None:
+    calls: list[str] = []
+    first = _ensure(db, calls=calls)
+    assert first.created is True
+    assert first.account.display_name == "Ada Ltd"
+    assert first.account.account_number == "HOLD-1"
+    again = _ensure(db, number="HOLD-2", name="Other Name", calls=calls)
+    assert again.created is False
+    assert again.account.id == first.account.id
+    assert calls == ["HOLD-1"]  # the allocator never ran on reuse
+    found = _holder_or_none(db)
+    assert found is not None and found.id == first.account.id
     assert (
         get_account(
             db, scope=TenantScope(TENANT_A), account_number="HOLD-2", required=False
@@ -326,69 +365,124 @@ def test_ensure_holder_creates_account_and_link_then_reuses(db: Session) -> None
 
 
 def test_ensure_holder_is_per_tenant_party_and_role(db: Session) -> None:
-    base = _ensure(db)
-    assert _ensure(db, TENANT_B, number="HOLD-1").id != base.id
-    assert _ensure(db, party="party-10", number="HOLD-3").id != base.id
+    base = _ensure(db).account
+    assert _ensure(db, TENANT_B, number="HOLD-1").account.id != base.id
+    assert _ensure(db, party="party-10", number="HOLD-3").account.id != base.id
     other_role = _ensure(db, number="HOLD-4", role=PartyReferenceRole.SERVICE_USER)
-    assert other_role.id != base.id
+    assert other_role.account.id != base.id
 
 
 def test_ensure_holder_empty_name_blocks_creation_only(db: Session) -> None:
+    calls: list[str] = []
     with pytest.raises(ValueError, match="display name"):
-        _ensure(db, name="  ")
-    assert (
+        _ensure(db, name="  ", calls=calls)
+    assert calls == []
+    assert _holder_or_none(db) is None
+    created = _ensure(db).account
+    reused = _ensure(db, name="", number="")
+    assert reused.account.id == created.id and reused.created is False
+
+
+def test_ensure_holder_refuses_existing_ambiguity(db: Session) -> None:
+    _link_second_holder(db, "AMB-1")
+    _link_second_holder(db, "AMB-2")
+    with pytest.raises(PartyHolderAmbiguous, match="multiple"):
+        _ensure(db, number="AMB-3")
+    with pytest.raises(Conflict):
+        _ensure(db, number="AMB-3")
+    with pytest.raises(PartyHolderAmbiguous):
         get_account_by_party_reference(
             db,
             scope=TenantScope(TENANT_A),
             party_system="dotmac-party",
             party_reference="party-9",
             role=PartyReferenceRole.ACCOUNT_HOLDER,
-            required=False,
         )
-        is None
-    )
-    created = _ensure(db)
-    assert _ensure(db, name="", number="").id == created.id
 
 
-def test_ensure_holder_refuses_existing_ambiguity(db: Session) -> None:
-    scope = TenantScope(TENANT_A)
-    for number in ("AMB-1", "AMB-2"):
-        account = create_account(
-            db, scope=scope, command=CreateCustomerAccount(number, number)
-        )
-        link_party_reference(
-            db,
-            scope=scope,
-            command=LinkPartyReference(
-                account.id,
-                "dotmac-party",
-                "party-9",
-                PartyReferenceRole.ACCOUNT_HOLDER,
-            ),
-        )
-    with pytest.raises(Conflict, match="multiple"):
-        _ensure(db, number="AMB-3")
-
-
-def test_ensure_holder_taken_number_conflicts_and_leaves_no_orphan(
+def test_ensure_holder_taken_number_is_typed_and_leaves_no_orphan(
     db: Session,
 ) -> None:
     scope = TenantScope(TENANT_A)
     create_account(db, scope=scope, command=CreateCustomerAccount("HOLD-1", "Taken"))
-    with pytest.raises(Conflict, match="account number"):
+    with pytest.raises(AccountNumberTaken, match="account number"):
         _ensure(db, party="party-new", number="HOLD-1")
+    assert _holder_or_none(db, "party-new") is None
+
+
+def test_ensure_holder_link_failure_leaves_no_account(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dotmac_customers import service
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise Conflict("link refused")
+
+    monkeypatch.setattr(service, "link_party_reference", boom)
+    with pytest.raises(Conflict, match="link refused"):
+        _ensure(db, number="ORPHAN-1")
     assert (
-        get_account_by_party_reference(
+        get_account(
             db,
-            scope=scope,
-            party_system="dotmac-party",
-            party_reference="party-new",
-            role=PartyReferenceRole.ACCOUNT_HOLDER,
+            scope=TenantScope(TENANT_A),
+            account_number="ORPHAN-1",
             required=False,
         )
         is None
     )
+
+
+def test_ensure_holder_reuses_suspended_and_refuses_closed(db: Session) -> None:
+    created = _ensure(db, status=AccountStatus.ACTIVE).account
+    scope = TenantScope(TENANT_A)
+    transition_account(
+        db, scope=scope, account_id=created.id, target=AccountStatus.SUSPENDED
+    )
+    suspended = _ensure(db)
+    assert suspended.created is False
+    assert suspended.account.status == AccountStatus.SUSPENDED
+    transition_account(
+        db, scope=scope, account_id=created.id, target=AccountStatus.CLOSED
+    )
+    with pytest.raises(PartyHolderClosed):
+        _ensure(db)
+    with pytest.raises(Conflict):
+        _ensure(db)
+
+
+def test_ensure_holder_status_is_limited_to_prospect_or_active(db: Session) -> None:
+    for status in (AccountStatus.SUSPENDED, AccountStatus.CLOSED):
+        with pytest.raises(ValueError, match="PROSPECT or ACTIVE"):
+            _ensure(db, status=status)
+    assert _ensure(db, status=AccountStatus.ACTIVE).account.status == (
+        AccountStatus.ACTIVE
+    )
+
+
+def test_ensure_holder_refuses_over_width_values_without_truncating(
+    db: Session,
+) -> None:
+    calls: list[str] = []
+    with pytest.raises(FieldTooLong, match="display name"):
+        _ensure(db, name="x" * 201, calls=calls)
+    with pytest.raises(FieldTooLong, match="party reference"):
+        _ensure(db, party="p" * 161, calls=calls)
+    with pytest.raises(FieldTooLong, match="account number"):
+        _ensure(db, number="N" * 41)
+    with pytest.raises(FieldTooLong, match="party system"):
+        ensure_party_account_holder(
+            db,
+            scope=TenantScope(TENANT_A),
+            party_system="s" * 81,
+            party_reference="party-9",
+            role=PartyReferenceRole.ACCOUNT_HOLDER,
+            display_name="Ada",
+            account_number=lambda: "N-1",
+        )
+    assert calls == []
+    assert _holder_or_none(db) is None
+    assert issubclass(FieldTooLong, ValueError)
+    assert _ensure(db, name="x" * 200, party="p" * 160, number="N" * 40).created
 
 
 def test_ensure_holder_requires_scope_role_and_party(db: Session) -> None:
@@ -400,9 +494,28 @@ def test_ensure_holder_requires_scope_role_and_party(db: Session) -> None:
             party_reference="r",
             role=PartyReferenceRole.ACCOUNT_HOLDER,
             display_name="x",
-            account_number="N",
+            account_number=lambda: "N",
         )
     with pytest.raises(TypeError):
         _ensure(db, role="ACCOUNT_HOLDER")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="party reference"):
         _ensure(db, party=" ")
+
+
+def test_holder_refusals_are_typed_and_exported() -> None:
+    import dotmac_customers as package
+
+    for name in (
+        "PartyHolder",
+        "PartyHolderAmbiguous",
+        "AccountNumberTaken",
+        "PartyHolderClosed",
+        "HolderIsolationRequired",
+        "FieldTooLong",
+    ):
+        assert name in package.__all__
+    assert issubclass(PartyHolderAmbiguous, Conflict)
+    assert issubclass(AccountNumberTaken, Conflict)
+    assert issubclass(PartyHolderClosed, Conflict)
+    assert issubclass(HolderIsolationRequired, CustomerError)
+    assert not issubclass(HolderIsolationRequired, Conflict)

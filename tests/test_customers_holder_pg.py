@@ -4,7 +4,8 @@ SQLite has one writer and no advisory locks, so only real PostgreSQL can show
 that two first calls for one (tenant, party, role) converge on one account.
 Needs ``TEST_DATABASE_URL`` (skipped without it) and runs in hosted CI only.
 Each race is made deterministic by holding the winner's transaction open until
-``pg_locks`` shows the loser waiting on the advisory lock, then committing.
+``pg_locks`` shows the loser's own backend waiting on an advisory lock. Every
+session sets ``lock_timeout`` so a regression fails fast instead of hanging.
 """
 
 from __future__ import annotations
@@ -15,8 +16,14 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
-from dotmac_customers.contracts import Conflict, PartyReferenceRole
-from dotmac_customers.service import ensure_party_account_holder
+from dotmac_customers import service
+from dotmac_customers.contracts import (
+    Conflict,
+    HolderIsolationRequired,
+    PartyHolderAmbiguous,
+    PartyReferenceRole,
+)
+from dotmac_customers.service import PartyHolder, ensure_party_account_holder
 from dotmac_kernel.cache import TenantScope
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -50,12 +57,17 @@ def _tenant(admin: Engine, slug: str) -> uuid.UUID:
     return tenant
 
 
-def _session(app: Engine, tenant: uuid.UUID) -> Session:
+def _session(app: Engine, tenant: uuid.UUID, *, characteristics: str = "") -> Session:
     session = Session(app)
+    if characteristics:
+        # Must be the first statement of the transaction.
+        session.execute(text(f"SET TRANSACTION {characteristics}"))  # noqa: S608
     session.execute(
         text("SELECT set_config('app.current_tenant', :tenant, true)"),
         {"tenant": str(tenant)},
     )
+    # A tenant-blind or leaked lock fails fast instead of hanging the job.
+    session.execute(text("SET LOCAL lock_timeout = '20s'"))
     return session
 
 
@@ -66,7 +78,7 @@ def _ensure(
     party: str = "party-1",
     number: str,
     name: str = "Ada Ltd",
-) -> uuid.UUID:
+) -> PartyHolder:
     return ensure_party_account_holder(
         session,
         scope=TenantScope(tenant),
@@ -74,8 +86,8 @@ def _ensure(
         party_reference=party,
         role=HOLDER,
         display_name=name,
-        account_number=number,
-    ).id
+        account_number=lambda: number,
+    )
 
 
 def _counts(admin: Engine, tenant: uuid.UUID) -> tuple[int, int]:
@@ -97,20 +109,62 @@ def _counts(admin: Engine, tenant: uuid.UUID) -> tuple[int, int]:
     return accounts, links
 
 
-def _wait_for_advisory_waiter(admin: Engine) -> None:
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        with admin.connect() as connection:
-            waiting = connection.execute(
-                text(
-                    "SELECT count(*) FROM pg_locks "
-                    "WHERE locktype = 'advisory' AND NOT granted"
-                )
+class _Loser:
+    """A second session calling ``ensure`` on its own thread and backend."""
+
+    def __init__(
+        self,
+        app: Engine,
+        tenant: uuid.UUID,
+        *,
+        number: str,
+        commit: bool = True,
+    ) -> None:
+        self.outcome: dict[str, object] = {}
+        self._pid_ready = threading.Event()
+        self._app, self._tenant = app, tenant
+        self._number, self._commit = number, commit
+        self.thread = threading.Thread(target=self._run)
+
+    def _run(self) -> None:
+        session = _session(self._app, self._tenant)
+        try:
+            self.outcome["pid"] = session.execute(
+                text("SELECT pg_backend_pid()")
             ).scalar_one()
-        if waiting:
-            return
-        time.sleep(0.05)
-    raise AssertionError("the second session never waited on the advisory lock")
+            self._pid_ready.set()
+            self.outcome["holder"] = _ensure(session, self._tenant, number=self._number)
+            if self._commit:
+                session.commit()
+        except BaseException as exc:  # reported by the test's assertions
+            self.outcome["error"] = exc
+        finally:
+            self._pid_ready.set()
+            session.close()
+
+    def start_and_wait_until_blocked(self, admin: Engine) -> None:
+        self.thread.start()
+        assert self._pid_ready.wait(timeout=15)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if not self.thread.is_alive():
+                raise AssertionError(f"loser ended early: {self.outcome}")
+            with admin.connect() as connection:
+                waiting = connection.execute(
+                    text(
+                        "SELECT count(*) FROM pg_locks WHERE pid = :pid "
+                        "AND locktype = 'advisory' AND NOT granted"
+                    ),
+                    {"pid": self.outcome["pid"]},
+                ).scalar_one()
+            if waiting:
+                return
+            time.sleep(0.05)
+        raise AssertionError("the second session never waited on the advisory lock")
+
+    def join(self) -> None:
+        self.thread.join(timeout=30)
+        assert not self.thread.is_alive()
 
 
 def test_concurrent_first_calls_converge_on_one_holder(
@@ -119,30 +173,39 @@ def test_concurrent_first_calls_converge_on_one_holder(
     admin, app = engines
     tenant = _tenant(admin, "race")
     winner = _session(app, tenant)
-    winner_id = _ensure(winner, tenant, number="HOLD-WIN")
-    outcome: dict[str, object] = {}
-
-    def loser() -> None:
-        session = _session(app, tenant)
-        try:
-            outcome["id"] = _ensure(session, tenant, number="HOLD-LOSE")
-            session.commit()
-        except BaseException as exc:  # reported by the assertion below
-            outcome["error"] = exc
-            session.rollback()
-        finally:
-            session.close()
-
-    thread = threading.Thread(target=loser)
-    thread.start()
-    _wait_for_advisory_waiter(admin)
-    assert "id" not in outcome  # still blocked behind the winner
+    won = _ensure(winner, tenant, number="HOLD-WIN")
+    assert won.created is True
+    loser = _Loser(app, tenant, number="HOLD-LOSE")
+    loser.start_and_wait_until_blocked(admin)
+    assert "holder" not in loser.outcome  # still blocked behind the winner
     winner.commit()
     winner.close()
-    thread.join(timeout=30)
-    assert not thread.is_alive()
-    assert "error" not in outcome, outcome.get("error")
-    assert outcome["id"] == winner_id
+    loser.join()
+    assert "error" not in loser.outcome, loser.outcome.get("error")
+    reused = loser.outcome["holder"]
+    assert isinstance(reused, PartyHolder)
+    assert reused.created is False
+    assert reused.account.id == won.account.id
+    assert _counts(admin, tenant) == (1, 1)
+
+
+def test_winner_rollback_lets_the_loser_create(
+    engines: tuple[Engine, Engine],
+) -> None:
+    admin, app = engines
+    tenant = _tenant(admin, "wrb")
+    winner = _session(app, tenant)
+    _ensure(winner, tenant, number="HOLD-WIN")
+    loser = _Loser(app, tenant, number="HOLD-LOSE")
+    loser.start_and_wait_until_blocked(admin)
+    winner.rollback()
+    winner.close()
+    loser.join()
+    assert "error" not in loser.outcome, loser.outcome.get("error")
+    created = loser.outcome["holder"]
+    assert isinstance(created, PartyHolder)
+    assert created.created is True
+    assert created.account.account_number == "HOLD-LOSE"
     assert _counts(admin, tenant) == (1, 1)
 
 
@@ -150,17 +213,19 @@ def test_the_lock_is_scoped_to_the_tenant(engines: tuple[Engine, Engine]) -> Non
     admin, app = engines
     tenant_a, tenant_b = _tenant(admin, "iso-a"), _tenant(admin, "iso-b")
     first = _session(app, tenant_a)
-    a_id = _ensure(first, tenant_a, number="ISO-1")
-    # Same party, other tenant: not blocked by A's uncommitted lock, own account.
+    a_id = _ensure(first, tenant_a, number="ISO-1").account.id
+    # Same party, other tenant: not blocked by A's uncommitted lock (a blocked
+    # call fails at lock_timeout), and it gets its own account.
     second = _session(app, tenant_b)
-    b_id = _ensure(second, tenant_b, number="ISO-1")
+    b_id = _ensure(second, tenant_b, number="ISO-1").account.id
     second.commit()
     first.commit()
     assert a_id != b_id
     assert _counts(admin, tenant_a) == (1, 1)
     assert _counts(admin, tenant_b) == (1, 1)
     with _session(app, tenant_b) as session:
-        assert _ensure(session, tenant_b, number="ISO-X") == b_id
+        reused = _ensure(session, tenant_b, number="ISO-X")
+        assert (reused.account.id, reused.created) == (b_id, False)
         session.rollback()
 
 
@@ -178,6 +243,23 @@ def test_rollback_leaves_no_account_and_no_link(
         _ensure(session, tenant, number="RB-2")
         session.commit()
     assert _counts(admin, tenant) == (1, 1)
+
+
+def test_link_failure_leaves_no_account(
+    engines: tuple[Engine, Engine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin, app = engines
+    tenant = _tenant(admin, "lf")
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise Conflict("link refused")
+
+    monkeypatch.setattr(service, "link_party_reference", refuse)
+    with _session(app, tenant) as session:
+        with pytest.raises(Conflict, match="link refused"):
+            _ensure(session, tenant, number="LF-1")
+        session.commit()  # the caller's transaction is still usable
+    assert _counts(admin, tenant) == (0, 0)
 
 
 def test_existing_ambiguity_still_raises_conflict(
@@ -205,7 +287,7 @@ def test_existing_ambiguity_still_raises_conflict(
                 {"i": uuid.uuid4(), "t": tenant, "a": account},
             )
     with _session(app, tenant) as session:
-        with pytest.raises(Conflict, match="multiple"):
+        with pytest.raises(PartyHolderAmbiguous, match="multiple"):
             _ensure(session, tenant, number="AMB-3")
         session.rollback()
     assert _counts(admin, tenant) == (2, 2)
@@ -222,9 +304,27 @@ def test_empty_name_blocks_creation_but_never_reuse(
         session.rollback()
     assert _counts(admin, tenant) == (0, 0)
     with _session(app, tenant) as session:
-        created = _ensure(session, tenant, number="NM-1")
+        created = _ensure(session, tenant, number="NM-1").account.id
         session.commit()
     with _session(app, tenant) as session:
-        assert _ensure(session, tenant, number="NM-2", name="") == created
+        reused = _ensure(session, tenant, number="NM-2", name="")
+        assert (reused.account.id, reused.created) == (created, False)
         session.rollback()
     assert _counts(admin, tenant) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    "characteristics",
+    ["ISOLATION LEVEL REPEATABLE READ", "ISOLATION LEVEL SERIALIZABLE", "READ ONLY"],
+)
+def test_wrong_transaction_characteristics_are_refused_typed(
+    engines: tuple[Engine, Engine], characteristics: str
+) -> None:
+    admin, app = engines
+    tenant = _tenant(admin, "iso")
+    with _session(app, tenant, characteristics=characteristics) as session:
+        with pytest.raises(HolderIsolationRequired) as raised:
+            _ensure(session, tenant, number="IS-1")
+        assert not isinstance(raised.value, Conflict)
+        session.rollback()
+    assert _counts(admin, tenant) == (0, 0)

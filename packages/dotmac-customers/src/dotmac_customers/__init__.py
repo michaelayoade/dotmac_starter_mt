@@ -1,12 +1,17 @@
 """Tenant customer-account owner."""
 
 from dotmac_customers.contracts import (
+    AccountNumberTaken,
     AccountStatus,
     Conflict,
     CreateCustomerAccount,
     CustomerError,
+    FieldTooLong,
+    HolderIsolationRequired,
     LinkPartyReference,
     NotFound,
+    PartyHolderAmbiguous,
+    PartyHolderClosed,
     PartyReferenceRole,
     SetCustomerProfile,
 )
@@ -18,6 +23,7 @@ from dotmac_customers.models import (
     CustomerProfile,
 )
 from dotmac_customers.service import (
+    PartyHolder,
     create_account,
     ensure_party_account_holder,
     get_account,
@@ -31,6 +37,7 @@ from dotmac_customers.service import (
 __version__ = "0.1.0a2+dev"
 
 __all__ = [
+    "AccountNumberTaken",
     "AccountStatus",
     "Conflict",
     "CreateCustomerAccount",
@@ -38,8 +45,13 @@ __all__ = [
     "CustomerError",
     "CustomerPartyReference",
     "CustomerProfile",
+    "FieldTooLong",
+    "HolderIsolationRequired",
     "LinkPartyReference",
     "NotFound",
+    "PartyHolder",
+    "PartyHolderAmbiguous",
+    "PartyHolderClosed",
     "PartyReferenceRole",
     "SetCustomerProfile",
     "__version__",

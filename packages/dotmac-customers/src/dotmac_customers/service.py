@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import cast
+from collections.abc import Callable
+from typing import NamedTuple, cast
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
@@ -12,11 +13,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dotmac_customers.contracts import (
+    AccountNumberTaken,
     AccountStatus,
     Conflict,
     CreateCustomerAccount,
+    FieldTooLong,
+    HolderIsolationRequired,
     LinkPartyReference,
     NotFound,
+    PartyHolderAmbiguous,
+    PartyHolderClosed,
     PartyReferenceRole,
     SetCustomerProfile,
 )
@@ -90,6 +96,27 @@ def get_account_by_party_reference(
     tenant_id = _tenant(scope)
     if not isinstance(role, PartyReferenceRole):
         raise TypeError("an explicit party reference role is required")
+    return _party_account(
+        db,
+        tenant_id=tenant_id,
+        party_system=_required(party_system, "party system").lower(),
+        party_reference=_required(party_reference, "party reference"),
+        role=role,
+        required=required,
+        populate_existing=False,
+    )
+
+
+def _party_account(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    party_system: str,
+    party_reference: str,
+    role: PartyReferenceRole,
+    required: bool,
+    populate_existing: bool,
+) -> CustomerAccount | None:
     link = CustomerPartyReference
     statement = (
         select(CustomerAccount)
@@ -101,22 +128,46 @@ def get_account_by_party_reference(
         .where(
             CustomerAccount.tenant_id == tenant_id,
             link.tenant_id == tenant_id,
-            link.party_system == _required(party_system, "party system").lower(),
-            link.party_reference == _required(party_reference, "party reference"),
+            link.party_system == party_system,
+            link.party_reference == party_reference,
             link.role == role,
         )
         .limit(2)
     )
+    if populate_existing:
+        statement = statement.execution_options(populate_existing=True)
     accounts = db.scalars(statement).all()
     if len(accounts) > 1:
-        raise Conflict("party reference matches multiple customer accounts")
+        raise PartyHolderAmbiguous(
+            "party reference matches multiple customer accounts"
+        )
     if not accounts and required:
         raise NotFound("party reference was not found in the tenant")
     return accounts[0] if accounts else None
 
+
 #: Namespace of the transaction-scoped advisory lock that serialises first
 #: creation of a party's holder account. Never shared with another module.
-HOLDER_LOCK_NAMESPACE = "dotmac_customers.party_holder.v1"
+_HOLDER_LOCK_NAMESPACE = "dotmac_customers.party_holder.v1"
+
+#: Column widths (models.py); values over these are refused, never truncated.
+_MAX_PARTY_SYSTEM_LENGTH = 80
+_MAX_PARTY_REFERENCE_LENGTH = 160
+_MAX_ACCOUNT_NUMBER_LENGTH = 40
+_HOLDER_CREATE_STATUSES = frozenset({AccountStatus.PROSPECT, AccountStatus.ACTIVE})
+
+
+class PartyHolder(NamedTuple):
+    """The holder account and whether this call created it."""
+
+    account: CustomerAccount
+    created: bool
+
+
+def _bounded(value: str, field: str, limit: int) -> str:
+    if len(value) > limit:
+        raise FieldTooLong(f"{field} must be at most {limit} characters")
+    return value
 
 
 def _holder_lock(
@@ -148,9 +199,11 @@ def _holder_lock(
     if tuple(settings) != ("read committed", "off"):
         # REPEATABLE READ/SERIALIZABLE would keep its first snapshot after the
         # wait and miss the winner's rows, creating a second holder.
-        raise Conflict("party holder creation requires READ WRITE READ COMMITTED")
+        raise HolderIsolationRequired(
+            "party holder creation requires READ WRITE READ COMMITTED"
+        )
     key = json.dumps(
-        [HOLDER_LOCK_NAMESPACE, str(tenant_id), party_system, party_reference, role],
+        [_HOLDER_LOCK_NAMESPACE, str(tenant_id), party_system, party_reference, role],
         separators=(",", ":"),
     )
     db.execute(
@@ -167,29 +220,54 @@ def ensure_party_account_holder(
     party_reference: str,
     role: PartyReferenceRole,
     display_name: str,
-    account_number: str,
+    account_number: Callable[[], str],
     status: AccountStatus = AccountStatus.PROSPECT,
-) -> CustomerAccount:
-    """Return the single account linked to a party and role, creating it once.
+) -> PartyHolder:
+    """Return the single holder of a party and role, creating it once.
 
     Takes a transaction-scoped advisory lock on (tenant, party, role) before
     the lookup, so concurrent first calls converge on one account: the loser
-    waits, re-reads, and reuses the winner's account. Creation of the account
-    and its party link is one savepoint, so a failure leaves neither behind;
-    the caller's rollback removes both. More than one existing holder raises
-    ``Conflict`` as in ``get_account_by_party_reference``. An existing account
-    of any status is reused; callers check ``account.status``. An empty
-    ``display_name`` blocks creation only (``ValueError``), never reuse.
-    ``account_number`` is used only when creating; a number held by another
-    account raises ``Conflict`` and is not retried. Caller owns the transaction.
+    waits, re-reads (refreshing loaded rows), and reuses the winner's account.
+    Creation of the account and its party link is one savepoint, so a failure
+    leaves neither behind; the caller's rollback removes both.
+
+    Returns ``PartyHolder(account, created)``. ``account_number`` is a callable
+    invoked only on the create path, while the lock is held, so nothing is
+    allocated on reuse and the lock order is holder then counter.
+
+    Refusals: more than one holder raises ``PartyHolderAmbiguous``; a taken
+    number ``AccountNumberTaken`` (not retried); a transaction that is not READ
+    WRITE READ COMMITTED on PostgreSQL ``HolderIsolationRequired`` (a
+    configuration error, not a ``Conflict``); a value over its column width
+    ``FieldTooLong`` (never truncated); a status other than PROSPECT or ACTIVE
+    ``ValueError``. An empty ``display_name`` blocks creation only, never reuse.
+
+    Reuse returns PROSPECT, ACTIVE and SUSPENDED holders as they are. A CLOSED
+    holder raises ``PartyHolderClosed``: whether a returning customer gets a
+    new account is an open policy decision, so Customers neither reuses a
+    terminal account silently nor replaces it.
+
+    Take at most one holder lock per transaction. A ``lock_timeout`` or a
+    deadlock abort surfaces as ``OperationalError`` (transient; redeliver).
+    The caller owns the transaction.
     """
     from dotmac_kernel.transactions import conflict_savepoint
 
     tenant_id = _tenant(scope)
     if not isinstance(role, PartyReferenceRole):
         raise TypeError("an explicit party reference role is required")
-    system = _required(party_system, "party system").lower()
-    reference = _required(party_reference, "party reference")
+    if status not in _HOLDER_CREATE_STATUSES:
+        raise ValueError("a new holder account must be PROSPECT or ACTIVE")
+    system = _bounded(
+        _required(party_system, "party system").lower(),
+        "party system",
+        _MAX_PARTY_SYSTEM_LENGTH,
+    )
+    reference = _bounded(
+        _required(party_reference, "party reference"),
+        "party reference",
+        _MAX_PARTY_REFERENCE_LENGTH,
+    )
     _holder_lock(
         db,
         tenant_id=tenant_id,
@@ -197,19 +275,30 @@ def ensure_party_account_holder(
         party_reference=reference,
         role=role,
     )
-    existing = get_account_by_party_reference(
+    existing = _party_account(
         db,
-        scope=scope,
+        tenant_id=tenant_id,
         party_system=system,
         party_reference=reference,
         role=role,
         required=False,
+        populate_existing=True,
     )
     if existing is not None:
-        return existing
-    name = _required(display_name, "display name")
-    number = _required(account_number, "account number")
+        if existing.status == AccountStatus.CLOSED:
+            raise PartyHolderClosed("the party's holder account is closed")
+        return PartyHolder(existing, False)
+    name = _bounded(
+        _required(display_name, "display name"),
+        "display name",
+        MAX_DISPLAY_NAME_LENGTH,
+    )
     with conflict_savepoint(db):
+        number = _bounded(
+            _required(account_number(), "account number").upper(),
+            "account number",
+            _MAX_ACCOUNT_NUMBER_LENGTH,
+        )
         account = create_account(
             db,
             scope=scope,
@@ -220,7 +309,7 @@ def ensure_party_account_holder(
             scope=scope,
             command=LinkPartyReference(account.id, system, reference, role),
         )
-    return account
+    return PartyHolder(account, True)
 
 
 def create_account(
@@ -236,7 +325,7 @@ def create_account(
             CustomerAccount.account_number == number,
         )
     ):
-        raise Conflict(f"account number {number!r} already exists")
+        raise AccountNumberTaken(f"account number {number!r} already exists")
     account = CustomerAccount(
         tenant_id=tenant_id,
         account_number=number,
@@ -248,7 +337,7 @@ def create_account(
             db.add(account)
             db.flush()
     except IntegrityError as exc:
-        raise Conflict(f"account number {number!r} conflicts") from exc
+        raise AccountNumberTaken(f"account number {number!r} conflicts") from exc
     return account
 
 
@@ -341,7 +430,7 @@ def rename_account(
 
 __all__ = [
     "MAX_DISPLAY_NAME_LENGTH",
-    "HOLDER_LOCK_NAMESPACE",
+    "PartyHolder",
     "create_account",
     "ensure_party_account_holder",
     "get_account",

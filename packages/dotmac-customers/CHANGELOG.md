@@ -10,14 +10,23 @@
   required; more than one matching account always raises `Conflict`. It returns
   the account of any status, so callers check `account.status`. No migration.
 - `ensure_party_account_holder(db, *, scope, party_system, party_reference,
-  role, display_name, account_number, status=PROSPECT)`: returns the single
-  account for a tenant, party and role, creating the account and its party link
-  in one savepoint when none exists. A transaction-scoped PostgreSQL advisory
-  lock on (tenant, party, role) serialises concurrent first calls so the loser
-  reuses the winner's account and never raises; it requires READ COMMITTED on
-  PostgreSQL. More than one existing holder raises `Conflict`. An empty
-  `display_name` blocks creation only, never reuse. No migration; no unique
-  index is added.
+  role, display_name, account_number: Callable[[], str], status=PROSPECT)`:
+  returns `PartyHolder(account, created)` for the single holder of a tenant,
+  party and role, creating the account and its party link in one savepoint when
+  none exists. A transaction-scoped PostgreSQL advisory lock on (tenant, party,
+  role) serialises concurrent first calls so the loser reuses the winner's
+  account and never raises. `account_number` is called only on the create path
+  under the lock, so reuse allocates nothing. `status` is PROSPECT or ACTIVE.
+  An empty `display_name` blocks creation only, never reuse. SUSPENDED holders
+  are reused; a CLOSED holder raises `PartyHolderClosed` (whether a returning
+  customer gets a new account is an open policy decision). Over-width values
+  raise `FieldTooLong`, never truncated. No migration; no unique index.
+- Typed refusals, all exported: `PartyHolderAmbiguous(Conflict)` (also raised by
+  `get_account_by_party_reference`), `AccountNumberTaken(Conflict)` (also from
+  `create_account`), `PartyHolderClosed(Conflict)`,
+  `HolderIsolationRequired(CustomerError)` (not a Conflict: the transaction is
+  not READ WRITE READ COMMITTED on PostgreSQL) and `FieldTooLong(ValueError)`.
+  Existing `except Conflict` callers keep working.
 
 This is not a bare successor allocation, package release or consumer adoption.
 Git-hosted CI remains required.
