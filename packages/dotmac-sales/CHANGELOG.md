@@ -30,6 +30,11 @@
 - `dotmac_sales.testing.accepted_quote_vectors`: NGN 241.89 known-answer
   vector, changed-content and bad-digest variants (digest constant pending
   hosted CI).
+- `dotmac_sales.testing.accepted_quote_vectors` V2: a cross-product quote with
+  opaque explicit refs on both lines, a lookup-ready subject, single-rate tax and
+  non-zero discount shares on both lines, plus changed-content (stale and
+  recomputed digest) and second-event variants. V1 is unchanged. V2's digest is
+  a placeholder until hosted CI fills it.
 
 This is not a bare successor allocation, package release or consumer adoption.
 Git-hosted CI remains required.

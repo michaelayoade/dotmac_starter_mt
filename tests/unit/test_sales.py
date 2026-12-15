@@ -936,3 +936,207 @@ def test_allocation_refuses_a_total_above_the_sum_of_weights() -> None:
 
     with pytest.raises(ValueError, match="exceeds"):
         _allocate(Decimal("0.05"), [Decimal("0.03"), Decimal("0.01")])
+
+
+def test_v2_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
+    # Imports only data constants; no Sales serialisation code.
+    import hashlib
+
+    from dotmac_sales.testing.accepted_quote_vectors import (
+        ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES,
+        ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256,
+    )
+
+    computed = hashlib.sha256(
+        b"dotmac.sales.accepted-quote.v1\x00" + ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES
+    ).hexdigest()
+    assert computed == ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256, (
+        f"set ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 to {computed}"
+    )
+
+
+def test_v2_placeholder_digest_is_only_allowed_on_dev_versions() -> None:
+    import dotmac_sales
+    from dotmac_sales.testing.accepted_quote_vectors import (
+        ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256,
+    )
+
+    if ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 == "TO-BE-FILLED-BY-HOSTED-CI":
+        assert dotmac_sales.__version__.endswith("+dev")
+
+
+def test_v2_producer_output_agrees_with_the_literal_vector(db: Session) -> None:
+    import json
+
+    from dotmac_sales import (
+        AcceptedQuoteHandoffV1,
+        CreateLeadCommand,
+        SalesActorRef,
+        SalesActorSnapshot,
+        SalesSubjectRef,
+        SalesSubjectSnapshot,
+    )
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    tenant = uuid.UUID(vectors.ACCEPTED_QUOTE_VECTOR_V2_TENANT_ID)
+    quote_id = uuid.UUID(vectors.ACCEPTED_QUOTE_VECTOR_V2_QUOTE_ID)
+    actor = SalesActorRef("user", "user-v2")
+    subject = SalesSubjectRef(
+        vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM,
+        vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_REFERENCE,
+        "1",
+    )
+
+    class V2Actors:
+        def require_actor(
+            self, *, tenant_id: uuid.UUID, actor: SalesActorRef
+        ) -> SalesActorSnapshot:
+            assert tenant_id == tenant
+            return SalesActorSnapshot(actor, "Grace")
+
+    class V2Subjects:
+        def require_subject(
+            self, *, tenant_id: uuid.UUID, subject: SalesSubjectRef
+        ) -> SalesSubjectSnapshot:
+            assert tenant_id == tenant
+            return SalesSubjectSnapshot(subject, "Example Customer V2 Ltd")
+
+    class V2Clock:
+        def now(self) -> datetime:
+            return datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+
+    class V2Output:
+        def __init__(self) -> None:
+            self.payloads: list[dict[str, object]] = []
+
+        def stage(
+            self,
+            db: object,
+            *,
+            tenant_id: uuid.UUID,
+            event_type: str,
+            event_id: uuid.UUID,
+            payload: Mapping[str, object],
+            correlation_id: str | None,
+        ) -> None:
+            del db, tenant_id, event_type, event_id, correlation_id
+            self.payloads.append(dict(payload))
+
+    pipeline = create_pipeline(db, CreatePipelineCommand(tenant, "Direct Sales"))
+    stage = create_stage(
+        db, CreateStageCommand(tenant, pipeline.id, "Qualified", 20, 70)
+    )
+    lead = create_lead(
+        db,
+        CreateLeadCommand(
+            tenant,
+            subject,
+            "Lagos branch",
+            pipeline.id,
+            stage.id,
+            "NGN",
+            Decimal("125000.00"),
+        ),
+        subject_port=V2Subjects(),
+    )
+    quote = author_quote(
+        db,
+        AuthorQuoteCommand(
+            tenant_id=tenant,
+            command_id=uuid.uuid4(),
+            quote_id=quote_id,
+            actor=actor,
+            lead_id=lead.id,
+            status=QuoteStatus.DRAFT,
+            currency="NGN",
+            lines=(
+                QuoteLineDraft(
+                    "Dedicated internet",
+                    Decimal("2"),
+                    Decimal("100.005"),
+                    "offer:dia:v5",
+                    "price:dia:2026-12-15",
+                ),
+                QuoteLineDraft(
+                    "Installation",
+                    Decimal("1"),
+                    Decimal("50"),
+                    "offer:install:v1",
+                    "price:install:2026-12-15",
+                ),
+            ),
+            discount=DiscountInput(
+                DiscountType.PERCENTAGE, Decimal("10"), "launch offer"
+            ),
+            tax_rate=Decimal("7.5"),
+        ),
+        actor_port=V2Actors(),
+        subject_port=V2Subjects(),
+        clock=V2Clock(),
+    )
+    output = V2Output()
+    accept_quote(
+        db,
+        AcceptQuoteCommand(tenant, uuid.uuid4(), quote.id, actor),
+        actor_port=V2Actors(),
+        subject_port=V2Subjects(),
+        output=output,
+        clock=V2Clock(),
+    )
+    produced = output.payloads[0]
+    # The producer's own digest verifies over its own random ids.
+    AcceptedQuoteHandoffV1.from_payload(produced)
+    expected = vectors.v2_valid_payload()
+    expected.pop("accepted_snapshot_sha256")
+    produced.pop("accepted_snapshot_sha256")
+    # Producer-generated ids are random; substitute only those, and the
+    # in-session decimal spelling of quantity/unit_price (a PostgreSQL reload
+    # gives Numeric(18,6)), after checking they are numerically equal.
+    produced["event_id"] = expected["event_id"]
+    produced["lead_id"] = expected["lead_id"]
+    produced_lines = cast(list[dict[str, object]], produced["lines"])
+    expected_lines = cast(list[dict[str, object]], expected["lines"])
+    for got, want in zip(produced_lines, expected_lines, strict=True):
+        got["line_id"] = want["line_id"]
+        for key in ("quantity", "unit_price"):
+            assert Decimal(str(got[key])) == Decimal(str(want[key]))
+            got[key] = want[key]
+    assert (
+        json.dumps(produced, sort_keys=True, separators=(",", ":")).encode()
+        == vectors.ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES
+    )
+
+
+def test_v2_parses_and_variants_behave_as_documented() -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    parsed = AcceptedQuoteHandoffV1.from_payload(vectors.v2_valid_payload())
+    assert parsed.as_payload() == vectors.v2_valid_payload()
+    assert (parsed.currency, parsed.total) == ("NGN", "241.89")
+    assert all(line.catalogue_ref and line.pricing_snapshot_ref for line in parsed.lines)
+    assert all(Decimal(line.discount_amount) > 0 for line in parsed.lines)
+    assert parsed.sales_subject["kind"] == vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM
+    assert (
+        parsed.sales_subject["opaque_id"]
+        == vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_REFERENCE
+    )
+    # Stale digest: refused by the parser.
+    with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+        AcceptedQuoteHandoffV1.from_payload(
+            vectors.v2_changed_content_stale_digest_payload()
+        )
+    # Recomputed digest: the parser accepts; the receiver must refuse by ledger.
+    changed = vectors.v2_changed_content_recomputed_digest_payload()
+    changed_parsed = AcceptedQuoteHandoffV1.from_payload(changed)
+    assert changed_parsed.event_id == parsed.event_id
+    assert (
+        changed_parsed.accepted_snapshot_sha256 != parsed.accepted_snapshot_sha256
+    )
+    # Second event for the same quote: valid, different event id.
+    other = AcceptedQuoteHandoffV1.from_payload(
+        vectors.v2_second_event_same_quote_payload()
+    )
+    assert (other.tenant_id, other.quote_id) == (parsed.tenant_id, parsed.quote_id)
+    assert str(other.event_id) == vectors.ACCEPTED_QUOTE_VECTOR_V2_OTHER_EVENT_ID
+    assert other.event_id != parsed.event_id
