@@ -2,7 +2,17 @@
 
 All notable changes follow Semantic Versioning.
 
-## 0.1.0a17 — UNRELEASED
+## 0.1.0a18 — UNRELEASED
+
+A credit void now restores only the tax closeout still active after deallocation.
+An adjusted reversal keeps its predecessor reference and states the balanced
+lines explicitly so Accounting cannot reverse the entire original journal twice.
+Reversing a deallocation no longer reinstates a voided credit's tax closeout.
+A separate full reallocation before the void can still recognize settled tax
+early. See the README for the sequence and amount.
+No released migration, fact encoding or posting schema changes.
+
+## 0.1.0a17
 
 GAP-7 B1: the billing posting projection (design GAP7-DESIGN-20261207 section 9;
 accounting's intake is PR #1225). Allocated after the tagged a16. Adds `bi_0022`
