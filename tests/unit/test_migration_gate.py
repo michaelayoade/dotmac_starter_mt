@@ -169,7 +169,8 @@ def test_the_real_repo_composes() -> None:
     # 43 -> 44 (unreleased): `0034_receipts_platform_ro` on the kernel lineage.
     # 44 -> 45 (unreleased): `0035_outbox_typed_claim` on the kernel lineage.
     # 45 -> 46 (unreleased): `0036_typed_claim_grant` on the kernel lineage.
-    assert len(report.revisions) == 46
+    # 46 -> 47 (unreleased): `0037_definer_search_path_pg_temp` on the kernel lineage.
+    assert len(report.revisions) == 47
     owners = {a["owner"] for a in report.attribution.values()}
     assert owners == {"kernel", "assembly", "template_studio", "ticketing"}
 

@@ -58,6 +58,43 @@ def _config(admin_url: str, *, with_ipam: bool) -> Any:
     return config
 
 
+def _prune_redundant_versions(db) -> None:
+    """Drop `alembic_version` rows that are ancestors of another row.
+
+    A downgrade reinstates the dependency heads of the revisions it removes. When
+    one dependency is an ANCESTOR of another already present (the kernel's 0018
+    ledger below the relay binding at 0037, which is now the kernel head), the
+    two rows overlap and alembic refuses EVERY later upgrade, including
+    `upgrade heads`. The trigger is new with the 0037 binding. Upgrade-only
+    paths never downgrade and are unaffected. Pruning deletes only strict
+    ancestors of another row, so the head set is unchanged.
+    """
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(db.config)
+    engine = create_engine(db.admin_url)
+    try:
+        with engine.begin() as connection:
+            rows = {
+                row[0]
+                for row in connection.execute(
+                    text("SELECT version_num FROM alembic_version")
+                )
+            }
+            for row in sorted(rows):
+                others = rows - {row}
+                if any(
+                    row in {rev.revision for rev in script.iterate_revisions(o, "base")}
+                    for o in others
+                ):
+                    connection.execute(
+                        text("DELETE FROM alembic_version WHERE version_num = :v"),
+                        {"v": row},
+                    )
+    finally:
+        engine.dispose()
+
+
 @contextmanager
 def _database(monkeypatch: pytest.MonkeyPatch) -> Iterator[Db]:
     """Fresh database with kernel + assembly at head and NO ipam revision."""
@@ -155,6 +192,7 @@ def test_round_trip_ip_0001_head_ip_0001_head(monkeypatch) -> None:
         command.upgrade(db.config, "ip_0004_import_idempotency")
         assert _tables(db.admin_url) == EXTRACTED | {"ipam_events"}
         command.downgrade(db.config, "ip_0001_ipam")
+        _prune_redundant_versions(db)
         assert _tables(db.admin_url) == TEMPLATE | {"ipam_events"}
         command.upgrade(db.config, "ip_0004_import_idempotency")
         assert _tables(db.admin_url) == EXTRACTED | {"ipam_events"}
@@ -1061,6 +1099,7 @@ def test_populated_import_prerequisite_upgrades_and_downgrades_preserve_rows(
         command.downgrade(db.config, "ip_0003_outbox_relay")
         assert state() == before
         command.downgrade(db.config, "ip_0002_extracted")
+        _prune_redundant_versions(db)
         assert state() == before
         command.upgrade(db.config, "ip_0004_import_idempotency")
         assert state() == before

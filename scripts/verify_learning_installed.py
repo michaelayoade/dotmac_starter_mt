@@ -302,7 +302,7 @@ def migrate(admin, receipt: dict) -> None:
     from alembic.script import ScriptDirectory
 
     bindings = tuple(
-        PrerequisiteBinding(name, "0036_typed_claim_grant", "kernel")
+        PrerequisiteBinding(name, "0037_definer_search_path_pg_temp", "kernel")
         for name in module.requires
     )
     install_module_plane_selections(())
@@ -327,7 +327,10 @@ def migrate(admin, receipt: dict) -> None:
             scripts = ScriptDirectory.from_config(cfg)
             require(
                 set(scripts.get_heads())
-                == {"0036_typed_claim_grant", "lr_0012_completion_capability"},
+                == {
+                    "0037_definer_search_path_pg_temp",
+                    "lr_0012_completion_capability",
+                },
                 "Installed pair graph head differs",
             )
 
@@ -364,7 +367,7 @@ def migrate(admin, receipt: dict) -> None:
                     "Pair database must be empty",
                 )
                 cfg.attributes["connection"] = connection
-                command.upgrade(cfg, "0036_typed_claim_grant")
+                command.upgrade(cfg, "0037_definer_search_path_pg_temp")
                 command.upgrade(cfg, "lr_0012_completion_capability")
                 require_prerequisites(connection, module.requires)
                 require(
