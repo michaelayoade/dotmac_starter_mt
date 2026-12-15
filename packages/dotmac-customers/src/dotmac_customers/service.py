@@ -22,7 +22,6 @@ from dotmac_customers.contracts import (
     LinkPartyReference,
     NotFound,
     PartyHolderAmbiguous,
-    PartyHolderClosed,
     PartyReferenceRole,
     SetCustomerProfile,
 )
@@ -156,10 +155,11 @@ _HOLDER_CREATE_STATUSES = frozenset({AccountStatus.PROSPECT, AccountStatus.ACTIV
 
 
 class PartyHolder(NamedTuple):
-    """The holder account and whether this call created it."""
+    """The holder account, whether this call created it or reopened it."""
 
     account: CustomerAccount
     created: bool
+    reopened: bool = False
 
 
 def _bounded(value: str, field: str, limit: int) -> str:
@@ -240,10 +240,13 @@ def ensure_party_account_holder(
     ``FieldTooLong`` (never truncated); a status other than PROSPECT or ACTIVE
     ``ValueError``. An empty ``display_name`` blocks creation only, never reuse.
 
-    Reuse returns PROSPECT, ACTIVE and SUSPENDED holders as they are. A CLOSED
-    holder raises ``PartyHolderClosed``: whether a returning customer gets a
-    new account is an open policy decision, so Customers neither reuses a
-    terminal account silently nor replaces it.
+    Reuse returns PROSPECT, ACTIVE and SUSPENDED holders as they are (SUSPENDED
+    is never reactivated). A CLOSED holder is reopened to ACTIVE through
+    ``reopen_account`` inside the same lock and savepoint, and the result is
+    ``PartyHolder(account, created=False, reopened=True)`` (Michael's decision of
+    2026-12-15: a returning customer reuses the old account). Reopening restores
+    only the account: old subscriptions and services are not resurrected, and
+    any balance stays with Billing. The caller records the audit event.
 
     Take at most one holder lock per transaction. A ``lock_timeout`` or a
     deadlock abort surfaces as ``OperationalError`` (transient; redeliver).
@@ -284,7 +287,9 @@ def ensure_party_account_holder(
     )
     if existing is not None:
         if existing.status == AccountStatus.CLOSED:
-            raise PartyHolderClosed("the party's holder account is closed")
+            with conflict_savepoint(db):
+                reopened = reopen_account(db, scope=scope, account_id=existing.id)
+            return PartyHolder(reopened, False, True)
         return PartyHolder(existing, False)
     name = _bounded(
         _required(display_name, "display name"),
@@ -398,6 +403,28 @@ def transition_account(
     return account
 
 
+def reopen_account(
+    db: Session, *, scope: TenantScope, account_id: UUID
+) -> CustomerAccount:
+    """CLOSED -> ACTIVE; the ONLY path out of CLOSED.
+
+    ``transition_account`` still refuses CLOSED as terminal. Idempotent on an
+    ACTIVE account (a no-op); PROSPECT and SUSPENDED are refused with
+    ``Conflict`` because this command is only for CLOSED. Tenant-scoped; the
+    account id and number never change. It restores the account only: old
+    subscriptions and services are not resurrected and any balance stays with
+    Billing. The caller records the audit event in its own transaction.
+    """
+    account = cast(CustomerAccount, get_account(db, scope=scope, account_id=account_id))
+    if account.status == AccountStatus.ACTIVE:
+        return account
+    if account.status != AccountStatus.CLOSED:
+        raise Conflict("only a closed customer account can be reopened")
+    account.status = AccountStatus.ACTIVE
+    db.flush()
+    return account
+
+
 MAX_DISPLAY_NAME_LENGTH = 200
 
 
@@ -435,6 +462,7 @@ __all__ = [
     "get_account_by_party_reference",
     "link_party_reference",
     "rename_account",
+    "reopen_account",
     "set_profile",
     "transition_account",
 ]

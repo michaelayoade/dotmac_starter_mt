@@ -17,7 +17,6 @@ from dotmac_customers.contracts import (
     LinkPartyReference,
     NotFound,
     PartyHolderAmbiguous,
-    PartyHolderClosed,
     PartyReferenceRole,
     SetCustomerProfile,
 )
@@ -30,6 +29,7 @@ from dotmac_customers.service import (
     get_account_by_party_reference,
     link_party_reference,
     rename_account,
+    reopen_account,
     set_profile,
     transition_account,
 )
@@ -432,22 +432,82 @@ def test_ensure_holder_link_failure_leaves_no_account(
     )
 
 
-def test_ensure_holder_reuses_suspended_and_refuses_closed(db: Session) -> None:
-    created = _ensure(db, status=AccountStatus.ACTIVE).account
+def test_ensure_holder_reuses_suspended_and_reopens_closed(db: Session) -> None:
+    calls: list[str] = []
+    created = _ensure(db, status=AccountStatus.ACTIVE, calls=calls).account
     scope = TenantScope(TENANT_A)
     transition_account(
         db, scope=scope, account_id=created.id, target=AccountStatus.SUSPENDED
     )
-    suspended = _ensure(db)
-    assert suspended.created is False
-    assert suspended.account.status == AccountStatus.SUSPENDED
+    suspended = _ensure(db, calls=calls)
+    assert (suspended.created, suspended.reopened) == (False, False)
+    assert suspended.account.status == AccountStatus.SUSPENDED  # never reactivated
     transition_account(
         db, scope=scope, account_id=created.id, target=AccountStatus.CLOSED
     )
-    with pytest.raises(PartyHolderClosed):
-        _ensure(db)
-    with pytest.raises(Conflict):
-        _ensure(db)
+    back = _ensure(db, number="HOLD-9", calls=calls)
+    assert (back.created, back.reopened) == (False, True)
+    assert back.account.id == created.id
+    assert back.account.account_number == "HOLD-1"
+    assert back.account.status == AccountStatus.ACTIVE
+    assert calls == ["HOLD-1"]  # the allocator never ran for the reopen
+    again = _ensure(db, calls=calls)
+    assert (again.created, again.reopened) == (False, False)
+
+
+def _closed_account(db: Session, number: str = "CLS-1") -> uuid.UUID:
+    scope = TenantScope(TENANT_A)
+    account_id = _account(db, number)
+    for target in (AccountStatus.ACTIVE, AccountStatus.CLOSED):
+        transition_account(db, scope=scope, account_id=account_id, target=target)
+    return account_id
+
+
+def test_reopen_account_moves_closed_to_active_only(db: Session) -> None:
+    scope = TenantScope(TENANT_A)
+    account_id = _closed_account(db)
+    reopened = reopen_account(db, scope=scope, account_id=account_id)
+    assert reopened.status == AccountStatus.ACTIVE
+    assert (reopened.id, reopened.account_number) == (account_id, "CLS-1")
+    assert reopen_account(db, scope=scope, account_id=account_id) is reopened
+
+
+def test_reopen_account_refuses_prospect_and_suspended(db: Session) -> None:
+    scope = TenantScope(TENANT_A)
+    prospect = _account(db, "CLS-2")
+    with pytest.raises(Conflict, match="closed"):
+        reopen_account(db, scope=scope, account_id=prospect)
+    transition_account(
+        db, scope=scope, account_id=prospect, target=AccountStatus.ACTIVE
+    )
+    transition_account(
+        db, scope=scope, account_id=prospect, target=AccountStatus.SUSPENDED
+    )
+    with pytest.raises(Conflict, match="closed"):
+        reopen_account(db, scope=scope, account_id=prospect)
+    assert (
+        get_account(db, scope=scope, account_id=prospect)
+    ).status == AccountStatus.SUSPENDED
+
+
+def test_reopen_account_is_tenant_scoped(db: Session) -> None:
+    account_id = _closed_account(db, "CLS-3")
+    with pytest.raises(NotFound):
+        reopen_account(db, scope=TenantScope(TENANT_B), account_id=account_id)
+    assert (
+        get_account(db, scope=TenantScope(TENANT_A), account_id=account_id)
+    ).status == AccountStatus.CLOSED
+
+
+def test_generic_transition_still_refuses_closed_as_terminal(db: Session) -> None:
+    account_id = _closed_account(db, "CLS-4")
+    with pytest.raises(Conflict, match="terminal"):
+        transition_account(
+            db,
+            scope=TenantScope(TENANT_A),
+            account_id=account_id,
+            target=AccountStatus.ACTIVE,
+        )
 
 
 def test_ensure_holder_status_is_limited_to_prospect_or_active(db: Session) -> None:
@@ -507,15 +567,14 @@ def test_holder_refusals_are_typed_and_exported() -> None:
 
     for name in (
         "PartyHolder",
+        "reopen_account",
         "PartyHolderAmbiguous",
         "AccountNumberTaken",
-        "PartyHolderClosed",
         "HolderIsolationRequired",
         "FieldTooLong",
     ):
         assert name in package.__all__
     assert issubclass(PartyHolderAmbiguous, Conflict)
     assert issubclass(AccountNumberTaken, Conflict)
-    assert issubclass(PartyHolderClosed, Conflict)
     assert issubclass(HolderIsolationRequired, CustomerError)
     assert not issubclass(HolderIsolationRequired, Conflict)

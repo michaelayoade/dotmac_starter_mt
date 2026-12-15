@@ -328,3 +328,48 @@ def test_wrong_transaction_characteristics_are_refused_typed(
         assert not isinstance(raised.value, Conflict)
         session.rollback()
     assert _counts(admin, tenant) == (0, 0)
+
+
+def test_two_callers_on_one_closed_holder_reopen_it_exactly_once(
+    engines: tuple[Engine, Engine],
+) -> None:
+    admin, app = engines
+    tenant = _tenant(admin, "reopen")
+    account = uuid.uuid4()
+    with admin.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO mod_customers.customer_accounts "
+                "(id, tenant_id, account_number, display_name, status) "
+                "VALUES (:i, :t, 'RO-1', 'Returning', 'CLOSED')"
+            ),
+            {"i": account, "t": tenant},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO mod_customers.customer_party_references "
+                "(id, tenant_id, account_id, party_system, party_reference, role) "
+                "VALUES (:i, :t, :a, 'dotmac-party', 'party-1', 'ACCOUNT_HOLDER')"
+            ),
+            {"i": uuid.uuid4(), "t": tenant, "a": account},
+        )
+    winner = _session(app, tenant)
+    first = _ensure(winner, tenant, number="NEVER-USED")
+    assert (first.created, first.reopened) == (False, True)
+    loser = _Loser(app, tenant, number="NEVER-USED")
+    loser.start_and_wait_until_blocked(admin)
+    winner.commit()
+    winner.close()
+    loser.join()
+    assert "error" not in loser.outcome, loser.outcome.get("error")
+    second = loser.outcome["holder"]
+    assert isinstance(second, PartyHolder)
+    assert (second.created, second.reopened) == (False, False)
+    assert first.account.id == second.account.id == account
+    assert _counts(admin, tenant) == (1, 1)
+    with admin.connect() as connection:
+        status = connection.execute(
+            text("SELECT status FROM mod_customers.customer_accounts WHERE id = :i"),
+            {"i": account},
+        ).scalar_one()
+    assert status == "ACTIVE"

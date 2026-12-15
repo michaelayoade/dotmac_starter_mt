@@ -11,7 +11,6 @@ from dotmac_customers.contracts import (
     LinkPartyReference,
     NotFound,
     PartyHolderAmbiguous,
-    PartyHolderClosed,
     PartyReferenceRole,
     SetCustomerProfile,
 )
@@ -30,6 +29,7 @@ from dotmac_customers.service import (
     get_account_by_party_reference,
     link_party_reference,
     rename_account,
+    reopen_account,
     set_profile,
     transition_account,
 )
@@ -51,7 +51,6 @@ __all__ = [
     "NotFound",
     "PartyHolder",
     "PartyHolderAmbiguous",
-    "PartyHolderClosed",
     "PartyReferenceRole",
     "SetCustomerProfile",
     "__version__",
@@ -62,6 +61,7 @@ __all__ = [
     "link_party_reference",
     "module",
     "rename_account",
+    "reopen_account",
     "set_profile",
     "transition_account",
     "versions_dir",
