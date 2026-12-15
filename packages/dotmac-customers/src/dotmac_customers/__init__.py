@@ -27,7 +27,7 @@ from dotmac_customers.service import (
     transition_account,
 )
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a2+dev"
 
 __all__ = [
     "AccountStatus",
