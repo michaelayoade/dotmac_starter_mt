@@ -526,7 +526,7 @@ guards.
   `HeldOpeningHoldApprovalV1 | None` with a new last field `dual_control`.
 
 
-## Posting consequences (GAP-7 B1, unreleased a17)
+## Posting consequences (GAP-7 B1, introduced in a17)
 
 Billing states each accounting fact's economic meaning, never an account. In the
 fact's own transaction `_post_group` writes one **posting consequence**
@@ -549,7 +549,14 @@ the output-tax timing setting; billing always emits both tax roles.
 - On a credit void, the development version nets any closeout previously
   restored by deallocation. An adjusted consequence keeps `reverses` and sets
   `exact_negation` to false. Its explicit lines carry the residual tax change.
-  Unaffected reversals still request exact negation.
+  Reversing a deallocation restores the closeout only while its credit still
+  reduces the document balance. Unaffected reversals retain exact negation.
+- **Known cash-basis timing limitation.** If a credit closes a document, a
+  deallocation reopens it, a new allocation pays the full remaining balance
+  and the credit is then voided, the new allocation has already released all
+  remaining tax. For a 120 invoice with 20 tax, a payment of 90 and a credit
+  of 30 including 1 tax, this leaves 1 deferred instead of the proportional 5.
+  Review these cases before relying on intermediate settlement totals.
 - `AcceptSettlementV2` adds `cash_destination_ref`; V1 is unchanged.
 - `unprojected_fact_ids` is a read-only completeness check.
 - The pin of accounting's published schema digest lives only in `posting_pin`

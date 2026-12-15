@@ -7,6 +7,9 @@ All notable changes follow Semantic Versioning.
 A credit void now restores only the tax closeout still active after deallocation.
 An adjusted reversal keeps its predecessor reference and states the balanced
 lines explicitly so Accounting cannot reverse the entire original journal twice.
+Reversing a deallocation no longer reinstates a voided credit's tax closeout.
+A separate full reallocation before the void can still recognize settled tax
+early. See the README for the sequence and amount.
 No released migration, fact encoding or posting schema changes.
 
 ## 0.1.0a17

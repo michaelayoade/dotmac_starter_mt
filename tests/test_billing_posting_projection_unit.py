@@ -891,3 +891,77 @@ def test_closeout_reversal_refuses_missing_or_inconsistent_state(damage):
     assert refused.value.code == (
         "vat_position_unresolved" if damage == "missing_doc" else "vat_invariant"
     )
+
+
+@pytest.mark.parametrize("void_count", [0, 1, 2])
+def test_reversing_deallocation_reads_the_credit_carrier_even_with_zero_credit_tax(
+    void_count,
+):
+    fake = Fake()
+    invoice_id = _invoice(fake, tax="20")
+    doc = _issue_state(fake, invoice_id)
+    payment = uuid4()
+    vat.apply(doc, vat.release(doc, D("90"), str(payment)))
+    ref = f"credit:{uuid4()}"
+    credit = vat.credit(doc, {}, D("30"), ref)
+    vat.apply(doc, credit)
+    assert doc.positions[VAT].remaining == 0
+    deallocation = _view(
+        "deallocation",
+        effects=[("receivable", D("90")), ("available_credit", D("90"))],
+        allocs=(
+            AllocRow(uuid4(), uuid4(), invoice_id, D("-90"), payment, "deallocation"),
+        ),
+    )
+    posted = project(deallocation, fake)
+    pred = Predecessor(
+        SourceIdentity(str(deallocation.fact_id), "1", "f" * 64),
+        "post",
+        posted.lines,
+        tuple(posted.movements),
+    )
+    fake.preds[deallocation.fact_id] = pred
+    # The uncloseout has already netted the closeout. Only the carrier
+    # records the remaining effect of this zero-tax credit on open.
+    carrier = tuple(move for move in credit if move.carrier)
+    assert len(carrier) == 1 and carrier[0].deferral_delta == 0
+    for _ in range(void_count):
+        carrier = vat.negate(carrier)
+        vat.apply(doc, carrier)
+    before = doc.open
+    reversal = project(_view("reversal", reverses_fact_id=deallocation.fact_id), fake)
+    assert doc.open == before  # validation never mutates the loaded state
+    assert reversal.reverses == pred.identity
+    assert reversal.exact_negation is (void_count != 1)
+    moves = tuple(m for _, m in reversal.movements)
+    vat.apply(doc, moves)
+    expected = D("5") if void_count == 1 else D(0)
+    assert doc.positions[VAT].remaining == expected
+    assert doc.closeouts[vat.CLOSEOUT_PREFIX + ref][VAT] == D("5") - expected
+    assert doc.open == (D("30") if void_count == 1 else D(0))
+    amount = 1500 if void_count == 1 else 2000
+    assert [v for _, v in _by_role(reversal, cat.OUTPUT_TAX_UNSETTLED)] == [amount]
+    assert [v for _, v in _by_role(reversal, cat.OUTPUT_TAX_SETTLED)] == [-amount]
+    assert sum(line.amount for line in reversal.lines) == 0
+
+
+@pytest.mark.parametrize("damage", ["absent_credit", "invalid_open", "already_active"])
+def test_reverse_uncloseout_refuses_unproven_or_inconsistent_credit(damage):
+    fake = Fake()
+    invoice_id = _invoice(fake, tax="20")
+    doc = _issue_state(fake, invoice_id)
+    ref = f"credit:{uuid4()}"
+    tag = vat.CLOSEOUT_PREFIX + ref
+    doc.closeouts[tag][VAT] = D("1") if damage == "already_active" else D(0)
+    if damage != "absent_credit":
+        doc.credit_reductions[ref] = D("30")
+    if damage == "invalid_open":
+        doc.open = D(0)  # restoring the closeout would leave R > 0 at open = 0
+    fact_id = uuid4()
+    move = vat.Move(VAT, "uncloseout", D("4"), D("-4"), allocation_ref=tag)
+    fake.preds[fact_id] = Predecessor(
+        SourceIdentity(str(fact_id), "1", "d" * 64), "post", (), ((invoice_id, move),)
+    )
+    with pytest.raises(ProjectionRefused) as refused:
+        project(_view("reversal", reverses_fact_id=fact_id), fake)
+    assert refused.value.code == "vat_invariant"

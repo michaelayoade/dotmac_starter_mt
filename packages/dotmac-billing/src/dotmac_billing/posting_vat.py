@@ -103,6 +103,11 @@ class DocVat:
         default_factory=lambda: defaultdict(dict)
     )
 
+    # The same credit can close an invoice and later be voided. Its carrier
+    # survives even when the tax reduction itself is zero. Fold by reference,
+    # including reversals of reversals, without relying on insertion order.
+    credit_reductions: dict[str, Decimal] = field(default_factory=dict)
+
     def order(self) -> list[Position]:
         return [self.positions[k] for k in sorted(self.positions)]
 
@@ -117,6 +122,13 @@ def fold(doc: DocVat, move: Move) -> None:
     if move.carrier:
         doc.open += move.open_delta
     ref = move.allocation_ref
+    if move.carrier and (
+        move.kind == "credit_reduce"
+        or (move.kind == "reverse" and ref.startswith(("credit:", "late:")))
+    ):
+        doc.credit_reductions[ref] = (
+            doc.credit_reductions.get(ref, ZERO) - move.open_delta
+        )
     if ref and move.kind in ("release", "unrelease", "reverse"):
         doc.net_release[ref][move.key] = (
             doc.net_release[ref].get(move.key, ZERO) - move.deferral_delta

@@ -478,6 +478,24 @@ def _lane_and_shares(view: FactView, src: ProjectionSource) -> Projection:
     return _finish(bag, proj)
 
 
+def _closeout_delta(doc: vat.DocVat, original: vat.Move, inverse: vat.Move) -> Decimal:
+    tag = original.allocation_ref
+    active = doc.closeouts.get(tag, {}).get(original.key)
+    if active is None or original.key not in doc.positions:
+        raise ProjectionRefused("vat_invariant")
+    if original.kind == "closeout":
+        if not 0 <= active <= inverse.deferral_delta:
+            raise ProjectionRefused("vat_invariant")
+        return active
+
+    # Reversing a deallocation: both a live and a voided credit have
+    # zero active closeout here. Only the live credit still reduces open.
+    reduction = doc.credit_reductions.get(tag.removeprefix(vat.CLOSEOUT_PREFIX))
+    if active != 0 or reduction is None or reduction < 0 or inverse.deferral_delta >= 0:
+        raise ProjectionRefused("vat_invariant")
+    return inverse.deferral_delta if reduction else Decimal(0)
+
+
 def _negation(view: FactView, src: ProjectionSource) -> Projection:
     if view.reverses_fact_id is None:
         raise ProjectionRefused("posting_predecessor_unresolved")
@@ -505,19 +523,15 @@ def _negation(view: FactView, src: ProjectionSource) -> Projection:
     docs: dict[UUID, vat.DocVat] = {}
     corrections = _Bag(view.minor_units)
     for (doc_id, original), inverse in zip(undo, mirrored, strict=True):
-        if original.kind == "closeout":
+        if original.kind in ("closeout", "uncloseout"):
             if doc_id not in docs:
                 doc = src.vat_state(doc_id).doc
                 if doc is None:
                     raise ProjectionRefused("vat_position_unresolved")
                 docs[doc_id] = doc
             current = docs[doc_id]
-            active = current.closeouts.get(original.allocation_ref, {}).get(
-                original.key
-            )
-            if active is None or not 0 <= active <= inverse.deferral_delta:
-                raise ProjectionRefused("vat_invariant")
-            difference = active - inverse.deferral_delta
+            target = _closeout_delta(current, original, inverse)
+            difference = target - inverse.deferral_delta
             if difference:
                 # Apply only the difference to the inverted lines. Rebuilding all
                 # tax from movements would discard taxes without a position.
@@ -526,10 +540,25 @@ def _negation(view: FactView, src: ProjectionSource) -> Projection:
                 )
                 _tax_lines(corrections, current, (adjustment,))
                 proj.exact_negation = False
-                if active == 0:
+                if target == 0:
                     continue
-                inverse = replace(inverse, deferral_delta=active, current_delta=-active)
+                inverse = replace(inverse, deferral_delta=target, current_delta=-target)
         proj.movements.append((doc_id, inverse))
+    # Check all moves for the affected document together. The carrier can
+    # follow its closeout. Do not mutate the source's view during validation.
+    for doc_id, current in docs.items():
+        moves = tuple(move for d, move in proj.movements if d == doc_id)
+        trial = vat.DocVat(
+            current.document_id,
+            current.total,
+            current.open,
+            {key: replace(pos) for key, pos in current.positions.items()},
+            current.basis,
+        )
+        try:
+            vat.apply(trial, moves)
+        except vat.ShareRefused as exc:
+            raise ProjectionRefused(exc.code) from exc
     if not proj.exact_negation:
         for line in proj.lines:
             corrections.add(line.role, line.keys, line.amount)
