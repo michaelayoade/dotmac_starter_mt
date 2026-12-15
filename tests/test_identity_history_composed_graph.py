@@ -66,7 +66,7 @@ def test_real_installed_kernel_learning_and_partial_assembly_replay(
     }
     # This containing Kernel head supplies all four effects through genuine
     # ancestry, including 106's audit effect and the new credential tenant key.
-    head = "0036_typed_claim_grant"
+    head = "0037_definer_search_path_pg_temp"
     bindings = tuple(
         PrerequisiteBinding(name, head, "kernel") for name in module.requires
     )

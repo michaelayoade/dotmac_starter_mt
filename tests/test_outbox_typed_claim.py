@@ -201,7 +201,7 @@ def test_the_grant_reaches_the_dispatcher_only(admin_session: Session) -> None:
         {"s": SIG},
     ).one()
     assert facts[0] is True and facts[2] == "app_admin"
-    assert list(facts[1]) == ['search_path=""']
+    assert list(facts[1]) == ["search_path=pg_catalog, pg_temp"]
 
 
 def test_the_dispatcher_still_has_no_table_access(dispatcher_engine: Engine) -> None:
@@ -274,14 +274,14 @@ def test_at_0035_alone_nobody_may_execute_and_0036_grants_the_dispatcher(
     assert may(scratch_db, "app_user") is False
 
 
-def test_the_binding_is_true_exactly_at_0036(
+def test_the_binding_is_true_exactly_at_0037(
     scratch_db: str,  # noqa: F811
     bound,
 ) -> None:
     from dotmac_kernel.prerequisites import binding_for
 
     assert binding_for("outbox_typed_claim.v1").provider_revision == (
-        "0036_typed_claim_grant"
+        "0037_definer_search_path_pg_temp"
     )
     _upgrade(scratch_db, "0035_outbox_typed_claim")
     engine = create_engine(scratch_db)
@@ -290,6 +290,11 @@ def test_the_binding_is_true_exactly_at_0036(
             with pytest.raises(PrerequisiteNotSatisfiedError):
                 verify_outbox_typed_claim(conn)
         _upgrade(scratch_db, "0036_typed_claim_grant")
+        # 0036 has the grant but still the empty path, which 0037 retired.
+        with engine.connect() as conn:
+            with pytest.raises(PrerequisiteNotSatisfiedError, match="pg_temp"):
+                verify_outbox_typed_claim(conn)
+        _upgrade(scratch_db, "0037_definer_search_path_pg_temp")
         with engine.connect() as conn:
             verify_outbox_typed_claim(conn)
     finally:
@@ -306,7 +311,7 @@ def test_a_login_role_that_is_a_member_of_the_dispatcher_passes(
 
     from tests.test_migration_split_rehearsals import _superuser_url, _url_for
 
-    _upgrade(scratch_db, "0036_typed_claim_grant")
+    _upgrade(scratch_db, "0037_definer_search_path_pg_temp")
     engine = create_engine(_url_for(_superuser_url(), make_url(scratch_db).database))
     try:
         with engine.connect() as conn:

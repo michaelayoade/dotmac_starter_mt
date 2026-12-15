@@ -218,7 +218,7 @@ def test_downgrade_restores_the_template_shape_when_empty(migration) -> None:
             "ip_0003_outbox_relay",
             "ip_0002_extracted",
             "outbox_relay.v1",
-            "0012_platform_outbox",
+            "0037_definer_search_path_pg_temp",
         ),
         (
             "ip_0004_import_idempotency",
