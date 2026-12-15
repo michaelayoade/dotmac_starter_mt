@@ -14,12 +14,10 @@ separators, ASCII), the unsigned payload exactly as hashed. Do not generate it
 from package code: the independent check is
 ``sha256(domain + NUL + CANONICAL_BYTES)``.
 
-DIGEST STATUS: ``ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256`` is
-TO-BE-FILLED-BY-HOSTED-CI. It could not be computed without executing code.
-``tests/unit/test_sales.py`` hashes the literal with hashlib only and fails with
-the computed value until the constant is replaced; the placeholder is allowed
-only while the package version ends in ``+dev``. Cross-check the filled value
-with a second tool (``shasum -a 256``) before the PR leaves draft.
+DIGEST STATUS: ``ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256`` was filled from the
+hashlib-only test in hosted CI (Starter PR #1242, run 49461574946), which
+imports no Sales code. ``test_sales_serialisation_agrees_with_the_literal_vector``
+independently checks that Sales produces the same bytes and digest.
 """
 
 from __future__ import annotations
@@ -32,7 +30,9 @@ DIGEST_DOMAIN_V1: Final = "dotmac.sales.accepted-quote.v1"
 
 ACCEPTED_QUOTE_VECTOR_EVENT_ID: Final = "0b0a5c8e-6f1d-4c8a-9a52-7d2f1e3b4a01"
 
-ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256: Final = "TO-BE-FILLED-BY-HOSTED-CI"
+ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256: Final = (
+    "e486a829d3042d9e305d5d769a4ccf49bfedbceec7a2b68b12d8db5a5986840a"
+)
 
 ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES: Final = (
     b'{"accepted_at":"2026-08-18 12:00:00+00:00",'

@@ -71,7 +71,7 @@ class SalesConflict(SalesError):
 
 
 class AcceptedQuoteInvariantViolation(SalesConflict):
-    """accept_quote refused: the stored Quote would emit a payload the parser refuses."""
+    """accept_quote refused: the stored Quote emits a payload the parser refuses."""
 
     code = "sales.accepted_quote_invariant_violation"
 

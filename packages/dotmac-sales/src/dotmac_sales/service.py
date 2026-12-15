@@ -479,9 +479,7 @@ def accept_quote(
                 if exc.reason in {"negative_amount", "line_total_mismatch"}
                 else "re-author the Quote; its stored data cannot be recalculated"
             )
-            raise AcceptedQuoteInvariantViolation(
-                quote.id, exc.reason, advice
-            ) from exc
+            raise AcceptedQuoteInvariantViolation(quote.id, exc.reason, advice) from exc
         payload = handoff.as_payload()
         quote.status = QuoteStatus.ACCEPTED.value
         quote.accepted_at = now
