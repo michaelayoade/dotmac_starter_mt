@@ -19,6 +19,7 @@ from dotmac_customers.models import (
 )
 from dotmac_customers.service import (
     create_account,
+    ensure_party_account_holder,
     get_account,
     get_account_by_party_reference,
     link_party_reference,
@@ -43,6 +44,7 @@ __all__ = [
     "SetCustomerProfile",
     "__version__",
     "create_account",
+    "ensure_party_account_holder",
     "get_account",
     "get_account_by_party_reference",
     "link_party_reference",

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from typing import cast
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -112,6 +113,114 @@ def get_account_by_party_reference(
     if not accounts and required:
         raise NotFound("party reference was not found in the tenant")
     return accounts[0] if accounts else None
+
+#: Namespace of the transaction-scoped advisory lock that serialises first
+#: creation of a party's holder account. Never shared with another module.
+HOLDER_LOCK_NAMESPACE = "dotmac_customers.party_holder.v1"
+
+
+def _holder_lock(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    party_system: str,
+    party_reference: str,
+    role: PartyReferenceRole,
+) -> None:
+    """Serialise concurrent first calls for one (tenant, party, role).
+
+    A transaction-scoped PostgreSQL advisory lock, released at the caller's
+    commit or rollback, so a waiting call re-reads only after the winner's
+    account and link are visible. No row lock is used (``app_user`` cannot lock
+    ``public.tenants``). The key is a JSON array, so no field can collide with
+    another by containing a separator. SQLite (the non-authoritative unit lane)
+    has one writer and takes no lock.
+    """
+    bind = db.get_bind()
+    if bind.dialect.name != "postgresql":
+        return
+    settings = db.execute(
+        text(
+            "SELECT current_setting('transaction_isolation'), "
+            "current_setting('transaction_read_only')"
+        )
+    ).one()
+    if tuple(settings) != ("read committed", "off"):
+        # REPEATABLE READ/SERIALIZABLE would keep its first snapshot after the
+        # wait and miss the winner's rows, creating a second holder.
+        raise Conflict("party holder creation requires READ WRITE READ COMMITTED")
+    key = json.dumps(
+        [HOLDER_LOCK_NAMESPACE, str(tenant_id), party_system, party_reference, role],
+        separators=(",", ":"),
+    )
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": key},
+    )
+
+
+def ensure_party_account_holder(
+    db: Session,
+    *,
+    scope: TenantScope,
+    party_system: str,
+    party_reference: str,
+    role: PartyReferenceRole,
+    display_name: str,
+    account_number: str,
+    status: AccountStatus = AccountStatus.PROSPECT,
+) -> CustomerAccount:
+    """Return the single account linked to a party and role, creating it once.
+
+    Takes a transaction-scoped advisory lock on (tenant, party, role) before
+    the lookup, so concurrent first calls converge on one account: the loser
+    waits, re-reads, and reuses the winner's account. Creation of the account
+    and its party link is one savepoint, so a failure leaves neither behind;
+    the caller's rollback removes both. More than one existing holder raises
+    ``Conflict`` as in ``get_account_by_party_reference``. An existing account
+    of any status is reused; callers check ``account.status``. An empty
+    ``display_name`` blocks creation only (``ValueError``), never reuse.
+    ``account_number`` is used only when creating; a number held by another
+    account raises ``Conflict`` and is not retried. Caller owns the transaction.
+    """
+    from dotmac_kernel.transactions import conflict_savepoint
+
+    tenant_id = _tenant(scope)
+    if not isinstance(role, PartyReferenceRole):
+        raise TypeError("an explicit party reference role is required")
+    system = _required(party_system, "party system").lower()
+    reference = _required(party_reference, "party reference")
+    _holder_lock(
+        db,
+        tenant_id=tenant_id,
+        party_system=system,
+        party_reference=reference,
+        role=role,
+    )
+    existing = get_account_by_party_reference(
+        db,
+        scope=scope,
+        party_system=system,
+        party_reference=reference,
+        role=role,
+        required=False,
+    )
+    if existing is not None:
+        return existing
+    name = _required(display_name, "display name")
+    number = _required(account_number, "account number")
+    with conflict_savepoint(db):
+        account = create_account(
+            db,
+            scope=scope,
+            command=CreateCustomerAccount(number, name, status),
+        )
+        link_party_reference(
+            db,
+            scope=scope,
+            command=LinkPartyReference(account.id, system, reference, role),
+        )
+    return account
 
 
 def create_account(
@@ -232,7 +341,9 @@ def rename_account(
 
 __all__ = [
     "MAX_DISPLAY_NAME_LENGTH",
+    "HOLDER_LOCK_NAMESPACE",
     "create_account",
+    "ensure_party_account_holder",
     "get_account",
     "get_account_by_party_reference",
     "link_party_reference",

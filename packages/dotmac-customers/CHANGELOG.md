@@ -9,6 +9,15 @@
   to an external party reference and role. Missing raises `NotFound` when
   required; more than one matching account always raises `Conflict`. It returns
   the account of any status, so callers check `account.status`. No migration.
+- `ensure_party_account_holder(db, *, scope, party_system, party_reference,
+  role, display_name, account_number, status=PROSPECT)`: returns the single
+  account for a tenant, party and role, creating the account and its party link
+  in one savepoint when none exists. A transaction-scoped PostgreSQL advisory
+  lock on (tenant, party, role) serialises concurrent first calls so the loser
+  reuses the winner's account and never raises; it requires READ COMMITTED on
+  PostgreSQL. More than one existing holder raises `Conflict`. An empty
+  `display_name` blocks creation only, never reuse. No migration; no unique
+  index is added.
 
 This is not a bare successor allocation, package release or consumer adoption.
 Git-hosted CI remains required.

@@ -18,6 +18,7 @@ from dotmac_customers.contracts import (
 from dotmac_customers.models import TENANT_TABLES
 from dotmac_customers.service import (
     create_account,
+    ensure_party_account_holder,
     get_account,
     get_account_by_party_reference,
     link_party_reference,
@@ -280,3 +281,128 @@ def test_lookup_matches_only_the_scoped_party_system_reference_and_role(
         )
     assert lookup(b, holder) == other
     assert lookup(a, billing) == contact
+
+
+def _ensure(
+    db: Session,
+    tenant: uuid.UUID = TENANT_A,
+    *,
+    party: str = "party-9",
+    number: str = "HOLD-1",
+    name: str = "Ada Ltd",
+    role: PartyReferenceRole = PartyReferenceRole.ACCOUNT_HOLDER,
+):
+    return ensure_party_account_holder(
+        db,
+        scope=TenantScope(tenant),
+        party_system=" Dotmac-Party ",
+        party_reference=party,
+        role=role,
+        display_name=name,
+        account_number=number,
+    )
+
+
+def test_ensure_holder_creates_account_and_link_then_reuses(db: Session) -> None:
+    first = _ensure(db)
+    assert first.display_name == "Ada Ltd"
+    assert first.account_number == "HOLD-1"
+    again = _ensure(db, number="HOLD-2", name="Other Name")
+    assert again.id == first.id
+    found = get_account_by_party_reference(
+        db,
+        scope=TenantScope(TENANT_A),
+        party_system="dotmac-party",
+        party_reference="party-9",
+        role=PartyReferenceRole.ACCOUNT_HOLDER,
+    )
+    assert found is not None and found.id == first.id
+    assert (
+        get_account(
+            db, scope=TenantScope(TENANT_A), account_number="HOLD-2", required=False
+        )
+        is None
+    )
+
+
+def test_ensure_holder_is_per_tenant_party_and_role(db: Session) -> None:
+    base = _ensure(db)
+    assert _ensure(db, TENANT_B, number="HOLD-1").id != base.id
+    assert _ensure(db, party="party-10", number="HOLD-3").id != base.id
+    other_role = _ensure(db, number="HOLD-4", role=PartyReferenceRole.SERVICE_USER)
+    assert other_role.id != base.id
+
+
+def test_ensure_holder_empty_name_blocks_creation_only(db: Session) -> None:
+    with pytest.raises(ValueError, match="display name"):
+        _ensure(db, name="  ")
+    assert (
+        get_account_by_party_reference(
+            db,
+            scope=TenantScope(TENANT_A),
+            party_system="dotmac-party",
+            party_reference="party-9",
+            role=PartyReferenceRole.ACCOUNT_HOLDER,
+            required=False,
+        )
+        is None
+    )
+    created = _ensure(db)
+    assert _ensure(db, name="", number="").id == created.id
+
+
+def test_ensure_holder_refuses_existing_ambiguity(db: Session) -> None:
+    scope = TenantScope(TENANT_A)
+    for number in ("AMB-1", "AMB-2"):
+        account = create_account(
+            db, scope=scope, command=CreateCustomerAccount(number, number)
+        )
+        link_party_reference(
+            db,
+            scope=scope,
+            command=LinkPartyReference(
+                account.id,
+                "dotmac-party",
+                "party-9",
+                PartyReferenceRole.ACCOUNT_HOLDER,
+            ),
+        )
+    with pytest.raises(Conflict, match="multiple"):
+        _ensure(db, number="AMB-3")
+
+
+def test_ensure_holder_taken_number_conflicts_and_leaves_no_orphan(
+    db: Session,
+) -> None:
+    scope = TenantScope(TENANT_A)
+    create_account(db, scope=scope, command=CreateCustomerAccount("HOLD-1", "Taken"))
+    with pytest.raises(Conflict, match="account number"):
+        _ensure(db, party="party-new", number="HOLD-1")
+    assert (
+        get_account_by_party_reference(
+            db,
+            scope=scope,
+            party_system="dotmac-party",
+            party_reference="party-new",
+            role=PartyReferenceRole.ACCOUNT_HOLDER,
+            required=False,
+        )
+        is None
+    )
+
+
+def test_ensure_holder_requires_scope_role_and_party(db: Session) -> None:
+    with pytest.raises(TypeError):
+        ensure_party_account_holder(
+            db,
+            scope=TENANT_A,  # type: ignore[arg-type]
+            party_system="p",
+            party_reference="r",
+            role=PartyReferenceRole.ACCOUNT_HOLDER,
+            display_name="x",
+            account_number="N",
+        )
+    with pytest.raises(TypeError):
+        _ensure(db, role="ACCOUNT_HOLDER")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="party reference"):
+        _ensure(db, party=" ")
