@@ -62,9 +62,7 @@ ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES: Final = (
 
 def valid_payload() -> dict[str, object]:
     """The exact owner wire payload, built from the canonical bytes."""
-    payload = cast(
-        dict[str, object], json.loads(ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES)
-    )
+    payload = cast(dict[str, object], json.loads(ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES))
     payload["accepted_snapshot_sha256"] = ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256
     return payload
 
@@ -126,9 +124,12 @@ def bad_digest_payload() -> dict[str, object]:
 #   amounts: 200.01-20.00+13.50 = 193.51 ; 50.00-5.00+3.38 = 48.38
 #   total = 193.51 + 48.38 = 241.89 = 250.01 - 25.00 + 16.88
 #
-# DIGEST STATUS: V2_SNAPSHOT_SHA256 is TO-BE-FILLED-BY-HOSTED-CI, allowed only
-# while the package version ends in +dev. The hashlib-only test in
-# tests/unit/test_sales.py reveals the value.
+# DIGEST STATUS: ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 was filled from the
+# hashlib-only test in hosted CI (run 49487155964), which imports no Sales code.
+# The independent cross-check is the V2 parse test: from_payload verifies the
+# same value through Sales' own canonical_digest, a separate implementation from
+# hashlib. The producer-agreement test shows the literal bytes equal what
+# accept_quote emits.
 # --------------------------------------------------------------------------
 
 ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM: Final = "party"
@@ -138,11 +139,11 @@ ACCEPTED_QUOTE_VECTOR_V2_PARTY_ROLE: Final = "ACCOUNT_HOLDER"
 ACCEPTED_QUOTE_VECTOR_V2_TENANT_ID: Final = "6a1d2e3f-4b5c-4d6e-8f70-81920a3b4c5d"
 ACCEPTED_QUOTE_VECTOR_V2_QUOTE_ID: Final = "c3d4e5f6-0718-4a29-8b3c-4d5e6f708192"
 ACCEPTED_QUOTE_VECTOR_V2_EVENT_ID: Final = "e5f60718-293a-4c4b-8d5e-6f7081920314"
-ACCEPTED_QUOTE_VECTOR_V2_OTHER_EVENT_ID: Final = (
-    "f6071829-3a4b-4d5c-8e6f-708192031425"
-)
+ACCEPTED_QUOTE_VECTOR_V2_OTHER_EVENT_ID: Final = "f6071829-3a4b-4d5c-8e6f-708192031425"
 
-ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256: Final = "TO-BE-FILLED-BY-HOSTED-CI"
+ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256: Final = (
+    "3fc1a2b720457a0192f1f71efd0ce102c295470fb166458c86e6488555c3364e"
+)
 
 ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES: Final = (
     b'{"accepted_at":"2026-12-15 12:00:00+00:00",'
@@ -170,9 +171,7 @@ ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES: Final = (
 
 
 def _v2_unsigned() -> dict[str, object]:
-    return cast(
-        dict[str, object], json.loads(ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES)
-    )
+    return cast(dict[str, object], json.loads(ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES))
 
 
 def _resigned(unsigned: dict[str, object]) -> dict[str, object]:

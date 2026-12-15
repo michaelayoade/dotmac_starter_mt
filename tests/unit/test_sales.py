@@ -1114,7 +1114,9 @@ def test_v2_parses_and_variants_behave_as_documented() -> None:
     parsed = AcceptedQuoteHandoffV1.from_payload(vectors.v2_valid_payload())
     assert parsed.as_payload() == vectors.v2_valid_payload()
     assert (parsed.currency, parsed.total) == ("NGN", "241.89")
-    assert all(line.catalogue_ref and line.pricing_snapshot_ref for line in parsed.lines)
+    assert all(
+        line.catalogue_ref and line.pricing_snapshot_ref for line in parsed.lines
+    )
     assert all(Decimal(line.discount_amount) > 0 for line in parsed.lines)
     assert parsed.sales_subject["kind"] == vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM
     assert (
@@ -1130,9 +1132,7 @@ def test_v2_parses_and_variants_behave_as_documented() -> None:
     changed = vectors.v2_changed_content_recomputed_digest_payload()
     changed_parsed = AcceptedQuoteHandoffV1.from_payload(changed)
     assert changed_parsed.event_id == parsed.event_id
-    assert (
-        changed_parsed.accepted_snapshot_sha256 != parsed.accepted_snapshot_sha256
-    )
+    assert changed_parsed.accepted_snapshot_sha256 != parsed.accepted_snapshot_sha256
     # Second event for the same quote: valid, different event id.
     other = AcceptedQuoteHandoffV1.from_payload(
         vectors.v2_second_event_same_quote_payload()
