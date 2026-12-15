@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import enum
 import hashlib
+import hmac
 import json
+import re
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 from decimal import Decimal
-from typing import Protocol
+from itertools import pairwise
+from types import MappingProxyType
+from typing import Final, Protocol
 from uuid import UUID
+
+ACCEPTED_QUOTE_DIGEST_DOMAIN_V1: Final = "dotmac.sales.accepted-quote.v1"
 
 
 class LeadStatus(enum.StrEnum):
@@ -62,6 +68,12 @@ class AcceptedQuoteImmutable(SalesError):
 
 class SalesConflict(SalesError):
     code = "sales.conflict"
+
+
+class InvalidAcceptedQuotePayload(SalesError, ValueError):
+    """Malformed or changed accepted snapshot; no consumer effect is allowed."""
+
+    code = "sales.accepted_quote_payload_invalid"
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,10 +268,122 @@ class AcceptedQuoteHandoffV1:
     accepted_snapshot_sha256: str
 
     def as_payload(self) -> dict[str, object]:
-        value = _json_value(asdict(self))
+        # Preserve v1 field order/encodings while permitting immutable parsed
+        # identity maps (dataclasses.asdict cannot deepcopy MappingProxyType).
+        value = _json_value(
+            {
+                field.name: (
+                    [asdict(line) for line in self.lines]
+                    if field.name == "lines"
+                    else getattr(self, field.name)
+                )
+                for field in fields(self)
+            }
+        )
         if not isinstance(value, dict):  # pragma: no cover - asdict is a mapping
             raise TypeError("AcceptedQuoteHandoffV1 did not encode as an object")
         return value
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, object]) -> AcceptedQuoteHandoffV1:
+        """Verify and decode the exact v1 owner output for either adopter.
+
+        Decimal strings and opaque references are preserved, never rerated or
+        normalized. The digest is integrity evidence, NOT sender authorization
+        or tenant authorization; transport and consumer isolation still apply.
+        Reject unknown/missing keys rather than accidentally digesting fields
+        that the typed result discards. No unsafe verification bypass exists.
+        """
+        data = _payload_shape(payload, frozenset(field.name for field in fields(cls)))
+        if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+            raise InvalidAcceptedQuotePayload("unsupported_schema_version")
+        accepted_at_raw = _payload_string(data["accepted_at"])
+        try:
+            accepted_at = datetime.fromisoformat(accepted_at_raw)
+        except ValueError as exc:
+            raise InvalidAcceptedQuotePayload("invalid_accepted_at") from exc
+        if (
+            accepted_at.tzinfo is None
+            or accepted_at.utcoffset() is None
+            or str(accepted_at) != accepted_at_raw
+        ):
+            raise InvalidAcceptedQuotePayload("noncanonical_accepted_at")
+        actor = _payload_shape(data["accepted_by"], frozenset({"kind", "opaque_id"}))
+        subject = _payload_shape(
+            data["sales_subject"], frozenset({"kind", "opaque_id", "version"})
+        )
+        accepted_by = MappingProxyType(
+            {key: _payload_string(value) for key, value in actor.items()}
+        )
+        sales_subject = MappingProxyType(
+            {
+                "kind": _payload_string(subject["kind"]),
+                "opaque_id": _payload_string(subject["opaque_id"]),
+                "version": _payload_optional_string(subject["version"]),
+            }
+        )
+        raw_lines = data["lines"]
+        if not isinstance(raw_lines, list) or not raw_lines:
+            raise InvalidAcceptedQuotePayload("invalid_lines")
+        lines = []
+        for raw in raw_lines:
+            item = _payload_shape(
+                raw, frozenset(field.name for field in fields(AcceptedQuoteLineV1))
+            )
+            position = item["position"]
+            if type(position) is not int or position < 1:
+                raise InvalidAcceptedQuotePayload("invalid_line_position")
+            lines.append(
+                AcceptedQuoteLineV1(
+                    line_id=_payload_uuid(item["line_id"]),
+                    position=position,
+                    description=_payload_string(item["description"]),
+                    quantity=_payload_decimal(item["quantity"]),
+                    unit_price=_payload_decimal(item["unit_price"]),
+                    gross_amount=_payload_decimal(item["gross_amount"]),
+                    discount_amount=_payload_decimal(item["discount_amount"]),
+                    tax_amount=_payload_decimal(item["tax_amount"]),
+                    amount=_payload_decimal(item["amount"]),
+                    catalogue_ref=_payload_optional_string(item["catalogue_ref"]),
+                    pricing_snapshot_ref=_payload_optional_string(
+                        item["pricing_snapshot_ref"]
+                    ),
+                )
+            )
+        if len({line.line_id for line in lines}) != len(lines) or any(
+            a.position >= b.position for a, b in pairwise(lines)
+        ):
+            raise InvalidAcceptedQuotePayload("ambiguous_line_identity_or_order")
+        digest = _payload_string(data["accepted_snapshot_sha256"])
+        if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise InvalidAcceptedQuotePayload("invalid_snapshot_digest")
+        handoff = cls(
+            schema_version=1,
+            event_id=_payload_uuid(data["event_id"]),
+            tenant_id=_payload_uuid(data["tenant_id"]),
+            quote_id=_payload_uuid(data["quote_id"]),
+            lead_id=_payload_uuid(data["lead_id"]),
+            accepted_at=accepted_at,
+            accepted_by=accepted_by,
+            sales_subject=sales_subject,
+            sales_subject_label=_payload_string(data["sales_subject_label"]),
+            currency=_payload_string(data["currency"]),
+            subtotal=_payload_decimal(data["subtotal"]),
+            discount_amount=_payload_decimal(data["discount_amount"]),
+            tax_total=_payload_decimal(data["tax_total"]),
+            total=_payload_decimal(data["total"]),
+            lines=tuple(lines),
+            accepted_snapshot_sha256=digest,
+        )
+        # Re-encode the detached, typed snapshot; every accepted input has the
+        # same wire spelling as its producer. Hashing this exact data prevents
+        # mutable caller mappings from changing the verified object afterward.
+        unsigned = handoff.as_payload()
+        unsigned.pop("accepted_snapshot_sha256")
+        expected = canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
+        if not hmac.compare_digest(digest, expected):
+            raise InvalidAcceptedQuotePayload("accepted_quote_digest_mismatch")
+        return handoff
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +393,42 @@ class QuoteAcceptanceOutcome:
     accepted_at: datetime
     accepted_snapshot_sha256: str
     replayed: bool
+
+
+def _payload_shape(value: object, expected: frozenset[str]) -> dict[str, object]:
+    if not isinstance(value, Mapping) or set(value) != expected:
+        raise InvalidAcceptedQuotePayload("invalid_payload_shape")
+    return dict(value)
+
+
+def _payload_string(value: object) -> str:
+    if not isinstance(value, str):
+        raise InvalidAcceptedQuotePayload("expected_string")
+    return value
+
+
+def _payload_optional_string(value: object) -> str | None:
+    return None if value is None else _payload_string(value)
+
+
+def _payload_uuid(value: object) -> UUID:
+    raw = _payload_string(value)
+    try:
+        parsed = UUID(raw)
+    except ValueError as exc:
+        raise InvalidAcceptedQuotePayload("invalid_uuid") from exc
+    if str(parsed) != raw:
+        raise InvalidAcceptedQuotePayload("noncanonical_uuid")
+    return parsed
+
+
+def _payload_decimal(value: object) -> str:
+    raw = _payload_string(value)
+    # Existing producer uses format(value, "f"), never JSON numbers or
+    # exponents. Keep scale and sign exactly; arithmetic belongs to Sales.
+    if re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", raw) is None:
+        raise InvalidAcceptedQuotePayload("invalid_decimal_string")
+    return raw
 
 
 def canonical_digest(value: object, *, domain: str) -> str:
@@ -291,6 +451,7 @@ def _json_value(value: object) -> object:
 
 
 __all__ = [
+    "ACCEPTED_QUOTE_DIGEST_DOMAIN_V1",
     "AcceptQuoteCommand",
     "AcceptedQuoteHandoffV1",
     "AcceptedQuoteImmutable",
@@ -307,6 +468,7 @@ __all__ = [
     "DiscountAction",
     "DiscountInput",
     "DiscountType",
+    "InvalidAcceptedQuotePayload",
     "InvalidSalesTransition",
     "LeadStatus",
     "OwnerOutputPort",

@@ -455,3 +455,234 @@ def test_cross_tenant_ids_are_indistinguishable_from_missing(db: Session) -> Non
             to_status=QuoteStatus.SENT,
             clock=FixedClock(),
         )
+
+
+# Shared, product-neutral consumer helpers. Producer output is the fixture;
+# neither ERP nor Sub needs a local serializer or pricing recomputation.
+def _wire_line(payload: dict[str, object], position: int) -> dict[str, object]:
+    return cast(list[dict[str, object]], payload["lines"])[position]
+
+
+def _wire_identity(payload: dict[str, object], field: str) -> dict[str, object]:
+    return cast(dict[str, object], payload[field])
+
+
+def _consumer_handoff_payload(db: Session) -> dict[str, object]:
+    quote = _author(db)
+    output = RecordingOutput()
+    accept_quote(
+        db,
+        AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR, "consumer-proof"),
+        actor_port=ActorPort(),
+        subject_port=SubjectPort(),
+        output=output,
+        clock=FixedClock(),
+    )
+    return dict(output.events[0][2])
+
+
+def test_shared_consumer_parser_roundtrips_real_producer_without_wire_changes(
+    db: Session,
+) -> None:
+    import json
+    from dataclasses import asdict, replace
+
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1, AcceptedQuoteHandoffV1
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = _consumer_handoff_payload(db)
+    before = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    parsed = AcceptedQuoteHandoffV1.from_payload(payload)
+    assert parsed.as_payload() == payload
+    # Historical v1 serialized asdict through str(UUID/datetime/Decimal).
+    # Compare unsorted JSON too, so root/line key order cannot drift silently.
+    plain = replace(
+        parsed,
+        accepted_by=dict(parsed.accepted_by),
+        sales_subject=dict(parsed.sales_subject),
+    )
+    legacy_payload = json.loads(json.dumps(asdict(plain), default=str))
+    assert json.dumps(parsed.as_payload()) == json.dumps(legacy_payload)
+    assert (
+        json.dumps(parsed.as_payload(), sort_keys=True, separators=(",", ":")) == before
+    )
+    assert parsed.total == "241.89" and parsed.subtotal == "250.01"
+    assert parsed.lines[0].unit_price == "100.005"
+    assert parsed.lines[0].catalogue_ref == "offer:dia:v4"
+    assert parsed.lines[1].catalogue_ref is None
+    assert parsed.sales_subject == {
+        "kind": "party",
+        "opaque_id": "party-9",
+        "version": "3",
+    }
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    assert ACCEPTED_QUOTE_DIGEST_DOMAIN_V1 == "dotmac.sales.accepted-quote.v1"
+    assert (
+        canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
+        == parsed.accepted_snapshot_sha256
+    )
+    assert len(payload) == 16 and len(_wire_line(payload, 0)) == 11
+    # Parsing copies nested identity data: mutation of a decoded JSON object
+    # after verification cannot mutate the verified handoff.
+    _wire_identity(payload, "accepted_by")["opaque_id"] = "changed"
+    assert parsed.accepted_by["opaque_id"] != "changed"
+
+
+@pytest.mark.parametrize(
+    "field", ["total", "tenant_id", "quote_id", "event_id", "sales_subject_label"]
+)
+def test_shared_parser_refuses_tampered_producer_payload(
+    db: Session, field: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+
+    payload = _consumer_handoff_payload(db)
+    payload[field] = str(uuid.uuid4()) if field.endswith("_id") else "999.99"
+    with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema_version", True),
+        ("schema_version", 2),
+        ("event_id", "not-a-uuid"),
+        ("event_id", uuid.UUID(int=1)),
+        ("accepted_at", "2026-08-18 12:00:00"),
+        ("accepted_at", "2026-08-18T12:00:00Z"),
+        ("total", 241.89),
+        ("total", Decimal("241.89")),
+        ("total", "NaN"),
+        ("total", "Infinity"),
+        ("total", "2.4189E+2"),
+        ("total", " 241.89"),
+        ("total", "+241.89"),
+        ("accepted_by", {"kind": "party", "opaque_id": "a", "extra": "x"}),
+        ("sales_subject", {"kind": "party", "opaque_id": "s"}),
+        ("sales_subject", {"kind": "party", "opaque_id": "s", "version": 1}),
+        ("lines", []),
+        ("lines", "not-an-array"),
+    ],
+)
+def test_shared_parser_validates_shape_even_with_recomputed_digest(
+    db: Session, field: str, value: object
+) -> None:
+    from dotmac_sales import (
+        ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+        AcceptedQuoteHandoffV1,
+        InvalidAcceptedQuotePayload,
+    )
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = _consumer_handoff_payload(db)
+    payload[field] = value
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    with pytest.raises(InvalidAcceptedQuotePayload):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "extra",
+        "missing",
+        "nested_extra",
+        "duplicate_id",
+        "duplicate_position",
+        "float_quantity",
+    ],
+)
+def test_shared_parser_refuses_ambiguous_shape_and_lines(
+    db: Session, change: str
+) -> None:
+    import copy
+
+    from dotmac_sales import (
+        ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+        AcceptedQuoteHandoffV1,
+        InvalidAcceptedQuotePayload,
+    )
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = copy.deepcopy(_consumer_handoff_payload(db))
+    if change == "extra":
+        payload["subscription_id"] = str(uuid.uuid4())
+    elif change == "missing":
+        payload.pop("currency")
+    elif change == "nested_extra":
+        _wire_line(payload, 0)["service_id"] = str(uuid.uuid4())
+    elif change == "duplicate_id":
+        _wire_line(payload, 1)["line_id"] = _wire_line(payload, 0)["line_id"]
+    elif change == "duplicate_position":
+        _wire_line(payload, 1)["position"] = _wire_line(payload, 0)["position"]
+    else:
+        _wire_line(payload, 0)["quantity"] = 2.0
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    with pytest.raises(InvalidAcceptedQuotePayload):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+def test_shared_parser_preserves_decimal_scale_and_opaque_references(
+    db: Session,
+) -> None:
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1, AcceptedQuoteHandoffV1
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = _consumer_handoff_payload(db)
+    _wire_line(payload, 0)["quantity"] = "2.0000"
+    _wire_line(payload, 0)["catalogue_ref"] = "opaque:vendor/value?version=7#item"
+    _wire_identity(payload, "sales_subject")["opaque_id"] = "opaque:customer/one"
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    parsed = AcceptedQuoteHandoffV1.from_payload(payload)
+    assert parsed.as_payload() == payload
+    assert parsed.lines[0].quantity == "2.0000"
+    assert parsed.lines[0].catalogue_ref == "opaque:vendor/value?version=7#item"
+
+
+@pytest.mark.parametrize("section", ["line", "actor", "subject"])
+def test_shared_parser_detects_nested_content_tampering(
+    db: Session, section: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+
+    payload = _consumer_handoff_payload(db)
+    if section == "line":
+        _wire_line(payload, 0)["amount"] = "193.52"
+    elif section == "actor":
+        _wire_identity(payload, "accepted_by")["opaque_id"] = "other-actor"
+    else:
+        _wire_identity(payload, "sales_subject")["opaque_id"] = "other-customer"
+    with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+def test_parsed_identity_maps_and_payload_copies_cannot_change_verified_snapshot(
+    db: Session,
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1
+
+    payload = _consumer_handoff_payload(db)
+    parsed = AcceptedQuoteHandoffV1.from_payload(payload)
+    original = parsed.as_payload()
+    with pytest.raises(TypeError):
+        cast(dict[str, str], parsed.accepted_by)["opaque_id"] = "forged"
+    with pytest.raises(TypeError):
+        cast(dict[str, str | None], parsed.sales_subject)["opaque_id"] = "forged"
+    copy = parsed.as_payload()
+    _wire_line(copy, 0)["amount"] = "999.99"
+    _wire_identity(copy, "sales_subject")["opaque_id"] = "forged"
+    assert parsed.as_payload() == original

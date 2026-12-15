@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from dotmac_sales.contracts import (
+    ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
     AcceptedQuoteHandoffV1,
     AcceptedQuoteImmutable,
     AcceptedQuoteLineV1,
@@ -452,7 +453,7 @@ def accept_quote(
         digest_payload = unsigned.as_payload()
         digest_payload.pop("accepted_snapshot_sha256")
         digest = canonical_digest(
-            digest_payload, domain="dotmac.sales.accepted-quote.v1"
+            digest_payload, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
         )
         handoff = _handoff(
             quote,

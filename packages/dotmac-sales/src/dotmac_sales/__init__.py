@@ -1,6 +1,7 @@
 """Sales authority through the immutable accepted-Quote boundary."""
 
 from dotmac_sales.contracts import (
+    ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
     AcceptedQuoteHandoffV1,
     AcceptedQuoteImmutable,
     AcceptedQuoteLineV1,
@@ -17,6 +18,7 @@ from dotmac_sales.contracts import (
     DiscountAction,
     DiscountInput,
     DiscountType,
+    InvalidAcceptedQuotePayload,
     InvalidSalesTransition,
     LeadStatus,
     OwnerOutputPort,
@@ -52,6 +54,7 @@ from dotmac_sales.service import (
 
 __version__ = "0.1.0a1"
 __all__ = [
+    "ACCEPTED_QUOTE_DIGEST_DOMAIN_V1",
     "ACCEPTED_QUOTE_EVENT_V1",
     "ACCEPT_QUOTE_SCOPE_V1",
     "AcceptQuoteCommand",
@@ -70,6 +73,7 @@ __all__ = [
     "DiscountAction",
     "DiscountInput",
     "DiscountType",
+    "InvalidAcceptedQuotePayload",
     "InvalidSalesTransition",
     "KernelOutboxOutput",
     "LeadStatus",
