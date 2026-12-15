@@ -850,7 +850,7 @@ def test_allocation_caps_each_share_at_its_weight_and_spills_backwards() -> None
     assert sum(shares, Decimal("0")) == Decimal("0.15")
 
 
-def test_allocation_grid_is_bounded_exact_and_unchanged_in_normal_cases() -> None:
+def test_allocation_grid_shares_are_within_bounds_and_sum_exactly() -> None:
     from itertools import product
 
     from dotmac_sales.service import _allocate
@@ -888,7 +888,7 @@ def test_accept_refuses_stored_splits_the_parser_would_refuse(db: Session) -> No
     quote.lines[0].discount_amount = Decimal("-1.00")
     db.flush()
     output = RecordingOutput()
-    with pytest.raises(SalesConflict, match="negative_amount"):
+    with pytest.raises(SalesConflict, match="negative_amount") as caught:
         accept_quote(
             db,
             AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
@@ -897,6 +897,8 @@ def test_accept_refuses_stored_splits_the_parser_would_refuse(db: Session) -> No
             output=output,
             clock=FixedClock(),
         )
+    assert getattr(caught.value, "reason", None) == "negative_amount"
+    assert "change its discount" in str(caught.value)
     assert output.events == []
 
 
@@ -927,3 +929,10 @@ def test_accepted_quote_without_event_is_refused_never_synthesised(
     assert quote.accepted_event_id is None
     assert quote.accepted_handoff is None
     assert quote.accepted_snapshot_sha256 is None
+
+
+def test_allocation_refuses_a_total_above_the_sum_of_weights() -> None:
+    from dotmac_sales.service import _allocate
+
+    with pytest.raises(ValueError, match="exceeds"):
+        _allocate(Decimal("0.05"), [Decimal("0.03"), Decimal("0.01")])

@@ -70,6 +70,16 @@ class SalesConflict(SalesError):
     code = "sales.conflict"
 
 
+class AcceptedQuoteInvariantViolation(SalesConflict):
+    """accept_quote refused: the stored Quote would emit a payload the parser refuses."""
+
+    code = "sales.accepted_quote_invariant_violation"
+
+    def __init__(self, quote_id: object, reason: str, advice: str) -> None:
+        super().__init__(f"Quote {quote_id} cannot be accepted ({reason}); {advice}")
+        self.reason = reason
+
+
 class AcceptedQuoteWithoutEvent(SalesConflict):
     """Accepted Quote with no stored accept_quote event/digest (imported history).
 
@@ -497,6 +507,7 @@ __all__ = [
     "AcceptQuoteCommand",
     "AcceptedQuoteHandoffV1",
     "AcceptedQuoteImmutable",
+    "AcceptedQuoteInvariantViolation",
     "AcceptedQuoteWithoutEvent",
     "AcceptedQuoteLineV1",
     "ActorPort",

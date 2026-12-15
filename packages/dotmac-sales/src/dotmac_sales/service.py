@@ -16,6 +16,7 @@ from dotmac_sales.contracts import (
     ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
     AcceptedQuoteHandoffV1,
     AcceptedQuoteImmutable,
+    AcceptedQuoteInvariantViolation,
     AcceptedQuoteLineV1,
     AcceptedQuoteWithoutEvent,
     AcceptQuoteCommand,
@@ -473,9 +474,13 @@ def accept_quote(
             # splits until a discount change recalculates it.
             _verify_semantics(handoff)
         except InvalidAcceptedQuotePayload as exc:
-            raise SalesConflict(
-                f"Quote {quote.id} cannot be accepted ({exc.reason}); "
+            advice = (
                 "change its discount to recalculate line amounts"
+                if exc.reason in {"negative_amount", "line_total_mismatch"}
+                else "re-author the Quote; its stored data cannot be recalculated"
+            )
+            raise AcceptedQuoteInvariantViolation(
+                quote.id, exc.reason, advice
             ) from exc
         payload = handoff.as_payload()
         quote.status = QuoteStatus.ACCEPTED.value
@@ -647,10 +652,14 @@ def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
     Each share is the HALF_UP-rounded proportion, capped at what remains. The
     remainder goes to the last line with a positive weight, so a zero-weight
     line (for example a zero-price last line) never absorbs a rounding residue.
+    Precondition: ``0 <= total <= sum(weights)``; otherwise the excess cannot be
+    placed and ValueError is raised rather than returning a wrong split.
     """
     if not weights:
         return []
     weight_total = sum(weights, Decimal("0"))
+    if total > weight_total:
+        raise ValueError("allocation total exceeds the sum of weights")
     positive = [index for index, weight in enumerate(weights) if weight > 0]
     if total == 0 or weight_total == 0 or not positive:
         return [Decimal("0.00") for _ in weights]
@@ -677,6 +686,8 @@ def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
             excess -= take
             if excess == 0:
                 break
+        if excess != 0:
+            raise ValueError("allocation total exceeds the sum of weights")
     return values
 
 

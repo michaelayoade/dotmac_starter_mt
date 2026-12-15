@@ -33,12 +33,14 @@ until backfill, shadow comparison, reconciliation and writer cutover pass.
   history and is not emitted. A consumer keys on `event_id` with the digest as
   fingerprint, and separately on `(tenant_id, quote_id)`.
 - Imported history is not an accepted-quote source. Only events emitted by
-  `accept_quote` are. A Quote that is already `accepted` but has no stored
-  event, digest and handoff (for example legacy rows written directly) is
-  refused with `AcceptedQuoteWithoutEvent` (reason
-  `accepted_quote_without_event`); no V1 event is ever synthesised from stored
-  rows and nothing is overwritten. Consumers consume events and never scan
-  historical quotes.
+  `accept_quote` are. The PostgreSQL check constraint
+  `ck_sales_quotes_accepted_snapshot_complete`
+  (`migrations/versions/sa_0001_sales.py:310`) already makes an `accepted`
+  Quote without event id, digest and handoff impossible to store.
+  `AcceptedQuoteWithoutEvent` (reason `accepted_quote_without_event`) is
+  defence in depth for other databases: no V1 event is ever synthesised from
+  stored rows and nothing is overwritten. Consumers consume events and never
+  scan historical quotes.
 - `accept_quote` runs the same semantic checks as the parser before staging, so
   the producer cannot emit what the parser refuses; a stored split that fails
   them is refused with `SalesConflict` until a discount change recalculates it.
