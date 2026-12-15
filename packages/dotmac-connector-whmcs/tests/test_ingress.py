@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 from dataclasses import replace
+from pathlib import Path
+from secrets import token_hex
 
 import pytest
-from dotmac_integration.spi import IngressRequest
-
 from dotmac_connector_whmcs import PLUGIN
 from dotmac_connector_whmcs.plugin import CAPABILITY_ID, SIGNING_SECRET
+from dotmac_integration.capability_registry import CapabilityContract, CapabilityOwner
+from dotmac_integration.spi import IngressRequest
 
-SECRET = "test-only-whmcs-material"  # nosec B105
+SECRET = token_hex(16)
 DELIVERY_ID = "whmcs-module-outcome-1"
 BODY = (
     b'{"client_id":11,"service_id":12,"product_id":13,'
@@ -73,3 +76,17 @@ def test_signed_payload_with_unknown_fields_is_refused() -> None:
     assert handler.verify(request, config={}, secrets={SIGNING_SECRET: SECRET})
     with pytest.raises(ValueError, match="Invalid WHMCS provisioning observation"):
         handler.normalize(request, config={})
+
+
+def test_connector_claims_the_starter_observation_contract() -> None:
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "docs/contracts/whmcs-provisioning-observation-v1.json"
+    )
+    document = json.loads(path.read_text(encoding="utf-8"))
+    owner = CapabilityOwner(**document.pop("owner"))
+    contract = CapabilityContract(owner=owner, **document)
+    (declaration,) = PLUGIN.manifest.capabilities
+
+    assert declaration.capability_id == contract.capability_id
+    assert declaration.claims_contract_digest == contract.contract_digest

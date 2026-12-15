@@ -37,6 +37,9 @@ MANIFEST: Final = ConnectorManifest(
         CapabilityDeclaration(
             capability_id=CAPABILITY_ID,
             config_schema={"type": "object", "additionalProperties": False},
+            claims_contract_digest=(
+                "fc0b54edc381a26003de73ceab6277bdf59e4bd24846f8c237bea8d8503dafda"
+            ),
         ),
     ),
     secret_bindings=(
