@@ -241,12 +241,15 @@ def ensure_party_account_holder(
     ``ValueError``. An empty ``display_name`` blocks creation only, never reuse.
 
     Reuse returns PROSPECT, ACTIVE and SUSPENDED holders as they are (SUSPENDED
-    is never reactivated). A CLOSED holder is reopened to ACTIVE through
-    ``reopen_account`` inside the same lock and savepoint, and the result is
+    is never reactivated). A CLOSED holder is reopened to this call's ``status``
+    (PROSPECT by default, so intake never activates) through ``reopen_account``
+    inside the same lock and savepoint, and the result is
     ``PartyHolder(account, created=False, reopened=True)`` (Michael's decision of
-    2026-12-15: a returning customer reuses the old account). Reopening restores
-    only the account: old subscriptions and services are not resurrected, and
-    any balance stays with Billing. The caller records the audit event.
+    2026-12-15: a returning customer reuses the old account). A reopen restores
+    the old account as it was (id, number, contact links, display name; Sub
+    decides whether to rename). Old subscriptions and services are not
+    resurrected, and any balance stays with Billing. The caller records the
+    audit event.
 
     Take at most one holder lock per transaction. A ``lock_timeout`` or a
     deadlock abort surfaces as ``OperationalError`` (transient; redeliver).
@@ -288,8 +291,10 @@ def ensure_party_account_holder(
     if existing is not None:
         if existing.status == AccountStatus.CLOSED:
             with conflict_savepoint(db):
-                reopened = reopen_account(db, scope=scope, account_id=existing.id)
-            return PartyHolder(reopened, False, True)
+                result = reopen_account(
+                    db, scope=scope, account_id=existing.id, target=status
+                )
+            return PartyHolder(result.account, False, result.reopened)
         return PartyHolder(existing, False)
     name = _bounded(
         _required(display_name, "display name"),
@@ -403,26 +408,57 @@ def transition_account(
     return account
 
 
-def reopen_account(
-    db: Session, *, scope: TenantScope, account_id: UUID
-) -> CustomerAccount:
-    """CLOSED -> ACTIVE; the ONLY path out of CLOSED.
+class ReopenResult(NamedTuple):
+    """The account and whether this call changed it (False on a no-op)."""
 
-    ``transition_account`` still refuses CLOSED as terminal. Idempotent on an
-    ACTIVE account (a no-op); PROSPECT and SUSPENDED are refused with
-    ``Conflict`` because this command is only for CLOSED. Tenant-scoped; the
-    account id and number never change. It restores the account only: old
-    subscriptions and services are not resurrected and any balance stays with
-    Billing. The caller records the audit event in its own transaction.
+    account: CustomerAccount
+    reopened: bool
+
+
+def reopen_account(
+    db: Session,
+    *,
+    scope: TenantScope,
+    account_id: UUID,
+    target: AccountStatus = AccountStatus.PROSPECT,
+) -> ReopenResult:
+    """CLOSED -> ``target``; the ONLY path out of CLOSED.
+
+    ``target`` is PROSPECT (the default, so a returning customer is never
+    activated by intake) or ACTIVE; anything else is a ``ValueError``.
+    ``transition_account`` and its table are unchanged and still refuse CLOSED
+    as terminal. Idempotent: an account already at ``target`` is returned with
+    ``reopened=False``. Any other non-CLOSED account raises ``Conflict``.
+    The row is locked (``FOR UPDATE``, refreshed) so two direct callers cannot
+    both report a reopen; exactly one gets ``reopened=True``.
+
+    Tenant-scoped; the id, number, contact links and display name are never
+    changed: a reopen restores the old account as it was (Sub decides whether
+    to rename). Old subscriptions and services are not resurrected and any
+    balance stays with Billing. The caller records the audit event.
     """
-    account = cast(CustomerAccount, get_account(db, scope=scope, account_id=account_id))
-    if account.status == AccountStatus.ACTIVE:
-        return account
+    if target not in _HOLDER_CREATE_STATUSES:
+        raise ValueError("a reopened account must be PROSPECT or ACTIVE")
+    account = db.scalar(
+        select(CustomerAccount)
+        .where(
+            CustomerAccount.tenant_id == _tenant(scope),
+            CustomerAccount.id == account_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if account is None:
+        raise NotFound("customer account was not found in the tenant")
+    if account.status == target:
+        return ReopenResult(account, False)
     if account.status != AccountStatus.CLOSED:
-        raise Conflict("only a closed customer account can be reopened")
-    account.status = AccountStatus.ACTIVE
+        raise Conflict(
+            f"only a closed customer account can be reopened, not {account.status}"
+        )
+    account.status = target
     db.flush()
-    return account
+    return ReopenResult(account, True)
 
 
 MAX_DISPLAY_NAME_LENGTH = 200
@@ -456,6 +492,7 @@ def rename_account(
 __all__ = [
     "MAX_DISPLAY_NAME_LENGTH",
     "PartyHolder",
+    "ReopenResult",
     "create_account",
     "ensure_party_account_holder",
     "get_account",

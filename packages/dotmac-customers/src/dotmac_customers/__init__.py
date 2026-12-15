@@ -23,6 +23,7 @@ from dotmac_customers.models import (
 )
 from dotmac_customers.service import (
     PartyHolder,
+    ReopenResult,
     create_account,
     ensure_party_account_holder,
     get_account,
@@ -52,6 +53,7 @@ __all__ = [
     "PartyHolder",
     "PartyHolderAmbiguous",
     "PartyReferenceRole",
+    "ReopenResult",
     "SetCustomerProfile",
     "__version__",
     "create_account",

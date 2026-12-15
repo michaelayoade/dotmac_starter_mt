@@ -19,16 +19,23 @@
   create path under the lock, so reuse allocates nothing. `status` is PROSPECT
   or ACTIVE. An empty `display_name` blocks creation only, never reuse.
   SUSPENDED holders are reused as they are, never reactivated. A CLOSED holder
-  is reopened to ACTIVE inside the same lock and savepoint and returned with
+  is reopened to the call's `status` (PROSPECT by default, so intake never
+  activates) inside the same lock and savepoint and returned with
   `created=False, reopened=True`: Michael's 2026-12-15 decision that a returning
-  customer reuses the old account. Old subscriptions and services are not
-  resurrected and any balance stays with Billing. Over-width values raise
-  `FieldTooLong`, never truncated. No migration; no unique index.
-- `reopen_account(db, *, scope, account_id)`: CLOSED -> ACTIVE, the only path
-  out of CLOSED (Michael, 2026-12-15). `transition_account` and its table are
-  unchanged and still refuse CLOSED as terminal. Idempotent on an ACTIVE
-  account; PROSPECT and SUSPENDED raise `Conflict`; tenant-scoped; the account
-  id and number never change. The caller records the audit event.
+  customer reuses the old account. A reopen restores the old account (id,
+  number, contact links, display name; Sub decides whether to rename). Old
+  subscriptions and services are not resurrected and any balance stays with
+  Billing. Over-width values raise `FieldTooLong`, never truncated. No
+  migration; no unique index.
+- `reopen_account(db, *, scope, account_id, target=PROSPECT)` returns
+  `ReopenResult(account, reopened)`: CLOSED -> `target` (PROSPECT or ACTIVE,
+  otherwise `ValueError`), the only path out of CLOSED (Michael, 2026-12-15).
+  `transition_account` and its table are unchanged and still refuse CLOSED as
+  terminal. Idempotent when the account is already at `target`
+  (`reopened=False`); any other non-CLOSED account raises `Conflict`. The row is
+  locked `FOR UPDATE` and refreshed, so two direct callers cannot both report a
+  reopen. Tenant-scoped; id, number, links and display name never change. The
+  caller records the audit event.
 - Typed refusals, all exported: `PartyHolderAmbiguous(Conflict)` (also raised by
   `get_account_by_party_reference`), `AccountNumberTaken(Conflict)` (also from
   `create_account`), `HolderIsolationRequired(CustomerError)` (not a Conflict:

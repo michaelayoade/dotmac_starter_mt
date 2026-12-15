@@ -129,7 +129,7 @@
     },
     "dotmac-customers": {
       "declared": "0.1.0a2+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a2 remains immutable. The local development marker separates the read-only get_account_by_party_reference tenant-scoped party lookup and ensure_party_account_holder (a transaction-scoped advisory lock on tenant, party and role, then account and link in one savepoint) from released bytes without allocating a bare successor. No migration or model change; create_account and link_party_reference remain the only row writers. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
+      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a2 remains immutable. The local development marker separates the read-only get_account_by_party_reference tenant-scoped party lookup and ensure_party_account_holder (a transaction-scoped advisory lock on tenant, party and role, then account and link in one savepoint) and reopen_account (the only path out of CLOSED; PROSPECT or ACTIVE target, row-locked) from released bytes without allocating a bare successor. No migration or model change; create_account and link_party_reference remain the only row writers. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
       "state": "declared-unpublished"
     },
     "dotmac-deploy-agent": {

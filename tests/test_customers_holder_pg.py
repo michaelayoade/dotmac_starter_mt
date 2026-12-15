@@ -23,7 +23,11 @@ from dotmac_customers.contracts import (
     PartyHolderAmbiguous,
     PartyReferenceRole,
 )
-from dotmac_customers.service import PartyHolder, ensure_party_account_holder
+from dotmac_customers.service import (
+    PartyHolder,
+    ensure_party_account_holder,
+    reopen_account,
+)
 from dotmac_kernel.cache import TenantScope
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -372,4 +376,70 @@ def test_two_callers_on_one_closed_holder_reopen_it_exactly_once(
             text("SELECT status FROM mod_customers.customer_accounts WHERE id = :i"),
             {"i": account},
         ).scalar_one()
-    assert status == "ACTIVE"
+    assert status == "PROSPECT"  # intake never activates a returning customer
+
+
+def test_two_direct_reopens_of_one_closed_account_report_one_reopen(
+    engines: tuple[Engine, Engine],
+) -> None:
+    admin, app = engines
+    tenant = _tenant(admin, "reopen2")
+    account = uuid.uuid4()
+    with admin.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO mod_customers.customer_accounts "
+                "(id, tenant_id, account_number, display_name, status) "
+                "VALUES (:i, :t, 'RO-2', 'Returning', 'CLOSED')"
+            ),
+            {"i": account, "t": tenant},
+        )
+    first = _session(app, tenant)
+    won = reopen_account(first, scope=TenantScope(tenant), account_id=account)
+    assert won.reopened is True
+    outcome: dict[str, object] = {}
+    pid_ready = threading.Event()
+
+    def second_caller() -> None:
+        session = _session(app, tenant)
+        try:
+            outcome["pid"] = session.execute(
+                text("SELECT pg_backend_pid()")
+            ).scalar_one()
+            pid_ready.set()
+            outcome["result"] = reopen_account(
+                session, scope=TenantScope(tenant), account_id=account
+            )
+            session.commit()
+        except BaseException as exc:  # reported by the assertions below
+            outcome["error"] = exc
+        finally:
+            pid_ready.set()
+            session.close()
+
+    thread = threading.Thread(target=second_caller)
+    thread.start()
+    assert pid_ready.wait(timeout=15)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and thread.is_alive():
+        with admin.connect() as connection:
+            blocked = connection.execute(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE pid = :pid "
+                    "AND locktype IN ('transactionid', 'tuple') AND NOT granted"
+                ),
+                {"pid": outcome["pid"]},
+            ).scalar_one()
+        if blocked:
+            break
+        time.sleep(0.05)
+    assert "result" not in outcome  # blocked on the row lock until commit
+    first.commit()
+    first.close()
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert "error" not in outcome, outcome.get("error")
+    result = outcome["result"]
+    assert isinstance(result, type(won))
+    assert result.reopened is False
+    assert result.account.status.value == "PROSPECT"
