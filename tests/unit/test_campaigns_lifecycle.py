@@ -18,6 +18,7 @@ from dotmac_campaigns import (
     AudienceBatch,
     AudienceCandidate,
     CampaignKind,
+    CampaignNotFound,
     CampaignStatus,
     ContractError,
     CreateCampaign,
@@ -44,6 +45,7 @@ from dotmac_campaigns import (
     pause_campaign,
     purge_expired_pii,
     rebuild_counters,
+    recipient_timeline,
     record_observation,
     report_drift,
     request_unsubscribe,
@@ -845,6 +847,45 @@ def test_cancellation_stops_new_intents_without_erasing_history(db: Session) -> 
         select(CampaignRecipient).where(CampaignRecipient.campaign_id == campaign.id)
     )
     assert db.scalars(select(OutboxEvent)).all() == []
+
+
+def test_recipient_timeline_is_campaign_scoped_and_does_not_rebuild_counters(
+    db: Session,
+) -> None:
+    campaign, _, _ = _publish_first_intent(db)
+    recipient = db.scalar(
+        select(CampaignRecipient).where(CampaignRecipient.campaign_id == campaign.id)
+    )
+    assert recipient is not None
+    counter_query = select(CampaignCounter).where(
+        CampaignCounter.campaign_id == campaign.id
+    )
+    counter = db.scalar(counter_query)
+    assert counter is not None
+    db.delete(counter)
+    db.flush()
+
+    activity = recipient_timeline(
+        db, tenant_id=TENANT_ID, campaign_id=campaign.id, recipient_id=recipient.id
+    )
+
+    assert activity.id == recipient.id
+    assert activity.steps[0].position == 0
+    assert db.scalar(counter_query) is None
+    with pytest.raises(CampaignNotFound):
+        recipient_timeline(
+            db,
+            tenant_id=TENANT_ID,
+            campaign_id=uuid.uuid4(),
+            recipient_id=recipient.id,
+        )
+    with pytest.raises(CampaignNotFound):
+        recipient_timeline(
+            db,
+            tenant_id=uuid.uuid4(),
+            campaign_id=campaign.id,
+            recipient_id=recipient.id,
+        )
 
 
 def test_counter_drift_is_reported_then_rebuilt_from_recipient_facts(

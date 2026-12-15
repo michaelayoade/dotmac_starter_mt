@@ -1991,6 +1991,56 @@ def purge_expired_pii(
     return len(recipients) + len(intents)
 
 
+def _recipient_view(
+    db: Session, *, tenant_id: UUID, recipient: CampaignRecipient
+) -> RecipientView:
+    receipts = tuple(
+        ConsentReceiptView(
+            phase=row.phase,
+            allowed=row.allowed,
+            reason=row.reason,
+            evaluated_at=row.evaluated_at,
+            policy_owner=row.policy_owner,
+        )
+        for row in db.scalars(
+            select(CampaignConsentReceipt)
+            .where(
+                CampaignConsentReceipt.tenant_id == tenant_id,
+                CampaignConsentReceipt.recipient_id == recipient.id,
+            )
+            .order_by(CampaignConsentReceipt.evaluated_at)
+        )
+    )
+    step_views = tuple(
+        RecipientStepView(
+            id=row.id,
+            position=row.position,
+            status=RecipientStepStatus(row.status),
+            delivery_state=DeliveryState(row.delivery_state),
+            due_at=row.due_at,
+            first_opened_at=row.first_opened_at,
+            first_clicked_at=row.first_clicked_at,
+            first_replied_at=row.first_replied_at,
+        )
+        for row in db.scalars(
+            select(CampaignRecipientStep)
+            .where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.recipient_id == recipient.id,
+            )
+            .order_by(CampaignRecipientStep.position)
+        )
+    )
+    return RecipientView(
+        id=recipient.id,
+        source_owner=recipient.source_owner,
+        source_subject_id=recipient.source_subject_id,
+        address_hash=recipient.address_hash,
+        consent_receipts=receipts,
+        steps=step_views,
+    )
+
+
 def campaign_snapshot(
     db: Session, *, tenant_id: UUID, campaign_id: UUID
 ) -> CampaignSnapshot:
@@ -2018,53 +2068,7 @@ def campaign_snapshot(
         )
         .order_by(CampaignRecipient.created_at, CampaignRecipient.id)
     ):
-        receipts = tuple(
-            ConsentReceiptView(
-                phase=row.phase,
-                allowed=row.allowed,
-                reason=row.reason,
-                evaluated_at=row.evaluated_at,
-                policy_owner=row.policy_owner,
-            )
-            for row in db.scalars(
-                select(CampaignConsentReceipt)
-                .where(
-                    CampaignConsentReceipt.tenant_id == tenant_id,
-                    CampaignConsentReceipt.recipient_id == recipient.id,
-                )
-                .order_by(CampaignConsentReceipt.evaluated_at)
-            )
-        )
-        step_views = tuple(
-            RecipientStepView(
-                id=row.id,
-                position=row.position,
-                status=RecipientStepStatus(row.status),
-                delivery_state=DeliveryState(row.delivery_state),
-                due_at=row.due_at,
-                first_opened_at=row.first_opened_at,
-                first_clicked_at=row.first_clicked_at,
-                first_replied_at=row.first_replied_at,
-            )
-            for row in db.scalars(
-                select(CampaignRecipientStep)
-                .where(
-                    CampaignRecipientStep.tenant_id == tenant_id,
-                    CampaignRecipientStep.recipient_id == recipient.id,
-                )
-                .order_by(CampaignRecipientStep.position)
-            )
-        )
-        recipients.append(
-            RecipientView(
-                id=recipient.id,
-                source_owner=recipient.source_owner,
-                source_subject_id=recipient.source_subject_id,
-                address_hash=recipient.address_hash,
-                consent_receipts=receipts,
-                steps=step_views,
-            )
-        )
+        recipients.append(_recipient_view(db, tenant_id=tenant_id, recipient=recipient))
     return CampaignSnapshot(
         id=campaign.id,
         code=campaign.code,
@@ -2093,20 +2097,23 @@ def campaign_snapshot(
 
 
 def recipient_timeline(
-    db: Session, *, tenant_id: UUID, recipient_id: UUID
+    db: Session,
+    *,
+    tenant_id: UUID,
+    recipient_id: UUID,
+    campaign_id: UUID | None = None,
 ) -> RecipientView:
-    recipient = db.scalar(
-        select(CampaignRecipient).where(
-            CampaignRecipient.tenant_id == tenant_id,
-            CampaignRecipient.id == recipient_id,
-        )
+    """Read recorded activity for one recipient without rebuilding counters."""
+    statement = select(CampaignRecipient).where(
+        CampaignRecipient.tenant_id == tenant_id,
+        CampaignRecipient.id == recipient_id,
     )
+    if campaign_id is not None:
+        statement = statement.where(CampaignRecipient.campaign_id == campaign_id)
+    recipient = db.scalar(statement)
     if recipient is None:
         raise CampaignNotFound(f"campaign recipient {recipient_id} was not found")
-    snapshot = campaign_snapshot(
-        db, tenant_id=tenant_id, campaign_id=recipient.campaign_id
-    )
-    return next(item for item in snapshot.recipients if item.id == recipient_id)
+    return _recipient_view(db, tenant_id=tenant_id, recipient=recipient)
 
 
 __all__ = [
