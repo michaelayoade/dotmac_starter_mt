@@ -686,3 +686,111 @@ def test_parsed_identity_maps_and_payload_copies_cannot_change_verified_snapshot
     _wire_line(copy, 0)["amount"] = "999.99"
     _wire_identity(copy, "sales_subject")["opaque_id"] = "forged"
     assert parsed.as_payload() == original
+
+
+def _resign(payload: dict[str, object]) -> dict[str, object]:
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    from dotmac_sales.contracts import canonical_digest
+
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    return payload
+
+
+def test_known_answer_vector_digest_is_independently_recomputed() -> None:
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    payload = vectors.valid_payload()
+    # Fails with the computed value until the TO-BE-FILLED-BY-HOSTED-CI
+    # constant is replaced; the recomputation uses hashlib, not the parser.
+    assert vectors.ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 == (
+        vectors.recompute_snapshot_sha256(payload)
+    ), f"set digest constant to {vectors.recompute_snapshot_sha256(payload)}"
+
+
+def test_known_answer_vector_parses_and_variants_are_refused() -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    parsed = AcceptedQuoteHandoffV1.from_payload(vectors.valid_payload())
+    assert parsed.as_payload() == vectors.valid_payload()
+    assert (parsed.currency, parsed.total) == ("NGN", "241.89")
+    assert str(parsed.event_id) == vectors.ACCEPTED_QUOTE_VECTOR_EVENT_ID
+    for variant in (vectors.changed_content_payload, vectors.bad_digest_payload):
+        with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+            AcceptedQuoteHandoffV1.from_payload(variant())
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        ("currency_lower", "invalid_currency"),
+        ("currency_long", "invalid_currency"),
+        ("positions_gap", "non_contiguous_line_positions"),
+        ("positions_from_two", "non_contiguous_line_positions"),
+        ("negative_line_amount", "negative_amount"),
+        ("negative_line_discount", "negative_amount"),
+        ("negative_root_discount", "negative_amount"),
+        ("total_mismatch", "line_total_mismatch"),
+    ],
+)
+def test_parser_semantic_checks_run_on_verified_snapshots(
+    mutate: str, reason: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    payload = vectors.valid_payload()
+    first, second = (
+        _wire_line(payload, 0),
+        _wire_line(payload, 1),
+    )
+    if mutate == "currency_lower":
+        payload["currency"] = "ngn"
+    elif mutate == "currency_long":
+        payload["currency"] = "NGNN"
+    elif mutate == "positions_gap":
+        second["position"] = 3
+    elif mutate == "positions_from_two":
+        first["position"], second["position"] = 2, 3
+    elif mutate == "negative_line_amount":
+        first["amount"] = "-193.51"
+    elif mutate == "negative_line_discount":
+        first["discount_amount"] = "-20.00"
+    elif mutate == "negative_root_discount":
+        payload["discount_amount"] = "-25.00"
+    else:
+        payload["total"] = "241.90"
+    with pytest.raises(InvalidAcceptedQuotePayload) as caught:
+        AcceptedQuoteHandoffV1.from_payload(_resign(payload))
+    assert caught.value.reason == reason == str(caught.value)
+
+
+def test_parser_reason_attribute_matches_message_for_shape_refusals() -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+
+    with pytest.raises(InvalidAcceptedQuotePayload) as caught:
+        AcceptedQuoteHandoffV1.from_payload({})
+    assert caught.value.reason == "invalid_payload_shape" == str(caught.value)
+
+
+def test_allocation_never_yields_a_negative_share() -> None:
+    from dotmac_sales.service import _allocate
+
+    one = Decimal("1.00")
+    zero = Decimal("0.00")
+    cent = Decimal("0.01")
+    # Zero-price last line must not absorb a residue (previously -0.01).
+    assert _allocate(cent, [one, one, zero]) == [cent, zero, zero]
+    # Rounding up on early lines must not drive the last share negative.
+    shares = _allocate(Decimal("0.03"), [one] * 5)
+    assert all(share >= zero for share in shares)
+    assert sum(shares, zero) == Decimal("0.03")
+    # Ordinary proportional split keeps total and HALF_UP semantics.
+    assert _allocate(Decimal("25.00"), [Decimal("200.01"), Decimal("50.00")]) == [
+        Decimal("20.00"),
+        Decimal("5.00"),
+    ]

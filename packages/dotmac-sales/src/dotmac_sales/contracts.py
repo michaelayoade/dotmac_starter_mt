@@ -75,6 +75,11 @@ class InvalidAcceptedQuotePayload(SalesError, ValueError):
 
     code = "sales.accepted_quote_payload_invalid"
 
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        # Stable machine-readable token; identical to str(exc).
+        self.reason = reason
+
 
 @dataclass(frozen=True, slots=True)
 class SalesActorRef:
@@ -383,6 +388,10 @@ class AcceptedQuoteHandoffV1:
         expected = canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
         if not hmac.compare_digest(digest, expected):
             raise InvalidAcceptedQuotePayload("accepted_quote_digest_mismatch")
+        # Semantic invariants run only on a digest-verified snapshot, so a
+        # tampered payload is always reported as a digest mismatch. These are
+        # checks of the producer's own output; nothing is rerated or repaired.
+        _verify_semantics(handoff)
         return handoff
 
 
@@ -393,6 +402,26 @@ class QuoteAcceptanceOutcome:
     accepted_at: datetime
     accepted_snapshot_sha256: str
     replayed: bool
+
+
+def _verify_semantics(handoff: AcceptedQuoteHandoffV1) -> None:
+    if re.fullmatch(r"[A-Z]{3}", handoff.currency) is None:
+        raise InvalidAcceptedQuotePayload("invalid_currency")
+    if [line.position for line in handoff.lines] != list(
+        range(1, len(handoff.lines) + 1)
+    ):
+        raise InvalidAcceptedQuotePayload("non_contiguous_line_positions")
+    zero = Decimal("0")
+    if (
+        Decimal(handoff.discount_amount) < zero
+        or any(Decimal(line.amount) < zero for line in handoff.lines)
+        or any(Decimal(line.discount_amount) < zero for line in handoff.lines)
+    ):
+        raise InvalidAcceptedQuotePayload("negative_amount")
+    if sum((Decimal(line.amount) for line in handoff.lines), zero) != Decimal(
+        handoff.total
+    ):
+        raise InvalidAcceptedQuotePayload("line_total_mismatch")
 
 
 def _payload_shape(value: object, expected: frozenset[str]) -> dict[str, object]:

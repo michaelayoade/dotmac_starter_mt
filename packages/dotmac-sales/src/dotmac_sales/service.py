@@ -628,19 +628,28 @@ def _recalculate(quote: Quote) -> None:
 
 
 def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
+    """Split ``total`` pro rata; no share is ever negative.
+
+    Each share is the HALF_UP-rounded proportion, capped at what remains. The
+    remainder goes to the last line with a positive weight, so a zero-weight
+    line (for example a zero-price last line) never absorbs a rounding residue.
+    """
     if not weights:
         return []
     weight_total = sum(weights, Decimal("0"))
-    if total == 0 or weight_total == 0:
+    positive = [index for index, weight in enumerate(weights) if weight > 0]
+    if total == 0 or weight_total == 0 or not positive:
         return [Decimal("0.00") for _ in weights]
+    last = positive[-1]
     values: list[Decimal] = []
     running = Decimal("0.00")
     for index, weight in enumerate(weights):
-        share = (
-            total - running
-            if index == len(weights) - 1
-            else _money(total * weight / weight_total)
-        )
+        if index == last:
+            share = total - running
+        elif weight <= 0:
+            share = Decimal("0.00")
+        else:
+            share = min(_money(total * weight / weight_total), total - running)
         values.append(share)
         running += share
     return values
