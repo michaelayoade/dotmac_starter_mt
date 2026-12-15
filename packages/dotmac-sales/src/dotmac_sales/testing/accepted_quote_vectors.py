@@ -5,20 +5,26 @@ their reader accepts the exact owner wire form and refuses changed content.
 
 The quote is the NGN 241.89 two-line quote used by the Sales unit tests:
 2 x 100.005 and 1 x 50, 10% discount, 7.5% tax. Every identifier and the
-timestamp are fixed.
+timestamp are fixed. Quantities and unit prices use the spelling a
+PostgreSQL-loaded quote emits (Numeric(18,6)); consumers must not normalise
+decimal strings, because the digest covers the exact spelling.
+
+The canonical bytes below are a hand-derived LITERAL (sorted keys, ``(",",":")``
+separators, ASCII), the unsigned payload exactly as hashed. Do not generate it
+from package code: the independent check is
+``sha256(domain + NUL + CANONICAL_BYTES)``.
 
 DIGEST STATUS: ``ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256`` is
-TO-BE-FILLED-BY-HOSTED-CI. It could not be computed reliably without
-executing code. ``tests/unit/test_sales.py`` recomputes it independently with
-``hashlib`` and fails with the computed value until the constant is replaced
-by it. A reviewer must confirm the replaced value against that independent
-recomputation, not against the parser alone.
+TO-BE-FILLED-BY-HOSTED-CI. It could not be computed without executing code.
+``tests/unit/test_sales.py`` hashes the literal with hashlib only and fails with
+the computed value until the constant is replaced; the placeholder is allowed
+only while the package version ends in ``+dev``. Cross-check the filled value
+with a second tool (``shasum -a 256``) before the PR leaves draft.
 """
 
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 from typing import Final, cast
 
@@ -28,62 +34,36 @@ ACCEPTED_QUOTE_VECTOR_EVENT_ID: Final = "0b0a5c8e-6f1d-4c8a-9a52-7d2f1e3b4a01"
 
 ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256: Final = "TO-BE-FILLED-BY-HOSTED-CI"
 
-_UNSIGNED: Final[dict[str, object]] = {
-    "schema_version": 1,
-    "event_id": ACCEPTED_QUOTE_VECTOR_EVENT_ID,
-    "tenant_id": "5f0c1a2b-3d4e-4f60-8a71-92b3c4d5e6f7",
-    "quote_id": "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-    "lead_id": "9c8b7a6d-5e4f-4d3c-8b2a-1f0e9d8c7b6a",
-    "accepted_at": "2026-08-18 12:00:00+00:00",
-    "accepted_by": {"kind": "user", "opaque_id": "user-1"},
-    "sales_subject": {"kind": "party", "opaque_id": "party-9", "version": "3"},
-    "sales_subject_label": "Example Customer Ltd",
-    "currency": "NGN",
-    "subtotal": "250.01",
-    "discount_amount": "25.00",
-    "tax_total": "16.88",
-    "total": "241.89",
-    "lines": [
-        {
-            "line_id": "a1111111-1111-4111-8111-111111111111",
-            "position": 1,
-            "description": "Dedicated internet",
-            "quantity": "2",
-            "unit_price": "100.005",
-            "gross_amount": "200.01",
-            "discount_amount": "20.00",
-            "tax_amount": "13.50",
-            "amount": "193.51",
-            "catalogue_ref": "offer:dia:v4",
-            "pricing_snapshot_ref": "price:dia:2026-08-18",
-        },
-        {
-            "line_id": "b2222222-2222-4222-8222-222222222222",
-            "position": 2,
-            "description": "Installation",
-            "quantity": "1",
-            "unit_price": "50",
-            "gross_amount": "50.00",
-            "discount_amount": "5.00",
-            "tax_amount": "3.38",
-            "amount": "48.38",
-            "catalogue_ref": None,
-            "pricing_snapshot_ref": None,
-        },
-    ],
-}
-
-
-def recompute_snapshot_sha256(payload: dict[str, object]) -> str:
-    """Independent v1 digest: sha256(domain NUL canonical-json(unsigned))."""
-    unsigned = {k: v for k, v in payload.items() if k != "accepted_snapshot_sha256"}
-    encoded = json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
-    return hashlib.sha256(DIGEST_DOMAIN_V1.encode() + b"\x00" + encoded).hexdigest()
+ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES: Final = (
+    b'{"accepted_at":"2026-08-18 12:00:00+00:00",'
+    b'"accepted_by":{"kind":"user","opaque_id":"user-1"},'
+    b'"currency":"NGN","discount_amount":"25.00",'
+    b'"event_id":"0b0a5c8e-6f1d-4c8a-9a52-7d2f1e3b4a01",'
+    b'"lead_id":"9c8b7a6d-5e4f-4d3c-8b2a-1f0e9d8c7b6a",'
+    b'"lines":['
+    b'{"amount":"193.51","catalogue_ref":"offer:dia:v4",'
+    b'"description":"Dedicated internet","discount_amount":"20.00",'
+    b'"gross_amount":"200.01","line_id":"a1111111-1111-4111-8111-111111111111",'
+    b'"position":1,"pricing_snapshot_ref":"price:dia:2026-08-18",'
+    b'"quantity":"2.000000","tax_amount":"13.50","unit_price":"100.005000"},'
+    b'{"amount":"48.38","catalogue_ref":null,"description":"Installation",'
+    b'"discount_amount":"5.00","gross_amount":"50.00",'
+    b'"line_id":"b2222222-2222-4222-8222-222222222222","position":2,'
+    b'"pricing_snapshot_ref":null,"quantity":"1.000000","tax_amount":"3.38",'
+    b'"unit_price":"50.000000"}],'
+    b'"quote_id":"7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",'
+    b'"sales_subject":{"kind":"party","opaque_id":"party-9","version":"3"},'
+    b'"sales_subject_label":"Example Customer Ltd","schema_version":1,'
+    b'"subtotal":"250.01","tax_total":"16.88",'
+    b'"tenant_id":"5f0c1a2b-3d4e-4f60-8a71-92b3c4d5e6f7","total":"241.89"}'
+)
 
 
 def valid_payload() -> dict[str, object]:
-    """The exact owner wire payload, carrying the known-answer digest."""
-    payload = copy.deepcopy(_UNSIGNED)
+    """The exact owner wire payload, built from the canonical bytes."""
+    payload = cast(
+        dict[str, object], json.loads(ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES)
+    )
     payload["accepted_snapshot_sha256"] = ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256
     return payload
 
@@ -93,7 +73,7 @@ def changed_content_payload() -> dict[str, object]:
 
     Must be refused with ``accepted_quote_digest_mismatch``.
     """
-    payload = valid_payload()
+    payload = copy.deepcopy(valid_payload())
     line = cast(list[dict[str, object]], payload["lines"])[0]
     line["description"] = "Dedicated internet (changed)"
     return payload
@@ -110,11 +90,11 @@ def bad_digest_payload() -> dict[str, object]:
 
 
 __all__ = [
+    "ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES",
     "ACCEPTED_QUOTE_VECTOR_EVENT_ID",
     "ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256",
     "DIGEST_DOMAIN_V1",
     "bad_digest_payload",
     "changed_content_payload",
-    "recompute_snapshot_sha256",
     "valid_payload",
 ]

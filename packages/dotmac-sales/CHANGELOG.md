@@ -12,7 +12,18 @@
   unchanged. No migration or model change.
 - Producer: `_allocate` never yields a negative share; the remainder goes to
   the last positively weighted line, so a zero-price last line no longer absorbs
-  a negative discount or tax residue. Totals and HALF_UP rounding are unchanged.
+  a negative discount or tax residue. Quote totals and HALF_UP rounding are
+  unchanged, but per-line discount and tax
+  splits change in defective edge cases only: a trailing zero-weight line that
+  absorbed a residue, any negative share, and (new) a share larger than its own
+  line, which is spilled back into earlier lines. Drafts authored under the
+  earlier allocation keep their stored splits until a discount change
+  recalculates them; accepting such a draft is refused if the parser would
+  refuse the result.
+- `accept_quote` verifies the parser invariants before staging; an accepted
+  Quote with no stored event is refused with `AcceptedQuoteWithoutEvent`
+  (imported history is never turned into an event). Producer currency is ASCII
+  `[A-Z]{3}`.
 - Parser: after digest verification it refuses `invalid_currency`,
   `non_contiguous_line_positions`, `negative_amount` and `line_total_mismatch`.
   `InvalidAcceptedQuotePayload.reason` carries the token.

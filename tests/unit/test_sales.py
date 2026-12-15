@@ -700,15 +700,56 @@ def _resign(payload: dict[str, object]) -> dict[str, object]:
     return payload
 
 
-def test_known_answer_vector_digest_is_independently_recomputed() -> None:
+def test_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
+    # Deliberately imports no Sales serialisation code: only the data constants.
+    import hashlib
+
+    from dotmac_sales.testing.accepted_quote_vectors import (
+        ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES,
+        ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256,
+    )
+
+    computed = hashlib.sha256(
+        b"dotmac.sales.accepted-quote.v1\x00" + ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES
+    ).hexdigest()
+    assert computed == ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256, (
+        f"set ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 to {computed}"
+    )
+
+
+def test_known_answer_placeholder_is_only_allowed_on_dev_versions() -> None:
+    import dotmac_sales
+    from dotmac_sales.testing.accepted_quote_vectors import (
+        ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256,
+    )
+
+    if ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 == "TO-BE-FILLED-BY-HOSTED-CI":
+        assert dotmac_sales.__version__.endswith("+dev")
+
+
+def test_sales_serialisation_agrees_with_the_literal_vector() -> None:
+    import json
+
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1, AcceptedQuoteHandoffV1
+    from dotmac_sales.contracts import canonical_digest
     from dotmac_sales.testing import accepted_quote_vectors as vectors
 
-    payload = vectors.valid_payload()
-    # Fails with the computed value until the TO-BE-FILLED-BY-HOSTED-CI
-    # constant is replaced; the recomputation uses hashlib, not the parser.
-    assert vectors.ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 == (
-        vectors.recompute_snapshot_sha256(payload)
-    ), f"set digest constant to {vectors.recompute_snapshot_sha256(payload)}"
+    assert vectors.DIGEST_DOMAIN_V1 == ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    unsigned = vectors.valid_payload()
+    unsigned.pop("accepted_snapshot_sha256")
+    assert (
+        json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+        == vectors.ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES
+    )
+    # Typed parse and re-encode (UUID/datetime via str) yields the same bytes.
+    typed = _resign(vectors.valid_payload())
+    reencoded = AcceptedQuoteHandoffV1.from_payload(typed).as_payload()
+    reencoded.pop("accepted_snapshot_sha256")
+    assert json.loads(vectors.ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES) == reencoded
+    assert (
+        canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
+        == vectors.ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256
+    )
 
 
 def test_known_answer_vector_parses_and_variants_are_refused() -> None:
@@ -794,3 +835,95 @@ def test_allocation_never_yields_a_negative_share() -> None:
         Decimal("20.00"),
         Decimal("5.00"),
     ]
+
+
+def test_allocation_caps_each_share_at_its_weight_and_spills_backwards() -> None:
+    from dotmac_sales.service import _allocate
+
+    weights = [Decimal("0.03")] * 10 + [Decimal("0.01")]
+    shares = _allocate(Decimal("0.15"), weights)
+    assert shares == [Decimal("0.01")] * 8 + [
+        Decimal("0.03"),
+        Decimal("0.03"),
+        Decimal("0.01"),
+    ]
+    assert sum(shares, Decimal("0")) == Decimal("0.15")
+
+
+def test_allocation_grid_is_bounded_exact_and_unchanged_in_normal_cases() -> None:
+    from itertools import product
+
+    from dotmac_sales.service import _allocate
+
+    zero = Decimal("0.00")
+    values = [Decimal(v) for v in ("0.00", "0.01", "0.03", "1.00", "7.31")]
+    for weights in product(values, repeat=4):
+        weight_total = sum(weights, zero)
+        for cents in range(0, int(weight_total * 100) + 1, 31):
+            total = Decimal(cents) / 100
+            if total > 0 and weight_total == 0:
+                continue
+            shares = _allocate(total, list(weights))
+            assert sum(shares, zero) == total, (weights, total)
+            assert all(zero <= s <= w for s, w in zip(shares, weights, strict=True)), (
+                weights,
+                total,
+                shares,
+            )
+
+
+def test_producer_currency_is_ascii_only_like_the_parser() -> None:
+    from dotmac_sales.service import _currency
+
+    assert _currency(" ngn ") == "NGN"
+    for bad in ("ñgn", "NG", "NGNN", "N1N"):
+        with pytest.raises(ValueError):
+            _currency(bad)
+
+
+def test_accept_refuses_stored_splits_the_parser_would_refuse(db: Session) -> None:
+    from dotmac_sales import SalesConflict
+
+    quote = _author(db)
+    quote.lines[0].discount_amount = Decimal("-1.00")
+    db.flush()
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="negative_amount"):
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert output.events == []
+
+
+def test_accepted_quote_without_event_is_refused_never_synthesised(
+    db: Session,
+) -> None:
+    from dotmac_sales import AcceptedQuoteWithoutEvent, SalesConflict
+
+    quote = _author(db)
+    # Imported history: status written directly, no accept_quote event row.
+    quote.status = QuoteStatus.ACCEPTED.value
+    db.flush()
+    output = RecordingOutput()
+    with pytest.raises(
+        AcceptedQuoteWithoutEvent, match="accepted_quote_without_event"
+    ) as caught:
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert isinstance(caught.value, SalesConflict)
+    assert caught.value.reason == "accepted_quote_without_event"
+    assert output.events == []
+    assert quote.accepted_event_id is None
+    assert quote.accepted_handoff is None
+    assert quote.accepted_snapshot_sha256 is None

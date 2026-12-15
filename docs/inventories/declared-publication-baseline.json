@@ -194,7 +194,7 @@
     },
     "dotmac-sales": {
       "declared": "0.1.0a1+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the strict AcceptedQuoteHandoffV1.from_payload parser and digest verifier and the exported accepted-quote digest-domain and event constants from released bytes without allocating a bare successor. Wire format, digest domain and migrations are unchanged. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
+      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the strict AcceptedQuoteHandoffV1.from_payload parser and digest verifier and the exported accepted-quote digest-domain and event constants from released bytes without allocating a bare successor. The producer's per-line discount and tax allocation also changes in defective edge cases only (negative or over-line shares); quote totals, wire format, digest domain and migrations are unchanged, and the dotmac_sales.testing known-answer vectors are added. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
       "state": "declared-unpublished"
     },
     "dotmac-service-orders": {

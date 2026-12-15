@@ -21,14 +21,27 @@ until backfill, shadow comparison, reconciliation and writer cutover pass.
 
 - A Quote is accepted at most once per `(tenant_id, quote_id)`. Accepting an
   already accepted Quote returns the stored `event_id`, timestamp and digest
-  with `replayed=True` whatever the `command_id` (`service.py:425`); a repeated
-  `command_id` also replays through the kernel ledger
-  (`service.py:57`, `service.py:490`). The event id is unique per tenant
-  (`models.py:196-200`) and an accepted Quote is immutable (`service.py:769`).
+  with `replayed=True` whatever the `command_id` (`service.py:429`); a repeated
+  `command_id` also replays through the kernel ledger (scope
+  `service.py:61`, call `service.py:500-511`). The event id is unique per tenant
+  (`models.py:196-200`). An accepted Quote is immutable in the service
+  (`service.py:796`) and in the database: triggers refuse UPDATE/DELETE on
+  accepted quotes and writes to their lines and discount revisions
+  (`migrations/versions/sa_0001_sales.py:465-530`).
 - Identity is not per revision. The payload carries no Quote revision
-  (`contracts.py:257-274`); `discount_revision` (`models.py:220`) is internal
+  (`contracts.py:270-286`); `discount_revision` (`models.py:220`) is internal
   history and is not emitted. A consumer keys on `event_id` with the digest as
   fingerprint, and separately on `(tenant_id, quote_id)`.
+- Imported history is not an accepted-quote source. Only events emitted by
+  `accept_quote` are. A Quote that is already `accepted` but has no stored
+  event, digest and handoff (for example legacy rows written directly) is
+  refused with `AcceptedQuoteWithoutEvent` (reason
+  `accepted_quote_without_event`); no V1 event is ever synthesised from stored
+  rows and nothing is overwritten. Consumers consume events and never scan
+  historical quotes.
+- `accept_quote` runs the same semantic checks as the parser before staging, so
+  the producer cannot emit what the parser refuses; a stored split that fails
+  them is refused with `SalesConflict` until a discount change recalculates it.
 - `AcceptedQuoteHandoffV1.from_payload` verifies the digest first, then the
   semantic invariants: ISO-style currency shape (`[A-Z]{3}`, not membership in
   the ISO-4217 list; V1 lines carry no currency, so currency is root-only),

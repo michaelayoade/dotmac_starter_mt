@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from dotmac_sales.contracts import (
     AcceptedQuoteHandoffV1,
     AcceptedQuoteImmutable,
     AcceptedQuoteLineV1,
+    AcceptedQuoteWithoutEvent,
     AcceptQuoteCommand,
     ActorPort,
     AuthorQuoteCommand,
@@ -29,6 +31,7 @@ from dotmac_sales.contracts import (
     DiscountAction,
     DiscountInput,
     DiscountType,
+    InvalidAcceptedQuotePayload,
     InvalidSalesTransition,
     LeadStatus,
     OwnerOutputPort,
@@ -40,6 +43,7 @@ from dotmac_sales.contracts import (
     SalesNotFound,
     SalesSubjectRef,
     SubjectPort,
+    _verify_semantics,
     canonical_digest,
 )
 from dotmac_sales.models import (
@@ -463,6 +467,16 @@ def accept_quote(
             subject_label=subject.label,
             digest=digest,
         )
+        try:
+            # The producer must never emit what the shared parser refuses. A
+            # draft authored under an earlier allocation keeps its stored
+            # splits until a discount change recalculates it.
+            _verify_semantics(handoff)
+        except InvalidAcceptedQuotePayload as exc:
+            raise SalesConflict(
+                f"Quote {quote.id} cannot be accepted ({exc.reason}); "
+                "change its discount to recalculate line amounts"
+            ) from exc
         payload = handoff.as_payload()
         quote.status = QuoteStatus.ACCEPTED.value
         quote.accepted_at = now
@@ -628,7 +642,7 @@ def _recalculate(quote: Quote) -> None:
 
 
 def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
-    """Split ``total`` pro rata; no share is ever negative.
+    """Split ``total`` pro rata; no share is negative or above its weight.
 
     Each share is the HALF_UP-rounded proportion, capped at what remains. The
     remainder goes to the last line with a positive weight, so a zero-weight
@@ -652,6 +666,17 @@ def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
             share = min(_money(total * weight / weight_total), total - running)
         values.append(share)
         running += share
+    # A share never exceeds its own weight: push any excess on the last positive
+    # line back into earlier lines' headroom. It always fits (total <= weights).
+    excess = values[last] - weights[last]
+    if excess > 0:
+        values[last] = weights[last]
+        for index in range(last - 1, -1, -1):
+            take = min(max(weights[index] - values[index], Decimal("0.00")), excess)
+            values[index] += take
+            excess -= take
+            if excess == 0:
+                break
     return values
 
 
@@ -754,8 +779,11 @@ def _stored_acceptance(quote: Quote, *, quote_replayed: bool) -> dict[str, objec
         quote.accepted_event_id is None
         or quote.accepted_at is None
         or quote.accepted_snapshot_sha256 is None
+        or quote.accepted_handoff is None
     ):
-        raise SalesConflict("accepted Quote is missing its immutable handoff identity")
+        # Imported or legacy history: no accept_quote event exists, and none is
+        # ever synthesised from stored rows.
+        raise AcceptedQuoteWithoutEvent(quote.id)
     return {
         "quote_id": str(quote.id),
         "event_id": str(quote.accepted_event_id),
@@ -791,7 +819,7 @@ def _probability(value: int) -> None:
 
 def _currency(value: str) -> str:
     normalized = value.strip().upper()
-    if len(normalized) != 3 or not normalized.isalpha():
+    if re.fullmatch(r"[A-Z]{3}", normalized) is None:
         raise ValueError("currency must be a three-letter code")
     return normalized
 

@@ -70,6 +70,19 @@ class SalesConflict(SalesError):
     code = "sales.conflict"
 
 
+class AcceptedQuoteWithoutEvent(SalesConflict):
+    """Accepted Quote with no stored accept_quote event/digest (imported history).
+
+    Never synthesised or overwritten: only events emitted by accept_quote exist.
+    """
+
+    code = "sales.accepted_quote_without_event"
+    reason = "accepted_quote_without_event"
+
+    def __init__(self, quote_id: object) -> None:
+        super().__init__(f"{self.reason}: Quote {quote_id}")
+
+
 class InvalidAcceptedQuotePayload(SalesError, ValueError):
     """Malformed or changed accepted snapshot; no consumer effect is allowed."""
 
@@ -484,6 +497,7 @@ __all__ = [
     "AcceptQuoteCommand",
     "AcceptedQuoteHandoffV1",
     "AcceptedQuoteImmutable",
+    "AcceptedQuoteWithoutEvent",
     "AcceptedQuoteLineV1",
     "ActorPort",
     "AuthorQuoteCommand",
