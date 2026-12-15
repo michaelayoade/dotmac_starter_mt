@@ -61,7 +61,7 @@ def _session(app: Engine, tenant: uuid.UUID, *, characteristics: str = "") -> Se
     session = Session(app)
     if characteristics:
         # Must be the first statement of the transaction.
-        session.execute(text(f"SET TRANSACTION {characteristics}"))  # noqa: S608
+        session.execute(text(f"SET TRANSACTION {characteristics}"))
     session.execute(
         text("SELECT set_config('app.current_tenant', :tenant, true)"),
         {"tenant": str(tenant)},

@@ -138,9 +138,7 @@ def _party_account(
         statement = statement.execution_options(populate_existing=True)
     accounts = db.scalars(statement).all()
     if len(accounts) > 1:
-        raise PartyHolderAmbiguous(
-            "party reference matches multiple customer accounts"
-        )
+        raise PartyHolderAmbiguous("party reference matches multiple customer accounts")
     if not accounts and required:
         raise NotFound("party reference was not found in the tenant")
     return accounts[0] if accounts else None
