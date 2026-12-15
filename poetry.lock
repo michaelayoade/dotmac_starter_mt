@@ -2058,7 +2058,7 @@ url = "packages/dotmac-runner-transport-github-actions"
 
 [[package]]
 name = "dotmac-sales"
-version = "0.1.0a1"
+version = "0.1.0a1+dev"
 description = "DotMac leads, pipelines and immutable accepted-Quote handoff"
 optional = false
 python-versions = ">=3.11,<3.14"

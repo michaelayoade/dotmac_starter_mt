@@ -1,5 +1,19 @@
 # Changelog — dotmac-sales
 
+## 0.1.0a1+dev — source preparation, unpublished
+
+- `AcceptedQuoteHandoffV1.from_payload(payload)`: strict parser and digest
+  verifier for the accepted-quote wire payload. It refuses unknown or missing
+  keys, non-canonical UUIDs, timestamps and decimal strings, ambiguous line
+  identity or order, and any digest that does not match the re-encoded object,
+  raising `InvalidAcceptedQuotePayload`.
+- `ACCEPTED_QUOTE_DIGEST_DOMAIN_V1` and `ACCEPTED_QUOTE_EVENT_V1` are now
+  top-level exports; the digest domain literal and the wire payload are
+  unchanged. No migration or model change.
+
+This is not a bare successor allocation, package release or consumer adoption.
+Git-hosted CI remains required.
+
 ## 0.1.0a1 — unreleased
 
 - Product-first port of Sub's Pipeline, Stage, Lead and Quote behavior.
