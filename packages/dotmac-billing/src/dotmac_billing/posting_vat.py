@@ -23,7 +23,7 @@ Rules (VAT-spec 4.3/4.4, unchanged from v2):
   partial -> the same formula capped at it;
 * credit (tax ``t_k``): debit the unsettled share ``min(t_k, R_k)`` and the settled
   share the rest; if ``open`` then reaches 0, close out the remaining ``R_k``;
-* reversal: the exact negation of the predecessor's movements.
+* reversal: mirror predecessor movements, net of any closeout already undone.
 
 Invariants after every fact: ``0 <= R_k <= D_k``, ``0 <= open <= basis`` and
 ``open == 0`` implies every ``R_k == 0``. A violation is refused
@@ -103,6 +103,11 @@ class DocVat:
         default_factory=lambda: defaultdict(dict)
     )
 
+    # The same credit can close an invoice and later be voided. Its carrier
+    # survives even when the tax reduction itself is zero. Fold by reference,
+    # including reversals of reversals, without relying on insertion order.
+    credit_reductions: dict[str, Decimal] = field(default_factory=dict)
+
     def order(self) -> list[Position]:
         return [self.positions[k] for k in sorted(self.positions)]
 
@@ -117,6 +122,13 @@ def fold(doc: DocVat, move: Move) -> None:
     if move.carrier:
         doc.open += move.open_delta
     ref = move.allocation_ref
+    if move.carrier and (
+        move.kind == "credit_reduce"
+        or (move.kind == "reverse" and ref.startswith(("credit:", "late:")))
+    ):
+        doc.credit_reductions[ref] = (
+            doc.credit_reductions.get(ref, ZERO) - move.open_delta
+        )
     if ref and move.kind in ("release", "unrelease", "reverse"):
         doc.net_release[ref][move.key] = (
             doc.net_release[ref].get(move.key, ZERO) - move.deferral_delta
