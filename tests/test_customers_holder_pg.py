@@ -62,7 +62,7 @@ def _tenant(admin: Engine, slug: str) -> uuid.UUID:
 
 
 def _session(app: Engine, tenant: uuid.UUID, *, characteristics: str = "") -> Session:
-    session = Session(app)
+    session = Session(app, expire_on_commit=False)
     if characteristics:
         # Must be the first statement of the transaction.
         session.execute(text(f"SET TRANSACTION {characteristics}"))
@@ -420,6 +420,7 @@ def test_two_direct_reopens_of_one_closed_account_report_one_reopen(
     thread = threading.Thread(target=second_caller)
     thread.start()
     assert pid_ready.wait(timeout=15)
+    blocked = 0
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline and thread.is_alive():
         with admin.connect() as connection:
@@ -433,6 +434,7 @@ def test_two_direct_reopens_of_one_closed_account_report_one_reopen(
         if blocked:
             break
         time.sleep(0.05)
+    assert blocked, "the second reopen never waited on the first caller's row lock"
     assert "result" not in outcome  # blocked on the row lock until commit
     first.commit()
     first.close()
