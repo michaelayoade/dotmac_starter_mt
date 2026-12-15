@@ -77,13 +77,16 @@ ASSEMBLY_PREREQUISITE_BINDINGS: Final[tuple[PrerequisiteBinding, ...]] = (
     # columns, the reclaim index, the `outbox_dispatcher` role and the tenant
     # SECURITY DEFINER pair, and `0012` added the entire platform peer — table,
     # indexes, `platform_outbox_dispatcher` and its own function pair. Only
-    # after `0012` is the effect whole. Bound to `0011`, a database stopped
+    # after `0012` is the effect whole. Kernel `0037` then re-pins every
+    # definer to `search_path = pg_catalog, pg_temp`, which the verifier now
+    # requires (the empty path no longer satisfies it), so the effect is whole
+    # only at `0037`. Bound to `0011`, a database stopped
     # there would pass the order canary with no platform plane at all, which is
     # precisely the half `verify_outbox_relay` would then refuse — loudly, but
     # one layer later than it should.
     PrerequisiteBinding(
         prerequisite=OUTBOX_RELAY_V1.name,
-        provider_revision="0012_platform_outbox",
+        provider_revision="0037_definer_search_path_pg_temp",
         provider_owner="kernel",
     ),
     # Kernel `0009` created `platform_audit_events`, but that historical shape
@@ -114,10 +117,11 @@ ASSEMBLY_PREREQUISITE_BINDINGS: Final[tuple[PrerequisiteBinding, ...]] = (
         provider_owner="kernel",
     ),
     # The event-type-scoped claim exists at `0035`, but the dispatcher may only
-    # EXECUTE it after `0036`'s grant, so the effect is true at `0036`.
+    # EXECUTE it after `0036`'s grant, so the effect is true at `0036`; `0037`
+    # re-pins the path the verifier now requires, so it is the binding revision.
     PrerequisiteBinding(
         prerequisite=OUTBOX_TYPED_CLAIM_V1.name,
-        provider_revision="0036_typed_claim_grant",
+        provider_revision="0037_definer_search_path_pg_temp",
         provider_owner="kernel",
     ),
 )

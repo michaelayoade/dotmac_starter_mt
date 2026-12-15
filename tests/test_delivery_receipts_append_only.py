@@ -33,7 +33,7 @@ TABLE = "communication_deliveries"
 REVISION = "0033_receipts_append_only"
 PREVIOUS = "0032_communication_dispatches"
 PLATFORM_REVISION = "0034_receipts_platform_ro"
-HEAD = "0036_typed_claim_grant"  # the kernel head those two sit beneath
+HEAD = "0037_definer_search_path_pg_temp"  # the kernel head those two sit beneath
 
 
 @pytest.fixture(scope="module")

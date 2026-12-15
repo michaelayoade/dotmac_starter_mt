@@ -477,21 +477,31 @@ def test_a_missing_role_is_reported_rather_than_skipped() -> None:
 
 
 @pytest.mark.parametrize(
-    ("proconfig", "empty"),
+    ("proconfig", "accepted"),
     [
-        pytest.param(["search_path="], True, id="bare-empty"),
-        pytest.param(['search_path=""'], True, id="double-quoted-empty"),
-        pytest.param(["search_path=''"], True, id="single-quoted-empty"),
-        pytest.param(["log_min_duration_statement=0", "search_path="], True, id="tail"),
+        # Kernel 0037 contract change: EXACTLY `pg_catalog, pg_temp`. The empty
+        # path (the pre-0037 contract) is refused: it leaves temp-schema type
+        # and relation names capturable.
+        pytest.param(["search_path=pg_catalog, pg_temp"], True, id="exact"),
+        pytest.param(
+            ["log_min_duration_statement=0", "search_path=pg_catalog, pg_temp"],
+            True,
+            id="tail",
+        ),
+        pytest.param(["search_path="], False, id="bare-empty"),
+        pytest.param(['search_path=""'], False, id="double-quoted-empty"),
+        pytest.param(["search_path=''"], False, id="single-quoted-empty"),
         pytest.param(None, False, id="no-proconfig-at-all"),
         pytest.param([], False, id="empty-proconfig"),
         pytest.param(["statement_timeout=5s"], False, id="other-guc-only"),
         pytest.param(["search_path=public"], False, id="public"),
         pytest.param(['search_path="$user", public'], False, id="the-default"),
         pytest.param(["search_path=pg_temp"], False, id="pg-temp"),
+        pytest.param(["search_path=pg_catalog"], False, id="pg-catalog-only"),
+        pytest.param(["search_path=pg_temp, pg_catalog"], False, id="pg-temp-first"),
     ],
 )
-def test_only_a_genuinely_empty_search_path_is_accepted(proconfig, empty) -> None:
+def test_only_the_pinned_search_path_is_accepted(proconfig, accepted) -> None:
     """A `SECURITY DEFINER` function with a mutable `search_path` resolves
     unqualified names through the CALLER's path, so any role that can create a
     schema on it shadows a function the body uses and has it run as the definer.
@@ -502,9 +512,9 @@ def test_only_a_genuinely_empty_search_path_is_accepted(proconfig, empty) -> Non
     which is what `RESET search_path` leaves behind — must not pass merely
     because it is normal.
     """
-    from dotmac_kernel.migrations.verify import _search_path_is_empty
+    from dotmac_kernel.migrations.verify import _search_path_is_pinned
 
-    assert _search_path_is_empty(proconfig) is empty
+    assert _search_path_is_pinned(proconfig) is accepted
 
 
 # ── Declaration sites ───────────────────────────────────────────────────────
