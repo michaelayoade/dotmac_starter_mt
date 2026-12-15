@@ -1,0 +1,25 @@
+schema_version = 1
+package = "dotmac-connector-whmcs"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+owner = "WHMCS provisioning webhook verification and observation translation for Dotmac Integrator"
+contract = "Verify the stable delivery ID and exact payload bytes using the installation signing key. Emit the existing provisioning capability with normalized occurrence time. Integrator owns receipt storage and the destination owns provisioning decisions."
+source_repositories = ["dotmac_sub", "dotmac_integrator"]
+source_revisions = ["dotmac_sub:8b2cec9028b327917b4437c9d702640e1206ebad"]
+source_paths = ["dotmac_sub:app/api/whmcs_provisioning_webhooks.py", "dotmac_sub:app/services/sales/whmcs_provisioning.py"]
+preserved_tests = ["dotmac_starter_mt:packages/dotmac-connector-whmcs/tests/test_ingress.py"]
+contract_consumers = []
+candidate_consumers = ["dotmac_integrator"]
+inventory_evidence = ["packages/dotmac-connector-whmcs/README.md"]
+first_cutover = "Bind the published package in Integrator and deliver verified observations to the Starter consumer in staging before moving the WHMCS sender."
+shadow_and_drift = "Compare stable delivery IDs, outcomes and source occurrence times in a staging rehearsal with replay."
+local_copy_retirement = "Close or rework the direct callback proposed by Sub #3978 before enabling the Integrator path."
+next_action = "Run GitHub CI and protected registry release verification before pinning in Integrator."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "legacy_writer"
+retirement_required = true
+revision = "8b2cec9028b327917b4437c9d702640e1206ebad"
+evidence_paths = ["app/api/whmcs_provisioning_webhooks.py", "app/services/sales/whmcs_provisioning.py"]
