@@ -518,3 +518,37 @@ def test_the_templates_are_present_in_the_built_wheel(tmp_path: Path) -> None:
             f"{expected} is missing from the wheel; the consumer would install a "
             f"package with no components. Wheel contains: {sorted(names)[:20]}"
         )
+
+
+def test_status_badge_renders_label_and_tone() -> None:
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="Succeeded", tone="positive")
+    assert "dmui-status-badge--positive" in rendered
+    assert "Succeeded" in rendered
+
+
+def test_status_badge_unknown_tone_renders_neutral() -> None:
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="Odd", tone="bogus")
+    assert "dmui-status-badge--neutral" in rendered
+    assert "bogus" not in rendered
+
+
+def test_status_badge_escapes_the_label() -> None:
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="<b>x</b>", tone="info")
+    assert "<b>" not in rendered
+    assert "&lt;b&gt;" in rendered
+
+
+def test_status_badge_names_no_tone_and_is_not_a_live_region() -> None:
+    """The visible label is the accessible name; a tone is never spoken."""
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="Failed", tone="negative")
+    assert "aria-label" not in rendered
+    assert "role=" not in rendered
+    assert 'aria-hidden="true"' in rendered  # the decorative indicator only
+
+
+def test_status_badge_template_names_no_product() -> None:
+    source = (dotmac_ui.template_dir() / dotmac_ui.STATUS_BADGE.template).read_text(
+        encoding="utf-8"
+    )
+    for noun in ("invoice", "subscriber", "ticket", "payment", "customer"):
+        assert noun not in source.lower()
