@@ -857,9 +857,13 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
     ),
     # The posting-rule and timing commands read settings with
     # `settings_resolver.resolve_strict` (an existing module; the symbol first
-    # ships in a105), so the symbol, not the path, sets the floor.
+    # ships in a105), so the symbol, not the path, sets that coordinate. The
+    # posting intake (`posting_jobs.py`) imports `dotmac_kernel.jobs` for
+    # `JobSpec` / `ModuleManifest.jobs`, a module first published in a111,
+    # which is the later surface and so the floor.
     "dotmac-accounting": (
         "packages/dotmac-kernel/src/dotmac_kernel/settings_resolver.py::resolve_strict",
+        "packages/dotmac-kernel/src/dotmac_kernel/jobs.py",
     ),
 }
 
