@@ -1029,6 +1029,24 @@ type = "directory"
 url = "packages/dotmac-connector-whatsapp"
 
 [[package]]
+name = "dotmac-connector-whmcs"
+version = "0.1.0a1"
+description = "WHMCS provisioning observation connector for Dotmac Integrator"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a20"
+pydantic = ">=2,<3"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-whmcs"
+
+[[package]]
 name = "dotmac-content"
 version = "0.1.0a1"
 description = "Tenant editorial plans, canonical content, variants, and creative references"
@@ -4658,4 +4676,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.14"
-content-hash = "2886a3b2c794ed9b7f782b52936e71d791890797f689ef7737ce3b254c491f77"
+content-hash = "d7f1b8f7873424a9c824d2756b83d9c68870fa6f08ca126ed5b5352a20033790"

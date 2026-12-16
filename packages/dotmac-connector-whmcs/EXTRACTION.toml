@@ -5,8 +5,12 @@ status = "audit-complete"
 source_mode = "product-first"
 owner = "WHMCS provisioning webhook verification and observation translation for Dotmac Integrator"
 contract = "Verify the stable delivery ID and exact payload bytes using the installation signing key. Emit the existing provisioning capability with normalized occurrence time. Integrator owns receipt storage and the destination owns provisioning decisions."
-source_repositories = ["dotmac_sub", "dotmac_integrator"]
-source_revisions = ["dotmac_sub:8b2cec9028b327917b4437c9d702640e1206ebad"]
+source_repositories = ["dotmac_sub", "dotmac_erp", "dotmac_integrator"]
+source_revisions = [
+  "dotmac_sub:8b2cec9028b327917b4437c9d702640e1206ebad",
+  "dotmac_erp:a5fc25386448dab70961dbb95e3b1ec13d7c7dd5",
+  "dotmac_integrator:2007aaaa95721cfe68b64131033626c6210d5d7a",
+]
 source_paths = ["dotmac_sub:app/api/whmcs_provisioning_webhooks.py", "dotmac_sub:app/services/sales/whmcs_provisioning.py"]
 preserved_tests = ["dotmac_starter_mt:packages/dotmac-connector-whmcs/tests/test_ingress.py"]
 contract_consumers = []
@@ -23,3 +27,18 @@ writer_state = "legacy_writer"
 retirement_required = true
 revision = "8b2cec9028b327917b4437c9d702640e1206ebad"
 evidence_paths = ["app/api/whmcs_provisioning_webhooks.py", "app/services/sales/whmcs_provisioning.py"]
+
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "a5fc25386448dab70961dbb95e3b1ec13d7c7dd5"
+evidence_paths = ["pyproject.toml"]
+
+[[product_writers]]
+product = "dotmac_integrator"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "2007aaaa95721cfe68b64131033626c6210d5d7a"
+evidence_paths = ["pyproject.toml", "src/dotmac_integrator/product_port.py"]

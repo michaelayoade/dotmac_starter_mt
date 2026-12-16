@@ -275,6 +275,7 @@ cryptography = "^45"
 # Build/test input only. The Starter assembly never hosts provider plugins;
 # dotmac_integrator pins the independently released connector at runtime.
 dotmac-connector-whatsapp = { path = "packages/dotmac-connector-whatsapp", develop = true }
+dotmac-connector-whmcs = { path = "packages/dotmac-connector-whmcs", develop = true }
 dotmac-connector-meta-social = { path = "packages/dotmac-connector-meta-social", develop = true }
 dotmac-connector-paystack = { path = "packages/dotmac-connector-paystack", develop = true }
 dotmac-connector-flutterwave = { path = "packages/dotmac-connector-flutterwave", develop = true }
