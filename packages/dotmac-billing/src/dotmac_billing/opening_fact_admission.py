@@ -14,7 +14,6 @@ from typing import Any, NoReturn, TypeVar
 from uuid import UUID
 
 from dotmac_kernel.cache import Scope, TenantScope
-from dotmac_kernel.fingerprints import fingerprint_of
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
@@ -29,7 +28,10 @@ from dotmac_billing.opening_fact_admission_contracts import (
     OpeningFactAdmissionV1,
     evidence_digest_of,
 )
-from dotmac_billing.opening_hold_contracts import OpeningHoldAdmissionV1
+from dotmac_billing.opening_hold_contracts import (
+    OpeningHoldAdmissionV1,
+    opening_hold_content_digest_of,
+)
 from dotmac_billing.opening_queries import _scoped, _table
 from dotmac_billing.opening_receivable_queries import get_accounting_fact_v5
 from dotmac_billing.opening_variance import get_accounting_fact_v6
@@ -115,19 +117,14 @@ def _consequence_row(db: Session, scope: Scope, fact_id: UUID) -> Any:
 
 def _recomputed_content_digest(scope: TenantScope, item: OpeningHoldAdmissionV1) -> str:
     """The hold content digest rebuilt from the stored admission fields."""
-    digest = fingerprint_of(
-        {
-            "domain": "billing.opening.hold.admission.v1",
-            "scope_kind": "tenant",
-            "scope_id": str(scope.tenant_id),
-            "window_id": str(item.window_id),
-            "import_command_digest": item.import_command_digest,
-            "disposition_ref": item.disposition.disposition_ref,
-            "disposition_digest": item.disposition.disposition_digest,
-            "maker_ref": item.maker_ref,
-        }
+    return opening_hold_content_digest_of(
+        scope=scope,
+        window_id=item.window_id,
+        import_command_digest=item.import_command_digest,
+        disposition_ref=item.disposition.disposition_ref,
+        disposition_digest=item.disposition.disposition_digest,
+        maker_ref=item.maker_ref,
     )
-    return f"sha256:{digest}"
 
 
 @dataclass
@@ -207,6 +204,21 @@ def _variances(
     return tuple(sorted(ids, key=key)), tuple(sorted(fact_ids, key=key))
 
 
+def _has_unwind(db: Session, scope: TenantScope, receipt_id: UUID) -> bool:
+    table = _table(scope, "opening_import_receipts")
+    with db.no_autoflush:
+        return (
+            db.execute(
+                _scoped(
+                    select(table.c.id).where(table.c.original_receipt_id == receipt_id),
+                    scope,
+                    table,
+                )
+            ).first()
+            is not None
+        )
+
+
 def _build(ctx: _Context, fact_id: UUID, fact_digest: str) -> OpeningFactAdmissionV1:
     db, scope, window, seal = ctx.db, ctx.scope, ctx.window, ctx.seal
     # 1. the fact exists in scope, is V5, and the caller's digest matches
@@ -254,6 +266,8 @@ def _build(ctx: _Context, fact_id: UUID, fact_digest: str) -> OpeningFactAdmissi
     ):
         _refuse("admission_evidence_conflict", "receipt and fact kind disagree")
     account = fact.billing_account_id
+    if _has_unwind(db, scope, receipt.receipt_id):
+        _refuse("admission_unwind", "the import has been unwound")
     # 7. lane effects equal the receipt totals
     lanes = {x.lane: minor_units_of(x.amount_delta) for x in fact.effects}
     if (
@@ -272,7 +286,9 @@ def _build(ctx: _Context, fact_id: UUID, fact_digest: str) -> OpeningFactAdmissi
     payload = cons["payload"]
     if not isinstance(payload, dict) or payload.get("digest") != digest_of(payload):
         _refuse("admission_evidence_tampered", "stored consequence digest disagrees")
-    source = payload.get("source") or {}
+    source = payload.get("source")
+    if not isinstance(source, dict):
+        _refuse("admission_evidence_tampered", "stored consequence source is invalid")
     if (
         cons["consequence_digest"] != payload["digest"]
         or cons["posting_group_id"] != fact.posting_group_id
@@ -286,8 +302,11 @@ def _build(ctx: _Context, fact_id: UUID, fact_digest: str) -> OpeningFactAdmissi
     stored = payload.get("opening")
     if not isinstance(stored, dict):
         _refuse("admission_evidence_missing", "the consequence carries no admission")
+    window_ref, stored_admission = stored.get("window_ref"), stored.get("admission")
+    if not isinstance(window_ref, str) or not isinstance(stored_admission, str):
+        _refuse("admission_evidence_tampered", "stored admission is invalid")
     try:
-        info = OpeningInfo(stored.get("window_ref", ""), stored.get("admission", ""))
+        info = OpeningInfo(window_ref, stored_admission)
     except PostingContractError:
         _refuse("admission_evidence_tampered", "stored admission is invalid")
     if (
@@ -298,6 +317,16 @@ def _build(ctx: _Context, fact_id: UUID, fact_digest: str) -> OpeningFactAdmissi
         _refuse("admission_window_mismatch", "the fact belongs to another window")
     admission = info.admission
     on_list = account in ctx.held
+    if seal is not None:
+        # the signed seal-time population is the oracle for pre_seal
+        in_population = any(
+            item.receipt_id == receipt.receipt_id for item in seal.command.admissions
+        )
+        if (admission == "pre_seal") != in_population:
+            _refuse(
+                "admission_evidence_conflict",
+                "the stored admission disagrees with the sealed population",
+            )
     # 3. held membership, hold admission rows
     related = [
         r
@@ -345,6 +374,13 @@ def _build(ctx: _Context, fact_id: UUID, fact_digest: str) -> OpeningFactAdmissi
         if (
             hold.import_command_digest != receipt.request_digest
             or hold.content_digest != _recomputed_content_digest(scope, hold)
+            or (
+                hold.dual_control == "on"
+                and (
+                    hold.approval is None
+                    or hold.approval.content_digest != hold.content_digest
+                )
+            )
         ):
             _refuse(
                 "admission_evidence_tampered", "hold admission digests do not recompute"

@@ -427,11 +427,15 @@ from dotmac_billing.opening_fact_admission import (
     list_opening_fact_admissions_v1,
 )
 from dotmac_billing.opening_fact_admission_contracts import (
+    EVIDENCE_DOMAIN as OPENING_FACT_ADMISSION_EVIDENCE_DOMAIN,
+)
+from dotmac_billing.opening_fact_admission_contracts import (
     GetOpeningFactAdmissionV1,
     ListOpeningFactAdmissionsV1,
     OpeningFactAdmissionCursorV1,
     OpeningFactAdmissionPageV1,
     OpeningFactAdmissionV1,
+    opening_fact_admission_evidence_digest,
 )
 from dotmac_billing.opening_late_items import (
     AccountingFactV7,
@@ -721,6 +725,8 @@ __all__ = [
     "OpeningFactAdmissionCursorV1",
     "OpeningFactAdmissionPageV1",
     "OpeningFactAdmissionV1",
+    "OPENING_FACT_ADMISSION_EVIDENCE_DOMAIN",
+    "opening_fact_admission_evidence_digest",
     "get_opening_fact_admission_v1",
     "list_opening_fact_admissions_v1",
     "AccountingFactV7",

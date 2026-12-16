@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 from contextlib import contextmanager
+from dataclasses import fields, replace
 from types import SimpleNamespace
 from unittest import mock
 from uuid import uuid4
@@ -19,7 +20,9 @@ from uuid import uuid4
 import pytest
 from dotmac_billing import models
 from dotmac_billing import opening_fact_admission as fa
+from dotmac_billing import service as s
 from dotmac_billing.errors import BillingRuleViolation
+from dotmac_billing.opening_commands import ReverseOpeningAccountImportV1
 from dotmac_billing.opening_fact_admission_contracts import (
     GetOpeningFactAdmissionV1,
     ListOpeningFactAdmissionsV1,
@@ -32,12 +35,16 @@ from dotmac_billing.opening_window_queries import (
     get_opening_window_seal,
 )
 from dotmac_billing.posting_contract import digest_of
+from dotmac_kernel.cache import TenantScope
 from sqlalchemy import event, func, select
 
+from tests import billing_opening_variance_fixtures as variance_fixture
 from tests import test_billing_isolation as b
 from tests import test_billing_opening_cash_import as cash
 from tests import test_billing_opening_hold_admission as hold
 from tests import test_billing_opening_late_items_pg as li
+from tests import test_billing_opening_receivable_import as ar
+from tests import test_billing_opening_variance_ledger as vl
 
 scratch = li.scratch
 
@@ -73,7 +80,9 @@ def _read_only(db):
     assert counts() == before
 
 
-def _request(db, scope, account) -> GetOpeningFactAdmissionV1:
+def _request(
+    db, scope, account, kind="opening_account_imported"
+) -> GetOpeningFactAdmissionV1:
     F, G = models.AccountingFact, models.PostingGroup
     fact = db.execute(
         select(F.id, F.fact_digest)
@@ -81,7 +90,7 @@ def _request(db, scope, account) -> GetOpeningFactAdmissionV1:
         .where(
             G.billing_account_id == account,
             F.fact_version == 5,
-            F.effect_kind == "opening_account_imported",
+            F.effect_kind == kind,
         )
     ).one()
     return GetOpeningFactAdmissionV1(scope, fact.id, 5, fact.fact_digest)
@@ -142,19 +151,38 @@ def test_a1_original_partition_imported_before_seal_is_pre_seal(scratch):
 # A2 ----------------------------------------------------------------------
 def test_a2_late_opening_after_seal_on_an_account_not_held_is_post_seal(scratch):
     # The database refuses a real post-seal import for an unheld account, so the
-    # stored classification is replaced to prove the reader reports it as stored.
+    # stored classification is forged and the sealed population is emptied of the
+    # receipt, to prove the reader reports the stored value when the seal agrees.
+    w, admitted, _held = li._held_world(scratch)
+    with b._session(w.url, w.scope) as db:
+        request = _request(db, w.scope, hold._held_id(admitted))
+        forged = _forged_consequence(db, w.scope, request, admission="post_seal")
+        seal = get_opening_window_seal(db, scope=w.scope)
+        outside = _ns(seal, command=_ns(seal.command, admissions=()))
+        with _read_only(db):
+            with (
+                mock.patch.object(fa, "_consequence_row", return_value=forged),
+                mock.patch.object(fa, "get_opening_window_seal", return_value=outside),
+            ):
+                result = _read(db, w.scope, request)
+        assert result.admission == "post_seal"
+        assert result.on_sealed_hold_list is False
+        assert result.seal_population_digest == seal.population_digest
+        assert result.admission_id is None
+
+
+def test_a2_a_stored_post_seal_for_a_receipt_in_the_sealed_population_conflicts(
+    scratch,
+):
     w, admitted, _held = li._held_world(scratch)
     with b._session(w.url, w.scope) as db:
         request = _request(db, w.scope, hold._held_id(admitted))
         forged = _forged_consequence(db, w.scope, request, admission="post_seal")
         with _read_only(db):
             with mock.patch.object(fa, "_consequence_row", return_value=forged):
-                result = _read(db, w.scope, request)
-        seal = get_opening_window_seal(db, scope=w.scope)
-        assert result.admission == "post_seal"
-        assert result.on_sealed_hold_list is False
-        assert result.seal_population_digest == seal.population_digest
-        assert result.admission_id is None
+                with pytest.raises(BillingRuleViolation) as refused:
+                    _read(db, w.scope, request)
+        assert _code(refused) == "billing.admission_evidence_conflict"
 
 
 # A3 ----------------------------------------------------------------------
@@ -313,7 +341,7 @@ def test_a6_wrong_identity_is_refused_by_name(scratch):
             with pytest.raises(BillingRuleViolation) as absent:
                 _read(db, w.scope, unknown)
             assert _code(absent) == "billing.fact_not_found"
-            other_tenant = TenantScopeOf()
+            other_tenant = TenantScope(uuid4())
             with pytest.raises(BillingRuleViolation) as scope:
                 _read(db, other_tenant, request)
             assert _code(scope) == "billing.scope_mismatch"
@@ -340,10 +368,17 @@ def test_a6_wrong_identity_is_refused_by_name(scratch):
             assert _code(account) == "billing.admission_evidence_conflict"
 
 
-def TenantScopeOf():
-    from dotmac_kernel.cache import TenantScope
-
-    return TenantScope(uuid4())
+def test_a6_another_tenants_fact_is_not_found_under_the_callers_scope(scratch):
+    first, _admitted, _held = li._held_world(scratch)
+    second = li._world(scratch)  # a real second tenant in the same database
+    assert first.scope != second.scope
+    with b._session(second.url, second.scope) as other:
+        theirs = _request(other, second.scope, second.account)
+    with b._session(first.url, first.scope) as db:
+        with _read_only(db):
+            with pytest.raises(BillingRuleViolation) as refused:
+                _read(db, first.scope, dataclasses.replace(theirs, scope=first.scope))
+        assert _code(refused) == "billing.fact_not_found"
 
 
 # A7 ----------------------------------------------------------------------
@@ -381,29 +416,53 @@ def test_a7_absent_evidence_is_refused_by_name(scratch):
 
 
 # A8 ----------------------------------------------------------------------
-def test_a8_unwind_is_refused(scratch):
-    w, admitted, _held = li._held_world(scratch)
-    with b._session(w.url, w.scope) as db:
-        request = _request(db, w.scope, hold._held_id(admitted))
-        real = fa.get_accounting_fact_v5(
+def _unwound_world(scratch):
+    """A real import followed by its real unwind (before any seal)."""
+    scope, url = li.noncash._scope_url(scratch, "tenant")
+    with cash._session(scratch, url, scope) as db:
+        account = cash._new_account(db, scope)
+        cmd = ar._command(db, scope, account)
+        cash._prepare_window(db, scope, cmd, "off")
+        receipt = cash._import_command(
             db,
-            scope=w.scope,
-            posting_group_id=db.scalar(
-                select(models.AccountingFact.posting_group_id).where(
-                    models.AccountingFact.id == request.fact_id
-                )
-            ),
+            scope=scope,
+            command=cmd,
+            verifier=ar.evidence.TrustedVerifier(),
+            version=2,
         )
-        reversed_fact = _ns(real, effect_kind="opening_account_import_reversed")
-        unwound = _ns(
-            real, import_receipt=_ns(real.import_receipt, receipt_kind="unwind")
+        db.commit()
+        with cash._as_opening_principal(db):
+            s.reverse_opening_account_import_v2(
+                db,
+                scope=scope,
+                command=ReverseOpeningAccountImportV1(
+                    scope,
+                    receipt.receipt_id,
+                    "fresh-migration-authority",
+                    str(uuid4()),
+                    ar.evidence.NOW,
+                ),
+                verifier=ar.evidence.TrustedVerifier(),
+            )
+        db.commit()
+    return SimpleNamespace(scope=scope, url=url, account=account)
+
+
+def test_a8_a_real_unwind_and_the_unwound_import_are_both_refused(scratch):
+    w = _unwound_world(scratch)
+    with b._session(w.url, w.scope) as db:
+        reversal = _request(
+            db, w.scope, w.account, kind="opening_account_import_reversed"
         )
-        for stub in (reversed_fact, unwound):
-            with _read_only(db):
-                with mock.patch.object(fa, "get_accounting_fact_v5", return_value=stub):
-                    with pytest.raises(BillingRuleViolation) as refused:
-                        _read(db, w.scope, request)
-            assert _code(refused) == "billing.admission_unwind"
+        original = _request(db, w.scope, w.account)
+        with _read_only(db):
+            with pytest.raises(BillingRuleViolation) as unwind:
+                _read(db, w.scope, reversal)
+            # L1: the original import has an inverse receipt, so it is refused too
+            with pytest.raises(BillingRuleViolation) as unwound:
+                _read(db, w.scope, original)
+        assert _code(unwind) == "billing.admission_unwind"
+        assert _code(unwound) == "billing.admission_unwind"
 
 
 # A9 ----------------------------------------------------------------------
@@ -469,20 +528,76 @@ def test_a10_changed_content_is_refused_by_name(scratch):
 
 
 # A11 ---------------------------------------------------------------------
-def test_a11_variances_of_the_receipt_are_carried_into_the_evidence(scratch):
-    w, _admitted, held, _ = _admitted_world(scratch)
+def _variance_held_world(scratch):
+    """An admitted partition and a held one carrying ledger and memo variances."""
+    scope, url = li.noncash._scope_url(scratch, "tenant")
+    with cash._session(scratch, url, scope) as db:
+        first = ar._command(db, scope, cash._new_account(db, scope))
+        second = vl._carrying_command(db, scope)
+        held_id = second.partition.account_id
+        a, c = first.manifest, second.manifest
+        manifest = replace(
+            a,
+            population=a.population + c.population,
+            dispositions=a.dispositions + c.dispositions,
+            controls=a.controls + c.controls,
+            receivables=a.receivables + c.receivables,
+            cash_lots=a.cash_lots + c.cash_lots,
+            measures=(a.measures or variance_fixture.measures_for(a)) + c.measures,
+            variances=a.variances + c.variances,
+            counts=replace(
+                a.counts,
+                **{
+                    f.name: getattr(a.counts, f.name) + getattr(c.counts, f.name)
+                    for f in fields(a.counts)
+                },
+            ),
+        )
+        first = replace(first, manifest=manifest)
+        second = replace(second, manifest=manifest, idempotency_key=f"hold:{held_id}")
+        cash._prepare_window(db, scope, first, "off")
+        db.commit()
+        hold._import(db, scope, first)
+        db.commit()
+        hold._seal(db, scope, held=[held_id])
+        db.commit()
+        hold._admit(db, scope, second, approval_request_id=None)
+        db.commit()
+    return SimpleNamespace(scope=scope, url=url, held_id=held_id)
+
+
+def test_a11_real_held_partition_variances_and_their_v6_facts_are_listed(scratch):
+    w = _variance_held_world(scratch)
     with b._session(w.url, w.scope) as db:
-        request = _request(db, w.scope, hold._held_id(held))
-        base = _read(db, w.scope, request)
-        assert base.variance_ids == () and base.variance_fact_ids == ()
-        v_ids = tuple(sorted((uuid4(), uuid4()), key=str))
-        f_ids = tuple(sorted((uuid4(),), key=str))
+        request = _request(db, w.scope, w.held_id)
         with _read_only(db):
-            with mock.patch.object(fa, "_variances", return_value=(v_ids, f_ids)):
-                carried = _read(db, w.scope, request)
-        assert carried.admission == "held_release"
-        assert carried.variance_ids == v_ids and carried.variance_fact_ids == f_ids
-        assert carried.evidence_digest != base.evidence_digest
+            result = _read(db, w.scope, request)
+        V, E, F = (
+            models.OpeningVariance,
+            models.OpeningVarianceEvent,
+            models.AccountingFact,
+        )
+        ids = set(
+            db.scalars(select(V.id).where(V.import_receipt_id == result.receipt_id))
+        )
+        groups = set(
+            db.scalars(
+                select(E.fact_posting_group_id).where(
+                    E.variance_id.in_(ids), E.fact_posting_group_id.is_not(None)
+                )
+            )
+        )
+        facts = set(
+            db.scalars(
+                select(F.id).where(F.posting_group_id.in_(groups), F.fact_version == 6)
+            )
+        )
+        assert result.admission == "held_release"
+        # two ledger-lane variances reach the GL; the memo variance emits no fact
+        assert len(result.variance_ids) == 3 and len(result.variance_fact_ids) == 2
+        assert set(result.variance_ids) == ids
+        assert set(result.variance_fact_ids) == facts
+        assert result.variance_ids == tuple(sorted(ids, key=str))
 
 
 # A12 ---------------------------------------------------------------------
