@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+import dotmac_ui
 import pytest
 from dotmac_durable_timers.manifest import module
 from dotmac_kernel.api_documentation import api_documentation_policy
@@ -68,7 +69,13 @@ def _tenant_plane_installed() -> Iterator[None]:
 
 
 def test_durable_timers_conforms_under_admin_and_root_prefixes() -> None:
-    report = assert_surface_conformance(module, spec_for_prefix=_spec_for_prefix)
+    report = assert_surface_conformance(
+        module,
+        spec_for_prefix=_spec_for_prefix,
+        # The page imports the status_badge component, a namespace the
+        # assembly composes; the kit must still resolve the reference.
+        template_dirs=(dotmac_ui.template_dir(),),
+    )
     assert report.routes_checked > 0
     assert report.templates_checked > 0
     assert report.nav_items_checked > 0

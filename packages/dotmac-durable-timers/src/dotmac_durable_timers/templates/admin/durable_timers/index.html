@@ -2,7 +2,9 @@
   Background jobs: declared jobs, next due, last outcome, dead letters, and
   the governed run-now / pause / resume commands.
 
-  Context: `jobs` and `dead_letters` (list[JobView]).
+  Context: `jobs` and `dead_letters` (list[JobView]); `page_title` is injected
+  from the surface's declared page. The `dotmac_ui` component namespace must be
+  composed by the assembly (`packaged_template_dirs`).
 
   Styled with `var(--dmui-*)` tokens only: this file ships inside a
   pip-installed package, so host utility classes are not guaranteed to exist
@@ -11,8 +13,9 @@
 {% extends surface.shell or "layouts/admin.html" %}
 
 {% block admin_content %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
 <div style="margin-bottom:var(--dmui-space-lg);">
-  <h1 style="font-size:var(--dmui-font-size-xl); font-weight:var(--dmui-font-weight-semibold); color:var(--dmui-text-primary);">Background jobs</h1>
+  <h1 style="font-size:var(--dmui-font-size-xl); font-weight:var(--dmui-font-weight-semibold); color:var(--dmui-text-primary);">{{ page_title }}</h1>
   <p style="font-size:var(--dmui-font-size-sm); color:var(--dmui-text-secondary);">
     Jobs declared by installed modules for this tenant.
   </p>
@@ -59,9 +62,9 @@
           {% if job.next_due_at %}{{ job.next_due_at | local_datetime }}{% else %}-{% endif %}
         </td>
         <td style="padding:var(--dmui-space-sm) var(--dmui-space-md);">
-          {% if job.last_outcome %}{{ job.last_outcome }}
-            {% if job.last_run_at %}({{ job.last_run_at | local_datetime }}){% endif %}
-          {% else %}never run{% endif %}
+          {% set outcome = status_of("durable_timers.job_outcome", job.last_outcome) %}
+          {{ status_badge(outcome.label, outcome.tone) }}
+          {% if job.last_outcome and job.last_run_at %}({{ job.last_run_at | local_datetime }}){% endif %}
         </td>
         <td style="padding:var(--dmui-space-sm) var(--dmui-space-md); display:flex; gap:var(--dmui-space-xs);">
           <form method="post" action="{{ surface_url('run', module_code=job.module_code, job_code=job.job_code) }}">

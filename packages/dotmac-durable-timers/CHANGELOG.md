@@ -1,9 +1,23 @@
 # Changelog
 
-## UNRELEASED - 0.1.0a3 (job runner)
+## Unreleased
 
-Source preparation only; not built or published. 0.1.0a2 is published and
-immutable, so the runner cannot be folded into it.
+Source after the published `0.1.0a3`; no version is allocated here.
+
+- The staff page's title is declared once as a `WebPage`; the nav label derives
+  from it and the template heading reads the injected `page_title`.
+- `durable_timers.job_outcome` status vocabulary: the last outcome renders as a
+  `dotmac-ui` `status_badge` ("Succeeded", "Failed, will retry", "Stopped after
+  retries", "Skipped (paused)", "Never run") instead of the raw stored code.
+- Release prep must widen the dependency set: the page imports
+  `dotmac_ui/components/status_badge.html` (a `dotmac-ui` dependency) and the
+  kernel floor must rise to the successor carrying `WebPage` and
+  `status_vocabularies`. Neither is declared here.
+
+## 0.1.0a3 (job runner)
+
+Published and tagged `dotmac-durable-timers-v0.1.0a3`. 0.1.0a2 is published and
+immutable, so the runner could not be folded into it.
 
 - Job runner (Starter parity programme, Wave 0 lane B). Reads the assembly's
   `ModuleRegistry.jobs()` (`JobSpec`, kernel contract 2), keeps one live timer
