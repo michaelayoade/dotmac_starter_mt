@@ -8,12 +8,5 @@
     "",
     "An empty active value means no unreleased kernel version is authorized."
   ],
-  "active": {
-    "latest_tag": "dotmac-kernel-v0.1.0a111",
-    "latest_tag_object": "83c71795a8714b2f25bd4e1a47c93e443dec830a",
-    "latest_tag_commit": "a2eafd0a6722531d3768d4277e4e45d82f7ee6f9",
-    "base_sha": "bede533c2b81c8308d9be9171a81f792b80d1653",
-    "target_version": "0.1.0a112",
-    "normalized_release_input_digest": "sha256:43f46a5fd336403228cc5c06007b0b1c2ceb7cca0e235e7287d0c49e3010203d"
-  }
+  "active": null
 }
