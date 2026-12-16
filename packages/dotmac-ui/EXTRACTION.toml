@@ -71,30 +71,7 @@ adoption_evidence_schema = "v1"
 
 # THE PACKAGE-LEVEL NOTE the tokens slice's Academy row refers to. Added
 # 2026-08-29; before that the reference dangled, which is the same defect as a
-# note pointing at a [[slices]]
-name = "status-badge"
-contract = "Inert label-and-tone status badge: host-resolved label text, one of five tones backed by the --dmui-status-* tokens, an unknown tone rendering neutral. The status-to-label-and-tone mapping stays with the owning module (kernel status vocabulary registry); no product noun, icon or aria tone text ships here."
-status = "audit-complete"
-source_paths = [
-  "dotmac_sub:app/schemas/status_presentation.py",
-  "dotmac_erp:templates/components/macros.html",
-]
-preserved_tests = [
-  "dotmac_starter_mt:tests/unit/test_dotmac_ui_components.py",
-  "dotmac_starter_mt:tests/architecture/test_status_tone_parity.py",
-  "dotmac_starter_mt:tests/architecture/test_status_rendering.py",
-  "dotmac_starter_mt:tests/architecture/test_ui_release_contract.py",
-]
-# Durable-timers is a REFERENCE consumer (the starter's own module); it proves
-# the wiring, not independent demand. Sub and ERP are candidates: the amendment
-# of 2026-12-16 supersedes the census wait, ERP's tone fit is characterised in
-# docs/inventories/ux-slice1-route-status-sources.md, and neither is adopted.
-contract_consumers = []
-reference_consumers = ["dotmac_starter_mt"]
-candidate_consumers = ["dotmac_sub", "dotmac_erp"]
-local_copy_retirement = "No product copy retires in this change. Sub's raw status rendering and ERP's badge_classes macro are the legacy copies an authorized adopter retires. Deliberate departures from Sub: no aria-label naming the tone, no role=status live region, no icon yet."
-
-[[product_writers]] row that was never written.
+# note pointing at a [[product_writers]] row that was never written.
 #
 # A pin is installation, not adoption. Every row below is `pinned_at`, and a
 # presentation foundation is COMPOSED by two lines of a consumer's
@@ -282,6 +259,29 @@ contract_consumers = []
 reference_consumers = []
 candidate_consumers = ["dotmac_starter_mt", "dotmac_sub"]
 local_copy_retirement = "No product dashboard is replaced in this package-only change. The first authorized host adoption composes these macros through its real Jinja loader and retires equivalent local presentation markup while retaining permissions, queries, routes, chart calculations, ticket mentions, polling and timer behavior in the product. The Starter reference assembly does not count as an independent consumer."
+
+[[slices]]
+name = "status-badge"
+contract = "Inert label-and-tone status badge: host-resolved label text, one of five tones backed by the --dmui-status-* tokens, an unknown tone rendering neutral. The status-to-label-and-tone mapping stays with the owning module (kernel status vocabulary registry); no product noun, icon or aria tone text ships here."
+status = "audit-complete"
+source_paths = [
+  "dotmac_sub:app/schemas/status_presentation.py",
+  "dotmac_erp:templates/components/macros.html",
+]
+preserved_tests = [
+  "dotmac_starter_mt:tests/unit/test_dotmac_ui_components.py",
+  "dotmac_starter_mt:tests/architecture/test_status_tone_parity.py",
+  "dotmac_starter_mt:tests/architecture/test_status_rendering.py",
+  "dotmac_starter_mt:tests/architecture/test_ui_release_contract.py",
+]
+# Durable-timers is a REFERENCE consumer (the starter's own module); it proves
+# the wiring, not independent demand. Sub and ERP are candidates: the amendment
+# of 2026-12-16 supersedes the census wait, ERP's tone fit is characterised in
+# docs/inventories/ux-slice1-route-status-sources.md, and neither is adopted.
+contract_consumers = []
+reference_consumers = ["dotmac_starter_mt"]
+candidate_consumers = ["dotmac_sub", "dotmac_erp"]
+local_copy_retirement = "No product copy retires in this change. Sub's raw status rendering and ERP's badge_classes macro are the legacy copies an authorized adopter retires. Deliberate departures from Sub: no aria-label naming the tone, no role=status live region, no icon yet."
 
 [[product_writers]]
 product = "dotmac_crm"

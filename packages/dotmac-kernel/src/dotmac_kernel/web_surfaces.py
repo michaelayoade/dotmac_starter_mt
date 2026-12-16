@@ -798,7 +798,8 @@ def _new_navigation(
                 "(use label=None)"
             )
         label = item.label if item.label is not None else page_title
-        assert label is not None
+        if label is None:  # unreachable: refused above, kept for the type checker
+            raise RouteCompositionError(f"navigation item {item.code!r} has no label")
         result.append(
             RegisteredWebNavItem(
                 code=item.code,
