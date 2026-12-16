@@ -712,9 +712,9 @@ def test_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
     computed = hashlib.sha256(
         b"dotmac.sales.accepted-quote.v1\x00" + ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES
     ).hexdigest()
-    assert computed == ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256, (
-        f"set ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 to {computed}"
-    )
+    assert (
+        computed == ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256
+    ), f"set ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 to {computed}"
 
 
 def test_known_answer_placeholder_is_only_allowed_on_dev_versions() -> None:
@@ -950,9 +950,9 @@ def test_v2_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
     computed = hashlib.sha256(
         b"dotmac.sales.accepted-quote.v1\x00" + ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES
     ).hexdigest()
-    assert computed == ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256, (
-        f"set ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 to {computed}"
-    )
+    assert (
+        computed == ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256
+    ), f"set ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 to {computed}"
 
 
 def test_v2_placeholder_digest_is_only_allowed_on_dev_versions() -> None:
