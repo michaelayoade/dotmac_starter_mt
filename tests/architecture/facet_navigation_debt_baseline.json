@@ -4,7 +4,7 @@
     "/platform",
     "/admin"
   ],
-  "total": 40,
+  "total": 36,
   "files": {
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/custom_fields/_table.html": {
       "/admin": 2
@@ -19,7 +19,7 @@
       "/admin": 2
     },
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/parties/_table.html": {
-      "/admin": 3
+      "/admin": 1
     },
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/parties/create.html": {
       "/admin": 2
@@ -32,9 +32,6 @@
     },
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/parties/index.html": {
       "/admin": 3
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/_audit_table.html": {
-      "/admin": 2
     },
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/_roles_table.html": {
       "/admin": 2

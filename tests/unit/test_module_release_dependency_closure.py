@@ -340,6 +340,19 @@ def _smoke_wheels(release, tmp_path):
     import zipfile
 
     closure = release._module_closure(["dotmac-fulfillment==0.1.0a3"])
+    # Fulfillment deliberately pins the published a3 timer. Model that
+    # historical source for this wheel-input proof; the checkout now declares a4.
+    timer_source = tmp_path / "published-timer-source"
+    timer_source.mkdir()
+    (timer_source / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "dotmac-durable-timers"\nversion = "0.1.0a3"\n'
+    )
+    timer = next(
+        member
+        for member in closure
+        if member["distribution"] == "dotmac-durable-timers"
+    )
+    timer["package_path"] = timer_source
     wheels = []
     for member in closure:
         name = member["distribution"].replace("-", "_")

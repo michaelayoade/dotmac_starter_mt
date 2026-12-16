@@ -285,6 +285,21 @@ def test_smoke_refusal_happens_before_any_install(release, monkeypatch, tmp_path
     )
     kernel = wheel(tmp_path / "kernel", "dotmac-kernel", _source_kernel_version())
     timer = wheel(tmp_path / "timer", "dotmac-durable-timers", "0.1.0a3")
+    timer_source = tmp_path / "published-timer-source"
+    timer_source.mkdir()
+    (timer_source / "pyproject.toml").write_text(
+        '[tool.poetry]\nname = "dotmac-durable-timers"\nversion = "0.1.0a3"\n'
+    )
+    original_closure = release._module_closure
+
+    def historical_closure(pins):
+        closure = original_closure(pins)
+        for member in closure:
+            if member["distribution"] == "dotmac-durable-timers":
+                member["package_path"] = timer_source
+        return closure
+
+    monkeypatch.setattr(release, "_module_closure", historical_closure)
     commands = []
     monkeypatch.setattr(
         release, "_venv", lambda _: (tmp_path / "python", tmp_path / "pip")

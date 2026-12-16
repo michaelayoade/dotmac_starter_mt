@@ -1,6 +1,6 @@
 {
   "_comment": "Frozen hardcoded-palette debt for starter-owned templates. Two-directional ratchet: the gate fails if this rises or falls without being regenerated in the same change. Retire entries by authoring against var(--dmui-*), then run `make palette-baseline`. Do not hand-edit.",
-  "total": 765,
+  "total": 733,
   "files": {
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/custom_fields/_table.html": {
       "bg-primary-100": 1,
@@ -103,23 +103,17 @@
       "text-white": 4
     },
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/parties/_table.html": {
-      "bg-slate-50": 2,
-      "bg-slate-700": 2,
       "bg-slate-800": 1,
       "bg-white": 1,
-      "border-slate-200": 2,
-      "border-slate-300": 2,
-      "border-slate-600": 2,
-      "border-slate-700": 2,
+      "border-slate-200": 1,
+      "border-slate-700": 1,
       "divide-slate-100": 1,
       "divide-slate-200": 1,
       "divide-slate-700": 2,
       "text-primary-400": 1,
       "text-primary-600": 1,
-      "text-slate-300": 2,
-      "text-slate-400": 3,
-      "text-slate-500": 3,
-      "text-slate-700": 2,
+      "text-slate-400": 2,
+      "text-slate-500": 2,
       "text-slate-900": 1,
       "text-white": 1
     },
@@ -186,22 +180,17 @@
       "to-primary-500": 1
     },
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/_audit_table.html": {
-      "bg-slate-50": 3,
-      "bg-slate-700": 2,
+      "bg-slate-50": 1,
       "bg-slate-800": 1,
       "bg-slate-900": 1,
       "bg-white": 1,
-      "border-slate-200": 2,
-      "border-slate-300": 2,
-      "border-slate-600": 2,
-      "border-slate-700": 2,
+      "border-slate-200": 1,
+      "border-slate-700": 1,
       "divide-slate-100": 1,
       "divide-slate-200": 1,
       "divide-slate-700": 2,
-      "text-slate-300": 2,
-      "text-slate-400": 5,
-      "text-slate-500": 5,
-      "text-slate-700": 2,
+      "text-slate-400": 4,
+      "text-slate-500": 4,
       "text-slate-900": 1,
       "text-white": 1
     },

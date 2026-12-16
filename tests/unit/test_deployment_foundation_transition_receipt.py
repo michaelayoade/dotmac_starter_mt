@@ -92,8 +92,8 @@ def _descriptor_digest(spec: ProductDeploymentSpec) -> str:
 
 
 #: The default SOURCE migration head -- an earlier revision than the
-#: target's `spec.migration.expected_heads` ("a003"), so the default fixture
-#: is a real migration (source at one head, target landing at a later one)
+#: target's composed `spec.migration.expected_heads`, so the default fixture
+#: is a real migration (source at one head, target landing at later heads)
 #: rather than a no-op hop that happens to leave the head unchanged. The
 #: shared bundle-manifest fixture, `_bundle_manifest()`, declares this same
 #: head by default -- see `_verify`'s default `bundle_manifest`.
@@ -129,7 +129,9 @@ _BACKUP_PATH = "/backups/starter.bundle"
 
 
 def _bundle_manifest(
-    *, migration_head: str = _SOURCE_MIGRATION_HEAD
+    *,
+    migration_head: str = _SOURCE_MIGRATION_HEAD,
+    migration_heads: tuple[str, ...] | None = None,
 ) -> RecoveryBundleManifestV1:
     """A REAL, whole recovery-bundle manifest, from the Foundation's own
     fixture (`test_deployment_foundation_recovery_bundle.py`) rather than a
@@ -137,18 +139,17 @@ def _bundle_manifest(
     real descriptor's `spec.product` (asserted below, so this coupling fails
     loudly if that fixture's product ever drifts).
 
-    ``migration_head`` overrides that fixture's own hard-coded "a003" --
-    which is the TARGET's head, not the source's -- via
+    ``migration_head`` or ``migration_heads`` overrides that fixture's own
+    hard-coded "a003" -- which is the TARGET's head, not the source's -- via
     ``dataclasses.replace`` on its evidence, so a manifest can be built for
     whatever head a test's SOURCE side actually declares. The default,
     `_SOURCE_MIGRATION_HEAD`, matches `_source()`'s own default.
     """
     assert _BUNDLE_PRODUCT == "dotmac_starter_mt"
-    evidence = dataclasses.replace(
-        _recovery_bundle_evidence(), migration_heads=(migration_head,)
-    )
+    heads = (migration_head,) if migration_heads is None else migration_heads
+    evidence = dataclasses.replace(_recovery_bundle_evidence(), migration_heads=heads)
     manifest = _build_recovery_bundle_manifest(evidence=evidence)
-    assert manifest.migration_heads == (migration_head,)
+    assert manifest.migration_heads == heads
     return manifest
 
 
@@ -288,7 +289,7 @@ def _chained_second_receipt(
     Both hops stay on ONE host: a chain is per product, environment and
     target (see the module docstring), so a genuine continuation of the chain
     never changes the host. The second hop's source is therefore the
-    target's head ("a003"), not the generic default source head
+    composed target heads, not the generic default source head
     (`_SOURCE_MIGRATION_HEAD`, "a002") -- most callers don't care (they only
     assert a specific finding, not a fully clean verdict) and get the
     generic default `_backup()`; a caller that needs the second receipt's
@@ -314,14 +315,15 @@ def _chained_second_receipt(
 
 
 def test_a_fully_valid_chain_of_two_receipts_verifies() -> None:
-    """A real two-hop migration: the first receipt's source is at
-    `_SOURCE_MIGRATION_HEAD` ("a002") and lands at the target's
-    `spec.migration.expected_heads` ("a003"); the second receipt's source is
-    that same "a003" -- its own backup must therefore be bound to a manifest
-    at "a003", not the generic "a002" default."""
+    """The second backup covers every head reached by the first receipt.
+
+    The source starts at ``a002``; the target has several composed lineage
+    heads, all of which must be bound by the next backup manifest.
+    """
     spec = _spec()
-    second_head = spec.migration.expected_heads[0]
-    second_manifest = _bundle_manifest(migration_head=second_head)
+    second_manifest = _bundle_manifest(
+        migration_heads=tuple(spec.migration.expected_heads)
+    )
     second_backup = _backup(manifest_digest=second_manifest.sha256_digest())
     first, second = _chained_second_receipt(spec, second_backup=second_backup)
 

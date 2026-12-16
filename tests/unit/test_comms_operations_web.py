@@ -158,8 +158,8 @@ def test_receipt_history_has_reachable_bounded_pages(
         "/admin/comms/receipts?channel=email&address=jane@example.com&page=2"
     )
     assert first.status_code == second.status_code == 200
-    assert "Showing 1–25 of 26 receipts" in first.text
-    assert "Showing 26–26 of 26 receipts" in second.text
+    assert "Showing 1\u201325 of 26 receipts" in first.text
+    assert "Showing 26\u201326 of 26 receipts" in second.text
     assert "page=2" in first.text
     assert "page=1" in second.text
 
