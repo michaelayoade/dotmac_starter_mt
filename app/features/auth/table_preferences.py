@@ -91,6 +91,8 @@ def write_selection(
                 TableColumnPreference.party_id == party_id,
             )
         )
+        if count is None:
+            raise RuntimeError("Preference count query returned no row")
         if count >= _MAX_TABLES_PER_PARTY:
             raise BadRequestError("Too many saved tables")
         try:
