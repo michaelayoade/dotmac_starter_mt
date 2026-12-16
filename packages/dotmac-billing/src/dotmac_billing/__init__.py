@@ -420,8 +420,19 @@ from dotmac_billing.service import (
     void_document,
 )
 
-__version__ = "0.1.0a18"
+__version__ = "0.1.0a19"
 
+from dotmac_billing.opening_fact_admission import (
+    get_opening_fact_admission_v1,
+    list_opening_fact_admissions_v1,
+)
+from dotmac_billing.opening_fact_admission_contracts import (
+    GetOpeningFactAdmissionV1,
+    ListOpeningFactAdmissionsV1,
+    OpeningFactAdmissionCursorV1,
+    OpeningFactAdmissionPageV1,
+    OpeningFactAdmissionV1,
+)
 from dotmac_billing.opening_late_items import (
     AccountingFactV7,
     OpeningLateItemFactBlockV1,
@@ -705,6 +716,13 @@ __all__ = [
     "get_opening_receivable_exposure",
     "get_accounting_fact_v5",
     "get_accounting_fact_v6",
+    "GetOpeningFactAdmissionV1",
+    "ListOpeningFactAdmissionsV1",
+    "OpeningFactAdmissionCursorV1",
+    "OpeningFactAdmissionPageV1",
+    "OpeningFactAdmissionV1",
+    "get_opening_fact_admission_v1",
+    "list_opening_fact_admissions_v1",
     "AccountingFactV7",
     "OpeningLateItemFactBlockV1",
     "OpeningLateItemV1",
