@@ -6,10 +6,18 @@ public-surface stability policy. Pre-1.0 (`0.x`, incl. this alpha) the surface i
 still settling — a `0.MINOR` bump may carry breaking changes, each called out
 here.
 
-## Unreleased
+## 0.1.0a112 — Release inventory
 
-No version is bumped or allocated here; kernel releases are owned by the release
-allocation (this ships with the next allocated release).
+This inventories source after the published and tagged `0.1.0a111` (source
+marker `0.1.0a111+dev`). It allocates no version and proves no publication;
+protected release authorization remains required.
+
+### Migrations
+
+One new kernel migration ships in this release:
+
+- `0037_definer_search_path_pg_temp` (file
+  `20261212_0037_definer_search_path_pg_temp.py`)
 
 ### Security
 
