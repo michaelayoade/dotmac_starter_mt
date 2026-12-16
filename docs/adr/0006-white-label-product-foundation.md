@@ -2856,3 +2856,105 @@ as existing:
   own reviewed slices.
 - It does not name a component library beyond the owners in § 2.
 - It does not change brand precedence, and does not reopen D8.
+
+### Decision amendment — 2026-12-16 (reports, figures, charts and tables)
+
+Owner ruling, 2026-12-16. Michael adopted a notation standard, one chart
+renderer and a table rule for every report, figure, chart and data table
+composed from Starter. This amendment extends principles 2, 3 and 5 of the
+2026-12-16 design-principles amendment. It ships no code and bumps no
+version. It authorizes no release, migration or product adoption. Each slice
+that implements it is reviewed on its own and follows the adoption-led rule of
+the 2026-08-13 amendment.
+
+Evidence: a local review of the Sub v1 report pages at `650c548`, run on
+2026-12-16 against synthetic data only. It covered 33 report pages and the
+dashboard, at 1440 px and at 390 px. Its main findings were:
+
+- no table on any report can be sorted or paged;
+- two chart libraries, one of them in three versions, with four pages
+  loading both;
+- five different filter patterns, each needing a button press;
+- charts that mislead: a dual-axis line drawn from two points, a donut with
+  one slice, and a smoothed curve inventing values between months;
+- figures on one page that contradict each other, such as a churn rate and a
+  retention rate that do not add up;
+- summary figures with no period and no comparison basis;
+- dates and money formatted differently from page to page;
+- duplicate report entries, and a 41-card hub as the only way into any report.
+
+#### Decision 1: IBCS is the notation standard for figures
+
+Reports, charts and figures follow the International Business Communication
+Standards (IBCS), adopted as rules only. There is no certification and no
+vendor tooling. In particular:
+
+- every figure states its unit, period and scenario, and a summary figure
+  always carries its comparison basis;
+- one scenario has one look on every surface: actual, plan and previous
+  period are each drawn one way;
+- variances are shown explicitly, not by colour alone;
+- no dual axes, no smoothed or truncated scales, and no single-category pie or
+  donut; comparable charts share one scale;
+- the chart kind follows from the question: columns or lines for time, bars
+  for structure, waterfalls or variance bars for variance, and tables with
+  inline bars for many entities.
+
+*Owner:* the module that owns the data owns each figure's single definition
+(principle 3). `dotmac-ui` owns the notation: scenario styles, scales and the
+permitted chart kinds live in its components and tokens, never on a page.
+
+#### Decision 2: Apache ECharts is the single chart renderer
+
+`dotmac-ui` owns one vendored, versioned Apache ECharts build and the one
+script that initialises it. A page passes a declared chart specification as
+non-executable JSON data, never a free-form library configuration, so a page
+cannot express a chart kind that Decision 1 forbids. This fits the reviewed
+inline-script policy (`BrowserDocumentPolicyV1`). Every chart offers the same
+data as a table, for accessibility and for checking the numbers. No other
+chart library is loaded by a composed surface. Products retire their existing
+chart libraries, Chart.js in Sub among them, as their surfaces migrate.
+
+*Owner:* `dotmac-ui`.
+
+#### Decision 3: tables stay server-side
+
+Sorting, filtering and paging run in the owning module's services, and the
+browser receives one page of rows. No client-side grid library is adopted.
+Filter state lives in the URL, so a filtered view can be bookmarked and
+shared, and exports are derived from the same declared columns as the screen,
+never from a second code path.
+
+*Owner:* modules own the dataset and its query; `dotmac-ui` owns the filter
+bar, the table and the report layout.
+
+#### Report declaration
+
+A module declares each report once: its dataset, typed columns, typed filters
+from a fixed set, default sort, page size, summary figures with period and
+comparison basis, charts, and its empty, no-match and failed texts. Navigation,
+title, table, filters, charts and export all render from that declaration,
+extending the route declaration of principle 2. The contract is designed by
+the first slice that consumes it, not by this amendment.
+
+#### Enforcement
+
+Added to the 2026-12-16 enforcement list. Each check is delivered with the
+first slice that consumes it, and none exists yet:
+
+- a report route without a report declaration fails, with existing pages held
+  by a two-directional ratchet;
+- a chart library loaded outside `dotmac-ui`'s chart asset fails, ratcheted;
+- a chart kind outside the permitted set fails at declaration;
+- a summary figure without a period or a comparison basis fails at
+  declaration;
+- export columns that differ from the declared columns fail.
+
+#### What this amendment does not do
+
+- It does not migrate any existing report. Products adopt these decisions
+  through their own reviewed slices.
+- It does not design the report declaration contract or choose the ECharts
+  version.
+- It does not add ECharts to `dotmac-ui`; that arrives with the first chart
+  slice and its first adopter.
