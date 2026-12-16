@@ -10,11 +10,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, NoReturn, TypeVar
 from uuid import UUID
 
 from dotmac_kernel.cache import Scope, TenantScope
-from sqlalchemy import select, tuple_
+from sqlalchemy import literal, select, tuple_
 from sqlalchemy.orm import Session
 
 from dotmac_billing._opening_values import minor_units_of
@@ -54,7 +55,7 @@ def _refuse(code: str, message: str, **details: object) -> NoReturn:
     raise BillingRuleViolation(code, message, **details)
 
 
-def _verified(read: Callable[[], _T]) -> _T:  # noqa: UP047
+def _verified(read: Callable[[], _T]) -> _T:
     """Run a verified-on-read call; its integrity refusal is tampered evidence."""
     try:
         return read()
@@ -192,14 +193,11 @@ def _variances(
             if ids
             else set()
         )
-    fact_ids = {
-        _verified(
-            lambda g=group: (
-                get_accounting_fact_v6(db, scope=scope, posting_group_id=g).fact_id
-            )
-        )
-        for group in groups
-    }
+
+    def v6_fact_id(group: UUID) -> UUID:
+        return get_accounting_fact_v6(db, scope=scope, posting_group_id=group).fact_id
+
+    fact_ids = {_verified(partial(v6_fact_id, group)) for group in groups}
     key = str
     return tuple(sorted(ids, key=key)), tuple(sorted(fact_ids, key=key))
 
@@ -485,7 +483,12 @@ def list_opening_fact_admissions_v1(
     if request.after is not None:
         statement = statement.where(
             tuple_(groups.c.billing_account_id, facts.c.id)
-            > tuple_(request.after.billing_account_id, request.after.fact_id)
+            > tuple_(
+                literal(
+                    request.after.billing_account_id, groups.c.billing_account_id.type
+                ),
+                literal(request.after.fact_id, facts.c.id.type),
+            )
         )
     statement = _scoped(
         statement.order_by(groups.c.billing_account_id, facts.c.id).limit(
