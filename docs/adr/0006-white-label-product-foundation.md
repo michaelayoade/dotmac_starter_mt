@@ -2744,3 +2744,115 @@ The relay's new database login credential, and the custody of SMTP passwords,
 are **not** granted here. They belong to ADR-0009 and to their own owner ruling.
 How an adopter corrects its current escaping defects, and how its legacy rows
 move, are adopter cutover decisions. They are not foundation contracts.
+
+### Decision amendment — 2026-12-16 (user-facing design principles)
+
+Owner ruling, 2026-12-16. Michael adopted seven design principles for every
+user-facing surface composed from Starter, and a review rubric for judging
+them. This amendment records the principles and assigns each one to the owner
+that § 2 already names. It ships no code and bumps no version. It authorizes no
+release, migration or product adoption. Each slice that implements a principle
+is reviewed on its own and follows the adoption-led rule of the 2026-08-13
+amendment.
+
+Evidence: a local review of Sub v1 at `650c548`, run on 2026-12-16 against
+synthetic data only. The review covered 52 desktop pages and 13 phone captures
+across the admin, customer and reseller surfaces. Its main findings were:
+
+- three different design languages across one product;
+- about 29 top-level admin navigation entries;
+- a page's navigation label, heading, breadcrumb and `<title>` often
+  disagreeing;
+- a raw enum rendered as a status (`SubscriberStatus.suspended`);
+- one status shown in different colours on different surfaces;
+- money and dates formatted four ways;
+- one count differing between a dashboard and its list;
+- tables, filters and pagination rebuilt per page;
+- page overflow at phone width;
+- internal terms and identifiers shown to customers.
+
+Each principle below answers one or more of these findings.
+
+Existing commitments are unchanged and are not restated as new: WCAG 2.2 Level
+AA for critical journeys (`dotmac_ui.a11y`), "navigation is derived, never
+authored twice" (§ 2), build once (2026-08-09), and no tenant-supplied CSS,
+Jinja or JavaScript (D8, 2026-08-13).
+
+#### The seven principles
+
+The principles are adapted from the GOV.UK design principles. Each names its
+owner.
+
+1. **Start with the task, not the module.** Navigation and pages are grouped by
+   what the person is trying to do. A surface's top-level navigation has task
+   groups, and one journey is one page or flow, not one page per module.
+   *Owner:* modules declare their entries and the group each belongs to; the
+   kernel composes them per facet and per permission; `dotmac-ui` renders them.
+2. **One name, one meaning, one look.** Each route is declared once, together
+   with its label, heading, breadcrumb parent, `<title>` and icon. Navigation,
+   breadcrumbs and titles all render from that declaration. Money, quantities
+   and dates are formatted only by shared formatters. The formatters read
+   locale, currency and timezone from kernel settings.
+   *Owner:* the kernel owns the declaration and the settings; `dotmac-ui` owns
+   the formatter filters. `NavItem` today carries only `label`, `path` and
+   `feature`, so the other fields are added by the first slice that consumes
+   them.
+3. **Tell the truth about state.** Each lifecycle state machine publishes its
+   status vocabulary, with one label, tone and icon per state. Every status is
+   rendered by the shared status component, which refuses a value outside that
+   vocabulary. "Unknown" is a first-class state. Health and summary states are
+   never better than their inputs. Every figure carries its freshness and is
+   computed from one definition, owned by the module that owns the data.
+   *Owner:* modules own the meaning; `dotmac-ui` owns the appearance.
+4. **Plain language for the audience.** Customer and reseller surfaces never
+   show internal identifiers, enum values, system names or engineering terms.
+   Modules declare which fields are safe for those audiences. Links are built
+   from the kernel's configured application URL.
+   *Owner:* modules (field exposure); the kernel (URLs).
+5. **Always show the next step.** Every list, chart and figure has an empty
+   state, a no-match state and a failed state. Each state says what happened
+   and offers the next action. The existing `empty_state` component is the
+   start of this.
+   *Owner:* `dotmac-ui`.
+6. **Consistent, not uniform.** Admin, customer and reseller facets may have
+   different layouts. All three share one token set, one component library and
+   one shell, and each surface takes its brand from resolved brand data, never
+   from local CSS. A facet that needs a different component proves the need
+   under the 2026-08-13 amendment; it does not fork.
+   *Owner:* `dotmac-ui` layouts and tokens; kernel brand resolution.
+7. **Accessible and fast by default.** WCAG 2.2 AA and a per-route performance
+   budget belong to the components and layouts, not to individual pages. The
+   shell renders first, slow panels load afterwards, and no page overflows
+   horizontally at 360px.
+   *Owner:* `dotmac-ui`, with each module responsible for its own routes'
+   budget.
+
+#### Review rubric
+
+Surfaces are reviewed against Nielsen's ten usability heuristics, applied
+together with these principles. A review finding cites the heuristic or
+principle it breaks.
+
+#### Enforcement
+
+A principle that can be checked by machine is enforced in CI. Each check below
+is delivered with the first slice that consumes it. It is not a precondition
+for this amendment, and none of these checks exists yet except the ones marked
+as existing:
+
+- a template that adds its own navigation link fails (§ 2 already notes that
+  this check is missing);
+- a route without a declared title, or with a duplicate title, fails;
+- a status rendered outside the shared status component fails;
+- money or a date rendered outside the shared formatters fails;
+- horizontal overflow at 360px fails, per route;
+- an automated accessibility check runs per route, alongside the existing
+  token-contrast check;
+- a slow-route smoke test runs against each route's budget.
+
+#### What this amendment does not do
+
+- It does not migrate v1 surfaces. Products adopt the principles through their
+  own reviewed slices.
+- It does not name a component library beyond the owners in § 2.
+- It does not change brand precedence, and does not reopen D8.
