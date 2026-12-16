@@ -12,8 +12,9 @@ import re
 from uuid import UUID
 
 from dotmac_kernel.exceptions import BadRequestError
+from dotmac_kernel.models import Party
 from dotmac_kernel.transactions import conflict_savepoint
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,7 @@ from app.features.auth.models import TableColumnPreference
 
 _KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,119}$")
 _MAX_COLUMNS = 128
+_MAX_TABLES_PER_PARTY = 64
 
 
 def _validate_table_key(table_key: str) -> None:
@@ -66,6 +68,15 @@ def write_selection(
 ) -> list[str]:
     _validate_table_key(table_key)
     columns = _validate_columns(visible_columns)
+    # Serialize this party's writes so simultaneous new keys cannot both
+    # pass the per-party row limit. Existing keys remain editable at the cap.
+    owner = db.scalar(
+        select(Party.id)
+        .where(Party.tenant_id == tenant_id, Party.id == party_id)
+        .with_for_update()
+    )
+    if owner is None:
+        raise BadRequestError("Unknown preference owner")
     row = db.scalar(
         select(TableColumnPreference).where(
             TableColumnPreference.tenant_id == tenant_id,
@@ -74,6 +85,14 @@ def write_selection(
         )
     )
     if row is None:
+        count = db.scalar(
+            select(func.count(TableColumnPreference.id)).where(
+                TableColumnPreference.tenant_id == tenant_id,
+                TableColumnPreference.party_id == party_id,
+            )
+        )
+        if count >= _MAX_TABLES_PER_PARTY:
+            raise BadRequestError("Too many saved tables")
         try:
             with conflict_savepoint(db):
                 db.add(

@@ -36,6 +36,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.features.auth import table_preferences
 from app.features.auth.web import router as auth_web_router
 from app.features.parties.web import router as parties_web_router
 
@@ -264,6 +265,39 @@ def test_table_columns_refuse_invalid_keys(
         cookies={"access_token": token},
     )
     assert response.status_code == 400
+
+
+def test_table_columns_limit_distinct_keys_but_allow_updates(
+    web_client: TestClient,
+    provisioned_admin: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(table_preferences, "_MAX_TABLES_PER_PARTY", 2)
+    token = _login(web_client, provisioned_admin["email"])
+    cookies = {"access_token": token}
+
+    for key in ("table-one", "table-two"):
+        saved = web_client.post(
+            f"/admin/table-columns/{key}",
+            json={"visible_columns": ["name"]},
+            cookies=cookies,
+        )
+        assert saved.status_code == 200
+
+    refused = web_client.post(
+        "/admin/table-columns/table-three",
+        json={"visible_columns": ["name"]},
+        cookies=cookies,
+    )
+    assert refused.status_code == 400
+
+    updated = web_client.post(
+        "/admin/table-columns/table-one",
+        json={"visible_columns": ["email"]},
+        cookies=cookies,
+    )
+    assert updated.status_code == 200
+    assert updated.json() == {"visible_columns": ["email"]}
 
 
 def test_table_columns_require_an_authenticated_staff_party(
