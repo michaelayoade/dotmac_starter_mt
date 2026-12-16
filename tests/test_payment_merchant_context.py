@@ -1072,7 +1072,7 @@ def test_pm5_target_installs_real_bound_outbox_provider(
     )
     assert (binding.provider_owner, binding.provider_revision) == (
         "kernel",
-        "0012_platform_outbox",
+        "0037_definer_search_path_pg_temp",
     )
     command.upgrade(_payments_config(), "pm_0005_merchant_context")
     engine = create_engine(migrated[0])
@@ -1103,7 +1103,7 @@ def test_pm5_refuses_stamped_missing_outbox_catalog_before_ddl(
     from alembic import command
 
     cfg = _payments_config()
-    command.upgrade(cfg, "0012_platform_outbox")
+    command.upgrade(cfg, "0037_definer_search_path_pg_temp")
     engine = create_engine(migrated[0])
     try:
         with engine.begin() as connection:

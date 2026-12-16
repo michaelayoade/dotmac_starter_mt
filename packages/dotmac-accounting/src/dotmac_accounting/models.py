@@ -771,6 +771,14 @@ class PostingIntakeRow(Base):
         ),
         Index("ix_posting_intake_rows_occurred", "tenant_id", "owner", "occurred_at"),
         Index(
+            "uq_posting_intake_rows_posted_journal",
+            "tenant_id",
+            "journal_id",
+            unique=True,
+            postgresql_where=sa.text("state = 'posted'"),
+            sqlite_where=sa.text("state = 'posted'"),
+        ),
+        Index(
             "ix_posting_intake_rows_opening",
             "tenant_id",
             "owner",

@@ -6,13 +6,70 @@ public-surface stability policy. Pre-1.0 (`0.x`, incl. this alpha) the surface i
 still settling — a `0.MINOR` bump may carry breaking changes, each called out
 here.
 
-## Unreleased
+## 0.1.0a112 — Release inventory
 
-No version is bumped or allocated here; kernel releases are owned by the release
-allocation (this ships with the next allocated release).
+This inventories source after the published and tagged `0.1.0a111` (source
+marker `0.1.0a111+dev`). It allocates no version and proves no publication;
+protected release authorization remains required.
+
+### Migrations
+
+One new kernel migration ships in this release:
+
+- `0037_definer_search_path_pg_temp` (file
+  `20261212_0037_definer_search_path_pg_temp.py`)
 
 ### Security
 
+- **Kernel SECURITY DEFINER temp-schema (`pg_temp`) hardening, revision
+  `0037_definer_search_path_pg_temp` (CONTRACT CHANGE; every adopter).**
+  PostgreSQL searches the temp schema first for relation and TYPE names unless
+  `pg_temp` is listed, even under `search_path = ''`, and PUBLIC holds TEMP by
+  default, so a role with SQL execution could shadow a type (`uuid`) that a
+  definer or its callee resolves and run code as the definer's owner.
+  - `public.app_current_tenant_id()` is now fully schema-qualified
+    (`pg_catalog.current_setting(...)::pg_catalog.uuid`, returns
+    `pg_catalog.uuid`). It stays INVOKER with no `SET search_path` (a
+    function-level SET costs per row in RLS policies). Results and
+    NULL-on-invalid behaviour are unchanged for legitimate callers.
+  - The five relay definers (`claim_outbox_batch`, `settle_outbox_event`,
+    `claim_outbox_batch_by_type`, `claim_platform_outbox_batch`,
+    `settle_platform_outbox_event`) are re-created with
+    `SET search_path = pg_catalog, pg_temp` (pg_temp last) and every relation,
+    type and function schema-qualified. Owner, signatures and EXECUTE grants
+    are unchanged; PUBLIC EXECUTE is re-revoked; nothing is granted.
+  - **Verifier contract change:** `outbox_relay.v1` and `outbox_typed_claim.v1`
+    required an EMPTY `search_path`; they now require exactly
+    `pg_catalog, pg_temp` and refuse `''`, an unpinned path, and any other
+    order. The assembly binding for both prerequisites moves to `0037`.
+    A database at 0036 fails the verifier until 0037 is applied. Only the
+    canonical stored form `pg_catalog, pg_temp` is accepted: a quoted literal
+    (`SET search_path = 'pg_catalog, pg_temp'`) stores one bogus schema name
+    and is capturable, so write the SET unquoted.
+  - **Adopters must act when they take a112:** Academy (a111/0036), ERP v2 and
+    Sub-thin must move their `outbox_relay.v1` and `outbox_typed_claim.v1`
+    prerequisite bindings to `0037_definer_search_path_pg_temp`. Otherwise a
+    fresh install, or a new requiring revision, fails closed in
+    `require_prerequisites` at the first `outbox_relay.v1` consumer. Existing
+    databases need 0037 applied before the app starts (the pipeline migrates
+    first). `outbox_relay.v1` also requires the schema-qualified
+    `app_current_tenant_id()` body from 0037 on.
+  - **Alembic bookkeeping after 0037:** (a) adopters that name explicit kernel
+    upgrade targets (for example `upgrade 0036_typed_claim_grant`) must move
+    them to `0037_definer_search_path_pg_temp`. (b) Upgrade-only paths
+    (`upgrade heads` on a database that has never been downgraded) are
+    unaffected. (c) After ANY downgrade of a revision whose `depends_on`
+    includes the kernel ledger (0018) while the database is at 0037, alembic
+    reinstates 0018 beside 0037 and every later upgrade, even `upgrade heads`,
+    refuses with "overlaps". Delete the strict-ancestor rows from
+    `alembic_version` (rows that are an ancestor of another row) before
+    upgrading again.
+  - Module definers must treat `record` as capturable: a temp domain named
+    `record` captures `DECLARE r record`.
+  - Module definers that call `app_current_tenant_id()` or use unqualified
+    type names (durable-timers, approvals, ...) are fixed in their own
+    modules; they are tracked separately and are not changed here.
+  - Release: not bumped or tagged here (next allocated kernel release, a112).
 - `setup_logging` sets the `httpx` and `httpcore` loggers to WARNING. `httpx`
   logs every outbound request URL at INFO, query string included, so a
   connector call carrying a query parameter was written to the log. Canary
