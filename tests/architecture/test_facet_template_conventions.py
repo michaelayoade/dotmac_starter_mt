@@ -279,6 +279,7 @@ def test_every_composed_template_is_a_page_a_fragment_or_a_declared_non_page() -
         "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/metric_card.html",
         "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/notice_banner.html",
         "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/notification_toast.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/status_badge.html",
     }, (
         "the set of templates that are neither a page nor a `_` fragment "
         "changed. A new entry must be an include/macro library that is never "
@@ -366,6 +367,7 @@ def test_non_page_templates_are_never_rendered_as_a_response() -> None:
         "metric_card",
         "notice_banner",
         "notification_toast",
+        "status_badge",
     ),
 )
 @pytest.mark.parametrize(

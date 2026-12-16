@@ -267,6 +267,24 @@ NOTIFICATION_TOAST: Final[ComponentContract] = ComponentContract(
     ),
 )
 
+STATUS_BADGE: Final[ComponentContract] = ComponentContract(
+    template="dotmac_ui/components/status_badge.html",
+    macro="status_badge",
+    parameters=("label", "tone"),
+    classes=frozenset(
+        {
+            "dmui-status-badge",
+            "dmui-status-badge--neutral",
+            "dmui-status-badge--positive",
+            "dmui-status-badge--info",
+            "dmui-status-badge--warning",
+            "dmui-status-badge--negative",
+            "dmui-status-badge__indicator",
+            "dmui-status-badge__label",
+        }
+    ),
+)
+
 #: Every component this contract version publishes.
 COMPONENTS: Final[tuple[ComponentContract, ...]] = (
     EMPTY_STATE,
@@ -277,6 +295,7 @@ COMPONENTS: Final[tuple[ComponentContract, ...]] = (
     NOTICE_BANNER,
     DASHBOARD_LINE_CHART,
     NOTIFICATION_TOAST,
+    STATUS_BADGE,
 )
 
 
@@ -306,6 +325,7 @@ __all__ = [
     "METRIC_CARD",
     "NOTICE_BANNER",
     "NOTIFICATION_TOAST",
+    "STATUS_BADGE",
     "TEMPLATE_NAMESPACE",
     "ComponentContract",
     "component_classes",

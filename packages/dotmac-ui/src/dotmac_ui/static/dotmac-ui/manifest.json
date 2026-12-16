@@ -1,9 +1,9 @@
 {
   "assets": [
     {
-      "bytes": 43446,
+      "bytes": 45382,
       "path": "dotmac-ui/dotmac-ui-1.css",
-      "sha256": "ab1bd7808d2aadc39b5bec1d5f629e68e0b226afda1b981fa587e1d1be291034"
+      "sha256": "6d181fb9db3a463b731fa4dbb3fe15760a2a330306454aa8a22638470d973cb7"
     }
   ],
   "name": "dotmac-ui",
