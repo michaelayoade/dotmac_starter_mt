@@ -2,6 +2,7 @@
 
 from dotmac_sales.contracts import (
     ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+    ACCEPTED_QUOTE_PAYLOAD_REASONS,
     AcceptedQuoteHandoffV1,
     AcceptedQuoteImmutable,
     AcceptedQuoteInvariantViolation,
@@ -58,6 +59,7 @@ __version__ = "0.1.0a1+dev"
 __all__ = [
     "ACCEPTED_QUOTE_DIGEST_DOMAIN_V1",
     "ACCEPTED_QUOTE_EVENT_V1",
+    "ACCEPTED_QUOTE_PAYLOAD_REASONS",
     "ACCEPT_QUOTE_SCOPE_V1",
     "AcceptQuoteCommand",
     "AcceptedQuoteHandoffV1",

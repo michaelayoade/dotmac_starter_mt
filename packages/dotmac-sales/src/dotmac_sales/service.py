@@ -14,6 +14,15 @@ from sqlalchemy.orm import Session
 
 from dotmac_sales.contracts import (
     ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+    REASON_DISCOUNT_TOTAL_MISMATCH,
+    REASON_EXPECTED_STRING,
+    REASON_INVALID_ACCEPTED_AT,
+    REASON_LINE_AMOUNT_MISMATCH,
+    REASON_LINE_TOTAL_MISMATCH,
+    REASON_NEGATIVE_AMOUNT,
+    REASON_NONCANONICAL_ACCEPTED_AT,
+    REASON_SUBTOTAL_MISMATCH,
+    REASON_TAX_TOTAL_MISMATCH,
     AcceptedQuoteHandoffV1,
     AcceptedQuoteImmutable,
     AcceptedQuoteInvariantViolation,
@@ -44,7 +53,6 @@ from dotmac_sales.contracts import (
     SalesNotFound,
     SalesSubjectRef,
     SubjectPort,
-    _verify_semantics,
     canonical_digest,
 )
 from dotmac_sales.models import (
@@ -58,6 +66,26 @@ from dotmac_sales.models import (
 )
 
 MONEY = Decimal("0.01")
+
+# Parser refusals a discount change can repair (stored line splits).
+_RECALCULABLE_REASONS = frozenset(
+    {
+        REASON_NEGATIVE_AMOUNT,
+        REASON_SUBTOTAL_MISMATCH,
+        REASON_DISCOUNT_TOTAL_MISMATCH,
+        REASON_TAX_TOTAL_MISMATCH,
+        REASON_LINE_AMOUNT_MISMATCH,
+        REASON_LINE_TOTAL_MISMATCH,
+    }
+)
+# Refusals caused by what the injected clock or ports returned.
+_PORT_OUTPUT_REASONS = frozenset(
+    {
+        REASON_INVALID_ACCEPTED_AT,
+        REASON_NONCANONICAL_ACCEPTED_AT,
+        REASON_EXPECTED_STRING,
+    }
+)
 ACCEPTED_QUOTE_EVENT_V1 = "sales.accepted-quote.v1"
 ACCEPT_QUOTE_SCOPE_V1 = "sales.accept-quote.v1"
 
@@ -468,19 +496,21 @@ def accept_quote(
             subject_label=subject.label,
             digest=digest,
         )
-        try:
-            # The producer must never emit what the shared parser refuses. A
-            # draft authored under an earlier allocation keeps its stored
-            # splits until a discount change recalculates it.
-            _verify_semantics(handoff)
-        except InvalidAcceptedQuotePayload as exc:
-            advice = (
-                "change its discount to recalculate line amounts"
-                if exc.reason in {"negative_amount", "line_total_mismatch"}
-                else "re-author the Quote; its stored data cannot be recalculated"
-            )
-            raise AcceptedQuoteInvariantViolation(quote.id, exc.reason, advice) from exc
         payload = handoff.as_payload()
+        try:
+            # The producer must never emit what the shared parser refuses, so
+            # run the exact wire payload through the full parser (shape, digest
+            # and semantics). A draft authored under an earlier allocation keeps
+            # its stored splits until a discount change recalculates it.
+            AcceptedQuoteHandoffV1.from_payload(payload)
+        except InvalidAcceptedQuotePayload as exc:
+            if exc.reason in _RECALCULABLE_REASONS:
+                advice = "change its discount to recalculate line amounts"
+            elif exc.reason in _PORT_OUTPUT_REASONS:
+                advice = "correct the clock or port output; the Quote is unchanged"
+            else:
+                advice = "re-author the Quote; its stored data cannot be recalculated"
+            raise AcceptedQuoteInvariantViolation(quote.id, exc.reason, advice) from exc
         quote.status = QuoteStatus.ACCEPTED.value
         quote.accepted_at = now
         quote.accepted_by_kind = actor.ref.kind

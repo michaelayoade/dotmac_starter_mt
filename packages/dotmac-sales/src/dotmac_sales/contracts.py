@@ -18,6 +18,61 @@ from uuid import UUID
 
 ACCEPTED_QUOTE_DIGEST_DOMAIN_V1: Final = "dotmac.sales.accepted-quote.v1"
 
+# Every reason InvalidAcceptedQuotePayload can carry. A fixed, public vocabulary
+# so a consumer can map each reason to a disposition and compare it across the
+# wire. Values are the stable machine-readable tokens; never rename one.
+REASON_INVALID_PAYLOAD_SHAPE: Final = "invalid_payload_shape"
+REASON_EXPECTED_STRING: Final = "expected_string"
+REASON_UNSUPPORTED_SCHEMA_VERSION: Final = "unsupported_schema_version"
+REASON_INVALID_ACCEPTED_AT: Final = "invalid_accepted_at"
+REASON_NONCANONICAL_ACCEPTED_AT: Final = "noncanonical_accepted_at"
+REASON_INVALID_LINES: Final = "invalid_lines"
+REASON_INVALID_LINE_POSITION: Final = "invalid_line_position"
+REASON_AMBIGUOUS_LINE_IDENTITY_OR_ORDER: Final = "ambiguous_line_identity_or_order"
+REASON_INVALID_SNAPSHOT_DIGEST: Final = "invalid_snapshot_digest"
+REASON_DIGEST_MISMATCH: Final = "accepted_quote_digest_mismatch"
+REASON_INVALID_UUID: Final = "invalid_uuid"
+REASON_NONCANONICAL_UUID: Final = "noncanonical_uuid"
+REASON_INVALID_DECIMAL_STRING: Final = "invalid_decimal_string"
+REASON_INVALID_CURRENCY: Final = "invalid_currency"
+REASON_NON_CONTIGUOUS_LINE_POSITIONS: Final = "non_contiguous_line_positions"
+REASON_INVALID_MONEY_SCALE: Final = "invalid_money_scale"
+REASON_NEGATIVE_AMOUNT: Final = "negative_amount"
+REASON_SUBTOTAL_MISMATCH: Final = "subtotal_mismatch"
+REASON_DISCOUNT_TOTAL_MISMATCH: Final = "discount_total_mismatch"
+REASON_TAX_TOTAL_MISMATCH: Final = "tax_total_mismatch"
+REASON_LINE_AMOUNT_MISMATCH: Final = "line_amount_mismatch"
+REASON_LINE_TOTAL_MISMATCH: Final = "line_total_mismatch"
+
+ACCEPTED_QUOTE_PAYLOAD_REASONS: Final[frozenset[str]] = frozenset(
+    {
+        REASON_INVALID_PAYLOAD_SHAPE,
+        REASON_EXPECTED_STRING,
+        REASON_UNSUPPORTED_SCHEMA_VERSION,
+        REASON_INVALID_ACCEPTED_AT,
+        REASON_NONCANONICAL_ACCEPTED_AT,
+        REASON_INVALID_LINES,
+        REASON_INVALID_LINE_POSITION,
+        REASON_AMBIGUOUS_LINE_IDENTITY_OR_ORDER,
+        REASON_INVALID_SNAPSHOT_DIGEST,
+        REASON_DIGEST_MISMATCH,
+        REASON_INVALID_UUID,
+        REASON_NONCANONICAL_UUID,
+        REASON_INVALID_DECIMAL_STRING,
+        REASON_INVALID_CURRENCY,
+        REASON_NON_CONTIGUOUS_LINE_POSITIONS,
+        REASON_INVALID_MONEY_SCALE,
+        REASON_NEGATIVE_AMOUNT,
+        REASON_SUBTOTAL_MISMATCH,
+        REASON_DISCOUNT_TOTAL_MISMATCH,
+        REASON_TAX_TOTAL_MISMATCH,
+        REASON_LINE_AMOUNT_MISMATCH,
+        REASON_LINE_TOTAL_MISMATCH,
+    }
+)
+
+_MONEY_SCALE: Final = re.compile(r"-?[0-9]+\.[0-9]{2}")
+
 
 class LeadStatus(enum.StrEnum):
     NEW = "new"
@@ -324,18 +379,18 @@ class AcceptedQuoteHandoffV1:
         """
         data = _payload_shape(payload, frozenset(field.name for field in fields(cls)))
         if type(data["schema_version"]) is not int or data["schema_version"] != 1:
-            raise InvalidAcceptedQuotePayload("unsupported_schema_version")
+            raise InvalidAcceptedQuotePayload(REASON_UNSUPPORTED_SCHEMA_VERSION)
         accepted_at_raw = _payload_string(data["accepted_at"])
         try:
             accepted_at = datetime.fromisoformat(accepted_at_raw)
         except ValueError as exc:
-            raise InvalidAcceptedQuotePayload("invalid_accepted_at") from exc
+            raise InvalidAcceptedQuotePayload(REASON_INVALID_ACCEPTED_AT) from exc
         if (
             accepted_at.tzinfo is None
             or accepted_at.utcoffset() is None
             or str(accepted_at) != accepted_at_raw
         ):
-            raise InvalidAcceptedQuotePayload("noncanonical_accepted_at")
+            raise InvalidAcceptedQuotePayload(REASON_NONCANONICAL_ACCEPTED_AT)
         actor = _payload_shape(data["accepted_by"], frozenset({"kind", "opaque_id"}))
         subject = _payload_shape(
             data["sales_subject"], frozenset({"kind", "opaque_id", "version"})
@@ -352,7 +407,7 @@ class AcceptedQuoteHandoffV1:
         )
         raw_lines = data["lines"]
         if not isinstance(raw_lines, list) or not raw_lines:
-            raise InvalidAcceptedQuotePayload("invalid_lines")
+            raise InvalidAcceptedQuotePayload(REASON_INVALID_LINES)
         lines = []
         for raw in raw_lines:
             item = _payload_shape(
@@ -360,7 +415,7 @@ class AcceptedQuoteHandoffV1:
             )
             position = item["position"]
             if type(position) is not int or position < 1:
-                raise InvalidAcceptedQuotePayload("invalid_line_position")
+                raise InvalidAcceptedQuotePayload(REASON_INVALID_LINE_POSITION)
             lines.append(
                 AcceptedQuoteLineV1(
                     line_id=_payload_uuid(item["line_id"]),
@@ -381,10 +436,10 @@ class AcceptedQuoteHandoffV1:
         if len({line.line_id for line in lines}) != len(lines) or any(
             a.position >= b.position for a, b in pairwise(lines)
         ):
-            raise InvalidAcceptedQuotePayload("ambiguous_line_identity_or_order")
+            raise InvalidAcceptedQuotePayload(REASON_AMBIGUOUS_LINE_IDENTITY_OR_ORDER)
         digest = _payload_string(data["accepted_snapshot_sha256"])
         if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
-            raise InvalidAcceptedQuotePayload("invalid_snapshot_digest")
+            raise InvalidAcceptedQuotePayload(REASON_INVALID_SNAPSHOT_DIGEST)
         handoff = cls(
             schema_version=1,
             event_id=_payload_uuid(data["event_id"]),
@@ -410,7 +465,7 @@ class AcceptedQuoteHandoffV1:
         unsigned.pop("accepted_snapshot_sha256")
         expected = canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
         if not hmac.compare_digest(digest, expected):
-            raise InvalidAcceptedQuotePayload("accepted_quote_digest_mismatch")
+            raise InvalidAcceptedQuotePayload(REASON_DIGEST_MISMATCH)
         # Semantic invariants run only on a digest-verified snapshot, so a
         # tampered payload is always reported as a digest mismatch. These are
         # checks of the producer's own output; nothing is rerated or repaired.
@@ -429,33 +484,74 @@ class QuoteAcceptanceOutcome:
 
 def _verify_semantics(handoff: AcceptedQuoteHandoffV1) -> None:
     if re.fullmatch(r"[A-Z]{3}", handoff.currency) is None:
-        raise InvalidAcceptedQuotePayload("invalid_currency")
+        raise InvalidAcceptedQuotePayload(REASON_INVALID_CURRENCY)
     if [line.position for line in handoff.lines] != list(
         range(1, len(handoff.lines) + 1)
     ):
-        raise InvalidAcceptedQuotePayload("non_contiguous_line_positions")
+        raise InvalidAcceptedQuotePayload(REASON_NON_CONTIGUOUS_LINE_POSITIONS)
+    root_money = (
+        handoff.subtotal,
+        handoff.discount_amount,
+        handoff.tax_total,
+        handoff.total,
+    )
+    line_money = [
+        value
+        for line in handoff.lines
+        for value in (
+            line.gross_amount,
+            line.discount_amount,
+            line.tax_amount,
+            line.amount,
+        )
+    ]
+    # Money fields carry exactly two decimals, as the producer emits them.
+    # quantity and unit_price are not money amounts and keep any scale.
+    if any(
+        _MONEY_SCALE.fullmatch(value) is None for value in (*root_money, *line_money)
+    ):
+        raise InvalidAcceptedQuotePayload(REASON_INVALID_MONEY_SCALE)
     zero = Decimal("0")
     if (
-        Decimal(handoff.discount_amount) < zero
-        or any(Decimal(line.amount) < zero for line in handoff.lines)
-        or any(Decimal(line.discount_amount) < zero for line in handoff.lines)
+        any(Decimal(value) < zero for value in root_money[:3])
+        or any(Decimal(value) < zero for value in line_money)
+        or any(Decimal(line.quantity) <= zero for line in handoff.lines)
+        or any(Decimal(line.unit_price) < zero for line in handoff.lines)
     ):
-        raise InvalidAcceptedQuotePayload("negative_amount")
-    if sum((Decimal(line.amount) for line in handoff.lines), zero) != Decimal(
-        handoff.total
-    ):
-        raise InvalidAcceptedQuotePayload("line_total_mismatch")
+        raise InvalidAcceptedQuotePayload(REASON_NEGATIVE_AMOUNT)
+    gross = sum((Decimal(line.gross_amount) for line in handoff.lines), zero)
+    discount = sum((Decimal(line.discount_amount) for line in handoff.lines), zero)
+    tax = sum((Decimal(line.tax_amount) for line in handoff.lines), zero)
+    amounts = sum((Decimal(line.amount) for line in handoff.lines), zero)
+    if Decimal(handoff.subtotal) != gross:
+        raise InvalidAcceptedQuotePayload(REASON_SUBTOTAL_MISMATCH)
+    if Decimal(handoff.discount_amount) != discount:
+        raise InvalidAcceptedQuotePayload(REASON_DISCOUNT_TOTAL_MISMATCH)
+    if Decimal(handoff.tax_total) != tax:
+        raise InvalidAcceptedQuotePayload(REASON_TAX_TOTAL_MISMATCH)
+    for line in handoff.lines:
+        expected = (
+            Decimal(line.gross_amount)
+            - Decimal(line.discount_amount)
+            + Decimal(line.tax_amount)
+        )
+        if Decimal(line.amount) != expected:
+            raise InvalidAcceptedQuotePayload(REASON_LINE_AMOUNT_MISMATCH)
+    total = Decimal(handoff.total)
+    root_total = gross - discount + tax
+    if amounts != total or root_total != total:
+        raise InvalidAcceptedQuotePayload(REASON_LINE_TOTAL_MISMATCH)
 
 
 def _payload_shape(value: object, expected: frozenset[str]) -> dict[str, object]:
     if not isinstance(value, Mapping) or set(value) != expected:
-        raise InvalidAcceptedQuotePayload("invalid_payload_shape")
+        raise InvalidAcceptedQuotePayload(REASON_INVALID_PAYLOAD_SHAPE)
     return dict(value)
 
 
 def _payload_string(value: object) -> str:
     if not isinstance(value, str):
-        raise InvalidAcceptedQuotePayload("expected_string")
+        raise InvalidAcceptedQuotePayload(REASON_EXPECTED_STRING)
     return value
 
 
@@ -468,9 +564,9 @@ def _payload_uuid(value: object) -> UUID:
     try:
         parsed = UUID(raw)
     except ValueError as exc:
-        raise InvalidAcceptedQuotePayload("invalid_uuid") from exc
+        raise InvalidAcceptedQuotePayload(REASON_INVALID_UUID) from exc
     if str(parsed) != raw:
-        raise InvalidAcceptedQuotePayload("noncanonical_uuid")
+        raise InvalidAcceptedQuotePayload(REASON_NONCANONICAL_UUID)
     return parsed
 
 
@@ -479,7 +575,7 @@ def _payload_decimal(value: object) -> str:
     # Existing producer uses format(value, "f"), never JSON numbers or
     # exponents. Keep scale and sign exactly; arithmetic belongs to Sales.
     if re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", raw) is None:
-        raise InvalidAcceptedQuotePayload("invalid_decimal_string")
+        raise InvalidAcceptedQuotePayload(REASON_INVALID_DECIMAL_STRING)
     return raw
 
 
@@ -504,6 +600,7 @@ def _json_value(value: object) -> object:
 
 __all__ = [
     "ACCEPTED_QUOTE_DIGEST_DOMAIN_V1",
+    "ACCEPTED_QUOTE_PAYLOAD_REASONS",
     "AcceptQuoteCommand",
     "AcceptedQuoteHandoffV1",
     "AcceptedQuoteImmutable",

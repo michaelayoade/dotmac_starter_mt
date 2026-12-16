@@ -95,19 +95,10 @@ def bad_digest_payload() -> dict[str, object]:
 # prices as V1: 2 x 100.005 "Dedicated internet" and 1 x 50 "Installation",
 # 10% discount, 7.5% tax, NGN, total 241.89.
 #
-# References are OPAQUE, product-owned strings. They are NOT a Starter
-# catalogue format: the Starter service catalogue owns no offer or price
-# (packages/dotmac-service-catalog/README.md:5-7) and products "hold offers and
-# prices and reference catalogue ids opaquely"
-# (packages/dotmac-service-catalog/EXTRACTION.toml:33). A receiver seeds its own
-# ref -> offer mapping (its find_offer) for ``offer:dia:v5`` and
-# ``offer:install:v1``, and leaves it unseeded to exercise refusal.
-#
-# Subject lookup: a receiver passes sales_subject.kind as party_system and
-# sales_subject.opaque_id as party_reference, with role ACCOUNT_HOLDER, to
-# dotmac_customers.get_account_by_party_reference. sales_subject.version is
-# not part of the link. Seed Customers with V2_PARTY_SYSTEM /
-# V2_PARTY_REFERENCE for V2; leave it unseeded for the unresolved-party case.
+# References are OPAQUE, product-owned strings, not a Starter catalogue format.
+# The subject kind and opaque id below are opaque too; how a receiver resolves
+# the catalogue references or the subject is the receiver's own decision and is
+# specified in the receiver's conformance tests, not here.
 #
 # Tax is single-rate: the producer stores one tax_rate per Quote
 # (models.py:221) and computes one tax total over the whole Quote
@@ -132,9 +123,8 @@ def bad_digest_payload() -> dict[str, object]:
 # accept_quote emits.
 # --------------------------------------------------------------------------
 
-ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM: Final = "party"
-ACCEPTED_QUOTE_VECTOR_V2_PARTY_REFERENCE: Final = "party-v2-0001"
-ACCEPTED_QUOTE_VECTOR_V2_PARTY_ROLE: Final = "ACCOUNT_HOLDER"
+ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_KIND: Final = "party"
+ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_OPAQUE_ID: Final = "party-v2-0001"
 
 ACCEPTED_QUOTE_VECTOR_V2_TENANT_ID: Final = "6a1d2e3f-4b5c-4d6e-8f70-81920a3b4c5d"
 ACCEPTED_QUOTE_VECTOR_V2_QUOTE_ID: Final = "c3d4e5f6-0718-4a29-8b3c-4d5e6f708192"
@@ -233,11 +223,10 @@ __all__ = [
     "ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES",
     "ACCEPTED_QUOTE_VECTOR_V2_EVENT_ID",
     "ACCEPTED_QUOTE_VECTOR_V2_OTHER_EVENT_ID",
-    "ACCEPTED_QUOTE_VECTOR_V2_PARTY_REFERENCE",
-    "ACCEPTED_QUOTE_VECTOR_V2_PARTY_ROLE",
-    "ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM",
     "ACCEPTED_QUOTE_VECTOR_V2_QUOTE_ID",
     "ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256",
+    "ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_KIND",
+    "ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_OPAQUE_ID",
     "ACCEPTED_QUOTE_VECTOR_V2_TENANT_ID",
     "DIGEST_DOMAIN_V1",
     "bad_digest_payload",

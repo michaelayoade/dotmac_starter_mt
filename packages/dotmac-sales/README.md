@@ -41,13 +41,17 @@ until backfill, shadow comparison, reconciliation and writer cutover pass.
   defence in depth for other databases: no V1 event is ever synthesised from
   stored rows and nothing is overwritten. Consumers consume events and never
   scan historical quotes.
-- `accept_quote` runs the same semantic checks as the parser before staging, so
-  the producer cannot emit what the parser refuses; a stored split that fails
-  them is refused with `SalesConflict` until a discount change recalculates it.
+- `accept_quote` runs the exact wire payload through the full parser
+  (`from_payload`) before staging, so the producer cannot emit what the parser
+  refuses; a stored split or a clock or port output that fails it is refused
+  with `SalesConflict` (a split until a discount change recalculates it).
 - `AcceptedQuoteHandoffV1.from_payload` verifies the digest first, then the
   semantic invariants: ISO-style currency shape (`[A-Z]{3}`, not membership in
   the ISO-4217 list; V1 lines carry no currency, so currency is root-only),
-  positions exactly `1..n`, non-negative line amount and discount, and the sum
-  of line amounts equal to `total`. Refusals expose `.reason`.
+  positions exactly `1..n`, money fields at exactly two decimals, non-negative
+  amounts, quantity > 0, root subtotal, discount and tax totals equal to the
+  line sums, each line amount equal to gross - discount + tax, and `total`
+  equal to both the line amounts and the root arithmetic. Refusals expose
+  `.reason`, always a member of `ACCEPTED_QUOTE_PAYLOAD_REASONS`.
 - `dotmac_sales.testing.accepted_quote_vectors` holds a producer-free
-  known-answer vector (digest constant pending hosted CI; see its docstring).
+  known-answer vector (see its docstring).

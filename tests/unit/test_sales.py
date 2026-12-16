@@ -902,6 +902,178 @@ def test_accept_refuses_stored_splits_the_parser_would_refuse(db: Session) -> No
     assert output.events == []
 
 
+def test_accept_refuses_a_naive_clock_before_any_event(db: Session) -> None:
+    from dotmac_sales import SalesConflict
+
+    class NaiveClock:
+        def now(self) -> datetime:
+            return datetime(2026, 8, 18, 12, 0)
+
+    quote = _author(db)
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="noncanonical_accepted_at") as caught:
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=NaiveClock(),
+        )
+    assert getattr(caught.value, "reason", None) == "noncanonical_accepted_at"
+    assert "clock or port output" in str(caught.value)
+    assert output.events == []
+    assert quote.status == QuoteStatus.DRAFT.value
+    assert quote.accepted_event_id is None
+    assert quote.accepted_handoff is None
+
+
+def test_accept_refuses_a_non_string_subject_label_before_any_event(
+    db: Session,
+) -> None:
+    from dotmac_sales import SalesConflict
+
+    class NoLabelSubjects:
+        def require_subject(
+            self, *, tenant_id: uuid.UUID, subject: SalesSubjectRef
+        ) -> SalesSubjectSnapshot:
+            return SalesSubjectSnapshot(subject, cast(str, None))
+
+    quote = _author(db)
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="expected_string") as caught:
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=NoLabelSubjects(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert getattr(caught.value, "reason", None) == "expected_string"
+    assert output.events == []
+    assert quote.status == QuoteStatus.DRAFT.value
+    assert quote.accepted_event_id is None
+    assert quote.accepted_handoff is None
+
+
+def test_accept_refuses_a_non_string_actor_kind_before_any_event(
+    db: Session,
+) -> None:
+    from dotmac_sales import SalesConflict
+
+    class OddActors:
+        def require_actor(
+            self, *, tenant_id: uuid.UUID, actor: SalesActorRef
+        ) -> SalesActorSnapshot:
+            return SalesActorSnapshot(
+                SalesActorRef(cast(str, None), actor.opaque_id), "Ada"
+            )
+
+    quote = _author(db)
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="expected_string"):
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=OddActors(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert output.events == []
+    assert quote.accepted_event_id is None
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        ("scale_line_amount", "invalid_money_scale"),
+        ("scale_root_total", "invalid_money_scale"),
+        ("scale_integer_subtotal", "invalid_money_scale"),
+        ("negative_line_tax", "negative_amount"),
+        ("negative_line_gross", "negative_amount"),
+        ("negative_subtotal", "negative_amount"),
+        ("negative_tax_total", "negative_amount"),
+        ("zero_quantity", "negative_amount"),
+        ("negative_unit_price", "negative_amount"),
+        ("subtotal_mismatch", "subtotal_mismatch"),
+        ("discount_total_mismatch", "discount_total_mismatch"),
+        ("tax_total_mismatch", "tax_total_mismatch"),
+        ("line_amount_mismatch", "line_amount_mismatch"),
+        ("total_identity_mismatch", "line_total_mismatch"),
+    ],
+)
+def test_parser_money_invariants_hold_with_a_recomputed_digest(
+    mutate: str, reason: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    payload = vectors.valid_payload()
+    first = _wire_line(payload, 0)
+    if mutate == "scale_line_amount":
+        first["amount"] = "193.5100"
+    elif mutate == "scale_root_total":
+        payload["total"] = "241.890"
+    elif mutate == "scale_integer_subtotal":
+        payload["subtotal"] = "250"
+    elif mutate == "negative_line_tax":
+        first["tax_amount"] = "-13.50"
+    elif mutate == "negative_line_gross":
+        first["gross_amount"] = "-200.01"
+    elif mutate == "negative_subtotal":
+        payload["subtotal"] = "-250.01"
+    elif mutate == "negative_tax_total":
+        payload["tax_total"] = "-16.88"
+    elif mutate == "zero_quantity":
+        first["quantity"] = "0.000000"
+    elif mutate == "negative_unit_price":
+        first["unit_price"] = "-100.005000"
+    elif mutate == "subtotal_mismatch":
+        payload["subtotal"] = "250.02"
+    elif mutate == "discount_total_mismatch":
+        payload["discount_amount"] = "25.01"
+    elif mutate == "tax_total_mismatch":
+        payload["tax_total"] = "16.89"
+    elif mutate == "line_amount_mismatch":
+        first["amount"] = "193.52"
+    else:
+        payload["total"] = "241.88"
+    with pytest.raises(InvalidAcceptedQuotePayload) as caught:
+        AcceptedQuoteHandoffV1.from_payload(_resign(payload))
+    assert caught.value.reason == reason == str(caught.value)
+
+
+def test_every_raised_payload_reason_is_in_the_public_set() -> None:
+    import ast
+    import inspect
+
+    from dotmac_sales import ACCEPTED_QUOTE_PAYLOAD_REASONS, contracts, service
+
+    assert isinstance(ACCEPTED_QUOTE_PAYLOAD_REASONS, frozenset)
+    named = {
+        value for name, value in vars(contracts).items() if name.startswith("REASON_")
+    }
+    assert named == ACCEPTED_QUOTE_PAYLOAD_REASONS
+    raised: set[str] = set()
+    for node in ast.walk(ast.parse(inspect.getsource(contracts))):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "InvalidAcceptedQuotePayload"
+        ):
+            (arg,) = node.args
+            # Always a named constant; a string literal here would be a new,
+            # unenumerated reason.
+            assert isinstance(arg, ast.Name), ast.dump(arg)
+            raised.add(getattr(contracts, arg.id))
+    assert raised == ACCEPTED_QUOTE_PAYLOAD_REASONS
+    for node in ast.walk(ast.parse(inspect.getsource(service))):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            assert node.func.id != "InvalidAcceptedQuotePayload"
+
+
 def test_accepted_quote_without_event_is_refused_never_synthesised(
     db: Session,
 ) -> None:
@@ -982,8 +1154,8 @@ def test_v2_producer_output_agrees_with_the_literal_vector(db: Session) -> None:
     quote_id = uuid.UUID(vectors.ACCEPTED_QUOTE_VECTOR_V2_QUOTE_ID)
     actor = SalesActorRef("user", "user-v2")
     subject = SalesSubjectRef(
-        vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM,
-        vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_REFERENCE,
+        vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_KIND,
+        vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_OPAQUE_ID,
         "1",
     )
 
@@ -1118,10 +1290,10 @@ def test_v2_parses_and_variants_behave_as_documented() -> None:
         line.catalogue_ref and line.pricing_snapshot_ref for line in parsed.lines
     )
     assert all(Decimal(line.discount_amount) > 0 for line in parsed.lines)
-    assert parsed.sales_subject["kind"] == vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_SYSTEM
+    assert parsed.sales_subject["kind"] == vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_KIND
     assert (
         parsed.sales_subject["opaque_id"]
-        == vectors.ACCEPTED_QUOTE_VECTOR_V2_PARTY_REFERENCE
+        == vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_OPAQUE_ID
     )
     # Stale digest: refused by the parser.
     with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
