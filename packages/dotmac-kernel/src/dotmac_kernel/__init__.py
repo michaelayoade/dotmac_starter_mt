@@ -454,6 +454,7 @@ SUPPORTED_MODULES: frozenset[str] = frozenset(
         "dotmac_kernel.money",
         "dotmac_kernel.namespaces",
         "dotmac_kernel.outbox_event_types",
+        "dotmac_kernel.status_vocabulary",
         "dotmac_kernel.permissions",
         "dotmac_kernel.permission_provisioning",
         "dotmac_kernel.facet_principal",

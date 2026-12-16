@@ -16,7 +16,7 @@ import base64
 import binascii
 import dataclasses
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -356,6 +356,22 @@ class LocalizedText:
 
 
 @dataclass(frozen=True, slots=True)
+class WebPage:
+    """The one declared name of a GET page: its surface-local route and title.
+
+    The title is written once here. Navigation derives its label from it
+    (`WebNavItem.label=None`) and the runtime injects it as `page_title`, so a
+    page can no longer be called three different things in three places.
+    """
+
+    route_name: str
+    title: LocalizedText
+
+    def __post_init__(self) -> None:
+        _validate_code(self.route_name, field_name="page route name")
+
+
+@dataclass(frozen=True, slots=True)
 class NavigationRegion:
     code: str
     label: LocalizedText | None = None
@@ -435,7 +451,8 @@ _BROWSER_DOCUMENT_CONTEXT = "_dotmac_browser_document_context"
 class WebNavItem:
     code: str
     region: str
-    label: LocalizedText
+    # `None` derives the label from the route's declared `WebPage` title.
+    label: LocalizedText | None
     route_name: str
     group: str | None = None
     order: int = 0
@@ -504,9 +521,11 @@ class WebSurfaceContribution:
     browser_capabilities: Sequence[BrowserCapabilityRequirement] = field(
         default_factory=tuple
     )
+    pages: Sequence[WebPage] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         _validate_code(self.code, field_name="surface code")
+        object.__setattr__(self, "pages", tuple(self.pages))
         _validate_code(self.facet, field_name="target facet code")
         routers = tuple(self.routers)
         if not routers:
@@ -548,6 +567,8 @@ class RegisteredWebSurface:
     contribution: WebSurfaceContribution
     navigation: tuple[RegisteredWebNavItem, ...]
     legacy: bool = False
+    # Qualified runtime route name -> declared page title.
+    pages: Mapping[str, LocalizedText] = field(default_factory=dict)
     # A kernel-owned surface (the platform control plane) registered through
     # `built_in_surfaces`, never by a module. Exempt from rules that predate it.
     built_in: bool = False
@@ -575,6 +596,11 @@ class ResolvedWebNavItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ResolvedWebPage:
+    title: str
+
+
+@dataclass(frozen=True, slots=True)
 class SurfaceContext:
     facet: str
     shell: str
@@ -588,6 +614,7 @@ class SurfaceContext:
     landing_path: str | None = None
     logout_path: str | None = None
     url_prefix: str = ""
+    page: ResolvedWebPage | None = None
 
     @classmethod
     def empty(cls) -> SurfaceContext:
@@ -703,10 +730,37 @@ def _routes(contribution: WebSurfaceContribution, owner: str) -> dict[str, APIRo
     return routes
 
 
+def _new_pages(
+    owner: str,
+    contribution: WebSurfaceContribution,
+    routes: Mapping[str, APIRoute],
+) -> dict[str, LocalizedText]:
+    pages: dict[str, LocalizedText] = {}
+    for page in contribution.pages:
+        route = routes.get(page.route_name)
+        if route is None:
+            raise RouteCompositionError(
+                f"surface {owner}.{contribution.code} page names missing route "
+                f"{page.route_name!r}"
+            )
+        if page.route_name in pages:
+            raise RouteCompositionError(
+                f"surface {owner}.{contribution.code} declares two pages for "
+                f"route {page.route_name!r}"
+            )
+        if "GET" not in (route.methods or set()):
+            raise RouteCompositionError(
+                f"page route {page.route_name!r} is not a GET route"
+            )
+        pages[page.route_name] = page.title
+    return pages
+
+
 def _new_navigation(
     owner: str,
     contribution: WebSurfaceContribution,
     facet: WebFacetMount,
+    pages: Mapping[str, LocalizedText],
 ) -> tuple[RegisteredWebNavItem, ...]:
     routes = _routes(contribution, owner)
     region_codes = {region.code for region in facet.navigation_regions}
@@ -731,11 +785,25 @@ def _new_navigation(
             raise RouteCompositionError(
                 f"navigation route {item.route_name!r} requires path parameters"
             )
+        page_title = pages.get(item.route_name)
+        if item.label is None and page_title is None:
+            raise RouteCompositionError(
+                f"navigation item {item.code!r} has no label and route "
+                f"{item.route_name!r} declares no page to derive one from"
+            )
+        if item.label is not None and page_title is not None:
+            raise RouteCompositionError(
+                f"navigation item {item.code!r} labels route {item.route_name!r}, "
+                "which already declares a page title; declare the name once "
+                "(use label=None)"
+            )
+        label = item.label if item.label is not None else page_title
+        assert label is not None
         result.append(
             RegisteredWebNavItem(
                 code=item.code,
                 region=item.region,
-                label=item.label,
+                label=label,
                 route_name=qualified_route_name(
                     contribution.facet, owner, contribution.code, item.route_name
                 ),
@@ -1110,10 +1178,17 @@ class WebSurfaceRegistry:
                     f"{kind} package {package.namespace!r} root {package.root} "
                     "does not exist or is not a directory"
                 )
+        pages = _new_pages(owner, contribution, _routes(contribution, owner))
         return RegisteredWebSurface(
             owner=owner,
             contribution=contribution,
-            navigation=_new_navigation(owner, contribution, facet),
+            navigation=_new_navigation(owner, contribution, facet, pages),
+            pages={
+                qualified_route_name(
+                    contribution.facet, owner, contribution.code, local
+                ): title
+                for local, title in pages.items()
+            },
         )
 
     def _validate_surfaces(self, surfaces: Sequence[RegisteredWebSurface]) -> None:
@@ -1122,12 +1197,28 @@ class WebSurfaceRegistry:
         template_namespaces: dict[str, tuple[str, str]] = {}
         static_namespaces: dict[str, tuple[str, str]] = {}
         route_keys: dict[tuple[str, str], str] = {}
+        page_titles: dict[tuple[str, str], str] = {}
         for surface in surfaces:
             if surface.identity in identities:
                 raise DuplicateSurfaceError(
                     f"surface {surface.owner}.{surface.contribution.code} is duplicated"
                 )
             identities.add(surface.identity)
+            for qualified, title in surface.pages.items():
+                # Two pages with one title in a facet are indistinguishable in a
+                # tab, a history entry and a screen reader's page announcement.
+                for title_key in (
+                    (surface.contribution.facet, title.default.casefold()),
+                    (surface.contribution.facet, f"id:{title.message_id}"),
+                ):
+                    other = page_titles.get(title_key)
+                    if other is not None:
+                        raise RouteCompositionError(
+                            f"facet {surface.contribution.facet!r} gives pages "
+                            f"{other} and {qualified} the same title "
+                            f"{title.default!r}"
+                        )
+                    page_titles[title_key] = qualified
             for item in surface.navigation:
                 key = (surface.contribution.facet, item.code)
                 if key in nav_codes:
@@ -1360,8 +1451,8 @@ __all__ = [
     "BrowserAuthenticationProvider",
     "BrowserCapabilityProvision",
     "BrowserCapabilityRequirement",
-    "BrowserDocumentPolicyV1",
     "BrowserCredentialTransport",
+    "BrowserDocumentPolicyV1",
     "BrowserSecurityPlane",
     "BrowserSecurityRequirement",
     "BrowserSessionPolicy",
@@ -1375,6 +1466,7 @@ __all__ = [
     "RegisteredWebNavItem",
     "RegisteredWebSurface",
     "ResolvedWebNavItem",
+    "ResolvedWebPage",
     "RouteCompositionError",
     "StaticPackage",
     "SurfaceContext",
@@ -1386,12 +1478,13 @@ __all__ = [
     "UnknownFacetError",
     "WebFacetMount",
     "WebNavItem",
+    "WebPage",
     "WebRouteRef",
     "WebSurfaceContribution",
     "WebSurfaceError",
     "WebSurfaceRegistry",
-    "qualified_route_name",
     "current_session_policy",
+    "qualified_route_name",
     "surface_path",
     "surface_route_name",
 ]

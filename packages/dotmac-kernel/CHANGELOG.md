@@ -6,6 +6,28 @@ public-surface stability policy. Pre-1.0 (`0.x`, incl. this alpha) the surface i
 still settling — a `0.MINOR` bump may carry breaking changes, each called out
 here.
 
+## Unreleased
+
+Source after the published and tagged `0.1.0a112`. Allocates no version and
+proves no publication; protected release authorization remains required.
+
+### Added
+
+- Route page declarations: `WebPage` and `WebSurfaceContribution.pages`.
+  `WebNavItem.label` may be `None` to derive the label from the page, and a
+  route that declares a page must not also pass `page_title` to `render()`
+  (it is injected from `SurfaceContext.page`). Registration refuses a page for
+  a missing or non-GET route, a duplicate page, a label-less nav item with no
+  page, a nav label on a declared page, and a duplicate title within a facet.
+  New exports: `WebPage`, `ResolvedWebPage`.
+- `dotmac_kernel.status_vocabulary` and `ModuleManifest.status_vocabularies`:
+  manifest-owned status code to label and tone, built by `create_app` onto
+  `app.state` and read through the `status_of` template global. An undeclared
+  stored value raises; a plain `Enum` raises `TypeError`; `None` maps to the
+  vocabulary's `absent` state or the kernel-owned neutral `unknown`.
+- `check_surface_conformance(..., template_dirs=...)` for surface templates that
+  reference a composed component namespace.
+
 ## 0.1.0a112 — Release inventory
 
 This inventories source after the published and tagged `0.1.0a111` (source
