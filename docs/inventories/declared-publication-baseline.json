@@ -88,8 +88,8 @@
       "state": "declared-unpublished"
     },
     "dotmac-campaigns": {
-      "declared": "0.1.0a1+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the dated-occurrence and delivery-deadline proposal from released bytes without allocating a bare successor. The ca_0002 expansion, typed contracts and adoption notes require Git-hosted CI and review. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
+      "declared": "0.1.0a2",
+      "reason": "Authorized successor for Sub campaign adoption. Includes ca_0002 delivery deadlines and ca_0003 recipient stops. Publication awaits the protected-main release workflow and verified registry evidence.",
       "state": "declared-unpublished"
     },
     "dotmac-connector-flutterwave": {
