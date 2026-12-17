@@ -1,1 +1,13 @@
-{"rows": {}}
+{
+  "rows": {
+    "packages/dotmac-durable-timers/src/dotmac_durable_timers/templates/admin/durable_timers/index.html::status-output:last_outcome": 1,
+    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/comms/receipts.html::status-output:status": 1,
+    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/custom_fields/_table.html::badge-call:status_badge": 1,
+    "packages/dotmac-settings-admin/src/dotmac_settings_admin/templates/admin/settings_admin/domain.html::badge-call:badge": 1,
+    "packages/dotmac-settings-admin/src/dotmac_settings_admin/templates/admin/settings_admin/flags.html::badge-call:badge": 1,
+    "packages/dotmac-settings-admin/src/dotmac_settings_admin/templates/admin/settings_admin/history.html::badge-call:badge": 1,
+    "packages/dotmac-settings-admin/src/dotmac_settings_admin/templates/admin/settings_admin/import.html::badge-call:badge": 1,
+    "packages/dotmac-settings-admin/src/dotmac_settings_admin/templates/admin/settings_admin/index.html::badge-call:badge": 1,
+    "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/map_frame.html::status-output:resolved_state": 1
+  }
+}
