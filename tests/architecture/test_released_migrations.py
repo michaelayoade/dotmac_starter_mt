@@ -8579,6 +8579,21 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-campaigns ──
+    "dotmac-campaigns-v0.1.0a2": (
+        "dotmac-campaigns",
+        "2fd09b3cea83753d06ad61688141d22b6ee6f89a",
+        {
+            "ca_0001_campaigns.py": (
+                "ed31a5d91eedf15f182e055fe786f1e7ee3eb364cec561f8ad147343ba125926"
+            ),
+            "ca_0002_delivery_deadline.py": (
+                "2d0b52e039d690223904f39bc22c2749b1cf13d060814f8446c8d6397e6c284f"
+            ),
+            "ca_0003_recipient_stop.py": (
+                "d6f7ebaf756c63b18280890eb66b62ee10357ee23822c25763d0b3fd2fb932b7"
+            ),
+        },
+    ),
     "dotmac-campaigns-v0.1.0a1": (
         "dotmac-campaigns",
         "ae5369c0dcc63b9a9daeba9f522f8906b78a997d",
@@ -9838,9 +9853,7 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-assets": frozenset(),
     "dotmac-banking": frozenset(),
     "dotmac-brand-profiles": frozenset({"bp_0002_tagline.py"}),
-    "dotmac-campaigns": frozenset(
-        {"ca_0002_delivery_deadline.py", "ca_0003_recipient_stop.py"}
-    ),
+    "dotmac-campaigns": frozenset(),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
     # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the

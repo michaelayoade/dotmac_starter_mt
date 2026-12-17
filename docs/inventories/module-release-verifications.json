@@ -1841,6 +1841,28 @@
           "sha256": "3007ebfefe9139372025da0171b751a08d801f91a622320d2acd989277401072"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-campaigns",
+      "version": "0.1.0a2",
+      "tag": "dotmac-campaigns-v0.1.0a2",
+      "tag_object": "05cb5bbfc8454580e7b5263d3436d973ccd3da7c",
+      "peeled_commit": "2fd09b3cea83753d06ad61688141d22b6ee6f89a",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_campaigns-0.1.0a2-py3-none-any.whl": "85f67a5eb9939d7f0dc0c9c21365699aa2b7a2366ff6af4f0cf7af50378772c3"
+      },
+      "verification_run_id": "50081527595",
+      "source_run_id": "50081527595",
+      "release_authority_digest": "sha256:b33235c087cce74039a901ce3a876250bb8aad51f00a9a66f2ce323df928edc1",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
     }
   ]
 }
