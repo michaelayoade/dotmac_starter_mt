@@ -62,15 +62,15 @@
     "`recover-module-release.yml` exists to repair, so reporting it is correct."
   ],
   "unpublished": {
-    "dotmac-accounting": {
-      "declared": "0.1.0a4",
-      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a3 is published and tagged (dotmac-accounting-v0.1.0a3) and its migration bytes remain unchanged. 0.1.0a4 adds the GAP-7 A1 posting-intake contract (accounting.posting.consequence.v1: typed message, canonical digest, JSON schema, role-catalogue registry, accounting.posting settings, governed rule and output-VAT-timing commands, producer conformance kit) and ac_0005_posting_intake (posting_intake_rows, posting_intake_windows), and raises the kernel floor to a105. The intake engine is A2. Publication requires the release lane and Michael's separate release go; remove this row only when the publication tag exists.",
-      "state": "declared-unpublished"
-    },
     "dotmac-access-admin": {
       "declared": "0.1.0a1",
       "reason": "Unpublished stateless access-administration module (users, roles, grants, leaver revoke) awaiting architect review R3, the Wave 0 release train and the protected release lifecycle; source only, not publication or adoption evidence.",
       "state": "never-published"
+    },
+    "dotmac-accounting": {
+      "declared": "0.1.0a4",
+      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a3 is published and tagged (dotmac-accounting-v0.1.0a3) and its migration bytes remain unchanged. 0.1.0a4 adds the GAP-7 A1 posting-intake contract (accounting.posting.consequence.v1: typed message, canonical digest, JSON schema, role-catalogue registry, accounting.posting settings, governed rule and output-VAT-timing commands, producer conformance kit) and ac_0005_posting_intake (posting_intake_rows, posting_intake_windows), and raises the kernel floor to a105. The intake engine is A2. Publication requires the release lane and Michael's separate release go; remove this row only when the publication tag exists.",
+      "state": "declared-unpublished"
     },
     "dotmac-ai-operations": {
       "declared": "0.1.0a2",
@@ -162,6 +162,11 @@
       "reason": "ALLOCATED SUCCESSOR, NOT YET PUBLISHED. 0.1.0a22 carries the DELIVERY crash-safety, terminal-state retention and DELIVERY network-target fixes; published 0.1.0a21 (tag dotmac-integration-v0.1.0a21) remains immutable. This gap is NOT to be repaired by editing the version down. Remove this row in the a22 release-record change after the protected release-module run tags dotmac-integration-v0.1.0a22 from the exact merged revision and records its verification; allocation is not publication.",
       "state": "declared-unpublished"
     },
+    "dotmac-kernel": {
+      "declared": "0.1.0a112+dev",
+      "reason": "Unpublished source successor to verified 0.1.0a112. It adds the route page declarations (WebPage, WebSurfaceContribution.pages, page_title injection) and the status vocabulary registry (StatusVocabularySpec, status_of template global); no allocation, no migration. This row records source awaiting the protected Kernel release lifecycle and is not publication or adoption evidence. Remove only with the independently reviewed release record that publishes the next kernel version.",
+      "state": "declared-unpublished"
+    },
     "dotmac-positioning": {
       "declared": "0.2.0a2",
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. 0.2.0a1 is the last published and tagged version (dotmac-positioning-v0.2.0a1) and its released po_0001 bytes are unchanged. 0.2.0a2 adds po_0002_observation_holds: neutral retention holds on observations, honoured by prune_observations, so a product-owned decision can pin evidence under an opaque reference without positioning learning what the reference means. No subject, address or business data enters positioning (ADR-0039). Hosted acceptance, authorized publication and install-back verification precede any adopter pin; this row authorizes no tag, adoption or production migration. Remove this row only through an oracle-backed release record for an authorized exact 0.2.0a2 publication, never by editing the declared version down.",
@@ -205,6 +210,11 @@
     "dotmac-template-studio": {
       "declared": "0.2.0a6+dev",
       "reason": "Unpublished source successor to verified 0.2.0a6. It adds context v2 declarations, save-time revision validation, a part-aware renderer and logic-less sections as library code only: no migration, no new dependency, no html column. This row records source awaiting a separately authorized allocation and verified publication record; it is not publication or adoption evidence and grants no release, adoption or deployment authority. Remove only with the independently verified release record.",
+      "state": "declared-unpublished"
+    },
+    "dotmac-ui": {
+      "declared": "0.1.0a9+dev",
+      "reason": "Unpublished source successor to verified 0.1.0a9. It adds the status_badge component and its compiled classes; no allocation. This row records source awaiting a separately authorized allocation and verified publication record and is not publication or adoption evidence. Remove only with the independently reviewed release record that publishes the next dotmac-ui version.",
       "state": "declared-unpublished"
     },
     "dotmac-usage": {
