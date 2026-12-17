@@ -1,7 +1,7 @@
 /*!
  * dotmac-ui — the DotMac shared UI design system.
  * UI contract version: 1
- * Package version:     0.1.0a9
+ * Package version:     0.1.0a9+dev
  * Accessibility:       WCAG 2.2 Level AA
  *
  * GENERATED FILE — do not edit by hand. The source of truth is
@@ -1193,6 +1193,18 @@
   flex: none;
   border-radius: var(--dmui-radius-full);
   background: var(--dmui-status-neutral-indicator);
+}
+
+.dmui-status-badge--neutral {
+  border-color: var(--dmui-status-neutral-border);
+  background: var(--dmui-status-neutral-surface);
+  color: var(--dmui-status-neutral-foreground);
+}
+
+.dmui-status-badge__label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dmui-status-badge--positive {
