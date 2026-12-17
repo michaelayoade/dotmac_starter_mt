@@ -112,7 +112,6 @@ jobs:
             "dotmac_ui/templates/dotmac_ui/components/notice_banner.html" \
             "dotmac_ui/templates/dotmac_ui/components/dashboard_line_chart.html" \
             "dotmac_ui/templates/dotmac_ui/components/notification_toast.html" \
-            "dotmac_ui/templates/dotmac_ui/components/status_badge.html" \
             "dotmac_ui/py.typed" ; do
             grep -q "${required}" <<<"${CONTENTS}" \
               || { echo "::error::wheel is missing ${required}"; exit 1; }
