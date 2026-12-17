@@ -1067,6 +1067,11 @@ def render_tailwind_preset(package_version: str) -> str:
 
 def render_manifest(package_version: str, stylesheet: str) -> str:
     """The published asset manifest. Deterministic; ends with a newline."""
+    # Git stores this text asset with LF even on Windows checkouts that use CRLF.
+    # The manifest describes the published wheel bytes, not the checkout EOLs.
+    table_columns = (
+        (static_dir() / TABLE_COLUMNS_RELPATH).read_bytes().replace(b"\r\n", b"\n")
+    )
     payload = {
         "name": "dotmac-ui",
         "version": package_version,
@@ -1081,10 +1086,8 @@ def render_manifest(package_version: str, stylesheet: str) -> str:
             },
             {
                 "path": TABLE_COLUMNS_RELPATH,
-                "bytes": len((static_dir() / TABLE_COLUMNS_RELPATH).read_bytes()),
-                "sha256": sha256(
-                    (static_dir() / TABLE_COLUMNS_RELPATH).read_bytes()
-                ).hexdigest(),
+                "bytes": len(table_columns),
+                "sha256": sha256(table_columns).hexdigest(),
             },
         ],
     }
