@@ -52,6 +52,12 @@ def _source_kernel_version() -> str:
     )["tool"]["poetry"]["version"]
 
 
+def _source_ui_version() -> str:
+    return tomllib.loads(
+        (PROJECT_ROOT / "packages/dotmac-ui/pyproject.toml").read_text(encoding="utf-8")
+    )["tool"]["poetry"]["version"]
+
+
 def _release_module_script():
     spec = importlib.util.spec_from_file_location("release_module", SCRIPT)
     assert spec is not None
@@ -602,12 +608,13 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     module_wheel = f"dotmac_brand_profiles-{module_version}-py3-none-any.whl"
     kernel_version = _source_kernel_version()
     kernel_wheel = f"dotmac_kernel-{kernel_version}-py3-none-any.whl"
+    ui_wheel = f"dotmac_ui-{_source_ui_version()}-py3-none-any.whl"
 
     dirs = {}
     for name, wheel in (
         ("module-dist", module_wheel),
         ("kernel-dist", kernel_wheel),
-        ("first-party-dist", "dotmac_ui-0.1.0a9-py3-none-any.whl"),
+        ("first-party-dist", ui_wheel),
     ):
         directory = tmp_path / name
         directory.mkdir()
@@ -649,7 +656,7 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     assert sorted(Path(arg).name for arg in wheels) == [
         module_wheel,
         kernel_wheel,
-        "dotmac_ui-0.1.0a9-py3-none-any.whl",
+        ui_wheel,
     ]
     assert provenance[1] == "-I"
     assert "direct_url.json" in provenance[3]
@@ -658,7 +665,7 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     assert recorded["schema"] == "SmokeDependencyWheels.v1"
     assert [w["filename"] for w in recorded["wheels"]] == [
         kernel_wheel,
-        "dotmac_ui-0.1.0a9-py3-none-any.whl",
+        ui_wheel,
     ]
     assert all(len(w["sha256"]) == 64 for w in recorded["wheels"])
 
@@ -938,9 +945,9 @@ def test_the_release_sequence_matches_the_kernel_workflow() -> None:
     assert "environment: registry-release" in source
     assert "download-artifact" in source, "publish must use the built bytes"
     assert "poetry build" in source
-    assert source.index("poetry build") < source.index(
-        "twine upload"
-    ), "the build must precede the upload in the same file order"
+    assert source.index("poetry build") < source.index("twine upload"), (
+        "the build must precede the upload in the same file order"
+    )
     # Publication happens once, in the publish job.
     assert source.count("twine upload") == 1
     # The tag is written only in the verify job, after registry verification,
