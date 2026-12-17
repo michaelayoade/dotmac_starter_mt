@@ -221,7 +221,7 @@ def test_rehearsal_2_fresh_reference_assembly(scratch_db: str) -> None:
     # both heads would appear").
     assert _versions(scratch_db) == {
         KERNEL_HEAD,
-        "a004_backfill_capability_grants",
+        "a005_table_column_preferences",
     }
     # RLS + grants correct: FORCE RLS on, the isolation policy present, and
     # app_user holds DML (a proxy for the full contract the migration verifies).
@@ -251,6 +251,13 @@ def _simulate_v08(url: str) -> None:
     # Branch-aware `assembly@base` removes only a001 — `kernel@head` no longer
     # collapses it now the kernel head (0008) has advanced past a001's pin.
     _stamp(url, "assembly@base")
+    # v0.8 predates staff table preferences. The forward migration must create
+    # this table; stamping a current schema without removing it would simulate
+    # a state v0.8 never had and make a005 fail with DuplicateTable.
+    eng = create_engine(url)
+    with eng.begin() as conn:
+        conn.execute(text("DROP TABLE table_column_preferences"))
+    eng.dispose()
     assert _table_exists(url, "custom_field_definitions")
     # kernel@head is now 0011 (relay leasing added atop 0010 entitlements),
     # but a001 is un-recorded — the "table present, a001 not recorded" state adoption
@@ -287,7 +294,7 @@ def test_rehearsal_3_existing_v08_adoption(scratch_db: str) -> None:
     _upgrade(scratch_db, "heads")
     assert _versions(scratch_db) == {
         KERNEL_HEAD,
-        "a004_backfill_capability_grants",
+        "a005_table_column_preferences",
     }
     # Data survived untouched.
     assert _q(scratch_db, "SELECT count(*) FROM custom_field_definitions") == 1
@@ -355,20 +362,30 @@ def test_rehearsal_5_destructive_downgrade_guard(scratch_db: str, monkeypatch) -
     assert _table_exists(scratch_db, "custom_field_definitions")
     assert _table_exists(scratch_db, "tenant_applied_licences")
     assert _table_exists(scratch_db, "tenant_revocation_lists")
+    assert _table_exists(scratch_db, "table_column_preferences")
 
     # Without the authorization flags: refuses (RuntimeError), tables intact.
-    # a003 (revocation lists) guards its drop first in the downgrade path, then
-    # a002 (applied licences) — both share the LICENCE flag, since dropping
+    # a005 first guards saved table choices. Once authorized, a003 (revocation
+    # lists) guards its drop, then a002 (applied licences). Both share the
+    # LICENCE flag, since dropping
     # either re-opens a licensing hole and it is one operator decision — then
     # a001 guards custom_field_definitions behind its own flag.
     monkeypatch.delenv("DOTMAC_ALLOW_DESTRUCTIVE_CF_DOWNGRADE", raising=False)
     monkeypatch.delenv("DOTMAC_ALLOW_DESTRUCTIVE_LICENCE_DOWNGRADE", raising=False)
+    monkeypatch.delenv(
+        "DOTMAC_ALLOW_DESTRUCTIVE_TABLE_PREFERENCES_DOWNGRADE", raising=False
+    )
     with pytest.raises(RuntimeError):
         _downgrade(scratch_db, "assembly@base")
     assert _table_exists(scratch_db, "custom_field_definitions")
     assert _table_exists(scratch_db, "tenant_applied_licences")
     assert _table_exists(scratch_db, "tenant_revocation_lists")
-    assert "a004_backfill_capability_grants" in _versions(scratch_db)
+    assert _table_exists(scratch_db, "table_column_preferences")
+    assert "a005_table_column_preferences" in _versions(scratch_db)
+
+    monkeypatch.setenv("DOTMAC_ALLOW_DESTRUCTIVE_TABLE_PREFERENCES_DOWNGRADE", "1")
+    with pytest.raises(RuntimeError):
+        _downgrade(scratch_db, "assembly@base")
 
     # Licence drops authorized alone: a001 still refuses; the CF table survives.
     monkeypatch.setenv("DOTMAC_ALLOW_DESTRUCTIVE_LICENCE_DOWNGRADE", "1")
@@ -376,12 +393,13 @@ def test_rehearsal_5_destructive_downgrade_guard(scratch_db: str, monkeypatch) -
         _downgrade(scratch_db, "assembly@base")
     assert _table_exists(scratch_db, "custom_field_definitions")
 
-    # With both flags (approved runbook): drops both.
+    # With all three flags (approved runbook): drops the durable tables.
     monkeypatch.setenv("DOTMAC_ALLOW_DESTRUCTIVE_CF_DOWNGRADE", "1")
     _downgrade(scratch_db, "assembly@base")
     assert not _table_exists(scratch_db, "custom_field_definitions")
     assert not _table_exists(scratch_db, "tenant_applied_licences")
     assert not _table_exists(scratch_db, "tenant_revocation_lists")
+    assert not _table_exists(scratch_db, "table_column_preferences")
     # The kernel column is untouched.
     assert _column_exists(scratch_db, "parties", "custom_fields")
 
@@ -392,9 +410,9 @@ def test_rehearsal_5_destructive_downgrade_guard(scratch_db: str, monkeypatch) -
 
 
 def test_rehearsal_6_runtime_rollback(scratch_db: str) -> None:
-    # New code deployed: the assembly head (a002, subsuming a001) recorded.
+    # New code deployed: the current assembly head is recorded.
     _upgrade(scratch_db, "heads")
-    assert "a004_backfill_capability_grants" in _versions(scratch_db)
+    assert "a005_table_column_preferences" in _versions(scratch_db)
 
     # NEGATIVE CONTROL: the old v0.8 migrator (kernel-only version_locations,
     # no assembly scripts) run against this database — reproduces the real
@@ -440,7 +458,7 @@ def test_rehearsal_7_expected_heads_per_lineage() -> None:
     # the invariant — a second head inside ONE lineage would be the real defect.
     assert heads == {
         KERNEL_HEAD,
-        "a004_backfill_capability_grants",
+        "a005_table_column_preferences",
         "ts_0005_layout_slug",
         "tk_0001_tickets",
     }, f"unexpected head set: {heads}"
@@ -457,7 +475,7 @@ def test_rehearsal_7_expected_heads_per_lineage() -> None:
     module_head = script.get_revision("template_studio@head")
     ticketing_head = script.get_revision("ticketing@head")
     assert kernel_head.revision == KERNEL_HEAD
-    assert assembly_head.revision == "a004_backfill_capability_grants"
+    assert assembly_head.revision == "a005_table_column_preferences"
     assert module_head.revision == "ts_0005_layout_slug"
     assert ticketing_head.revision == "tk_0001_tickets"
 

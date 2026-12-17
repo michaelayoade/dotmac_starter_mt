@@ -170,7 +170,8 @@ def test_the_real_repo_composes() -> None:
     # 44 -> 45 (unreleased): `0035_outbox_typed_claim` on the kernel lineage.
     # 45 -> 46 (unreleased): `0036_typed_claim_grant` on the kernel lineage.
     # 46 -> 47 (unreleased): `0037_definer_search_path_pg_temp` on the kernel lineage.
-    assert len(report.revisions) == 47
+    # 47 -> 48: assembly-owned table-column preferences.
+    assert len(report.revisions) == 48
     owners = {a["owner"] for a in report.attribution.values()}
     assert owners == {"kernel", "assembly", "template_studio", "ticketing"}
 
@@ -522,7 +523,7 @@ def test_rejects_module_ddl_hidden_in_a_local_helper(tmp_path: Path) -> None:
         location,
         body="    _create_invoices()",
         extra=(
-            "\n\ndef _create_invoices() -> None:\n" '    op.create_table("invoices")\n'
+            '\n\ndef _create_invoices() -> None:\n    op.create_table("invoices")\n'
         ),
     )
     report = _gate(location)

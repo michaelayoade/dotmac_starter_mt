@@ -72,7 +72,7 @@
 <thead>
     <tr class="border-b border-slate-200 dark:border-slate-700">
         {% for col in columns %}
-        <th scope="col" class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 {{ col.class if col.class else '' }}">
+        <th scope="col" class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 {{ col.class if col.class else '' }}"{% if col.key %} data-dmui-column="{{ col.key }}"{% endif %}{% if col.initial_hidden %} hidden{% endif %}>
             {{ col.label }}
         </th>
         {% endfor %}
@@ -151,6 +151,27 @@
     </div>
 </div>
 {% endif %}
+{% endmacro %}
+
+{# One page-number contract for server-rendered staff tables. The route owns
+   filtering and row selection; request.url preserves active query filters. #}
+{% macro table_page_navigation(request, page, total_pages, total, page_size, label="items", target=none) %}
+{% set first = (page - 1) * page_size + 1 if total and page <= total_pages else 0 %}
+{% set last = [page * page_size, total] | min if first else 0 %}
+<nav aria-label="{{ label | capitalize }} pagination" style="display:flex;align-items:center;justify-content:space-between;gap:var(--dmui-space-sm);padding:var(--dmui-space-sm) var(--dmui-space-md);border-top:1px solid var(--dmui-border-subtle);font-size:var(--dmui-font-size-sm);color:var(--dmui-text-secondary);">
+  <span>Showing {{ first }}–{{ last }} of {{ total }} {{ label }}</span>
+  <span style="display:flex;align-items:center;gap:var(--dmui-space-xs);">
+    {% if page > 1 %}
+    {% set previous = request.url.include_query_params(page=[page - 1, total_pages] | min) %}
+    <a href="{{ previous }}" {% if target %}hx-get="{{ previous }}" hx-target="{{ target }}" hx-push-url="true"{% endif %} aria-label="Previous page" style="color:var(--dmui-action-primary-default);">Previous</a>
+    {% endif %}
+    <span>Page {{ page }} of {{ total_pages }}</span>
+    {% if page < total_pages %}
+    {% set following = request.url.include_query_params(page=page + 1) %}
+    <a href="{{ following }}" {% if target %}hx-get="{{ following }}" hx-target="{{ target }}" hx-push-url="true"{% endif %} aria-label="Next page" style="color:var(--dmui-action-primary-default);">Next</a>
+    {% endif %}
+  </span>
+</nav>
 {% endmacro %}
 
 {# Full list pagination: summary, rows-per-page, compact page numbers.

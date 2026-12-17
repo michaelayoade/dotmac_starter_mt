@@ -11,7 +11,10 @@
   {{ ui.heading("Import settings") }}
   {{ ui.error_box(error) }}
   {% if plan %}
+
   <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
+    <thead><tr><th scope="col">Setting</th><th scope="col">Status</th><th scope="col">Change</th></tr></thead>
+    <tbody>
     {% for e in plan.entries %}
     <tr style="border-bottom:1px solid var(--dmui-border-default);">
       <td style="padding:var(--dmui-space-sm);"><code>{{ e.domain }}/{{ e.key }}</code></td>
@@ -19,6 +22,7 @@
       <td style="padding:var(--dmui-space-sm);"><code>{{ e.current | tojson }}</code> &rarr; <code>{{ e.new | tojson }}</code></td>
     </tr>
     {% endfor %}
+    </tbody>
   </table>
   {% endif %}
   <form method="post" action="{{ surface_url('import_submit') }}"

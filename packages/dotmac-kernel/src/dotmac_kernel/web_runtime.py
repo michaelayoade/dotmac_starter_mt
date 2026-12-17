@@ -125,6 +125,7 @@ def _context(
         ),
         stylesheets=stylesheets,
         ui_contract_version=registry.ui_contract_version,
+        scripts=getattr(request.app.state, "presentation_scripts", ()),
         login_path=registry.route_path(request, facet.code, facet.login_route),
         landing_path=registry.route_path(request, facet.code, facet.landing_route),
         logout_path=registry.route_path(request, facet.code, facet.logout_route),
@@ -352,10 +353,14 @@ def mount_web_surfaces(
     registry: WebSurfaceRegistry,
     enabled_modules: frozenset[str],
     stylesheets: tuple[str, ...] = (),
+    scripts: tuple[str, ...] = (),
+    table_preferences_prefix: str | None = None,
 ) -> None:
     """Mount the validated graph with one qualified name per browser route."""
 
     app.state.web_surface_registry = registry
+    app.state.presentation_scripts = scripts
+    app.state.table_preferences_prefix = table_preferences_prefix
     app.state.default_surface_context = SurfaceContext(
         facet="",
         shell="",
@@ -365,6 +370,7 @@ def mount_web_surfaces(
         navigation=(),
         stylesheets=stylesheets,
         ui_contract_version=registry.ui_contract_version,
+        scripts=scripts,
         login_path=None,
         landing_path=None,
         logout_path=None,

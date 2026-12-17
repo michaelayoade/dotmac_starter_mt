@@ -13,9 +13,9 @@ from uuid import UUID
 
 from dotmac_kernel.audit import AuditEvent
 from dotmac_kernel.models import Party, Tenant
-from dotmac_kernel.query import apply_pagination
+from dotmac_kernel.query import apply_pagination, escape_like
 from dotmac_kernel.settings_resolver import resolve
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.features.rbac.spec import AUDIT_RETENTION_DAYS
@@ -36,8 +36,34 @@ def _audit_retention_cutoff(db: Session, tenant: Tenant) -> datetime:
     return datetime.now(UTC) - timedelta(days=retention_days)
 
 
+def _audit_filters(
+    db: Session, tenant: Tenant, *, q: str | None, action: str | None
+) -> list:
+    clauses = [
+        AuditEvent.tenant_id == tenant.id,
+        AuditEvent.created_at >= _audit_retention_cutoff(db, tenant),
+    ]
+    if action:
+        clauses.append(AuditEvent.action == action)
+    if q:
+        needle = f"%{escape_like(q.strip())}%"
+        clauses.append(
+            or_(
+                AuditEvent.action.ilike(needle, escape="\\"),
+                AuditEvent.entity_type.ilike(needle, escape="\\"),
+            )
+        )
+    return clauses
+
+
 def list_audit_events(
-    db: Session, tenant: Tenant, *, limit: int, offset: int
+    db: Session,
+    tenant: Tenant,
+    *,
+    limit: int,
+    offset: int,
+    q: str | None = None,
+    action: str | None = None,
 ) -> list[AuditEvent]:
     # Bound by the tenant's `audit/retention_days` setting (Task 5). This is
     # a LISTING-time filter only — rows older than the retention window are
@@ -51,30 +77,28 @@ def list_audit_events(
     # web `/admin/audit` screen (`app/features/rbac/web.py`) call this SAME
     # function, so there is exactly one paginated-listing implementation for
     # audit events, not two that could drift.
-    cutoff = _audit_retention_cutoff(db, tenant)
     stmt = (
         select(AuditEvent)
-        .where(AuditEvent.tenant_id == tenant.id)
-        .where(AuditEvent.created_at >= cutoff)
-        .order_by(AuditEvent.created_at.desc())
+        .where(*_audit_filters(db, tenant, q=q, action=action))
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
     )
     stmt = apply_pagination(stmt, limit=limit, offset=offset)
     return list(db.scalars(stmt).all())
 
 
-def count_audit_events(db: Session, tenant: Tenant) -> int:
+def count_audit_events(
+    db: Session, tenant: Tenant, *, q: str | None = None, action: str | None = None
+) -> int:
     """Total row count for `list_audit_events`' retention-bounded filter —
     powers the `/admin/audit` screen's pagination (page X of Y), computed
     with the SAME `_audit_retention_cutoff` so the count and the page it
     describes can never disagree.
     """
-    cutoff = _audit_retention_cutoff(db, tenant)
     return (
         db.scalar(
             select(func.count())
             .select_from(AuditEvent)
-            .where(AuditEvent.tenant_id == tenant.id)
-            .where(AuditEvent.created_at >= cutoff)
+            .where(*_audit_filters(db, tenant, q=q, action=action))
         )
         or 0
     )

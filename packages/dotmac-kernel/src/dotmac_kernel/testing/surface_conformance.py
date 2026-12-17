@@ -144,6 +144,7 @@ def _build_spec(
     prefix: str,
     capability_provisions: Sequence[BrowserCapabilityProvision] | None,
     public_routes: Collection[WebRouteRef] = (),
+    packaged_template_dirs: Sequence[Path] = (),
 ) -> ProductAssemblySpec:
     facets: dict[str, set[str]] = {}
     capabilities: dict[tuple[str, int], BrowserCapabilityProvision] = {}
@@ -187,6 +188,7 @@ def _build_spec(
         ),
         browser_capabilities=tuple(capabilities.values()),
         surface_selection=SELECT_ALL,
+        packaged_template_dirs=packaged_template_dirs,
     )
 
 
@@ -206,6 +208,7 @@ def check_surface_conformance(
     capability_provisions: Sequence[BrowserCapabilityProvision] | None = None,
     spec_for_prefix: Callable[[str], ProductAssemblySpec] | None = None,
     public_routes: Collection[WebRouteRef] = (),
+    packaged_template_dirs: Sequence[Path] = (),
 ) -> ConformanceReport:
     """Return the report; ``violations`` is empty when the module conforms.
 
@@ -237,6 +240,7 @@ def check_surface_conformance(
         if ref[0] != manifest.code:
             violations.append(f"public route {ref!r} names another module")
     relative_by_prefix: dict[str, frozenset[tuple[str, str]]] = {}
+    composed_template_dirs: set[Path] = set()
 
     for prefix in prefixes:
         try:
@@ -244,9 +248,15 @@ def check_surface_conformance(
                 spec_for_prefix(prefix)
                 if spec_for_prefix is not None
                 else _build_spec(
-                    manifest, extras, prefix, capability_provisions, public_routes
+                    manifest,
+                    extras,
+                    prefix,
+                    capability_provisions,
+                    public_routes,
+                    packaged_template_dirs,
                 )
             )
+            composed_template_dirs.update(spec.packaged_template_dirs)
             app = create_app(spec)
         except Exception as exc:
             violations.append(f"[{prefix}] boot refused: {type(exc).__name__}: {exc}")
@@ -259,8 +269,7 @@ def check_surface_conformance(
         }
         for ref in sorted(public - declared_entries):
             violations.append(
-                f"[{prefix}] public route {ref!r} is not a declared facet "
-                "entry route"
+                f"[{prefix}] public route {ref!r} is not a declared facet entry route"
             )
         mounted: set[tuple[str, str]] = set()
         for surface in manifest.web_surfaces:
@@ -364,6 +373,10 @@ def check_surface_conformance(
                     delimiter="/",
                 ),
                 FileSystemLoader(str(TEMPLATES_DIR)),
+                *(
+                    FileSystemLoader(str(path))
+                    for path in sorted(composed_template_dirs)
+                ),
             ]
         ),
     )
@@ -462,6 +475,7 @@ def assert_surface_conformance(
     capability_provisions: Sequence[BrowserCapabilityProvision] | None = None,
     spec_for_prefix: Callable[[str], ProductAssemblySpec] | None = None,
     public_routes: Collection[WebRouteRef] = (),
+    packaged_template_dirs: Sequence[Path] = (),
 ) -> ConformanceReport:
     """Raise :class:`SurfaceConformanceError` listing every violation."""
     report = check_surface_conformance(
@@ -471,6 +485,7 @@ def assert_surface_conformance(
         capability_provisions=capability_provisions,
         spec_for_prefix=spec_for_prefix,
         public_routes=public_routes,
+        packaged_template_dirs=packaged_template_dirs,
     )
     if report.violations:
         raise SurfaceConformanceError(

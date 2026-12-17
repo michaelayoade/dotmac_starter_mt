@@ -51,6 +51,36 @@ host's Jinja loader and import from the namespaced path:
 Jinja remains the host's dependency; installing `dotmac-ui` does not install a
 template engine.
 
+For a main record list, load `dotmac_ui.table_columns_url()` as a deferred
+script and give the picker and table the same stable key. The host supplies an
+explicit catalog of approved fields and the corresponding header and row cells
+in catalog order. Include fields outside the initial five business fields:
+
+```jinja
+{% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+{{ table_column_picker("customer-invoices", columns=[
+  {"key": "number", "label": "Invoice", "defaultVisible": true},
+  {"key": "amount", "label": "Amount", "defaultVisible": true},
+  {"key": "due", "label": "Due date"},
+  {"key": "actions", "label": "Actions", "kind": "actions"},
+]) }}
+<table data-dmui-table="customer-invoices">
+  <thead><tr><th data-dmui-column="number">Invoice</th>
+    <th data-dmui-column="amount">Amount</th>
+    <th data-dmui-column="due" hidden>Due date</th>
+    <th data-dmui-column="actions">Actions</th></tr></thead>
+  <tbody>...matching cells in the same order, including hidden due cells...</tbody>
+</table>
+```
+
+The host filters the catalog and row values by its permissions before rendering.
+The picker never requests arbitrary database columns. `selection` and `actions`
+are fixed `kind` values, always shown, and excluded from the five business field
+default. The user can reveal further approved fields and reorder fields with
+keyboard focusable Move up/Move down buttons. The stored ordered key list keeps
+visibility and order across navigation and HTMX swaps. The host owns querying,
+filtering, pagination, and authorization.
+
 The provider-neutral map frame is also inert template data:
 
 ```jinja

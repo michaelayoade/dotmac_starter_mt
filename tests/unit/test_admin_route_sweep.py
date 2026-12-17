@@ -294,6 +294,17 @@ def test_non_admitted_cookie_gets_403_not_200_or_500(
     )
 
 
+def test_table_column_read_rejects_a_non_staff_cookie(
+    sweep_client: TestClient, non_admin_cookie: str
+) -> None:
+    response = sweep_client.get(
+        "/admin/table-columns/admin-parties-table",
+        cookies={"access_token": non_admin_cookie},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403
+
+
 def test_sweep_covers_at_least_one_route_per_admin_feature() -> None:
     """Guards against the parametrize list silently going empty (e.g. a
     refactor that changes every route's prefix away from `/admin`) — a
@@ -302,6 +313,7 @@ def test_sweep_covers_at_least_one_route_per_admin_feature() -> None:
     prefixes so a missing one is loud.
     """
     routes = _admin_mutating_routes()
+    assert ("POST", "/admin/table-columns/{table_key}") in routes
     prefixes = {
         "/admin/parties",
         "/admin/access",

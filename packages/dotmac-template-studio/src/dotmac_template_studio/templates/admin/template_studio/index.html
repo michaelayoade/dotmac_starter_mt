@@ -43,6 +43,12 @@
   </a>
 </div>
 
+<form method="get" action="{{ surface_url('list') }}" hx-get="{{ surface_url('list') }}" hx-target="#templates-table" hx-push-url="true" style="display:flex;flex-wrap:wrap;gap:var(--dmui-space-sm);margin-bottom:var(--dmui-space-md);">
+  <label>Search templates <input type="search" name="q" value="{{ q }}" maxlength="200" placeholder="Name or slug" style="padding:var(--dmui-space-xs);border:1px solid var(--dmui-border-default);border-radius:var(--dmui-radius-md);"></label>
+  <label>Channel <input type="text" name="channel" value="{{ channel }}" maxlength="20" placeholder="All channels" style="padding:var(--dmui-space-xs);border:1px solid var(--dmui-border-default);border-radius:var(--dmui-radius-md);"></label>
+  <button type="submit" style="padding:var(--dmui-space-xs) var(--dmui-space-md);background:var(--dmui-action-primary-default);color:var(--dmui-action-primary-on);border:0;border-radius:var(--dmui-radius-md);">Apply</button>
+</form>
+
 <div id="templates-table">
   {% include "template_studio/admin/template_studio/_templates_table.html" %}
 </div>

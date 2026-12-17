@@ -40,6 +40,7 @@ from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 from app.assembly import assembly
+from app.features.auth import models as auth_models  # noqa: F401
 from app.features.custom_fields import (
     models as custom_fields,  # noqa: F401  (register CustomFieldDefinition)
 )

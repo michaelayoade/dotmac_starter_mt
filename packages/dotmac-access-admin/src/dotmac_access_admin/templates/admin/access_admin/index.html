@@ -1,5 +1,6 @@
 {# User list. Context: users, q, page, total_pages. #}
 {% extends surface.shell or "layouts/admin.html" %}
+{% from "components/table_macros.html" import table_page_navigation %}
 
 {% block admin_content %}
 <h1 style="font-size:var(--dmui-font-size-xl); font-weight:var(--dmui-font-weight-semibold); color:var(--dmui-text-primary); margin-bottom:var(--dmui-space-lg);">Users and access</h1>
@@ -11,8 +12,10 @@
   <input type="search" name="q" value="{{ q }}" placeholder="Search name or email" style="padding:var(--dmui-space-xs) var(--dmui-space-sm); border:1px solid var(--dmui-border-default); border-radius:var(--dmui-radius-md); background:var(--dmui-surface-primary); color:var(--dmui-text-primary);">
   <button type="submit" style="border-radius:var(--dmui-radius-lg); background:var(--dmui-action-primary-default); color:var(--dmui-action-primary-on); padding:var(--dmui-space-xs) var(--dmui-space-md); border:none; font-size:var(--dmui-font-size-sm); cursor:pointer;">Search</button>
 </form>
-<table style="width:100%; font-size:var(--dmui-font-size-sm);">
-  <thead><tr><th align="left">Name</th><th align="left">Email</th><th align="left">Roles</th><th align="left">Status</th></tr></thead>
+{% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+{{ table_column_picker("admin-access-admin-index", columns=[{"key":"name","label":"Name","defaultVisible":true},{"key":"email","label":"Email","defaultVisible":true},{"key":"roles","label":"Roles","defaultVisible":true},{"key":"status","label":"Status","defaultVisible":true},{"key":"first_name","label":"First name","defaultVisible":true},{"key":"last_name","label":"Last name"},{"key":"id","label":"Party ID"}]) }}
+<table data-dmui-table="admin-access-admin-index" style="width:100%; font-size:var(--dmui-font-size-sm);">
+  <thead><tr><th data-dmui-column="name" align="left">Name</th><th data-dmui-column="email" align="left">Email</th><th data-dmui-column="roles" align="left">Roles</th><th data-dmui-column="status" align="left">Status</th><th data-dmui-column="first_name" align="left">First name</th><th data-dmui-column="last_name" align="left" hidden>Last name</th><th data-dmui-column="id" align="left" hidden>Party ID</th></tr></thead>
   <tbody>
   {% for u in users %}
     <tr>
@@ -20,11 +23,14 @@
       <td>{{ u.email or '' }}</td>
       <td>{{ u.roles | join(', ') }}</td>
       <td>{% if u.is_active %}Active{% else %}Inactive{% endif %}</td>
+      <td>{{ u.first_name }}</td>
+      <td hidden>{{ u.last_name }}</td>
+      <td hidden>{{ u.id }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="4">No users.</td></tr>
+    <tr><td colspan="7">No users.</td></tr>
   {% endfor %}
   </tbody>
 </table>
-<p style="font-size:var(--dmui-font-size-xs);">Page {{ page }} of {{ total_pages }}</p>
+{{ table_page_navigation(request, page, total_pages, total, page_size, "users") }}
 {% endblock %}

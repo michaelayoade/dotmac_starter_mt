@@ -6,7 +6,10 @@
 <div style="max-width:60rem;">
   {{ ui.heading("History: " ~ (setting.label or setting.key)) }}
   {{ ui.error_box(error) }}
+
   <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
+    <thead><tr><th scope="col">Change</th><th scope="col">Before and after</th><th scope="col" data-dmui-default>Restore</th></tr></thead>
+    <tbody>
     {% for e in entries %}
     <tr style="border-bottom:1px solid var(--dmui-border-default);">
       <td style="padding:var(--dmui-space-sm);">{{ e.changed_at | local_datetime }}<br>{{ ui.badge(e.action) }}</td>
@@ -27,6 +30,7 @@
       </td>
     </tr>
     {% endfor %}
+    </tbody>
   </table>
   {{ ui.link(surface_url('domain', domain=setting.domain), "Back") }}
 </div>

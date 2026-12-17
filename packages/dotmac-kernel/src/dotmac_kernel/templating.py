@@ -247,6 +247,7 @@ def install_stylesheets(hrefs: Sequence[str]) -> None:
 templates.env.globals.setdefault("enabled_features", frozenset())
 templates.env.globals.setdefault("nav_items", ())
 templates.env.globals.setdefault("extra_stylesheets", ())
+templates.env.globals.setdefault("extra_scripts", ())
 
 
 @lru_cache(maxsize=256)
@@ -383,6 +384,7 @@ def render(
         ctx.setdefault("enabled_features", surface.enabled_modules)
         ctx.setdefault("nav_items", surface.navigation)
         ctx.setdefault("extra_stylesheets", surface.stylesheets)
+        ctx.setdefault("extra_scripts", surface.scripts)
     ctx.setdefault("csrf_token", getattr(request.state, "csrf_token", ""))
     branding = getattr(request.state, "branding", None)
     if branding is not None:

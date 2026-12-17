@@ -157,6 +157,7 @@ def index(
         "page": page,
         "total": total,
         "total_pages": total_pages,
+        "page_size": PAGE_SIZE,
     }
     if request.headers.get("HX-Request"):
         return render(request, "admin/parties/_table.html", context)

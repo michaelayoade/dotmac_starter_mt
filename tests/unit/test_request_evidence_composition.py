@@ -31,6 +31,7 @@ from dotmac_kernel.request_evidence import (
     current_evidence,
 )
 from dotmac_kernel.security import hash_password, hash_token
+from dotmac_ui import template_dir
 from fastapi import APIRouter, Depends
 
 
@@ -56,6 +57,7 @@ def assembled(monkeypatch, db):
     app = create_app(
         ProductAssemblySpec(
             name="request-owner-proof",
+            packaged_template_dirs=(template_dir(),),
             modules=(FeatureManifest(name="evidence_consumer", routers=(router,)),),
             # The probe route is an operator-plane API guarded by
             # require_platform_admin, declared as such.

@@ -1,7 +1,7 @@
 /*!
  * dotmac-ui — the DotMac shared UI design system.
  * UI contract version: 1
- * Package version:     0.1.0a9
+ * Package version:     0.1.0a10
  * Accessibility:       WCAG 2.2 Level AA
  *
  * GENERATED FILE — do not edit by hand. The source of truth is
@@ -1170,6 +1170,95 @@
   font-size: var(--dmui-font-size-lg);
   cursor: pointer;
 }
+
+.dmui-table-column-picker {
+  display: flex;
+  justify-content: flex-end;
+  margin-block: var(--dmui-space-sm);
+}
+.dmui-table-column-picker:not([data-dmui-ready]) { display: none; }
+.dmui-table-column-picker__details {
+  max-inline-size: 18rem;
+}
+.dmui-table-column-picker__trigger {
+  display: inline-flex;
+  cursor: pointer;
+  padding: var(--dmui-space-xs) var(--dmui-space-md);
+  border: 1px solid var(--dmui-border-default);
+  border-radius: var(--dmui-radius-md);
+  background: var(--dmui-surface-elevated);
+  color: var(--dmui-text-primary);
+  font-size: var(--dmui-font-size-sm);
+}
+.dmui-table-column-picker__trigger:focus-visible,
+.dmui-table-column-picker__checkbox:focus-visible,
+.dmui-table-column-picker__move:focus-visible,
+.dmui-table-column-picker__reset:focus-visible {
+  outline: 2px solid var(--dmui-focus-ring-color);
+  outline-offset: 2px;
+}
+.dmui-table-column-picker__options {
+  margin-block-start: var(--dmui-space-xs);
+  padding: var(--dmui-space-sm);
+  border: 1px solid var(--dmui-border-default);
+  border-radius: var(--dmui-radius-md);
+  background: var(--dmui-surface-elevated);
+  color: var(--dmui-text-primary);
+}
+.dmui-table-column-picker__legend {
+  font-size: var(--dmui-font-size-sm);
+  font-weight: var(--dmui-font-weight-semibold);
+}
+.dmui-table-column-picker__list {
+  display: grid;
+  gap: var(--dmui-space-xs);
+  max-block-size: 18rem;
+  overflow-y: auto;
+}
+.dmui-table-column-picker__option {
+  display: flex;
+  align-items: center;
+  gap: var(--dmui-space-xs);
+  cursor: pointer;
+  font-size: var(--dmui-font-size-sm);
+}
+.dmui-table-column-picker__option label { display:flex; align-items:center; gap:var(--dmui-space-xs); flex:1; }
+.dmui-table-column-picker__move { border:0; background:transparent; color:var(--dmui-action-primary-default); cursor:pointer; }
+.dmui-table-column-picker__move:disabled { opacity:.35; cursor:default; }
+.dmui-table-column-picker__checkbox {
+  accent-color: var(--dmui-action-primary-default);
+}
+.dmui-table-column-picker__name {
+  color: var(--dmui-text-secondary);
+}
+.dmui-table-column-picker__reset {
+  margin-block-start: var(--dmui-space-sm);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dmui-action-primary-default);
+  cursor: pointer;
+  font-size: var(--dmui-font-size-sm);
+}
+.dmui-table-column-picker__status {
+  display: block;
+  font-size: var(--dmui-font-size-xs);
+  color: var(--dmui-text-secondary);
+}
+.dmui-table-scroll {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+.dmui-table {
+  inline-size: 100%;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+}
+.dmui-table--wide {
+  min-inline-size: max(100%, 78rem);
+  table-layout: auto;
+}
+.dmui-table [hidden] { display: none !important; }
 
 @media (max-width: 55.999rem) {
   .dmui-dashboard-grid {

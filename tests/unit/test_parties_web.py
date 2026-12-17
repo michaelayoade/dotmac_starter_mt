@@ -36,6 +36,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.features.auth import table_preferences
 from app.features.auth.web import router as auth_web_router
 from app.features.parties.web import router as parties_web_router
 
@@ -182,6 +183,11 @@ def test_index_full_page_renders_shell_and_table(
     assert 'aria-current="page"' in resp.text
     assert "Ada Lovelace" in resp.text
     assert 'name="q"' in resp.text
+    assert 'data-dmui-table-picker="admin-parties-table"' in resp.text
+    assert 'data-dmui-table="admin-parties-table"' in resp.text
+    assert 'data-dmui-column="id"' in resp.text
+    assert "Party ID" in resp.text
+    assert 'data-dmui-table-scope="' in resp.text
 
 
 def test_index_htmx_request_returns_table_fragment_only(
@@ -198,8 +204,112 @@ def test_index_htmx_request_returns_table_fragment_only(
     )
     assert resp.status_code == 200
     assert "Ada Lovelace" in resp.text
+    assert 'data-dmui-table-picker="admin-parties-table"' in resp.text
     assert 'aria-label="Admin navigation"' not in resp.text  # no shell
     assert "<html" not in resp.text.lower()
+
+
+def test_table_columns_are_saved_for_the_authenticated_party(
+    web_client: TestClient,
+    provisioned_admin: dict,
+    db: Session,
+    tenant_row: Tenant,
+) -> None:
+    token = _login(web_client, provisioned_admin["email"])
+    url = "/admin/table-columns/admin-parties-table"
+    cookies = {"access_token": token}
+
+    before = web_client.get(url, cookies=cookies)
+    assert before.status_code == 200
+    assert before.json() == {"visible_columns": None}
+    assert before.headers["cache-control"] == "private, no-store"
+
+    saved = web_client.post(
+        url,
+        json={"visible_columns": ["id", "email", "name"]},
+        cookies=cookies,
+    )
+    assert saved.status_code == 200
+    assert saved.json() == {"visible_columns": ["id", "email", "name"]}
+
+    later = web_client.get(url, cookies=cookies)
+    assert later.status_code == 200
+    assert later.json() == {"visible_columns": ["id", "email", "name"]}
+
+    another = _make_person(db, tenant_row, "Another Admin", "another@example.com")
+    db.add(
+        UserCredential(
+            tenant_id=tenant_row.id,
+            party_id=another.id,
+            password_hash=hash_password(PASSWORD),
+        )
+    )
+    admin_role = db.query(Role).filter(Role.tenant_id == tenant_row.id).one()
+    db.add(
+        PartyRoleGrant(
+            tenant_id=tenant_row.id, party_id=another.id, role_id=admin_role.id
+        )
+    )
+    db.commit()
+    other_token = _login(web_client, "another@example.com")
+    other = web_client.get(url, cookies={"access_token": other_token})
+    assert other.status_code == 200
+    assert other.json() == {"visible_columns": None}
+
+
+def test_table_columns_refuse_invalid_keys(
+    web_client: TestClient, provisioned_admin: dict
+) -> None:
+    token = _login(web_client, provisioned_admin["email"])
+    response = web_client.post(
+        "/admin/table-columns/admin-parties-table",
+        json={"visible_columns": ["name", "name"]},
+        cookies={"access_token": token},
+    )
+    assert response.status_code == 400
+
+
+def test_table_columns_limit_distinct_keys_but_allow_updates(
+    web_client: TestClient,
+    provisioned_admin: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(table_preferences, "_MAX_TABLES_PER_PARTY", 2)
+    token = _login(web_client, provisioned_admin["email"])
+    cookies = {"access_token": token}
+
+    for key in ("table-one", "table-two"):
+        saved = web_client.post(
+            f"/admin/table-columns/{key}",
+            json={"visible_columns": ["name"]},
+            cookies=cookies,
+        )
+        assert saved.status_code == 200
+
+    refused = web_client.post(
+        "/admin/table-columns/table-three",
+        json={"visible_columns": ["name"]},
+        cookies=cookies,
+    )
+    assert refused.status_code == 400
+
+    updated = web_client.post(
+        "/admin/table-columns/table-one",
+        json={"visible_columns": ["email"]},
+        cookies=cookies,
+    )
+    assert updated.status_code == 200
+    assert updated.json() == {"visible_columns": ["email"]}
+
+
+def test_table_columns_require_an_authenticated_staff_party(
+    web_client: TestClient,
+) -> None:
+    response = web_client.get(
+        "/admin/table-columns/admin-parties-table", follow_redirects=False
+    )
+    assert response.status_code == 302
+    assert response.headers["location"].startswith("/admin/login?next=")
 
 
 def test_index_search_filters_by_display_name_or_email(

@@ -6,17 +6,20 @@
 
   Context: see admin/rbac/audit.html's docstring.
 #}
-{% from "components/table_macros.html" import table_header %}
+{% from "components/table_macros.html" import table_header, table_page_navigation %}
 {% from "dotmac_ui/components/empty_state.html" import empty_state %}
 
 <div class="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
-    <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
+    {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
+    {{ table_column_picker("admin-rbac-audit-table", columns=[{"key":"action","label":"Action","defaultVisible":true},{"key":"actor","label":"Actor","defaultVisible":true},{"key":"entity","label":"Entity","defaultVisible":true},{"key":"when","label":"When","defaultVisible":true},{"key":"details","label":"Details","defaultVisible":true},{"key":"id","label":"Event ID"}]) }}
+    <table data-dmui-table="admin-rbac-audit-table" class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
         {{ table_header([
-            {"label": "Action"},
-            {"label": "Actor"},
-            {"label": "Entity"},
-            {"label": "When"},
-            {"label": "Details"},
+            {"label": "Action", "key": "action"},
+            {"label": "Actor", "key": "actor"},
+            {"label": "Entity", "key": "entity"},
+            {"label": "When", "key": "when"},
+            {"label": "Details", "key": "details"},
+            {"label": "Event ID", "key": "id", "initial_hidden": true},
         ]) }}
         <tbody class="divide-y divide-slate-100 dark:divide-slate-700/50">
             {% for event in events %}
@@ -28,10 +31,11 @@
                 <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">
                     <pre class="whitespace-pre-wrap text-xs bg-slate-50 dark:bg-slate-900/40 rounded p-2 max-w-md overflow-x-auto">{{ event.details_json }}</pre>
                 </td>
+                <td class="px-4 py-3 text-sm" hidden>{{ event.id }}</td>
             </tr>
             {% else %}
             <tr>
-                <td colspan="5">
+                <td colspan="6">
                     {{ empty_state(title="No audit events found") }}
                 </td>
             </tr>
@@ -39,23 +43,5 @@
         </tbody>
     </table>
 
-    {% if total_pages > 1 %}
-    <div class="flex items-center justify-between px-4 py-3 border-t border-slate-200 dark:border-slate-700">
-        <p class="text-sm text-slate-500 dark:text-slate-400">Page {{ page }} of {{ total_pages }} ({{ total }} total)</p>
-        <div class="flex items-center gap-2">
-            {% if page > 1 %}
-            <button hx-get="/admin/audit?page={{ page - 1 }}"
-                    hx-target="#audit-table"
-                    hx-push-url="true"
-                    class="px-3 py-1.5 rounded-lg text-sm border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300">Previous</button>
-            {% endif %}
-            {% if page < total_pages %}
-            <button hx-get="/admin/audit?page={{ page + 1 }}"
-                    hx-target="#audit-table"
-                    hx-push-url="true"
-                    class="px-3 py-1.5 rounded-lg text-sm border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300">Next</button>
-            {% endif %}
-        </div>
-    </div>
-    {% endif %}
+    {{ table_page_navigation(request, page, total_pages, total, page_size, "audit events", "#audit-table") }}
 </div>

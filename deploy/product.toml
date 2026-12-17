@@ -83,7 +83,12 @@ command = ["alembic", "upgrade", "heads"]
 # for any product whose entry point is not Alembic-shaped.
 heads_command = ["alembic", "current"]
 owner_material = "MIGRATION_DATABASE_URL"
-expected_heads = ["a003"]
+expected_heads = [
+  "0037_definer_search_path_pg_temp",
+  "a005_table_column_preferences",
+  "tk_0001_tickets",
+  "ts_0005_layout_slug",
+]
 compatibility = "online"
 lock_timeout_seconds = 300
 lock_retries = 4

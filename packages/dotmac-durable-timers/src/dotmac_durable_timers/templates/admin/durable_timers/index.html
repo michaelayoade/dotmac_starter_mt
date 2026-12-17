@@ -35,7 +35,7 @@
 
 <div style="border:1px solid var(--dmui-border-default); border-radius:var(--dmui-radius-lg);
             background:var(--dmui-surface-elevated); overflow:hidden;">
-  {% if jobs %}
+
   <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
     <thead>
       <tr style="background:var(--dmui-surface-secondary); text-align:left;">
@@ -82,12 +82,8 @@
         </td>
       </tr>
       {% endfor %}
+      {% if not jobs %}<tr><td colspan="5" style="padding:var(--dmui-space-lg);color:var(--dmui-text-muted);">No installed module declares a job.</td></tr>{% endif %}
     </tbody>
   </table>
-  {% else %}
-  <p style="padding:var(--dmui-space-lg); color:var(--dmui-text-muted); font-size:var(--dmui-font-size-sm);">
-    No installed module declares a job.
-  </p>
-  {% endif %}
 </div>
 {% endblock %}

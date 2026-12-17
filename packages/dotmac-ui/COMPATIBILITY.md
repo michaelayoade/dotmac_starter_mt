@@ -58,9 +58,40 @@ deprecation cycle**.
 | `dotmac_ui.contract` | `UI_CONTRACT_VERSION`, `SUPPORTED_UI_CONTRACT_VERSIONS`, `TOKEN_PREFIX`, `CLASS_PREFIX`, `DATA_ATTRIBUTE_PREFIX`, `PUBLISHED_COMPONENT_CLASSES`, `THEME_ATTRIBUTE`, `DARK_THEME_SELECTORS`, `ACCESSIBILITY_TARGET` |
 | `dotmac_ui.tokens` | `DesignToken`, `TOKENS`, `TOKENS_BY_NAME`, `CATEGORIES`, `MODES`, `RAMP_STEPS`, `SEMANTIC_INTENTS`, `ACTION_INTENTS`, `ACTION_STATES`, `REDUCED_MOTION_DURATION`, `token`, `tokens_in`, `token_names`, `variable_names`, `css_variable`, `resolve_color`, `reference_target`, `declarations`, `iter_categories`, `COLOUR_CATEGORIES`, `CHANNEL_SUFFIX`, `colour_tokens`, `channel_variable` |
 | `dotmac_ui.theme` | `bootstrap_script`, `set_theme_script`, `THEME_STORAGE_KEY`, `THEME_VALUES`, `DEFAULT_THEME` (pre-paint theme selection; returns source, not a `<script>` tag, so the host owns the CSP nonce) |
-| `dotmac_ui.assets` | `static_dir`, `stylesheet_path`, `stylesheet_url`, `manifest_path`, `asset_manifest`, `asset_digest`, `STYLESHEET_RELPATH`, `MANIFEST_RELPATH`, `ASSET_NAMESPACE`, `DIGEST_LENGTH` |
+| `dotmac_ui.assets` | `static_dir`, `stylesheet_path`, `stylesheet_url`, `table_columns_url`, `manifest_path`, `asset_manifest`, `asset_digest`, `STYLESHEET_RELPATH`, `TABLE_COLUMNS_RELPATH`, `MANIFEST_RELPATH`, `ASSET_NAMESPACE`, `DIGEST_LENGTH` |
 | `dotmac_ui.a11y` | `ACCESSIBILITY_TARGET`, `TEXT_CONTRAST_MINIMUM`, `NON_TEXT_CONTRAST_MINIMUM`, `ContrastRequirement`, `ContrastFailure`, `CONTRAST_REQUIREMENTS`, `check_contrast`, `token_contrast`, `contrast_ratio`, `relative_luminance` |
-| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `component_classes` |
+| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `TABLE_COLUMN_PICKER`, `component_classes` |
+
+### Table column picker
+
+`TABLE_COLUMN_PICKER` publishes the inert
+`table_column_picker(table_id, label="Columns", columns=none)` macro. Existing
+two-positional-argument calls still render. They must add `columns=` to enable
+the picker: there is no header-derived catalog fallback. A host marks the
+matching table with `data-dmui-table` and loads `table_columns_url()`.
+
+`columns` is an ordered, permission-filtered list of `{key, label,
+defaultVisible?}` records. Stable `key` values are persisted. `kind: "selection"`
+and `kind: "actions"` mark fixed columns, excluded from the picker and from the
+five business field default. Supply a matching `data-dmui-column` on every
+header and one cell per catalog entry in every data row, in catalog order.
+Fields outside the default view still need host-rendered header and row cells;
+mark them `hidden` initially to avoid a flash. A single empty-state cell must
+span the full catalog width; the script adjusts its colspan to the current
+visible width. Keep pagination outside the table.
+
+The UI filters saved keys through the current catalog, preserves their saved
+order, and reorders headers and row cells together. Up/down buttons support
+keyboard reordering. The ordered visible key list uses browser local storage,
+scoped by the host's `data-dmui-table-scope` on `<body>` and table id. A host
+may set `data-dmui-table-preferences-prefix` on `<body>` to a same-origin
+authenticated JSON endpoint prefix; the script reads `GET <prefix><table_id>`
+and saves `POST <prefix><table_id>` with `visible_columns`. The existing array
+payload now carries order as well as visibility. The host supplies CSRF
+protection. Starter staff choices stay tenant and Party scoped; platform
+operators remain browser local. The script reruns after HTMX swaps. The host
+continues to own the allowed catalog, row values, search, pagination, query,
+and permission policy.
 
 The whole of that surface is also re-exported at the top level, and there is no
 DB-touching subset to keep out of it: `import dotmac_ui` has no side effect

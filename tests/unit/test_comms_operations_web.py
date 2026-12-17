@@ -137,6 +137,33 @@ def _bounce(db: Session, tenant: Tenant, address: str = "jane@example.com") -> N
     db.commit()
 
 
+def test_receipt_history_has_reachable_bounded_pages(
+    client: TestClient, db: Session, tenant_row: Tenant, admin: Party
+) -> None:
+    for number in range(26):
+        delivery.record_receipt(
+            db,
+            tenant_row.id,
+            channel="email",
+            address="jane@example.com",
+            provider="smtp",
+            status="accepted",
+            provider_message_id=f"page-{number}",
+        )
+    db.commit()
+    _login(client, "admin@example.com")
+
+    first = client.get("/admin/comms/receipts?channel=email&address=jane@example.com")
+    second = client.get(
+        "/admin/comms/receipts?channel=email&address=jane@example.com&page=2"
+    )
+    assert first.status_code == second.status_code == 200
+    assert "Showing 1\u201325 of 26 receipts" in first.text
+    assert "Showing 26\u201326 of 26 receipts" in second.text
+    assert "page=2" in first.text
+    assert "page=1" in second.text
+
+
 def _suppression_id(db: Session, tenant: Tenant, address: str = "jane@example.com"):
     row = service.get_suppression(db, tenant.id, channel="email", address=address)
     assert row is not None

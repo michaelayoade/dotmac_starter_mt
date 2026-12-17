@@ -242,7 +242,12 @@ def _evidence() -> CatalogEvidence:
         row_security=(RlsFact(table=TENANT_TABLE, enabled=True, forced=True),),
         extensions=(ExtensionFact(name="pgcrypto", version="1.3", schema="public"),),
         schemas=("public",),
-        migration_heads=("a003",),
+        migration_heads=(
+            "0037_definer_search_path_pg_temp",
+            "a005_table_column_preferences",
+            "tk_0001_tickets",
+            "ts_0005_layout_slug",
+        ),
         tablespaces=TablespaceDecision(kind="none"),
     )
 

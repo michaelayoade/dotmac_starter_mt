@@ -31,7 +31,7 @@ from dotmac_kernel.models import Party, Tenant
 from dotmac_kernel.templating import render
 from dotmac_kernel.web_deps import require_web_permission
 from dotmac_kernel.web_surfaces import surface_path
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
@@ -49,6 +49,7 @@ router = APIRouter(
 )
 
 _PKG_DIR = Path(__file__).resolve().parent
+PAGE_SIZE = 25
 
 
 def template_dir() -> Path:
@@ -71,14 +72,32 @@ def _version_views(values: Sequence[object]) -> tuple[VersionRead, ...]:
 @router.get("", name="list")
 def templates_index(
     request: Request,
+    q: str = Query(default="", max_length=200),
+    channel: str = Query(default="", max_length=20),
+    page: int = Query(default=1, ge=1),
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission("template_studio.templates.read")),
 ) -> HTMLResponse:
-    template_views = tuple(
-        _template_view(value) for value in service.list_templates(db, tenant.id)
+    q, channel = q.strip(), channel.strip()
+    rows, total = service.search_templates_page(
+        db,
+        tenant.id,
+        q=q or None,
+        channel=channel or None,
+        limit=PAGE_SIZE,
+        offset=(page - 1) * PAGE_SIZE,
     )
-    context: dict[str, object] = {"templates": template_views}
+    template_views = tuple(_template_view(value) for value in rows)
+    context: dict[str, object] = {
+        "templates": template_views,
+        "q": q,
+        "channel": channel,
+        "page": page,
+        "total": total,
+        "total_pages": max(1, -(-total // PAGE_SIZE)),
+        "page_size": PAGE_SIZE,
+    }
     if request.headers.get("HX-Request"):
         return render(
             request,

@@ -7,6 +7,7 @@
   the address is suppressed; never message bodies.
 #}
 {% extends "layouts/admin.html" %}
+{% from "components/table_macros.html" import table_page_navigation %}
 
 {% block admin_content %}
 {% include "admin/comms/_styles.html" %}
@@ -56,7 +57,7 @@
   {% endif %}
 
   <div class="comms-card">
-    {% if receipts %}
+
     <table class="comms-table">
       <thead>
         <tr>
@@ -77,11 +78,10 @@
           <td>{{ receipt.provider_message_id or "" }}</td>
         </tr>
         {% endfor %}
+        {% if not receipts %}<tr><td colspan="5" class="comms-empty">No receipts for this address.</td></tr>{% endif %}
       </tbody>
     </table>
-    {% else %}
-    <p class="comms-empty">No receipts for this address.</p>
-    {% endif %}
+    {{ table_page_navigation(request, page, total_pages, total, page_size, "receipts") }}
   </div>
   {% endif %}
 </div>

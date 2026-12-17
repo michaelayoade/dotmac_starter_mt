@@ -65,16 +65,26 @@ def _audit_rows(
 @router.get("/audit")
 def audit_index(
     request: Request,
+    q: str = Query(default="", max_length=200),
+    action: str = Query(default="", max_length=120),
     page: int = Query(default=1, ge=1),
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
 ) -> HTMLResponse:
+    q, action = q.strip(), action.strip()
     offset = (page - 1) * AUDIT_PAGE_SIZE
     events = rbac_service.list_audit_events(
-        db, tenant, limit=AUDIT_PAGE_SIZE, offset=offset
+        db,
+        tenant,
+        limit=AUDIT_PAGE_SIZE,
+        offset=offset,
+        q=q or None,
+        action=action or None,
     )
-    total = rbac_service.count_audit_events(db, tenant)
+    total = rbac_service.count_audit_events(
+        db, tenant, q=q or None, action=action or None
+    )
     total_pages = max(1, -(-total // AUDIT_PAGE_SIZE))
     actor_names = rbac_service.resolve_actor_display_names(
         db, tenant, (event.actor_party_id for event in events)
@@ -84,6 +94,9 @@ def audit_index(
         "page": page,
         "total": total,
         "total_pages": total_pages,
+        "page_size": AUDIT_PAGE_SIZE,
+        "q": q,
+        "action": action,
     }
     if request.headers.get("HX-Request"):
         return render(request, "admin/rbac/_audit_table.html", context)

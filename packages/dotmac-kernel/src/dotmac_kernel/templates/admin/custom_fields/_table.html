@@ -24,6 +24,7 @@
 {% from "dotmac_ui/components/empty_state.html" import empty_state %}
 
 <div class="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+
     <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
         {{ table_header([
             {"label": "Code"},
@@ -32,7 +33,7 @@
             {"label": "Required"},
             {"label": "Visibility"},
             {"label": "Status"},
-            {"label": "", "class": "text-right"},
+            {"label": "", "key": "actions", "class": "text-right"},
         ]) }}
         <tbody class="divide-y divide-slate-100 dark:divide-slate-700/50">
             {% for field in definitions %}

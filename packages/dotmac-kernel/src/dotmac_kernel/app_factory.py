@@ -1197,6 +1197,8 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
             registry=surface_registry,
             enabled_modules=frozenset(manifest.code for manifest in enabled_manifests),
             stylesheets=tuple(spec.stylesheets),
+            scripts=tuple(spec.scripts),
+            table_preferences_prefix=spec.table_preferences_prefix,
         )
 
     _validate_route_collisions(
