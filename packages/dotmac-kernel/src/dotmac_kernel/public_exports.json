@@ -1829,16 +1829,16 @@
     "dotmac_kernel.status_vocabulary": {
       "classification": "supported",
       "exports": [
-        "STATUS_TONES",
-        "UNKNOWN",
-        "UNKNOWN_CODE",
         "DuplicateStatusVocabularyError",
+        "STATUS_TONES",
         "StatusPresentation",
         "StatusState",
         "StatusVocabulariesNotInstalledError",
         "StatusVocabularyError",
         "StatusVocabularyRegistry",
         "StatusVocabularySpec",
+        "UNKNOWN",
+        "UNKNOWN_CODE",
         "UndeclaredStatusError",
         "UndeclaredStatusVocabularyError"
       ],
