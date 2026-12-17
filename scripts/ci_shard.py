@@ -27,6 +27,7 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -146,6 +147,10 @@ def _junit_cases(path: Path) -> int:
     return sum(1 for _ in ET.parse(path).iter("testcase"))  # noqa: S314 # nosec B314 - our own CI junit
 
 
+def _bases(nodes: list[str]) -> Counter[str]:
+    return Counter(node.split("[", 1)[0] for node in nodes)
+
+
 def gate(planned: Path, shard_dir: Path, lane: str) -> list[str]:
     """Return problems; empty means the shards ran exactly the planned set."""
     expected = _nodes(planned)
@@ -180,6 +185,12 @@ def gate(planned: Path, shard_dir: Path, lane: str) -> list[str]:
             )
     missing = sorted(set(expected) - set(seen))
     extra = sorted(set(seen) - set(expected))
+    # A parametrize id built from the clock (e.g. bytes of a zip made at import)
+    # differs between two collections of the SAME test. Accept an id mismatch
+    # only when every unmatched id on one side pairs with one on the other under
+    # the same test function, so a dropped test still fails.
+    if missing and extra and _bases(missing) == _bases(extra):
+        missing = extra = []
     if missing:
         problems.append(
             f"{len(missing)} node ids dropped by sharding, e.g. {missing[:3]}"

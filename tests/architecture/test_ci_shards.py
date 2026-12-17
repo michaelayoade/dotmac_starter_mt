@@ -213,3 +213,17 @@ def test_the_shard_make_target_runs_the_same_pytest_selection_as_test_integratio
     original = makefile.split("\ntest-integration:", 1)[1].split("\ntest:", 1)[0]
     for line in shard:
         assert line in original
+
+
+def test_the_gate_tolerates_a_clock_dependent_parametrize_id(tmp_path: Path) -> None:
+    drifted = [NODES[0], "tests/unit/test_a.py::test_2[x z]", NODES[2]]
+    plan, shards = _lane(tmp_path, NODES, [drifted[:2], drifted[2:]], [2, 1])
+    assert ci_shard.gate(plan, shards, "unit") == []
+
+
+def test_the_gate_still_fails_when_a_drifted_id_hides_a_dropped_test(
+    tmp_path: Path,
+) -> None:
+    drifted = [NODES[0], "tests/unit/test_a.py::test_2[x z]"]
+    plan, shards = _lane(tmp_path, NODES, [drifted, []], [2, 0])
+    assert any("dropped" in p for p in ci_shard.gate(plan, shards, "unit"))

@@ -1175,6 +1175,15 @@ jobs:
             identity-membership-cleanup-${{ matrix.shard }}.json
             identity-reference-catalog-${{ matrix.shard }}.json
             identity-reference-migrations-${{ matrix.shard }}.log
+      # The probe receipts live under RUNNER_TEMP, outside the workspace; in one
+      # artifact they would re-root every path, so they are retained separately.
+      - name: Retain the installed-wheel probe receipts (shard 1 builds them)
+        if: always() && matrix.shard == 1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kernel-identity-probes-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: |
             ${{ env.IDENTITY_PROBE_DIR }}/installed-identity.json
             ${{ env.LEARNING_PROBE_DIR }}/installed-learning-pair.json
             ${{ env.LEARNING_PROBE_DIR }}/source-expectation.json
