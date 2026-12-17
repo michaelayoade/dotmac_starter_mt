@@ -49,16 +49,17 @@
 
   <div class="comms-card">
     {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
-    {{ table_column_picker("admin-comms-suppressions") }}
+    {{ table_column_picker("admin-comms-suppressions", columns=[{"key":"address","label":"Address","defaultVisible":true},{"key":"channel","label":"Channel","defaultVisible":true},{"key":"scope","label":"Scope","defaultVisible":true},{"key":"reason","label":"Reason","defaultVisible":true},{"key":"since","label":"Since","defaultVisible":true},{"key":"id","label":"Suppression ID"},{"key":"actions","label":"Actions","kind":"actions"}]) }}
     <table data-dmui-table="admin-comms-suppressions" class="comms-table">
       <thead>
         <tr>
-          <th scope="col">Address</th>
-          <th scope="col">Channel</th>
-          <th scope="col">Scope</th>
-          <th scope="col">Reason</th>
-          <th scope="col">Since</th>
-          <th scope="col">Action</th>
+          <th data-dmui-column="address" scope="col">Address</th>
+          <th data-dmui-column="channel" scope="col">Channel</th>
+          <th data-dmui-column="scope" scope="col">Scope</th>
+          <th data-dmui-column="reason" scope="col">Reason</th>
+          <th data-dmui-column="since" scope="col">Since</th>
+          <th data-dmui-column="id" scope="col" hidden>Suppression ID</th>
+          <th data-dmui-column="actions" scope="col">Action</th>
         </tr>
       </thead>
       <tbody>
@@ -72,6 +73,7 @@
           <td>{{ row.scope }}</td>
           <td>{{ row.reason }}{% if row.note %} — {{ row.note }}{% endif %}</td>
           <td>{{ row.created_at | local_datetime }}</td>
+          <td hidden>{{ row.id }}</td>
           <td>
             {% if row.can_restore %}
             <form hx-post="{{ urls.restore_prefix }}{{ row.id }}/restore" class="comms-row" style="align-items:center;">
@@ -87,7 +89,7 @@
           </td>
         </tr>
         {% endfor %}
-        {% if not rows %}<tr><td colspan="6" class="comms-empty">No suppressions found.</td></tr>{% endif %}
+        {% if not rows %}<tr><td colspan="7" class="comms-empty">No suppressions found.</td></tr>{% endif %}
       </tbody>
     </table>
 

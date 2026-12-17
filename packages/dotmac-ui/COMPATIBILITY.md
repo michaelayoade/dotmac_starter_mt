@@ -64,25 +64,34 @@ deprecation cycle**.
 
 ### Table column picker
 
-`TABLE_COLUMN_PICKER` publishes the inert `table_column_picker(table_id,
-label)` macro. A host marks the matching table with `data-dmui-table` and loads
-the self-hosted `table_columns_url()` script. The component reads the table's
-rendered headers as its available columns; a host can set `data-dmui-column`
-and `data-dmui-label` on headers when labels are repeated or changed. Mark a
-column with `data-dmui-default` to prioritize it in the initial view; empty
-and Action/Actions/Set/Restore headers receive that priority automatically.
-Every column is selectable.
+`TABLE_COLUMN_PICKER` publishes the inert
+`table_column_picker(table_id, label="Columns", columns=none)` macro. Existing
+two-positional-argument calls still render. They must add `columns=` to enable
+the picker: there is no header-derived catalog fallback. A host marks the
+matching table with `data-dmui-table` and loads `table_columns_url()`.
 
-Up to five columns total are shown by default. Selecting more than five
-enables horizontal scrolling. Choices use browser local storage,
-scoped by the host's `data-dmui-table-scope` on `<body>` and the table id. A
-host may set `data-dmui-table-preferences-prefix` on `<body>` to a same-origin
+`columns` is an ordered, permission-filtered list of `{key, label,
+defaultVisible?}` records. Stable `key` values are persisted. `kind: "selection"`
+and `kind: "actions"` mark fixed columns, excluded from the picker and from the
+five business field default. Supply a matching `data-dmui-column` on every
+header and one cell per catalog entry in every data row, in catalog order.
+Fields outside the default view still need host-rendered header and row cells;
+mark them `hidden` initially to avoid a flash. A single empty-state cell must
+span the full catalog width; the script adjusts its colspan to the current
+visible width. Keep pagination outside the table.
+
+The UI filters saved keys through the current catalog, preserves their saved
+order, and reorders headers and row cells together. Up/down buttons support
+keyboard reordering. The ordered visible key list uses browser local storage,
+scoped by the host's `data-dmui-table-scope` on `<body>` and table id. A host
+may set `data-dmui-table-preferences-prefix` on `<body>` to a same-origin
 authenticated JSON endpoint prefix; the script reads `GET <prefix><table_id>`
-and saves `POST <prefix><table_id>` with `visible_columns`. The host supplies
-CSRF protection. The starter's staff portal uses this seam to synchronize
-preferences across devices; its platform operator tables remain browser local.
-The script reruns after HTMX swaps. It does not alter the host's search,
-filter, pagination, data query, or permission policy.
+and saves `POST <prefix><table_id>` with `visible_columns`. The existing array
+payload now carries order as well as visibility. The host supplies CSRF
+protection. Starter staff choices stay tenant and Party scoped; platform
+operators remain browser local. The script reruns after HTMX swaps. The host
+continues to own the allowed catalog, row values, search, pagination, query,
+and permission policy.
 
 The whole of that surface is also re-exported at the top level, and there is no
 DB-touching subset to keep out of it: `import dotmac_ui` has no side effect

@@ -6,15 +6,17 @@
 <div style="border:1px solid var(--dmui-border-default); border-radius:var(--dmui-radius-lg);
             background:var(--dmui-surface-elevated); overflow:hidden;">
   {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
-  {{ table_column_picker("admin-template-studio-templates-table") }}
+  {{ table_column_picker("admin-template-studio-templates-table", columns=[{"key":"name","label":"Name","defaultVisible":true},{"key":"channel","label":"Channel","defaultVisible":true},{"key":"slug","label":"Slug","defaultVisible":true},{"key":"published","label":"Published","defaultVisible":true},{"key":"updated","label":"Updated","defaultVisible":true},{"key":"context","label":"Context"},{"key":"description","label":"Description"}]) }}
   <table data-dmui-table="admin-template-studio-templates-table" style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
     <thead>
       <tr style="background:var(--dmui-surface-secondary); text-align:left;">
-        <th style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Name</th>
-        <th style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Channel</th>
-        <th style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Slug</th>
-        <th style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Published</th>
-        <th style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Updated</th>
+        <th data-dmui-column="name" style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Name</th>
+        <th data-dmui-column="channel" style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Channel</th>
+        <th data-dmui-column="slug" style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Slug</th>
+        <th data-dmui-column="published" style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Published</th>
+        <th data-dmui-column="updated" style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-secondary); font-weight:var(--dmui-font-weight-medium);">Updated</th>
+        <th data-dmui-column="context" hidden style="padding:var(--dmui-space-sm) var(--dmui-space-md);">Context</th>
+        <th data-dmui-column="description" hidden style="padding:var(--dmui-space-sm) var(--dmui-space-md);">Description</th>
       </tr>
     </thead>
     <tbody>
@@ -46,9 +48,11 @@
         <td style="padding:var(--dmui-space-sm) var(--dmui-space-md); color:var(--dmui-text-muted);">
           {{ template.updated_at | local_datetime }}
         </td>
+        <td hidden style="padding:var(--dmui-space-sm) var(--dmui-space-md);">{{ template.context }}</td>
+        <td hidden style="padding:var(--dmui-space-sm) var(--dmui-space-md);">{{ template.description or "—" }}</td>
       </tr>
       {% endfor %}
-      {% if not templates %}<tr><td colspan="5" style="padding:var(--dmui-space-lg);color:var(--dmui-text-muted);">No templates found.</td></tr>{% endif %}
+      {% if not templates %}<tr><td colspan="7" style="padding:var(--dmui-space-lg);color:var(--dmui-text-muted);">No templates found.</td></tr>{% endif %}
     </tbody>
   </table>
   {{ table_page_navigation(request, page, total_pages, total, page_size, "templates", "#templates-table") }}

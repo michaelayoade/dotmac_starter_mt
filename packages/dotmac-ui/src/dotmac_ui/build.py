@@ -806,6 +806,7 @@ def _components_block() -> str:
             "}",
             ".dmui-table-column-picker__trigger:focus-visible,",
             ".dmui-table-column-picker__checkbox:focus-visible,",
+            ".dmui-table-column-picker__move:focus-visible,",
             ".dmui-table-column-picker__reset:focus-visible {",
             f"{_INDENT}outline: 2px solid var({TOKEN_PREFIX}focus-ring-color);",
             f"{_INDENT}outline-offset: 2px;",
@@ -835,6 +836,15 @@ def _components_block() -> str:
             f"{_INDENT}cursor: pointer;",
             f"{_INDENT}font-size: var({TOKEN_PREFIX}font-size-sm);",
             "}",
+            (
+                ".dmui-table-column-picker__option label { display:flex; "
+                "align-items:center; gap:var(--dmui-space-xs); flex:1; }"
+            ),
+            (
+                ".dmui-table-column-picker__move { border:0; background:transparent; "
+                "color:var(--dmui-action-primary-default); cursor:pointer; }"
+            ),
+            ".dmui-table-column-picker__move:disabled { opacity:.35; cursor:default; }",
             ".dmui-table-column-picker__checkbox {",
             f"{_INDENT}accent-color: var({TOKEN_PREFIX}action-primary-default);",
             "}",

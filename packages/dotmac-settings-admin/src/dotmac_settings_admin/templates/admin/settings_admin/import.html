@@ -11,9 +11,8 @@
   {{ ui.heading("Import settings") }}
   {{ ui.error_box(error) }}
   {% if plan %}
-  {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
-  {{ table_column_picker("admin-settings-admin-import") }}
-  <table data-dmui-table="admin-settings-admin-import" style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
+
+  <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
     <thead><tr><th scope="col">Setting</th><th scope="col">Status</th><th scope="col">Change</th></tr></thead>
     <tbody>
     {% for e in plan.entries %}

@@ -11,12 +11,15 @@
 
 <div class="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
     {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
-    {{ table_column_picker("admin-parties-table") }}
+    {{ table_column_picker("admin-parties-table", columns=[{"key":"name","label":"Name","defaultVisible":true},{"key":"type","label":"Type","defaultVisible":true},{"key":"email","label":"Email","defaultVisible":true},{"key":"status","label":"Status","defaultVisible":true},{"key":"created","label":"Created","defaultVisible":true},{"key":"id","label":"Party ID"},{"key":"actions","label":"Actions","kind":"actions"}]) }}
     <table data-dmui-table="admin-parties-table" class="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
         {{ table_header([
-            {"label": "Name"},
-            {"label": "Type"},
-            {"label": "Email"},
+            {"label": "Name", "key": "name"},
+            {"label": "Type", "key": "type"},
+            {"label": "Email", "key": "email"},
+            {"label": "Status", "key": "status"},
+            {"label": "Created", "key": "created"},
+            {"label": "Party ID", "key": "id", "initial_hidden": true},
             {"label": "", "key": "actions", "class": "text-right"},
         ]) }}
         <tbody class="divide-y divide-slate-100 dark:divide-slate-700/50">
@@ -29,6 +32,9 @@
                     {{ "Person" if party.party_type.value == "person" else "Organization" }}
                 </td>
                 <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">{{ party.email or "—" }}</td>
+                <td class="px-4 py-3 text-sm">{{ "Active" if party.is_active else "Inactive" }}</td>
+                <td class="px-4 py-3 text-sm">{{ party.created_at | local_datetime }}</td>
+                <td class="px-4 py-3 text-sm" hidden>{{ party.id }}</td>
                 <td class="px-4 py-3 text-right">
                     {{ action_buttons(
                         detail_url="/admin/parties/" ~ party.id,
@@ -40,7 +46,7 @@
             </tr>
             {% else %}
             <tr>
-                <td colspan="4">
+                <td colspan="7">
                     {{ empty_state(title="No parties found", action_label="New Party", action_url="/admin/parties/create") }}
                 </td>
             </tr>

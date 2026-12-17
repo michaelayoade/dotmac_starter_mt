@@ -13,9 +13,9 @@
   <button type="submit" style="border-radius:var(--dmui-radius-lg); background:var(--dmui-action-primary-default); color:var(--dmui-action-primary-on); padding:var(--dmui-space-xs) var(--dmui-space-md); border:none; font-size:var(--dmui-font-size-sm); cursor:pointer;">Search</button>
 </form>
 {% from "dotmac_ui/components/table_column_picker.html" import table_column_picker %}
-{{ table_column_picker("admin-access-admin-index") }}
+{{ table_column_picker("admin-access-admin-index", columns=[{"key":"name","label":"Name","defaultVisible":true},{"key":"email","label":"Email","defaultVisible":true},{"key":"roles","label":"Roles","defaultVisible":true},{"key":"status","label":"Status","defaultVisible":true},{"key":"first_name","label":"First name","defaultVisible":true},{"key":"last_name","label":"Last name"},{"key":"id","label":"Party ID"}]) }}
 <table data-dmui-table="admin-access-admin-index" style="width:100%; font-size:var(--dmui-font-size-sm);">
-  <thead><tr><th align="left">Name</th><th align="left">Email</th><th align="left">Roles</th><th align="left">Status</th></tr></thead>
+  <thead><tr><th data-dmui-column="name" align="left">Name</th><th data-dmui-column="email" align="left">Email</th><th data-dmui-column="roles" align="left">Roles</th><th data-dmui-column="status" align="left">Status</th><th data-dmui-column="first_name" align="left">First name</th><th data-dmui-column="last_name" align="left" hidden>Last name</th><th data-dmui-column="id" align="left" hidden>Party ID</th></tr></thead>
   <tbody>
   {% for u in users %}
     <tr>
@@ -23,9 +23,12 @@
       <td>{{ u.email or '' }}</td>
       <td>{{ u.roles | join(', ') }}</td>
       <td>{% if u.is_active %}Active{% else %}Inactive{% endif %}</td>
+      <td>{{ u.first_name }}</td>
+      <td hidden>{{ u.last_name }}</td>
+      <td hidden>{{ u.id }}</td>
     </tr>
   {% else %}
-    <tr><td colspan="4">No users.</td></tr>
+    <tr><td colspan="7">No users.</td></tr>
   {% endfor %}
   </tbody>
 </table>

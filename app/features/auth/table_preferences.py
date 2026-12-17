@@ -3,7 +3,7 @@
 The stored keys are opaque presentation choices. They never become SQL column
 names or grant access to data; each list owner still chooses its query and
 renders only authorized columns. The browser intersects saved keys with that
-page's current headers so removed columns disappear safely.
+page's current approved field catalog so removed columns disappear safely.
 """
 
 from __future__ import annotations

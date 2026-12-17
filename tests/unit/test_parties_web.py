@@ -185,6 +185,8 @@ def test_index_full_page_renders_shell_and_table(
     assert 'name="q"' in resp.text
     assert 'data-dmui-table-picker="admin-parties-table"' in resp.text
     assert 'data-dmui-table="admin-parties-table"' in resp.text
+    assert 'data-dmui-column="id"' in resp.text
+    assert "Party ID" in resp.text
     assert 'data-dmui-table-scope="' in resp.text
 
 
@@ -224,15 +226,15 @@ def test_table_columns_are_saved_for_the_authenticated_party(
 
     saved = web_client.post(
         url,
-        json={"visible_columns": ["name", "email"]},
+        json={"visible_columns": ["id", "email", "name"]},
         cookies=cookies,
     )
     assert saved.status_code == 200
-    assert saved.json() == {"visible_columns": ["name", "email"]}
+    assert saved.json() == {"visible_columns": ["id", "email", "name"]}
 
     later = web_client.get(url, cookies=cookies)
     assert later.status_code == 200
-    assert later.json() == {"visible_columns": ["name", "email"]}
+    assert later.json() == {"visible_columns": ["id", "email", "name"]}
 
     another = _make_person(db, tenant_row, "Another Admin", "another@example.com")
     db.add(
