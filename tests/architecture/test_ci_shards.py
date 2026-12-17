@@ -99,15 +99,18 @@ def test_the_required_status_contexts_are_gate_jobs_over_every_prerequisite(
 
 @pytest.mark.parametrize("lane", sorted(LANE_JOBS))
 def test_shard_artifacts_are_unique_per_shard(lane: str) -> None:
+    steps = JOBS[LANE_JOBS[lane]["shard"]]["steps"]
     uploads = [
-        s["with"]["name"]
-        for s in JOBS[LANE_JOBS[lane]["shard"]]["steps"]
+        s
+        for s in steps
         if str(s.get("uses", "")).startswith("actions/upload-artifact@")
+        # A step that only shard 1 runs cannot collide with another shard.
+        and "matrix.shard == 1" not in str(s.get("if", ""))
     ]
     assert uploads
-    assert all("${{ matrix.shard }}" in name for name in uploads)
-    for step in JOBS[LANE_JOBS[lane]["shard"]]["steps"]:
-        for line in str(step.get("with", {}).get("path", "")).splitlines():
+    assert all("${{ matrix.shard }}" in s["with"]["name"] for s in uploads)
+    for step in uploads:
+        for line in str(step["with"].get("path", "")).splitlines():
             if line.strip().startswith(f"{lane}-") and "matrix" not in line:
                 pytest.fail(f"shared artifact file name: {line}")
 
