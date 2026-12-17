@@ -101,8 +101,21 @@ def split(files: list[str], weights: dict[str, float], count: int) -> list[list[
     return [sorted(s) for s in shards]
 
 
+def run_order(lane: str, name: str) -> tuple[int, tuple[str, ...]]:
+    """Order files as the unsharded command line did.
+
+    `tests/unit` ran before `tests/architecture`, and pytest sorts entries by name
+    within a directory. Some tests depend on which modules earlier files already
+    imported, so each shard keeps the original relative order.
+    """
+    roots = LANES[lane]["roots"]
+    index = next(i for i, root in enumerate(roots) if name.startswith(root + "/"))
+    return index, tuple(name.split("/"))
+
+
 def plan(lane: str, count: int) -> list[list[str]]:
-    return split(discover(lane), load_weights(lane), count)
+    shards = split(discover(lane), load_weights(lane), count)
+    return [sorted(shard, key=lambda f: run_order(lane, f)) for shard in shards]
 
 
 def verify(lane: str, count: int) -> list[str]:

@@ -187,3 +187,29 @@ def test_node_ids_with_spaces_and_warnings_are_parsed() -> None:
         "TEST_DATABASE_URL=x poetry run pytest tests/a.py::x"
     )
     assert not re.match(ci_shard.NODE_RE, "== warnings summary ==")
+
+
+def test_the_shard_make_target_runs_the_same_pytest_selection_as_test_integration() -> (
+    None
+):
+    """The shard recipe duplicates test-integration's, so pin that it cannot drift."""
+    makefile = (ROOT / "Makefile").read_text()
+
+    def recipe(target: str) -> list[str]:
+        body = makefile.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
+        body = body.split("\n", 1)[1]
+        return [
+            line.replace("$(INTEGRATION_TARGETS)", "tests")
+            .replace(" $(INTEGRATION_PYTEST_FLAGS)", "")
+            .strip()
+            for line in body.splitlines()
+            if line.startswith("\t")
+            and not line.lstrip().startswith("@")
+            or "poetry run pytest" in line
+        ]
+
+    shard = recipe("test-integration-shard")
+    assert shard
+    original = makefile.split("\ntest-integration:", 1)[1].split("\ntest:", 1)[0]
+    for line in shard:
+        assert line in original

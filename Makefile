@@ -165,10 +165,18 @@ test-integration: ## Postgres RLS tests (needs test-db-up)
 	TEST_MIGRATION_DATABASE_URL=postgresql+psycopg://$(TEST_DB_ADMIN_USER):$(TEST_DB_ADMIN_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
 	IDENTITY_REFERENCE_DATABASE_URL="$$IDENTITY_REFERENCE_DATABASE_URL" \
 	IDENTITY_GRAPH_DATABASE_URL="$$IDENTITY_GRAPH_DATABASE_URL" \
-	poetry run pytest $(INTEGRATION_TARGETS) -q --ignore=tests/unit --ignore=tests/architecture --ignore=tests/compatibility/test_browser_document_policy.py --junitxml="$(INTEGRATION_JUNIT)" $(INTEGRATION_PYTEST_FLAGS)
+	poetry run pytest tests -q --ignore=tests/unit --ignore=tests/architecture --ignore=tests/compatibility/test_browser_document_policy.py --junitxml="$(INTEGRATION_JUNIT)"
 test: test-unit ## Default test suite
 test-cov: ## Unit tests with coverage
 	poetry run pytest tests/unit tests/architecture --cov=app --cov-report=term-missing
+test-integration-shard: ## CI shard of test-integration: INTEGRATION_TARGETS=<files> (scripts/ci_shard.py)
+	@test "$$CI" = true && test -n "$$IDENTITY_GRAPH_DATABASE_URL" && test -n "$$IDENTITY_REFERENCE_DATABASE_URL" || { echo "Hosted identity graph configuration required" >&2; exit 1; }
+	TEST_DATABASE_URL=postgresql+psycopg://$(TEST_DB_USER):$(TEST_DB_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
+	TEST_PLATFORM_DATABASE_URL=postgresql+psycopg://$(TEST_DB_PLATFORM_USER):$(TEST_DB_PLATFORM_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
+	TEST_MIGRATION_DATABASE_URL=postgresql+psycopg://$(TEST_DB_ADMIN_USER):$(TEST_DB_ADMIN_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
+	IDENTITY_REFERENCE_DATABASE_URL="$$IDENTITY_REFERENCE_DATABASE_URL" \
+	IDENTITY_GRAPH_DATABASE_URL="$$IDENTITY_GRAPH_DATABASE_URL" \
+	poetry run pytest $(INTEGRATION_TARGETS) -q --ignore=tests/unit --ignore=tests/architecture --ignore=tests/compatibility/test_browser_document_policy.py --junitxml="$(INTEGRATION_JUNIT)" $(INTEGRATION_PYTEST_FLAGS)
 
 ##@ Database
 test-db-up: ## Start disposable test Postgres (TEST_DB_PORT, default 5433) and migrate
@@ -287,7 +295,7 @@ deploy: ## Deploy tag: make deploy TAG=sha-abc123
 	IMAGE_NAME=$(IMAGE_NAME) APP_PORT=$(APP_PORT) ./scripts/deploy.sh $(TAG)
 
 .PHONY: help lint lint-imports format type-check security migration-gate fleet-matrix fleet-facts poetry-lock-check check test test-unit \
-	test-integration test-cov test-db-up test-db-down test-identity-db-create test-identity-reference-db-create test-identity-reference-db-migrate test-identity-graph-db-create test-identity-installed-db-create test-learning-pair-db-create migrate migrate-new dev \
+	test-integration test-integration-shard test-cov test-db-up test-db-down test-identity-db-create test-identity-reference-db-create test-identity-reference-db-migrate test-identity-graph-db-create test-identity-installed-db-create test-learning-pair-db-create migrate migrate-new dev \
 	css-build css-watch ui-build ui-check palette-baseline published-source-drift-baseline released-lineage-coverage-baseline facet-nav-baseline connector-baseline connector-ratchet \
 	credential-baseline credential-ratchet \
 	executor-retirement-check executor-retirement-baseline executor-retirement-receipt \
