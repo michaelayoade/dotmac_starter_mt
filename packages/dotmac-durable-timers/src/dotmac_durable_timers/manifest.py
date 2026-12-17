@@ -17,65 +17,20 @@ from dotmac_kernel.prerequisites import (
     TENANT_AUDIT_LOG_V1,
     TENANT_SCOPE_CATALOG_V1,
 )
-from dotmac_kernel.status_vocabulary import StatusState, StatusVocabularySpec
 from dotmac_kernel.web_surfaces import (
     BrowserCapabilityRequirement,
     LocalizedText,
     TemplatePackage,
     WebNavItem,
-    WebPage,
     WebSurfaceContribution,
 )
 
 from dotmac_durable_timers.builtin import BUILTIN_JOBS
-from dotmac_durable_timers.jobs import (
-    JOB_DUE_EVENT,
-    OUTCOME_DEAD_LETTER,
-    OUTCOME_FAILED,
-    OUTCOME_OK,
-    OUTCOME_SKIPPED_PAUSED,
-)
+from dotmac_durable_timers.jobs import JOB_DUE_EVENT
 from dotmac_durable_timers.models import PLATFORM_TABLES, TENANT_TABLES
 from dotmac_durable_timers.router import router as api_router
 from dotmac_durable_timers.web import router as web_router
 from dotmac_durable_timers.web import template_dir
-
-#: How a job's last outcome reads on the staff page. The stored codes are the
-#: `OUTCOME_*` constants (and the `ck_job_states_last_outcome` CHECK values);
-#: `never_run` is the page-only state for a job with no outcome yet.
-JOB_OUTCOME_VOCABULARY = StatusVocabularySpec(
-    code="durable_timers.job_outcome",
-    states=(
-        StatusState(
-            OUTCOME_OK,
-            LocalizedText("durable_timers.outcome.ok", "Succeeded"),
-            "positive",
-        ),
-        StatusState(
-            OUTCOME_FAILED,
-            LocalizedText("durable_timers.outcome.failed", "Failed, will retry"),
-            "warning",
-        ),
-        StatusState(
-            OUTCOME_DEAD_LETTER,
-            LocalizedText(
-                "durable_timers.outcome.dead_letter", "Stopped after retries"
-            ),
-            "negative",
-        ),
-        StatusState(
-            OUTCOME_SKIPPED_PAUSED,
-            LocalizedText("durable_timers.outcome.skipped_paused", "Skipped (paused)"),
-            "neutral",
-        ),
-        StatusState(
-            "never_run",
-            LocalizedText("durable_timers.outcome.never_run", "Never run"),
-            "neutral",
-        ),
-    ),
-    absent="never_run",
-)
 
 module = ModuleManifest(
     code="durable_timers",
@@ -100,7 +55,6 @@ module = ModuleManifest(
     ),
     outbox_event_types=(JOB_DUE_EVENT,),
     jobs=BUILTIN_JOBS,
-    status_vocabularies=(JOB_OUTCOME_VOCABULARY,),
     api_routers=[api_router],
     web_surfaces=(
         WebSurfaceContribution(
@@ -111,15 +65,9 @@ module = ModuleManifest(
                 WebNavItem(
                     code="durable_timers.jobs",
                     region="primary",
-                    label=None,
+                    label=LocalizedText("durable_timers.jobs.nav", "Background jobs"),
                     route_name="list",
                     order=90,
-                ),
-            ),
-            pages=(
-                WebPage(
-                    "list",
-                    LocalizedText("durable_timers.jobs.title", "Background jobs"),
                 ),
             ),
             templates=TemplatePackage(namespace="durable_timers", root=template_dir()),
@@ -156,4 +104,4 @@ module = ModuleManifest(
     ],
 )
 
-__all__ = ["JOB_OUTCOME_VOCABULARY", "module"]
+__all__ = ["module"]

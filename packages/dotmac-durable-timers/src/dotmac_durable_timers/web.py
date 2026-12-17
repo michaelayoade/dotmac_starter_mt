@@ -49,6 +49,8 @@ def jobs_index(
         request,
         _INDEX,
         {
+            "active_nav": "jobs",
+            "page_title": "Background jobs",
             "jobs": jobs,
             "dead_letters": admin.dead_letters(jobs),
         },
