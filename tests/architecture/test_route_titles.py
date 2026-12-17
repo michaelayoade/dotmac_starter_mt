@@ -134,13 +134,9 @@ def test_undeclared_routes_match_the_frozen_baseline() -> None:
 
 
 def test_the_scan_reaches_real_surfaces() -> None:
-    """Non-vacuity, and the adopter must be at zero."""
-    contributions = v2_contributions()
-    owners = {owner for owner, _ in contributions}
-    assert {"durable_timers", "kernel_platform"} <= owners
-    assert not [
-        r for r in undeclared_v2_rows(contributions) if r.startswith("durable_timers:")
-    ]
+    """Non-vacuity: the derived extent includes the kernel's own surface."""
+    owners = {owner for owner, _ in v2_contributions()}
+    assert "kernel_platform" in owners
 
 
 def test_a_planted_undeclared_route_and_a_planted_duplicate_would_fire() -> None:

@@ -152,12 +152,6 @@ def test_the_scan_reaches_real_templates() -> None:
     assert sum(1 for root in roots for _ in root.rglob("*.html")) > 50
 
 
-def test_the_shared_adopter_is_clean() -> None:
-    rows = derived_rows()
-    adopter = "packages/dotmac-durable-timers/"
-    assert not [key for key in rows if key.startswith(adopter)]
-
-
 def test_a_look_alike_badge_and_a_raw_status_would_fire() -> None:
     planted = (
         '{% from "components/table_macros.html" import status_badge %}'

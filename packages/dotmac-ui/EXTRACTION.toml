@@ -274,7 +274,7 @@ preserved_tests = [
   "dotmac_starter_mt:tests/architecture/test_status_rendering.py",
   "dotmac_starter_mt:tests/architecture/test_ui_release_contract.py",
 ]
-# Durable-timers is a REFERENCE consumer (the starter's own module); it proves
+# Durable-timers (adopter in a later PR) is a REFERENCE consumer; it proves
 # the wiring, not independent demand. Sub and ERP are candidates: the amendment
 # of 2026-12-16 supersedes the census wait, ERP's tone fit is characterised in
 # docs/inventories/ux-slice1-route-status-sources.md, and neither is adopted.

@@ -438,20 +438,25 @@ def _declared_status_vocabulary_codes() -> set[str]:
     for path in (_repo_root() / "packages").glob("*/src/**/*.py"):
         if "status_vocabulary.py" == path.name or "__pycache__" in path.parts:
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if not (
-                isinstance(node, ast.Call)
-                and getattr(node.func, "id", getattr(node.func, "attr", ""))
-                == "StatusVocabularySpec"
-            ):
-                continue
-            first = node.args[0] if node.args else None
-            for keyword in node.keywords:
-                if keyword.arg == "code":
-                    first = keyword.value
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                codes.add(first.value)
+        codes |= _status_codes_in_source(path.read_text(encoding="utf-8"))
+    return codes
+
+
+def _status_codes_in_source(source: str) -> set[str]:
+    codes: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if not (
+            isinstance(node, ast.Call)
+            and getattr(node.func, "id", getattr(node.func, "attr", ""))
+            == "StatusVocabularySpec"
+        ):
+            continue
+        first = node.args[0] if node.args else None
+        for keyword in node.keywords:
+            if keyword.arg == "code":
+                first = keyword.value
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            codes.add(first.value)
     return codes
 
 
@@ -486,8 +491,8 @@ def _status_orphans(codes: set[str], corpus: str) -> set[str]:
 
 
 def test_no_orphan_status_vocabulary_declarations() -> None:
+    """Real extent, derived. It may be empty until a module declares one."""
     codes = _declared_status_vocabulary_codes()
-    assert "durable_timers.job_outcome" in codes, "the derivation found nothing real"
     orphans = _status_orphans(codes, _status_consumer_corpus())
     assert not orphans, (
         f"status vocabularies declared but never asked for: {sorted(orphans)}. "
@@ -495,7 +500,19 @@ def test_no_orphan_status_vocabulary_declarations() -> None:
     )
 
 
+def test_status_declaration_scan_finds_a_planted_declaration() -> None:
+    planted = (
+        "from dotmac_kernel.status_vocabulary import StatusVocabularySpec\n"
+        "A = StatusVocabularySpec('planted.one', ())\n"
+        "B = StatusVocabularySpec(code='planted.two', states=())\n"
+        "C = unrelated('not.a.spec')\n"
+    )
+    assert _status_codes_in_source(planted) == {"planted.one", "planted.two"}
+
+
 def test_status_orphan_scan_detects_a_planted_orphan() -> None:
     corpus = _status_consumer_corpus()
     assert _status_orphans({"nobody.asks.for.this"}, corpus) == {"nobody.asks.for.this"}
-    assert _status_orphans({"durable_timers.job_outcome"}, corpus) == set()
+    consumed = corpus + "\n{% set o = status_of('planted.one', x) %}"
+    assert _status_orphans({"planted.one"}, consumed) == set()
+    assert _status_orphans({"planted.one"}, corpus) == {"planted.one"}

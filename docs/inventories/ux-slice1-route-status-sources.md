@@ -82,6 +82,11 @@ record was edited.
 
 ## 4. Consumers
 
+> Split note (2026-12-17): the durable-timers adopter moved to PR B
+> (`feat/ux-slice1b-durable-timers-adopter`), which lands after the kernel
+> release because durable-timers' `kernel-floors` check needs the released API.
+> PR A has no adopter; the paragraph below describes PR B.
+
 Durable-timers is a REFERENCE consumer of both halves (the reference assembly
 does not compose it). It is not independent adoption evidence. Candidate
 consumers of `status_badge`: Sub and ERP.
