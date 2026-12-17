@@ -19,6 +19,7 @@ from dotmac_customers.models import TENANT_TABLES
 from dotmac_customers.service import (
     create_account,
     get_account,
+    get_account_by_party_reference,
     link_party_reference,
     rename_account,
     set_profile,
@@ -216,3 +217,66 @@ def test_rename_requires_an_explicit_tenant_scope(db: Session) -> None:
             account_id=account_id,
             display_name="X",
         )
+
+
+def test_lookup_matches_only_the_scoped_party_system_reference_and_role(
+    db: Session,
+) -> None:
+    holder = PartyReferenceRole.ACCOUNT_HOLDER
+    billing = PartyReferenceRole.BILLING_CONTACT
+    a, b = TenantScope(TENANT_A), TenantScope(TENANT_B)
+
+    def linked(scope: TenantScope, number: str, role: PartyReferenceRole) -> uuid.UUID:
+        account = create_account(
+            db, scope=scope, command=CreateCustomerAccount(number, "Same Name")
+        )
+        link_party_reference(
+            db,
+            scope=scope,
+            command=LinkPartyReference(account.id, " Party ", "Ref-1", role),
+        )
+        return account.id
+
+    def lookup(scope: TenantScope, role: PartyReferenceRole) -> uuid.UUID:
+        found = get_account_by_party_reference(
+            db, scope=scope, party_system="PARTY", party_reference=" Ref-1 ", role=role
+        )
+        assert found is not None
+        return found.id
+
+    first = linked(a, "ONE", holder)
+    with pytest.raises(NotFound):
+        lookup(b, holder)
+    contact = linked(a, "TWO", billing)
+    other = linked(b, "ONE", holder)
+    assert lookup(a, holder) == lookup(a, holder) == first
+    assert lookup(a, billing) == contact
+    assert lookup(b, holder) == other
+    for system, ref in (("party", "ref-1"), ("external", "Ref-1")):
+        assert (
+            get_account_by_party_reference(
+                db,
+                scope=a,
+                party_system=system,
+                party_reference=ref,
+                role=holder,
+                required=False,
+            )
+            is None
+        )
+    with pytest.raises(ValueError, match="party reference"):
+        get_account_by_party_reference(
+            db, scope=a, party_system="party", party_reference=" ", role=holder
+        )
+    linked(a, "THREE", holder)
+    with pytest.raises(Conflict, match="multiple"):
+        get_account_by_party_reference(
+            db,
+            scope=a,
+            party_system="party",
+            party_reference="Ref-1",
+            role=holder,
+            required=False,
+        )
+    assert lookup(b, holder) == other
+    assert lookup(a, billing) == contact
