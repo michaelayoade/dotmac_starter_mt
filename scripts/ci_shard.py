@@ -152,6 +152,7 @@ DRIFTING_IDS = frozenset(
     {
         # ids embed bytes of a zip built at import time (carries a timestamp)
         "tests/unit/test_files.py::test_document_formats_are_recognised_by_content_signature",
+        "tests/unit/test_files.py::test_excel_formats_are_recognised_by_content_signature",
         # ids=repr of object(): the id embeds a memory address
         "tests/unit/test_semantic_encoding.py::test_an_unencodable_value_is_refused_rather_than_stringified",
     }
