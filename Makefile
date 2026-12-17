@@ -12,6 +12,11 @@ TEST_DB_PLATFORM_PASSWORD ?= platform_api
 TEST_DB_HOST ?= localhost
 TEST_DB_NAME ?= starter_test
 INTEGRATION_JUNIT ?= identity-integration.xml
+# CI shards the suite by passing an explicit file list (scripts/ci_shard.py);
+# the default is the whole tree. FLAGS lets CI run `--collect-only` under the
+# exact same environment as the real run.
+INTEGRATION_TARGETS ?= tests
+INTEGRATION_PYTEST_FLAGS ?=
 IDENTITY_REFERENCE_DB_NAME ?=
 IDENTITY_GRAPH_DB_NAME ?=
 LEARNING_PAIR_DB_NAME ?=
@@ -160,7 +165,7 @@ test-integration: ## Postgres RLS tests (needs test-db-up)
 	TEST_MIGRATION_DATABASE_URL=postgresql+psycopg://$(TEST_DB_ADMIN_USER):$(TEST_DB_ADMIN_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
 	IDENTITY_REFERENCE_DATABASE_URL="$$IDENTITY_REFERENCE_DATABASE_URL" \
 	IDENTITY_GRAPH_DATABASE_URL="$$IDENTITY_GRAPH_DATABASE_URL" \
-	poetry run pytest tests -q --ignore=tests/unit --ignore=tests/architecture --ignore=tests/compatibility/test_browser_document_policy.py --junitxml="$(INTEGRATION_JUNIT)"
+	poetry run pytest $(INTEGRATION_TARGETS) -q --ignore=tests/unit --ignore=tests/architecture --ignore=tests/compatibility/test_browser_document_policy.py --junitxml="$(INTEGRATION_JUNIT)" $(INTEGRATION_PYTEST_FLAGS)
 test: test-unit ## Default test suite
 test-cov: ## Unit tests with coverage
 	poetry run pytest tests/unit tests/architecture --cov=app --cov-report=term-missing
