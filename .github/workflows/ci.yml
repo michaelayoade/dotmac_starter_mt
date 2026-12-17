@@ -963,7 +963,7 @@ jobs:
       - name: Prove the file partition is disjoint and complete
         run: python scripts/ci_shard.py verify integration --of 5
       - name: Collect node ids of the unsharded integration target (what `integration` ran before sharding)
-        run: make -s test-integration-shard INTEGRATION_JUNIT=plan-collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > integration-nodeids-plan.txt
+        run: make -s test-integration INTEGRATION_JUNIT=plan-collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > integration-nodeids-plan.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: integration-plan-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1056,10 +1056,10 @@ jobs:
       - name: Select this shard's test files (deterministic partition)
         run: python scripts/ci_shard.py files integration --shard "$SHARD" --of "$SHARD_COUNT" > "integration-files-$SHARD.txt"
       - name: Record the node ids this shard collects
-        run: make -s test-integration-shard INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT=collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > "integration-nodeids-$SHARD.txt"
+        run: make -s test-integration INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT=collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > "integration-nodeids-$SHARD.txt"
       - name: Full ordinary integration suite including identity graph (this shard's files)
         id: identity_integration
-        run: make test-integration-shard INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT="integration-junit-$SHARD.xml"
+        run: make test-integration INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT="integration-junit-$SHARD.xml"
       - name: Give per-shard evidence unique names
         if: always()
         run: |

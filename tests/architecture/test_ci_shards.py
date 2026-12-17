@@ -192,41 +192,33 @@ def test_node_ids_with_spaces_and_warnings_are_parsed() -> None:
     assert not re.match(ci_shard.NODE_RE, "== warnings summary ==")
 
 
-def test_the_shard_make_target_runs_the_same_pytest_selection_as_test_integration() -> (
-    None
-):
-    """The shard recipe duplicates test-integration's, so pin that it cannot drift."""
-    makefile = (ROOT / "Makefile").read_text()
-
-    def recipe(target: str) -> list[str]:
-        body = makefile.split(f"\n{target}:", 1)[1].split("\n\n", 1)[0]
-        body = body.split("\n", 1)[1]
-        return [
-            line.replace("$(INTEGRATION_TARGETS)", "tests")
-            .replace(" $(INTEGRATION_PYTEST_FLAGS)", "")
-            .strip()
-            for line in body.splitlines()
-            if line.startswith("\t")
-            and not line.lstrip().startswith("@")
-            or "poetry run pytest" in line
-        ]
-
-    shard = recipe("test-integration-shard")
-    assert shard
-    original = makefile.split("\ntest-integration:", 1)[1].split("\ntest:", 1)[0]
-    for line in shard:
-        assert line in original
-
-
 def test_the_gate_tolerates_a_clock_dependent_parametrize_id(tmp_path: Path) -> None:
-    drifted = [NODES[0], "tests/unit/test_a.py::test_2[x z]", NODES[2]]
-    plan, shards = _lane(tmp_path, NODES, [drifted[:2], drifted[2:]], [2, 1])
+    base = next(iter(ci_shard.DRIFTING_IDS))
+    nodes = [NODES[0], f"{base}[old]", NODES[2]]
+    drifted = [NODES[0], f"{base}[new]", NODES[2]]
+    plan, shards = _lane(tmp_path, nodes, [drifted[:2], drifted[2:]], [2, 1])
     assert ci_shard.gate(plan, shards, "unit") == []
 
 
 def test_the_gate_still_fails_when_a_drifted_id_hides_a_dropped_test(
     tmp_path: Path,
 ) -> None:
-    drifted = [NODES[0], "tests/unit/test_a.py::test_2[x z]"]
-    plan, shards = _lane(tmp_path, NODES, [drifted, []], [2, 0])
+    base = next(iter(ci_shard.DRIFTING_IDS))
+    nodes = [NODES[0], f"{base}[old]", NODES[2]]
+    drifted = [NODES[0], f"{base}[new]"]
+    plan, shards = _lane(tmp_path, nodes, [drifted, []], [2, 0])
     assert any("dropped" in p for p in ci_shard.gate(plan, shards, "unit"))
+
+
+def test_an_unlisted_function_with_a_drifting_id_is_not_tolerated(
+    tmp_path: Path,
+) -> None:
+    nodes = [NODES[0], "tests/unit/test_a.py::test_2[old]", NODES[2]]
+    drifted = [NODES[0], "tests/unit/test_a.py::test_2[new]", NODES[2]]
+    plan, shards = _lane(tmp_path, nodes, [drifted[:2], drifted[2:]], [2, 1])
+    assert ci_shard.gate(plan, shards, "unit")
+
+
+def test_both_known_drifting_functions_are_named() -> None:
+    names = " ".join(ci_shard.DRIFTING_IDS)
+    assert "test_files.py" in names and "test_semantic_encoding.py" in names

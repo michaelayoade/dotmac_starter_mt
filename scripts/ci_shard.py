@@ -27,7 +27,6 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
-from collections import Counter
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -147,8 +146,32 @@ def _junit_cases(path: Path) -> int:
     return sum(1 for _ in ET.parse(path).iter("testcase"))  # noqa: S314 # nosec B314 - our own CI junit
 
 
-def _bases(nodes: list[str]) -> Counter[str]:
-    return Counter(node.split("[", 1)[0] for node in nodes)
+# Parametrize ids that are not stable across two collections of the same tree.
+# Named explicitly: a new drifting test must be added here deliberately.
+DRIFTING_IDS = frozenset(
+    {
+        # ids embed bytes of a zip built at import time (carries a timestamp)
+        "tests/unit/test_files.py::test_document_formats_are_recognised_by_content_signature",
+        # ids=repr of object(): the id embeds a memory address
+        "tests/unit/test_semantic_encoding.py::test_an_unencodable_value_is_refused_rather_than_stringified",
+    }
+)
+
+
+def _pair_drifting_ids(
+    missing: list[str], extra: list[str]
+) -> tuple[list[str], list[str]]:
+    """Cancel unmatched ids of DRIFTING_IDS functions that pair one-to-one."""
+    keep_missing, keep_extra = list(missing), list(extra)
+    for base in sorted(DRIFTING_IDS):
+        gone = [n for n in keep_missing if n.split("[", 1)[0] == base]
+        new = [n for n in keep_extra if n.split("[", 1)[0] == base]
+        if gone and len(gone) == len(new):
+            for old, replacement in zip(gone, new, strict=True):
+                print(f"accepted drifting id: {old!r} ~ {replacement!r}")
+            keep_missing = [n for n in keep_missing if n not in gone]
+            keep_extra = [n for n in keep_extra if n not in new]
+    return keep_missing, keep_extra
 
 
 def gate(planned: Path, shard_dir: Path, lane: str) -> list[str]:
@@ -185,12 +208,10 @@ def gate(planned: Path, shard_dir: Path, lane: str) -> list[str]:
             )
     missing = sorted(set(expected) - set(seen))
     extra = sorted(set(seen) - set(expected))
-    # A parametrize id built from the clock (e.g. bytes of a zip made at import)
-    # differs between two collections of the SAME test. Accept an id mismatch
-    # only when every unmatched id on one side pairs with one on the other under
-    # the same test function, so a dropped test still fails.
-    if missing and extra and _bases(missing) == _bases(extra):
-        missing = extra = []
+    # Two test functions build a parametrize id from the process, so the same
+    # test gets a different id on every collection. Pair such ids up per
+    # function, log each pair, and leave everything else strict.
+    missing, extra = _pair_drifting_ids(missing, extra)
     if missing:
         problems.append(
             f"{len(missing)} node ids dropped by sharding, e.g. {missing[:3]}"
@@ -252,8 +273,9 @@ def main(argv: list[str]) -> int:
             print(problem, file=sys.stderr)
         if not problems:
             print(
-                f"{args.lane}: shards ran exactly the "
-                f"{len(_nodes(args.plan))} planned node ids"
+                f"{args.lane}: shards collected exactly the "
+                f"{len(_nodes(args.plan))} planned node ids and each shard's junit "
+                "holds at least as many testcases as it collected"
             )
         return 1 if problems else 0
     merge_junit(args.out, args.inputs)
