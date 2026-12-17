@@ -38,6 +38,7 @@ REASON_INVALID_CURRENCY: Final = "invalid_currency"
 REASON_NON_CONTIGUOUS_LINE_POSITIONS: Final = "non_contiguous_line_positions"
 REASON_INVALID_MONEY_SCALE: Final = "invalid_money_scale"
 REASON_NEGATIVE_AMOUNT: Final = "negative_amount"
+REASON_INVALID_QUANTITY: Final = "invalid_quantity"
 REASON_SUBTOTAL_MISMATCH: Final = "subtotal_mismatch"
 REASON_DISCOUNT_TOTAL_MISMATCH: Final = "discount_total_mismatch"
 REASON_TAX_TOTAL_MISMATCH: Final = "tax_total_mismatch"
@@ -63,6 +64,7 @@ ACCEPTED_QUOTE_PAYLOAD_REASONS: Final[frozenset[str]] = frozenset(
         REASON_NON_CONTIGUOUS_LINE_POSITIONS,
         REASON_INVALID_MONEY_SCALE,
         REASON_NEGATIVE_AMOUNT,
+        REASON_INVALID_QUANTITY,
         REASON_SUBTOTAL_MISMATCH,
         REASON_DISCOUNT_TOTAL_MISMATCH,
         REASON_TAX_TOTAL_MISMATCH,
@@ -515,10 +517,11 @@ def _verify_semantics(handoff: AcceptedQuoteHandoffV1) -> None:
     if (
         any(Decimal(value) < zero for value in root_money[:3])
         or any(Decimal(value) < zero for value in line_money)
-        or any(Decimal(line.quantity) <= zero for line in handoff.lines)
         or any(Decimal(line.unit_price) < zero for line in handoff.lines)
     ):
         raise InvalidAcceptedQuotePayload(REASON_NEGATIVE_AMOUNT)
+    if any(Decimal(line.quantity) <= zero for line in handoff.lines):
+        raise InvalidAcceptedQuotePayload(REASON_INVALID_QUANTITY)
     gross = sum((Decimal(line.gross_amount) for line in handoff.lines), zero)
     discount = sum((Decimal(line.discount_amount) for line in handoff.lines), zero)
     tax = sum((Decimal(line.tax_amount) for line in handoff.lines), zero)

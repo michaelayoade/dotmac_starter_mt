@@ -28,7 +28,9 @@
   never turned into an event). Producer currency is ASCII `[A-Z]{3}`.
 - Parser: after digest verification it refuses `invalid_currency`,
   `non_contiguous_line_positions`, `invalid_money_scale` (money fields carry
-  exactly two decimals), `negative_amount` (also quantity <= 0), the root/line
+  exactly two decimals), `negative_amount` (also unit_price < 0),
+  `invalid_quantity` (quantity <= 0; not recalculable, so it gets the re-author
+  advice), the root/line
   mismatches `subtotal_mismatch`, `discount_total_mismatch` and
   `tax_total_mismatch`, `line_amount_mismatch` (amount = gross - discount +
   tax) and `line_total_mismatch`. `InvalidAcceptedQuotePayload.reason` carries

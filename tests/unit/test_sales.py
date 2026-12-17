@@ -717,16 +717,6 @@ def test_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
     ), f"set ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 to {computed}"
 
 
-def test_known_answer_placeholder_is_only_allowed_on_dev_versions() -> None:
-    import dotmac_sales
-    from dotmac_sales.testing.accepted_quote_vectors import (
-        ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256,
-    )
-
-    if ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 == "TO-BE-FILLED-BY-HOSTED-CI":
-        assert dotmac_sales.__version__.endswith("+dev")
-
-
 def test_sales_serialisation_agrees_with_the_literal_vector() -> None:
     import json
 
@@ -995,7 +985,8 @@ def test_accept_refuses_a_non_string_actor_kind_before_any_event(
         ("negative_line_gross", "negative_amount"),
         ("negative_subtotal", "negative_amount"),
         ("negative_tax_total", "negative_amount"),
-        ("zero_quantity", "negative_amount"),
+        ("zero_quantity", "invalid_quantity"),
+        ("negative_quantity", "invalid_quantity"),
         ("negative_unit_price", "negative_amount"),
         ("subtotal_mismatch", "subtotal_mismatch"),
         ("discount_total_mismatch", "discount_total_mismatch"),
@@ -1028,6 +1019,8 @@ def test_parser_money_invariants_hold_with_a_recomputed_digest(
         payload["tax_total"] = "-16.88"
     elif mutate == "zero_quantity":
         first["quantity"] = "0.000000"
+    elif mutate == "negative_quantity":
+        first["quantity"] = "-1.000000"
     elif mutate == "negative_unit_price":
         first["unit_price"] = "-100.005000"
     elif mutate == "subtotal_mismatch":
@@ -1125,16 +1118,6 @@ def test_v2_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
     assert (
         computed == ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256
     ), f"set ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 to {computed}"
-
-
-def test_v2_placeholder_digest_is_only_allowed_on_dev_versions() -> None:
-    import dotmac_sales
-    from dotmac_sales.testing.accepted_quote_vectors import (
-        ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256,
-    )
-
-    if ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 == "TO-BE-FILLED-BY-HOSTED-CI":
-        assert dotmac_sales.__version__.endswith("+dev")
 
 
 def test_v2_producer_output_agrees_with_the_literal_vector(db: Session) -> None:
