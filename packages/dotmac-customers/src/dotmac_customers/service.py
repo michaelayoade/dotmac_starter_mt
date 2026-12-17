@@ -16,6 +16,7 @@ from dotmac_customers.contracts import (
     CreateCustomerAccount,
     LinkPartyReference,
     NotFound,
+    PartyReferenceRole,
     SetCustomerProfile,
 )
 from dotmac_customers.models import (
@@ -69,6 +70,48 @@ def get_account(
     if account is None and required:
         raise NotFound("customer account was not found in the tenant")
     return account
+
+
+def get_account_by_party_reference(
+    db: Session,
+    *,
+    scope: TenantScope,
+    party_system: str,
+    party_reference: str,
+    role: PartyReferenceRole,
+    required: bool = True,
+) -> CustomerAccount | None:
+    """Resolve an exact link without treating the first match as authoritative.
+
+    A party can hold the same role on multiple accounts. In that case the
+    caller must resolve the account explicitly, even for an optional read.
+    """
+    tenant_id = _tenant(scope)
+    if not isinstance(role, PartyReferenceRole):
+        raise TypeError("an explicit party reference role is required")
+    link = CustomerPartyReference
+    statement = (
+        select(CustomerAccount)
+        .join(
+            link,
+            (link.account_id == CustomerAccount.id)
+            & (link.tenant_id == CustomerAccount.tenant_id),
+        )
+        .where(
+            CustomerAccount.tenant_id == tenant_id,
+            link.tenant_id == tenant_id,
+            link.party_system == _required(party_system, "party system").lower(),
+            link.party_reference == _required(party_reference, "party reference"),
+            link.role == role,
+        )
+        .limit(2)
+    )
+    accounts = db.scalars(statement).all()
+    if len(accounts) > 1:
+        raise Conflict("party reference matches multiple customer accounts")
+    if not accounts and required:
+        raise NotFound("party reference was not found in the tenant")
+    return accounts[0] if accounts else None
 
 
 def create_account(
@@ -191,6 +234,7 @@ __all__ = [
     "MAX_DISPLAY_NAME_LENGTH",
     "create_account",
     "get_account",
+    "get_account_by_party_reference",
     "link_party_reference",
     "rename_account",
     "set_profile",
