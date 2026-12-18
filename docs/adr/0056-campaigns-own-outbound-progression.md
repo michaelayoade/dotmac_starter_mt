@@ -167,3 +167,36 @@ establish Sub or reference-app adoption. No new scheduler, holiday module,
 SystemJob ledger, country calendar or product authority switch is introduced.
 The remaining assembly UI, audience, timer, transport and cutover duties are
 explicit in [the dated-port inventory](../inventories/dated-holiday-campaigns.md).
+
+## 2026-12-18 amendment: a3 corrections (v2 event, held, accepted, lock order)
+
+Campaigns a2 is published. Reading its code found defects that this amendment
+corrects in source under `0.1.0a2+dev`; nothing here allocates or releases a
+version.
+
+- **Event v2.** `campaigns.delivery_intent.v2` carries only the dispatch id.
+  v1 carried the recipient address and rendered content in the outbox and is no
+  longer emitted. The module does not edit kernel-owned outbox rows, so an
+  adopter must have zero v1 rows before adopting; otherwise a kernel retention
+  decision is raised. The manifest declares `campaigns.recipient_step_due.v1`.
+- **Held.** The delivery gate decides allowed, refused or held. A paused
+  campaign holds the step (`delivery_held`, no receipt); resume publishes one
+  new v2 event per held step with the same dispatch id; cancel settles it. A
+  kernel deferral was rejected because deferrals dead-letter after about 24
+  hours. The exact message is returned in process only on allow.
+- **Accepted.** An `accepted` receipt settles a step when there is no successor,
+  the successor permits it, or the recipient is stopped. The default `advance_on`
+  after the first step is `{accepted, delivered}`. A step requiring only
+  `delivered` waits; cancel is the operator exit.
+- **Settlement.** One helper is the only code that resolves a step. A refusal
+  writes the rest of the chain as skipped so the campaign can complete.
+- **Lock order.** Campaign, recipient step, intent, counter, timer, then
+  idempotency and outbox rows. The privacy purge locks recipients then intents
+  `FOR NO KEY UPDATE` in id order and takes no campaign lock.
+- **Migration.** `ca_0004_delivery_html` adds a nullable `rendered_html` column.
+  The corrections are fix-forward only: a2 cannot parse `delivery_held` or
+  `complaint`.
+
+Verification stays with backtests, saved tests and Git-hosted CI; no shadow or
+parallel gate is introduced.
+

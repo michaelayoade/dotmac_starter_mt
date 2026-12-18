@@ -22,12 +22,20 @@ deadline independent of PII/evidence retention.
 
 ## Published source and version boundary
 
-Campaigns a1 was published from `ae5369c0`, release run `32484270372`, as its
-CHANGELOG and immutable tag record. Older audit text saying publication is
-closed is historical and must not override that evidence. This change uses
-`0.1.0a1+dev` for source preparation, following the existing brand-profiles
-precedent; it allocates no bare successor and authorizes no publication.
-The a1 migration and released manifest digest remain immutable.
+Campaigns a1 was published from `ae5369c0`, release run `32484270372`, and a2
+(carrying `ca_0002` and `ca_0003`) has since been published; the CHANGELOG and
+immutable tags are the record. Older audit text saying publication is closed
+is historical and must not override that evidence. The 2026-12-18 corrections
+use `0.1.0a2+dev` for source preparation, following the existing
+brand-profiles precedent; they allocate no bare successor and authorize no
+publication. The a1 and a2 migrations and released manifest digests remain
+immutable.
+
+Dated greetings now depend on the a3 corrections for two behaviours: a refused
+recipient settles the whole chain so the campaign completes, and the delivery
+gate returns a held decision while the campaign is paused. A gate call at or
+after the deadline still refuses and resume after the deadline still fails;
+cancel is the exit. See the package README for the consumer contract.
 
 ## Ownership and adoption
 

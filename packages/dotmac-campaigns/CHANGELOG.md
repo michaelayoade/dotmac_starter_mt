@@ -1,5 +1,20 @@
 # dotmac-campaigns changelog
 
+## Unreleased (0.1.0a2+dev, unpublished source)
+
+Published 0.1.0a2 stays immutable. These corrections are fix-forward only: a2
+cannot parse `delivery_held` or `complaint`.
+
+- An accepted receipt settles a step where the successor permits it; a refusal
+  settles the rest of the chain so a campaign can complete.
+- The delivery gate decides allowed, refused or held (paused campaign), returns
+  the exact message only on allow, and never rewrites a settled step.
+- `campaigns.delivery_intent.v2` carries only the dispatch id; v1 is no longer
+  emitted. Adopters must have zero v1 outbox rows.
+- `ca_0004_delivery_html` adds the nullable `rendered_html` column.
+- `complaint` delivery state, constant-cost counter deltas, paged reads and
+  `repair_progression`.
+
 ## 0.1.0a2 — release candidate
 
 - Typed dated occurrences for one-time greetings with an explicit IANA zone.

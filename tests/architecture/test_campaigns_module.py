@@ -146,3 +146,25 @@ def test_delivery_deadline_expands_the_existing_immutable_revision() -> None:
     # The existing trigger compares the whole row, so the new column cannot
     # quietly escape snapshot immutability.
     assert "to_jsonb(NEW)" in MIGRATION_TEXT
+
+
+def test_html_expansion_is_expand_only_and_the_due_code_is_declared() -> None:
+    column = models.CampaignDeliveryIntent.__table__.c.rendered_html
+    assert column.nullable
+    path = MODULE_ROOT / "migrations/versions/ca_0004_delivery_html.py"
+    source = path.read_text(encoding="utf-8")
+    assert 'down_revision = "ca_0003_recipient_stop"' in source
+    assert 'schema="mod_campaigns"' in source
+    assert "drop_column" not in source
+    assert "nullable=True" in source
+    # Durable Timers refuses to schedule a routing code no installed module owns.
+    assert "campaigns.recipient_step_due.v1" in module.outbox_event_types
+
+
+def test_the_delivery_event_carries_only_a_dispatch_pointer() -> None:
+    service = (MODULE_ROOT / "service.py").read_text(encoding="utf-8")
+    assert 'DELIVERY_EVENT_TYPE: Final[str] = "campaigns.delivery_intent.v2"' in service
+    payload = service.split("def _delivery_payload(", 1)[1].split("\n\n\n", 1)[0]
+    assert '{"dispatch_id": str(intent.dispatch_id)}' in payload
+    for forbidden in ("address", "body", "subject", "sender"):
+        assert forbidden not in payload.split('"""', 2)[-1]

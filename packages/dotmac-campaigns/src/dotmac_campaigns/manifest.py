@@ -12,12 +12,16 @@ from dotmac_campaigns.models import TABLES
 
 module = ModuleManifest(
     code="campaigns",
-    version="0.1.0a2",
+    version="0.1.0a2+dev",
     core=False,
     short_code="campaigns",
     migration_prefix="ca",
     migration_branch="campaigns",
     tables=TABLES,
+    # The consuming module owns the routing code (kernel outbox_event_types
+    # rule). Durable Timers refuses to schedule a code nobody declares. The
+    # delivery and response codes belong to whichever composition consumes them.
+    outbox_event_types=("campaigns.recipient_step_due.v1",),
     requires=(
         TENANT_SCOPE_CATALOG_V1.name,
         MODULE_DATABASE_ROLES_V1.name,

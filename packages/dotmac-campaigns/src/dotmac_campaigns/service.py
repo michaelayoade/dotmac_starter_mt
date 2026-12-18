@@ -8,27 +8,37 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, time, timedelta
 from typing import Final
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dotmac_kernel.consent import normalize_address, suppress, suppression_reason
+from dotmac_kernel.consent import (
+    is_marketing,
+    normalize_address,
+    suppress,
+    suppression_reason,
+)
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.messaging.outbox import enqueue_event
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select, union
+from sqlalchemy.orm import Session, aliased
 
 from dotmac_campaigns.contracts import (
     AudienceBatch,
     AudienceIngestionResult,
+    AuthorizedDelivery,
+    CampaignListItem,
+    CampaignOverview,
+    CampaignPage,
     CampaignSnapshot,
     CampaignStatus,
     ConsentReceiptView,
     CounterView,
     CreateCampaign,
+    DeliveryDecision,
     DeliveryGateResult,
     DeliveryIntentView,
     DeliveryState,
@@ -38,6 +48,8 @@ from dotmac_campaigns.contracts import (
     Observation,
     ObservationKind,
     ObservationResult,
+    PageCursor,
+    RecipientPage,
     RecipientStepStatus,
     RecipientStepView,
     RecipientStopReason,
@@ -45,6 +57,7 @@ from dotmac_campaigns.contracts import (
     RecipientView,
     Renderer,
     RenderRequest,
+    RepairResult,
     ResponseFact,
     ReviseCampaign,
     SenderRequest,
@@ -75,7 +88,9 @@ from dotmac_campaigns.models import (
 
 CAMPAIGN_CATEGORY: Final[str] = "campaign"
 DUE_EVENT_TYPE: Final[str] = "campaigns.recipient_step_due.v1"
-DELIVERY_EVENT_TYPE: Final[str] = "campaigns.delivery_intent.v1"
+# v2 carries only the dispatch id. v1 carried the address and content and is no
+# longer emitted; this module never edits another module's outbox rows.
+DELIVERY_EVENT_TYPE: Final[str] = "campaigns.delivery_intent.v2"
 RESPONSE_EVENT_TYPE: Final[str] = "campaigns.response.v1"
 
 
@@ -103,6 +118,7 @@ class DeliveryIntentNotFound(CampaignError):
     pass
 
 
+# Kept for import compatibility with a2 callers; a3 never raises it.
 class RepairNotPossible(CampaignError):
     pass
 
@@ -127,7 +143,13 @@ def _campaign(
         Campaign.tenant_id == tenant_id, Campaign.id == campaign_id
     )
     if lock:
-        statement = statement.with_for_update()
+        # Sessions run with autoflush off, so write pending state first and
+        # refresh the identity-mapped row; otherwise a locked read can return
+        # stale attributes.
+        db.flush()
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
     row = db.scalar(statement)
     if row is None:
         raise CampaignNotFound(f"campaign {campaign_id} was not found")
@@ -350,11 +372,23 @@ def _consent_receipt(
     evaluated_at: datetime,
     forced_reason: str | None = None,
 ) -> CampaignConsentReceipt:
-    policy_owner = (
-        "dotmac_campaigns" if forced_reason is not None else "dotmac_kernel.consent"
-    )
-    reason = forced_reason
+    forced = forced_reason
+    if forced is None and recipient.address is None:
+        # A scrubbed address cannot be checked against suppression, so it must
+        # never be reported as allowed.
+        forced = "recipient_pii_scrubbed"
+    policy_owner = "dotmac_campaigns" if forced is not None else "dotmac_kernel.consent"
+    reason = forced
     if reason is None and recipient.address is not None:
+        if not is_marketing(CAMPAIGN_CATEGORY):
+            # The kernel honours a marketing-scoped unsubscribe only for a
+            # registered category. Without it the check would answer "allowed"
+            # for someone who unsubscribed, so refuse to decide at all.
+            raise CampaignError(
+                f"the {CAMPAIGN_CATEGORY!r} category is not registered as "
+                "marketing; call register_marketing_categories at assembly "
+                "start before any campaign consent decision"
+            )
         reason = suppression_reason(
             db,
             tenant_id,
@@ -375,10 +409,10 @@ def _consent_receipt(
             "evaluated_at": evaluated_at,
         }
     )
-    if forced_reason is not None:
+    if recipient_step_id is not None:
         # Callers hold the campaign lock. Exact timer/transport redelivery
-        # reuses this campaign-policy decision instead of violating the
-        # evaluation key or manufacturing another observation.
+        # reuses the decision instead of violating the evaluation key or
+        # manufacturing another receipt.
         previous = db.scalar(
             select(CampaignConsentReceipt).where(
                 CampaignConsentReceipt.tenant_id == tenant_id,
@@ -519,18 +553,22 @@ def ingest_audience(
     )
 
 
-def _latest_audience_receipt(
-    db: Session, tenant_id: UUID, recipient_id: UUID
-) -> CampaignConsentReceipt | None:
-    return db.scalar(
-        select(CampaignConsentReceipt)
-        .where(
-            CampaignConsentReceipt.tenant_id == tenant_id,
-            CampaignConsentReceipt.recipient_id == recipient_id,
-            CampaignConsentReceipt.phase == "audience",
+def _audience_suppressed_ids(
+    db: Session, tenant_id: UUID, campaign_id: UUID
+) -> set[UUID]:
+    """Recipients refused when the audience was built; one query, no loop."""
+
+    return set(
+        db.scalars(
+            select(CampaignConsentReceipt.recipient_id)
+            .where(
+                CampaignConsentReceipt.tenant_id == tenant_id,
+                CampaignConsentReceipt.campaign_id == campaign_id,
+                CampaignConsentReceipt.phase == "audience",
+                CampaignConsentReceipt.allowed.is_(False),
+            )
+            .distinct()
         )
-        .order_by(CampaignConsentReceipt.evaluated_at.desc())
-        .limit(1)
     )
 
 
@@ -590,12 +628,10 @@ def schedule_campaign(
         campaign.active_revision_id = revision.id
         campaign.status = CampaignStatus.SCHEDULED.value
         campaign.updated_at = recorded_at
+        refused = _audience_suppressed_ids(session, tenant_id, campaign_id)
         created_steps = 0
         for recipient in recipients:
-            audience_receipt = _latest_audience_receipt(
-                session, tenant_id, recipient.id
-            )
-            if audience_receipt is None or not audience_receipt.allowed:
+            if recipient.id in refused:
                 continue
             due_at = _as_utc(campaign.scheduled_at)
             recipient_step = CampaignRecipientStep(
@@ -640,6 +676,10 @@ def schedule_campaign(
     rebuild_counters(
         db, tenant_id=tenant_id, campaign_id=campaign_id, rebuilt_at=recorded_at
     )
+    # A schedule with no eligible recipient has nothing left to progress.
+    reconcile_campaign(
+        db, tenant_id=tenant_id, campaign_id=campaign_id, reconciled_at=recorded_at
+    )
     return campaign
 
 
@@ -678,9 +718,47 @@ def next_send_at(
     return opening.astimezone(UTC)
 
 
+# Lock order everywhere: campaign -> recipient step -> intent -> counter -> timer
+# -> idempotency/outbox rows. Callers find ids with an unlocked read, lock the
+# campaign, then re-read the step and intent here; nothing decided from the
+# unlocked read survives the lock.
+
+
+def _lock_step(
+    db: Session, tenant_id: UUID, step_id: UUID
+) -> CampaignRecipientStep | None:
+    db.flush()
+    return db.scalar(
+        select(CampaignRecipientStep)
+        .where(
+            CampaignRecipientStep.tenant_id == tenant_id,
+            CampaignRecipientStep.id == step_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
+def _lock_intent(
+    db: Session, tenant_id: UUID, intent_id: UUID
+) -> CampaignDeliveryIntent | None:
+    db.flush()
+    return db.scalar(
+        select(CampaignDeliveryIntent)
+        .where(
+            CampaignDeliveryIntent.tenant_id == tenant_id,
+            CampaignDeliveryIntent.id == intent_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 def _recipient_step_for_trigger(
     db: Session, tenant_id: UUID, trigger: DueWorkTrigger
 ) -> CampaignRecipientStep:
+    """Locate the step for a trigger; the caller locks it after the campaign."""
+
     if (
         trigger.identity.owner != "campaigns"
         or trigger.identity.entity_kind != "recipient_step"
@@ -691,12 +769,10 @@ def _recipient_step_for_trigger(
     except ValueError as exc:
         raise SequenceBlocked("due-work recipient-step identity is invalid") from exc
     row = db.scalar(
-        select(CampaignRecipientStep)
-        .where(
+        select(CampaignRecipientStep).where(
             CampaignRecipientStep.tenant_id == tenant_id,
             CampaignRecipientStep.id == recipient_step_id,
         )
-        .with_for_update()
     )
     if row is None:
         raise SequenceBlocked("due-work recipient step does not exist")
@@ -711,40 +787,342 @@ def _predecessor(
     if row.position == 0:
         return None
     return db.scalar(
-        select(CampaignRecipientStep).where(
+        select(CampaignRecipientStep)
+        .where(
             CampaignRecipientStep.tenant_id == tenant_id,
             CampaignRecipientStep.recipient_id == row.recipient_id,
             CampaignRecipientStep.position == row.position - 1,
         )
+        .execution_options(populate_existing=True)
     )
 
 
-def _delivery_payload(
-    intent: CampaignDeliveryIntent, *, consent_receipt_id: UUID | None = None
-) -> dict[str, object]:
-    return {
-        "contract": "campaigns.delivery_intent.v1",
-        "campaign_id": str(intent.campaign_id),
-        "recipient_step_id": str(intent.recipient_step_id),
-        "delivery_intent_id": str(intent.id),
-        "dispatch_id": str(intent.dispatch_id),
-        "channel": intent.channel,
-        "address": intent.address,
-        "address_hash": intent.address_hash,
-        "sender": {
-            "key": intent.sender_key,
-            "address": intent.sender_address,
-            "display_name": intent.sender_display_name,
-            "fingerprint": intent.sender_fingerprint,
-        },
-        "template_revision": intent.template_revision,
-        "subject": intent.rendered_subject,
-        "body": intent.rendered_body,
-        "rendered_fingerprint": intent.rendered_fingerprint,
-        "category": CAMPAIGN_CATEGORY,
-        "delivery_gate_required": True,
-        "consent_receipt_id": str(consent_receipt_id) if consent_receipt_id else None,
+def _delivery_payload(intent: CampaignDeliveryIntent) -> dict[str, object]:
+    """The v2 event is a pointer only: no address, content or sender text.
+
+    Tenant and correlation travel in the outbox envelope. Content leaves through
+    the delivery gate's return value, in process, when the decision is allowed.
+    """
+
+    return {"dispatch_id": str(intent.dispatch_id)}
+
+
+_OPEN_BEFORE_PUBLISH: Final[frozenset[str]] = frozenset(
+    {RecipientStepStatus.SCHEDULED.value, RecipientStepStatus.DEFERRED.value}
+)
+_DELIVERED_STATES: Final[frozenset[str]] = frozenset(
+    {DeliveryState.DELIVERED.value, DeliveryState.COMPLAINT.value}
+)
+_FAILED_STATES: Final[frozenset[str]] = frozenset(
+    {
+        DeliveryState.FAILED.value,
+        DeliveryState.REJECTED.value,
+        DeliveryState.BOUNCED.value,
     }
+)
+_DELIVERY_PRECEDENCE: Final[dict[str, int]] = {
+    DeliveryState.PENDING.value: 0,
+    DeliveryState.INTENT_PUBLISHED.value: 10,
+    DeliveryState.ACCEPTED.value: 20,
+    DeliveryState.FAILED.value: 30,
+    DeliveryState.REJECTED.value: 30,
+    DeliveryState.DELIVERED.value: 40,
+    DeliveryState.BOUNCED.value: 50,
+    DeliveryState.SUPPRESSED.value: 50,
+    DeliveryState.CANCELLED.value: 50,
+    DeliveryState.COMPLAINT.value: 60,
+}
+_RESOLVED_DELIVERY: Final[frozenset[str]] = frozenset(
+    {
+        DeliveryState.FAILED.value,
+        DeliveryState.REJECTED.value,
+        DeliveryState.DELIVERED.value,
+        DeliveryState.BOUNCED.value,
+        DeliveryState.SUPPRESSED.value,
+        DeliveryState.CANCELLED.value,
+        DeliveryState.COMPLAINT.value,
+    }
+)
+# An observation never rewrites a refusal or a cancellation.
+_PROTECTED_STATES: Final[frozenset[str]] = frozenset(
+    {DeliveryState.SUPPRESSED.value, DeliveryState.CANCELLED.value}
+)
+
+
+def _permits(definition: CampaignStep, state: str) -> bool:
+    """Whether a predecessor in ``state`` lets this step proceed.
+
+    An accepted-only rule is satisfied by a later delivered receipt: delivered
+    implies the transport had accepted the message.
+    """
+
+    advance = set(definition.advance_on)
+    return state in advance or (
+        state == DeliveryState.DELIVERED.value
+        and DeliveryState.ACCEPTED.value in advance
+    )
+
+
+def _contribution(step: CampaignRecipientStep) -> dict[str, int]:
+    """Exactly what one step adds to the per-step counters."""
+
+    state = step.delivery_state
+    return {
+        "pending": int(step.resolved_at is None),
+        "accepted": int(state == DeliveryState.ACCEPTED.value),
+        "delivered": int(state in _DELIVERED_STATES),
+        "failed": int(state in _FAILED_STATES),
+        "opened": int(step.first_opened_at is not None),
+        "clicked": int(step.first_clicked_at is not None),
+        "replied": int(step.first_replied_at is not None),
+    }
+
+
+def _difference(before: Mapping[str, int], after: Mapping[str, int]) -> dict[str, int]:
+    return {
+        name: after[name] - before[name]
+        for name in after
+        if after[name] != before[name]
+    }
+
+
+def _bump_counters(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    delta: Mapping[str, int],
+    at: datetime,
+) -> CampaignCounter:
+    """Apply a constant-cost delta under the campaign lock.
+
+    The counter is a trigger for completion checks, never the authority;
+    ``rebuild_counters`` stays as the repair.
+    """
+
+    db.flush()
+    counter = db.scalar(
+        select(CampaignCounter)
+        .where(
+            CampaignCounter.tenant_id == tenant_id,
+            CampaignCounter.campaign_id == campaign_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if counter is None:
+        return rebuild_counters(
+            db, tenant_id=tenant_id, campaign_id=campaign_id, rebuilt_at=at
+        )
+    for name, amount in delta.items():
+        setattr(counter, name, int(getattr(counter, name)) + amount)
+    counter.updated_at = at
+    db.flush()
+    return counter
+
+
+def _later_definitions(
+    db: Session, tenant_id: UUID, step_id: UUID, position: int
+) -> list[CampaignStep]:
+    """Step definitions after ``position`` in the same revision, one query."""
+
+    current = aliased(CampaignStep)
+    return list(
+        db.scalars(
+            select(CampaignStep)
+            .join(
+                current,
+                and_(
+                    current.tenant_id == CampaignStep.tenant_id,
+                    current.revision_id == CampaignStep.revision_id,
+                ),
+            )
+            .where(
+                current.tenant_id == tenant_id,
+                current.id == step_id,
+                CampaignStep.position > position,
+            )
+            .order_by(CampaignStep.position)
+        )
+    )
+
+
+def _materialize_chain(
+    db: Session,
+    *,
+    campaign: Campaign,
+    current: CampaignRecipientStep,
+    timers: TimerPort | None,
+    at: datetime,
+    skip: bool,
+    definitions: list[CampaignStep] | None = None,
+) -> int:
+    """Write the successor after ``current``; return how many were scheduled.
+
+    A successor is scheduled only when the predecessor state is permitted, the
+    recipient is not stopped and the campaign is neither cancelled nor
+    completed. Otherwise the whole remaining chain is written as skipped, so a
+    refused recipient still reaches a terminal row at the last position.
+    """
+
+    tenant_id = campaign.tenant_id
+    if definitions is None:
+        definitions = _later_definitions(
+            db, tenant_id, current.step_id, current.position
+        )
+    if not definitions:
+        return 0
+    existing = set(
+        db.scalars(
+            select(CampaignRecipientStep.position).where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.recipient_id == current.recipient_id,
+                CampaignRecipientStep.position > current.position,
+            )
+        )
+    )
+    skipping = (
+        skip
+        or campaign.status
+        in {CampaignStatus.CANCELLED.value, CampaignStatus.COMPLETED.value}
+        or db.get(CampaignRecipientStop, (tenant_id, current.recipient_id)) is not None
+    )
+    previous_state = current.delivery_state
+    scheduled = 0
+    for definition in definitions:
+        if definition.position in existing:
+            break
+        permitted = not skipping and _permits(definition, previous_state)
+        due_at = at + timedelta(seconds=definition.delay_seconds)
+        successor = CampaignRecipientStep(
+            tenant_id=tenant_id,
+            campaign_id=current.campaign_id,
+            recipient_id=current.recipient_id,
+            step_id=definition.id,
+            position=definition.position,
+            status=(
+                RecipientStepStatus.SCHEDULED.value
+                if permitted
+                else RecipientStepStatus.SKIPPED_PREDECESSOR.value
+            ),
+            delivery_state=(
+                DeliveryState.PENDING.value
+                if permitted
+                else DeliveryState.CANCELLED.value
+            ),
+            due_at=due_at,
+            resolved_at=None if permitted else at,
+            created_at=at,
+            updated_at=at,
+        )
+        db.add(successor)
+        db.flush()
+        if permitted:
+            if timers is None:
+                raise CampaignError("scheduling a successor needs a timer port")
+            timer = timers.schedule(
+                db,
+                tenant_id=tenant_id,
+                identity=_step_identity(successor),
+                due_at=due_at,
+                output=TimerOutput(DUE_EVENT_TYPE),
+                recorded_at=at,
+                expires_at=_as_utc(campaign.evidence_expires_at),
+            )
+            successor.timer_generation = timer.generation
+            db.flush()
+            scheduled += 1
+            break
+        skipping = True
+        previous_state = successor.delivery_state
+    return scheduled
+
+
+def _settle_step(
+    db: Session,
+    *,
+    campaign: Campaign,
+    step: CampaignRecipientStep,
+    status: RecipientStepStatus,
+    delivery_state: DeliveryState,
+    at: datetime,
+    timers: TimerPort | None = None,
+    refusal: bool = False,
+    skip_chain: bool = False,
+    before: Mapping[str, int] | None = None,
+    definitions: list[CampaignStep] | None = None,
+    recorded_at: datetime | None = None,
+) -> bool:
+    """The only code that sets ``resolved_at`` outside bulk cancel.
+
+    Returns False and changes nothing when the step is already settled, or when
+    a refusal meets a message the transport already accepted. ``refusal`` also
+    forces the whole remaining chain to be skipped whatever an ``advance_on``
+    rule says. ``timers`` may be None only on refusal paths. ``at`` is the fact's
+    time (resolution and the successor's due time); ``recorded_at`` stamps the
+    counter and completion, so a skewed provider clock cannot rewrite them.
+    """
+
+    if step.resolved_at is not None:
+        return False
+    if refusal and step.delivery_state == DeliveryState.ACCEPTED.value:
+        return False
+    tenant_id = campaign.tenant_id
+    start = dict(before) if before is not None else _contribution(step)
+    step.status = status.value
+    step.delivery_state = delivery_state.value
+    step.resolved_at = at
+    step.updated_at = at
+    db.flush()
+    delta = _difference(start, _contribution(step))
+    if delivery_state is DeliveryState.SUPPRESSED:
+        # `suppressed` counts recipients, not steps.
+        other = db.scalar(
+            select(CampaignRecipientStep.id)
+            .where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.recipient_id == step.recipient_id,
+                CampaignRecipientStep.id != step.id,
+                CampaignRecipientStep.delivery_state == DeliveryState.SUPPRESSED.value,
+            )
+            .limit(1)
+        )
+        if other is None:
+            delta["suppressed"] = 1
+    scheduled = _materialize_chain(
+        db,
+        campaign=campaign,
+        current=step,
+        timers=timers,
+        at=at,
+        skip=refusal or skip_chain,
+        definitions=definitions,
+    )
+    if scheduled:
+        delta["pending"] = delta.get("pending", 0) + scheduled
+    stamp = recorded_at or at
+    counter = _bump_counters(
+        db, tenant_id=tenant_id, campaign_id=campaign.id, delta=delta, at=stamp
+    )
+    if counter.pending == 0:
+        _reconcile_locked(db, campaign=campaign, reconciled_at=stamp)
+    return True
+
+
+def _accepted_settles(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    step: CampaignRecipientStep,
+    definitions: list[CampaignStep],
+) -> bool:
+    """Whether an `accepted` receipt alone completes this step."""
+
+    if not definitions:
+        return True
+    if DeliveryState.ACCEPTED.value in definitions[0].advance_on:
+        return True
+    return db.get(CampaignRecipientStop, (tenant_id, step.recipient_id)) is not None
 
 
 def accept_due_work(
@@ -760,40 +1138,54 @@ def accept_due_work(
     accepted_at: datetime,
 ) -> DueWorkResult:
     _aware("accepted_at", accepted_at)
-    row = _recipient_step_for_trigger(db, tenant_id, trigger)
-    campaign = _campaign(db, tenant_id, row.campaign_id, lock=True)
+    located = _recipient_step_for_trigger(db, tenant_id, trigger)
+    campaign = _campaign(db, tenant_id, located.campaign_id, lock=True)
+    row = _lock_step(db, tenant_id, located.id)
+    if row is None:
+        raise SequenceBlocked("due-work recipient step does not exist")
     if campaign.status == CampaignStatus.CANCELLED.value:
         return DueWorkResult(row.id, "cancelled")
     if db.get(CampaignRecipientStop, (tenant_id, row.recipient_id)) is not None:
-        if row.resolved_at is None:
-            row.status = RecipientStepStatus.CANCELLED.value
-            row.delivery_state = DeliveryState.CANCELLED.value
-            row.resolved_at = accepted_at
-            row.updated_at = accepted_at
-            rebuild_counters(
-                db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
+        # A redelivered trigger may arrive after the message was published;
+        # the delivery gate owns those rows, so only unpublished work settles.
+        if row.status in _OPEN_BEFORE_PUBLISH:
+            _settle_step(
+                db,
+                campaign=campaign,
+                step=row,
+                status=RecipientStepStatus.CANCELLED,
+                delivery_state=DeliveryState.CANCELLED,
+                at=accepted_at,
+                timers=timers,
+                refusal=True,
             )
         return DueWorkResult(row.id, "campaign_recipient_stopped")
     if campaign.status == CampaignStatus.PAUSED.value:
         return DueWorkResult(row.id, "paused")
-    if campaign.status not in {
+    # A refusal can complete the campaign, and an exact redelivery of that same
+    # trigger must still answer; so a completed campaign accepts only a trigger
+    # whose step is already settled.
+    replaying_settled = (
+        campaign.status == CampaignStatus.COMPLETED.value
+        and row.resolved_at is not None
+    )
+    if not replaying_settled and campaign.status not in {
         CampaignStatus.SCHEDULED.value,
         CampaignStatus.SENDING.value,
     }:
         raise InvalidTransition(
             f"campaign cannot accept due work while {campaign.status}"
         )
+    step = db.scalar(
+        select(CampaignStep).where(
+            CampaignStep.tenant_id == tenant_id, CampaignStep.id == row.step_id
+        )
+    )
+    predecessor: CampaignRecipientStep | None = None
     if row.position > 0:
         predecessor = _predecessor(db, tenant_id, row)
         if predecessor is None or predecessor.resolved_at is None:
             raise SequenceBlocked("an unresolved predecessor blocks this step")
-        step = db.scalar(
-            select(CampaignStep).where(
-                CampaignStep.tenant_id == tenant_id, CampaignStep.id == row.step_id
-            )
-        )
-        if step is None or predecessor.delivery_state not in step.advance_on:
-            raise SequenceBlocked("predecessor outcome does not permit this step")
     acceptance = timers.accept(
         db,
         tenant_id=tenant_id,
@@ -802,6 +1194,40 @@ def accept_due_work(
     )
     if not acceptance.current:
         return DueWorkResult(row.id, acceptance.reason, replayed=acceptance.replayed)
+    recipient = db.scalar(
+        select(CampaignRecipient)
+        .where(
+            CampaignRecipient.tenant_id == tenant_id,
+            CampaignRecipient.id == row.recipient_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if recipient is None or step is None:
+        raise CampaignError("recipient-step snapshot is incomplete")
+    snapshot_recipient: CampaignRecipient = recipient
+    step_definition: CampaignStep = step
+    awaiting_publication = row.status in _OPEN_BEFORE_PUBLISH
+    if (
+        predecessor is not None
+        and awaiting_publication
+        and not _permits(step_definition, predecessor.delivery_state)
+    ):
+        # The predecessor settled but no longer permits this step (for example
+        # it bounced after the follow-up was scheduled). The timer already
+        # attested this trigger is current, so the skip is safe to record.
+        _settle_step(
+            db,
+            campaign=campaign,
+            step=row,
+            status=RecipientStepStatus.SKIPPED_PREDECESSOR,
+            delivery_state=DeliveryState.CANCELLED,
+            at=accepted_at,
+            timers=timers,
+            refusal=True,
+        )
+        return DueWorkResult(
+            row.id, "predecessor_not_permitted", replayed=acceptance.replayed
+        )
 
     revision = _revision(db, tenant_id, campaign)
     due = next_send_at(
@@ -810,49 +1236,42 @@ def accept_due_work(
         window_start=revision.send_window_start,
         window_end=revision.send_window_end,
     )
+
+    def refuse(reason: str, status: str) -> DueWorkResult:
+        _consent_receipt(
+            db,
+            tenant_id=tenant_id,
+            campaign_id=campaign.id,
+            recipient=snapshot_recipient,
+            recipient_step_id=row.id,
+            phase="delayed_step",
+            evaluated_at=accepted_at,
+            forced_reason=reason,
+        )
+        # A replayed trigger may arrive after a real delivery, or after the
+        # message was handed to transport; the delivery gate owns those rows.
+        if awaiting_publication:
+            _settle_step(
+                db,
+                campaign=campaign,
+                step=row,
+                status=RecipientStepStatus.SUPPRESSED,
+                delivery_state=DeliveryState.SUPPRESSED,
+                at=accepted_at,
+                timers=timers,
+                refusal=True,
+            )
+        return DueWorkResult(row.id, status, replayed=acceptance.replayed)
+
     if revision.delivery_expires_at is not None and due >= _as_utc(
         revision.delivery_expires_at
     ):
         # The timer has already attested this trigger is current. Stale timer
         # generations never reach this mutation, even after the deadline.
-        recipient = db.scalar(
-            select(CampaignRecipient).where(
-                CampaignRecipient.tenant_id == tenant_id,
-                CampaignRecipient.id == row.recipient_id,
-            )
-        )
-        if recipient is None:
-            raise CampaignError("recipient-step snapshot is incomplete")
-        expired = accepted_at >= _as_utc(revision.delivery_expires_at)
-        _consent_receipt(
-            db,
-            tenant_id=tenant_id,
-            campaign_id=campaign.id,
-            recipient=recipient,
-            recipient_step_id=row.id,
-            phase="delayed_step",
-            evaluated_at=accepted_at,
-            forced_reason="campaign_delivery_expired"
-            if expired
-            else "campaign_delivery_window_closed",
-        )
-        # An accepted trigger may be replayed after a real delivery. Refusing
-        # another send must not rewrite that earlier terminal observation.
-        if row.resolved_at is None:
-            row.status = RecipientStepStatus.SUPPRESSED.value
-            row.delivery_state = DeliveryState.SUPPRESSED.value
-            row.resolved_at = accepted_at
-            row.updated_at = accepted_at
-            db.flush()
-            rebuild_counters(
-                db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
-            )
-        return DueWorkResult(
-            row.id,
-            "expired" if expired else "delivery_window_closed",
-            replayed=acceptance.replayed,
-        )
-    if due > accepted_at:
+        if accepted_at >= _as_utc(revision.delivery_expires_at):
+            return refuse("campaign_delivery_expired", "expired")
+        return refuse("campaign_delivery_window_closed", "delivery_window_closed")
+    if due > accepted_at and awaiting_publication:
         scheduled = timers.schedule(
             db,
             tenant_id=tenant_id,
@@ -869,41 +1288,40 @@ def accept_due_work(
         db.flush()
         return DueWorkResult(row.id, "deferred", next_due_at=due)
 
-    recipient = db.scalar(
-        select(CampaignRecipient).where(
-            CampaignRecipient.tenant_id == tenant_id,
-            CampaignRecipient.id == row.recipient_id,
+    if awaiting_publication:
+        if snapshot_recipient.address is None:
+            return refuse("recipient_pii_scrubbed", "recipient_pii_scrubbed")
+        consent = _consent_receipt(
+            db,
+            tenant_id=tenant_id,
+            campaign_id=campaign.id,
+            recipient=snapshot_recipient,
+            recipient_step_id=row.id,
+            phase="delayed_step",
+            evaluated_at=accepted_at,
         )
-    )
-    step = db.scalar(
-        select(CampaignStep).where(
-            CampaignStep.tenant_id == tenant_id, CampaignStep.id == row.step_id
+        if not consent.allowed:
+            _settle_step(
+                db,
+                campaign=campaign,
+                step=row,
+                status=RecipientStepStatus.SUPPRESSED,
+                delivery_state=DeliveryState.SUPPRESSED,
+                at=accepted_at,
+                timers=timers,
+                refusal=True,
+            )
+            return DueWorkResult(row.id, "suppressed")
+    elif (
+        db.scalar(
+            select(CampaignDeliveryIntent.id).where(
+                CampaignDeliveryIntent.tenant_id == tenant_id,
+                CampaignDeliveryIntent.recipient_step_id == row.id,
+            )
         )
-    )
-    if recipient is None or step is None:
-        raise CampaignError("recipient-step snapshot is incomplete")
-    if recipient.address is None:
-        raise RepairNotPossible("recipient PII was scrubbed before delivery")
-    consent = _consent_receipt(
-        db,
-        tenant_id=tenant_id,
-        campaign_id=campaign.id,
-        recipient=recipient,
-        recipient_step_id=row.id,
-        phase="delayed_step",
-        evaluated_at=accepted_at,
-    )
-    if not consent.allowed:
-        row.status = RecipientStepStatus.SUPPRESSED.value
-        row.delivery_state = DeliveryState.SUPPRESSED.value
-        row.resolved_at = accepted_at
-        row.updated_at = accepted_at
-        db.flush()
-        rebuild_counters(
-            db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
-        )
-        _halt_remaining_steps(db, tenant_id=tenant_id, row=row, at=accepted_at)
-        return DueWorkResult(row.id, "suppressed")
+        is None
+    ):
+        return DueWorkResult(row.id, "already_settled", replayed=acceptance.replayed)
 
     def operation(session: Session) -> Mapping[str, object]:
         existing = session.scalar(
@@ -922,11 +1340,13 @@ def accept_due_work(
         rendered = renderer.render(
             RenderRequest(
                 tenant_id=tenant_id,
-                template_slug=step.template_slug,
-                channel=step.template_channel,
-                context=dict(recipient.context),
+                template_slug=step_definition.template_slug,
+                channel=step_definition.template_channel,
+                context=dict(snapshot_recipient.context),
             )
         )
+        if rendered.html is not None and snapshot_recipient.channel != "email":
+            raise CampaignError("an HTML part is valid only for the email channel")
         sender = senders.resolve(
             SenderRequest(
                 tenant_id=tenant_id,
@@ -935,16 +1355,19 @@ def accept_due_work(
             )
         )
         dispatch_id = uuid.uuid4()
-        request_fingerprint = fingerprint(
-            {
-                "campaign_id": campaign.id,
-                "recipient_step_id": row.id,
-                "recipient_snapshot": recipient.snapshot_fingerprint,
-                "sender": sender.fingerprint_sha256,
-                "rendered": rendered.fingerprint_sha256,
-            }
-        )
-        # Allocate the domain fact first so the outbox payload carries its id;
+        fingerprint_input: dict[str, object] = {
+            "campaign_id": campaign.id,
+            "recipient_step_id": row.id,
+            "recipient_snapshot": snapshot_recipient.snapshot_fingerprint,
+            "sender": sender.fingerprint_sha256,
+            "rendered": rendered.fingerprint_sha256,
+        }
+        if rendered.html is not None:
+            # Text-only intents keep the exact a2 fingerprint input.
+            fingerprint_input["html_sha256"] = hashlib.sha256(
+                rendered.html.encode("utf-8")
+            ).hexdigest()
+        # Allocate the domain fact first so the outbox event can point at it;
         # both rows still flush in this one caller transaction.
         placeholder_outbox_id = uuid.uuid4()
         intent = CampaignDeliveryIntent(
@@ -952,10 +1375,10 @@ def accept_due_work(
             campaign_id=campaign.id,
             recipient_step_id=row.id,
             dispatch_id=dispatch_id,
-            request_fingerprint=request_fingerprint,
-            channel=recipient.channel,
-            address=recipient.address,
-            address_hash=recipient.address_hash,
+            request_fingerprint=fingerprint(fingerprint_input),
+            channel=snapshot_recipient.channel,
+            address=snapshot_recipient.address,
+            address_hash=snapshot_recipient.address_hash,
             sender_key=sender.sender_key,
             sender_address=sender.address,
             sender_display_name=sender.display_name,
@@ -963,6 +1386,7 @@ def accept_due_work(
             template_revision=rendered.template_revision,
             rendered_subject=rendered.subject,
             rendered_body=rendered.body,
+            rendered_html=rendered.html,
             rendered_fingerprint=rendered.fingerprint_sha256,
             outbox_event_id=placeholder_outbox_id,
             published_at=accepted_at,
@@ -975,7 +1399,7 @@ def accept_due_work(
             session,
             tenant_id=tenant_id,
             event_type=DELIVERY_EVENT_TYPE,
-            payload=_delivery_payload(intent, consent_receipt_id=consent.id),
+            payload=_delivery_payload(intent),
             correlation_id=str(dispatch_id),
         )
         intent.outbox_event_id = outbox.id
@@ -986,6 +1410,13 @@ def accept_due_work(
         campaign.started_at = campaign.started_at or accepted_at
         campaign.updated_at = accepted_at
         session.flush()
+        _bump_counters(
+            session,
+            tenant_id=tenant_id,
+            campaign_id=campaign.id,
+            delta={"intents_published": 1},
+            at=accepted_at,
+        )
         return {
             "recipient_step_id": str(row.id),
             "delivery_intent_id": str(intent.id),
@@ -1009,9 +1440,6 @@ def accept_due_work(
         correlation_id=str(row.id),
         expires_at=idempotency_expires_at,
     )
-    rebuild_counters(
-        db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
-    )
     return DueWorkResult(
         recipient_step_id=UUID(str(outcome.result["recipient_step_id"])),
         status=str(outcome.result["status"]),
@@ -1033,7 +1461,7 @@ def stop_recipient(
     )
     if recipient is None:
         raise CampaignNotFound("campaign recipient was not found")
-    _campaign(db, tenant_id, recipient.campaign_id, lock=True)
+    campaign = _campaign(db, tenant_id, recipient.campaign_id, lock=True)
     existing = db.get(CampaignRecipientStop, (tenant_id, recipient.id))
     if existing is not None:
         return RecipientStopResult(
@@ -1049,7 +1477,33 @@ def stop_recipient(
             recorded_at=command.recorded_at,
         )
     )
+    # A step the transport accepted is waiting for a receipt that may never
+    # matter now; the stop settles it so the campaign can finish.
     db.flush()
+    waiting = list(
+        db.scalars(
+            select(CampaignRecipientStep)
+            .where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.recipient_id == recipient.id,
+                CampaignRecipientStep.resolved_at.is_(None),
+                CampaignRecipientStep.delivery_state == DeliveryState.ACCEPTED.value,
+            )
+            .order_by(CampaignRecipientStep.position)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    for step in waiting:
+        _settle_step(
+            db,
+            campaign=campaign,
+            step=step,
+            status=RecipientStepStatus.RESOLVED,
+            delivery_state=DeliveryState.ACCEPTED,
+            at=command.recorded_at,
+            skip_chain=True,
+        )
     return RecipientStopResult(command.reason, command.recorded_at, False)
 
 
@@ -1062,81 +1516,142 @@ def authorize_delivery(
 ) -> DeliveryGateResult:
     """Final gate called immediately before provider transport.
 
-    Publication is not permission to deliver. A suppression or cancellation
-    recorded after queueing therefore still wins.
+    Publication is not permission to deliver. The decision is allowed, refused
+    or held; only an allowed decision carries the message, and a held decision
+    is published again, with the same dispatch id, when the campaign resumes.
     """
     _aware("evaluated_at", evaluated_at)
-    intent = db.scalar(
-        select(CampaignDeliveryIntent)
-        .where(
+    located = db.scalar(
+        select(CampaignDeliveryIntent).where(
             CampaignDeliveryIntent.tenant_id == tenant_id,
             CampaignDeliveryIntent.dispatch_id == dispatch_id,
         )
-        .with_for_update()
     )
-    if intent is None:
+    if located is None:
         raise DeliveryIntentNotFound(f"dispatch {dispatch_id} was not found")
-    step = db.scalar(
-        select(CampaignRecipientStep).where(
-            CampaignRecipientStep.tenant_id == tenant_id,
-            CampaignRecipientStep.id == intent.recipient_step_id,
-        )
-    )
+    campaign = _campaign(db, tenant_id, located.campaign_id, lock=True)
+    step = _lock_step(db, tenant_id, located.recipient_step_id)
     if step is None:
         raise DeliveryIntentNotFound("delivery intent lost its recipient evidence")
+    intent = _lock_intent(db, tenant_id, located.id)
     recipient = db.scalar(
-        select(CampaignRecipient).where(
+        select(CampaignRecipient)
+        .where(
             CampaignRecipient.tenant_id == tenant_id,
             CampaignRecipient.id == step.recipient_id,
         )
+        .execution_options(populate_existing=True)
     )
-    campaign = _campaign(db, tenant_id, intent.campaign_id, lock=True)
-    if recipient is None:
+    if intent is None or recipient is None:
         raise DeliveryIntentNotFound("delivery intent lost its recipient evidence")
-    forced_reason = (
-        "campaign_cancelled"
-        if campaign.status == CampaignStatus.CANCELLED.value
-        else None
-    )
-    if (
-        forced_reason is None
-        and db.get(CampaignRecipientStop, (tenant_id, recipient.id)) is not None
-    ):
-        forced_reason = "campaign_recipient_stopped"
-    revision = _revision(db, tenant_id, campaign)
-    if (
-        forced_reason is None
-        and revision.delivery_expires_at is not None
-        and evaluated_at >= _as_utc(revision.delivery_expires_at)
-    ):
-        forced_reason = "campaign_delivery_expired"
-    receipt = _consent_receipt(
-        db,
-        tenant_id=tenant_id,
-        campaign_id=campaign.id,
-        recipient=recipient,
-        recipient_step_id=step.id,
-        phase="delivery",
-        evaluated_at=evaluated_at,
-        forced_reason=forced_reason,
-    )
-    if not receipt.allowed and not (
-        forced_reason in {"campaign_delivery_expired", "campaign_recipient_stopped"}
-        and step.resolved_at is not None
-    ):
-        step.status = RecipientStepStatus.SUPPRESSED.value
-        step.delivery_state = DeliveryState.SUPPRESSED.value
-        step.resolved_at = evaluated_at
-        step.updated_at = evaluated_at
-        rebuild_counters(
-            db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=evaluated_at
+
+    def receipt_for(reason: str | None) -> CampaignConsentReceipt:
+        return _consent_receipt(
+            db,
+            tenant_id=tenant_id,
+            campaign_id=campaign.id,
+            recipient=recipient,
+            recipient_step_id=step.id,
+            phase="delivery",
+            evaluated_at=evaluated_at,
+            forced_reason=reason,
         )
+
+    def refused(
+        reason: str | None, receipt: CampaignConsentReceipt | None
+    ) -> DeliveryGateResult:
+        return DeliveryGateResult(
+            dispatch_id=dispatch_id,
+            allowed=False,
+            reason=reason,
+            consent_receipt_id=receipt.id if receipt is not None else None,
+            decision=DeliveryDecision.REFUSED,
+        )
+
+    def settle_refusal() -> None:
+        _settle_step(
+            db,
+            campaign=campaign,
+            step=step,
+            status=RecipientStepStatus.SUPPRESSED,
+            delivery_state=DeliveryState.SUPPRESSED,
+            at=evaluated_at,
+            refusal=True,
+        )
+
+    forced_reason: str | None = None
+    if campaign.status == CampaignStatus.CANCELLED.value:
+        forced_reason = "campaign_cancelled"
+    elif db.get(CampaignRecipientStop, (tenant_id, recipient.id)) is not None:
+        forced_reason = "campaign_recipient_stopped"
+    else:
+        revision = _revision(db, tenant_id, campaign)
+        if revision.delivery_expires_at is not None and evaluated_at >= _as_utc(
+            revision.delivery_expires_at
+        ):
+            forced_reason = "campaign_delivery_expired"
+    # Settled, or accepted by transport and waiting: the message already left or
+    # the fact is final, so the gate never rewrites it.
+    transported = (
+        step.resolved_at is not None
+        or step.delivery_state == DeliveryState.ACCEPTED.value
+    )
+    if transported:
+        if forced_reason is None:
+            return refused("dispatch_already_settled", None)
+        receipt = receipt_for(forced_reason)
+        db.flush()
+        return refused(receipt.reason, receipt)
+    if forced_reason is not None:
+        receipt = receipt_for(forced_reason)
+        settle_refusal()
+        db.flush()
+        return refused(receipt.reason, receipt)
+    if (
+        recipient.address is None
+        or intent.address is None
+        or intent.rendered_body is None
+    ):
+        receipt = receipt_for("recipient_pii_scrubbed")
+        settle_refusal()
+        db.flush()
+        return refused(receipt.reason, receipt)
+    if campaign.status == CampaignStatus.PAUSED.value:
+        if step.status == RecipientStepStatus.INTENT_PUBLISHED.value:
+            step.status = RecipientStepStatus.DELIVERY_HELD.value
+            step.updated_at = evaluated_at
+        db.flush()
+        return DeliveryGateResult(
+            dispatch_id=dispatch_id,
+            allowed=False,
+            reason="campaign_paused",
+            consent_receipt_id=None,
+            decision=DeliveryDecision.HELD,
+        )
+    receipt = receipt_for(None)
+    if not receipt.allowed:
+        settle_refusal()
+        db.flush()
+        return refused(receipt.reason, receipt)
     db.flush()
     return DeliveryGateResult(
         dispatch_id=dispatch_id,
-        allowed=receipt.allowed,
-        reason=receipt.reason,
+        allowed=True,
+        reason=None,
         consent_receipt_id=receipt.id,
+        decision=DeliveryDecision.ALLOWED,
+        message=AuthorizedDelivery(
+            channel=intent.channel,
+            address=intent.address,
+            address_hash=intent.address_hash,
+            sender_key=intent.sender_key,
+            sender_address=intent.sender_address,
+            sender_display_name=intent.sender_display_name,
+            subject=intent.rendered_subject,
+            body=intent.rendered_body,
+            html=intent.rendered_html,
+            template_revision=intent.template_revision,
+        ),
     )
 
 
@@ -1169,135 +1684,6 @@ def delivery_intent(
     )
 
 
-_DELIVERY_PRECEDENCE: Final[dict[str, int]] = {
-    DeliveryState.PENDING.value: 0,
-    DeliveryState.INTENT_PUBLISHED.value: 10,
-    DeliveryState.ACCEPTED.value: 20,
-    DeliveryState.FAILED.value: 30,
-    DeliveryState.REJECTED.value: 30,
-    DeliveryState.DELIVERED.value: 40,
-    DeliveryState.BOUNCED.value: 50,
-    DeliveryState.SUPPRESSED.value: 50,
-    DeliveryState.CANCELLED.value: 50,
-}
-_RESOLVED_DELIVERY: Final[frozenset[str]] = frozenset(
-    {
-        DeliveryState.FAILED.value,
-        DeliveryState.REJECTED.value,
-        DeliveryState.DELIVERED.value,
-        DeliveryState.BOUNCED.value,
-        DeliveryState.SUPPRESSED.value,
-        DeliveryState.CANCELLED.value,
-    }
-)
-
-
-def _materialize_successor(
-    db: Session,
-    *,
-    tenant_id: UUID,
-    current: CampaignRecipientStep,
-    timers: TimerPort,
-    occurred_at: datetime,
-) -> None:
-    revision_id = db.scalar(
-        select(CampaignStep.revision_id).where(
-            CampaignStep.tenant_id == tenant_id, CampaignStep.id == current.step_id
-        )
-    )
-    if revision_id is None:
-        return
-    next_step = db.scalar(
-        select(CampaignStep).where(
-            CampaignStep.tenant_id == tenant_id,
-            CampaignStep.revision_id == revision_id,
-            CampaignStep.position == current.position + 1,
-        )
-    )
-    if next_step is None:
-        return
-    existing = db.scalar(
-        select(CampaignRecipientStep).where(
-            CampaignRecipientStep.tenant_id == tenant_id,
-            CampaignRecipientStep.recipient_id == current.recipient_id,
-            CampaignRecipientStep.step_id == next_step.id,
-        )
-    )
-    if existing is not None:
-        return
-    if current.resolved_at is None:
-        raise SequenceBlocked(
-            "an unresolved predecessor cannot materialize a successor"
-        )
-    allowed = (
-        current.delivery_state in next_step.advance_on
-        and db.get(CampaignRecipientStop, (tenant_id, current.recipient_id)) is None
-    )
-    due_at = occurred_at + timedelta(seconds=next_step.delay_seconds)
-    successor = CampaignRecipientStep(
-        tenant_id=tenant_id,
-        campaign_id=current.campaign_id,
-        recipient_id=current.recipient_id,
-        step_id=next_step.id,
-        position=next_step.position,
-        status=(
-            RecipientStepStatus.SCHEDULED.value
-            if allowed
-            else RecipientStepStatus.SKIPPED_PREDECESSOR.value
-        ),
-        delivery_state=(
-            DeliveryState.PENDING.value if allowed else DeliveryState.CANCELLED.value
-        ),
-        due_at=due_at,
-        resolved_at=None if allowed else occurred_at,
-        created_at=occurred_at,
-        updated_at=occurred_at,
-    )
-    db.add(successor)
-    db.flush()
-    if allowed:
-        campaign = _campaign(db, tenant_id, current.campaign_id)
-        timer = timers.schedule(
-            db,
-            tenant_id=tenant_id,
-            identity=_step_identity(successor),
-            due_at=due_at,
-            output=TimerOutput(DUE_EVENT_TYPE),
-            recorded_at=occurred_at,
-            expires_at=_as_utc(campaign.evidence_expires_at),
-        )
-        successor.timer_generation = timer.generation
-    else:
-        _materialize_successor(
-            db,
-            tenant_id=tenant_id,
-            current=successor,
-            timers=timers,
-            occurred_at=occurred_at,
-        )
-    db.flush()
-
-
-def _halt_remaining_steps(
-    db: Session, *, tenant_id: UUID, row: CampaignRecipientStep, at: datetime
-) -> None:
-    """Persist skipped evidence without inventing a scheduler side effect."""
-
-    class _NoSchedule:
-        def schedule(self, *args: object, **kwargs: object) -> None:
-            raise AssertionError("a halted successor must never schedule")
-
-    # The branch is non-advancing, so `_materialize_successor` never calls the
-    # port. The tiny local object makes that invariant executable.
-    _materialize_successor(
-        db,
-        tenant_id=tenant_id,
-        current=row,
-        timers=_NoSchedule(),  # type: ignore[arg-type]
-        occurred_at=at,
-    )
-
-
 def record_observation(
     db: Session,
     *,
@@ -1307,34 +1693,29 @@ def record_observation(
     idempotency_expires_at: datetime,
     recorded_at: datetime,
 ) -> ObservationResult:
-    intent = db.scalar(
+    located = db.scalar(
         select(CampaignDeliveryIntent).where(
             CampaignDeliveryIntent.tenant_id == tenant_id,
             CampaignDeliveryIntent.dispatch_id == observation.dispatch_id,
         )
     )
-    if intent is None:
+    if located is None:
         raise DeliveryIntentNotFound(
             f"dispatch {observation.dispatch_id} was not found"
         )
+    # Campaign first, then the step: the same order every other writer uses.
+    campaign = _campaign(db, tenant_id, located.campaign_id, lock=True)
 
     def operation(session: Session) -> Mapping[str, object]:
-        step = session.scalar(
-            select(CampaignRecipientStep)
-            .where(
-                CampaignRecipientStep.tenant_id == tenant_id,
-                CampaignRecipientStep.id == intent.recipient_step_id,
-            )
-            .with_for_update()
-        )
+        step = _lock_step(session, tenant_id, located.recipient_step_id)
         if step is None:
             raise DeliveryIntentNotFound("delivery intent lost its recipient step")
         row = CampaignObservation(
             tenant_id=tenant_id,
-            campaign_id=intent.campaign_id,
+            campaign_id=located.campaign_id,
             recipient_step_id=step.id,
-            delivery_intent_id=intent.id,
-            dispatch_id=intent.dispatch_id,
+            delivery_intent_id=located.id,
+            dispatch_id=located.dispatch_id,
             kind=observation.kind.value,
             delivery_state=(
                 observation.delivery_state.value if observation.delivery_state else None
@@ -1348,18 +1729,33 @@ def record_observation(
         )
         session.add(row)
         session.flush()
+        before = _contribution(step)
+        new_state: str | None = None
         if observation.kind == ObservationKind.DELIVERY:
             if observation.delivery_state is None:
                 raise CampaignError("delivery observation lost its typed state")
             candidate = observation.delivery_state.value
+            current = step.delivery_state
+            if current in _PROTECTED_STATES:
+                new_state = current
+            elif candidate in _PROTECTED_STATES and step.resolved_at is not None:
+                # A late refusal or cancellation never erases a delivered or
+                # accepted fact the step already settled on. The observation
+                # row still records what the provider said.
+                new_state = current
+            elif _DELIVERY_PRECEDENCE[candidate] > _DELIVERY_PRECEDENCE[current]:
+                new_state = candidate
+            else:
+                new_state = current
+            step.delivery_state = new_state
             if (
-                _DELIVERY_PRECEDENCE[candidate]
-                > _DELIVERY_PRECEDENCE[step.delivery_state]
+                step.status == RecipientStepStatus.DELIVERY_HELD.value
+                and _DELIVERY_PRECEDENCE[candidate]
+                >= _DELIVERY_PRECEDENCE[DeliveryState.ACCEPTED.value]
             ):
-                step.delivery_state = candidate
-            if step.delivery_state in _RESOLVED_DELIVERY:
-                step.status = RecipientStepStatus.RESOLVED.value
-                step.resolved_at = step.resolved_at or observation.occurred_at
+                # The transport took the message, so the hold no longer applies.
+                # An earlier state proves nothing left, and resume republishes.
+                step.status = RecipientStepStatus.INTENT_PUBLISHED.value
         elif observation.kind == ObservationKind.OPEN:
             step.first_opened_at = step.first_opened_at or observation.occurred_at
             step.open_count += 1
@@ -1380,7 +1776,7 @@ def record_observation(
             recipient_id = step.recipient_id
             response_payload = {
                 "contract": "campaigns.response.v1",
-                "campaign_id": str(intent.campaign_id),
+                "campaign_id": str(located.campaign_id),
                 "recipient_id": str(recipient_id),
                 "recipient_step_id": str(step.id),
                 "observation_id": str(row.id),
@@ -1398,7 +1794,7 @@ def record_observation(
             session.add(
                 CampaignResponse(
                     tenant_id=tenant_id,
-                    campaign_id=intent.campaign_id,
+                    campaign_id=located.campaign_id,
                     recipient_id=recipient_id,
                     recipient_step_id=step.id,
                     observation_id=row.id,
@@ -1412,14 +1808,40 @@ def record_observation(
             )
         step.updated_at = recorded_at
         session.flush()
-        if step.resolved_at is not None:
-            _materialize_successor(
-                session,
-                tenant_id=tenant_id,
-                current=step,
-                timers=timers,
-                occurred_at=observation.occurred_at,
-            )
+
+        settled = False
+        if new_state is not None and step.resolved_at is None:
+            terminal = new_state in _RESOLVED_DELIVERY
+            if terminal or new_state == DeliveryState.ACCEPTED.value:
+                definitions = _later_definitions(
+                    session, tenant_id, step.step_id, step.position
+                )
+                if terminal or _accepted_settles(
+                    session, tenant_id=tenant_id, step=step, definitions=definitions
+                ):
+                    settled = _settle_step(
+                        session,
+                        campaign=campaign,
+                        step=step,
+                        status=RecipientStepStatus.RESOLVED,
+                        delivery_state=DeliveryState(new_state),
+                        at=observation.occurred_at,
+                        timers=timers,
+                        skip_chain=new_state in _PROTECTED_STATES,
+                        before=before,
+                        definitions=definitions,
+                        recorded_at=recorded_at,
+                    )
+        if not settled:
+            delta = _difference(before, _contribution(step))
+            if delta:
+                _bump_counters(
+                    session,
+                    tenant_id=tenant_id,
+                    campaign_id=located.campaign_id,
+                    delta=delta,
+                    at=recorded_at,
+                )
         return {"observation_id": str(row.id)}
 
     outcome = execute_once(
@@ -1431,18 +1853,6 @@ def record_observation(
         fingerprint=fingerprint_of(observation.fingerprint_payload()),
         correlation_id=str(observation.dispatch_id),
         expires_at=idempotency_expires_at,
-    )
-    rebuild_counters(
-        db,
-        tenant_id=tenant_id,
-        campaign_id=intent.campaign_id,
-        rebuilt_at=recorded_at,
-    )
-    reconcile_campaign(
-        db,
-        tenant_id=tenant_id,
-        campaign_id=intent.campaign_id,
-        reconciled_at=recorded_at,
     )
     return ObservationResult(
         observation_id=UUID(str(outcome.result["observation_id"])),
@@ -1486,7 +1896,9 @@ def resume_campaign(
     if revision.delivery_expires_at is not None and resumed_at >= _as_utc(
         revision.delivery_expires_at
     ):
-        raise InvalidTransition("campaign delivery deadline has passed")
+        raise InvalidTransition(
+            "campaign delivery deadline has passed; cancel the campaign instead"
+        )
     campaign.status = (
         CampaignStatus.SENDING.value
         if campaign.started_at is not None
@@ -1494,8 +1906,10 @@ def resume_campaign(
     )
     campaign.paused_at = None
     campaign.updated_at = resumed_at
+    db.flush()
     for row in db.scalars(
-        select(CampaignRecipientStep).where(
+        select(CampaignRecipientStep)
+        .where(
             CampaignRecipientStep.tenant_id == tenant_id,
             CampaignRecipientStep.campaign_id == campaign_id,
             CampaignRecipientStep.status.in_(
@@ -1505,6 +1919,9 @@ def resume_campaign(
                 ]
             ),
         )
+        .order_by(CampaignRecipientStep.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ):
         due_at = max(_as_utc(row.due_at), resumed_at)
         timer = timers.schedule(
@@ -1520,7 +1937,43 @@ def resume_campaign(
         row.timer_generation = timer.generation
         row.status = RecipientStepStatus.SCHEDULED.value
         row.updated_at = resumed_at
+    # Held deliveries come back as one new event each, with the same dispatch id.
+    held = db.execute(
+        select(CampaignRecipientStep, CampaignDeliveryIntent)
+        .select_from(CampaignRecipientStep)
+        .join(
+            CampaignDeliveryIntent,
+            and_(
+                CampaignDeliveryIntent.tenant_id == CampaignRecipientStep.tenant_id,
+                CampaignDeliveryIntent.recipient_step_id == CampaignRecipientStep.id,
+            ),
+        )
+        .where(
+            CampaignRecipientStep.tenant_id == tenant_id,
+            CampaignRecipientStep.campaign_id == campaign_id,
+            CampaignRecipientStep.status == RecipientStepStatus.DELIVERY_HELD.value,
+        )
+        # Intent id order matches the privacy purge, which locks intents in id
+        # order without the campaign lock; any other order can deadlock.
+        .order_by(CampaignDeliveryIntent.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).all()
+    for step, intent in held:
+        event = enqueue_event(
+            db,
+            tenant_id=tenant_id,
+            event_type=DELIVERY_EVENT_TYPE,
+            payload=_delivery_payload(intent),
+            correlation_id=str(intent.dispatch_id),
+        )
+        intent.outbox_event_id = event.id
+        step.status = RecipientStepStatus.INTENT_PUBLISHED.value
+        step.updated_at = resumed_at
     db.flush()
+    rebuild_counters(
+        db, tenant_id=tenant_id, campaign_id=campaign_id, rebuilt_at=resumed_at
+    )
     return campaign
 
 
@@ -1545,24 +1998,32 @@ def cancel_campaign(
     campaign.cancelled_at = cancelled_at
     campaign.cancellation_reason = reason.strip() or "cancelled"
     campaign.updated_at = cancelled_at
+    db.flush()
     for row in db.scalars(
-        select(CampaignRecipientStep).where(
+        select(CampaignRecipientStep)
+        .where(
             CampaignRecipientStep.tenant_id == tenant_id,
             CampaignRecipientStep.campaign_id == campaign_id,
             CampaignRecipientStep.status.in_(
                 [
                     RecipientStepStatus.SCHEDULED.value,
                     RecipientStepStatus.DEFERRED.value,
+                    RecipientStepStatus.DELIVERY_HELD.value,
                 ]
             ),
         )
+        .order_by(CampaignRecipientStep.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ):
-        timers.cancel(
-            db,
-            tenant_id=tenant_id,
-            identity=_step_identity(row),
-            recorded_at=cancelled_at,
-        )
+        if row.status != RecipientStepStatus.DELIVERY_HELD.value:
+            # A held step has no timer: its trigger was already consumed.
+            timers.cancel(
+                db,
+                tenant_id=tenant_id,
+                identity=_step_identity(row),
+                recorded_at=cancelled_at,
+            )
         row.status = RecipientStepStatus.CANCELLED.value
         row.delivery_state = DeliveryState.CANCELLED.value
         row.resolved_at = cancelled_at
@@ -1574,20 +2035,21 @@ def cancel_campaign(
     return campaign
 
 
-def reconcile_campaign(
-    db: Session,
-    *,
-    tenant_id: UUID,
-    campaign_id: UUID,
-    reconciled_at: datetime,
+def _reconcile_locked(
+    db: Session, *, campaign: Campaign, reconciled_at: datetime
 ) -> Campaign:
-    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    """Complete the campaign when every recipient reached a terminal row.
+
+    Set-based: a constant number of aggregate queries however many recipients.
+    """
+
     if campaign.status in {
         CampaignStatus.CANCELLED.value,
         CampaignStatus.COMPLETED.value,
         CampaignStatus.DRAFT.value,
     }:
         return campaign
+    tenant_id, campaign_id = campaign.tenant_id, campaign.id
     unresolved = db.scalar(
         select(func.count())
         .select_from(CampaignRecipientStep)
@@ -1597,45 +2059,57 @@ def reconcile_campaign(
             CampaignRecipientStep.resolved_at.is_(None),
         )
     )
-    if int(unresolved or 0) == 0:
-        revision = _revision(db, tenant_id, campaign)
-        last_position = db.scalar(
-            select(func.max(CampaignStep.position)).where(
-                CampaignStep.tenant_id == tenant_id,
-                CampaignStep.revision_id == revision.id,
+    if int(unresolved or 0) != 0:
+        return campaign
+    revision = _revision(db, tenant_id, campaign)
+    last_position = db.scalar(
+        select(func.max(CampaignStep.position)).where(
+            CampaignStep.tenant_id == tenant_id,
+            CampaignStep.revision_id == revision.id,
+        )
+    )
+    recipients = int(
+        db.scalar(
+            select(func.count())
+            .select_from(CampaignRecipient)
+            .where(
+                CampaignRecipient.tenant_id == tenant_id,
+                CampaignRecipient.campaign_id == campaign_id,
             )
         )
-        recipients = int(
-            db.scalar(
-                select(func.count())
-                .select_from(CampaignRecipient)
-                .where(
-                    CampaignRecipient.tenant_id == tenant_id,
-                    CampaignRecipient.campaign_id == campaign_id,
-                )
+        or 0
+    )
+    terminal_rows = int(
+        db.scalar(
+            select(func.count())
+            .select_from(CampaignRecipientStep)
+            .where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.campaign_id == campaign_id,
+                CampaignRecipientStep.position == int(last_position or 0),
+                CampaignRecipientStep.resolved_at.is_not(None),
             )
-            or 0
         )
-        terminal_rows = int(
-            db.scalar(
-                select(func.count())
-                .select_from(CampaignRecipientStep)
-                .where(
-                    CampaignRecipientStep.tenant_id == tenant_id,
-                    CampaignRecipientStep.campaign_id == campaign_id,
-                    CampaignRecipientStep.position == int(last_position or 0),
-                    CampaignRecipientStep.resolved_at.is_not(None),
-                )
-            )
-            or 0
-        )
-        suppressed_without_step = _audience_suppressed_count(db, tenant_id, campaign_id)
-        if terminal_rows + suppressed_without_step >= recipients:
-            campaign.status = CampaignStatus.COMPLETED.value
-            campaign.completed_at = reconciled_at
-            campaign.updated_at = reconciled_at
-            db.flush()
+        or 0
+    )
+    suppressed_without_step = len(_audience_suppressed_ids(db, tenant_id, campaign_id))
+    if terminal_rows + suppressed_without_step >= recipients:
+        campaign.status = CampaignStatus.COMPLETED.value
+        campaign.completed_at = reconciled_at
+        campaign.updated_at = reconciled_at
+        db.flush()
     return campaign
+
+
+def reconcile_campaign(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    reconciled_at: datetime,
+) -> Campaign:
+    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    return _reconcile_locked(db, campaign=campaign, reconciled_at=reconciled_at)
 
 
 def complete_campaign(
@@ -1654,6 +2128,148 @@ def complete_campaign(
     if campaign.status != CampaignStatus.COMPLETED.value:
         raise InvalidTransition("campaign still has unresolved recipient progression")
     return campaign
+
+
+def repair_progression(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    timers: TimerPort,
+    repaired_at: datetime,
+    limit: int,
+) -> RepairResult:
+    """Heal progression a2 left behind; bounded and idempotent.
+
+    In position order it settles accepted steps that the accepted rule would
+    settle and writes missing successors for settled steps, then rebuilds the
+    counters and reconciles completion. A second run finds nothing to do.
+    """
+
+    _aware("repaired_at", repaired_at)
+    if limit < 1:
+        raise CampaignError("repair limit must be positive")
+    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    settled = 0
+    written = 0
+    if campaign.status in {
+        CampaignStatus.CANCELLED.value,
+        CampaignStatus.DRAFT.value,
+    }:
+        return RepairResult(settled=0, successors_written=0)
+    # Which positions an accepted receipt settles is known from the revision's
+    # step rules, so eligibility is decided in SQL before the limit; otherwise
+    # rows that can never settle would fill every page. A recipient stop makes
+    # any position eligible. Stored `advance_on` values are never rewritten.
+    revision = _revision(db, tenant_id, campaign)
+    rules = list(
+        db.scalars(
+            select(CampaignStep)
+            .where(
+                CampaignStep.tenant_id == tenant_id,
+                CampaignStep.revision_id == revision.id,
+            )
+            .order_by(CampaignStep.position)
+        )
+    )
+    by_position = {rule.position: rule for rule in rules}
+    settling_positions = [
+        rule.position
+        for rule in rules
+        if (successor := by_position.get(rule.position + 1)) is None
+        or DeliveryState.ACCEPTED.value in successor.advance_on
+    ]
+    stopped = exists().where(
+        CampaignRecipientStop.tenant_id == CampaignRecipientStep.tenant_id,
+        CampaignRecipientStop.recipient_id == CampaignRecipientStep.recipient_id,
+    )
+    waiting = list(
+        db.scalars(
+            select(CampaignRecipientStep)
+            .where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.campaign_id == campaign_id,
+                CampaignRecipientStep.resolved_at.is_(None),
+                CampaignRecipientStep.delivery_state == DeliveryState.ACCEPTED.value,
+                or_(
+                    CampaignRecipientStep.position.in_(settling_positions),
+                    stopped,
+                ),
+            )
+            .order_by(CampaignRecipientStep.position, CampaignRecipientStep.id)
+            .limit(limit)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    for step in waiting:
+        definitions = _later_definitions(db, tenant_id, step.step_id, step.position)
+        if _accepted_settles(
+            db, tenant_id=tenant_id, step=step, definitions=definitions
+        ) and _settle_step(
+            db,
+            campaign=campaign,
+            step=step,
+            status=RecipientStepStatus.RESOLVED,
+            delivery_state=DeliveryState.ACCEPTED,
+            at=repaired_at,
+            timers=timers,
+            definitions=definitions,
+        ):
+            settled += 1
+    current = aliased(CampaignStep)
+    following = aliased(CampaignStep)
+    later = aliased(CampaignRecipientStep)
+    stuck = list(
+        db.scalars(
+            select(CampaignRecipientStep)
+            .join(
+                current,
+                and_(
+                    current.tenant_id == CampaignRecipientStep.tenant_id,
+                    current.id == CampaignRecipientStep.step_id,
+                ),
+            )
+            .join(
+                following,
+                and_(
+                    following.tenant_id == current.tenant_id,
+                    following.revision_id == current.revision_id,
+                    following.position == CampaignRecipientStep.position + 1,
+                ),
+            )
+            .where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.campaign_id == campaign_id,
+                CampaignRecipientStep.resolved_at.is_not(None),
+                ~exists().where(
+                    later.tenant_id == CampaignRecipientStep.tenant_id,
+                    later.recipient_id == CampaignRecipientStep.recipient_id,
+                    later.position == CampaignRecipientStep.position + 1,
+                ),
+            )
+            .order_by(CampaignRecipientStep.position, CampaignRecipientStep.id)
+            .limit(limit)
+            .with_for_update(of=CampaignRecipientStep)
+            .execution_options(populate_existing=True)
+        )
+    )
+    for step in stuck:
+        _materialize_chain(
+            db,
+            campaign=campaign,
+            current=step,
+            timers=timers,
+            at=repaired_at,
+            skip=step.delivery_state in _PROTECTED_STATES,
+        )
+        written += 1
+    db.flush()
+    rebuild_counters(
+        db, tenant_id=tenant_id, campaign_id=campaign_id, rebuilt_at=repaired_at
+    )
+    _reconcile_locked(db, campaign=campaign, reconciled_at=repaired_at)
+    return RepairResult(settled=settled, successors_written=written)
 
 
 def request_unsubscribe(
@@ -1741,87 +2357,87 @@ def response_facts(
     )
 
 
-def _audience_suppressed_ids(
-    db: Session, tenant_id: UUID, campaign_id: UUID
-) -> set[UUID]:
-    recipients = list(
-        db.scalars(
-            select(CampaignRecipient).where(
-                CampaignRecipient.tenant_id == tenant_id,
-                CampaignRecipient.campaign_id == campaign_id,
-            )
-        )
-    )
-    return {
-        recipient.id
-        for recipient in recipients
-        if (
-            (receipt := _latest_audience_receipt(db, tenant_id, recipient.id))
-            is not None
-            and not receipt.allowed
-        )
-    }
-
-
-def _audience_suppressed_count(db: Session, tenant_id: UUID, campaign_id: UUID) -> int:
-    return len(_audience_suppressed_ids(db, tenant_id, campaign_id))
-
-
 def _expected_counters(
     db: Session, tenant_id: UUID, campaign_id: UUID
 ) -> dict[str, int]:
-    recipients = list(
-        db.scalars(
-            select(CampaignRecipient.id).where(
+    """Counter authority: a fixed number of aggregate queries, no per-row work."""
+
+    def count_where(*conditions: ColumnElement[bool]) -> ColumnElement[int]:
+        return func.coalesce(
+            func.sum(case((and_(*conditions), 1), else_=0)),
+            0,
+        )
+
+    total_recipients = int(
+        db.scalar(
+            select(func.count())
+            .select_from(CampaignRecipient)
+            .where(
                 CampaignRecipient.tenant_id == tenant_id,
                 CampaignRecipient.campaign_id == campaign_id,
             )
         )
+        or 0
     )
-    rows = list(
-        db.scalars(
-            select(CampaignRecipientStep).where(
-                CampaignRecipientStep.tenant_id == tenant_id,
-                CampaignRecipientStep.campaign_id == campaign_id,
+    steps = CampaignRecipientStep
+    aggregate = db.execute(
+        select(
+            count_where(steps.resolved_at.is_(None)),
+            count_where(steps.delivery_state == DeliveryState.ACCEPTED.value),
+            count_where(steps.delivery_state.in_(sorted(_DELIVERED_STATES))),
+            count_where(steps.delivery_state.in_(sorted(_FAILED_STATES))),
+            count_where(steps.first_opened_at.is_not(None)),
+            count_where(steps.first_clicked_at.is_not(None)),
+            count_where(steps.first_replied_at.is_not(None)),
+        ).where(steps.tenant_id == tenant_id, steps.campaign_id == campaign_id)
+    ).one()
+    # One recipient counts once whether refused at audience time or at a step.
+    refused_at_step = select(steps.recipient_id.label("recipient_id")).where(
+        steps.tenant_id == tenant_id,
+        steps.campaign_id == campaign_id,
+        steps.delivery_state == DeliveryState.SUPPRESSED.value,
+    )
+    refused_at_audience = select(
+        CampaignConsentReceipt.recipient_id.label("recipient_id")
+    ).where(
+        CampaignConsentReceipt.tenant_id == tenant_id,
+        CampaignConsentReceipt.campaign_id == campaign_id,
+        CampaignConsentReceipt.phase == "audience",
+        CampaignConsentReceipt.allowed.is_(False),
+    )
+    suppressed = int(
+        db.scalar(
+            select(func.count()).select_from(
+                union(refused_at_step, refused_at_audience).subquery()
             )
         )
+        or 0
     )
-    suppressed_ids = _audience_suppressed_ids(db, tenant_id, campaign_id)
-    suppressed_ids.update(
-        row.recipient_id
-        for row in rows
-        if row.delivery_state == DeliveryState.SUPPRESSED.value
-    )
-    failed_states = {
-        DeliveryState.FAILED.value,
-        DeliveryState.REJECTED.value,
-        DeliveryState.BOUNCED.value,
-    }
-    return {
-        "total_recipients": len(recipients),
-        "pending": sum(row.resolved_at is None for row in rows),
-        "suppressed": len(suppressed_ids),
-        "intents_published": int(
-            db.scalar(
-                select(func.count())
-                .select_from(CampaignDeliveryIntent)
-                .where(
-                    CampaignDeliveryIntent.tenant_id == tenant_id,
-                    CampaignDeliveryIntent.campaign_id == campaign_id,
-                )
+    intents = int(
+        db.scalar(
+            select(func.count())
+            .select_from(CampaignDeliveryIntent)
+            .where(
+                CampaignDeliveryIntent.tenant_id == tenant_id,
+                CampaignDeliveryIntent.campaign_id == campaign_id,
             )
-            or 0
-        ),
-        "accepted": sum(
-            row.delivery_state == DeliveryState.ACCEPTED.value for row in rows
-        ),
-        "delivered": sum(
-            row.delivery_state == DeliveryState.DELIVERED.value for row in rows
-        ),
-        "failed": sum(row.delivery_state in failed_states for row in rows),
-        "opened": sum(row.first_opened_at is not None for row in rows),
-        "clicked": sum(row.first_clicked_at is not None for row in rows),
-        "replied": sum(row.first_replied_at is not None for row in rows),
+        )
+        or 0
+    )
+    pending, accepted, delivered, failed, opened, clicked, replied = (
+        int(value or 0) for value in aggregate
+    )
+    return {
+        "total_recipients": total_recipients,
+        "pending": pending,
+        "suppressed": suppressed,
+        "intents_published": intents,
+        "accepted": accepted,
+        "delivered": delivered,
+        "failed": failed,
+        "opened": opened,
+        "clicked": clicked,
+        "replied": replied,
     }
 
 
@@ -1832,7 +2448,10 @@ def rebuild_counters(
     campaign_id: UUID,
     rebuilt_at: datetime,
 ) -> CampaignCounter:
-    _campaign(db, tenant_id, campaign_id)
+    # Deltas are the normal write path, so an overwrite computed without the
+    # campaign lock could erase a concurrent settle. Take the lock first, in
+    # the documented order (campaign before counter).
+    _campaign(db, tenant_id, campaign_id, lock=True)
     expected = _expected_counters(db, tenant_id, campaign_id)
     counter = db.scalar(
         select(CampaignCounter)
@@ -1841,6 +2460,7 @@ def rebuild_counters(
             CampaignCounter.campaign_id == campaign_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if counter is None:
         counter = CampaignCounter(tenant_id=tenant_id, campaign_id=campaign_id)
@@ -1856,24 +2476,43 @@ def rebuild_counters(
 def _missing_publication_ids(
     db: Session, tenant_id: UUID, campaign_id: UUID
 ) -> tuple[UUID, ...]:
-    intents = list(
+    """Unresolved intents whose event is missing or still the v1 shape.
+
+    A step the transport already accepted, and a held step, are excluded: the
+    first needs no event, the second is published again on resume.
+    """
+
+    return tuple(
         db.scalars(
-            select(CampaignDeliveryIntent).where(
+            select(CampaignDeliveryIntent.id)
+            .join(
+                CampaignRecipientStep,
+                and_(
+                    CampaignRecipientStep.tenant_id == CampaignDeliveryIntent.tenant_id,
+                    CampaignRecipientStep.id
+                    == CampaignDeliveryIntent.recipient_step_id,
+                ),
+            )
+            .outerjoin(
+                OutboxEvent,
+                and_(
+                    OutboxEvent.tenant_id == CampaignDeliveryIntent.tenant_id,
+                    OutboxEvent.id == CampaignDeliveryIntent.outbox_event_id,
+                ),
+            )
+            .where(
                 CampaignDeliveryIntent.tenant_id == tenant_id,
                 CampaignDeliveryIntent.campaign_id == campaign_id,
+                CampaignRecipientStep.resolved_at.is_(None),
+                CampaignRecipientStep.delivery_state != DeliveryState.ACCEPTED.value,
+                CampaignRecipientStep.status != RecipientStepStatus.DELIVERY_HELD.value,
+                or_(
+                    OutboxEvent.id.is_(None),
+                    OutboxEvent.event_type != DELIVERY_EVENT_TYPE,
+                ),
             )
+            .order_by(CampaignDeliveryIntent.id)
         )
-    )
-    return tuple(
-        intent.id
-        for intent in intents
-        if db.scalar(
-            select(OutboxEvent.id).where(
-                OutboxEvent.tenant_id == tenant_id,
-                OutboxEvent.id == intent.outbox_event_id,
-            )
-        )
-        is None
     )
 
 
@@ -1904,23 +2543,33 @@ def repair_missing_publications(
     campaign_id: UUID,
     repaired_at: datetime,
 ) -> int:
-    missing = _missing_publication_ids(db, tenant_id, campaign_id)
+    """Publish the v2 pointer again, with the same dispatch id, where it is missing.
+
+    Intents still carrying a v1 event are included: the v1 payload held the
+    address and content, and this module never edits another module's outbox.
+    """
+
+    _campaign(db, tenant_id, campaign_id, lock=True)
     repaired = 0
-    for intent_id in missing:
-        intent = db.scalar(
-            select(CampaignDeliveryIntent)
-            .where(
+    for intent_id in _missing_publication_ids(db, tenant_id, campaign_id):
+        located = db.scalar(
+            select(CampaignDeliveryIntent).where(
                 CampaignDeliveryIntent.tenant_id == tenant_id,
                 CampaignDeliveryIntent.id == intent_id,
             )
-            .with_for_update()
         )
-        if intent is None:
+        if located is None:
             continue
-        if intent.address is None or intent.rendered_body is None:
-            raise RepairNotPossible(
-                f"delivery intent {intent.id} is past its PII repair window"
-            )
+        step = _lock_step(db, tenant_id, located.recipient_step_id)
+        intent = _lock_intent(db, tenant_id, intent_id)
+        if (
+            step is None
+            or intent is None
+            or step.resolved_at is not None
+            or step.delivery_state == DeliveryState.ACCEPTED.value
+            or step.status == RecipientStepStatus.DELIVERY_HELD.value
+        ):
+            continue
         event = enqueue_event(
             db,
             tenant_id=tenant_id,
@@ -1942,6 +2591,13 @@ def purge_expired_pii(
     limit: int,
     scrubbed_at: datetime,
 ) -> int:
+    """Scrub expired personal data without taking the campaign lock.
+
+    Rows are locked ``FOR NO KEY UPDATE`` in id order, recipients then intents,
+    so a delivery gate holding an intent and inserting a receipt (a key-share
+    lock on the recipient) cannot deadlock with it.
+    """
+
     if limit < 1:
         raise CampaignError("privacy purge limit must be positive")
     recipients = list(
@@ -1952,9 +2608,9 @@ def purge_expired_pii(
                 CampaignRecipient.pii_expires_at <= before,
                 CampaignRecipient.scrubbed_at.is_(None),
             )
-            .order_by(CampaignRecipient.pii_expires_at, CampaignRecipient.id)
+            .order_by(CampaignRecipient.id)
             .limit(limit)
-            .with_for_update()
+            .with_for_update(key_share=True)
         )
     )
     for recipient in recipients:
@@ -1972,12 +2628,9 @@ def purge_expired_pii(
                     CampaignDeliveryIntent.pii_expires_at <= before,
                     CampaignDeliveryIntent.scrubbed_at.is_(None),
                 )
-                .order_by(
-                    CampaignDeliveryIntent.pii_expires_at,
-                    CampaignDeliveryIntent.id,
-                )
+                .order_by(CampaignDeliveryIntent.id)
                 .limit(remaining)
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
         )
         for intent in intents:
@@ -1986,16 +2639,31 @@ def purge_expired_pii(
             intent.sender_display_name = None
             intent.rendered_subject = None
             intent.rendered_body = None
+            intent.rendered_html = None
             intent.scrubbed_at = scrubbed_at
     db.flush()
     return len(recipients) + len(intents)
 
 
-def campaign_snapshot(
-    db: Session, *, tenant_id: UUID, campaign_id: UUID
-) -> CampaignSnapshot:
-    campaign = _campaign(db, tenant_id, campaign_id)
-    revision = _revision(db, tenant_id, campaign)
+_COUNTER_NAMES: Final[tuple[str, ...]] = (
+    "total_recipients",
+    "pending",
+    "suppressed",
+    "intents_published",
+    "accepted",
+    "delivered",
+    "failed",
+    "opened",
+    "clicked",
+    "replied",
+)
+
+
+def _counter_or_computed(
+    db: Session, tenant_id: UUID, campaign_id: UUID
+) -> CounterView:
+    """The stored counters, or computed ones when missing; a read never writes."""
+
     counter = db.scalar(
         select(CampaignCounter).where(
             CampaignCounter.tenant_id == tenant_id,
@@ -2003,87 +2671,102 @@ def campaign_snapshot(
         )
     )
     if counter is None:
-        counter = rebuild_counters(
-            db,
-            tenant_id=tenant_id,
-            campaign_id=campaign_id,
-            rebuilt_at=datetime.now(UTC),
-        )
-    recipients: list[RecipientView] = []
-    for recipient in db.scalars(
-        select(CampaignRecipient)
+        values = _expected_counters(db, tenant_id, campaign_id)
+    else:
+        values = {name: int(getattr(counter, name)) for name in _COUNTER_NAMES}
+    return CounterView(**{name: values[name] for name in _COUNTER_NAMES})
+
+
+def _recipient_views(
+    db: Session, tenant_id: UUID, recipients: list[CampaignRecipient]
+) -> tuple[RecipientView, ...]:
+    """Hash-only views for a set of recipients in two queries, never per row."""
+
+    if not recipients:
+        return ()
+    ids = [recipient.id for recipient in recipients]
+    receipts: dict[UUID, list[ConsentReceiptView]] = {}
+    for receipt in db.scalars(
+        select(CampaignConsentReceipt)
         .where(
-            CampaignRecipient.tenant_id == tenant_id,
-            CampaignRecipient.campaign_id == campaign_id,
+            CampaignConsentReceipt.tenant_id == tenant_id,
+            CampaignConsentReceipt.recipient_id.in_(ids),
         )
-        .order_by(CampaignRecipient.created_at, CampaignRecipient.id)
+        .order_by(CampaignConsentReceipt.evaluated_at, CampaignConsentReceipt.id)
     ):
-        receipts = tuple(
+        receipts.setdefault(receipt.recipient_id, []).append(
             ConsentReceiptView(
-                phase=row.phase,
-                allowed=row.allowed,
-                reason=row.reason,
-                evaluated_at=row.evaluated_at,
-                policy_owner=row.policy_owner,
-            )
-            for row in db.scalars(
-                select(CampaignConsentReceipt)
-                .where(
-                    CampaignConsentReceipt.tenant_id == tenant_id,
-                    CampaignConsentReceipt.recipient_id == recipient.id,
-                )
-                .order_by(CampaignConsentReceipt.evaluated_at)
+                phase=receipt.phase,
+                allowed=receipt.allowed,
+                reason=receipt.reason,
+                evaluated_at=receipt.evaluated_at,
+                policy_owner=receipt.policy_owner,
             )
         )
-        step_views = tuple(
+    steps: dict[UUID, list[RecipientStepView]] = {}
+    for step in db.scalars(
+        select(CampaignRecipientStep)
+        .where(
+            CampaignRecipientStep.tenant_id == tenant_id,
+            CampaignRecipientStep.recipient_id.in_(ids),
+        )
+        .order_by(CampaignRecipientStep.position)
+    ):
+        steps.setdefault(step.recipient_id, []).append(
             RecipientStepView(
-                id=row.id,
-                position=row.position,
-                status=RecipientStepStatus(row.status),
-                delivery_state=DeliveryState(row.delivery_state),
-                due_at=row.due_at,
-                first_opened_at=row.first_opened_at,
-                first_clicked_at=row.first_clicked_at,
-                first_replied_at=row.first_replied_at,
-            )
-            for row in db.scalars(
-                select(CampaignRecipientStep)
-                .where(
-                    CampaignRecipientStep.tenant_id == tenant_id,
-                    CampaignRecipientStep.recipient_id == recipient.id,
-                )
-                .order_by(CampaignRecipientStep.position)
+                id=step.id,
+                position=step.position,
+                status=RecipientStepStatus(step.status),
+                delivery_state=DeliveryState(step.delivery_state),
+                due_at=step.due_at,
+                first_opened_at=step.first_opened_at,
+                first_clicked_at=step.first_clicked_at,
+                first_replied_at=step.first_replied_at,
             )
         )
-        recipients.append(
-            RecipientView(
-                id=recipient.id,
-                source_owner=recipient.source_owner,
-                source_subject_id=recipient.source_subject_id,
-                address_hash=recipient.address_hash,
-                consent_receipts=receipts,
-                steps=step_views,
-            )
+    return tuple(
+        RecipientView(
+            id=recipient.id,
+            source_owner=recipient.source_owner,
+            source_subject_id=recipient.source_subject_id,
+            address_hash=recipient.address_hash,
+            consent_receipts=tuple(receipts.get(recipient.id, ())),
+            steps=tuple(steps.get(recipient.id, ())),
         )
+        for recipient in recipients
+    )
+
+
+def campaign_snapshot(
+    db: Session, *, tenant_id: UUID, campaign_id: UUID
+) -> CampaignSnapshot:
+    """Whole-campaign read in a constant number of queries.
+
+    Use ``campaign_overview`` and ``list_campaign_recipients`` for large
+    campaigns; this call loads every recipient.
+    """
+
+    campaign = _campaign(db, tenant_id, campaign_id)
+    revision = _revision(db, tenant_id, campaign)
+    counters = _counter_or_computed(db, tenant_id, campaign_id)
+    recipients = list(
+        db.scalars(
+            select(CampaignRecipient)
+            .where(
+                CampaignRecipient.tenant_id == tenant_id,
+                CampaignRecipient.campaign_id == campaign_id,
+            )
+            .order_by(CampaignRecipient.created_at, CampaignRecipient.id)
+        )
+    )
     return CampaignSnapshot(
         id=campaign.id,
         code=campaign.code,
         name=campaign.name,
         status=CampaignStatus(campaign.status),
         revision_number=revision.revision_number,
-        counters=CounterView(
-            total_recipients=counter.total_recipients,
-            pending=counter.pending,
-            suppressed=counter.suppressed,
-            intents_published=counter.intents_published,
-            accepted=counter.accepted,
-            delivered=counter.delivered,
-            failed=counter.failed,
-            opened=counter.opened,
-            clicked=counter.clicked,
-            replied=counter.replied,
-        ),
-        recipients=tuple(recipients),
+        counters=counters,
+        recipients=_recipient_views(db, tenant_id, recipients),
         scheduled_at=_as_utc(campaign.scheduled_at),
         timezone=revision.timezone,
         delivery_expires_at=_as_utc(revision.delivery_expires_at)
@@ -2093,20 +2776,150 @@ def campaign_snapshot(
 
 
 def recipient_timeline(
-    db: Session, *, tenant_id: UUID, recipient_id: UUID
+    db: Session,
+    *,
+    tenant_id: UUID,
+    recipient_id: UUID,
+    campaign_id: UUID | None = None,
 ) -> RecipientView:
-    recipient = db.scalar(
-        select(CampaignRecipient).where(
-            CampaignRecipient.tenant_id == tenant_id,
-            CampaignRecipient.id == recipient_id,
-        )
+    statement = select(CampaignRecipient).where(
+        CampaignRecipient.tenant_id == tenant_id,
+        CampaignRecipient.id == recipient_id,
     )
+    if campaign_id is not None:
+        statement = statement.where(CampaignRecipient.campaign_id == campaign_id)
+    recipient = db.scalar(statement)
     if recipient is None:
         raise CampaignNotFound(f"campaign recipient {recipient_id} was not found")
-    snapshot = campaign_snapshot(
-        db, tenant_id=tenant_id, campaign_id=recipient.campaign_id
+    return _recipient_views(db, tenant_id, [recipient])[0]
+
+
+def _page_limit(limit: int) -> int:
+    if not 1 <= limit <= 200:
+        raise CampaignError("page limit must be between 1 and 200")
+    return limit
+
+
+def list_campaigns(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    statuses: Collection[CampaignStatus] | None = None,
+    after: PageCursor | None = None,
+    limit: int = 50,
+) -> CampaignPage:
+    size = _page_limit(limit)
+    statement = select(Campaign).where(Campaign.tenant_id == tenant_id)
+    if statuses is not None:
+        statement = statement.where(
+            Campaign.status.in_(sorted(status.value for status in statuses))
+        )
+    if after is not None:
+        statement = statement.where(
+            or_(
+                Campaign.created_at > after.created_at,
+                and_(Campaign.created_at == after.created_at, Campaign.id > after.id),
+            )
+        )
+    rows = list(
+        db.scalars(statement.order_by(Campaign.created_at, Campaign.id).limit(size + 1))
     )
-    return next(item for item in snapshot.recipients if item.id == recipient_id)
+    page = rows[:size]
+    return CampaignPage(
+        items=tuple(
+            CampaignListItem(
+                id=row.id,
+                code=row.code,
+                name=row.name,
+                status=CampaignStatus(row.status),
+                scheduled_at=_as_utc(row.scheduled_at),
+                created_at=_as_utc(row.created_at),
+            )
+            for row in page
+        ),
+        next_after=(
+            PageCursor(created_at=_as_utc(page[-1].created_at), id=page[-1].id)
+            if len(rows) > size
+            else None
+        ),
+    )
+
+
+def campaign_overview(
+    db: Session, *, tenant_id: UUID, campaign_id: UUID
+) -> CampaignOverview:
+    """Counters and delivery-state counts without any recipient rows."""
+
+    campaign = _campaign(db, tenant_id, campaign_id)
+    revision = _revision(db, tenant_id, campaign)
+    counters = _counter_or_computed(db, tenant_id, campaign_id)
+    states = {
+        str(state): int(count)
+        for state, count in db.execute(
+            select(CampaignRecipientStep.delivery_state, func.count())
+            .where(
+                CampaignRecipientStep.tenant_id == tenant_id,
+                CampaignRecipientStep.campaign_id == campaign_id,
+            )
+            .group_by(CampaignRecipientStep.delivery_state)
+        )
+    }
+    return CampaignOverview(
+        id=campaign.id,
+        code=campaign.code,
+        name=campaign.name,
+        status=CampaignStatus(campaign.status),
+        revision_number=revision.revision_number,
+        counters=counters,
+        delivery_state_counts=states,
+        scheduled_at=_as_utc(campaign.scheduled_at),
+        timezone=revision.timezone,
+        delivery_expires_at=_as_utc(revision.delivery_expires_at)
+        if revision.delivery_expires_at is not None
+        else None,
+    )
+
+
+def list_campaign_recipients(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    after: PageCursor | None = None,
+    limit: int = 50,
+) -> RecipientPage:
+    size = _page_limit(limit)
+    _campaign(db, tenant_id, campaign_id)
+    statement = select(CampaignRecipient).where(
+        CampaignRecipient.tenant_id == tenant_id,
+        CampaignRecipient.campaign_id == campaign_id,
+    )
+    if after is not None:
+        statement = statement.where(
+            or_(
+                CampaignRecipient.created_at > after.created_at,
+                and_(
+                    CampaignRecipient.created_at == after.created_at,
+                    CampaignRecipient.id > after.id,
+                ),
+            )
+        )
+    rows = list(
+        db.scalars(
+            statement.order_by(
+                CampaignRecipient.created_at, CampaignRecipient.id
+            ).limit(size + 1)
+        )
+    )
+    page = rows[:size]
+    return RecipientPage(
+        items=_recipient_views(db, tenant_id, page),
+        next_after=(
+            PageCursor(created_at=_as_utc(page[-1].created_at), id=page[-1].id)
+            if len(rows) > size
+            else None
+        ),
+    )
 
 
 __all__ = [
@@ -2120,23 +2933,27 @@ __all__ = [
     "SnapshotImmutable",
     "accept_due_work",
     "authorize_delivery",
+    "campaign_overview",
     "campaign_snapshot",
     "cancel_campaign",
-    "stop_recipient",
     "complete_campaign",
     "create_campaign",
     "ingest_audience",
+    "list_campaign_recipients",
+    "list_campaigns",
     "next_send_at",
     "pause_campaign",
     "purge_expired_pii",
     "rebuild_counters",
     "reconcile_campaign",
+    "recipient_timeline",
     "record_observation",
     "repair_missing_publications",
+    "repair_progression",
     "report_drift",
     "request_unsubscribe",
-    "recipient_timeline",
     "resume_campaign",
     "revise_campaign",
     "schedule_campaign",
+    "stop_recipient",
 ]

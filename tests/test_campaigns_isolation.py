@@ -8,9 +8,12 @@ concurrency, or outbox-loss evidence.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import threading
+import time as clock
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
@@ -20,30 +23,48 @@ import pytest
 from dotmac_campaigns import (
     AudienceBatch,
     AudienceCandidate,
+    CampaignError,
     CampaignKind,
     CampaignNotFound,
+    CampaignStatus,
     CreateCampaign,
+    DeliveryDecision,
     DeliveryState,
+    Observation,
+    ObservationKind,
     RecipientStopReason,
     SequenceBlocked,
     SequenceStep,
     StopRecipient,
     accept_due_work,
     authorize_delivery,
+    campaign_overview,
     campaign_snapshot,
+    cancel_campaign,
     create_campaign,
     ingest_audience,
+    list_campaign_recipients,
+    list_campaigns,
+    pause_campaign,
+    purge_expired_pii,
+    rebuild_counters,
+    recipient_timeline,
+    record_observation,
     repair_missing_publications,
     report_drift,
+    resume_campaign,
     schedule_campaign,
     stop_recipient,
 )
+from dotmac_campaigns import service as campaigns_service
 from dotmac_campaigns.contracts import DueWorkTrigger, TimerIdentity
 from dotmac_campaigns.fakes import FakeRenderer, FakeSenderResolver, FakeTimerPort
 from dotmac_campaigns.manifest import module
 from dotmac_campaigns.models import (
     ALL_MODELS,
+    Campaign,
     CampaignDeliveryIntent,
+    CampaignRecipient,
     CampaignRecipientStop,
 )
 from dotmac_kernel.consent import register_marketing_categories, suppress
@@ -760,3 +781,756 @@ def test_committed_recipient_stop_blocks_transport_and_is_tenant_scoped(
             evaluated_at=NOW + timedelta(minutes=2),
         )
         assert not gate.allowed and gate.reason == "campaign_recipient_stopped"
+
+
+# ---------------------------------------------------------------------------
+# a3 corrections: lock order, races, the ca_0004 expansion and tenant reads.
+# ---------------------------------------------------------------------------
+
+
+def _audience_of(count: int) -> AudienceBatch:
+    return AudienceBatch(
+        source_owner="test.cohort",
+        source_version="v1",
+        source_fingerprint="b" * 64,
+        eligibility_reason="fixture",
+        candidates=tuple(
+            AudienceCandidate(
+                source_subject_id=f"person-{index}",
+                channel="email",
+                address=f"person{index}@example.com",
+                context={"first_name": f"P{index}"},
+                eligibility_reason="fixture",
+            )
+            for index in range(count)
+        ),
+    )
+
+
+def _prepare(
+    app_url: str,
+    tenant: uuid.UUID,
+    code: str,
+    *,
+    recipients: int = 1,
+    published: bool = True,
+    paused: bool = False,
+    one_step: bool = False,
+) -> tuple[uuid.UUID, FakeTimerPort, list[uuid.UUID]]:
+    """Commit a campaign (optionally with published intents, optionally paused)."""
+
+    timers = FakeTimerPort()
+    command = _command(code)
+    if one_step:
+        command = replace(command, kind=CampaignKind.ONE_TIME, steps=command.steps[:1])
+    dispatches: list[uuid.UUID] = []
+    with _tenant_session(app_url, tenant) as db:
+        campaign = create_campaign(
+            db,
+            tenant_id=tenant,
+            command=command,
+            idempotency_key=f"{code}-create",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            recorded_at=NOW,
+        )
+        ingest_audience(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign.id,
+            batch=_audience_of(recipients),
+            idempotency_key=f"{code}-audience",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            evaluated_at=NOW,
+        )
+        schedule_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign.id,
+            timers=timers,
+            idempotency_key=f"{code}-schedule",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            recorded_at=NOW,
+        )
+        if published:
+            for index in range(recipients):
+                result = accept_due_work(
+                    db,
+                    tenant_id=tenant,
+                    trigger=timers.current_triggers()[0],
+                    timers=timers,
+                    renderer=FakeRenderer(),
+                    senders=FakeSenderResolver(),
+                    idempotency_key=f"{code}-due-{index}",
+                    idempotency_expires_at=NOW + timedelta(days=7),
+                    accepted_at=NOW,
+                )
+                assert result.dispatch_id is not None
+                dispatches.append(result.dispatch_id)
+        if paused:
+            pause_campaign(db, tenant_id=tenant, campaign_id=campaign.id, paused_at=NOW)
+        db.commit()
+        return campaign.id, timers, dispatches
+
+
+def _run_together(
+    app_url: str,
+    tenant: uuid.UUID,
+    actions: list[Callable[[Session], object]],
+    *,
+    finished: dict[int, float] | None = None,
+) -> list[object]:
+    """Run each action in its own committed transaction, released together."""
+
+    barrier = threading.Barrier(len(actions))
+
+    def run(index: int, action: Callable[[Session], object]) -> object:
+        with _tenant_session(app_url, tenant) as db:
+            barrier.wait(timeout=60)
+            try:
+                value = action(db)
+                db.commit()
+                if finished is not None:
+                    finished[index] = clock.monotonic()
+                return value
+            except Exception as exc:
+                db.rollback()
+                return exc
+
+    with ThreadPoolExecutor(max_workers=len(actions)) as pool:
+        futures = [
+            pool.submit(run, index, action) for index, action in enumerate(actions)
+        ]
+        return [future.result(timeout=180) for future in futures]
+
+
+def _assert_no_deadlock(outcomes: list[object]) -> None:
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            assert "deadlock" not in str(outcome).lower(), outcome
+            # A domain refusal is a valid loser; a database error is not.
+            assert isinstance(outcome, CampaignError), repr(outcome)
+
+
+def _race_pair(app_url: str, tenant: uuid.UUID, primary: str, rival: str) -> None:
+    code = f"race-{primary}-{rival}"
+    published = primary != "accept"
+    campaign_id, timers, dispatches = _prepare(
+        app_url,
+        tenant,
+        code,
+        published=published,
+        paused=rival == "resume",
+    )
+
+    # Read before the race: a rival that cancels the timer must not turn this
+    # into a fixture failure.
+    due_trigger = None if published else timers.only_current_trigger()
+
+    def accept(db: Session) -> object:
+        assert due_trigger is not None
+        return accept_due_work(
+            db,
+            tenant_id=tenant,
+            trigger=due_trigger,
+            timers=timers,
+            renderer=FakeRenderer(),
+            senders=FakeSenderResolver(),
+            idempotency_key=f"{code}-race-due",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            accepted_at=NOW,
+        )
+
+    def observe(db: Session) -> object:
+        return record_observation(
+            db,
+            tenant_id=tenant,
+            observation=Observation(
+                dispatch_id=dispatches[0],
+                kind=ObservationKind.DELIVERY,
+                delivery_state=DeliveryState.DELIVERED,
+                source_owner="test.transport",
+                source_event_id=f"{code}-delivered",
+                source_fingerprint=hashlib.sha256(code.encode()).hexdigest(),
+                occurred_at=NOW + timedelta(minutes=1),
+            ),
+            timers=timers,
+            idempotency_expires_at=NOW + timedelta(days=7),
+            recorded_at=NOW + timedelta(minutes=1),
+        )
+
+    def gate(db: Session) -> object:
+        return authorize_delivery(
+            db,
+            tenant_id=tenant,
+            dispatch_id=dispatches[0],
+            evaluated_at=NOW + timedelta(minutes=1),
+        )
+
+    def cancel(db: Session) -> object:
+        return cancel_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            timers=timers,
+            reason="race",
+            cancelled_at=NOW + timedelta(minutes=1),
+        )
+
+    def resume(db: Session) -> object:
+        return resume_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            timers=timers,
+            resumed_at=NOW + timedelta(minutes=1),
+        )
+
+    def purge(db: Session) -> object:
+        return purge_expired_pii(
+            db,
+            tenant_id=tenant,
+            before=NOW + timedelta(days=31),
+            limit=10,
+            scrubbed_at=NOW + timedelta(minutes=1),
+        )
+
+    actions = {
+        "accept": accept,
+        "observe": observe,
+        "gate": gate,
+        "cancel": cancel,
+        "resume": resume,
+        "purge": purge,
+    }
+    outcomes = _run_together(app_url, tenant, [actions[primary], actions[rival]])
+    _assert_no_deadlock(outcomes)
+    with _tenant_session(app_url, tenant) as db:
+        drift = report_drift(db, tenant_id=tenant, campaign_id=campaign_id)
+        assert not drift.has_drift, (code, dict(drift.fields))
+
+
+def test_every_writer_takes_locks_in_one_order_without_deadlock(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    for primary in ("accept", "observe", "gate"):
+        for rival in ("cancel", "resume", "purge"):
+            _race_pair(app_url, tenant, primary, rival)
+
+
+def test_pause_raced_against_the_gate_is_never_allowed_after_the_pause(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    campaign_id, _, dispatches = _prepare(app_url, tenant, "pause-race")
+    decided: list[float] = []
+    finished: dict[int, float] = {}
+
+    def gate(db: Session) -> object:
+        result = authorize_delivery(
+            db,
+            tenant_id=tenant,
+            dispatch_id=dispatches[0],
+            evaluated_at=NOW + timedelta(minutes=1),
+        )
+        # Taken while the gate still holds the campaign lock, before its commit.
+        decided.append(clock.monotonic())
+        return result
+
+    def pause(db: Session) -> object:
+        return pause_campaign(
+            db, tenant_id=tenant, campaign_id=campaign_id, paused_at=NOW
+        )
+
+    outcomes = _run_together(app_url, tenant, [gate, pause], finished=finished)
+    _assert_no_deadlock(outcomes)
+    result = outcomes[0]
+    assert not isinstance(result, BaseException), repr(result)
+    assert result.decision in {DeliveryDecision.ALLOWED, DeliveryDecision.HELD}
+    if result.decision is DeliveryDecision.ALLOWED:
+        # The pause could only commit after the gate released the lock.
+        assert decided[0] < finished[1]
+    # Whichever won, the pause is in force afterwards and the gate now holds.
+    with _tenant_session(app_url, tenant) as db:
+        later = authorize_delivery(
+            db,
+            tenant_id=tenant,
+            dispatch_id=dispatches[0],
+            evaluated_at=NOW + timedelta(minutes=2),
+        )
+        assert later.decision is DeliveryDecision.HELD and not later.allowed
+        db.commit()
+
+
+def test_concurrent_observations_on_the_last_two_steps_complete_once(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    campaign_id, timers, dispatches = _prepare(
+        app_url, tenant, "last-two", recipients=2, one_step=True
+    )
+
+    def observe(index: int) -> Callable[[Session], object]:
+        def run(db: Session) -> object:
+            return record_observation(
+                db,
+                tenant_id=tenant,
+                observation=Observation(
+                    dispatch_id=dispatches[index],
+                    kind=ObservationKind.DELIVERY,
+                    delivery_state=DeliveryState.DELIVERED,
+                    source_owner="test.transport",
+                    source_event_id=f"last-two-{index}",
+                    source_fingerprint=hashlib.sha256(
+                        f"last-two-{index}".encode()
+                    ).hexdigest(),
+                    occurred_at=NOW + timedelta(minutes=1),
+                ),
+                timers=timers,
+                idempotency_expires_at=NOW + timedelta(days=7),
+                recorded_at=NOW + timedelta(minutes=1),
+            )
+
+        return run
+
+    outcomes = _run_together(app_url, tenant, [observe(0), observe(1)])
+    assert not [o for o in outcomes if isinstance(o, BaseException)], outcomes
+    with _tenant_session(app_url, tenant) as db:
+        snapshot = campaign_snapshot(db, tenant_id=tenant, campaign_id=campaign_id)
+        assert snapshot.status is CampaignStatus.COMPLETED
+        assert snapshot.counters.delivered == 2 and snapshot.counters.pending == 0
+        assert not report_drift(db, tenant_id=tenant, campaign_id=campaign_id).has_drift
+        campaign = db.get(Campaign, campaign_id)
+        assert campaign is not None and campaign.completed_at is not None
+
+
+@pytest.mark.parametrize("migrated_scratch", ["ca_0003_recipient_stop"], indirect=True)
+def test_html_expansion_keeps_a_populated_intent_and_stays_tenant_scoped(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    admin_url, app_url = migrated_scratch
+    tenant, other = _seed_tenants(admin_url)
+    ids = {name: uuid.uuid4() for name in ("campaign", "revision", "step")}
+    ids.update({name: uuid.uuid4() for name in ("audience", "recipient", "row")})
+    ids.update({"intent": uuid.uuid4(), "dispatch": uuid.uuid4()})
+    engine = create_engine(admin_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO mod_campaigns.campaigns "
+                    "(id,tenant_id,code,name,status,scheduled_at,"
+                    "evidence_expires_at,pii_expires_at) "
+                    "VALUES (:campaign,:tenant,'legacy','Legacy','draft',"
+                    ":now,:later,:later)"
+                ),
+                {
+                    **ids,
+                    "tenant": tenant,
+                    "now": NOW,
+                    "later": NOW + timedelta(days=30),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO mod_campaigns.campaign_revisions "
+                    "(id,tenant_id,campaign_id,revision_number,kind,channel,"
+                    "timezone,send_window_start,send_window_end,sender_key) "
+                    "VALUES (:revision,:tenant,:campaign,1,'one_time','email','UTC',"
+                    ":clock,:clock,'support')"
+                ),
+                {**ids, "tenant": tenant, "clock": time.min},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO mod_campaigns.campaign_steps "
+                    "(id,tenant_id,campaign_id,revision_id,position,delay_seconds,"
+                    "template_slug,template_channel,advance_on) "
+                    "VALUES (:step,:tenant,:campaign,:revision,0,0,'welcome',"
+                    "'email','[\"delivered\"]')"
+                ),
+                {**ids, "tenant": tenant},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO mod_campaigns.campaign_audiences "
+                    "(id,tenant_id,campaign_id,source_owner,source_version,"
+                    "source_fingerprint,eligibility_reason,request_fingerprint) "
+                    "VALUES (:audience,:tenant,:campaign,'legacy','v1',:digest,"
+                    "'fixture',:digest)"
+                ),
+                {**ids, "tenant": tenant, "digest": "c" * 64},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO mod_campaigns.campaign_recipients "
+                    "(id,tenant_id,campaign_id,audience_id,source_owner,"
+                    "source_subject_id,channel,address,address_hash,context,"
+                    "eligibility_reason,snapshot_fingerprint,pii_expires_at) "
+                    "VALUES (:recipient,:tenant,:campaign,:audience,'legacy','p1',"
+                    "'email','legacy@example.test',:digest,'{}','fixture',:digest,"
+                    ":later)"
+                ),
+                {
+                    **ids,
+                    "tenant": tenant,
+                    "digest": "d" * 64,
+                    "later": NOW + timedelta(days=30),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO mod_campaigns.campaign_recipient_steps "
+                    "(id,tenant_id,campaign_id,recipient_id,step_id,position,"
+                    "status,delivery_state,due_at) "
+                    "VALUES (:row,:tenant,:campaign,:recipient,:step,0,"
+                    "'intent_published','intent_published',:now)"
+                ),
+                {**ids, "tenant": tenant, "now": NOW},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO mod_campaigns.campaign_delivery_intents "
+                    "(id,tenant_id,campaign_id,recipient_step_id,dispatch_id,"
+                    "request_fingerprint,channel,address,address_hash,sender_key,"
+                    "sender_address,sender_display_name,sender_fingerprint,"
+                    "template_revision,rendered_subject,rendered_body,"
+                    "rendered_fingerprint,outbox_event_id,published_at,"
+                    "pii_expires_at) "
+                    "VALUES (:intent,:tenant,:campaign,:row,:dispatch,:digest,"
+                    "'email','legacy@example.test',:digest,'support',"
+                    "'support@example.test','Support',:digest,'welcome:1','Hello',"
+                    "'Body',:digest,:event,:now,:later)"
+                ),
+                {
+                    **ids,
+                    "tenant": tenant,
+                    "digest": "e" * 64,
+                    "event": uuid.uuid4(),
+                    "now": NOW,
+                    "later": NOW + timedelta(days=30),
+                },
+            )
+        before = _intent_columns(engine, ids["intent"])
+        assert "rendered_html" not in before
+
+        cfg = Config(str(REPO_ROOT / "alembic.ini"))
+        cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+        cfg.set_main_option(
+            "version_locations", f"{KERNEL_VERSIONS} {CAMPAIGNS_VERSIONS}"
+        )
+        command.upgrade(cfg, "heads")
+
+        after = _intent_columns(engine, ids["intent"])
+        assert after.pop("rendered_html") is None
+        assert after == before
+        with _tenant_session(app_url, tenant) as db:
+            changed = db.execute(
+                text(
+                    "UPDATE mod_campaigns.campaign_delivery_intents "
+                    "SET rendered_html='<p>Hi</p>' WHERE id=:id"
+                ),
+                {"id": ids["intent"]},
+            )
+            assert changed.rowcount == 1
+            html = db.execute(
+                text(
+                    "SELECT rendered_html FROM mod_campaigns.campaign_delivery_intents"
+                )
+            ).scalar_one()
+            assert html == "<p>Hi</p>"
+            db.commit()
+        with _tenant_session(app_url, other) as db:
+            assert (
+                db.execute(
+                    text("SELECT count(*) FROM mod_campaigns.campaign_delivery_intents")
+                ).scalar_one()
+                == 0
+            )
+            hidden = db.execute(
+                text(
+                    "UPDATE mod_campaigns.campaign_delivery_intents "
+                    "SET rendered_html='<p>other</p>' WHERE id=:id"
+                ),
+                {"id": ids["intent"]},
+            )
+            assert hidden.rowcount == 0
+    finally:
+        engine.dispose()
+
+
+def _intent_columns(engine: object, intent_id: uuid.UUID) -> dict[str, object]:
+    with engine.connect() as conn:  # type: ignore[attr-defined]
+        row = conn.execute(
+            text("SELECT * FROM mod_campaigns.campaign_delivery_intents WHERE id=:id"),
+            {"id": intent_id},
+        ).one()
+    return dict(row._mapping)
+
+
+def test_new_reads_return_nothing_across_tenants(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant_a, tenant_b = _seed_tenants(admin_url)
+    campaign_id, _, _ = _prepare(app_url, tenant_a, "reads", recipients=2)
+    with _tenant_session(app_url, tenant_a) as db:
+        recipient_id = db.scalar(
+            select(CampaignRecipient.id).where(
+                CampaignRecipient.campaign_id == campaign_id
+            )
+        )
+        assert recipient_id is not None
+        assert len(list_campaigns(db, tenant_id=tenant_a).items) == 1
+        assert (
+            len(
+                list_campaign_recipients(
+                    db, tenant_id=tenant_a, campaign_id=campaign_id
+                ).items
+            )
+            == 2
+        )
+    with _tenant_session(app_url, tenant_b) as db:
+        assert list_campaigns(db, tenant_id=tenant_b).items == ()
+        with pytest.raises(CampaignNotFound):
+            campaign_overview(db, tenant_id=tenant_b, campaign_id=campaign_id)
+        with pytest.raises(CampaignNotFound):
+            list_campaign_recipients(db, tenant_id=tenant_b, campaign_id=campaign_id)
+        with pytest.raises(CampaignNotFound):
+            recipient_timeline(db, tenant_id=tenant_b, recipient_id=recipient_id)
+
+
+# ---------------------------------------------------------------------------
+# Fix round: counter rebuild takes the campaign lock; resume orders by intent id.
+# Overlap is forced with events and observed in pg_locks, never with sleeps alone.
+# ---------------------------------------------------------------------------
+
+
+def _in_tx(
+    app_url: str,
+    tenant: uuid.UUID,
+    action: Callable[[Session], object],
+) -> object:
+    """Run one committed transaction with bounded lock and statement timeouts."""
+
+    with _tenant_session(app_url, tenant) as db:
+        db.execute(text("SET lock_timeout = '30s'"))
+        db.execute(text("SET statement_timeout = '90s'"))
+        try:
+            value = action(db)
+            db.commit()
+            return value
+        except Exception as exc:
+            db.rollback()
+            return exc
+
+
+def _wait_until_a_lock_is_waiting(admin_url: str, *, timeout: float = 30.0) -> None:
+    engine = create_engine(admin_url)
+    deadline = clock.monotonic() + timeout
+    try:
+        while clock.monotonic() < deadline:
+            with engine.connect() as conn:
+                waiting = conn.execute(
+                    text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                ).scalar_one()
+            if waiting:
+                return
+            clock.sleep(0.05)
+    finally:
+        engine.dispose()
+    raise AssertionError("no transaction ever waited on a lock")
+
+
+def _observe_delivered(
+    db: Session,
+    tenant: uuid.UUID,
+    timers: FakeTimerPort,
+    dispatch_id: uuid.UUID,
+    key: str,
+) -> object:
+    return record_observation(
+        db,
+        tenant_id=tenant,
+        observation=Observation(
+            dispatch_id=dispatch_id,
+            kind=ObservationKind.DELIVERY,
+            delivery_state=DeliveryState.DELIVERED,
+            source_owner="test.transport",
+            source_event_id=key,
+            source_fingerprint=hashlib.sha256(key.encode()).hexdigest(),
+            occurred_at=NOW + timedelta(minutes=1),
+        ),
+        timers=timers,
+        idempotency_expires_at=NOW + timedelta(days=7),
+        recorded_at=NOW + timedelta(minutes=1),
+    )
+
+
+def _assert_completed_without_drift(
+    app_url: str, tenant: uuid.UUID, campaign_id: uuid.UUID
+) -> None:
+    with _tenant_session(app_url, tenant) as db:
+        drift = report_drift(db, tenant_id=tenant, campaign_id=campaign_id)
+        assert not drift.has_drift, (dict(drift.fields), drift.missing_publications)
+        campaign = db.get(Campaign, campaign_id)
+        assert campaign is not None
+        assert campaign.status == CampaignStatus.COMPLETED.value
+
+
+def test_a_rebuild_waits_for_an_uncommitted_settle_and_leaves_no_drift(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    campaign_id, timers, dispatches = _prepare(
+        app_url, tenant, "h1-rebuild", one_step=True
+    )
+    settled = threading.Event()
+    release = threading.Event()
+
+    def worker(db: Session) -> object:
+        _observe_delivered(db, tenant, timers, dispatches[0], "h1-rebuild-delivered")
+        settled.set()
+        assert release.wait(60), "the rebuild was never observed waiting"
+        return "settled"
+
+    def rebuild(db: Session) -> object:
+        assert settled.wait(60)
+        return rebuild_counters(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            rebuilt_at=NOW + timedelta(minutes=2),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        worker_future = pool.submit(_in_tx, app_url, tenant, worker)
+        rebuild_future = pool.submit(_in_tx, app_url, tenant, rebuild)
+        try:
+            assert settled.wait(60)
+            _wait_until_a_lock_is_waiting(admin_url)
+            # The rebuild must be queued behind the uncommitted settle.
+            assert not rebuild_future.done()
+        finally:
+            release.set()
+        outcomes = [worker_future.result(120), rebuild_future.result(120)]
+
+    assert not [o for o in outcomes if isinstance(o, BaseException)], outcomes
+    _assert_completed_without_drift(app_url, tenant, campaign_id)
+
+
+def test_a_schedule_replay_cannot_invert_the_lock_order_against_a_worker(
+    migrated_scratch: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    campaign_id, timers, dispatches = _prepare(
+        app_url, tenant, "h1-replay", one_step=True
+    )
+    at_counter = threading.Event()
+    release = threading.Event()
+    real_bump = campaigns_service._bump_counters
+
+    def paused_bump(*args: object, **kwargs: object) -> object:
+        if threading.current_thread().name.startswith("camp-a3-worker"):
+            # The worker holds the campaign lock and is about to want the
+            # counter row; hold it there until the replay is queued.
+            at_counter.set()
+            assert release.wait(60), "the replay was never observed waiting"
+        return real_bump(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_service, "_bump_counters", paused_bump)
+
+    def worker(db: Session) -> object:
+        return _observe_delivered(
+            db, tenant, timers, dispatches[0], "h1-replay-delivered"
+        )
+
+    def replay(db: Session) -> object:
+        assert at_counter.wait(60)
+        return schedule_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            timers=timers,
+            idempotency_key="h1-replay-schedule",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            recorded_at=NOW + timedelta(minutes=2),
+        )
+
+    with (
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="camp-a3-worker") as one,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="camp-a3-replay") as two,
+    ):
+        worker_future = one.submit(_in_tx, app_url, tenant, worker)
+        replay_future = two.submit(_in_tx, app_url, tenant, replay)
+        try:
+            assert at_counter.wait(60)
+            _wait_until_a_lock_is_waiting(admin_url)
+            assert not replay_future.done()
+        finally:
+            release.set()
+        outcomes = [worker_future.result(120), replay_future.result(120)]
+
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            assert "deadlock" not in str(outcome).lower(), outcome
+    assert not [o for o in outcomes if isinstance(o, BaseException)], outcomes
+    _assert_completed_without_drift(app_url, tenant, campaign_id)
+
+
+def _resume_against_purge_round(app_url: str, tenant: uuid.UUID, code: str) -> None:
+    campaign_id, timers, dispatches = _prepare(
+        app_url, tenant, code, recipients=8, paused=True
+    )
+    with _tenant_session(app_url, tenant) as db:
+        for dispatch_id in dispatches:
+            held = authorize_delivery(
+                db,
+                tenant_id=tenant,
+                dispatch_id=dispatch_id,
+                evaluated_at=NOW + timedelta(minutes=1),
+            )
+            assert held.decision is DeliveryDecision.HELD
+        db.commit()
+
+    def resume(db: Session) -> object:
+        return resume_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            timers=timers,
+            resumed_at=NOW + timedelta(minutes=5),
+        )
+
+    def purge(db: Session) -> object:
+        return purge_expired_pii(
+            db,
+            tenant_id=tenant,
+            before=NOW + timedelta(days=31),
+            limit=100,
+            scrubbed_at=NOW + timedelta(minutes=5),
+        )
+
+    outcomes = _run_together(app_url, tenant, [resume, purge])
+    _assert_no_deadlock(outcomes)
+    assert not isinstance(outcomes[0], BaseException), repr(outcomes[0])
+    with _tenant_session(app_url, tenant) as db:
+        drift = report_drift(db, tenant_id=tenant, campaign_id=campaign_id)
+        assert not drift.has_drift, (code, dict(drift.fields))
+
+
+def test_resume_raced_against_the_purge_over_many_held_intents_does_not_deadlock(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    for round_number in range(6):
+        _resume_against_purge_round(app_url, tenant, f"m2-{round_number}")

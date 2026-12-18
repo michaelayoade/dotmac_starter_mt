@@ -39,8 +39,9 @@ the qualifying owner adopted it.
 
 Campaigns therefore cuts over in this order:
 
-1. **Sub first.** Port and shadow the qualifying lifecycle, seal the authority
-   switch, compose the module lineage, then retire Sub's local campaign writer.
+1. **Sub first.** Port the qualifying lifecycle and verify it by backtest,
+   saved tests and a real-record preview, seal the authority switch, compose the
+   module lineage, then retire Sub's local campaign writer.
 2. **Backoffice second.** Compose the exact released module as an independent
    greenfield adopter. This proves reuse without treating absence as source
    evidence.
@@ -263,8 +264,8 @@ Backoffice to go first.
 | Tenant-only V1 | Manifest declares tenant tables only; every model has `tenant_id NOT NULL`; the migration enables and forces RLS in the same revision. No platform consumer was found. |
 | Snapshot immutability | Lifecycle service and database triggers refuse audience, recipient, revision and step mutation once sending begins. PII can only be privacy-scrubbed after its recorded deadline. |
 | One recipient/step | Composite unique `(tenant_id, recipient_id, step_id)` plus conflict-safe service materialization. |
-| Three consent gates | Audience receipt, delayed-step receipt and delivery-gate receipt are separately named phases. A later denied receipt suppresses the step and prevents publication. |
-| Ordered sequence | The previous step must have a resolved recipient outcome before a later step can materialize; due-work never skips it. |
+| Three consent gates | Audience receipt, delayed-step receipt and delivery-gate receipt are separately named phases. A later denied receipt suppresses the step and prevents publication. From a3 the gate decides allowed, refused or held (campaign paused), refuses a scrubbed recipient instead of allowing it, and never rewrites a step that is already settled or accepted by transport. |
+| Ordered sequence | The previous step must have a resolved recipient outcome before a later step can materialize; due-work never skips it. An accepted receipt resolves a step when its successor permits accepted (a3), and a refusal writes the rest of the chain as skipped so the campaign can complete. |
 | One scheduler | Timer identities are emitted through a typed port; no campaign scan/claim/lease/dead-letter table or job exists. |
 | One delivery owner | The module writes provider-neutral intents to the kernel outbox; no network/provider code is accepted. |
 | Observation monotonicity | Immutable, deduplicated observations feed a precedence-checked projection. Terminal delivery state cannot regress; engagement facts remain orthogonal. |
@@ -282,14 +283,16 @@ Backoffice to go first.
    real-lineage rehearsal, exact kernel pin and local-owner retirement evidence.
 2. Compose `mod_campaigns` and backfill campaigns, revisions, steps, immutable
    recipient snapshots and delivery facts with source ids/fingerprints.
-3. Shadow every eligible audience and due step through the module while the
-   legacy service remains the only writer. Compare campaign/recipient/step
-   identity, eligibility/suppression decisions, sender snapshot, window result,
-   delivery intent and terminal observation. Provider ids are excluded from
-   domain equality and retained as provenance only.
-4. Rehearse drift until zero unexplained mismatches, then seal authority using
-   ADR-0031's same-transaction observation/verification/switch protocol while
-   legacy tables are write-locked.
+3. Backtest every eligible audience and due step against the module, then
+   preview real records, with the legacy service remaining the only writer until
+   the switch. Compare campaign/recipient/step identity,
+   eligibility/suppression decisions, sender snapshot, window result, delivery
+   intent and terminal observation. Provider ids are excluded from domain
+   equality and retained as provenance only. There is no shadow, side-by-side
+   or N-day parallel gate.
+4. Resolve any unexplained mismatch in the saved tests, then seal authority
+   using ADR-0031's same-transaction observation/verification/switch protocol
+   while legacy tables are write-locked, and roll out guarded on Starter rails.
 5. Route commands and reads to the module. Delete the scan task and local
    campaign writer; archive/drop legacy tables only after rollback expiry.
 6. A two-directional caller/table ratchet must reach zero. No mirrored recipient
@@ -328,3 +331,22 @@ the released timer package before due-work, seal the Sub campaigns cutover, and
 only then prove independent reuse in Backoffice. Until those owners and Sub's
 local campaign writer are retired the package may be built and tested but must
 not claim `adopted` or become a second authority.
+
+## 2026-12-18 a3 corrections
+
+Campaigns a2 is published (`ca_0001` to `ca_0003`). Reading its code found
+defects in progression (an SMTP-style `accepted` receipt never resolved a step,
+and a refused recipient left the campaign unable to complete), the pause
+contract (the gate ignored a paused campaign), the delivery gate (a scrubbed
+recipient came back allowed, and a late call could rewrite a delivered step),
+counters and reads (per-recipient queries on every write and read) and outbox
+privacy (the v1 event carried the address and content). The corrections are
+source under `0.1.0a2+dev`: `ca_0004_delivery_html` (nullable `rendered_html`),
+`campaigns.delivery_intent.v2` (pointer only), a three-decision gate, one
+settlement helper, constant-cost counter deltas, paged reads and a documented
+lock order. They are fix-forward only; an a2 build must not run against data a3
+has written. No consumer of the v1 event was found in Starter, but an adopter
+must confirm zero `campaigns.delivery_intent.v1` outbox rows before adopting,
+because this module cannot edit the kernel-owned outbox. The a3 source alone
+sends no campaign: the timer, template and delivery connections belong to an
+assembly. It merges only after billing a19 is released.
