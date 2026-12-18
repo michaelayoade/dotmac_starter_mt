@@ -320,7 +320,12 @@ def status_of(context: Any, vocabulary: str, value: object) -> StatusPresentatio
     """
 
     request = context.get("request")
-    app = getattr(request, "scope", {}).get("app") if request is not None else None
+    if request is None:
+        raise StatusVocabulariesNotInstalledError(
+            "status_of requires a request template context; inside an imported "
+            "macro, import it `with context` or resolve the status in the caller"
+        )
+    app = getattr(request, "scope", {}).get("app")
     registry = getattr(getattr(app, "state", None), "status_vocabulary_registry", None)
     if registry is None:
         raise StatusVocabulariesNotInstalledError(

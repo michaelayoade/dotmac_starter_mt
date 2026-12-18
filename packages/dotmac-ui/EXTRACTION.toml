@@ -274,12 +274,13 @@ preserved_tests = [
   "dotmac_starter_mt:tests/architecture/test_status_rendering.py",
   "dotmac_starter_mt:tests/architecture/test_ui_release_contract.py",
 ]
-# Durable-timers (adopter in a later PR) is a REFERENCE consumer; it proves
-# the wiring, not independent demand. Sub and ERP are candidates: the amendment
+# No consumer yet: the reference adopter (durable-timers) arrives in a later PR
+# and will be a REFERENCE consumer, proving wiring, not independent demand. Sub
+# and ERP are candidates: the amendment
 # of 2026-12-16 supersedes the census wait, ERP's tone fit is characterised in
 # docs/inventories/ux-slice1-route-status-sources.md, and neither is adopted.
 contract_consumers = []
-reference_consumers = ["dotmac_starter_mt"]
+reference_consumers = []
 candidate_consumers = ["dotmac_sub", "dotmac_erp"]
 local_copy_retirement = "No product copy retires in this change. Sub's raw status rendering and ERP's badge_classes macro are the legacy copies an authorized adopter retires. Deliberate departures from Sub: no aria-label naming the tone, no role=status live region, no icon yet."
 

@@ -167,3 +167,11 @@ def test_status_of_reads_the_registry_from_app_state() -> None:
 def test_status_of_refuses_an_app_without_a_registry() -> None:
     with pytest.raises(StatusVocabulariesNotInstalledError):
         status_of(_context(None), "test.run", "ok")
+
+
+def test_status_of_without_a_request_blames_the_context_not_create_app() -> None:
+    with pytest.raises(
+        StatusVocabulariesNotInstalledError, match="request template context"
+    ) as raised:
+        status_of({}, "test.run", "ok")
+    assert "create_app" not in str(raised.value)
