@@ -9853,7 +9853,9 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-assets": frozenset(),
     "dotmac-banking": frozenset(),
     "dotmac-brand-profiles": frozenset({"bp_0002_tagline.py"}),
-    "dotmac-campaigns": frozenset(),
+    # `ca_0004` adds the nullable rendered_html part (a3 corrections); editable
+    # until a campaigns release tags a version carrying it.
+    "dotmac-campaigns": frozenset({"ca_0004_delivery_html.py"}),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
     # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the

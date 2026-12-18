@@ -93,7 +93,7 @@ from dotmac_campaigns.service import (
     stop_recipient,
 )
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a2+dev"
 
 __all__ = [
     "CAMPAIGN_CATEGORY",
