@@ -14,7 +14,12 @@ from typing import Final
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dotmac_kernel.consent import normalize_address, suppress, suppression_reason
+from dotmac_kernel.consent import (
+    is_marketing,
+    normalize_address,
+    suppress,
+    suppression_reason,
+)
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.messaging.outbox import enqueue_event
@@ -113,6 +118,7 @@ class DeliveryIntentNotFound(CampaignError):
     pass
 
 
+# Kept for import compatibility with a2 callers; a3 never raises it.
 class RepairNotPossible(CampaignError):
     pass
 
@@ -374,6 +380,15 @@ def _consent_receipt(
     policy_owner = "dotmac_campaigns" if forced is not None else "dotmac_kernel.consent"
     reason = forced
     if reason is None and recipient.address is not None:
+        if not is_marketing(CAMPAIGN_CATEGORY):
+            # The kernel honours a marketing-scoped unsubscribe only for a
+            # registered category. Without it the check would answer "allowed"
+            # for someone who unsubscribed, so refuse to decide at all.
+            raise CampaignError(
+                f"the {CAMPAIGN_CATEGORY!r} category is not registered as "
+                "marketing; call register_marketing_categories at assembly "
+                "start before any campaign consent decision"
+            )
         reason = suppression_reason(
             db,
             tenant_id,
@@ -772,11 +787,13 @@ def _predecessor(
     if row.position == 0:
         return None
     return db.scalar(
-        select(CampaignRecipientStep).where(
+        select(CampaignRecipientStep)
+        .where(
             CampaignRecipientStep.tenant_id == tenant_id,
             CampaignRecipientStep.recipient_id == row.recipient_id,
             CampaignRecipientStep.position == row.position - 1,
         )
+        .execution_options(populate_existing=True)
     )
 
 
@@ -1034,13 +1051,16 @@ def _settle_step(
     skip_chain: bool = False,
     before: Mapping[str, int] | None = None,
     definitions: list[CampaignStep] | None = None,
+    recorded_at: datetime | None = None,
 ) -> bool:
     """The only code that sets ``resolved_at`` outside bulk cancel.
 
     Returns False and changes nothing when the step is already settled, or when
     a refusal meets a message the transport already accepted. ``refusal`` also
     forces the whole remaining chain to be skipped whatever an ``advance_on``
-    rule says. ``timers`` may be None only on refusal paths.
+    rule says. ``timers`` may be None only on refusal paths. ``at`` is the fact's
+    time (resolution and the successor's due time); ``recorded_at`` stamps the
+    counter and completion, so a skewed provider clock cannot rewrite them.
     """
 
     if step.resolved_at is not None:
@@ -1080,11 +1100,12 @@ def _settle_step(
     )
     if scheduled:
         delta["pending"] = delta.get("pending", 0) + scheduled
+    stamp = recorded_at or at
     counter = _bump_counters(
-        db, tenant_id=tenant_id, campaign_id=campaign.id, delta=delta, at=at
+        db, tenant_id=tenant_id, campaign_id=campaign.id, delta=delta, at=stamp
     )
     if counter.pending == 0:
-        _reconcile_locked(db, campaign=campaign, reconciled_at=at)
+        _reconcile_locked(db, campaign=campaign, reconciled_at=stamp)
     return True
 
 
@@ -1125,16 +1146,19 @@ def accept_due_work(
     if campaign.status == CampaignStatus.CANCELLED.value:
         return DueWorkResult(row.id, "cancelled")
     if db.get(CampaignRecipientStop, (tenant_id, row.recipient_id)) is not None:
-        _settle_step(
-            db,
-            campaign=campaign,
-            step=row,
-            status=RecipientStepStatus.CANCELLED,
-            delivery_state=DeliveryState.CANCELLED,
-            at=accepted_at,
-            timers=timers,
-            refusal=True,
-        )
+        # A redelivered trigger may arrive after the message was published;
+        # the delivery gate owns those rows, so only unpublished work settles.
+        if row.status in _OPEN_BEFORE_PUBLISH:
+            _settle_step(
+                db,
+                campaign=campaign,
+                step=row,
+                status=RecipientStepStatus.CANCELLED,
+                delivery_state=DeliveryState.CANCELLED,
+                at=accepted_at,
+                timers=timers,
+                refusal=True,
+            )
         return DueWorkResult(row.id, "campaign_recipient_stopped")
     if campaign.status == CampaignStatus.PAUSED.value:
         return DueWorkResult(row.id, "paused")
@@ -1171,10 +1195,12 @@ def accept_due_work(
     if not acceptance.current:
         return DueWorkResult(row.id, acceptance.reason, replayed=acceptance.replayed)
     recipient = db.scalar(
-        select(CampaignRecipient).where(
+        select(CampaignRecipient)
+        .where(
             CampaignRecipient.tenant_id == tenant_id,
             CampaignRecipient.id == row.recipient_id,
         )
+        .execution_options(populate_existing=True)
     )
     if recipient is None or step is None:
         raise CampaignError("recipient-step snapshot is incomplete")
@@ -1509,10 +1535,12 @@ def authorize_delivery(
         raise DeliveryIntentNotFound("delivery intent lost its recipient evidence")
     intent = _lock_intent(db, tenant_id, located.id)
     recipient = db.scalar(
-        select(CampaignRecipient).where(
+        select(CampaignRecipient)
+        .where(
             CampaignRecipient.tenant_id == tenant_id,
             CampaignRecipient.id == step.recipient_id,
         )
+        .execution_options(populate_existing=True)
     )
     if intent is None or recipient is None:
         raise DeliveryIntentNotFound("delivery intent lost its recipient evidence")
@@ -1710,13 +1738,23 @@ def record_observation(
             current = step.delivery_state
             if current in _PROTECTED_STATES:
                 new_state = current
+            elif candidate in _PROTECTED_STATES and step.resolved_at is not None:
+                # A late refusal or cancellation never erases a delivered or
+                # accepted fact the step already settled on. The observation
+                # row still records what the provider said.
+                new_state = current
             elif _DELIVERY_PRECEDENCE[candidate] > _DELIVERY_PRECEDENCE[current]:
                 new_state = candidate
             else:
                 new_state = current
             step.delivery_state = new_state
-            if step.status == RecipientStepStatus.DELIVERY_HELD.value:
-                # The message left, so the hold no longer applies.
+            if (
+                step.status == RecipientStepStatus.DELIVERY_HELD.value
+                and _DELIVERY_PRECEDENCE[candidate]
+                >= _DELIVERY_PRECEDENCE[DeliveryState.ACCEPTED.value]
+            ):
+                # The transport took the message, so the hold no longer applies.
+                # An earlier state proves nothing left, and resume republishes.
                 step.status = RecipientStepStatus.INTENT_PUBLISHED.value
         elif observation.kind == ObservationKind.OPEN:
             step.first_opened_at = step.first_opened_at or observation.occurred_at
@@ -1792,6 +1830,7 @@ def record_observation(
                         skip_chain=new_state in _PROTECTED_STATES,
                         before=before,
                         definitions=definitions,
+                        recorded_at=recorded_at,
                     )
         if not settled:
             delta = _difference(before, _contribution(step))
@@ -1914,7 +1953,9 @@ def resume_campaign(
             CampaignRecipientStep.campaign_id == campaign_id,
             CampaignRecipientStep.status == RecipientStepStatus.DELIVERY_HELD.value,
         )
-        .order_by(CampaignRecipientStep.id)
+        # Intent id order matches the privacy purge, which locks intents in id
+        # order without the campaign lock; any other order can deadlock.
+        .order_by(CampaignDeliveryIntent.id)
         .with_for_update()
         .execution_options(populate_existing=True)
     ).all()
@@ -2116,6 +2157,32 @@ def repair_progression(
         CampaignStatus.DRAFT.value,
     }:
         return RepairResult(settled=0, successors_written=0)
+    # Which positions an accepted receipt settles is known from the revision's
+    # step rules, so eligibility is decided in SQL before the limit; otherwise
+    # rows that can never settle would fill every page. A recipient stop makes
+    # any position eligible. Stored `advance_on` values are never rewritten.
+    revision = _revision(db, tenant_id, campaign)
+    rules = list(
+        db.scalars(
+            select(CampaignStep)
+            .where(
+                CampaignStep.tenant_id == tenant_id,
+                CampaignStep.revision_id == revision.id,
+            )
+            .order_by(CampaignStep.position)
+        )
+    )
+    by_position = {rule.position: rule for rule in rules}
+    settling_positions = [
+        rule.position
+        for rule in rules
+        if (successor := by_position.get(rule.position + 1)) is None
+        or DeliveryState.ACCEPTED.value in successor.advance_on
+    ]
+    stopped = exists().where(
+        CampaignRecipientStop.tenant_id == CampaignRecipientStep.tenant_id,
+        CampaignRecipientStop.recipient_id == CampaignRecipientStep.recipient_id,
+    )
     waiting = list(
         db.scalars(
             select(CampaignRecipientStep)
@@ -2124,6 +2191,10 @@ def repair_progression(
                 CampaignRecipientStep.campaign_id == campaign_id,
                 CampaignRecipientStep.resolved_at.is_(None),
                 CampaignRecipientStep.delivery_state == DeliveryState.ACCEPTED.value,
+                or_(
+                    CampaignRecipientStep.position.in_(settling_positions),
+                    stopped,
+                ),
             )
             .order_by(CampaignRecipientStep.position, CampaignRecipientStep.id)
             .limit(limit)
@@ -2190,7 +2261,7 @@ def repair_progression(
             current=step,
             timers=timers,
             at=repaired_at,
-            skip=False,
+            skip=step.delivery_state in _PROTECTED_STATES,
         )
         written += 1
     db.flush()
@@ -2377,7 +2448,10 @@ def rebuild_counters(
     campaign_id: UUID,
     rebuilt_at: datetime,
 ) -> CampaignCounter:
-    _campaign(db, tenant_id, campaign_id)
+    # Deltas are the normal write path, so an overwrite computed without the
+    # campaign lock could erase a concurrent settle. Take the lock first, in
+    # the documented order (campaign before counter).
+    _campaign(db, tenant_id, campaign_id, lock=True)
     expected = _expected_counters(db, tenant_id, campaign_id)
     counter = db.scalar(
         select(CampaignCounter)

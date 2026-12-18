@@ -58,6 +58,7 @@ from dotmac_campaigns import (
     rebuild_counters,
     recipient_timeline,
     record_observation,
+    repair_missing_publications,
     repair_progression,
     report_drift,
     request_unsubscribe,
@@ -76,7 +77,9 @@ from dotmac_campaigns.models import (
     CampaignRecipient,
     CampaignRecipientStep,
     CampaignResponse,
+    CampaignStep,
 )
+from dotmac_kernel import consent as kernel_consent
 from dotmac_kernel.consent import may_send, register_marketing_categories, suppress
 from dotmac_kernel.consent_models import CommunicationSuppression
 from dotmac_kernel.idempotency_models import IdempotencyRecord
@@ -1898,7 +1901,9 @@ def test_repair_progression_heals_a2_rows_and_is_a_no_op_the_second_time(
     accepted, accepted_timers = _build(db, (_step(0), _step(1)), code="a2-accepted")
     stuck, stuck_timers = _build(db, (_step(0), _step(1)), code="a2-stuck")
 
-    # a2 left an accepted step unresolved with no way to move.
+    # a2 left an accepted step unresolved with no way to move. These rows use
+    # the new {accepted, delivered} successor default; a2's stored default was
+    # {delivered}, which repair leaves waiting (see the stored-delivered test).
     _accept(db, accepted_timers)
     waiting = _rows(db, accepted)[0]
     waiting.delivery_state = DeliveryState.ACCEPTED.value
@@ -1940,6 +1945,344 @@ def test_repair_progression_heals_a2_rows_and_is_a_no_op_the_second_time(
         assert (second.settled, second.successors_written) == (0, 0)
         assert len(_rows(db, campaign)) == 2
         _clean(db, campaign)
+
+
+@pytest.mark.parametrize("first", [DeliveryState.ACCEPTED, DeliveryState.DELIVERED])
+@pytest.mark.parametrize("late", [DeliveryState.SUPPRESSED, DeliveryState.CANCELLED])
+def test_a_late_refusal_never_erases_a_settled_accepted_or_delivered_fact(
+    db: Session, first: DeliveryState, late: DeliveryState
+) -> None:
+    campaign, timers = _build(db, (_step(0),))
+    dispatch_id = _dispatch(_accept(db, timers))
+    _observe(db, timers, dispatch_id, first, at=NOW + timedelta(minutes=1))
+    before = campaign_snapshot(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
+    _clean(db, campaign)
+
+    _observe(db, timers, dispatch_id, late, at=NOW + timedelta(minutes=2))
+
+    row = _rows(db, campaign)[0]
+    assert row.delivery_state == first.value
+    assert row.status == RecipientStepStatus.RESOLVED.value
+    after = campaign_snapshot(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
+    assert after.counters == before.counters
+    _clean(db, campaign)
+
+
+def test_a_delivery_observation_lifts_a_hold_only_once_transport_took_the_message(
+    db: Session,
+) -> None:
+    campaign, timers = _build(
+        db, (_step(0), _step(1, advance=frozenset({DeliveryState.DELIVERED})))
+    )
+    dispatch_id = _dispatch(_accept(db, timers))
+    pause_campaign(db, tenant_id=TENANT_ID, campaign_id=campaign.id, paused_at=NOW)
+    assert _gate(db, dispatch_id).decision is DeliveryDecision.HELD
+
+    _observe(
+        db,
+        timers,
+        dispatch_id,
+        DeliveryState.INTENT_PUBLISHED,
+        at=NOW + timedelta(minutes=1),
+    )
+    assert _rows(db, campaign)[0].status == RecipientStepStatus.DELIVERY_HELD.value
+
+    _observe(
+        db, timers, dispatch_id, DeliveryState.ACCEPTED, at=NOW + timedelta(minutes=2)
+    )
+    assert _rows(db, campaign)[0].status == RecipientStepStatus.INTENT_PUBLISHED.value
+    _clean(db, campaign)
+
+
+def test_completion_and_counter_times_use_the_recorded_time_not_the_providers(
+    db: Session,
+) -> None:
+    campaign, timers = _build(db, (_step(0),))
+    dispatch_id = _dispatch(_accept(db, timers))
+    occurred = NOW + timedelta(hours=1)
+    recorded = NOW + timedelta(hours=2)
+    event_id = f"skew-{uuid.uuid4().hex}"
+    record_observation(
+        db,
+        tenant_id=TENANT_ID,
+        observation=Observation(
+            dispatch_id=dispatch_id,
+            kind=ObservationKind.DELIVERY,
+            delivery_state=DeliveryState.DELIVERED,
+            source_owner="test.transport",
+            source_event_id=event_id,
+            source_fingerprint=_digest(event_id),
+            occurred_at=occurred,
+        ),
+        timers=timers,
+        idempotency_expires_at=NOW + timedelta(days=30),
+        recorded_at=recorded,
+    )
+
+    db.refresh(campaign)
+    assert campaign.completed_at is not None
+    assert campaign.completed_at.replace(tzinfo=None) == recorded.replace(tzinfo=None)
+    assert _rows(db, campaign)[0].resolved_at.replace(tzinfo=None) == occurred.replace(
+        tzinfo=None
+    )
+    _clean(db, campaign)
+
+
+def test_a_redelivered_trigger_for_a_stopped_recipient_leaves_a_published_step_alone(
+    db: Session,
+) -> None:
+    campaign, timers = _build(db, (_step(0),))
+    trigger = timers.current_triggers()[0]
+    _accept(db, timers)
+    recipient_id = _rows(db, campaign)[0].recipient_id
+    stop_recipient(
+        db,
+        tenant_id=TENANT_ID,
+        command=StopRecipient(
+            recipient_id=recipient_id,
+            reason=RecipientStopReason.REPLY,
+            source_owner="test.inbox",
+            source_event_id="stop-late",
+            recorded_at=NOW + timedelta(minutes=1),
+        ),
+    )
+
+    replay = accept_due_work(
+        db,
+        tenant_id=TENANT_ID,
+        trigger=trigger,
+        timers=timers,
+        renderer=FakeRenderer(),
+        senders=FakeSenderResolver(),
+        idempotency_key=uuid.uuid4().hex,
+        idempotency_expires_at=NOW + timedelta(days=7),
+        accepted_at=NOW + timedelta(minutes=2),
+    )
+
+    assert replay.status == "campaign_recipient_stopped"
+    row = _rows(db, campaign)[0]
+    assert row.status == RecipientStepStatus.INTENT_PUBLISHED.value
+    assert row.resolved_at is None
+    _clean(db, campaign)
+
+
+def test_an_unregistered_campaign_category_fails_closed_instead_of_allowing(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, timers = _build(db, (_step(0),))
+    monkeypatch.setattr(kernel_consent, "_MARKETING_CATEGORIES", set())
+
+    with pytest.raises(CampaignError, match="not registered as marketing"):
+        _accept(db, timers)
+
+
+def test_the_gate_fails_closed_when_the_campaign_category_is_unregistered(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    campaign, timers = _build(db, (_step(0),))
+    dispatch_id = _dispatch(_accept(db, timers))
+    monkeypatch.setattr(kernel_consent, "_MARKETING_CATEGORIES", set())
+
+    with pytest.raises(CampaignError, match="not registered as marketing"):
+        _gate(db, dispatch_id, at=NOW + timedelta(minutes=1))
+    assert _rows(db, campaign)[0].resolved_at is None
+
+
+def test_repair_missing_publications_republishes_a_v1_intent_as_a_pointer(
+    db: Session,
+) -> None:
+    campaign, timers = _build(db, (_step(0),))
+    dispatch_id = _dispatch(_accept(db, timers))
+    intent = db.scalars(select(CampaignDeliveryIntent)).one()
+    v1 = db.get(OutboxEvent, intent.outbox_event_id)
+    assert v1 is not None
+    v1.event_type = "campaigns.delivery_intent.v1"
+    v1.payload = {"dispatch_id": str(dispatch_id), "address": "person0@example.com"}
+    db.flush()
+    drift = report_drift(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
+    assert drift.missing_publications == (intent.id,)
+
+    repaired = repair_missing_publications(
+        db, tenant_id=TENANT_ID, campaign_id=campaign.id, repaired_at=NOW
+    )
+
+    assert repaired == 1
+    db.refresh(intent)
+    fresh = db.get(OutboxEvent, intent.outbox_event_id)
+    assert fresh is not None and fresh.id != v1.id
+    assert fresh.event_type == "campaigns.delivery_intent.v2"
+    assert fresh.payload == {"dispatch_id": str(dispatch_id)}
+    _clean(db, campaign)
+    assert (
+        repair_missing_publications(
+            db, tenant_id=TENANT_ID, campaign_id=campaign.id, repaired_at=NOW
+        )
+        == 0
+    )
+
+
+def test_repair_does_not_schedule_a_follow_up_for_a_refused_a2_row(
+    db: Session,
+) -> None:
+    campaign, timers = _build(
+        db,
+        (
+            _step(0),
+            _step(
+                1,
+                advance=frozenset({DeliveryState.SUPPRESSED, DeliveryState.DELIVERED}),
+            ),
+        ),
+    )
+    _accept(db, timers)
+    refused = _rows(db, campaign)[0]
+    refused.status = RecipientStepStatus.SUPPRESSED.value
+    refused.delivery_state = DeliveryState.SUPPRESSED.value
+    refused.resolved_at = NOW
+    rebuild_counters(db, tenant_id=TENANT_ID, campaign_id=campaign.id, rebuilt_at=NOW)
+
+    result = repair_progression(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=campaign.id,
+        timers=timers,
+        repaired_at=NOW + timedelta(hours=1),
+        limit=50,
+    )
+
+    assert result.successors_written == 1
+    rows = _rows(db, campaign)
+    assert rows[1].status == RecipientStepStatus.SKIPPED_PREDECESSOR.value
+    assert timers.current_triggers() == []
+    _clean(db, campaign)
+
+
+def test_repair_leaves_stored_delivered_only_steps_waiting_and_never_rewrites_them(
+    db: Session,
+) -> None:
+    campaign, timers = _build(
+        db,
+        (
+            _step(0),
+            _step(1, advance=frozenset({DeliveryState.DELIVERED})),
+            _step(2),
+        ),
+        recipients=3,
+        code="a2-stored",
+    )
+    triggers = list(timers.current_triggers())
+    assert len(triggers) == 3
+    results = [
+        accept_due_work(
+            db,
+            tenant_id=TENANT_ID,
+            trigger=trigger,
+            timers=timers,
+            renderer=FakeRenderer(),
+            senders=FakeSenderResolver(),
+            idempotency_key=uuid.uuid4().hex,
+            idempotency_expires_at=NOW + timedelta(days=7),
+            accepted_at=NOW,
+        )
+        for trigger in triggers
+    ]
+    # Recipient 2 reaches position 1 and the transport accepts that message.
+    _observe(
+        db,
+        timers,
+        _dispatch(results[2]),
+        DeliveryState.DELIVERED,
+        at=NOW + timedelta(minutes=1),
+    )
+    follow_up = [
+        t for t in timers.current_triggers() if t.identity.purpose == "delivery_due:1"
+    ]
+    assert len(follow_up) == 1
+    second = accept_due_work(
+        db,
+        tenant_id=TENANT_ID,
+        trigger=follow_up[0],
+        timers=timers,
+        renderer=FakeRenderer(),
+        senders=FakeSenderResolver(),
+        idempotency_key=uuid.uuid4().hex,
+        idempotency_expires_at=NOW + timedelta(days=7),
+        accepted_at=NOW + timedelta(days=2),
+    )
+    assert second.dispatch_id is not None
+    rows = _rows(db, campaign)
+    position0 = [row for row in rows if row.position == 0 and row.resolved_at is None]
+    position1 = [row for row in rows if row.position == 1]
+    assert len(position0) == 2 and len(position1) == 1
+    # a2 left both position-0 rows accepted and unresolved: their successor
+    # requires `delivered`, so no accepted receipt may settle them. Neither may
+    # their number ever hide the position-1 row that can settle.
+    for row in (*position0, *position1):
+        row.delivery_state = DeliveryState.ACCEPTED.value
+    rebuild_counters(db, tenant_id=TENANT_ID, campaign_id=campaign.id, rebuilt_at=NOW)
+
+    first = repair_progression(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=campaign.id,
+        timers=timers,
+        repaired_at=NOW + timedelta(days=3),
+        limit=2,
+    )
+
+    assert first.settled == 1
+    rows = _rows(db, campaign)
+    assert sum(1 for row in rows if row.position == 0 and row.resolved_at is None) == 2
+    assert all(row.position != 1 or row.resolved_at is not None for row in rows)
+    stored = db.scalars(select(CampaignStep).where(CampaignStep.position == 1)).one()
+    assert list(stored.advance_on) == ["delivered"]
+    second_run = repair_progression(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=campaign.id,
+        timers=timers,
+        repaired_at=NOW + timedelta(days=4),
+        limit=2,
+    )
+    assert second_run.settled == 0
+    _clean(db, campaign)
+
+
+def test_resume_locks_held_intents_in_intent_id_order_like_the_purge(
+    db: Session,
+) -> None:
+    campaign, timers = _build(db, (_step(0),), recipients=3, code="held-order")
+    dispatches = [_dispatch(_accept(db, timers)) for _ in range(3)]
+    pause_campaign(db, tenant_id=TENANT_ID, campaign_id=campaign.id, paused_at=NOW)
+    for dispatch_id in dispatches:
+        assert _gate(db, dispatch_id).decision is DeliveryDecision.HELD
+    db.flush()
+
+    with _query_log(db) as statements:
+        resume_campaign(
+            db,
+            tenant_id=TENANT_ID,
+            campaign_id=campaign.id,
+            timers=timers,
+            resumed_at=NOW + timedelta(minutes=5),
+        )
+
+    held_queries = [
+        statement
+        for statement in statements
+        if "JOIN campaign_delivery_intents" in statement and "ORDER BY" in statement
+    ]
+    assert len(held_queries) == 1
+    # The purge locks intents in id order without the campaign lock; any other
+    # order here can deadlock against it. Postgres isolation test covers the race.
+    assert (
+        held_queries[0]
+        .split("ORDER BY", 1)[1]
+        .strip()
+        .startswith("campaign_delivery_intents.id")
+    )
+    assert len(_events(db)) == 6  # three published, three republished
+    _clean(db, campaign)
 
 
 @contextmanager

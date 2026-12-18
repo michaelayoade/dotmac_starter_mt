@@ -47,6 +47,7 @@ from dotmac_campaigns import (
     list_campaigns,
     pause_campaign,
     purge_expired_pii,
+    rebuild_counters,
     recipient_timeline,
     record_observation,
     repair_missing_publications,
@@ -55,6 +56,7 @@ from dotmac_campaigns import (
     schedule_campaign,
     stop_recipient,
 )
+from dotmac_campaigns import service as campaigns_service
 from dotmac_campaigns.contracts import DueWorkTrigger, TimerIdentity
 from dotmac_campaigns.fakes import FakeRenderer, FakeSenderResolver, FakeTimerPort
 from dotmac_campaigns.manifest import module
@@ -1302,3 +1304,233 @@ def test_new_reads_return_nothing_across_tenants(
             list_campaign_recipients(db, tenant_id=tenant_b, campaign_id=campaign_id)
         with pytest.raises(CampaignNotFound):
             recipient_timeline(db, tenant_id=tenant_b, recipient_id=recipient_id)
+
+
+# ---------------------------------------------------------------------------
+# Fix round: counter rebuild takes the campaign lock; resume orders by intent id.
+# Overlap is forced with events and observed in pg_locks, never with sleeps alone.
+# ---------------------------------------------------------------------------
+
+
+def _in_tx(
+    app_url: str,
+    tenant: uuid.UUID,
+    action: Callable[[Session], object],
+) -> object:
+    """Run one committed transaction with bounded lock and statement timeouts."""
+
+    with _tenant_session(app_url, tenant) as db:
+        db.execute(text("SET lock_timeout = '30s'"))
+        db.execute(text("SET statement_timeout = '90s'"))
+        try:
+            value = action(db)
+            db.commit()
+            return value
+        except Exception as exc:
+            db.rollback()
+            return exc
+
+
+def _wait_until_a_lock_is_waiting(admin_url: str, *, timeout: float = 30.0) -> None:
+    engine = create_engine(admin_url)
+    deadline = clock.monotonic() + timeout
+    try:
+        while clock.monotonic() < deadline:
+            with engine.connect() as conn:
+                waiting = conn.execute(
+                    text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+                ).scalar_one()
+            if waiting:
+                return
+            clock.sleep(0.05)
+    finally:
+        engine.dispose()
+    raise AssertionError("no transaction ever waited on a lock")
+
+
+def _observe_delivered(
+    db: Session,
+    tenant: uuid.UUID,
+    timers: FakeTimerPort,
+    dispatch_id: uuid.UUID,
+    key: str,
+) -> object:
+    return record_observation(
+        db,
+        tenant_id=tenant,
+        observation=Observation(
+            dispatch_id=dispatch_id,
+            kind=ObservationKind.DELIVERY,
+            delivery_state=DeliveryState.DELIVERED,
+            source_owner="test.transport",
+            source_event_id=key,
+            source_fingerprint=hashlib.sha256(key.encode()).hexdigest(),
+            occurred_at=NOW + timedelta(minutes=1),
+        ),
+        timers=timers,
+        idempotency_expires_at=NOW + timedelta(days=7),
+        recorded_at=NOW + timedelta(minutes=1),
+    )
+
+
+def _assert_completed_without_drift(
+    app_url: str, tenant: uuid.UUID, campaign_id: uuid.UUID
+) -> None:
+    with _tenant_session(app_url, tenant) as db:
+        drift = report_drift(db, tenant_id=tenant, campaign_id=campaign_id)
+        assert not drift.has_drift, (dict(drift.fields), drift.missing_publications)
+        campaign = db.get(Campaign, campaign_id)
+        assert campaign is not None
+        assert campaign.status == CampaignStatus.COMPLETED.value
+
+
+def test_a_rebuild_waits_for_an_uncommitted_settle_and_leaves_no_drift(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    campaign_id, timers, dispatches = _prepare(
+        app_url, tenant, "h1-rebuild", one_step=True
+    )
+    settled = threading.Event()
+    release = threading.Event()
+
+    def worker(db: Session) -> object:
+        _observe_delivered(db, tenant, timers, dispatches[0], "h1-rebuild-delivered")
+        settled.set()
+        assert release.wait(60), "the rebuild was never observed waiting"
+        return "settled"
+
+    def rebuild(db: Session) -> object:
+        assert settled.wait(60)
+        return rebuild_counters(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            rebuilt_at=NOW + timedelta(minutes=2),
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        worker_future = pool.submit(_in_tx, app_url, tenant, worker)
+        rebuild_future = pool.submit(_in_tx, app_url, tenant, rebuild)
+        try:
+            assert settled.wait(60)
+            _wait_until_a_lock_is_waiting(admin_url)
+            # The rebuild must be queued behind the uncommitted settle.
+            assert not rebuild_future.done()
+        finally:
+            release.set()
+        outcomes = [worker_future.result(120), rebuild_future.result(120)]
+
+    assert not [o for o in outcomes if isinstance(o, BaseException)], outcomes
+    _assert_completed_without_drift(app_url, tenant, campaign_id)
+
+
+def test_a_schedule_replay_cannot_invert_the_lock_order_against_a_worker(
+    migrated_scratch: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    campaign_id, timers, dispatches = _prepare(
+        app_url, tenant, "h1-replay", one_step=True
+    )
+    at_counter = threading.Event()
+    release = threading.Event()
+    real_bump = campaigns_service._bump_counters
+
+    def paused_bump(*args: object, **kwargs: object) -> object:
+        if threading.current_thread().name.startswith("camp-a3-worker"):
+            # The worker holds the campaign lock and is about to want the
+            # counter row; hold it there until the replay is queued.
+            at_counter.set()
+            assert release.wait(60), "the replay was never observed waiting"
+        return real_bump(*args, **kwargs)
+
+    monkeypatch.setattr(campaigns_service, "_bump_counters", paused_bump)
+
+    def worker(db: Session) -> object:
+        return _observe_delivered(
+            db, tenant, timers, dispatches[0], "h1-replay-delivered"
+        )
+
+    def replay(db: Session) -> object:
+        assert at_counter.wait(60)
+        return schedule_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            timers=timers,
+            idempotency_key="h1-replay-schedule",
+            idempotency_expires_at=NOW + timedelta(days=7),
+            recorded_at=NOW + timedelta(minutes=2),
+        )
+
+    with (
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="camp-a3-worker") as one,
+        ThreadPoolExecutor(max_workers=1, thread_name_prefix="camp-a3-replay") as two,
+    ):
+        worker_future = one.submit(_in_tx, app_url, tenant, worker)
+        replay_future = two.submit(_in_tx, app_url, tenant, replay)
+        try:
+            assert at_counter.wait(60)
+            _wait_until_a_lock_is_waiting(admin_url)
+            assert not replay_future.done()
+        finally:
+            release.set()
+        outcomes = [worker_future.result(120), replay_future.result(120)]
+
+    for outcome in outcomes:
+        if isinstance(outcome, BaseException):
+            assert "deadlock" not in str(outcome).lower(), outcome
+    assert not [o for o in outcomes if isinstance(o, BaseException)], outcomes
+    _assert_completed_without_drift(app_url, tenant, campaign_id)
+
+
+def _resume_against_purge_round(app_url: str, tenant: uuid.UUID, code: str) -> None:
+    campaign_id, timers, dispatches = _prepare(
+        app_url, tenant, code, recipients=8, paused=True
+    )
+    with _tenant_session(app_url, tenant) as db:
+        for dispatch_id in dispatches:
+            held = authorize_delivery(
+                db,
+                tenant_id=tenant,
+                dispatch_id=dispatch_id,
+                evaluated_at=NOW + timedelta(minutes=1),
+            )
+            assert held.decision is DeliveryDecision.HELD
+        db.commit()
+
+    def resume(db: Session) -> object:
+        return resume_campaign(
+            db,
+            tenant_id=tenant,
+            campaign_id=campaign_id,
+            timers=timers,
+            resumed_at=NOW + timedelta(minutes=5),
+        )
+
+    def purge(db: Session) -> object:
+        return purge_expired_pii(
+            db,
+            tenant_id=tenant,
+            before=NOW + timedelta(days=31),
+            limit=100,
+            scrubbed_at=NOW + timedelta(minutes=5),
+        )
+
+    outcomes = _run_together(app_url, tenant, [resume, purge])
+    _assert_no_deadlock(outcomes)
+    assert not isinstance(outcomes[0], BaseException), repr(outcomes[0])
+    with _tenant_session(app_url, tenant) as db:
+        drift = report_drift(db, tenant_id=tenant, campaign_id=campaign_id)
+        assert not drift.has_drift, (code, dict(drift.fields))
+
+
+def test_resume_raced_against_the_purge_over_many_held_intents_does_not_deadlock(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    admin_url, app_url = migrated_scratch
+    tenant, _ = _seed_tenants(admin_url)
+    for round_number in range(6):
+        _resume_against_purge_round(app_url, tenant, f"m2-{round_number}")

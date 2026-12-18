@@ -100,7 +100,21 @@ transport that stops at `accepted`; the operator exit is to cancel. A refusal
 rest of the recipient's chain as skipped, so the campaign can complete. If a
 settled predecessor no longer permits a scheduled step (for example it
 bounced), due work records `predecessor_not_permitted`. `repair_progression`
-heals rows a2 left behind and is bounded and idempotent.
+is bounded and idempotent. It settles an accepted step only where the stored
+rules say an accepted receipt settles it (a last step, a successor whose
+`advance_on` includes `accepted`, or a stopped recipient), choosing those rows in
+SQL before the limit, and it writes successors missing after a settled step.
+It never rewrites a stored `advance_on`: a2's default for a follow-up was
+`{delivered}` alone, so an a2 follow-up that is accepted and waiting still needs
+a delivered receipt or a cancel. Repair does not turn it into an accepted-settled
+step.
+
+`DueWorkResult.status` gains three values: `recipient_pii_scrubbed` (the
+recipient's address was already purged), `predecessor_not_permitted` (the
+predecessor settled in a state this step does not permit) and `already_settled`
+(the step was settled before this trigger was delivered). A late `suppressed` or
+`cancelled` observation on a step already settled as accepted or delivered is
+recorded as evidence but never rewrites that step.
 
 **Delivery gate.** `authorize_delivery` returns one of three decisions.
 `allowed` carries the exact message in `message` (address, sender, subject,
@@ -108,7 +122,17 @@ text and optional HTML; every field is hidden from `repr`), `refused` carries a
 reason, and `held` means the campaign is paused. A held step is published again,
 with the same dispatch id, when the campaign resumes; cancelling settles it. A
 gate call never rewrites a step that is already settled or accepted by
-transport. A scrubbed recipient is refused, never allowed.
+transport. A scrubbed recipient is refused, never allowed. Accepted limit: if the
+gate allowed a message and is called again before any receipt, an unsubscribe in
+between settles the step as `suppressed` and a later `delivered` is ignored; the
+allowed receipt remains as evidence.
+
+**Marketing category registration.** The assembly must call
+`register_marketing_categories("campaign")` at start-up. The kernel honours a
+marketing-scoped unsubscribe only for a registered category, so without it every
+consent check would answer "allowed" for someone who unsubscribed through this
+module. The module therefore raises `CampaignError` (fails closed) on any path
+that would consult consent while `campaign` is not registered as marketing.
 
 **Consumer contract.** Commit the gate result, then acknowledge the event for
 all three decisions. Create the kernel dispatch with the dispatch id as its
