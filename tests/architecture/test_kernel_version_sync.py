@@ -197,9 +197,11 @@ CAPABILITY_RAISED_FLOORS = {
     # Composed-safe creators use a98's engine-free public savepoint API
     # (dotmac_kernel.transactions); the namespace was allocated in a85.
     # a4's posting-rule and timing commands read settings with a105's
-    # `resolve_strict`, so the consumed capability outranks a98's transaction
-    # surface; a85 stays the namespace allocation coordinate.
-    "dotmac-accounting": ("0.1.0a105", "0.1.0a85"),
+    # `resolve_strict`, and its posting intake declares `ModuleManifest.jobs`
+    # with `dotmac_kernel.jobs.JobSpec`, first published in a111; that
+    # consumed capability outranks both. a85 stays the namespace allocation
+    # coordinate.
+    "dotmac-accounting": ("0.1.0a111", "0.1.0a85"),
     # Historical admission consumes semantic_encoding's cv1 digest/frames and
     # canonical instants, first available in published a103. The namespace was
     # allocated in a85, which cannot supply those later public APIs.
@@ -855,9 +857,13 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
     ),
     # The posting-rule and timing commands read settings with
     # `settings_resolver.resolve_strict` (an existing module; the symbol first
-    # ships in a105), so the symbol, not the path, sets the floor.
+    # ships in a105), so the symbol, not the path, sets that coordinate. The
+    # posting intake (`posting_jobs.py`) imports `dotmac_kernel.jobs` for
+    # `JobSpec` / `ModuleManifest.jobs`, a module first published in a111,
+    # which is the later surface and so the floor.
     "dotmac-accounting": (
         "packages/dotmac-kernel/src/dotmac_kernel/settings_resolver.py::resolve_strict",
+        "packages/dotmac-kernel/src/dotmac_kernel/jobs.py",
     ),
 }
 
