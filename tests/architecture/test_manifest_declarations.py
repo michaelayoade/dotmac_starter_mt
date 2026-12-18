@@ -457,6 +457,13 @@ def _status_codes_in_source(source: str) -> set[str]:
                 first = keyword.value
         if isinstance(first, ast.Constant) and isinstance(first.value, str):
             codes.add(first.value)
+        else:
+            # A constant or computed code would hide a declaration from the
+            # orphan check, so it is refused rather than skipped.
+            raise AssertionError(
+                "StatusVocabularySpec code must be a string literal so the "
+                f"orphan check can see it (line {node.lineno})"
+            )
     return codes
 
 
@@ -508,6 +515,14 @@ def test_status_declaration_scan_finds_a_planted_declaration() -> None:
         "C = unrelated('not.a.spec')\n"
     )
     assert _status_codes_in_source(planted) == {"planted.one", "planted.two"}
+
+
+def test_a_non_literal_status_vocabulary_code_is_refused() -> None:
+    planted = "CODE = 'planted.const'\nA = StatusVocabularySpec(code=CODE, states=())\n"
+    with pytest.raises(AssertionError, match="string literal"):
+        _status_codes_in_source(planted)
+    with pytest.raises(AssertionError, match="string literal"):
+        _status_codes_in_source("A = StatusVocabularySpec(CODE, ())\n")
 
 
 def test_status_orphan_scan_detects_a_planted_orphan() -> None:
