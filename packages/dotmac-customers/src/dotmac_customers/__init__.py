@@ -20,13 +20,14 @@ from dotmac_customers.models import (
 from dotmac_customers.service import (
     create_account,
     get_account,
+    get_account_by_party_reference,
     link_party_reference,
     rename_account,
     set_profile,
     transition_account,
 )
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a2+dev"
 
 __all__ = [
     "AccountStatus",
@@ -43,6 +44,7 @@ __all__ = [
     "__version__",
     "create_account",
     "get_account",
+    "get_account_by_party_reference",
     "link_party_reference",
     "module",
     "rename_account",
