@@ -32,9 +32,11 @@ customer workspaces, shared services and an optional admin portal.
 
 ## Reference and contribution
 
-The optional Campaigns package includes unpublished source preparation for
-dated greetings and delivery deadlines. It is not composed into the reference
-app and is not a Selfcare holiday-message deployment. See
+The optional Campaigns package is published through `0.1.0a2` (dated greetings,
+delivery deadlines, recipient stop) and carries unpublished a3 correction source
+(accepted progression, a pause-aware delivery gate, a pointer-only outbox event,
+paged reads). It is not composed into the reference app, sends no campaign by
+itself and is not a Selfcare holiday-message deployment. See
 [dated holiday campaigns](docs/inventories/dated-holiday-campaigns.md) for
 ownership, migration, validation and product adoption requirements.
 

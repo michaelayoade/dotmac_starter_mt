@@ -459,6 +459,7 @@ class CampaignDeliveryIntent(Base):
     template_revision: Mapped[str] = mapped_column(String(255), nullable=False)
     rendered_subject: Mapped[str | None] = mapped_column(Text)
     rendered_body: Mapped[str | None] = mapped_column(Text)
+    rendered_html: Mapped[str | None] = mapped_column(Text)
     rendered_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     outbox_event_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     published_at: Mapped[datetime] = mapped_column(

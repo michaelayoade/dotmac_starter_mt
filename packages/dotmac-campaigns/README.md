@@ -28,9 +28,10 @@ All mutators receive a caller-owned SQLAlchemy `Session`, mutate/flush and never
 commit or roll back. The package is tenant-only in V1 and the independent `ca`
 lineage creates every table in `mod_campaigns` with forced RLS.
 
-## Dated greetings (source preparation)
+## Dated greetings
 
-`0.1.0a1+dev` is unpublished source preparation; the published a1 stays immutable.
+Published `0.1.0a2` carries this capability and stays immutable; the a3
+corrections below are unpublished source under `0.1.0a2+dev`.
 `DatedCampaignOccurrence(local_date=..., local_time=..., timezone=...)`
 represents one explicitly chosen local day. Its `as_campaign(...)` method
 returns the existing typed `CreateCampaign` for one immediate step at that
@@ -76,5 +77,72 @@ policy and calls `stop_recipient` with a typed command. The first recorded stop
 is durable for that enrollment. It preserves delivery history and applies at
 due-work acceptance and final transport admission. This changes neither global
 marketing consent nor the Sales pipeline. A message already admitted to
-transport cannot be recalled. Recipient stopping requires the unpublished
-`ca_0003_recipient_stop` migration.
+transport cannot be recalled. Recipient stopping requires the
+`ca_0003_recipient_stop` migration published in a2.
+
+## a3 corrections (unpublished source under `0.1.0a2+dev`)
+
+These fix defects found reading a2. They are fix-forward only: a2 cannot parse
+`delivery_held` or `complaint`, so an a2 build must never run against data a3
+has written.
+
+**Progression.** An `accepted` receipt settles a step when there is no
+successor, when the successor permits `accepted`, or when the recipient is
+stopped; otherwise it waits for a later receipt. Later receipts still update
+`delivery_state` by precedence and never reopen a completed campaign. The
+default `advance_on` of a step after the first is now `{accepted, delivered}`;
+the first step keeps `{delivered}`, so one-time campaigns keep their stored
+fingerprint. A nurture create that used the old default and is replayed across
+the upgrade conflicts on fingerprint and fails closed. A step that explicitly
+requires only `delivered`, or only a failure state, waits indefinitely on a
+transport that stops at `accepted`; the operator exit is to cancel. A refusal
+(stop, expiry, closed window, consent, scrubbed address, gate) now writes the
+rest of the recipient's chain as skipped, so the campaign can complete. If a
+settled predecessor no longer permits a scheduled step (for example it
+bounced), due work records `predecessor_not_permitted`. `repair_progression`
+heals rows a2 left behind and is bounded and idempotent.
+
+**Delivery gate.** `authorize_delivery` returns one of three decisions.
+`allowed` carries the exact message in `message` (address, sender, subject,
+text and optional HTML; every field is hidden from `repr`), `refused` carries a
+reason, and `held` means the campaign is paused. A held step is published again,
+with the same dispatch id, when the campaign resumes; cancelling settles it. A
+gate call never rewrites a step that is already settled or accepted by
+transport. A scrubbed recipient is refused, never allowed.
+
+**Consumer contract.** Commit the gate result, then acknowledge the event for
+all three decisions. Create the kernel dispatch with the dispatch id as its
+idempotency key, because the outbox is at-least-once. Never cache `message`.
+A consumer that reads only `allowed` is still safe: a held step is republished.
+
+**Event v2 and privacy.** `campaigns.delivery_intent.v2` carries only
+`{"dispatch_id": ...}`; tenant and correlation stay in the outbox envelope. v1
+carried the address and content and is no longer emitted. This module does not
+scrub v1 rows because the outbox is kernel-owned. Precondition for adopters:
+zero rows of type `campaigns.delivery_intent.v1`; if any exist, stop and raise
+a kernel retention decision. `repair_missing_publications` republishes v2 for
+unresolved intents whose event is missing or still v1. The manifest now
+declares `campaigns.recipient_step_due.v1` in `outbox_event_types`; the delivery
+and response codes belong to whichever composition consumes them.
+
+**HTML and complaint.** `RenderedMessage.html` is an optional part beside the
+required text; it is refused on a non-email campaign before the intent is
+written. `ca_0004_delivery_html` adds the nullable `rendered_html` column so
+the gate returns exactly what was rendered; the privacy purge clears it.
+`DeliveryState.complaint` settles a step, counts as delivered, stops later
+steps, and may not appear in `advance_on`. Address-level suppression stays with
+the kernel.
+
+**Counters and reads.** Hot paths apply constant-cost deltas under the campaign
+lock; `rebuild_counters` stays as repair. `campaign_snapshot` has a constant
+query count and never writes. For large campaigns use `list_campaigns`,
+`campaign_overview` and `list_campaign_recipients` (keyset on `(created_at, id)`,
+limit 1 to 200) and `recipient_timeline`.
+
+**Lock order.** Campaign, recipient step, intent, counter, timer, then
+idempotency and outbox rows. The privacy purge takes no campaign lock and locks
+recipients then intents `FOR NO KEY UPDATE`, in id order.
+
+**Not sent by a3 alone.** The module still has no timer, template or delivery
+connection; an assembly composes those. The a3 source sends nothing by itself.
+

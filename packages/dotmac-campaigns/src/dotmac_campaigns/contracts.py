@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from enum import Enum
-from typing import Protocol
+from typing import Final, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -47,6 +47,7 @@ class RecipientStepStatus(str, Enum):
     SKIPPED_PREDECESSOR = "skipped_predecessor"
     CANCELLED = "cancelled"
     RESOLVED = "resolved"
+    DELIVERY_HELD = "delivery_held"
 
 
 class DeliveryState(str, Enum):
@@ -59,6 +60,7 @@ class DeliveryState(str, Enum):
     BOUNCED = "bounced"
     SUPPRESSED = "suppressed"
     CANCELLED = "cancelled"
+    COMPLAINT = "complaint"
 
 
 class ObservationKind(str, Enum):
@@ -95,15 +97,26 @@ def fingerprint(payload: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+# A default is resolved per position: the first step has no predecessor, so its
+# stored value is kept at the a2 default and one-time fingerprints do not move.
+_FIRST_STEP_ADVANCE: Final[frozenset[DeliveryState]] = frozenset(
+    {DeliveryState.DELIVERED}
+)
+_FOLLOW_UP_ADVANCE: Final[frozenset[DeliveryState]] = frozenset(
+    {DeliveryState.ACCEPTED, DeliveryState.DELIVERED}
+)
+_DEFAULT_ADVANCE: Final[frozenset[DeliveryState]] = frozenset(
+    {DeliveryState.PENDING}
+)  # identity-compared sentinel, replaced in __post_init__
+
+
 @dataclass(frozen=True, slots=True)
 class SequenceStep:
     position: int
     delay: timedelta
     template_slug: str
     template_channel: str
-    advance_on: frozenset[DeliveryState] = field(
-        default_factory=lambda: frozenset({DeliveryState.DELIVERED})
-    )
+    advance_on: frozenset[DeliveryState] = _DEFAULT_ADVANCE
 
     def __post_init__(self) -> None:
         if self.position < 0:
@@ -118,10 +131,18 @@ class SequenceStep:
             "template_channel",
             _required("template_channel", self.template_channel, 40).lower(),
         )
+        if self.advance_on is _DEFAULT_ADVANCE:
+            object.__setattr__(
+                self,
+                "advance_on",
+                _FOLLOW_UP_ADVANCE if self.position > 0 else _FIRST_STEP_ADVANCE,
+            )
         if self.position > 0 and not self.advance_on:
             raise ContractError(
                 "a delayed step requires at least one predecessor outcome"
             )
+        if DeliveryState.COMPLAINT in self.advance_on:
+            raise ContractError("a complaint can never advance a sequence")
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -510,11 +531,14 @@ class RenderedMessage:
     subject: str | None
     body: str
     fingerprint_sha256: str
+    html: str | None = None
 
     def __post_init__(self) -> None:
         _required("template_revision", self.template_revision, 255)
         if not self.body:
             raise ContractError("rendered body is required")
+        if self.html is not None and not self.html:
+            raise ContractError("rendered html must be omitted rather than empty")
         _sha256("fingerprint_sha256", self.fingerprint_sha256)
 
 
@@ -806,19 +830,110 @@ class DriftReport:
         return bool(self.fields or self.missing_publications)
 
 
+class DeliveryDecision(str, Enum):
+    ALLOWED = "allowed"
+    REFUSED = "refused"
+    HELD = "held"
+
+
+@dataclass(frozen=True, slots=True)
+class AuthorizedDelivery:
+    """The exact message the gate allows, valid only for the call that returned it.
+
+    Every field is hidden from ``repr`` so logging a result cannot leak the
+    address or content. It is never persisted outside the intent and must not be
+    cached by the caller.
+    """
+
+    channel: str = field(repr=False)
+    address: str = field(repr=False)
+    address_hash: str = field(repr=False)
+    sender_key: str = field(repr=False)
+    sender_address: str | None = field(repr=False)
+    sender_display_name: str | None = field(repr=False)
+    subject: str | None = field(repr=False)
+    body: str = field(repr=False)
+    html: str | None = field(repr=False)
+    template_revision: str = field(repr=False)
+
+
 @dataclass(frozen=True, slots=True)
 class DeliveryGateResult:
     dispatch_id: UUID
     allowed: bool
     reason: str | None
-    consent_receipt_id: UUID
+    consent_receipt_id: UUID | None
+    decision: DeliveryDecision
+    message: AuthorizedDelivery | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        is_allowed = self.decision is DeliveryDecision.ALLOWED
+        if self.allowed != is_allowed or is_allowed != (self.message is not None):
+            raise ContractError(
+                "allowed, decision and message must agree: only an allowed "
+                "decision carries a message"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class RepairResult:
+    settled: int
+    successors_written: int
+
+
+@dataclass(frozen=True, slots=True)
+class PageCursor:
+    """Keyset position over ``(created_at, id)``; hand back ``next_after``."""
+
+    created_at: datetime
+    id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignListItem:
+    id: UUID
+    code: str
+    name: str
+    status: CampaignStatus
+    scheduled_at: datetime
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignPage:
+    items: tuple[CampaignListItem, ...]
+    next_after: PageCursor | None
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignOverview:
+    id: UUID
+    code: str
+    name: str
+    status: CampaignStatus
+    revision_number: int
+    counters: CounterView
+    delivery_state_counts: Mapping[str, int]
+    scheduled_at: datetime
+    timezone: str
+    delivery_expires_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class RecipientPage:
+    items: tuple[RecipientView, ...]
+    next_after: PageCursor | None
 
 
 __all__ = [
     "AudienceBatch",
     "AudienceCandidate",
     "AudienceIngestionResult",
+    "AuthorizedDelivery",
     "CampaignKind",
+    "CampaignListItem",
+    "CampaignOverview",
+    "CampaignPage",
     "CampaignSnapshot",
     "CampaignStatus",
     "ConsentReceiptView",
@@ -826,6 +941,7 @@ __all__ = [
     "CounterView",
     "CreateCampaign",
     "DatedCampaignOccurrence",
+    "DeliveryDecision",
     "DeliveryGateResult",
     "DeliveryIntentView",
     "DeliveryState",
@@ -835,9 +951,14 @@ __all__ = [
     "Observation",
     "ObservationKind",
     "ObservationResult",
+    "PageCursor",
+    "RecipientPage",
     "RecipientStepStatus",
     "RecipientStepView",
+    "RecipientStopReason",
+    "RecipientStopResult",
     "RecipientView",
+    "RepairResult",
     "ResponseFact",
     "RenderRequest",
     "RenderedMessage",
@@ -848,6 +969,7 @@ __all__ = [
     "SenderResolver",
     "SenderSnapshot",
     "SequenceStep",
+    "StopRecipient",
     "TimerAcceptance",
     "TimerCancellation",
     "TimerIdentity",

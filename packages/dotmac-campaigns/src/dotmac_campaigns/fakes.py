@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html as html_lib
 import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -36,6 +37,11 @@ def _check(condition: bool, message: str) -> None:
 
 
 class FakeRenderer(Renderer):
+    """Deterministic renderer; ``include_html`` adds an escaped HTML part."""
+
+    def __init__(self, *, include_html: bool = False) -> None:
+        self._include_html = include_html
+
     def render(self, request: RenderRequest) -> RenderedMessage:
         body = f"Rendered {request.template_slug}"
         for key, value in sorted(request.context.items()):
@@ -44,13 +50,21 @@ class FakeRenderer(Renderer):
             f"Subject: {request.template_slug}" if request.channel == "email" else None
         )
         revision = f"{request.template_slug}:published:1"
+        html = f"<p>{html_lib.escape(body)}</p>" if self._include_html else None
+        # Text-only messages keep the exact a2 digest input.
+        digest_input: dict[str, object] = {
+            "revision": revision,
+            "subject": subject,
+            "body": body,
+        }
+        if html is not None:
+            digest_input["html"] = html
         return RenderedMessage(
             template_revision=revision,
             subject=subject,
             body=body,
-            fingerprint_sha256=fingerprint(
-                {"revision": revision, "subject": subject, "body": body}
-            ),
+            fingerprint_sha256=fingerprint(digest_input),
+            html=html,
         )
 
 
