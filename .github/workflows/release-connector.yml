@@ -101,6 +101,7 @@ on:
           - dotmac-connector-remita
           - dotmac-connector-traccar
           - dotmac-connector-whatsapp
+          - dotmac-connector-whmcs
       version:
         description: "Version to publish (MUST equal the package's pyproject version)"
         required: true

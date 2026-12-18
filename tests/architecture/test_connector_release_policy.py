@@ -673,6 +673,7 @@ def test_the_allowlist_opens_for_only_the_proven_connector() -> None:
         "dotmac-connector-sub-accounting",
         "dotmac-connector-traccar",
         "dotmac-connector-whatsapp",
+        "dotmac-connector-whmcs",
     }
     gate = _gate()
     for distribution, entry in _policy()["connectors"].items():
@@ -692,6 +693,7 @@ def test_the_allowlist_opens_for_only_the_proven_connector() -> None:
         "dotmac-connector-remita",
         "dotmac-connector-traccar",
         "dotmac-connector-whatsapp",
+        "dotmac-connector-whmcs",
     }
     resolved_keys = {
         distribution: gate.resolve(
@@ -716,6 +718,7 @@ def test_the_allowlist_opens_for_only_the_proven_connector() -> None:
         "dotmac-connector-remita": "remita",
         "dotmac-connector-traccar": "traccar",
         "dotmac-connector-whatsapp": "meta_whatsapp",
+        "dotmac-connector-whmcs": "whmcs",
     }
     with pytest.raises(SystemExit) as held_back:
         gate.resolve("dotmac-connector-nira", tags={"dotmac-integration-v0.1.0a14"})

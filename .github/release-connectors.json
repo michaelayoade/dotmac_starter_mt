@@ -671,6 +671,34 @@
         ]
       }
     },
+    "dotmac-connector-whmcs": {
+      "package_dir": "packages/dotmac-connector-whmcs",
+      "release_enabled": true,
+      "import_name": "dotmac_connector_whmcs",
+      "plugin_attr": "PLUGIN",
+      "connector_key": "whmcs",
+      "spi_range": ">=1.3,<2.0",
+      "integration_floor": "0.1.0a20",
+      "tag_prefix": "dotmac-connector-whmcs-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_connector_whmcs/__init__.py",
+          "dotmac_connector_whmcs/plugin.py",
+          "dotmac_connector_whmcs/py.typed"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-integration",
+          "pydantic",
+          "python"
+        ]
+      }
+    },
     "dotmac-connector-whatsapp": {
       "$comment": [
         "Meta WhatsApp Cloud API translation, authentication and delivery I/O.",

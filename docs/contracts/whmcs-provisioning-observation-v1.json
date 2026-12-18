@@ -1,0 +1,49 @@
+{
+  "owner": {
+    "application": "starter",
+    "module": "sales"
+  },
+  "summary": "Verified WHMCS hosting provisioning outcome",
+  "capability_id": "sales.whmcs_provisioning.receive.v1",
+  "command_schema": null,
+  "result_schema": null,
+  "observation_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "client_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9223372036854775807
+      },
+      "service_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9223372036854775807
+      },
+      "product_id": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9223372036854775807
+      },
+      "outcome": {
+        "type": "string",
+        "enum": [
+          "succeeded",
+          "failed"
+        ]
+      },
+      "occurred_at": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "client_id",
+      "service_id",
+      "product_id",
+      "outcome",
+      "occurred_at"
+    ]
+  }
+}
