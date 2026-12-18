@@ -98,6 +98,25 @@ def test_an_undeclared_value_raises() -> None:
         _registry().present("test.run", "skipped")
 
 
+def test_a_stored_unknown_string_reads_as_the_neutral_unknown() -> None:
+    for absent in ("never", None):
+        result = _registry(_spec(absent=absent)).present("test.run", "unknown")
+        assert (result.code, result.label, result.tone) == (
+            "unknown",
+            "Unknown",
+            "neutral",
+        )
+
+
+def test_a_module_still_cannot_declare_unknown_and_other_strings_still_raise() -> None:
+    with pytest.raises(StatusVocabularyError, match="reserved"):
+        _state("unknown", "Unknown")
+    with pytest.raises(UndeclaredStatusError):
+        _registry().present("test.run", "unknown_state")
+    with pytest.raises(UndeclaredStatusError):
+        _registry().present("test.run", "UNKNOWN")
+
+
 def test_an_undeclared_vocabulary_raises() -> None:
     with pytest.raises(UndeclaredStatusVocabularyError):
         _registry().present("nobody.owns.this", "ok")

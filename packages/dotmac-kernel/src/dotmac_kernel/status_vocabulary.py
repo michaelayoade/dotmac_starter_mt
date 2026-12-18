@@ -206,7 +206,10 @@ class StatusVocabularyRegistry:
                     f"got {type(value).__name__}"
                 )
             code = str(value.value) if isinstance(value, Enum) else value
-            state_or_none = found.by_code.get(code)
+            # A stored "unknown" is real data (e.g. a consent status defaulting
+            # to it) and reads as the kernel's neutral state, as None does.
+            # Modules still cannot declare it (StatusState refuses the code).
+            state_or_none = UNKNOWN if code == UNKNOWN_CODE else found.by_code.get(code)
             if state_or_none is None:
                 raise UndeclaredStatusError(
                     f"status {code!r} is not a declared state of {vocabulary!r}; "
