@@ -567,11 +567,12 @@ class RegisteredWebSurface:
     contribution: WebSurfaceContribution
     navigation: tuple[RegisteredWebNavItem, ...]
     legacy: bool = False
-    # Qualified runtime route name -> declared page title.
-    pages: Mapping[str, LocalizedText] = field(default_factory=dict)
     # A kernel-owned surface (the platform control plane) registered through
     # `built_in_surfaces`, never by a module. Exempt from rules that predate it.
     built_in: bool = False
+    # Last, so a positional caller of the earlier fields is unaffected.
+    # Qualified runtime route name -> declared page title.
+    pages: Mapping[str, LocalizedText] = field(default_factory=dict)
 
     @property
     def identity(self) -> tuple[str, str]:
