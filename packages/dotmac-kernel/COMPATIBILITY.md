@@ -850,8 +850,10 @@ change authorization behavior by itself.
   `app.state.status_vocabulary_registry`; the `status_of(vocabulary, value)`
   template global resolves a stored value. An undeclared value raises
   `UndeclaredStatusError`, a non-`str` value (a plain `Enum`) raises
-  `TypeError`, and `None` maps to the vocabulary's `absent` state or the
-  kernel-owned neutral `unknown` state, which no module may redeclare.
+  `TypeError`, `None` maps to the vocabulary's `absent` state when it declares
+  one and otherwise to the kernel-owned neutral `unknown` state, and the stored
+  string `"unknown"` always maps to that same `unknown` state, which no module
+  may redeclare.
 - `check_surface_conformance(..., template_dirs=...)` accepts extra template
   roots (for example `dotmac_ui.template_dir()`) so a surface template may
   reference a component namespace the assembly composes.

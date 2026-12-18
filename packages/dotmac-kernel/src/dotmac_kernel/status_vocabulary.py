@@ -15,8 +15,11 @@ the design system cannot paint would be an unstyled badge.
 Two refusals are deliberate. A stored value no state declares raises
 ``UndeclaredStatusError`` rather than rendering a guess, and a value that is not
 a ``str`` (a plain ``Enum`` member) raises ``TypeError`` so ``str(Enum)`` never
-leaks into the page. ``None`` is the one value with a defined answer: the
-vocabulary's ``absent`` state, or the kernel-owned neutral ``unknown`` state.
+leaks into the page. Two values have a defined answer. ``None`` maps to the
+vocabulary's ``absent`` state when it declares one, otherwise to the
+kernel-owned neutral ``unknown`` state. The stored string ``"unknown"`` (real
+data, for example a consent status defaulting to it) always maps to that same
+kernel ``unknown`` state, even when the vocabulary declares ``absent``.
 
 Pure configuration: no ORM, no templating, no design-system import.
 """

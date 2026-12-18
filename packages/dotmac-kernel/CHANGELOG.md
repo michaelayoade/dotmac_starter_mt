@@ -24,7 +24,9 @@ proves no publication; protected release authorization remains required.
   manifest-owned status code to label and tone, built by `create_app` onto
   `app.state` and read through the `status_of` template global. An undeclared
   stored value raises; a plain `Enum` raises `TypeError`; `None` maps to the
-  vocabulary's `absent` state or the kernel-owned neutral `unknown`.
+  vocabulary's `absent` state when it declares one, otherwise to the
+  kernel-owned neutral `unknown`, and the stored string `"unknown"` always maps
+  to that same `unknown` state.
 - `check_surface_conformance(..., template_dirs=...)` for surface templates that
   reference a composed component namespace.
 
