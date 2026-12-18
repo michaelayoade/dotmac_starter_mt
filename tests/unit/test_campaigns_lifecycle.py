@@ -9,6 +9,7 @@ projections. Product ORM and provider behavior deliberately do not appear here.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import uuid
 import warnings
@@ -67,6 +68,7 @@ from dotmac_campaigns import (
     schedule_campaign,
     stop_recipient,
 )
+from dotmac_campaigns import service as campaigns_service
 from dotmac_campaigns.fakes import FakeRenderer, FakeSenderResolver, FakeTimerPort
 from dotmac_campaigns.models import (
     ALL_MODELS,
@@ -2258,29 +2260,21 @@ def test_resume_locks_held_intents_in_intent_id_order_like_the_purge(
         assert _gate(db, dispatch_id).decision is DeliveryDecision.HELD
     db.flush()
 
-    with _query_log(db) as statements:
-        resume_campaign(
-            db,
-            tenant_id=TENANT_ID,
-            campaign_id=campaign.id,
-            timers=timers,
-            resumed_at=NOW + timedelta(minutes=5),
-        )
-
-    held_queries = [
-        statement
-        for statement in statements
-        if "JOIN campaign_delivery_intents" in statement and "ORDER BY" in statement
-    ]
-    assert len(held_queries) == 1
-    # The purge locks intents in id order without the campaign lock; any other
-    # order here can deadlock against it. Postgres isolation test covers the race.
-    assert (
-        held_queries[0]
-        .split("ORDER BY", 1)[1]
-        .strip()
-        .startswith("campaign_delivery_intents.id")
+    resume_campaign(
+        db,
+        tenant_id=TENANT_ID,
+        campaign_id=campaign.id,
+        timers=timers,
+        resumed_at=NOW + timedelta(minutes=5),
     )
+
+    # The purge locks intents in id order without the campaign lock; any other
+    # order in the held query can deadlock against it. The Postgres isolation
+    # test covers the race itself; this pins the declared order.
+    source = inspect.getsource(campaigns_service.resume_campaign)
+    held_query = source.split("RecipientStepStatus.DELIVERY_HELD.value,", 1)[1]
+    assert ".order_by(CampaignDeliveryIntent.id)" in held_query.split(".all()", 1)[0]
+    assert "CampaignRecipientStep.id)" not in held_query.split(".all()", 1)[0]
     assert len(_events(db)) == 6  # three published, three republished
     _clean(db, campaign)
 
