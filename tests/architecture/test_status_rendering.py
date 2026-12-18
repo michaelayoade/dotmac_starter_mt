@@ -19,7 +19,10 @@ package under `packages/*/src/*`). Jinja is parsed to an AST, not grepped:
   from `dotmac_ui/components/status_badge.html` (the kernel's table-macro
   look-alike, a module's local `ui.badge(...)`);
 * (b) an output expression whose terminal name or attribute reads as a status:
-  `status`, `state`, `outcome`, `last_outcome`, `*_status`, `*_state`.
+  `status`, `state`, `outcome`, `last_outcome`, `*_status`, `*_state`, including
+  through filters, conditionals, `or`/`and`, `~` and a trailing `.value`;
+* (c) an argument to the shared `status_badge` that itself ends in a status
+  name (`status_badge(job.last_outcome)` passes the stored word as the label).
 
 UNMONITORED REGIONS, stated rather than implied. This is a name heuristic.
 Statuses under other names (`e.action`, `item.source`), statuses written as
@@ -62,14 +65,31 @@ def template_roots() -> list[Path]:
     return roots
 
 
-def _terminal(node: nodes.Node) -> str | None:
-    while isinstance(node, nodes.Filter):
-        node = node.node
+def _terminals(node: nodes.Node) -> list[str]:
+    """Every name an output expression can end in.
+
+    Looks inside filters, conditionals (`a if c else b`), `or`/`and`, `~`
+    concatenation and a trailing `.value` (an enum's stored word), so a status
+    reached through any of them is still a status.
+    """
+    if isinstance(node, nodes.Filter):
+        return _terminals(node.node) if node.node is not None else []
+    if isinstance(node, nodes.CondExpr):
+        found = _terminals(node.expr1)
+        if node.expr2 is not None:
+            found += _terminals(node.expr2)
+        return found
+    if isinstance(node, nodes.Or | nodes.And):
+        return _terminals(node.left) + _terminals(node.right)
+    if isinstance(node, nodes.Concat):
+        return [name for child in node.nodes for name in _terminals(child)]
     if isinstance(node, nodes.Getattr):
-        return node.attr
+        if node.attr == "value":
+            return _terminals(node.node) or [node.attr]
+        return [node.attr]
     if isinstance(node, nodes.Name):
-        return node.name
-    return None
+        return [node.name]
+    return []
 
 
 def _callee(node: nodes.Call) -> str | None:
@@ -104,13 +124,19 @@ def scan_source(source: str) -> Counter[str]:
         )
         if not is_shared:
             rows[f"badge-call:{callee}"] += 1
+            continue
+        arguments = [*call.args, *(kwarg.value for kwarg in call.kwargs)]
+        for argument in arguments:
+            for terminal in _terminals(argument):
+                if _STATUS_NAME.fullmatch(terminal):
+                    rows[f"badge-arg:{terminal}"] += 1
     for output in tree.find_all(nodes.Output):
         for child in output.nodes:
             if isinstance(child, nodes.TemplateData):
                 continue
-            terminal = _terminal(child)
-            if terminal is not None and _STATUS_NAME.fullmatch(terminal):
-                rows[f"status-output:{terminal}"] += 1
+            for terminal in _terminals(child):
+                if _STATUS_NAME.fullmatch(terminal):
+                    rows[f"status-output:{terminal}"] += 1
     return rows
 
 
@@ -177,3 +203,37 @@ def test_the_shared_badge_and_a_labelled_value_do_not_fire() -> None:
 def test_importing_the_name_from_another_template_does_not_launder_it() -> None:
     planted = '{% from "layouts/other.html" import status_badge %}{{ status_badge(s) }}'
     assert scan_source(planted)["badge-call:status_badge"] == 1
+
+
+def test_a_stored_status_passed_to_the_shared_badge_would_fire() -> None:
+    planted = (
+        f'{{% from "{SHARED_TEMPLATE}" import {SHARED_MACRO} %}}'
+        "{{ status_badge(job.last_outcome) }}"
+        "{{ status_badge(label=item.billing_state, tone=t) }}"
+    )
+    rows = scan_source(planted)
+    assert rows["badge-arg:last_outcome"] == 1
+    assert rows["badge-arg:billing_state"] == 1
+
+
+def test_a_status_behind_a_conditional_or_concat_or_value_would_fire() -> None:
+    assert scan_source("{{ a.status if x else b.state }}") == Counter(
+        {"status-output:status": 1, "status-output:state": 1}
+    )
+    assert scan_source("{{ job.outcome or 'none' }}")["status-output:outcome"] == 1
+    assert (
+        scan_source("{{ 'x' ~ job.last_outcome }}")["status-output:last_outcome"] == 1
+    )
+    assert scan_source("{{ job.status.value }}")["status-output:status"] == 1
+    assert (
+        scan_source("{{ (job.status | upper) if x else '' }}")["status-output:status"]
+        == 1
+    )
+
+
+def test_a_label_argument_and_an_unrelated_conditional_do_not_fire() -> None:
+    clean = (
+        f'{{% from "{SHARED_TEMPLATE}" import {SHARED_MACRO} %}}'
+        "{{ status_badge(o.label, o.tone) }}{{ a.name if x else b.title }}"
+    )
+    assert scan_source(clean) == Counter()
