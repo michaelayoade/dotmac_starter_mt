@@ -1396,7 +1396,7 @@ UNCHANGED = {
         "e875864e06bacb45d78a6987a94a0e1c43aa5669765b5360440ae35ab60792fb"
     ),
     ".github/workflows/release-ui.yml": (
-        "d3394b67e842f2a4df9a2340c3d3824dbb95925e44f87a9276c330c1e6d620b5"
+        "d464e395f7a794042adee194dc184c48f642fea6d5149fb37bf91db6fdfc5f27"
     ),
     ".github/workflows/foundation-candidate.yml": (
         "c0568925e545195ba72ed5bc4671fc7b31c39d9334dc86bfe9a603a2a28598ba"

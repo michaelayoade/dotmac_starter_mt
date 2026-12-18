@@ -71,6 +71,10 @@ jobs:
             echo "::error::input '${{ inputs.version }}' != package version '${PKG_VERSION}'"
             exit 1
           fi
+          if [[ "${PKG_VERSION}" == *+* ]]; then
+            echo "::error::package version '${PKG_VERSION}' carries a local version segment ('+') and cannot be released; allocate a real successor version"
+            exit 1
+          fi
           echo "version matches: ${PKG_VERSION}"
 
       # The published assets must be exactly what the token source generates.
