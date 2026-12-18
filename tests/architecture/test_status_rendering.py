@@ -20,7 +20,8 @@ package under `packages/*/src/*`). Jinja is parsed to an AST, not grepped:
   look-alike, a module's local `ui.badge(...)`);
 * (b) an output expression whose terminal name or attribute reads as a status:
   `status`, `state`, `outcome`, `last_outcome`, `*_status`, `*_state`, including
-  through filters, conditionals, `or`/`and`, `~` and a trailing `.value`;
+  through filters, conditionals, `or`/`and`, `~`, a trailing `.value`/`.name`,
+  a string method call and a string subscript;
 * (c) an argument to the shared `status_badge` that itself ends in a status
   name (`status_badge(job.last_outcome)` passes the stored word as the label).
 
@@ -65,11 +66,17 @@ def template_roots() -> list[Path]:
     return roots
 
 
+_STRING_METHODS: Final[frozenset[str]] = frozenset(
+    {"upper", "lower", "title", "capitalize", "strip", "replace", "casefold"}
+)
+
+
 def _terminals(node: nodes.Node) -> list[str]:
     """Every name an output expression can end in.
 
     Looks inside filters, conditionals (`a if c else b`), `or`/`and`, `~`
-    concatenation and a trailing `.value` (an enum's stored word), so a status
+    concatenation, a trailing `.value`/`.name` (an enum's stored word), a string
+    method call and a string subscript, so a status
     reached through any of them is still a status.
     """
     if isinstance(node, nodes.Filter):
@@ -83,8 +90,18 @@ def _terminals(node: nodes.Node) -> list[str]:
         return _terminals(node.left) + _terminals(node.right)
     if isinstance(node, nodes.Concat):
         return [name for child in node.nodes for name in _terminals(child)]
+    if isinstance(node, nodes.Call) and isinstance(node.node, nodes.Getattr):
+        # A string method on a status (`job.status.upper()`) still prints it.
+        if node.node.attr in _STRING_METHODS:
+            return _terminals(node.node.node)
+        return []
+    if isinstance(node, nodes.Getitem):
+        key = node.arg
+        if isinstance(key, nodes.Const) and isinstance(key.value, str):
+            return [key.value]
+        return []
     if isinstance(node, nodes.Getattr):
-        if node.attr == "value":
+        if node.attr in {"value", "name"}:
             return _terminals(node.node) or [node.attr]
         return [node.attr]
     if isinstance(node, nodes.Name):
@@ -237,3 +254,11 @@ def test_a_label_argument_and_an_unrelated_conditional_do_not_fire() -> None:
         "{{ status_badge(o.label, o.tone) }}{{ a.name if x else b.title }}"
     )
     assert scan_source(clean) == Counter()
+
+
+def test_a_status_behind_a_method_call_subscript_or_name_would_fire() -> None:
+    assert scan_source("{{ job.status.upper() }}")["status-output:status"] == 1
+    assert scan_source("{{ job['last_outcome'] }}")["status-output:last_outcome"] == 1
+    assert scan_source("{{ job.state.name }}")["status-output:state"] == 1
+    assert scan_source("{{ job.title.upper() }}") == Counter()
+    assert scan_source("{{ job['title'] }}") == Counter()
