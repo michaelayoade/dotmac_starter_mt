@@ -24,6 +24,7 @@ MODULE_ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = MODULE_ROOT / "migrations/versions/ap_0001_approvals.py"
 RELAY_MIGRATION = MODULE_ROOT / "migrations/versions/ap_0002_outbox_relay.py"
 WITHDRAWAL_MIGRATION = MODULE_ROOT / "migrations/versions/ap_0003_withdrawals.py"
+PIN_MIGRATION = MODULE_ROOT / "migrations/versions/ap_0004_definer_pg_temp.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -96,7 +97,42 @@ def test_withdrawal_evidence_is_append_only_on_both_planes() -> None:
     assert source.count("effective_at >= approved_at") == 2
     assert 'ondelete="CASCADE"' not in source
     assert module.database_catalog is not None
-    assert module.database_catalog.lineage_head == "ap_0003_withdrawals"
+    assert module.database_catalog.lineage_head == "ap_0004_definer_pg_temp"
+
+
+def test_ap_0004_is_a_pin_only_revision_with_no_new_kernel_binding() -> None:
+    """The revision changes function settings and nothing else: no body
+    rewrite, no grant, no ownership change, no kernel import beyond the plane
+    selection `ap_0003` already uses, and a revision id that fits the column."""
+    source = PIN_MIGRATION.read_text(encoding="utf-8")
+    tree = _tree(PIN_MIGRATION)
+    assigned = {
+        target.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    revision = ast.literal_eval(assigned["revision"])
+    assert revision == "ap_0004_definer_pg_temp"
+    assert len(revision) <= 32
+    assert ast.literal_eval(assigned["down_revision"]) == "ap_0003_withdrawals"
+    assert ast.literal_eval(assigned["REQUIRES"]) == ()
+    kernel_imports = {
+        name for name in _imported_names(PIN_MIGRATION) if name.startswith("dotmac")
+    }
+    assert kernel_imports == {"dotmac_kernel.planes"}
+    assert "SET search_path = pg_catalog, pg_temp" in source
+    assert "'pg_catalog, pg_temp'" not in source
+    for forbidden in (
+        "CREATE FUNCTION",
+        "CREATE OR REPLACE",
+        "OWNER TO",
+        "GRANT ",
+        "REVOKE ",
+        "IF EXISTS",
+    ):
+        assert forbidden not in source, forbidden
 
 
 def test_withdrawal_sql_identifiers_come_only_from_literal_plane_choices() -> None:
@@ -235,9 +271,9 @@ def test_no_foreign_key_crosses_the_planes_or_leaves_the_module() -> None:
                     f"{table.name} references host table {target.name}; the only "
                     "permitted host reference is the tenant scope"
                 )
-                assert (
-                    table in tenant_tables
-                ), f"platform table {table.name} references the tenant scope"
+                assert table in tenant_tables, (
+                    f"platform table {table.name} references the tenant scope"
+                )
                 continue
             if table in platform_tables:
                 assert target.name in platform_names, (
@@ -319,9 +355,9 @@ def test_the_outbox_adapter_is_the_only_file_touching_kernel_messaging() -> None
     for source in MODULE_ROOT.rglob("*.py"):
         if source.name == "outbox.py":
             continue
-        assert not any(
-            "messaging" in name for name in _imported_names(source)
-        ), source.name
+        assert not any("messaging" in name for name in _imported_names(source)), (
+            source.name
+        )
 
 
 def test_withdrawal_has_no_public_state_only_bypass() -> None:

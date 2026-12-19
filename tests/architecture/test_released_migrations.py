@@ -9774,9 +9774,9 @@ GRANDFATHERED_DIVERGENCES: dict[tuple[str, str], GrandfatheredDivergence] = {
 #: "released" is read from tags rather than from an intended version number.
 UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-numbering": frozenset(),
-    # `ap_0003` records approved-decision withdrawals; still editable until
-    # `dotmac-approvals` 0.1.0a7 is tagged.
-    "dotmac-approvals": frozenset(),
+    # `ap_0003` shipped in a7 and is frozen. `ap_0004` pins the function
+    # search_path; still editable until `dotmac-approvals` 0.1.0a10 is tagged.
+    "dotmac-approvals": frozenset({"ap_0004_definer_pg_temp.py"}),
     # `ig_0019` adds the nullable delivery `terminal_at` retention clock.
     # `ig_0017` adds the durable PROVISION runtime tables and the SPI 1.7
     # fleet-target revision column; still editable until the protected

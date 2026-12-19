@@ -196,7 +196,7 @@ _PLATFORM_APPROVAL_WITHDRAWALS_COLUMNS = (
 
 
 _DATABASE_CATALOG = ModuleDatabaseCatalogContributionV1(
-    lineage_head="ap_0003_withdrawals",
+    lineage_head="ap_0004_definer_pg_temp",
     tables=(
         ModuleDatabaseTableContractV1(
             name="approval_decisions",
@@ -243,7 +243,7 @@ _DATABASE_CATALOG = ModuleDatabaseCatalogContributionV1(
 
 module = ModuleManifest(
     code="approvals",
-    version="0.1.0a9",
+    version="0.1.0a10",
     core=False,
     short_code="approvals",
     migration_prefix="ap",
