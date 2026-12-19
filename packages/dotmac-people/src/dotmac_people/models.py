@@ -1,4 +1,4 @@
-"""The six-table tenant employment-directory persistence contract."""
+"""The eight-table tenant employment-directory persistence contract."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -100,6 +102,149 @@ class EmploymentType(Base, TimestampMixin):
     )
 
 
+class Grade(Base, TimestampMixin):
+    """A tenant seniority level: code, name and rank, never money.
+
+    Payroll owns any pay range for a grade, keyed by this row's id (ruling of
+    2026-12-19).  People never stores one, so no fact has two writers.
+    """
+
+    __tablename__ = "grades"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_grades_tenant_id_id"),
+        UniqueConstraint("tenant_id", "code", name="uq_grades_tenant_code"),
+        CheckConstraint(
+            "length(code) > 0 AND code = trim(code)", name="ck_grades_code_trimmed"
+        ),
+        CheckConstraint(
+            "length(name) > 0 AND name = trim(name)", name="ck_grades_name_trimmed"
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    rank: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=sa.text("0")
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=sa.true()
+    )
+
+
+class Location(Base, TimestampMixin):
+    """A tenant work location with an optional boundary stored as plain data.
+
+    People is the only writer of a work location's boundary.  Evaluating a
+    position against it belongs to positioning; what a result means belongs to
+    a later attendance module.  If an assembly later installs positioning, its
+    geofence row is derived from this one and is never edited separately.
+
+    Every CHECK below is written so that it cannot evaluate to NULL, because
+    PostgreSQL accepts a row whose CHECK is unknown.  Two checks (the country
+    code pattern and the polygon point count) use PostgreSQL-only functions, so
+    they are declared with ``ddl_if(dialect="postgresql")`` and the SQLite unit
+    tests skip them; the service enforces the same rules on every dialect.
+    """
+
+    __tablename__ = "locations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_locations_tenant_id_id"),
+        UniqueConstraint("tenant_id", "code", name="uq_locations_tenant_code"),
+        CheckConstraint(
+            "length(code) > 0 AND code = trim(code)", name="ck_locations_code_trimmed"
+        ),
+        CheckConstraint(
+            "length(name) > 0 AND name = trim(name)", name="ck_locations_name_trimmed"
+        ),
+        CheckConstraint(
+            "kind IS NULL OR kind IN "
+            "('HEAD_OFFICE', 'BRANCH', 'WAREHOUSE', 'PLANT', 'REMOTE')",
+            name="ck_locations_kind",
+        ),
+        CheckConstraint(
+            "(latitude IS NULL AND longitude IS NULL) OR "
+            "(latitude IS NOT NULL AND longitude IS NOT NULL "
+            "AND latitude >= -90 AND latitude <= 90 "
+            "AND longitude >= -180 AND longitude <= 180)",
+            name="ck_locations_position",
+        ),
+        CheckConstraint(
+            "boundary_kind IS NULL OR boundary_kind IN ('circle', 'polygon')",
+            name="ck_locations_boundary_kind",
+        ),
+        CheckConstraint(
+            "(boundary_kind IS NULL AND boundary_radius_m IS NULL "
+            "AND boundary_points IS NULL) OR "
+            "(boundary_kind IS NOT NULL AND boundary_kind = 'circle' "
+            "AND latitude IS NOT NULL AND longitude IS NOT NULL "
+            "AND boundary_radius_m IS NOT NULL AND boundary_radius_m > 0 "
+            "AND boundary_points IS NULL) OR "
+            "(boundary_kind IS NOT NULL AND boundary_kind = 'polygon' "
+            "AND boundary_radius_m IS NULL AND boundary_points IS NOT NULL)",
+            name="ck_locations_boundary_shape",
+        ),
+        CheckConstraint(
+            "NOT boundary_enabled OR boundary_kind IS NOT NULL",
+            name="ck_locations_boundary_enabled",
+        ),
+        CheckConstraint(
+            "country_code IS NULL OR country_code ~ '^[A-Z]{2}$'",
+            name="ck_locations_country_code",
+        ).ddl_if(dialect="postgresql"),
+        # A polygon needs a JSON array of at least three points.  The CASE keeps
+        # json_array_length away from a scalar (which would raise) and never
+        # yields NULL.
+        CheckConstraint(
+            "CASE WHEN boundary_kind IS NOT NULL AND boundary_kind = 'polygon' "
+            "THEN (CASE WHEN boundary_points IS NOT NULL "
+            "AND json_typeof(boundary_points) = 'array' "
+            "THEN json_array_length(boundary_points) >= 3 ELSE false END) "
+            "ELSE true END",
+            name="ck_locations_polygon_points",
+        ).ddl_if(dialect="postgresql"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    code: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    address_line_1: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    address_line_2: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    region: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    country_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    latitude: Mapped[float | None] = mapped_column(
+        Numeric(9, 6, asdecimal=False), nullable=True
+    )
+    longitude: Mapped[float | None] = mapped_column(
+        Numeric(9, 6, asdecimal=False), nullable=True
+    )
+    boundary_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    boundary_radius_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # none_as_null: without it Python None is stored as JSON null, which is not
+    # SQL NULL, and the "no points" checks would refuse or misread the row.
+    boundary_points: Mapped[list[list[float]] | None] = mapped_column(
+        sa.JSON(none_as_null=True), nullable=True
+    )
+    boundary_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=sa.true()
+    )
+
+
 class Employee(Base, TimestampMixin):
     __tablename__ = "employees"
     __table_args__ = (
@@ -139,12 +284,26 @@ class Employee(Base, TimestampMixin):
             ondelete="RESTRICT",
             name="fk_employees_tenant_employment_type",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "grade_id"],
+            [f"{SCHEMA}.grades.tenant_id", f"{SCHEMA}.grades.id"],
+            ondelete="RESTRICT",
+            name="fk_employees_tenant_grade",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "location_id"],
+            [f"{SCHEMA}.locations.tenant_id", f"{SCHEMA}.locations.id"],
+            ondelete="RESTRICT",
+            name="fk_employees_tenant_location",
+        ),
         CheckConstraint(
             "date_of_leaving IS NULL OR date_of_leaving >= date_of_joining",
             name="ck_employees_leaving_after_joining",
         ),
         Index("ix_employees_tenant_status", "tenant_id", "status"),
         Index("ix_employees_tenant_department", "tenant_id", "department_id"),
+        Index("ix_employees_tenant_grade", "tenant_id", "grade_id"),
+        Index("ix_employees_tenant_location", "tenant_id", "location_id"),
         schema_table_args(SCHEMA),
     )
 
@@ -157,6 +316,8 @@ class Employee(Base, TimestampMixin):
     department_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
     designation_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
     employment_type_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    grade_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    location_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
     date_of_joining: Mapped[date] = mapped_column(Date, nullable=False)
     date_of_leaving: Mapped[date | None] = mapped_column(Date, nullable=True)
     probation_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -310,6 +471,8 @@ TENANT_TABLES: tuple[str, ...] = (
     "employment_types",
     "positions",
     "position_assignments",
+    "grades",
+    "locations",
 )
 
 _TABLE_BY_NAME: dict[str, sa.Table] = {
@@ -321,6 +484,8 @@ _TABLE_BY_NAME: dict[str, sa.Table] = {
         EmploymentType,
         Position,
         PositionAssignment,
+        Grade,
+        Location,
     )
 }
 
@@ -337,6 +502,8 @@ __all__ = [
     "Designation",
     "Employee",
     "EmploymentType",
+    "Grade",
+    "Location",
     "Position",
     "PositionAssignment",
     "metadata_table",

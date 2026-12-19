@@ -9854,7 +9854,10 @@ UNRELEASED: dict[str, frozenset[str]] = {
         {"ts_0004_html_body.py", "ts_0005_layout_slug.py"}
     ),
     "dotmac-commercial-agreements": frozenset(),
-    "dotmac-people": frozenset(),
+    # `pe_0002` adds the grades and locations tables and two nullable employee
+    # columns; still editable until a release tags a dotmac-people version
+    # carrying it.
+    "dotmac-people": frozenset({"pe_0002_grades_locations.py"}),
     "dotmac-inbox": frozenset(),
     # `0032_communication_dispatches` (dispatch identity, K-3) and
     # `0033_receipts_append_only` (K-6) and `0034_receipts_platform_ro` remain

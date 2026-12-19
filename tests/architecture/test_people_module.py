@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 from pathlib import Path
 
 from dotmac_kernel.namespaces import MIGRATION_OWNER_LEDGER, PEOPLE_MIGRATION_OWNER
@@ -12,6 +13,17 @@ from dotmac_people.manifest import module
 
 ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = ROOT / "migrations/versions/pe_0001_people_directory.py"
+MIGRATION_0002 = ROOT / "migrations/versions/pe_0002_grades_locations.py"
+#: The six tables created by the root migration, and the two added by pe_0002.
+ROOT_TABLES = (
+    "employees",
+    "departments",
+    "designations",
+    "employment_types",
+    "positions",
+    "position_assignments",
+)
+GRADES_LOCATIONS_TABLES = ("grades", "locations")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -29,6 +41,8 @@ def test_manifest_matches_the_same_change_namespace_allocation() -> None:
         "employment_types",
         "positions",
         "position_assignments",
+        "grades",
+        "locations",
     )
     assert tuple(module.platform_tables) == ()
     assert set(module.requires) == {
@@ -83,7 +97,6 @@ def test_employee_reuses_kernel_person_identity_and_carries_no_wide_erp_fields()
         "bank_account_number",
         "ctc",
         "cost_center_id",
-        "location_id",
         "shift_type_id",
         "payroll_account_id",
         "dotmac_sub_account_id",
@@ -119,15 +132,29 @@ def test_services_never_own_transactions_or_construct_sessions() -> None:
     )
 
 
-def test_root_migration_declares_effects_and_creates_the_whole_secure_plane() -> None:
-    source = MIGRATION.read_text(encoding="utf-8")
-    assigned = {
+def _assigned(source: str) -> dict[str, ast.expr]:
+    return {
         target.id: node.value
         for node in ast.parse(source).body
         if isinstance(node, ast.Assign)
         for target in node.targets
         if isinstance(target, ast.Name)
     }
+
+
+def _assert_secure_tables(source: str, tables: tuple[str, ...]) -> None:
+    for table in tables:
+        qualified = f"mod_people.{table}"
+        assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source, table
+        assert f"{qualified} FORCE ROW LEVEL SECURITY" in source, table
+        assert f"CREATE POLICY {table}_tenant_isolation" in source, table
+        assert f"ON {qualified}" in source, table
+    assert "TO platform_api" not in source
+
+
+def test_root_migration_declares_effects_and_creates_the_whole_secure_plane() -> None:
+    source = MIGRATION.read_text(encoding="utf-8")
+    assigned = _assigned(source)
     assert ast.literal_eval(assigned["revision"]) == "pe_0001_people_directory"
     assert ast.literal_eval(assigned["down_revision"]) is None
     assert ast.literal_eval(assigned["branch_labels"]) == ("people",)
@@ -135,14 +162,98 @@ def test_root_migration_declares_effects_and_creates_the_whole_secure_plane() ->
     assert isinstance(assigned["depends_on"], ast.Call)
     assert getattr(assigned["depends_on"].func, "id", None) == "resolve_depends_on"
 
-    for table in module.tables:
-        qualified = f"mod_people.{table}"
-        assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source
-        assert f"{qualified} FORCE ROW LEVEL SECURITY" in source
-        assert f"CREATE POLICY {table}_tenant_isolation" in source
-        assert f"ON {qualified}" in source
-        assert f"ON {qualified} TO app_user" in source
+    # The root migration creates exactly the six original tables.
+    for table in ROOT_TABLES:
+        assert f"ON mod_people.{table} TO app_user" in source, table
+    _assert_secure_tables(source, ROOT_TABLES)
+    for table in GRADES_LOCATIONS_TABLES:
+        assert f"mod_people.{table}" not in source, table
+
+
+def test_pe_0002_creates_grades_and_locations_as_a_secure_plane() -> None:
+    source = MIGRATION_0002.read_text(encoding="utf-8")
+    assigned = _assigned(source)
+    revision = ast.literal_eval(assigned["revision"])
+    assert revision == "pe_0002_grades_locations"
+    assert len(revision) <= 32
+    assert ast.literal_eval(assigned["down_revision"]) == "pe_0001_people_directory"
+    assert ast.literal_eval(assigned["branch_labels"]) is None
+    # Both new tables are secured through the one helper that is called for
+    # each of them, so the per-table text lives behind it.
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "CREATE POLICY {table}_tenant_isolation" in source
+    assert '_secure("grades")' in source
+    assert '_secure("locations")' in source
+    # app_user may read, insert and update, and never delete.
+    assert "GRANT SELECT, INSERT, UPDATE ON mod_people.{table} TO app_user" in source
+    assert "DELETE" not in source.split("def downgrade")[0]
     assert "TO platform_api" not in source
+    assert "TO PUBLIC" not in source.upper()
+    assert not re.search(r"CREATE\s+(OR\s+REPLACE\s+)?FUNCTION", source, re.I)
+
+
+def test_the_two_migrations_together_cover_every_declared_table() -> None:
+    assert set(ROOT_TABLES) | set(GRADES_LOCATIONS_TABLES) == set(module.tables)
+    assert not set(ROOT_TABLES) & set(GRADES_LOCATIONS_TABLES)
+    assert len(ROOT_TABLES) + len(GRADES_LOCATIONS_TABLES) == len(module.tables)
+
+
+def test_every_database_check_on_the_new_tables_is_in_the_migration() -> None:
+    """The model and the migration must carry the same named constraints."""
+    source = MIGRATION_0002.read_text(encoding="utf-8")
+    for table in GRADES_LOCATIONS_TABLES:
+        model_table = models.metadata_table(table)
+        for constraint in model_table.constraints:
+            if constraint.name and constraint.name.startswith(("ck_", "uq_")):
+                assert f'"{constraint.name}"' in source, constraint.name
+    for name in ("fk_employees_tenant_grade", "fk_employees_tenant_location"):
+        assert f'"{name}"' in source
+    # Checks that need PostgreSQL-only functions exist only in the migration.
+    assert "ck_locations_polygon_points" in source
+    assert "ck_locations_country_code" in source
+
+
+_PAY_WORDS = ("salary", "min_", "max_", "band", "compensation")
+
+
+def _pay_named(columns: list[str]) -> list[str]:
+    return [c for c in columns if any(word in c.lower() for word in _PAY_WORDS)]
+
+
+def test_no_installed_people_column_is_named_for_pay() -> None:
+    columns = [c for t in module.tables for c in models.metadata_table(t).c.keys()]
+    assert "rank" in columns and "grade_id" in columns  # the scan is not vacuous
+    assert not _pay_named(columns)
+    # Sensitivity: the detector names every banned shape.
+    for banned in ("min_salary", "max_salary", "pay_band", "compensation_id", "salary"):
+        assert _pay_named([banned]) == [banned]
+
+
+def test_the_migration_text_creates_no_pay_column() -> None:
+    source = MIGRATION_0002.read_text(encoding="utf-8").lower()
+    created = [
+        line.strip()
+        for line in source.splitlines()
+        if line.strip().startswith(("sa.column(", '"'))
+    ]
+    assert created
+    assert not _pay_named(created)
+
+
+def test_the_contract_allows_grades_and_locations_but_still_excludes_money() -> None:
+    dossier = (ROOT.parents[1] / "EXTRACTION.toml").read_text(encoding="utf-8")
+    contract = next(
+        line for line in dossier.splitlines() if line.startswith("contract = ")
+    )
+    owned, _, excluded = contract.partition("NOT ")
+    assert "grades" in owned and "work locations" in owned
+    assert "compensation" in excluded and "payroll" in excluded
+    assert "physical locations" not in contract
+    assert (
+        "warehouses, network sites, evaluation of positions against a boundary"
+        in excluded
+    )
 
 
 def test_package_has_no_product_web_or_sibling_module_dependency() -> None:

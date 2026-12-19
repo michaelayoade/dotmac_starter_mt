@@ -2827,7 +2827,8 @@
           "dotmac_people/models.py",
           "dotmac_people/service.py",
           "dotmac_people/migrations/__init__.py",
-          "dotmac_people/migrations/versions/pe_0001_people_directory.py"
+          "dotmac_people/migrations/versions/pe_0001_people_directory.py",
+          "dotmac_people/migrations/versions/pe_0002_grades_locations.py"
         ],
         "forbidden_prefixes": [
           "app/",
