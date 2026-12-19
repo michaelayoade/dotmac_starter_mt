@@ -402,7 +402,12 @@ def link_party_reference(
 def transition_account(
     db: Session, *, scope: TenantScope, account_id: UUID, target: AccountStatus
 ) -> CustomerAccount:
-    account = cast(CustomerAccount, get_account(db, scope=scope, account_id=account_id))
+    """Move the account along ``_TRANSITIONS``; CLOSED is terminal here.
+
+    The row is locked (``FOR UPDATE``, refreshed) before the check, so a
+    concurrent change is judged against the committed status, never overwritten.
+    """
+    account = _locked_account(db, scope=scope, account_id=account_id)
     if target == account.status:
         return account
     if target not in _TRANSITIONS[account.status]:

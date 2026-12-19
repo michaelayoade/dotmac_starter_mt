@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import pytest
 from dotmac_customers import service
@@ -28,6 +28,7 @@ from dotmac_customers.service import (
     PartyHolder,
     ensure_party_account_holder,
     reopen_account,
+    transition_account,
 )
 from dotmac_kernel.cache import TenantScope
 from sqlalchemy import create_engine, text
@@ -115,20 +116,24 @@ def _counts(admin: Engine, tenant: uuid.UUID) -> tuple[int, int]:
 
 
 class _Loser:
-    """A second session calling ``ensure`` on its own thread and backend."""
+    """A second session calling ``ensure`` (or ``call``) on its own backend."""
 
     def __init__(
         self,
         app: Engine,
         tenant: uuid.UUID,
         *,
-        number: str,
+        number: str = "NEVER-USED",
         commit: bool = True,
+        call: Callable[[Session], object] | None = None,
     ) -> None:
         self.outcome: dict[str, object] = {}
         self._pid_ready = threading.Event()
         self._app, self._tenant = app, tenant
-        self._number, self._commit = number, commit
+        self._commit = commit
+        self._call: Callable[[Session], object] = call or (
+            lambda session: _ensure(session, tenant, number=number)
+        )
         self.thread = threading.Thread(target=self._run)
 
     def _run(self) -> None:
@@ -138,7 +143,7 @@ class _Loser:
                 text("SELECT pg_backend_pid()")
             ).scalar_one()
             self._pid_ready.set()
-            self.outcome["holder"] = _ensure(session, self._tenant, number=self._number)
+            self.outcome["holder"] = self._call(session)
             if self._commit:
                 session.commit()
         except BaseException as exc:  # reported by the test's assertions
@@ -488,3 +493,42 @@ def test_ensure_reuses_an_account_a_direct_reopen_activated_first(
     assert holder.account.id == account
     assert holder.account.status == AccountStatus.ACTIVE  # left as reopened
     assert _counts(admin, tenant) == (1, 1)
+
+
+def test_a_concurrent_transition_never_overwrites_a_committed_close(
+    engines: tuple[Engine, Engine],
+) -> None:
+    """The second change waits, re-reads CLOSED and is refused as terminal."""
+    admin, app = engines
+    tenant = _tenant(admin, "transition")
+    scope = TenantScope(tenant)
+    setup = _session(app, tenant)
+    account = _ensure(setup, tenant, number="TR-1").account.id
+    transition_account(
+        setup, scope=scope, account_id=account, target=AccountStatus.ACTIVE
+    )
+    setup.commit()
+    setup.close()
+    closer = _session(app, tenant)
+    transition_account(
+        closer, scope=scope, account_id=account, target=AccountStatus.CLOSED
+    )
+    loser = _Loser(
+        app,
+        tenant,
+        call=lambda session: transition_account(
+            session, scope=scope, account_id=account, target=AccountStatus.SUSPENDED
+        ),
+    )
+    loser.start_and_wait_until_blocked(admin, locktypes=("transactionid", "tuple"))
+    closer.commit()
+    closer.close()
+    loser.join()
+    assert "holder" not in loser.outcome
+    assert isinstance(loser.outcome.get("error"), Conflict), loser.outcome
+    with admin.connect() as connection:
+        status = connection.execute(
+            text("SELECT status FROM mod_customers.customer_accounts WHERE id = :i"),
+            {"i": account},
+        ).scalar_one()
+    assert status == "CLOSED"

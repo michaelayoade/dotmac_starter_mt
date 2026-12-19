@@ -38,6 +38,9 @@
   locked `FOR UPDATE` and refreshed, so two direct callers cannot both report a
   reopen. Tenant-scoped; id, number, links and display name never change. The
   caller records the audit event.
+- `transition_account` locks the row (`FOR UPDATE`, refreshed) before checking
+  the transition. Published versions read it unlocked, so a concurrent change
+  could overwrite a committed CLOSED. The allowed transitions are unchanged.
 - Typed refusals, all exported: `PartyHolderAmbiguous(Conflict)` (also raised by
   `get_account_by_party_reference`), `AccountNumberTaken(Conflict)` (also from
   `create_account`), `HolderIsolationRequired(CustomerError)` (not a Conflict:
