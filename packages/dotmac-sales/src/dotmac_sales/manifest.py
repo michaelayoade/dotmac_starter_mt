@@ -12,7 +12,7 @@ from dotmac_sales.models import TENANT_TABLES
 
 module = ModuleManifest(
     code="sales",
-    version="0.1.0a1",
+    version="0.1.0a1+dev",
     core=False,
     short_code="sales",
     migration_prefix="sa",

@@ -526,6 +526,23 @@ guards.
   `HeldOpeningHoldApprovalV1 | None` with a new last field `dual_control`.
 
 
+## Opening-fact admission reader (a19)
+
+`get_opening_fact_admission_v1(db, scope=, request=GetOpeningFactAdmissionV1(...))`
+and `list_opening_fact_admissions_v1(...)` are read-only and total over V5
+opening facts. They report how the fact was admitted (`pre_seal`, `post_seal`,
+`held_release`) from the value STORED on its posting consequence, never recomputed
+from time, and check it against the sealed population, the hold admission, the
+receipt, the window and the receipt's variances (`variance_ids`, and their V6
+`variance_fact_ids`). The answer carries `evidence_digest`
+(`opening_fact_admission_evidence_digest`, domain
+`OPENING_FACT_ADMISSION_EVIDENCE_DOMAIN`). Any failed check raises a named
+`BillingError` (`fact_not_found`, `fact_digest_mismatch`, `fact_version_unsupported`,
+`admission_evidence_missing`, `admission_window_mismatch`,
+`admission_evidence_conflict`, `admission_unwind`, `admission_evidence_tampered`,
+`admission_route_unsupported`); there is no partial answer. The `with_activity_v1`
+route is reserved and refused. Tenant plane only.
+
 ## Posting consequences (GAP-7 B1, introduced in a17)
 
 Billing states each accounting fact's economic meaning, never an account. In the

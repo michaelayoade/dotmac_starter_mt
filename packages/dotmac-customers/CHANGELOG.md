@@ -9,6 +9,38 @@
   to an external party reference and role. Missing raises `NotFound` when
   required; more than one matching account always raises `Conflict`. It returns
   the account of any status, so callers check `account.status`. No migration.
+- `ensure_party_account_holder(db, *, scope, party_system, party_reference,
+  role, display_name, account_number: Callable[[], str], status=PROSPECT)`:
+  returns `PartyHolder(account, created, reopened=False)` for the single holder
+  of a tenant, party and role, creating the account and its party link in one
+  savepoint when none exists. A transaction-scoped PostgreSQL advisory lock on
+  (tenant, party, role) serialises concurrent first calls so the loser reuses
+  the winner's account and never raises. `account_number` is called only on the
+  create path under the lock, so reuse allocates nothing. `status` is PROSPECT
+  or ACTIVE. An empty `display_name` blocks creation only, never reuse.
+  SUSPENDED holders are reused as they are, never reactivated. A CLOSED holder
+  is reopened to the call's `status` (PROSPECT by default, so intake never
+  activates) inside the same lock and savepoint and returned with
+  `created=False, reopened=True`: Michael's 2026-12-15 decision that a returning
+  customer reuses the old account. A reopen restores the old account (id,
+  number, contact links, display name; Sub decides whether to rename). Old
+  subscriptions and services are not resurrected and any balance stays with
+  Billing. Over-width values raise `FieldTooLong`, never truncated. No
+  migration; no unique index.
+- `reopen_account(db, *, scope, account_id, target=PROSPECT)` returns
+  `ReopenResult(account, reopened)`: CLOSED -> `target` (PROSPECT or ACTIVE,
+  otherwise `ValueError`), the only path out of CLOSED (Michael, 2026-12-15).
+  `transition_account` and its table are unchanged and still refuse CLOSED as
+  terminal. Idempotent when the account is already at `target`
+  (`reopened=False`); any other non-CLOSED account raises `Conflict`. The row is
+  locked `FOR UPDATE` and refreshed, so two direct callers cannot both report a
+  reopen. Tenant-scoped; id, number, links and display name never change. The
+  caller records the audit event.
+- Typed refusals, all exported: `PartyHolderAmbiguous(Conflict)` (also raised by
+  `get_account_by_party_reference`), `AccountNumberTaken(Conflict)` (also from
+  `create_account`), `HolderIsolationRequired(CustomerError)` (not a Conflict:
+  the transaction is not READ WRITE READ COMMITTED on PostgreSQL) and
+  `FieldTooLong(ValueError)`. Existing `except Conflict` callers keep working.
 
 This is not a bare successor allocation, package release or consumer adoption.
 Git-hosted CI remains required.

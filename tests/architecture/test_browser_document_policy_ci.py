@@ -26,13 +26,18 @@ def _pytest_arguments(source: str, prefix: str) -> list[str]:
 
 def _enforce_partition(makefile: str, workload: str) -> None:
     integration = makefile.split("\ntest-integration:", 1)[1].split("\ntest:", 1)[0]
+    # CI shards this recipe by overriding the two variables; their defaults are
+    # the unsharded selection, so pin both the recipe and the defaults.
+    assert "\nINTEGRATION_TARGETS ?= tests\n" in makefile
+    assert "\nINTEGRATION_PYTEST_FLAGS ?=\n" in makefile
     assert _pytest_arguments(integration, "poetry run pytest") == [
-        "tests",
+        "$(INTEGRATION_TARGETS)",
         "-q",
         "--ignore=tests/unit",
         "--ignore=tests/architecture",
         f"--ignore={SUITE}",
         "--junitxml=$(INTEGRATION_JUNIT)",
+        "$(INTEGRATION_PYTEST_FLAGS)",
     ], "integration must exclude only unit, architecture and the exact dedicated suite"
     assert _pytest_arguments(workload, ".venv/bin/python -m pytest") == [
         SUITE,
@@ -152,7 +157,8 @@ def test_partition_detector_refuses_each_temporary_violation(mutation: str) -> N
         )
     elif mutation == "narrowed_integration":
         makefile = makefile.replace(
-            "pytest tests -q", "pytest tests/test_rls_catalog.py -q"
+            "pytest $(INTEGRATION_TARGETS) -q",
+            "pytest tests/test_rls_catalog.py -q",
         )
     elif mutation == "dedicated_exclusion":
         workload = workload.replace(f"pytest {SUITE}", f"pytest {SUITE} {exclusion}")
