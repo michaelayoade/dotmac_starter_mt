@@ -20,6 +20,13 @@ its `pj_0001` bytes are unchanged.
   rest of the module, with `CommentCreate`, `CommentRecord`, `CommentPage` and
   `CommentPosition`. `is_internal` and `author_id` have no default. Comment text is
   kept out of `repr`, errors and logs.
+- Erasing a withdrawn comment's text needs the declared permission
+  `projects.comment.erase` (manifest `PermissionSpec`, default role `admin`),
+  checked inside `withdraw_comment(erase=True)` through an
+  `ActorPermissionReader` before any read or write; with no reader, or when the
+  actor lacks it, the command refuses (`CommentPermissionDenied`) and nothing
+  changes. A plain withdrawal needs no permission here; who may withdraw is the
+  product's decision.
 - Downgrade refuses while any comment exists and fails closed for a role that cannot
   bypass row-level security.
 - Kernel floor unchanged (`>=0.1.0a85`): no new kernel symbol is used.

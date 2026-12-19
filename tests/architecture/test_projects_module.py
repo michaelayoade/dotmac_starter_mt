@@ -308,3 +308,18 @@ def test_comment_text_is_kept_out_of_reprs_and_errors() -> None:
     source = (MODULE_ROOT / "service.py").read_text(encoding="utf-8")
     assert "hide_parameters = True" in source
     assert "logging" not in source and "logger" not in source
+
+
+def test_erase_permission_is_declared_and_checked_before_any_read() -> None:
+    from dotmac_projects.contracts import COMMENT_ERASE_PERMISSION
+
+    assert COMMENT_ERASE_PERMISSION == "projects.comment.erase"
+    declared = {spec.code: spec for spec in module.permissions}
+    assert set(declared) == {COMMENT_ERASE_PERMISSION}
+    assert tuple(declared[COMMENT_ERASE_PERMISSION].default_roles) == ("admin",)
+    source = (MODULE_ROOT / "service.py").read_text(encoding="utf-8")
+    body = source.split("def withdraw_comment")[1].split("def list_comments")[0]
+    # The check precedes the first read or write.
+    assert body.index("permissions.holds(") < body.index("select(ProjectComment)")
+    assert body.index("permissions is None") < body.index("select(ProjectComment)")
+    assert "COMMENT_ERASE_PERMISSION" in body

@@ -14,9 +14,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from dotmac_kernel.models import Tenant
 from dotmac_projects import (
+    COMMENT_ERASE_PERMISSION,
     CommentAlreadyWithdrawn,
     CommentCreate,
     CommentNotFound,
+    CommentPermissionDenied,
     ProjectCreate,
     ProjectNotFound,
     TaskCreate,
@@ -35,6 +37,21 @@ TENANT_B = uuid.uuid4()
 AUTHOR = uuid.uuid4()
 ACTOR = uuid.uuid4()
 NOW = datetime(2026, 12, 19, 9, 0, tzinfo=UTC)
+
+
+class _Reader:
+    """Answers the permission question; records what it was asked."""
+
+    def __init__(self, allowed: bool) -> None:
+        self.allowed = allowed
+        self.asked: list[tuple[uuid.UUID, str, str]] = []
+
+    def holds(self, *, tenant_id: uuid.UUID, actor_ref: str, code: str) -> bool:
+        self.asked.append((tenant_id, actor_ref, code))
+        return self.allowed
+
+
+ALLOW = _Reader(True)
 
 
 @pytest.fixture
@@ -199,6 +216,7 @@ def test_erase_blanks_the_text_once_and_can_follow_the_withdrawal(db: Session) -
         actor_id=ACTOR,
         occurred_at=NOW,
         erase=True,
+        permissions=ALLOW,
     )
     withdraw_comment(
         db, tenant_id=TENANT_A, comment_id=second.id, actor_id=ACTOR, occurred_at=NOW
@@ -210,6 +228,7 @@ def test_erase_blanks_the_text_once_and_can_follow_the_withdrawal(db: Session) -
         actor_id=uuid.uuid4(),
         occurred_at=NOW + timedelta(days=1),
         erase=True,
+        permissions=ALLOW,
     )
     assert later.withdrawn_by_id == ACTOR and later.withdrawn_at == NOW
     rows = db.scalars(select(models.ProjectComment)).all()
@@ -222,6 +241,7 @@ def test_erase_blanks_the_text_once_and_can_follow_the_withdrawal(db: Session) -
             actor_id=ACTOR,
             occurred_at=NOW,
             erase=True,
+            permissions=ALLOW,
         )
 
 
@@ -361,3 +381,58 @@ def test_the_list_shows_a_withdrawn_line_without_text_and_validates_the_limit(
         ).items
         == ()
     )
+
+
+def test_erase_needs_a_reader_and_the_permission_and_refuses_before_any_write(
+    db: Session,
+) -> None:
+    project = _project(db)
+    record = _comment(db, project.id)
+    denied = _Reader(False)
+    for reader in (None, denied):
+        with pytest.raises(CommentPermissionDenied):
+            withdraw_comment(
+                db,
+                tenant_id=TENANT_A,
+                comment_id=record.id,
+                actor_id=ACTOR,
+                occurred_at=NOW,
+                erase=True,
+                permissions=reader,
+            )
+    stored = db.scalar(select(models.ProjectComment))
+    assert stored is not None
+    assert (stored.withdrawn_at, stored.withdrawn_by_id, stored.body) == (
+        None,
+        None,
+        "hello",
+    )
+    assert denied.asked == [(TENANT_A, str(ACTOR), COMMENT_ERASE_PERMISSION)]
+
+
+def test_erase_with_the_permission_asks_for_the_declared_code(db: Session) -> None:
+    project = _project(db)
+    record = _comment(db, project.id)
+    reader = _Reader(True)
+    done = withdraw_comment(
+        db,
+        tenant_id=TENANT_A,
+        comment_id=record.id,
+        actor_id=ACTOR,
+        occurred_at=NOW,
+        erase=True,
+        permissions=reader,
+    )
+    assert done.withdrawn_by_id == ACTOR
+    stored = db.scalar(select(models.ProjectComment))
+    assert stored is not None and stored.body is None
+    assert reader.asked == [(TENANT_A, str(ACTOR), "projects.comment.erase")]
+
+
+def test_a_plain_withdrawal_needs_no_reader(db: Session) -> None:
+    project = _project(db)
+    record = _comment(db, project.id)
+    done = withdraw_comment(
+        db, tenant_id=TENANT_A, comment_id=record.id, actor_id=ACTOR, occurred_at=NOW
+    )
+    assert done.withdrawn_at == NOW

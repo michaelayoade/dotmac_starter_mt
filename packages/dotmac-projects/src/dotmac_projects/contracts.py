@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Protocol
 from uuid import UUID
 
 
@@ -128,6 +129,23 @@ class TemplateDefinition:
     description: str | None = None
 
 
+COMMENT_ERASE_PERMISSION = "projects.comment.erase"
+
+
+class ActorPermissionReader(Protocol):
+    """Adapter the adopting product wires over its own permission decision.
+
+    The module records an actor and cannot itself attest who holds a permission,
+    so erasing a comment's text asks the wired reader whether the actor holds
+    ``COMMENT_ERASE_PERMISSION``.  With no reader wired the command refuses.
+    ``holds`` authorizes the actor the CALLER names; it does not authenticate the
+    caller.  The product must guard the route with the same code, pass the
+    authenticated party as ``actor_ref`` and never a value from the request.
+    """
+
+    def holds(self, *, tenant_id: UUID, actor_ref: str, code: str) -> bool: ...
+
+
 @dataclass(frozen=True, slots=True)
 class CommentCreate:
     """A new comment.  ``is_internal`` and ``author_id`` have no default.
@@ -175,6 +193,8 @@ class CommentPage:
 
 
 __all__ = [
+    "COMMENT_ERASE_PERMISSION",
+    "ActorPermissionReader",
     "CommentCreate",
     "CommentPage",
     "CommentPosition",

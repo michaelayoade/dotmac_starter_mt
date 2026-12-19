@@ -156,7 +156,7 @@ notification, screen or route.
 - "Internal" is a label the product decides on; the module takes it as a required
   argument and returns internal comments only when asked.
 - The author is an opaque person id with no foreign key. Who may add, withdraw or
-  erase is the product's decision; the module records the actor.
+  erase is the product's decision, except that erasing text is the one command the module itself guards: it declares `projects.comment.erase` and refuses without a wired `ActorPermissionReader` that confirms it; the module records the actor.
 - Comment text never goes into an error, a log, a receipt or a search.
 - Other comment tables in other modules use the same column names, checked by
   `tests/architecture/test_comment_table_contract.py`; `ticket_comments` and

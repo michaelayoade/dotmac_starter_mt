@@ -16,8 +16,10 @@ and is protected by enabled and forced PostgreSQL row-level security.
 Comments (0.1.0a2, proposed ownership change, ADR-0051 amendment): `project_comments`
 holds comments on a project or on one of its tasks. Text is never edited; a comment
 is withdrawn once and its text may then be erased. The module stores an opaque
-author id and an internal flag the caller must set; who may write, withdraw, erase
-or read internal comments is the product's decision.
+author id and an internal flag the caller must set; who may write, withdraw or read
+internal comments is the product's decision. Erasing text is guarded by the module:
+it declares `projects.comment.erase` and `withdraw_comment(erase=True)` refuses
+without an `ActorPermissionReader` that confirms it.
 
 The package is currently `audit-complete`: Sub and ERP are named candidates,
 but neither consumes a released contract yet. Package supply is not an

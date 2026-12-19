@@ -1,6 +1,8 @@
 """Public contract for the reusable Dotmac projects owner."""
 
 from dotmac_projects.contracts import (
+    COMMENT_ERASE_PERMISSION,
+    ActorPermissionReader,
     CommentCreate,
     CommentPage,
     CommentPosition,
@@ -33,6 +35,7 @@ from dotmac_projects.migrations import versions_dir
 from dotmac_projects.service import (
     CommentAlreadyWithdrawn,
     CommentNotFound,
+    CommentPermissionDenied,
     ProjectNotFound,
     add_comment,
     create_project,
@@ -50,9 +53,12 @@ from dotmac_projects.service import (
 __version__ = "0.1.0a2"
 
 __all__ = [
+    "COMMENT_ERASE_PERMISSION",
+    "ActorPermissionReader",
     "CommentAlreadyWithdrawn",
     "CommentCreate",
     "CommentNotFound",
+    "CommentPermissionDenied",
     "CommentPage",
     "CommentPosition",
     "CommentRecord",

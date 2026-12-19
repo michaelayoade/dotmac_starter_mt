@@ -11,6 +11,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from dotmac_projects.contracts import (
+    COMMENT_ERASE_PERMISSION,
+    ActorPermissionReader,
     CommentCreate,
     CommentPage,
     CommentPosition,
@@ -54,6 +56,10 @@ class ProjectNotFound(LookupError):
 
 class CommentNotFound(ProjectNotFound):
     """The comment is absent from this tenant."""
+
+
+class CommentPermissionDenied(PermissionError):
+    """Erasing comment text needs a permission the actor does not hold."""
 
 
 class CommentAlreadyWithdrawn(ProjectLifecycleError):
@@ -597,8 +603,14 @@ def withdraw_comment(
     actor_id: UUID,
     occurred_at: datetime,
     erase: bool = False,
+    permissions: ActorPermissionReader | None = None,
 ) -> CommentRecord:
     """Withdraw a comment once; with ``erase`` also blank its text.
+
+    Erasing needs ``COMMENT_ERASE_PERMISSION``, checked through ``permissions``
+    before any read or write: with no reader wired, or when the actor does not
+    hold it, the command refuses and nothing changes.  A plain withdrawal needs
+    no permission here; who may withdraw is the product's decision.
 
     The row is read FOR UPDATE and refreshed, so of two withdrawals at once one
     wins and the other raises ``CommentAlreadyWithdrawn``.  Erasing an already
@@ -607,6 +619,19 @@ def withdraw_comment(
     """
     if occurred_at.tzinfo is None:
         raise ValueError("occurred_at must be timezone-aware")
+    if erase:
+        if permissions is None:
+            raise CommentPermissionDenied(
+                "no permission reader is wired; comment text cannot be erased"
+            )
+        if not permissions.holds(
+            tenant_id=tenant_id,
+            actor_ref=str(actor_id),
+            code=COMMENT_ERASE_PERMISSION,
+        ):
+            raise CommentPermissionDenied(
+                "the actor does not hold the comment erase permission"
+            )
     row = db.scalar(
         select(ProjectComment)
         .where(ProjectComment.tenant_id == tenant_id, ProjectComment.id == comment_id)
@@ -680,6 +705,7 @@ def list_comments(
 __all__ = [
     "CommentAlreadyWithdrawn",
     "CommentNotFound",
+    "CommentPermissionDenied",
     "ProjectNotFound",
     "add_comment",
     "create_project",

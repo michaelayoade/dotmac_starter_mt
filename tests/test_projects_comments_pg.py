@@ -623,6 +623,11 @@ def test_downgrade_fails_closed_for_a_role_that_cannot_bypass_row_security(
         probe.dispose()
 
 
+class _AllowAll:
+    def holds(self, *, tenant_id: uuid.UUID, actor_ref: str, code: str) -> bool:
+        return code == "projects.comment.erase"
+
+
 def _open_session(app_url: str, tenant: uuid.UUID, *, timeout: bool):
     engine = create_engine(app_url)
     conn = engine.connect()
@@ -693,6 +698,7 @@ def test_the_service_runs_on_postgres_and_include_internal_false_hides_internal(
             actor_id=uuid.uuid4(),
             occurred_at=datetime.now(UTC),
             erase=True,
+            permissions=_AllowAll(),
         )
         assert done.body is None and done.withdrawn_at is not None
         stored = db.execute(
