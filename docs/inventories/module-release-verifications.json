@@ -1863,6 +1863,28 @@
           "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-accounting",
+      "version": "0.1.0a4",
+      "tag": "dotmac-accounting-v0.1.0a4",
+      "tag_object": "524b7ba7f5eaa68f1fd4270a6676f402780b15ec",
+      "peeled_commit": "e9a9c50eb57e7531239f16840d75fe8d5065deb2",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_accounting-0.1.0a4-py3-none-any.whl": "23696792d30bc4a2d69b58ac97f1f837745bc1d4b880dedd120e7e59125b628d"
+      },
+      "verification_run_id": "50419995464",
+      "source_run_id": "50419995464",
+      "release_authority_digest": "sha256:e4f27806cb4ff0110592cf7c881cee56c8475ea3d8dbe4f5d891e9c0faef2c3e",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
     }
   ]
 }
