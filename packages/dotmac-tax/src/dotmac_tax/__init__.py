@@ -58,6 +58,21 @@ from dotmac_tax.contracts import (
     TaxSubjectClassificationInput,
     TaxSubjectClassificationV1,
 )
+from dotmac_tax.history import (
+    HistoricalTaxFilingPageV1,
+    HistoricalTaxFilingV1,
+    HistoricalTaxSummaryRowV1,
+    HistoricalTaxTransactionPageV1,
+    HistoricalTaxTransactionV1,
+    ListHistoricalTaxFilingsV1,
+    ListHistoricalTaxTransactionsV1,
+    SummarizeHistoricalTaxV1,
+    list_historical_tax_filings,
+    list_historical_tax_transactions,
+    mask_tax_number,
+    read_historical_counterparty_tax_number,
+    summarize_historical_tax,
+)
 from dotmac_tax.manifest import module
 from dotmac_tax.migrations import versions_dir
 from dotmac_tax.service import (
@@ -107,9 +122,22 @@ from dotmac_tax.service import (
     update_tax_jurisdiction,
 )
 
-__version__ = "0.1.0a7"
+__version__ = "0.1.0a8"
 
 __all__ = [
+    "HistoricalTaxFilingPageV1",
+    "HistoricalTaxFilingV1",
+    "HistoricalTaxSummaryRowV1",
+    "HistoricalTaxTransactionPageV1",
+    "HistoricalTaxTransactionV1",
+    "ListHistoricalTaxFilingsV1",
+    "ListHistoricalTaxTransactionsV1",
+    "SummarizeHistoricalTaxV1",
+    "list_historical_tax_filings",
+    "list_historical_tax_transactions",
+    "mask_tax_number",
+    "read_historical_counterparty_tax_number",
+    "summarize_historical_tax",
     "get_tax_determination_set_v2",
     "ListTaxRuleHistoryV2",
     "TaxRuleHistoryEntryV2",
