@@ -62,11 +62,6 @@
     "`recover-module-release.yml` exists to repair, so reporting it is correct."
   ],
   "unpublished": {
-    "dotmac-accounting": {
-      "declared": "0.1.0a4",
-      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a3 is published and tagged (dotmac-accounting-v0.1.0a3) and its migration bytes remain unchanged. 0.1.0a4 adds the GAP-7 A1 posting-intake contract (accounting.posting.consequence.v1: typed message, canonical digest, JSON schema, role-catalogue registry, accounting.posting settings, governed rule and output-VAT-timing commands, producer conformance kit) and ac_0005_posting_intake (posting_intake_rows, posting_intake_windows), and raises the kernel floor to a105. The intake engine is A2. Publication requires the release lane and Michael's separate release go; remove this row only when the publication tag exists.",
-      "state": "declared-unpublished"
-    },
     "dotmac-access-admin": {
       "declared": "0.1.0a1",
       "reason": "Unpublished stateless access-administration module (users, roles, grants, leaver revoke) awaiting architect review R3, the Wave 0 release train and the protected release lifecycle; source only, not publication or adoption evidence.",
@@ -90,11 +85,6 @@
     "dotmac-brand-profiles": {
       "declared": "0.1.0a1+dev",
       "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. The previously released 0.1.0a1 remains immutable. This local PEP 440 development marker prevents source preparation from allocating a bare successor identity while the approved tagline addition is completed. Remove this row only after a separately authorized successor allocation and verified publication record; this entry grants no release, adoption, deployment, or flip authority.",
-      "state": "declared-unpublished"
-    },
-    "dotmac-campaigns": {
-      "declared": "0.1.0a1+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the dated-occurrence and delivery-deadline proposal from released bytes without allocating a bare successor. The ca_0002 expansion, typed contracts and adoption notes require Git-hosted CI and review. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
       "state": "declared-unpublished"
     },
     "dotmac-connector-flutterwave": {
@@ -130,6 +120,11 @@
     "dotmac-connector-whatsapp": {
       "declared": "0.1.0a4",
       "reason": "DECLARED BY THE APPROVED-TEMPLATE CATALOGUE SLICE, NOT YET RELEASED. a3 IS published (peeled tag dotmac-connector-whatsapp-v0.1.0a3 -> 70459efd468dd2dcc9e31693b9910b04fec21447), so the catalogue capability, the required waba_id on messaging.send.v1 and the attachment gates could not be added to a3 in place without one version number naming two contracts; the exact a3 manifest is preserved as DELIVERY_MANIFEST for adoption. It is NOT to be repaired by editing the version down: remove this row only when the connector release workflow installs, verifies and tags 0.1.0a4, and never merge an Integrator pin before that tag exists.",
+      "state": "declared-unpublished"
+    },
+    "dotmac-customers": {
+      "declared": "0.1.0a2+dev",
+      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a2 remains immutable. The local development marker separates the read-only get_account_by_party_reference tenant-scoped party lookup and ensure_party_account_holder (a transaction-scoped advisory lock on tenant, party and role, then account and link in one savepoint) and reopen_account (the only path out of CLOSED; PROSPECT or ACTIVE target, row-locked) from released bytes without allocating a bare successor. No migration or model change; create_account and link_party_reference remain the only row writers. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
       "state": "declared-unpublished"
     },
     "dotmac-deploy-agent": {
@@ -191,6 +186,11 @@
       "declared": "0.1.0a1",
       "reason": "INTENDED UNTIL THE GITHUB ACTIONS PILOT PROVES THE EXACT SNAPSHOT. The adapter owns GitHub's current exact actions_inbound full-domain set, including its transitive result-storage names, but is deliberately absent from release-adapters.json until VMID 124 proves control, acquisition, result upload and provider-recorded success through the rendered proxy before and after a cold reboot. Metadata drift never auto-admits a domain. Remove this row only with the reviewed adapter-lane enrollment and pilot evidence; do not replace exact names with Azure CIDRs or a cloud-wide wildcard.",
       "state": "never-published"
+    },
+    "dotmac-sales": {
+      "declared": "0.1.0a1+dev",
+      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the strict AcceptedQuoteHandoffV1.from_payload parser and digest verifier and the exported accepted-quote digest-domain and event constants from released bytes without allocating a bare successor. The producer's per-line discount and tax allocation also changes in defective edge cases only (negative or over-line shares); quote totals, wire format, digest domain and migrations are unchanged, and the dotmac_sales.testing known-answer vectors are added. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
+      "state": "declared-unpublished"
     },
     "dotmac-service-orders": {
       "declared": "0.1.0a2",

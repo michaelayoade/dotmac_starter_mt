@@ -26,7 +26,10 @@ GAP-7 A1: the posting-intake CONTRACT. No intake engine (A2), no publication.
   arm: an exact-negation row posts against the reversal journal of the identity
   it names). Downgrade
   refuses once any row exists.
-- Raise the kernel floor to `>=0.1.0a105` (`resolve_strict`).
+- Raise the kernel floor to `>=0.1.0a111`: `resolve_strict` needs a105, and the
+  posting intake's `ModuleManifest.jobs` / `dotmac_kernel.jobs.JobSpec` first
+  ship in published a111. Release run 49815856670 refused a4 at candidate
+  qualification against the a105 floor; nothing was published.
 - R1 review fix-up (PR #1225): `amount` is an integer within +/-(2**53 - 1) and
   never zero; `no_posting` carries no lines; the policy-neutral `opening`
   disposition (non-empty clearing-form lines plus an `opening` object, applied by
