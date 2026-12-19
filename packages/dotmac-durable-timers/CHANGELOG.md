@@ -1,9 +1,27 @@
 # Changelog
 
-## UNRELEASED - 0.1.0a3 (job runner)
+## UNRELEASED - 0.1.0a4 (function search_path hardening)
 
-Source preparation only; not built or published. 0.1.0a2 is published and
-immutable, so the runner cannot be folded into it.
+Source preparation only; not built or published. 0.1.0a3 is published and
+immutable.
+
+- Migration `dt_0004_definer_pg_temp`: hardens the `search_path` of the six
+  `mod_timers` functions that run with their owner's rights, setting it to
+  `pg_catalog, pg_temp` (system catalogue first, temporary schema last).
+  Only that setting changes: owner, privileges, signatures and bodies are
+  untouched, and no table or row is locked or written. The revision checks the
+  catalog before and after and refuses to finish if any such function is left
+  unpinned or if owner, privileges or bodies moved. It works from the catalog,
+  so it is correct for any plane selection, and it needs no new Kernel revision:
+  the Kernel floor stays `>=0.1.0a111`.
+- Downgrade restores the previous, weaker setting; production is build-forward.
+- Existing adopters moving to a4 must run the new revision; the `durable_timers`
+  migration head becomes `dt_0004_definer_pg_temp`.
+
+## 0.1.0a3 (job runner)
+
+Published (tag `dotmac-durable-timers-v0.1.0a3`). 0.1.0a2 is published and
+immutable, so the runner could not be folded into it.
 
 - Job runner (Starter parity programme, Wave 0 lane B). Reads the assembly's
   `ModuleRegistry.jobs()` (`JobSpec`, kernel contract 2), keeps one live timer

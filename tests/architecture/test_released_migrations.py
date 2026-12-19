@@ -9877,9 +9877,10 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-campaigns": frozenset(),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
-    # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the
-    # job runner; editable until `dotmac-durable-timers` 0.1.0a3 is tagged.
-    "dotmac-durable-timers": frozenset(),
+    # `dt_0004` pins the lookup path of the six timer functions; editable until
+    # `dotmac-durable-timers` 0.1.0a4 is tagged. dt_0001..dt_0003 stay frozen by
+    # the 0.1.0a3 entry.
+    "dotmac-durable-timers": frozenset({"dt_0004_definer_pg_temp.py"}),
     # `ex_0002` adds the claim liability lifecycle; editable until
     # `dotmac-expenses` 0.1.0a2 is tagged.
     "dotmac-expenses": frozenset(),

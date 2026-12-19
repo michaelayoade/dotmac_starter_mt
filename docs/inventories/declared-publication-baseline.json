@@ -137,6 +137,11 @@
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. Released a1 remains unchanged. Candidate a2 adds separate Billing-shaped V2 rendering with honest recorded provenance, shared Kernel a103 canonical encoding and strict in-memory PDF validation. Hosted acceptance, authorized publication and install-back verification precede product qualification; no Sub pin, official-artifact authority or financial writer activation changes here.",
       "state": "declared-unpublished"
     },
+    "dotmac-durable-timers": {
+      "declared": "0.1.0a4",
+      "reason": "Allocated source candidate, not yet published. 0.1.0a3 remains published and immutable. 0.1.0a4 adds dt_0004_definer_pg_temp, which hardens the lookup path of the six timer functions that run with owner rights; it changes no table, owner, privilege, function body or Kernel floor. Publication awaits the protected-main release workflow and verified registry evidence.",
+      "state": "declared-unpublished"
+    },
     "dotmac-files": {
       "declared": "0.1.0a8",
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a7 remains published and tagged as dotmac-files-v0.1.0a7. 0.1.0a8 adds a same-scope, bounded, verified read: read_verified refuses a foreign-scope target, reads at most limit+1 bytes, and checks the recorded size, sha256 and content-detected media type, with a canonical-UUID-only file reference. The release track publishes and tags it after merge.",
@@ -144,7 +149,7 @@
     },
     "dotmac-fulfillment": {
       "declared": "0.1.0a3",
-      "reason": "dotmac-fulfillment 0.1.0a3 is source preparation only (a2 is published and immutable); it adopts dotmac-durable-timers 0.1.0a3 (the job runner) with no schema change and is HELD: it is not to be built or published until its first named participant (the Sub money refund leg, ADR-0024 section 14.6) exists and Michael gives a fresh release go (ruling 2026-11-30). The kernel a111 and durable-timers 0.1.0a3 tags now exist, so that is no longer the gate.",
+      "reason": "dotmac-fulfillment 0.1.0a3 is source preparation only (a2 is published and immutable); it adopts dotmac-durable-timers 0.1.0a4 (the job runner plus the lookup-path hardening revision) with no schema change of its own and is HELD: it is not to be built or published until its first named participant (the Sub money refund leg, ADR-0024 section 14.6) exists and Michael gives a fresh release go (ruling 2026-11-30). The kernel a111 tag exists, so that is no longer the gate; the durable-timers pin names 0.1.0a4, which is declared and unpublished until its own release.",
       "state": "declared-unpublished"
     },
     "dotmac-inbox-operations": {
