@@ -8486,6 +8486,27 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-accounting ──
+    "dotmac-accounting-v0.1.0a4": (
+        "dotmac-accounting",
+        "e9a9c50eb57e7531239f16840d75fe8d5065deb2",
+        {
+            "ac_0001_accounting.py": (
+                "ed2aedd04df0c7446ae7a7b90d6e97d40c2f352f806b9c8eba26558521ef686e"
+            ),
+            "ac_0002_posted_content.py": (
+                "fc9dcf698fa6cfc32e72dc48767d1e03dd2043ac33b75fe998660cf1a111373d"
+            ),
+            "ac_0003_draft_void.py": (
+                "ae340a29f4de0356436bb74a5c49038a97e8de5f8c0af1a9c973714aa22d5183"
+            ),
+            "ac_0004_account_maintenance.py": (
+                "a08fca0775700ab33672b7e86e07ad12a4a1749cb3ebdee1ace684bd82a6d839"
+            ),
+            "ac_0005_posting_intake.py": (
+                "421f5e04ded1ac9a6f99981e81cab26c007103d322003d721b44cc935be99f63"
+            ),
+        },
+    ),
     "dotmac-accounting-v0.1.0a3": (
         "dotmac-accounting",
         "cd9f72b0874312d9217e481f359ccaa5376603b3",
@@ -8579,6 +8600,21 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-campaigns ──
+    "dotmac-campaigns-v0.1.0a2": (
+        "dotmac-campaigns",
+        "2fd09b3cea83753d06ad61688141d22b6ee6f89a",
+        {
+            "ca_0001_campaigns.py": (
+                "ed31a5d91eedf15f182e055fe786f1e7ee3eb364cec561f8ad147343ba125926"
+            ),
+            "ca_0002_delivery_deadline.py": (
+                "2d0b52e039d690223904f39bc22c2749b1cf13d060814f8446c8d6397e6c284f"
+            ),
+            "ca_0003_recipient_stop.py": (
+                "d6f7ebaf756c63b18280890eb66b62ee10357ee23822c25763d0b3fd2fb932b7"
+            ),
+        },
+    ),
     "dotmac-campaigns-v0.1.0a1": (
         "dotmac-campaigns",
         "ae5369c0dcc63b9a9daeba9f522f8906b78a997d",
@@ -9832,15 +9868,13 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # SECURITY DEFINER path and `app_current_tenant_id()`, kernel a112) is
     # editable until a verified published tag carries it.
     "dotmac-kernel": frozenset(),
-    "dotmac-accounting": frozenset({"ac_0005_posting_intake.py"}),
+    "dotmac-accounting": frozenset(),
     "dotmac-analytics": frozenset(),
     "dotmac-application-directory": frozenset(),
     "dotmac-assets": frozenset(),
     "dotmac-banking": frozenset(),
     "dotmac-brand-profiles": frozenset({"bp_0002_tagline.py"}),
-    "dotmac-campaigns": frozenset(
-        {"ca_0002_delivery_deadline.py", "ca_0003_recipient_stop.py"}
-    ),
+    "dotmac-campaigns": frozenset(),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
     # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the
