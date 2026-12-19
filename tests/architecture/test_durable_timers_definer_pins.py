@@ -150,6 +150,6 @@ def test_negative_control_quoting_the_value_is_detected() -> None:
 
 def test_negative_control_the_empty_path_is_not_accepted_as_final() -> None:
     migration = _load(DT_0004)
-    assert pin_problems(migration.downgrade_sql(), migration.SIGNATURES), (
-        "the downgrade text (empty path) must not satisfy the upgrade rule"
-    )
+    assert pin_problems(
+        migration.downgrade_sql(), migration.SIGNATURES
+    ), "the downgrade text (empty path) must not satisfy the upgrade rule"
