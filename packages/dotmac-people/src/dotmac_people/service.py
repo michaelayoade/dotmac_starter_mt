@@ -1109,7 +1109,7 @@ def _rank(value: int) -> int:
 def _coordinate(value: float | None, *, field: str, limit: float) -> float | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"{field} must be a number")
     number = float(value)
     if not math.isfinite(number) or not -limit <= number <= limit:
@@ -1134,20 +1134,33 @@ def _apply(db: Session, row: _Model, values: dict[str, object], *, detail: str) 
         raise Conflict(detail) from exc
 
 
-def _grade(db: Session, tenant_id: UUID, row_id: UUID) -> Grade:
-    return _one(
-        db,
-        select(Grade).where(Grade.tenant_id == tenant_id, Grade.id == row_id),
-        detail=f"grade {row_id} was not found",
-    )
+def _grade(db: Session, tenant_id: UUID, row_id: UUID, *, lock: bool = False) -> Grade:
+    """Read a grade; ``lock`` takes FOR UPDATE on a refreshed row for a write."""
+    statement = select(Grade).where(Grade.tenant_id == tenant_id, Grade.id == row_id)
+    if lock:
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
+    return _one(db, statement, detail=f"grade {row_id} was not found")
 
 
-def _location(db: Session, tenant_id: UUID, row_id: UUID) -> Location:
-    return _one(
-        db,
-        select(Location).where(Location.tenant_id == tenant_id, Location.id == row_id),
-        detail=f"location {row_id} was not found",
+def _location(
+    db: Session, tenant_id: UUID, row_id: UUID, *, lock: bool = False
+) -> Location:
+    """Read a location; ``lock`` takes FOR UPDATE on a refreshed row for a write.
+
+    Without it two edits could each write only the fields that differ from what
+    they read, and the row would mix both (for example a ``BRANCH`` kind with a
+    home address).
+    """
+    statement = select(Location).where(
+        Location.tenant_id == tenant_id, Location.id == row_id
     )
+    if lock:
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
+    return _one(db, statement, detail=f"location {row_id} was not found")
 
 
 def _lock_active_grade(db: Session, tenant_id: UUID, row_id: UUID) -> Grade:
@@ -1234,7 +1247,7 @@ def revise_grade(
     db: Session, *, scope: TenantScope, command: ReviseGrade
 ) -> GradeRecord:
     tenant_id = _tenant(scope)
-    row = _grade(db, tenant_id, command.grade_id)
+    row = _grade(db, tenant_id, command.grade_id, lock=True)
     values = _grade_values(
         code=command.code,
         name=command.name,
@@ -1257,7 +1270,7 @@ def set_grade_active(
     db: Session, *, scope: TenantScope, grade_id: UUID, active: bool
 ) -> GradeRecord:
     """Deactivate or reactivate; employees who already hold the grade keep it."""
-    row = _grade(db, _tenant(scope), grade_id)
+    row = _grade(db, _tenant(scope), grade_id, lock=True)
     if row.is_active != active:
         row.is_active = active
         db.flush()
@@ -1276,6 +1289,9 @@ def list_grades(
     offset: int = 0,
     limit: int = 50,
 ) -> tuple[GradeRecord, ...]:
+    """List grades by rank then code.  There is no total count: a page of at most
+    ``limit`` records is all this returns.
+    """
     tenant_id = _tenant(scope)
     if offset < 0:
         raise ValueError("grade offset must be non-negative")
@@ -1459,7 +1475,7 @@ def revise_location(
     db: Session, *, scope: TenantScope, command: ReviseLocation
 ) -> LocationRecord:
     tenant_id = _tenant(scope)
-    row = _location(db, tenant_id, command.location_id)
+    row = _location(db, tenant_id, command.location_id, lock=True)
     values = _location_values(
         code=command.code,
         name=command.name,
@@ -1490,12 +1506,16 @@ def revise_location(
 def set_location_active(
     db: Session, *, scope: TenantScope, location_id: UUID, active: bool
 ) -> LocationRecord:
-    """Deactivate or reactivate; employees who already hold it keep it."""
-    row = _location(db, _tenant(scope), location_id)
+    """Deactivate or reactivate; employees who already hold it keep it.
+
+    The result is withheld like a list item: a caller allowed only to switch a
+    location off must not receive a home address.  ``get_location`` returns it.
+    """
+    row = _location(db, _tenant(scope), location_id, lock=True)
     if row.is_active != active:
         row.is_active = active
         db.flush()
-    return _location_record(row, withhold=False)
+    return _location_record(row, withhold=True)
 
 
 def get_location(
@@ -1521,6 +1541,8 @@ def list_locations(
 
     Its address, position and boundary are withheld and
     ``details_withheld`` says they exist.  ``get_location`` returns them.
+    There is no total count: a page of at most ``limit`` records is all this
+    returns.
     """
     tenant_id = _tenant(scope)
     if offset < 0:

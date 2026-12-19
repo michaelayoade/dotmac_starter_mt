@@ -303,6 +303,31 @@ def test_blank_optional_text_is_stored_as_empty_not_as_spaces(db: Session) -> No
     assert (record.city, record.country_code, record.postal_code) == (None, None, None)
 
 
+def _revise(location_id: uuid.UUID, **fields: object) -> ReviseLocation:
+    """Every ReviseLocation field is required; unset ones are passed as empty."""
+    values: dict[str, object] = {
+        "kind": None,
+        "address_line_1": None,
+        "address_line_2": None,
+        "city": None,
+        "region": None,
+        "postal_code": None,
+        "country_code": None,
+        "latitude": None,
+        "longitude": None,
+        "boundary": None,
+        "boundary_enabled": False,
+        **fields,
+    }
+    return ReviseLocation(location_id=location_id, **values)  # type: ignore[arg-type]
+
+
+def test_revise_location_requires_every_field() -> None:
+    """A field left out is an error, never a silent erasure."""
+    with pytest.raises(TypeError):
+        ReviseLocation(location_id=uuid.uuid4(), code="a", name="A")  # type: ignore[call-arg]
+
+
 def test_location_revision_replaces_fields_and_keeps_code_unique(db: Session) -> None:
     a = create_location(
         db,
@@ -321,14 +346,12 @@ def test_location_revision_replaces_fields_and_keeps_code_unique(db: Session) ->
         revise_location(
             db,
             scope=SCOPE_A,
-            command=ReviseLocation(location_id=b.id, code="a", name="B"),
+            command=_revise(b.id, code="a", name="B"),
         )
     revised = revise_location(
         db,
         scope=SCOPE_A,
-        command=ReviseLocation(
-            location_id=a.id, code="a", name="A2", boundary=TRIANGLE
-        ),
+        command=_revise(a.id, code="a", name="A2", boundary=TRIANGLE),
     )
     assert revised.boundary == TRIANGLE
     assert revised.boundary_enabled is False
@@ -412,6 +435,32 @@ def test_locations_are_tenant_scoped_and_can_be_deactivated(db: Session) -> None
     assert list_locations(db, scope=SCOPE_A, active=True) == ()
 
 
+def test_set_location_active_does_not_return_a_private_address(db: Session) -> None:
+    home = create_location(
+        db,
+        scope=SCOPE_A,
+        command=CreateLocation(
+            code="home",
+            name="Home",
+            kind=LocationKind.REMOTE,
+            address_line_1="2 Private Close",
+            latitude=6.1,
+            longitude=3.1,
+        ),
+    )
+    result = set_location_active(db, scope=SCOPE_A, location_id=home.id, active=False)
+    assert result.details_withheld is True
+    assert (result.address_line_1, result.latitude, result.longitude) == (
+        None,
+        None,
+        None,
+    )
+    assert result.is_active is False
+    # The row itself is untouched, and the full read still has the address.
+    full = get_location(db, scope=SCOPE_A, location_id=home.id)
+    assert full.address_line_1 == "2 Private Close"
+
+
 def test_none_boundary_points_are_sql_null_not_json_null(db: Session) -> None:
     """Without ``none_as_null`` the checks that read "no points" misjudge the row."""
     create_location(db, scope=SCOPE_A, command=CreateLocation(code="p", name="P"))
@@ -424,8 +473,7 @@ def _raw_location(**fields: object) -> Location:
         id=uuid.uuid4(),
         tenant_id=TENANT_A,
         code=f"r{uuid.uuid4().hex[:6]}",
-        name="Raw",
-        **fields,
+        **{"name": "Raw", **fields},
     )
 
 

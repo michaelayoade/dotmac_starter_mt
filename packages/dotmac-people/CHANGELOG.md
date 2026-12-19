@@ -39,6 +39,16 @@
   compensation stays excluded, and "physical locations" is replaced by
   "warehouses, network sites, and evaluation of positions against a boundary".
 
+### Adoption note
+
+- A consumer's importer that carries same-named columns by itself will carry
+  `grade_id` by name. Moving its pin to a3 and mapping grades must therefore be
+  one change in that consumer; otherwise employees with a grade fail the foreign
+  key.
+- `list_grades` and `list_locations` return tuples with no total count.
+- `ReviseLocation` has no defaults: fill an edit form from `get_location`, never
+  from a list item.
+
 ### Compatibility
 
 - Requires the same `dotmac-kernel>=0.1.0a98` floor as a2: no new kernel symbol

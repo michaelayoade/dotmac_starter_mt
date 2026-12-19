@@ -146,10 +146,10 @@ class Location(Base, TimestampMixin):
     geofence row is derived from this one and is never edited separately.
 
     Every CHECK below is written so that it cannot evaluate to NULL, because
-    PostgreSQL accepts a row whose CHECK is unknown.  Two further checks (the
-    country code pattern and the polygon point count) use PostgreSQL-only
-    functions, so they live in ``pe_0002_grades_locations`` and in the service,
-    not on this dialect-neutral model.
+    PostgreSQL accepts a row whose CHECK is unknown.  Two checks (the country
+    code pattern and the polygon point count) use PostgreSQL-only functions, so
+    they are declared with ``ddl_if(dialect="postgresql")`` and the SQLite unit
+    tests skip them; the service enforces the same rules on every dialect.
     """
 
     __tablename__ = "locations"
@@ -193,6 +193,21 @@ class Location(Base, TimestampMixin):
             "NOT boundary_enabled OR boundary_kind IS NOT NULL",
             name="ck_locations_boundary_enabled",
         ),
+        CheckConstraint(
+            "country_code IS NULL OR country_code ~ '^[A-Z]{2}$'",
+            name="ck_locations_country_code",
+        ).ddl_if(dialect="postgresql"),
+        # A polygon needs a JSON array of at least three points.  The CASE keeps
+        # json_array_length away from a scalar (which would raise) and never
+        # yields NULL.
+        CheckConstraint(
+            "CASE WHEN boundary_kind IS NOT NULL AND boundary_kind = 'polygon' "
+            "THEN (CASE WHEN boundary_points IS NOT NULL "
+            "AND json_typeof(boundary_points) = 'array' "
+            "THEN json_array_length(boundary_points) >= 3 ELSE false END) "
+            "ELSE true END",
+            name="ck_locations_polygon_points",
+        ).ddl_if(dialect="postgresql"),
         schema_table_args(SCHEMA),
     )
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 from pathlib import Path
 
 from dotmac_kernel.namespaces import MIGRATION_OWNER_LEDGER, PEOPLE_MIGRATION_OWNER
@@ -189,7 +190,7 @@ def test_pe_0002_creates_grades_and_locations_as_a_secure_plane() -> None:
     assert "DELETE" not in source.split("def downgrade")[0]
     assert "TO platform_api" not in source
     assert "TO PUBLIC" not in source.upper()
-    assert "CREATE FUNCTION" not in source.upper().replace("CREATE OR REPLACE", "")
+    assert not re.search(r"CREATE\s+(OR\s+REPLACE\s+)?FUNCTION", source, re.I)
 
 
 def test_the_two_migrations_together_cover_every_declared_table() -> None:
@@ -249,7 +250,10 @@ def test_the_contract_allows_grades_and_locations_but_still_excludes_money() -> 
     assert "grades" in owned and "work locations" in owned
     assert "compensation" in excluded and "payroll" in excluded
     assert "physical locations" not in contract
-    assert "warehouses, network sites, and evaluation of positions" in excluded
+    assert (
+        "warehouses, network sites, evaluation of positions against a boundary"
+        in excluded
+    )
 
 
 def test_package_has_no_product_web_or_sibling_module_dependency() -> None:

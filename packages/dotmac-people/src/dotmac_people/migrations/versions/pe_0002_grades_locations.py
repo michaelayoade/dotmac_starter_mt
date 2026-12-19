@@ -24,6 +24,8 @@ row whose CHECK is unknown).
 
 from __future__ import annotations
 
+from typing import Any
+
 import sqlalchemy as sa
 
 from alembic import op
@@ -41,7 +43,7 @@ _CODE_NAME_CHECKS = (
 )
 
 
-def _timestamps() -> list[sa.Column]:
+def _timestamps() -> list[sa.Column[Any]]:
     return [
         sa.Column(
             "created_at",
@@ -66,6 +68,9 @@ def _secure(table: str) -> None:
         "USING (tenant_id = public.app_current_tenant_id()) "
         "WITH CHECK (tenant_id = public.app_current_tenant_id());"
     )
+    # Start from nothing so "no DELETE" holds even where the database has
+    # default privileges for every schema.
+    op.execute(f"REVOKE ALL ON mod_people.{table} FROM PUBLIC, app_user, platform_api;")
     op.execute(f"GRANT SELECT, INSERT, UPDATE ON mod_people.{table} TO app_user;")
 
 

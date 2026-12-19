@@ -212,22 +212,28 @@ class CreateLocation:
 
 @dataclass(frozen=True, slots=True)
 class ReviseLocation:
-    """Full replacement of a location's descriptive fields; active state is kept."""
+    """Full replacement of a location's descriptive fields; active state is kept.
+
+    Every field is required, so a field left out is an error and never a silent
+    erasure.  An edit form must be filled from ``get_location``: a list item
+    withholds the details of a ``REMOTE`` or kind-less row, and saving it back
+    would wipe them.
+    """
 
     location_id: UUID
     code: str
     name: str
-    kind: LocationKind | None = None
-    address_line_1: str | None = None
-    address_line_2: str | None = None
-    city: str | None = None
-    region: str | None = None
-    postal_code: str | None = None
-    country_code: str | None = None
-    latitude: float | None = None
-    longitude: float | None = None
-    boundary: LocationBoundary | None = None
-    boundary_enabled: bool = False
+    kind: LocationKind | None
+    address_line_1: str | None
+    address_line_2: str | None
+    city: str | None
+    region: str | None
+    postal_code: str | None
+    country_code: str | None
+    latitude: float | None
+    longitude: float | None
+    boundary: LocationBoundary | None
+    boundary_enabled: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,8 +242,10 @@ class LocationRecord:
 
     ``details_withheld`` is true when the row is a ``REMOTE`` or kind-less
     location that holds an address, position or boundary (it may be someone's
-    home) and the read was a list.  Those fields are then ``None``.  Only
-    ``get_location`` returns them, and its caller must check permission first.
+    home) and the read was a list or ``set_location_active``.  Those fields are
+    then ``None``.  Only ``get_location`` returns them, and its caller must check
+    permission first.  ``create_location`` and ``revise_location`` return the full
+    row because it only repeats what the caller just sent.
     """
 
     id: UUID

@@ -200,6 +200,8 @@ The first coherent module lineage owns six tables in `mod_people` (a3 adds
 | `employment_types` | tenant employment-arrangement catalogue |
 | `positions` | tenant seat hierarchy and vacancy-routing policy |
 | `position_assignments` | temporal employee occupancy, with at most one active primary assignment per employee and per position |
+| `grades` (a3) | tenant seniority levels: code, name, rank, active; no pay amount, which payroll owns keyed by the grade id |
+| `locations` (a3) | tenant work locations: address, position and an optional boundary as plain data; people is the only writer of the boundary |
 
 The lineage needs a new logical prerequisite for the kernel Party catalogue,
 verified against the live catalog and bound by each assembly to the revision

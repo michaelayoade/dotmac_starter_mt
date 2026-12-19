@@ -12,7 +12,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from alembic.config import Config
 from dotmac_kernel.cache import TenantScope
 from dotmac_people.contracts import (
     Conflict,
@@ -24,6 +23,8 @@ from dotmac_people.service import list_employment_types, reconcile_employment_ty
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+
+from alembic.config import Config
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = (
@@ -843,6 +844,7 @@ _LOCATION_REFUSALS = (
     ("untrimmed-code", {"code": " PAD"}, "ck_locations_code_trimmed"),
     ("empty-code", {"code": ""}, "ck_locations_code_trimmed"),
     ("empty-name", {"name": ""}, "ck_locations_name_trimmed"),
+    ("untrimmed-name", {"name": " PAD"}, "ck_locations_name_trimmed"),
 )
 
 
@@ -1032,7 +1034,15 @@ def test_no_public_or_platform_privilege_on_the_new_tables(
                 assert "platform_api" not in acl, table
                 privileges = {
                     privilege
-                    for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE")
+                    for privilege in (
+                        "SELECT",
+                        "INSERT",
+                        "UPDATE",
+                        "DELETE",
+                        "TRUNCATE",
+                        "REFERENCES",
+                        "TRIGGER",
+                    )
                     if conn.execute(
                         text("SELECT has_table_privilege('app_user', :t, :p)"),
                         {"t": f"mod_people.{table}", "p": privilege},
@@ -1085,18 +1095,35 @@ def test_upgrade_from_published_a2_keeps_every_employee_and_leaves_new_columns_e
 
 
 @pytest.mark.parametrize(
-    "blocker_sql",
+    ("setup_sql", "probe"),
     (
-        "UPDATE mod_people.employees SET grade_id = (SELECT id FROM "
-        "mod_people.grades WHERE tenant_id = employees.tenant_id)",
-        "UPDATE mod_people.employees SET location_id = (SELECT id FROM "
-        "mod_people.locations WHERE tenant_id = employees.tenant_id)",
-        "DELETE FROM mod_people.employees",
+        # Only grade rows remain: the first probe decides.
+        (
+            (
+                "UPDATE mod_people.employees SET grade_id = NULL, location_id = NULL",
+                "DELETE FROM mod_people.locations",
+            ),
+            "grades",
+        ),
+        # Only location rows remain: the second probe decides.
+        (
+            (
+                "UPDATE mod_people.employees SET grade_id = NULL, location_id = NULL",
+                "DELETE FROM mod_people.grades",
+            ),
+            "locations",
+        ),
     ),
 )
-def test_downgrade_refuses_while_employees_or_rows_use_the_new_structures(
-    migrated_people: tuple[str, str], blocker_sql: str
+def test_downgrade_refuses_naming_the_table_that_still_holds_rows(
+    migrated_people: tuple[str, str], setup_sql: tuple[str, ...], probe: str
 ) -> None:
+    """Each table probe is reached on its own.
+
+    The third probe (an employee using a column) cannot be reached by itself:
+    the foreign key means a used grade or location row exists, so a table probe
+    always fires first.  It is a second safeguard and has no case here.
+    """
     from alembic import command
 
     admin_url, _ = migrated_people
@@ -1104,13 +1131,11 @@ def test_downgrade_refuses_while_employees_or_rows_use_the_new_structures(
     engine = create_engine(admin_url)
     try:
         with engine.begin() as conn:
-            if blocker_sql.startswith("DELETE"):
-                # Employees go; the grade and location rows alone must refuse.
-                conn.execute(text("DELETE FROM mod_people.position_assignments"))
-                conn.execute(text(blocker_sql))
-            else:
-                conn.execute(text(blocker_sql))
-        with pytest.raises(RuntimeError, match="cannot downgrade pe_0002"):
+            for statement in setup_sql:
+                conn.execute(text(statement))
+        with pytest.raises(
+            RuntimeError, match=f"cannot downgrade pe_0002: {probe} holds"
+        ):
             command.downgrade(
                 _alembic_config(PEOPLE_VERSIONS, admin_url),
                 "pe_0001_people_directory",
@@ -1142,3 +1167,198 @@ def test_downgrade_succeeds_when_nothing_uses_the_new_structures(
             assert not {"grade_id", "location_id"} & columns
     finally:
         engine.dispose()
+
+
+def test_no_installed_people_column_is_named_for_pay(
+    migrated_people: tuple[str, str],
+) -> None:
+    """Reads the installed tables, not the model."""
+    admin_url, _ = migrated_people
+    engine = create_engine(admin_url)
+    try:
+        with engine.connect() as conn:
+            columns = list(
+                conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'mod_people'"
+                    )
+                ).scalars()
+            )
+    finally:
+        engine.dispose()
+    assert {"rank", "grade_id", "location_id", "boundary_points"} <= set(columns)
+    words = ("salary", "min_", "max_", "band", "compensation")
+    assert not [c for c in columns if any(w in c.lower() for w in words)]
+
+
+# --- row locks in the grade and location services ---------------------------
+
+
+def _lock_fixture(admin_url: str) -> dict[str, uuid.UUID]:
+    """Tenant A ids, plus a second active grade and location to move to."""
+    _seed_plane(admin_url)
+    engine = create_engine(admin_url)
+    try:
+        with engine.begin() as conn:
+            tenant = conn.execute(
+                text(
+                    "SELECT tenant_id FROM mod_people.employees "
+                    "WHERE employee_code = 'alpha-emp'"
+                )
+            ).scalar_one()
+            ids: dict[str, uuid.UUID] = {"tenant": tenant}
+            ids["employee"] = conn.execute(
+                text("SELECT id FROM mod_people.employees WHERE tenant_id = :t"),
+                {"t": tenant},
+            ).scalar_one()
+            for table in ("grades", "locations"):
+                ids[table] = conn.execute(
+                    text(f"SELECT id FROM mod_people.{table} WHERE tenant_id = :t"),  # noqa: S608
+                    {"t": tenant},
+                ).scalar_one()
+                other = uuid.uuid4()
+                conn.execute(
+                    text(
+                        f"INSERT INTO mod_people.{table} "  # noqa: S608
+                        "(id, tenant_id, code, name) VALUES (:id, :t, :code, :name)"
+                    ),
+                    {"id": other, "t": tenant, "code": f"{table}-2", "name": "Second"},
+                )
+                ids[f"{table}_other"] = other
+        return ids
+    finally:
+        engine.dispose()
+
+
+def _open_service_session(app_url: str, tenant: uuid.UUID, *, timeout: bool):
+    engine = create_engine(app_url)
+    conn = engine.connect()
+    transaction = conn.begin()
+    conn.execute(
+        text("SELECT set_config('app.current_tenant', :tenant, true)"),
+        {"tenant": str(tenant)},
+    )
+    if timeout:
+        conn.execute(text("SET LOCAL lock_timeout = '500ms'"))
+    return engine, conn, transaction, Session(bind=conn)
+
+
+def _close(engine, conn, transaction, db) -> None:
+    db.close()
+    transaction.rollback()
+    conn.close()
+    engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("table", "assign"),
+    (("grades", "set_employee_grade"), ("locations", "set_employee_location")),
+)
+def test_assigning_an_entry_blocks_its_deactivation_until_commit(
+    migrated_people: tuple[str, str], table: str, assign: str
+) -> None:
+    """FOR SHARE on the chosen entry: removing the lock makes this test fail.
+
+    The foreign key alone (FOR KEY SHARE) does not block an update of
+    ``is_active``, so a timeout here proves the service's own lock.
+    """
+    from dotmac_people import service
+
+    admin_url, app_url = migrated_people
+    ids = _lock_fixture(admin_url)
+    scope = TenantScope(ids["tenant"])
+    first = _open_service_session(app_url, ids["tenant"], timeout=False)
+    second = _open_service_session(app_url, ids["tenant"], timeout=True)
+    try:
+        key = "grade_id" if table == "grades" else "location_id"
+        getattr(service, assign)(
+            first[3],
+            scope=scope,
+            employee_id=ids["employee"],
+            **{key: ids[f"{table}_other"]},
+        )
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            second[1].execute(
+                text(
+                    f"UPDATE mod_people.{table} SET is_active = false "  # noqa: S608
+                    "WHERE id = :id"
+                ),
+                {"id": ids[f"{table}_other"]},
+            )
+    finally:
+        _close(*second)
+        _close(*first)
+
+
+@pytest.mark.parametrize(
+    ("holder", "waiter"),
+    (
+        ("revise_grade", "set_grade_active"),
+        ("set_grade_active", "revise_grade"),
+        ("revise_location", "set_location_active"),
+        ("set_location_active", "revise_location"),
+    ),
+)
+def test_grade_and_location_writes_lock_the_row_they_read(
+    migrated_people: tuple[str, str], holder: str, waiter: str
+) -> None:
+    """A second edit waits for the first, so the two cannot mix."""
+    from dotmac_people import contracts, service
+
+    admin_url, app_url = migrated_people
+    ids = _lock_fixture(admin_url)
+    scope = TenantScope(ids["tenant"])
+
+    def call(name: str, db: Session) -> None:
+        if name == "revise_grade":
+            service.revise_grade(
+                db,
+                scope=scope,
+                command=contracts.ReviseGrade(
+                    grade_id=ids["grades"],
+                    code="ALPHA-GRADE",
+                    name="Renamed",
+                    description=None,
+                    rank=1,
+                ),
+            )
+        elif name == "set_grade_active":
+            service.set_grade_active(
+                db, scope=scope, grade_id=ids["grades"], active=False
+            )
+        elif name == "revise_location":
+            service.revise_location(
+                db,
+                scope=scope,
+                command=contracts.ReviseLocation(
+                    location_id=ids["locations"],
+                    code="ALPHA-LOC",
+                    name="Renamed",
+                    kind=None,
+                    address_line_1=None,
+                    address_line_2=None,
+                    city=None,
+                    region=None,
+                    postal_code=None,
+                    country_code=None,
+                    latitude=None,
+                    longitude=None,
+                    boundary=None,
+                    boundary_enabled=False,
+                ),
+            )
+        else:
+            service.set_location_active(
+                db, scope=scope, location_id=ids["locations"], active=False
+            )
+
+    first = _open_service_session(app_url, ids["tenant"], timeout=False)
+    second = _open_service_session(app_url, ids["tenant"], timeout=True)
+    try:
+        call(holder, first[3])
+        with pytest.raises(DBAPIError, match="lock timeout"):
+            call(waiter, second[3])
+    finally:
+        _close(*second)
+        _close(*first)
