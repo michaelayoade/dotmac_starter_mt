@@ -256,7 +256,7 @@ def test_each_released_approvals_shape_upgrades_without_rewriting_history(
         engine = create_engine(admin_url)
         with engine.connect() as conn:
             heads = set(conn.execute(text("SELECT version_num FROM alembic_version")))
-            assert ("ap_0003_withdrawals",) in heads
+            assert ("ap_0004_definer_pg_temp",) in heads
             for table in TENANT_TABLES:
                 exists = conn.execute(
                     text("SELECT to_regclass(:table) IS NOT NULL"),
