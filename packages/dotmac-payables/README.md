@@ -11,6 +11,9 @@ used for withholding, defaults, document addresses), keyed to an existing Party.
 supplier's name is read from the Party and never copied; contact points and bank details
 stay with their own owners. Tax numbers are masked in lists and records; the full number
 has one reader, `read_supplier_tax_number`, whose caller checks permission and audits.
+Revising a profile with no tax number keeps the stored one; `clear_tax_number=True`
+removes it. An inactive supplier is only a label: open bills, new invoices and payments
+still go through.
 See the changelog; the boundary change awaits Michael's acceptance (ADR-0042 amendment).
 
 Version `0.1.0a7` is published.

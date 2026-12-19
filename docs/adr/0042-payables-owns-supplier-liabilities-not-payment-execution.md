@@ -113,10 +113,13 @@ nothing. His go of 2026-12-19 covers building the draft only.
 Proposed replacement for the second sentence of § 2 ("Payables cannot create or
 update supplier identity, compliance or bank details"):
 
-> Payables owns the terms on which a tenant trades with a supplier: code, type,
-> payment terms, tax and registration numbers used for withholding, defaults and
-> document addresses. It does not own the supplier's name, contact points, bank
-> details or prequalification.
+> Payables owns the terms on which a tenant trades with a supplier: code, type, currency, payment terms, tax and registration numbers used for withholding, withholding and account defaults, related-party marks, a contact person's name, document addresses and whether the supplier is active. It does not own the supplier's name, email, phone or bank details, prequalification, or any other compliance record.
+
+What Michael would be accepting, in two sentences. Accounts payable keeps its own record
+of the terms for each supplier, including the tax number and a contact person's name,
+which today's rule does not allow. The supplier's own name, email, phone and bank details
+stay where they are, and nobody can see a full tax number on a screen until he approves
+that separately.
 
 Reasons and limits:
 
@@ -125,7 +128,9 @@ Reasons and limits:
   one reader whose caller checks permission and audits.
 - The supplier's name stays with Party and is read through the profile's
   `(tenant_id, party_id)` key; email and phone stay with Party's contact points;
-  bank details stay with the payee owner; prequalification stays with procurement.
-  Nothing is copied into the profile.
+  bank details stay with the payee owner; prequalification and any other compliance
+  record stay with their owners. Nothing is copied into the profile.
+- The active flag is a label only: it does not stop open bills, new invoices or
+  payments.
 - It gives no one new access. Showing full tax numbers, and letting every active
   supplier be paid, are separate later widenings that need their own go.

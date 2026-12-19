@@ -447,3 +447,58 @@ def test_a8_service_never_commits_and_never_chains_the_database_error() -> None:
     assert "from None" in block
     assert "from exc" not in block
     assert "dotmac_kernel.db" not in block
+
+
+def test_a8_postgres_only_checks_are_on_the_model_for_postgresql_only() -> None:
+    # Convention shared with billing and integration: the real PostgreSQL rule is
+    # written once, the model shows it, and SQLite fixtures skip it.
+    checks = {
+        c.name: c
+        for c in models.SupplierProfile.__table__.constraints
+        if c.__class__.__name__ == "CheckConstraint"
+    }
+    for name in ("ck_supplier_profiles_code", "ck_supplier_profiles_currency"):
+        gate = checks[name]._ddl_if
+        assert gate is not None and gate.dialect == "postgresql", name
+    # The portable checks stay unconditional.
+    assert checks["ck_supplier_profiles_kind"]._ddl_if is None
+    assert models.SUPPLIER_PROFILE_CURRENCY_CHECK == "currency_code ~ '^[A-Z]{3}$'"
+
+
+def test_a8_code_check_strips_exactly_what_python_strip_removes() -> None:
+    check = models.SUPPLIER_PROFILE_CODE_CHECK
+    assert "\\v" not in check  # PostgreSQL would read it as the letter v
+    start = check.index("E' ") + 3
+    chars = check[start : check.index("')", start)]
+    escaped = {int(h, 16) for h in chars.split("\\u")[1:]}
+    assert all(len(h) == 4 for h in chars.split("\\u")[1:])
+    stripped = {c for c in range(0x110000) if chr(c).isspace()} | {0x20}
+    assert escaped | {0x20} == stripped
+
+
+def test_a8_grants_start_from_nothing_and_downgrade_fails_closed() -> None:
+    source = EIGHTH_MIGRATION.read_text(encoding="utf-8")
+    upgrade = source.split("def upgrade")[1].split("def downgrade")[0]
+    assert "REVOKE ALL ON {_QUALIFIED} FROM PUBLIC, app_user" in upgrade
+    assert upgrade.index("REVOKE ALL") < upgrade.index("GRANT SELECT, INSERT")
+    down = source.split("def downgrade")[1]
+    assert "set_config('row_security', 'off', true)" in down
+    assert down.index("row_security") < down.index("LOCK TABLE")
+
+
+def test_a8_records_hide_every_personal_field_from_repr() -> None:
+    from dataclasses import fields
+
+    from dotmac_payables import contracts
+
+    hidden = {
+        "tax_number",
+        "registration_number",
+        "related_party_relationship",
+        "contact_name",
+        "billing_address",
+        "remittance_address",
+    }
+    for cls in (contracts.SupplierProfileInput, contracts.SupplierProfileRecord):
+        shown = {f.name for f in fields(cls) if f.repr}
+        assert not (hidden & shown), cls

@@ -485,3 +485,157 @@ def test_integrity_errors_become_module_refusals_with_no_cause(
     assert raised.value.__cause__ is None
     assert raised.value.__suppress_context__ is True
     _refused(raised.value, TAX, CONTACT, "Key (")
+
+
+# --- review fixes (R1 to R4, M2) ---------------------------------------------------
+
+
+def _statements(db: Session):
+    from sqlalchemy import event
+
+    seen: list[str] = []
+    engine = db.get_bind()
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    return engine, capture, seen
+
+
+def test_create_and_get_read_only_the_party_columns_the_requirement_proves(
+    db: Session,
+) -> None:
+    from sqlalchemy import event
+
+    engine, capture, seen = _statements(db)
+    try:
+        record = _create(db)
+        get_supplier_profile(db, scope=SCOPE, profile_id=record.id)
+        list_supplier_profiles(db, scope=SCOPE)
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    party_selects = [s for s in seen if "FROM parties" in s or "JOIN parties" in s]
+    assert party_selects
+    for statement in party_selects:
+        assert "parties.email" not in statement
+        assert "parties.custom_fields" not in statement
+        assert "parties.is_active" not in statement
+
+
+def test_revising_without_a_tax_number_keeps_the_stored_one(db: Session) -> None:
+    record = _create(db)
+    change = revise_supplier_profile(
+        db,
+        scope=SCOPE,
+        profile_id=record.id,
+        profile=_input(tax_number=None, payment_terms_days=60),
+    )
+    assert change.changed_fields == ("payment_terms_days",)
+    assert read_supplier_tax_number(db, scope=SCOPE, profile_id=record.id) == TAX
+
+
+def test_clearing_the_tax_number_needs_the_explicit_flag(db: Session) -> None:
+    record = _create(db)
+    change = revise_supplier_profile(
+        db,
+        scope=SCOPE,
+        profile_id=record.id,
+        profile=_input(tax_number=None),
+        clear_tax_number=True,
+    )
+    assert change.changed_fields == ("tax_number",)
+    assert read_supplier_tax_number(db, scope=SCOPE, profile_id=record.id) is None
+    assert (
+        get_supplier_profile(db, scope=SCOPE, profile_id=record.id).has_tax_number
+        is False
+    )
+
+
+def test_replacing_the_tax_number_works_and_naming_both_is_refused(
+    db: Session,
+) -> None:
+    record = _create(db)
+    revise_supplier_profile(
+        db,
+        scope=SCOPE,
+        profile_id=record.id,
+        profile=_input(tax_number="TIN-5555-6666"),
+    )
+    assert (
+        read_supplier_tax_number(db, scope=SCOPE, profile_id=record.id)
+        == "TIN-5555-6666"
+    )
+    with pytest.raises(InvalidTransition) as both:
+        revise_supplier_profile(
+            db,
+            scope=SCOPE,
+            profile_id=record.id,
+            profile=_input(tax_number="TIN-7777-8888"),
+            clear_tax_number=True,
+        )
+    assert both.value.code == "supplier_tax_number_conflict"
+    _refused(both.value, "TIN-7777-8888")
+    assert (
+        read_supplier_tax_number(db, scope=SCOPE, profile_id=record.id)
+        == "TIN-5555-6666"
+    )
+
+
+@pytest.mark.parametrize("padding", ["\t", "\u00a0", "\n", "\u3000", "\u2003"])
+def test_codes_are_stripped_of_every_end_character_python_strips(
+    db: Session, padding: str
+) -> None:
+    record = _create(db, code=f"{padding}SUP-9{padding}")
+    assert record.code == "SUP-9"
+    with pytest.raises(InvalidTransition):
+        _create(db, THIRD_PARTY, code=padding)  # only padding: empty
+
+
+def test_text_with_a_nul_is_refused_without_echoing_it(db: Session) -> None:
+    for field in ("contact_name", "billing_address", "tax_number", "code"):
+        with pytest.raises(InvalidTransition) as raised:
+            _create(db, **{field: f"{TAX}\x00x"})
+        assert raised.value.code == "supplier_text_invalid"
+        _refused(raised.value, TAX, CONTACT)
+
+
+def test_other_database_errors_have_their_parameters_hidden(db: Session) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    secret = {"tax_number": TAX, "contact_name": CONTACT}
+
+    def boom() -> None:
+        raise OperationalError(
+            "INSERT INTO supplier_profiles ...", secret, Exception("lock timeout")
+        )
+
+    with pytest.raises(OperationalError) as raised:
+        service._write_profile(db, boom)
+    assert TAX not in str(raised.value)
+    assert CONTACT not in str(raised.value)
+    # Prove the assertion can fail: an unhidden error does carry the parameters.
+    plain = OperationalError(
+        "INSERT INTO supplier_profiles ...", secret, Exception("x")
+    )
+    assert TAX in str(plain)
+
+
+def test_the_relationship_and_registration_number_stay_out_of_repr(
+    db: Session,
+) -> None:
+    record = _create(
+        db,
+        supplier_kind="related_party",
+        is_related_party=True,
+        related_party_relationship="brother of the director",
+        registration_number="RC-123456",
+    )
+    given = _input(
+        is_related_party=True,
+        related_party_relationship="brother of the director",
+        registration_number="RC-123456",
+    )
+    for shown in (repr(record), repr(given)):
+        assert "brother" not in shown
+        assert "RC-123456" not in shown

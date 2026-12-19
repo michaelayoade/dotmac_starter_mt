@@ -1152,14 +1152,14 @@ class SupplierProfileInput:
     payment_terms_days: int
     currency_code: str
     tax_number: str | None = dc_field(default=None, repr=False)
-    registration_number: str | None = None
+    registration_number: str | None = dc_field(default=None, repr=False)
     withholding_applicable: bool = False
     withholding_tax_code_ref: str | None = None
     default_tax_code_ref: str | None = None
     default_expense_account_ref: str | None = None
     default_liability_account_ref: str | None = None
     is_related_party: bool = False
-    related_party_relationship: str | None = None
+    related_party_relationship: str | None = dc_field(default=None, repr=False)
     contact_name: str | None = dc_field(default=None, repr=False)
     billing_address: str | None = dc_field(default=None, repr=False)
     remittance_address: str | None = dc_field(default=None, repr=False)
@@ -1201,7 +1201,7 @@ class SupplierProfileRecord:
     default_expense_account_ref: str | None
     default_liability_account_ref: str | None
     is_related_party: bool
-    related_party_relationship: str | None
+    related_party_relationship: str | None = dc_field(repr=False)
     is_active: bool
     has_tax_number: bool
     tax_number_suffix: str | None

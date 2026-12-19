@@ -20,7 +20,7 @@ from dotmac_kernel.models import Party
 from dotmac_kernel.semantic_encoding import canonical_instant
 from dotmac_kernel.transactions import conflict_savepoint as _profile_savepoint
 from sqlalchemy import and_, event, func, or_, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, scoped_session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -4270,6 +4270,12 @@ def _profile_text(value: object, label: str, maximum: int | None) -> str | None:
     if not isinstance(value, str):
         raise _refuse(InvalidTransition, f"{label} must be text", "supplier_text_type")
     result = value.strip()
+    if "\x00" in result:
+        raise _refuse(
+            InvalidTransition,
+            f"{label} holds an invalid character",
+            "supplier_text_invalid",
+        )
     if not result:
         return None
     if maximum is not None and len(result) > maximum:
@@ -4421,6 +4427,12 @@ def _write_profile(db: Session, mutate: Callable[[], None]) -> None:
             db.flush()
     except IntegrityError as exc:
         raise _profile_conflict(exc) from None
+    except DBAPIError as exc:
+        # SQLAlchemy prints the statement's parameters in the error text, and they
+        # hold the tax number, contact name and addresses. Keep the type (so retries
+        # still work) and hide the parameters before it reaches a log.
+        exc.hide_parameters = True
+        raise
 
 
 def _profile_row(
@@ -4457,13 +4469,15 @@ def _profile_join(tenant_id: UUID) -> ColumnElement[bool]:
     )
 
 
-def _profile_record(row: SupplierProfile, party: Party) -> SupplierProfileRecord:
+def _profile_record(
+    row: SupplierProfile, display_name: str, party_type: object
+) -> SupplierProfileRecord:
     has_tax, suffix = _mask_tax_number(row.tax_number)
     return SupplierProfileRecord(
         id=row.id,
         party_id=row.party_id,
-        display_name=party.display_name,
-        party_type=str(getattr(party.party_type, "value", party.party_type)),
+        display_name=display_name,
+        party_type=str(getattr(party_type, "value", party_type)),
         code=row.code,
         supplier_kind=row.supplier_kind,
         payment_terms_days=row.payment_terms_days,
@@ -4505,9 +4519,13 @@ def create_supplier_profile(
         raise TypeError("profile_id must be a UUID")
     values = _clean_profile(profile)
     tenant_id = scope.tenant_id
-    party = db.scalar(
-        select(Party).where(Party.tenant_id == tenant_id, Party.id == party_id)
-    )
+    # Only the two Party columns the requirement proves (and the name's type) are
+    # read: not `email` (a login address) and not `custom_fields`.
+    party = db.execute(
+        select(Party.display_name, Party.party_type).where(
+            Party.tenant_id == tenant_id, Party.id == party_id
+        )
+    ).first()
     if party is None:
         raise NotFound("party was not found")
     _require_code_free(db, tenant_id, str(values["code"]))
@@ -4524,7 +4542,7 @@ def create_supplier_profile(
         id=profile_id or uuid4(), tenant_id=tenant_id, party_id=party_id, **values
     )
     _write_profile(db, lambda: db.add(row))
-    return _profile_record(row, party)
+    return _profile_record(row, party.display_name, party.party_type)
 
 
 def revise_supplier_profile(
@@ -4533,16 +4551,33 @@ def revise_supplier_profile(
     scope: TenantScope,
     profile_id: UUID,
     profile: SupplierProfileInput,
+    clear_tax_number: bool = False,
 ) -> SupplierProfileChange:
     """Replace every editable field; return the NAMES of the fields that changed.
 
     The caller writes the audit event from the names (changes to withholding, tax
     number, terms and the active state matter most). The row is locked and
     refreshed first. The Party link and the tenant never change.
+
+    A screen only holds the MASKED tax number, so an input with no tax number keeps
+    the stored one. To remove it, pass ``clear_tax_number=True`` (with no number in
+    the input; naming both is refused). Note that the returned names say whether the
+    tax number changed, so a caller allowed to edit can test a guess; that needs
+    edit rights and changes the record when the guess is wrong.
     """
+    if not isinstance(clear_tax_number, bool):
+        raise TypeError("clear_tax_number must be bool")
     values = _clean_profile(profile)
+    if clear_tax_number and values["tax_number"] is not None:
+        raise _refuse(
+            InvalidTransition,
+            "name a tax number or ask to clear it, not both",
+            "supplier_tax_number_conflict",
+        )
     tenant_id = scope.tenant_id
     row = _profile_row(db, tenant_id, profile_id, lock=True)
+    if values["tax_number"] is None and not clear_tax_number:
+        values["tax_number"] = row.tax_number
     changed = tuple(
         name for name in _PROFILE_EDITABLE if getattr(row, name) != values[name]
     )
@@ -4561,7 +4596,11 @@ def revise_supplier_profile(
 def set_supplier_active(
     db: Session, *, scope: TenantScope, profile_id: UUID, active: bool
 ) -> SupplierProfileChange:
-    """Activate or deactivate a supplier. Open invoices and payments are untouched."""
+    """Activate or deactivate a supplier.
+
+    The flag is a label only. It does not stop new invoices or payments, and open
+    bills, credit notes and payments are untouched: nothing in this package reads it.
+    """
     wanted = _profile_flag(active, "active")
     row = _profile_row(db, scope.tenant_id, profile_id, lock=True)
     if row.is_active == wanted:
@@ -4587,7 +4626,7 @@ def get_supplier_profile(
             InvalidTransition, "name exactly one of id and code", "supplier_lookup"
         )
     stmt = (
-        select(SupplierProfile, Party)
+        select(SupplierProfile, Party.display_name, Party.party_type)
         .join(Party, _profile_join(scope.tenant_id))
         .where(SupplierProfile.tenant_id == scope.tenant_id)
     )
@@ -4598,7 +4637,7 @@ def get_supplier_profile(
     found = db.execute(stmt).first()
     if found is None:
         raise NotFound("supplier profile was not found")
-    return _profile_record(found[0], found[1])
+    return _profile_record(found[0], found[1], found[2])
 
 
 def list_supplier_profiles(

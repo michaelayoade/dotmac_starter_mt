@@ -45,11 +45,16 @@ SUPPLIER_PROFILE_KIND_CHECK = (
     " 'government', 'related_party')"
 )
 SUPPLIER_PROFILE_TERMS_CHECK = "payment_terms_days >= 0"
-SUPPLIER_PROFILE_CURRENCY_CHECK = (
-    "length(currency_code) = 3"
-    " AND ltrim(currency_code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') = ''"
+SUPPLIER_PROFILE_CURRENCY_CHECK = "currency_code ~ '^[A-Z]{3}$'"
+# btrim with exactly the characters Python's str.strip() removes (the service strips
+# with it), so a code padded with a tab or a no-break space is refused too. `\v` is
+# not written: PostgreSQL would read it as the letter v.
+SUPPLIER_PROFILE_CODE_CHECK = (
+    "code <> '' AND code = btrim(code, E' "
+    "\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0085\\u00a0"
+    "\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009"
+    "\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000')"
 )
-SUPPLIER_PROFILE_CODE_CHECK = "code <> '' AND code = trim(code)"
 SUPPLIER_PROFILE_RELATED_KIND_CHECK = (
     "supplier_kind <> 'related_party' OR is_related_party"
 )
@@ -192,6 +197,8 @@ def upgrade() -> None:
         " USING (tenant_id=public.app_current_tenant_id())"
         " WITH CHECK (tenant_id=public.app_current_tenant_id());"
     )
+    # Nothing is inherited from default privileges: the grants below are the whole list.
+    op.execute(f"REVOKE ALL ON {_QUALIFIED} FROM PUBLIC, app_user;")
     op.execute(f"GRANT SELECT, INSERT ON {_QUALIFIED} TO app_user;")
     op.execute(f"GRANT UPDATE ({', '.join(_UPDATABLE)}) ON {_QUALIFIED} TO app_user;")
 
@@ -199,6 +206,13 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Profiles are the only record of the trading terms: a schema rollback cannot
     # discard them. Once populated, recovery requires a forward correction.
+    # FORCE RLS filters a migration role without BYPASSRLS to zero rows when the tenant
+    # setting is unset, which would read "empty" and drop the table with its data.
+    # With row_security off PostgreSQL errors instead of filtering, so the probe
+    # below fails closed.
+    op.get_bind().execute(
+        sa.text("SELECT pg_catalog.set_config('row_security', 'off', true)")
+    )
     op.execute(f"LOCK TABLE {_QUALIFIED} IN ACCESS EXCLUSIVE MODE")
     if op.get_bind().scalar(
         sa.text("SELECT EXISTS (SELECT 1 FROM mod_payables.supplier_profiles)")

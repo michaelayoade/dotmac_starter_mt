@@ -35,13 +35,15 @@ The separation is load-bearing:
   banking table to rediscover what should be posted.
 - Procurement owns sourcing and purchase commitments. Payables may retain an
   opaque purchase/receipt evidence reference but cannot edit procurement state.
-- Party/supplier-directory owners own supplier identity (name, contact points)
-  and prequalification; the payee owner owns bank details. Payables stores the
-  invoice evidence snapshot needed to understand the liability and, **proposed
-  2026-12-19 (needs Michael's acceptance with the ADR-0042 amendment)**, its own
-  supplier profile: the terms on which the tenant trades with a supplier, including
-  the tax and registration numbers used for withholding. Documents reference a
-  profile by its id as lower-case dashed text.
+- Party/supplier-directory owners own supplier identity (name, email, phone) and
+  prequalification; the payee owner owns bank details. Payables stores the invoice
+  evidence snapshot needed to understand the liability and, **proposed 2026-12-19
+  (needs Michael's acceptance with the ADR-0042 amendment)**, its own supplier
+  profile: the terms on which a tenant trades with a supplier (code, type, currency,
+  payment terms, tax and registration numbers used for withholding, withholding and
+  account defaults, related-party marks, a contact person's name, document addresses
+  and whether the supplier is active). It owns no other supplier compliance record.
+  Documents reference a profile by its id as lower-case dashed text.
 - A treasury/payment owner executes disbursement and bank movement. Payables
   records a typed, deduplicated settlement observation; it stores no bank
   account, provider credential, payment batch or transport retry state.

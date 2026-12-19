@@ -109,9 +109,10 @@ SUPPLIER_PAYMENT_SOD_CHECK = (
 )
 
 
-# a8 supplier-profile database rules. Plain SQL that SQLite also parses, so the
-# in-memory unit fixtures can create the table; PostgreSQL is the only authority
-# the importer meets. Frozen copies live in pa_0008 and a test keeps them equal.
+# a8 supplier-profile database rules. The currency and code checks are PostgreSQL
+# syntax (`~`, `btrim`, `E''`), so the model carries them with
+# `.ddl_if(dialect="postgresql")` and SQLite fixtures skip them; the other checks
+# are portable. Frozen copies live in pa_0008 and a test keeps them equal.
 SUPPLIER_KINDS = (
     "vendor",
     "contractor",
@@ -124,11 +125,16 @@ SUPPLIER_PROFILE_KIND_CHECK = (
     "supplier_kind IN (" + ", ".join(f"'{kind}'" for kind in SUPPLIER_KINDS) + ")"
 )
 SUPPLIER_PROFILE_TERMS_CHECK = "payment_terms_days >= 0"
-SUPPLIER_PROFILE_CURRENCY_CHECK = (
-    "length(currency_code) = 3"
-    " AND ltrim(currency_code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') = ''"
+SUPPLIER_PROFILE_CURRENCY_CHECK = "currency_code ~ '^[A-Z]{3}$'"
+# btrim with exactly the characters Python's str.strip() removes (the service strips
+# with it), so a code padded with a tab or a no-break space is refused too. `\v` is
+# not written: PostgreSQL would read it as the letter v.
+SUPPLIER_PROFILE_CODE_CHECK = (
+    "code <> '' AND code = btrim(code, E' "
+    "\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0085\\u00a0"
+    "\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009"
+    "\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000')"
 )
-SUPPLIER_PROFILE_CODE_CHECK = "code <> '' AND code = trim(code)"
 SUPPLIER_PROFILE_RELATED_KIND_CHECK = (
     "supplier_kind <> 'related_party' OR is_related_party"
 )
@@ -1364,8 +1370,10 @@ class SupplierProfile(Base, TimestampMixin):
         ),
         CheckConstraint(
             SUPPLIER_PROFILE_CURRENCY_CHECK, name="ck_supplier_profiles_currency"
-        ),
-        CheckConstraint(SUPPLIER_PROFILE_CODE_CHECK, name="ck_supplier_profiles_code"),
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            SUPPLIER_PROFILE_CODE_CHECK, name="ck_supplier_profiles_code"
+        ).ddl_if(dialect="postgresql"),
         CheckConstraint(
             SUPPLIER_PROFILE_RELATED_KIND_CHECK,
             name="ck_supplier_profiles_related_kind",

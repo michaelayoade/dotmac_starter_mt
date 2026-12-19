@@ -51,6 +51,18 @@ Supplier profiles: payables' own trading terms with a supplier, one row per supp
   `docs/inventories/accounting-payables-sources.md` now say payables owns the terms on
   which a tenant trades with a supplier, including the tax number used for withholding.
   Identity, contact points and bank details stay with their owners.
+- Review fixes. The Party is read through `display_name` and `party_type` only (not the
+  email or `custom_fields`). `revise_supplier_profile` keeps the stored tax number when
+  the input has none; `clear_tax_number=True` removes it (naming both is refused). The
+  code check refuses every end character Python's `strip()` removes (tab, no-break space
+  and the rest), and the currency check is `^[A-Z]{3}$`; both PostgreSQL-only checks are
+  also on the model with `.ddl_if(dialect="postgresql")`. Text with a NUL is refused, and
+  any other database error has its parameters hidden so the tax number cannot reach a log.
+  The downgrade probe turns `row_security` off so a role without BYPASSRLS fails instead
+  of reading zero rows. The grants start with a REVOKE.
+- An inactive supplier is only a label: `set_supplier_active` does not stop open bills,
+  new invoices or payments, and nothing in the package reads the flag.
+
 ## 0.1.0a7 — unreleased
 
 Publication happens only through the release lane after review and Michael's separate

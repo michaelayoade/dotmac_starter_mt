@@ -225,6 +225,14 @@ def test_app_user_cannot_delete_or_change_party_tenant_or_id(
         ({"currency_code": "NG"}, "ck_supplier_profiles_currency"),
         ({"code": " SUP-001"}, "ck_supplier_profiles_code"),
         ({"code": ""}, "ck_supplier_profiles_code"),
+        ({"code": "SUP-001\t"}, "ck_supplier_profiles_code"),
+        ({"code": "\tSUP-001"}, "ck_supplier_profiles_code"),
+        ({"code": "\t"}, "ck_supplier_profiles_code"),
+        ({"code": "SUP-001\u00a0"}, "ck_supplier_profiles_code"),
+        ({"code": "SUP-001\u3000"}, "ck_supplier_profiles_code"),
+        ({"currency_code": "N N"}, "ck_supplier_profiles_currency"),
+        ({"currency_code": "NG\t"}, "ck_supplier_profiles_currency"),
+        ({"currency_code": "N\u00d1N"}, "ck_supplier_profiles_currency"),
         (
             {"supplier_kind": "related_party", "is_related_party": False},
             "ck_supplier_profiles_related_kind",
@@ -297,10 +305,12 @@ def test_another_tenants_rows_are_invisible_and_cannot_be_written(
                 {"id": row_a},
             )
             assert updated.rowcount == 0
-        # The policy's WITH CHECK refuses a row for another tenant.
-        with pytest.raises(DBAPIError):
+        # The policy's WITH CHECK refuses a row for another tenant. The Party is a
+        # fresh one with no profile, so no unique constraint can be what refuses it.
+        fresh_party_a = _seed_party(admin_url, tenant_a, "Fresh Co")
+        with pytest.raises(DBAPIError, match="row-level security"):
             with conn.begin():
-                _insert(conn, tenant_a, party_a, "SUP-FORGED")
+                _insert(conn, tenant_a, fresh_party_a, "SUP-FORGED")
         with conn.begin():
             _insert(conn, tenant_b, party_b, "SUP-B")
     finally:
@@ -444,3 +454,256 @@ def test_service_on_postgres_maps_errors_and_never_searches_by_tax_number(
             assert secret not in str(raised.value)
         db.rollback()
     engine.dispose()
+
+
+def test_the_full_acl_is_exactly_the_intended_grants(
+    migrated_finance: tuple[str, str],
+) -> None:
+    from importlib import import_module
+
+    migration = import_module(
+        "dotmac_payables.migrations.versions.pa_0008_supplier_profiles"
+    )
+    admin_url, _ = migrated_finance
+    engine = create_engine(admin_url)
+    with engine.connect() as conn:
+        table = {
+            (grantee, privilege)
+            for grantee, privilege in conn.execute(
+                text(
+                    "SELECT CASE a.grantee WHEN 0 THEN 'PUBLIC' "
+                    "ELSE pg_get_userbyid(a.grantee) END, a.privilege_type "
+                    "FROM pg_class c, LATERAL aclexplode(c.relacl) a "
+                    "WHERE c.oid = 'mod_payables.supplier_profiles'::regclass "
+                    "AND a.grantee <> c.relowner"
+                )
+            )
+        }
+        columns = {
+            (column, grantee, privilege)
+            for column, grantee, privilege in conn.execute(
+                text(
+                    "SELECT t.attname, CASE a.grantee WHEN 0 THEN 'PUBLIC' "
+                    "ELSE pg_get_userbyid(a.grantee) END, a.privilege_type "
+                    "FROM pg_attribute t, LATERAL aclexplode(t.attacl) a "
+                    "WHERE t.attrelid = 'mod_payables.supplier_profiles'::regclass "
+                    "AND a.grantee <> (SELECT relowner FROM pg_class "
+                    "WHERE oid = t.attrelid)"
+                )
+            )
+        }
+    engine.dispose()
+    # No other role, no REFERENCES, TRIGGER, DELETE or TRUNCATE, nothing to PUBLIC.
+    assert table == {("app_user", "SELECT"), ("app_user", "INSERT")}
+    assert columns == {
+        (column, "app_user", "UPDATE") for column in migration._UPDATABLE
+    }
+
+
+def test_downgrade_fails_closed_for_a_role_that_cannot_bypass_row_security(
+    migrated_finance: tuple[str, str],
+) -> None:
+    from importlib import import_module
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    from tests.test_accounting_payables_isolation import _superuser_url, _url_for
+
+    admin_url, _ = migrated_finance
+    tenant_a, _ = _seed_tenants(admin_url)
+    party = _seed_party(admin_url, tenant_a)
+    _admin_insert(admin_url, tenant_a, party)
+    migration = import_module(
+        "dotmac_payables.migrations.versions.pa_0008_supplier_profiles"
+    )
+    role = f"a8_probe_{uuid.uuid4().hex[:10]}"
+    super_url = _url_for(_superuser_url(), admin_url.rpartition("/")[2])
+    # AUTOCOMMIT only for the cluster-level role setup; the downgrade attempt runs
+    # in a real transaction so `SET LOCAL ROLE` applies and nothing can persist.
+    setup = create_engine(super_url, isolation_level="AUTOCOMMIT")
+    probe = create_engine(super_url)
+    try:
+        with setup.connect() as conn:
+            conn.execute(text(f"CREATE ROLE {role} NOLOGIN NOBYPASSRLS INHERIT"))
+            conn.execute(text(f"GRANT app_admin TO {role}"))
+        with probe.connect() as conn:
+            transaction = conn.begin()
+            conn.execute(text(f"SET LOCAL ROLE {role}"))
+            # With no tenant set, FORCE RLS shows this role zero rows. Without
+            # `row_security = off` the guard would read "empty" and drop the table
+            # and its data; with it, PostgreSQL errors instead.
+            with Operations.context(MigrationContext.configure(conn)):
+                with pytest.raises(DBAPIError, match="row-level security"):
+                    migration.downgrade()
+            transaction.rollback()
+        with probe.connect() as conn:
+            assert conn.scalar(
+                text("SELECT to_regclass('mod_payables.supplier_profiles')")
+            )
+            assert conn.scalar(text(f"SELECT count(*) FROM {_TABLE}")) == 1  # noqa: S608
+    finally:
+        with setup.connect() as conn:
+            conn.execute(text(f"DROP ROLE IF EXISTS {role}"))
+        setup.dispose()
+        probe.dispose()
+
+
+def test_service_update_path_runs_on_postgres(
+    migrated_finance: tuple[str, str],
+) -> None:
+    from dotmac_payables import service
+    from dotmac_payables.contracts import (
+        NotFound,
+        SupplierKind,
+        SupplierProfileInput,
+    )
+
+    admin_url, app_url = migrated_finance
+    tenant_a, tenant_b = _seed_tenants(admin_url)
+    party = _seed_party(admin_url, tenant_a, "Example Fibre Ltd")
+    scope = TenantScope(tenant_a)
+    tax = "TIN-0000-1234"
+    profile = SupplierProfileInput(
+        code="SUP-001",
+        supplier_kind=SupplierKind.VENDOR,
+        payment_terms_days=30,
+        currency_code="NGN",
+        tax_number=tax,
+        contact_name="Pat Example",
+    )
+    engine = create_engine(app_url)
+
+    def session(tenant: uuid.UUID) -> Session:
+        db = Session(engine)
+        db.execute(
+            text("SELECT set_config('app.current_tenant', :t, true)"),
+            {"t": str(tenant)},
+        )
+        return db
+
+    with session(tenant_a) as db:
+        record = service.create_supplier_profile(
+            db, scope=scope, party_id=party, profile=profile
+        )
+        db.commit()
+    with session(tenant_a) as db:
+        # Revise keeps the stored number when the input has none, on column grants.
+        change = service.revise_supplier_profile(
+            db,
+            scope=scope,
+            profile_id=record.id,
+            profile=SupplierProfileInput(
+                code="SUP-001",
+                supplier_kind=SupplierKind.VENDOR,
+                payment_terms_days=45,
+                currency_code="NGN",
+                contact_name="Pat Example",
+            ),
+        )
+        assert change.changed_fields == ("payment_terms_days",)
+        assert service.set_supplier_active(
+            db, scope=scope, profile_id=record.id, active=False
+        ).changed_fields == ("is_active",)
+        db.commit()
+    with session(tenant_a) as db:
+        got = service.get_supplier_profile(db, scope=scope, profile_id=record.id)
+        assert (got.payment_terms_days, got.is_active) == (45, False)
+        assert got.tax_number_suffix == tax[-4:]
+        assert tax not in repr(got)
+        assert (
+            service.read_supplier_tax_number(db, scope=scope, profile_id=record.id)
+            == tax
+        )
+        cleared = service.revise_supplier_profile(
+            db,
+            scope=scope,
+            profile_id=record.id,
+            profile=SupplierProfileInput(
+                code="SUP-001",
+                supplier_kind=SupplierKind.VENDOR,
+                payment_terms_days=45,
+                currency_code="NGN",
+                contact_name="Pat Example",
+            ),
+            clear_tax_number=True,
+        )
+        assert cleared.changed_fields == ("tax_number",)
+        assert (
+            service.read_supplier_tax_number(db, scope=scope, profile_id=record.id)
+            is None
+        )
+        db.commit()
+    with session(tenant_b) as db:
+        with pytest.raises(NotFound):
+            service.get_supplier_profile(
+                db, scope=TenantScope(tenant_b), profile_id=record.id
+            )
+        with pytest.raises(NotFound):
+            service.read_supplier_tax_number(
+                db, scope=TenantScope(tenant_b), profile_id=record.id
+            )
+    engine.dispose()
+
+
+def test_a_second_revise_waits_for_the_first_and_then_works_on_the_fresh_row(
+    migrated_finance: tuple[str, str],
+) -> None:
+    import threading
+
+    from dotmac_payables import service
+    from dotmac_payables.contracts import SupplierKind, SupplierProfileInput
+
+    admin_url, app_url = migrated_finance
+    tenant_a, _ = _seed_tenants(admin_url)
+    party = _seed_party(admin_url, tenant_a)
+    row_id = _admin_insert(admin_url, tenant_a, party)  # SUP-001, vendor, 30, NGN
+    scope = TenantScope(tenant_a)
+
+    def profile(terms: int) -> SupplierProfileInput:
+        return SupplierProfileInput(
+            code="SUP-001",
+            supplier_kind=SupplierKind.VENDOR,
+            payment_terms_days=terms,
+            currency_code="NGN",
+        )
+
+    engine = create_engine(app_url)
+
+    def session() -> Session:
+        db = Session(engine)
+        db.execute(
+            text("SELECT set_config('app.current_tenant', :t, true)"),
+            {"t": str(tenant_a)},
+        )
+        return db
+
+    first = session()
+    result: dict[str, object] = {}
+    try:
+        first_change = service.revise_supplier_profile(
+            first, scope=scope, profile_id=row_id, profile=profile(45)
+        )
+        assert first_change.changed_fields == ("payment_terms_days",)
+
+        def second() -> None:
+            with session() as db:
+                # Asks for 45, the value the first session is about to commit. A
+                # stale read (30) would report a change; the locked, refreshed row
+                # reports none.
+                result["change"] = service.revise_supplier_profile(
+                    db, scope=scope, profile_id=row_id, profile=profile(45)
+                )
+                db.commit()
+
+        worker = threading.Thread(target=second)
+        worker.start()
+        worker.join(timeout=2)
+        assert worker.is_alive(), "the second revise must wait for the row lock"
+        first.commit()
+        worker.join(timeout=20)
+        assert not worker.is_alive()
+    finally:
+        first.close()
+        engine.dispose()
+    assert result["change"].changed_fields == ()  # type: ignore[attr-defined]
