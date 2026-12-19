@@ -113,6 +113,7 @@ from dotmac_kernel.source_applications import (
     install_source_applications,
     validate_source_application,
 )
+from dotmac_kernel.status_vocabulary import StatusVocabularyRegistry
 from dotmac_kernel.templating import (
     compose_templates,
     install_stylesheets,
@@ -1071,6 +1072,11 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
     app.state.module_registry = registry
     app.state.module_inventory = registry.inventory(disabled)
     app.state.permission_plan = permission_plan
+    # Request-scoped by construction: read through `request.app.state`, never a
+    # process global, so two composed apps in one process keep their own.
+    app.state.status_vocabulary_registry = StatusVocabularyRegistry.from_manifests(
+        manifests
+    )
 
     # FastAPI/Starlette runs the LAST added middleware first — order preserved
     # from the reference app (innermost CSRF → outermost SecurityHeaders).

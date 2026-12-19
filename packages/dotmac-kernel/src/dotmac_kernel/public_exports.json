@@ -1826,6 +1826,24 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.status_vocabulary": {
+      "classification": "supported",
+      "exports": [
+        "DuplicateStatusVocabularyError",
+        "STATUS_TONES",
+        "StatusPresentation",
+        "StatusState",
+        "StatusVocabulariesNotInstalledError",
+        "StatusVocabularyError",
+        "StatusVocabularyRegistry",
+        "StatusVocabularySpec",
+        "UNKNOWN",
+        "UNKNOWN_CODE",
+        "UndeclaredStatusError",
+        "UndeclaredStatusVocabularyError"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.surface_selection": {
       "classification": "supported",
       "exports": [
@@ -1984,6 +2002,7 @@
         "RegisteredWebNavItem",
         "RegisteredWebSurface",
         "ResolvedWebNavItem",
+        "ResolvedWebPage",
         "RouteCompositionError",
         "StaticPackage",
         "SurfaceContext",
@@ -1995,6 +2014,7 @@
         "UnknownFacetError",
         "WebFacetMount",
         "WebNavItem",
+        "WebPage",
         "WebRouteRef",
         "WebSurfaceContribution",
         "WebSurfaceError",
@@ -2400,6 +2420,7 @@
     "dotmac_kernel.settings_shadow",
     "dotmac_kernel.source_applications",
     "dotmac_kernel.source_import",
+    "dotmac_kernel.status_vocabulary",
     "dotmac_kernel.surface_selection",
     "dotmac_kernel.templating",
     "dotmac_kernel.tenancy",

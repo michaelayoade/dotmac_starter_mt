@@ -162,6 +162,10 @@ _RENDER_CASES: dict[str, tuple[dict[str, object], ...]] = {
             "auto_dismiss_ms": 8000,
         },
     ),
+    "status_badge": tuple(
+        {"label": "Status", "tone": tone}
+        for tone in ("neutral", "positive", "info", "warning", "negative")
+    ),
 }
 
 

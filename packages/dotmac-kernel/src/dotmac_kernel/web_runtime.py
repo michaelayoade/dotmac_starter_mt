@@ -34,6 +34,7 @@ from dotmac_kernel.web_surfaces import (
     BrowserSecurityPlane,
     RegisteredWebSurface,
     ResolvedWebNavItem,
+    ResolvedWebPage,
     SurfaceContext,
     WebFacetMount,
     WebSurfaceRegistry,
@@ -113,6 +114,11 @@ def _context(
     party: Party | None = None,
     db: Session | None = None,
 ) -> SurfaceContext:
+    # The route name is the qualified runtime name `mount_web_surfaces` gave the
+    # copied route; Starlette puts the matched route in the scope before any
+    # route dependency runs (also relied on by `current_session_policy`).
+    route_name = getattr(request.scope.get("route"), "name", "")
+    title = surface.pages.get(route_name) if isinstance(route_name, str) else None
     value = SurfaceContext(
         facet=facet.code,
         # Jinja template declaration, not subprocess shell execution.
@@ -129,6 +135,7 @@ def _context(
         landing_path=registry.route_path(request, facet.code, facet.landing_route),
         logout_path=registry.route_path(request, facet.code, facet.logout_route),
         url_prefix=facet.url_prefix,
+        page=ResolvedWebPage(title=title.default) if title is not None else None,
     )
     request.state.surface_context = value
     return value

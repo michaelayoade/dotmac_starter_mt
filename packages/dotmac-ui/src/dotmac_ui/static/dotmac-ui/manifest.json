@@ -1,14 +1,14 @@
 {
   "assets": [
     {
-      "bytes": 43446,
+      "bytes": 45668,
       "path": "dotmac-ui/dotmac-ui-1.css",
-      "sha256": "ab1bd7808d2aadc39b5bec1d5f629e68e0b226afda1b981fa587e1d1be291034"
+      "sha256": "cf033f8d67b2021f73a391b9c4a4374a87ef955d657fcc11390c2a13c517830c"
     }
   ],
   "name": "dotmac-ui",
   "token_count": 192,
   "token_prefix": "--dmui-",
   "ui_contract_version": 1,
-  "version": "0.1.0a9"
+  "version": "0.1.0a9+dev"
 }

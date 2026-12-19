@@ -32,6 +32,7 @@ from dotmac_kernel.web_surfaces import (
     UnknownFacetError,
     WebFacetMount,
     WebNavItem,
+    WebPage,
     WebRouteRef,
     WebSurfaceContribution,
     WebSurfaceError,
@@ -761,3 +762,129 @@ def test_a_tenant_profile_with_admission_is_accepted_and_enforced(
         assert client.get("/ops/console/home").json() == {"ok": True}
 
     assert asked == ["ops.access", "ops.access"]
+
+
+# ── Declared pages: one name per route, nav derives from it ────────────────
+
+
+def _pages_router() -> APIRouter:
+    router = APIRouter(prefix="/things")
+
+    @router.get("", name="index")
+    def index() -> dict[str, bool]:
+        return {"ok": True}
+
+    @router.get("/other", name="other")
+    def other() -> dict[str, bool]:
+        return {"ok": True}
+
+    @router.post("/save", name="save")
+    def save() -> dict[str, bool]:
+        return {"ok": True}
+
+    return router
+
+
+def _pages_manifest(code: str = "things", **surface: object) -> ModuleManifest:
+    return ModuleManifest(
+        code=code,
+        version="1.0.0",
+        web_surfaces=(_surface(_pages_router(), **surface),),
+    )
+
+
+def _page(route: str, title: str) -> WebPage:
+    return WebPage(route, LocalizedText(f"things.{route}.title", title))
+
+
+def test_nav_label_is_derived_from_the_declared_page() -> None:
+    nav = WebNavItem(code="things", region="primary", label=None, route_name="index")
+    registry = _registry(
+        _pages_manifest(pages=(_page("index", "Things"),), navigation=(nav,))
+    )
+
+    assert registry.surfaces[0].navigation[0].label.default == "Things"
+    qualified = qualified_route_name("staff_admin", "things", "console", "index")
+    assert registry.surfaces[0].pages[qualified].default == "Things"
+
+
+def test_a_page_may_name_a_route_with_path_parameters() -> None:
+    router = APIRouter(prefix="/things")
+
+    @router.get("/{thing_id}", name="detail")
+    def detail(thing_id: str) -> dict[str, str]:
+        return {"id": thing_id}
+
+    manifest = ModuleManifest(
+        code="things",
+        version="1.0.0",
+        web_surfaces=(_surface(router, pages=(_page("detail", "Thing"),)),),
+    )
+
+    assert _registry(manifest).surfaces[0].pages
+
+
+@pytest.mark.parametrize(
+    ("pages", "message"),
+    [
+        ((_page("missing", "Missing"),), "missing route"),
+        ((_page("save", "Save"),), "not a GET route"),
+        (
+            (_page("index", "Things"), _page("index", "Things again")),
+            "two pages",
+        ),
+        (
+            (_page("index", "Things"), _page("other", "things")),
+            "same title",
+        ),
+        (
+            (
+                _page("index", "Things"),
+                WebPage("other", LocalizedText("things.index.title", "Others")),
+            ),
+            "same title",
+        ),
+    ],
+)
+def test_incoherent_page_declarations_are_refused(
+    pages: tuple[WebPage, ...], message: str
+) -> None:
+    from dotmac_kernel.web_surfaces import RouteCompositionError
+
+    with pytest.raises(RouteCompositionError, match=message):
+        _registry(_pages_manifest(pages=pages))
+
+
+def test_a_label_less_nav_item_needs_a_page() -> None:
+    from dotmac_kernel.web_surfaces import RouteCompositionError
+
+    nav = WebNavItem(code="things", region="primary", label=None, route_name="index")
+    with pytest.raises(RouteCompositionError, match="no label"):
+        _registry(_pages_manifest(navigation=(nav,)))
+
+
+def test_a_nav_label_on_a_declared_page_is_refused() -> None:
+    from dotmac_kernel.web_surfaces import RouteCompositionError
+
+    nav = WebNavItem(
+        code="things",
+        region="primary",
+        label=LocalizedText("things.nav", "Things"),
+        route_name="index",
+    )
+    with pytest.raises(RouteCompositionError, match="declare the name once"):
+        _registry(_pages_manifest(pages=(_page("index", "Things"),), navigation=(nav,)))
+
+
+def test_two_surfaces_in_one_facet_cannot_share_a_page_title() -> None:
+    from dotmac_kernel.web_surfaces import RouteCompositionError
+
+    first = _pages_manifest("first", pages=(_page("index", "Things"),))
+    second = _pages_manifest("second", pages=(_page("index", "THINGS"),))
+    with pytest.raises(RouteCompositionError, match="same title"):
+        WebSurfaceRegistry(
+            manifests=(first, second),
+            facets=(_facet(),),
+            authentication_profiles=(_profile(),),
+            ui_contract_version=1,
+        )
