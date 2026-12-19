@@ -23,6 +23,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -1139,6 +1140,208 @@ class TaxDeterminationDependency(Base):
     minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class HistoricalTaxTransaction(Base):
+    """One tax row of an earlier system, kept as recorded. Evidence only.
+
+    The PostgreSQL-only text, currency and totals checks live in tx_0006; this
+    mapping carries the portable ones so unit databases can create the table.
+    """
+
+    __tablename__ = "historical_tax_transactions"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "id", name="uq_historical_tax_transactions_tenant_id_id"
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "source_system",
+            "source_record_id",
+            name="uq_historical_tax_transactions_source",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "jurisdiction_id"],
+            [
+                f"{SCHEMA}.tax_jurisdictions.tenant_id",
+                f"{SCHEMA}.tax_jurisdictions.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_historical_tax_transactions_jurisdiction",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "tax_code_id"],
+            [f"{SCHEMA}.tax_codes.tenant_id", f"{SCHEMA}.tax_codes.id"],
+            ondelete="RESTRICT",
+            name="fk_historical_tax_transactions_code",
+        ),
+        CheckConstraint(
+            "direction IN ('output','input','withholding_payable',"
+            "'withholding_receivable','other_evidence')",
+            name="ck_historical_tax_transactions_direction",
+        ),
+        CheckConstraint(
+            "exchange_rate IS NULL OR exchange_rate > 0",
+            name="ck_historical_tax_transactions_exchange_rate",
+        ),
+        Index(
+            "ix_historical_tax_transactions_jurisdiction_date",
+            "tenant_id",
+            "jurisdiction_id",
+            "occurred_on",
+        ),
+        Index(
+            "ix_historical_tax_transactions_code_date",
+            "tenant_id",
+            "tax_code_id",
+            "occurred_on",
+        ),
+        Index(
+            "ix_historical_tax_transactions_document",
+            "tenant_id",
+            "document_kind",
+            "document_ref",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    source_system: Mapped[str] = mapped_column(String(80), nullable=False)
+    source_record_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    jurisdiction_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    tax_code_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    occurred_on: Mapped[date] = mapped_column(Date, nullable=False)
+    direction: Mapped[str] = mapped_column(String(24), nullable=False)
+    recognition_basis_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    source_type_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    document_kind: Mapped[str] = mapped_column(String(80), nullable=False)
+    document_ref: Mapped[str] = mapped_column(String(240), nullable=False)
+    document_line_ref: Mapped[str | None] = mapped_column(String(240))
+    document_number: Mapped[str | None] = mapped_column(String(120))
+    journal_ref: Mapped[str | None] = mapped_column(String(240))
+    counterparty_kind: Mapped[str | None] = mapped_column(String(80))
+    counterparty_ref: Mapped[str | None] = mapped_column(String(240))
+    counterparty_name: Mapped[str | None] = mapped_column(String(240))
+    counterparty_tax_number: Mapped[str | None] = mapped_column(String(80))
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False)
+    base_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    tax_rate: Mapped[Decimal] = mapped_column(RATE, nullable=False)
+    tax_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    recoverable_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    non_recoverable_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
+    reporting_currency_code: Mapped[str] = mapped_column(String(3), nullable=False)
+    reporting_base_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    reporting_tax_amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    source_period_ref: Mapped[str | None] = mapped_column(String(240))
+    source_return_ref: Mapped[str | None] = mapped_column(String(240))
+    source_return_box: Mapped[str | None] = mapped_column(String(80))
+    source_marked_reported: Mapped[bool | None] = mapped_column(Boolean)
+    source_recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class HistoricalTaxFiling(Base):
+    """One return of an earlier system, or one period that had no return."""
+
+    __tablename__ = "historical_tax_filings"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "id", name="uq_historical_tax_filings_tenant_id_id"
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "source_system",
+            "source_record_id",
+            name="uq_historical_tax_filings_source",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "jurisdiction_id"],
+            [
+                f"{SCHEMA}.tax_jurisdictions.tenant_id",
+                f"{SCHEMA}.tax_jurisdictions.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_historical_tax_filings_jurisdiction",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "amends_filing_id"],
+            [
+                f"{SCHEMA}.historical_tax_filings.tenant_id",
+                f"{SCHEMA}.historical_tax_filings.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_historical_tax_filings_amends",
+        ),
+        CheckConstraint(
+            "period_end >= period_start", name="ck_historical_tax_filings_period"
+        ),
+        CheckConstraint(
+            "state IN ('open','filed','closed')",
+            name="ck_historical_tax_filings_state",
+        ),
+        CheckConstraint(
+            "amends_filing_id IS NULL OR amends_filing_id <> id",
+            name="ck_historical_tax_filings_not_self_amending",
+        ),
+        Index(
+            "ix_historical_tax_filings_period",
+            "tenant_id",
+            "jurisdiction_id",
+            "period_start",
+            "period_end",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    source_system: Mapped[str] = mapped_column(String(80), nullable=False)
+    source_record_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_period_ref: Mapped[str | None] = mapped_column(String(240))
+    source_return_ref: Mapped[str | None] = mapped_column(String(240))
+    jurisdiction_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    period_label: Mapped[str] = mapped_column(String(120), nullable=False)
+    frequency_code: Mapped[str] = mapped_column(String(40), nullable=False)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
+    due_on: Mapped[date | None] = mapped_column(Date)
+    extended_due_on: Mapped[date | None] = mapped_column(Date)
+    return_kind_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    state: Mapped[str] = mapped_column(String(20), nullable=False)
+    source_state_label: Mapped[str] = mapped_column(String(80), nullable=False)
+    currency_code: Mapped[str | None] = mapped_column(String(3))
+    output_tax: Mapped[Decimal | None] = mapped_column(MONEY)
+    input_tax: Mapped[Decimal | None] = mapped_column(MONEY)
+    net_tax: Mapped[Decimal | None] = mapped_column(MONEY)
+    adjustment: Mapped[Decimal | None] = mapped_column(MONEY)
+    final_amount: Mapped[Decimal | None] = mapped_column(MONEY)
+    box_values: Mapped[dict[str, object] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
+    filed_on: Mapped[date | None] = mapped_column(Date)
+    filed_by_ref: Mapped[str | None] = mapped_column(String(240))
+    filing_reference: Mapped[str | None] = mapped_column(String(240))
+    paid_on: Mapped[date | None] = mapped_column(Date)
+    payment_reference: Mapped[str | None] = mapped_column(String(240))
+    payment_journal_ref: Mapped[str | None] = mapped_column(String(240))
+    amends_filing_id: Mapped[UUID | None] = mapped_column(Uuid())
+    amendment_reason: Mapped[str | None] = mapped_column(String(500))
+    source_recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    imported_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 TENANT_MODELS = (
     TaxAuthority,
     TaxJurisdiction,
@@ -1160,10 +1363,14 @@ TENANT_MODELS = (
     StatutoryReportValue,
     TaxReturn,
     TaxReturnEvent,
+    HistoricalTaxTransaction,
+    HistoricalTaxFiling,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in TENANT_MODELS)
 
 __all__ = [
+    "HistoricalTaxFiling",
+    "HistoricalTaxTransaction",
     "StatutoryReport",
     "StatutoryReportBox",
     "StatutoryReportDefinition",
