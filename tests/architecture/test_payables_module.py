@@ -13,6 +13,7 @@ from dotmac_payables.manifest import module
 ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = ROOT / "migrations/versions/pa_0001_payables.py"
 SEVENTH_MIGRATION = ROOT / "migrations/versions/pa_0007_separation_policy.py"
+EIGHTH_MIGRATION = ROOT / "migrations/versions/pa_0008_supplier_profiles.py"
 SIXTH_MIGRATION = ROOT / "migrations/versions/pa_0006_tax_release_hist_credit.py"
 FIFTH_MIGRATION = ROOT / "migrations/versions/pa_0005_reversal_settled_history.py"
 FOURTH_MIGRATION = ROOT / "migrations/versions/pa_0004_supplier_payments.py"
@@ -31,6 +32,7 @@ _LATER_MIGRATION_TABLES = {
     "historical_credit_settlements",
     "credit_note_tax_splits",
     "credit_application_tax_releases",
+    "supplier_profiles",
 }
 SECOND_MIGRATION = ROOT / "migrations/versions/pa_0002_optional_supplier_doc.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -140,7 +142,7 @@ def test_payables_lineage_loads_as_one_alembic_head() -> None:
     config.set_main_option("script_location", str(ROOT / "migrations"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["pa_0007_separation_policy"]
+    assert scripts.get_heads() == ["pa_0008_supplier_profiles"]
     assert scripts.get_bases() == ["pa_0001_payables"]
 
 
@@ -312,3 +314,191 @@ def test_a7_downgrade_locks_the_table_before_the_relaxed_row_check() -> None:
     assert down.index("SHARE ROW EXCLUSIVE MODE") < down.index(
         "WHERE NOT separation_enforced"
     )
+
+
+# --- a8: supplier profiles (pa_0008) -----------------------------------------------
+
+_IMMUTABLE_PROFILE_COLUMNS = {"id", "tenant_id", "party_id", "created_at"}
+_FORBIDDEN_PROFILE_COLUMN_WORDS = ("bank", "account_number", "iban", "email", "phone")
+
+
+def _a8_migration():
+    from importlib import import_module
+
+    return import_module(
+        "dotmac_payables.migrations.versions.pa_0008_supplier_profiles"
+    )
+
+
+def test_a8_declares_and_proves_the_party_requirement_before_any_ddl() -> None:
+    source = EIGHTH_MIGRATION.read_text(encoding="utf-8")
+    assert 'down_revision = "pa_0007_separation_policy"' in source
+    assert len("pa_0008_supplier_profiles") <= 32  # alembic_version.version_num
+    assert 'REQUIRES = ("party_person_catalog.v1",)' in source
+    assert "depends_on = resolve_depends_on(REQUIRES)" in source
+    upgrade = source.split("def upgrade")[1].split("def downgrade")[0]
+    # The catalog check runs before the first statement that changes anything.
+    assert upgrade.index("require_prerequisites(op.get_bind(), REQUIRES)") < min(
+        upgrade.index(marker)
+        for marker in ("op.create_table", "op.create_index", "op.execute")
+    )
+    assert "party_person_catalog.v1" in module.requires
+    assert _a8_migration().REQUIRES == ("party_person_catalog.v1",)
+
+
+def test_a8_check_text_in_the_migration_matches_the_model() -> None:
+    migration = _a8_migration()
+    for name in (
+        "SUPPLIER_PROFILE_KIND_CHECK",
+        "SUPPLIER_PROFILE_TERMS_CHECK",
+        "SUPPLIER_PROFILE_CURRENCY_CHECK",
+        "SUPPLIER_PROFILE_CODE_CHECK",
+        "SUPPLIER_PROFILE_RELATED_KIND_CHECK",
+        "SUPPLIER_PROFILE_RELATED_TEXT_CHECK",
+    ):
+        assert getattr(migration, name) == getattr(models, name), name
+    declared = {
+        c.name
+        for c in models.SupplierProfile.__table__.constraints
+        if c.__class__.__name__ == "CheckConstraint"
+    }
+    assert {
+        "ck_supplier_profiles_kind",
+        "ck_supplier_profiles_terms",
+        "ck_supplier_profiles_currency",
+        "ck_supplier_profiles_code",
+        "ck_supplier_profiles_related_kind",
+        "ck_supplier_profiles_related_text",
+    } <= declared
+
+
+def test_a8_profile_holds_no_name_contact_or_bank_column() -> None:
+    columns = set(models.SupplierProfile.__table__.c.keys())
+    for word in _FORBIDDEN_PROFILE_COLUMN_WORDS:
+        assert not [c for c in columns if word in c], word
+    # One writer per fact: the name is read from the Party, never copied.
+    assert not {"name", "display_name", "legal_name", "trading_name"} & columns
+    assert "supplier_id" not in columns
+
+
+def test_a8_profile_key_is_the_composite_party_key_and_ids_are_unique() -> None:
+    table = models.SupplierProfile.__table__
+    fks = {
+        tuple(e.target_fullname for e in constraint.elements): constraint.ondelete
+        for constraint in table.foreign_key_constraints
+    }
+    assert fks[("parties.tenant_id", "parties.id")] == "RESTRICT"
+    uniques = {
+        tuple(column.name for column in constraint.columns)
+        for constraint in table.constraints
+        if constraint.__class__.__name__ == "UniqueConstraint"
+    }
+    assert {("tenant_id", "id"), ("tenant_id", "party_id"), ("tenant_id", "code")} <= (
+        uniques
+    )
+    # The tax-number index must stay non-unique: duplicates are reported.
+    tax_index = next(
+        i for i in table.indexes if i.name == "ix_supplier_profiles_tenant_tax_number"
+    )
+    assert tax_index.unique is False
+
+
+def test_a8_grants_are_column_level_with_no_delete_and_nothing_to_public() -> None:
+    migration = _a8_migration()
+    source = EIGHTH_MIGRATION.read_text(encoding="utf-8")
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "_tenant_isolation" in source
+    grant_lines = [line for line in source.splitlines() if "GRANT " in line]
+    assert grant_lines
+    for line in grant_lines:
+        assert "PUBLIC" not in line.upper()
+        assert "DELETE" not in line.upper()
+        assert "TRUNCATE" not in line.upper()
+    updatable = set(migration._UPDATABLE)
+    assert not (updatable & _IMMUTABLE_PROFILE_COLUMNS)
+    all_columns = set(models.SupplierProfile.__table__.c.keys())
+    assert updatable == all_columns - _IMMUTABLE_PROFILE_COLUMNS
+
+
+def test_a8_downgrade_locks_then_refuses_once_a_profile_exists() -> None:
+    down = EIGHTH_MIGRATION.read_text(encoding="utf-8").split("def downgrade")[1]
+    assert down.index("ACCESS EXCLUSIVE MODE") < down.index("SELECT EXISTS")
+    assert "supplier profiles require forward correction" in down
+    assert "RuntimeError" in down
+
+
+def test_a8_service_reads_the_supplier_name_from_the_party_display_name_only() -> None:
+    # The declared requirement proves `parties` and `party_persons`, NOT
+    # `party_organizations`, so nothing in the package may read the organisation
+    # table or its model.
+    combined = "\n".join(
+        path.read_text(encoding="utf-8") for path in ROOT.rglob("*.py")
+    )
+    assert "PartyOrganization" not in combined
+    assert "party_organizations" not in combined
+    source = Path(inspect.getfile(service)).read_text(encoding="utf-8")
+    assert "Party.display_name" in source
+
+
+def test_a8_service_never_commits_and_never_chains_the_database_error() -> None:
+    source = Path(inspect.getfile(service)).read_text(encoding="utf-8")
+    block = source.split("# --- supplier profiles (a8)")[1].split("\n__all__ = [")[0]
+    # PostgreSQL's detail text can carry row values, so the cause is dropped.
+    assert "from None" in block
+    assert "from exc" not in block
+    assert "dotmac_kernel.db" not in block
+
+
+def test_a8_postgres_only_checks_are_on_the_model_for_postgresql_only() -> None:
+    # Convention shared with billing and integration: the real PostgreSQL rule is
+    # written once, the model shows it, and SQLite fixtures skip it.
+    checks = {
+        c.name: c
+        for c in models.SupplierProfile.__table__.constraints
+        if c.__class__.__name__ == "CheckConstraint"
+    }
+    for name in ("ck_supplier_profiles_code", "ck_supplier_profiles_currency"):
+        gate = checks[name]._ddl_if
+        assert gate is not None and gate.dialect == "postgresql", name
+    # The portable checks stay unconditional.
+    assert checks["ck_supplier_profiles_kind"]._ddl_if is None
+    assert models.SUPPLIER_PROFILE_CURRENCY_CHECK == "currency_code ~ '^[A-Z]{3}$'"
+
+
+def test_a8_code_check_strips_exactly_what_python_strip_removes() -> None:
+    check = models.SUPPLIER_PROFILE_CODE_CHECK
+    assert "\\v" not in check  # PostgreSQL would read it as the letter v
+    start = check.index("E' ") + 3
+    chars = check[start : check.index("')", start)]
+    escaped = {int(h, 16) for h in chars.split("\\u")[1:]}
+    assert all(len(h) == 4 for h in chars.split("\\u")[1:])
+    stripped = {c for c in range(0x110000) if chr(c).isspace()} | {0x20}
+    assert escaped | {0x20} == stripped
+
+
+def test_a8_grants_start_from_nothing_and_downgrade_fails_closed() -> None:
+    source = EIGHTH_MIGRATION.read_text(encoding="utf-8")
+    upgrade = source.split("def upgrade")[1].split("def downgrade")[0]
+    assert "REVOKE ALL ON {_QUALIFIED} FROM PUBLIC, app_user" in upgrade
+    assert upgrade.index("REVOKE ALL") < upgrade.index("GRANT SELECT, INSERT")
+    down = source.split("def downgrade")[1]
+    assert "set_config('row_security', 'off', true)" in down
+    assert down.index("row_security") < down.index("LOCK TABLE")
+
+
+def test_a8_records_hide_every_personal_field_from_repr() -> None:
+    from dataclasses import fields
+
+    from dotmac_payables import contracts
+
+    hidden = {
+        "tax_number",
+        "registration_number",
+        "related_party_relationship",
+        "contact_name",
+        "billing_address",
+        "remittance_address",
+    }
+    for cls in (contracts.SupplierProfileInput, contracts.SupplierProfileRecord):
+        shown = {f.name for f in fields(cls) if f.repr}
+        assert not (hidden & shown), cls

@@ -39,9 +39,15 @@ from dotmac_payables.contracts import (
     PayablesError,
     RecognizeApprovedInvoice,
     SettlementObservationInput,
+    SupplierKind,
     SupplierPaymentAllocationInput,
     SupplierPaymentStatus,
     SupplierPaymentWithholdingInput,
+    SupplierProfileChange,
+    SupplierProfileInput,
+    SupplierProfilePage,
+    SupplierProfileRecord,
+    SupplierProfileSummary,
     deferred_tax_release,
 )
 from dotmac_payables.manifest import module
@@ -68,6 +74,7 @@ from dotmac_payables.models import (
     SupplierPaymentAllocation,
     SupplierPaymentTaxRelease,
     SupplierPaymentWithholding,
+    SupplierProfile,
     TaxDeferralPolicy,
 )
 from dotmac_payables.service import (
@@ -88,22 +95,29 @@ from dotmac_payables.service import (
     create_credit_note,
     create_invoice,
     create_supplier_payment,
+    create_supplier_profile,
     credit_application_tax_releases,
     declare_tax_deferral,
+    get_supplier_profile,
     invoice_deferred_tax_position,
+    list_supplier_profiles,
+    read_supplier_tax_number,
     recognize_approved_invoice,
     record_accounting_receipt,
     record_settlement,
     record_supplier_payment,
     reverse_supplier_payment,
+    revise_supplier_profile,
+    set_supplier_active,
     submit_credit_note,
     submit_invoice,
     supplier_liability_balance,
+    supplier_ref_for,
     void_credit_note,
     void_invoice,
 )
 
-__version__ = "0.1.0a7"
+__version__ = "0.1.0a8"
 
 __all__ = [
     "CreditApplicationTaxRelease",
@@ -203,4 +217,18 @@ __all__ = [
     "versions_dir",
     "void_credit_note",
     "void_invoice",
+    "SupplierKind",
+    "SupplierProfile",
+    "SupplierProfileChange",
+    "SupplierProfileInput",
+    "SupplierProfilePage",
+    "SupplierProfileRecord",
+    "SupplierProfileSummary",
+    "create_supplier_profile",
+    "get_supplier_profile",
+    "list_supplier_profiles",
+    "read_supplier_tax_number",
+    "revise_supplier_profile",
+    "set_supplier_active",
+    "supplier_ref_for",
 ]

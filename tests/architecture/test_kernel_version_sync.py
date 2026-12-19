@@ -865,6 +865,11 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
         "packages/dotmac-kernel/src/dotmac_kernel/settings_resolver.py::resolve_strict",
         "packages/dotmac-kernel/src/dotmac_kernel/jobs.py",
     ),
+    # Historical admission imports `dotmac_kernel.semantic_encoding`, first
+    # published in a103; supplier profiles use a98's savepoint API.
+    "dotmac-payables": (
+        "packages/dotmac-kernel/src/dotmac_kernel/semantic_encoding.py",
+    ),
 }
 
 

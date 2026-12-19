@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, fields
+from dataclasses import field as dc_field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Protocol
@@ -1125,4 +1126,116 @@ __all__ += [
     "HistoricalTaxDeferralRelease",
     "HistoricalTaxDeferralVerifier",
     "deferred_tax_release",
+]
+
+
+class SupplierKind(enum.StrEnum):
+    VENDOR = "vendor"
+    CONTRACTOR = "contractor"
+    SERVICE_PROVIDER = "service_provider"
+    UTILITY = "utility"
+    GOVERNMENT = "government"
+    RELATED_PARTY = "related_party"
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierProfileInput:
+    """The editable facts of a supplier profile (a8).
+
+    The supplier's name, contact points and bank details are deliberately absent:
+    Party and the payee owner write those. ``tax_number``, ``contact_name`` and the
+    addresses are personal data for a sole trader, so they stay out of ``repr``.
+    """
+
+    code: str
+    supplier_kind: SupplierKind | str
+    payment_terms_days: int
+    currency_code: str
+    tax_number: str | None = dc_field(default=None, repr=False)
+    registration_number: str | None = dc_field(default=None, repr=False)
+    withholding_applicable: bool = False
+    withholding_tax_code_ref: str | None = None
+    default_tax_code_ref: str | None = None
+    default_expense_account_ref: str | None = None
+    default_liability_account_ref: str | None = None
+    is_related_party: bool = False
+    related_party_relationship: str | None = dc_field(default=None, repr=False)
+    contact_name: str | None = dc_field(default=None, repr=False)
+    billing_address: str | None = dc_field(default=None, repr=False)
+    remittance_address: str | None = dc_field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierProfileSummary:
+    """One list row: no contact name, address or registration number."""
+
+    id: UUID
+    party_id: UUID
+    display_name: str
+    code: str
+    supplier_kind: str
+    payment_terms_days: int
+    currency_code: str
+    withholding_applicable: bool
+    is_related_party: bool
+    is_active: bool
+    has_tax_number: bool
+    tax_number_suffix: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierProfileRecord:
+    """One supplier profile. The tax number is masked here, never in full."""
+
+    id: UUID
+    party_id: UUID
+    display_name: str
+    party_type: str
+    code: str
+    supplier_kind: str
+    payment_terms_days: int
+    currency_code: str
+    withholding_applicable: bool
+    withholding_tax_code_ref: str | None
+    default_tax_code_ref: str | None
+    default_expense_account_ref: str | None
+    default_liability_account_ref: str | None
+    is_related_party: bool
+    related_party_relationship: str | None = dc_field(repr=False)
+    is_active: bool
+    has_tax_number: bool
+    tax_number_suffix: str | None
+    registration_number: str | None = dc_field(default=None, repr=False)
+    contact_name: str | None = dc_field(default=None, repr=False)
+    billing_address: str | None = dc_field(default=None, repr=False)
+    remittance_address: str | None = dc_field(default=None, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierProfilePage:
+    items: tuple[SupplierProfileSummary, ...]
+    total: int
+    limit: int
+    offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierProfileChange:
+    """The NAMES of the fields a command changed, never their values.
+
+    The caller writes the audit event from this; a value in it could leak a tax
+    number into a log.
+    """
+
+    profile_id: UUID
+    changed_fields: tuple[str, ...]
+
+
+__all__ += [
+    "SupplierKind",
+    "SupplierProfileChange",
+    "SupplierProfileInput",
+    "SupplierProfilePage",
+    "SupplierProfileRecord",
+    "SupplierProfileSummary",
 ]
