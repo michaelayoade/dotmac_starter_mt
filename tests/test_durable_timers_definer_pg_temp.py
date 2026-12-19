@@ -711,11 +711,23 @@ def test_negative_control_removing_a_pin_turns_the_checks_red(
             # The catalog checks go red ...
             assert _catalog_problems(_rows(head_db), 2) != []
             # ... and so does the very protection check used by P1 and P2.
-            with pytest.raises(AssertionError):
+            with pytest.raises(AssertionError, match="hostile code ran as the owner"):
                 _hijack_check(head_db, plane, fn, expect_hijack=False)
         finally:
             with admin.connect() as conn:
                 conn.execute(text(upgrade_sql))
+                # The hijack grants the online role read rights it must not
+                # have; revoke them so later cases start from clean grants.
+                tables = list(FORBIDDEN_TABLES[plane])
+                if plane == "platform":
+                    tables.append("job_states")
+                for table in tables:
+                    conn.execute(
+                        text(
+                            f"REVOKE ALL ON mod_timers.{table} "
+                            f"FROM {PLANE_ROLE[plane]}"
+                        )
+                    )
         assert _catalog_problems(_rows(head_db), 2) == []
     finally:
         admin.dispose()

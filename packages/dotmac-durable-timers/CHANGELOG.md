@@ -14,6 +14,8 @@ immutable.
   unpinned or if owner, privileges or bodies moved. It works from the catalog,
   so it is correct for any plane selection, and it needs no new Kernel revision:
   the Kernel floor stays `>=0.1.0a111`.
+- Run the migration as `app_admin`, a role that inherits it, or a superuser;
+  any other role fails with a PostgreSQL ownership error.
 - Downgrade restores the previous, weaker setting; production is build-forward.
 - Existing adopters moving to a4 must run the new revision; the `durable_timers`
   migration head becomes `dt_0004_definer_pg_temp`.
