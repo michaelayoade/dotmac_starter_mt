@@ -1108,9 +1108,9 @@ def test_a_non_app_admin_owner_migrates_and_behaviour_is_identical(
 
         outcome_before = _tenant_withdrawal_outcome(db, before_request)
         assert outcome_before[0] == "42501", outcome_before
-        assert "only the database withdrawal operation" in outcome_before[1], (
-            outcome_before
-        )
+        assert (
+            "only the database withdrawal operation" in outcome_before[1]
+        ), outcome_before
 
         with superuser.connect() as conn:
             transaction = conn.begin()
