@@ -5,17 +5,20 @@
 - Add tx_0006: two append-only evidence tables, `historical_tax_transactions`
   (one row per source tax row) and `historical_tax_filings` (one row per source
   return, plus one row for each period that has no return). Forced RLS; the
-  application role holds SELECT only (no INSERT, UPDATE, DELETE or TRUNCATE) and
-  every UPDATE or DELETE is refused for every role by `protect_tax_evidence`.
+  application role holds SELECT only (no INSERT, UPDATE, DELETE or TRUNCATE; any
+  wider default is revoked first) and every UPDATE, DELETE and TRUNCATE is refused
+  for every role, the owner included, by `protect_tax_evidence`.
   Rows enter through the migration/import role only. No SECURITY DEFINER
-  function, no PUBLIC grant, no link to any journal table. Downgrade refuses
-  when any row exists.
+  function, no PUBLIC grant, no link to any journal table. Downgrade locks both
+  tables and the tables they reference before it looks, then refuses when any row
+  exists, so an import still open is seen rather than destroyed.
 - History is evidence only: nothing posts to a ledger or touches a live tax
   position. `recognition_basis_code` is stored exactly as the source wrote it.
   Direction is stored as given: the importer, not the database, derives
   withholding direction from the source document type and never from an amount
   sign; negative amounts are accepted. `return_kind_code` is empty or matches
-  `^[a-z0-9]+(_[a-z0-9]+)*$` (database check). A filing never amends itself, and
+  `^[a-z0-9]+(_[a-z0-9]+)*$` (database check). A filing with totals may have no
+  box values; when present they are a JSON object. A filing never amends itself, and
   an amended filing must already exist, so an importer inserts the original
   first.
 - Add read-only `list_historical_tax_transactions`, `summarize_historical_tax`,

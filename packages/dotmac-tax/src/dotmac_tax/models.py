@@ -1143,8 +1143,8 @@ class TaxDeterminationDependency(Base):
 class HistoricalTaxTransaction(Base):
     """One tax row of an earlier system, kept as recorded. Evidence only.
 
-    The PostgreSQL-only text, currency and totals checks live in tx_0006; this
-    mapping carries the portable ones so unit databases can create the table.
+    The text and currency checks use PostgreSQL syntax, so they are declared
+    with `ddl_if(dialect="postgresql")`; SQLite metadata builds skip them.
     """
 
     __tablename__ = "historical_tax_transactions"
@@ -1182,6 +1182,17 @@ class HistoricalTaxTransaction(Base):
             "exchange_rate IS NULL OR exchange_rate > 0",
             name="ck_historical_tax_transactions_exchange_rate",
         ),
+        CheckConstraint(
+            "btrim(source_system) <> '' AND btrim(source_record_id) <> '' "
+            "AND btrim(recognition_basis_code) <> '' "
+            "AND btrim(source_type_label) <> '' "
+            "AND btrim(document_kind) <> '' AND btrim(document_ref) <> ''",
+            name="ck_historical_tax_transactions_text",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "currency_code ~ '^[A-Z]{3}$' AND reporting_currency_code ~ '^[A-Z]{3}$'",
+            name="ck_historical_tax_transactions_currency",
+        ).ddl_if(dialect="postgresql"),
         Index(
             "ix_historical_tax_transactions_jurisdiction_date",
             "tenant_id",
@@ -1289,6 +1300,30 @@ class HistoricalTaxFiling(Base):
             "amends_filing_id IS NULL OR amends_filing_id <> id",
             name="ck_historical_tax_filings_not_self_amending",
         ),
+        CheckConstraint(
+            "return_kind_code = '' OR return_kind_code ~ '^[a-z0-9]+(_[a-z0-9]+)*$'",
+            name="ck_historical_tax_filings_return_kind",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "(currency_code IS NULL AND output_tax IS NULL AND input_tax IS NULL "
+            "AND net_tax IS NULL AND adjustment IS NULL AND final_amount IS NULL "
+            "AND box_values IS NULL) "
+            "OR (return_kind_code <> '' AND currency_code ~ '^[A-Z]{3}$' "
+            "AND output_tax IS NOT NULL AND input_tax IS NOT NULL "
+            "AND net_tax IS NOT NULL AND adjustment IS NOT NULL "
+            "AND final_amount IS NOT NULL)",
+            name="ck_historical_tax_filings_totals",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "box_values IS NULL OR json_typeof(box_values) = 'object'",
+            name="ck_historical_tax_filings_box_values",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "btrim(source_system) <> '' AND btrim(source_record_id) <> '' "
+            "AND btrim(period_label) <> '' AND btrim(frequency_code) <> '' "
+            "AND btrim(source_state_label) <> ''",
+            name="ck_historical_tax_filings_text",
+        ).ddl_if(dialect="postgresql"),
         Index(
             "ix_historical_tax_filings_period",
             "tenant_id",

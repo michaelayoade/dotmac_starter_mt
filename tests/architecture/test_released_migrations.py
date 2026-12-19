@@ -9836,7 +9836,7 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # `cl_0002` adds the per-account access hold (a3); editable until a3 is tagged.
     "dotmac-collections": frozenset(),
     "dotmac-fulfillment": frozenset(),
-    # `tx_0006` (append-only historical tax tables) is a8's, editable until a8 is tagged.
+    # `tx_0006` (append-only historical tax tables) is a8's; editable until tagged.
     "dotmac-tax": frozenset({"tx_0006_historical_tax.py"}),
     "dotmac-service-catalog": frozenset(),
     "dotmac-customers": frozenset(),

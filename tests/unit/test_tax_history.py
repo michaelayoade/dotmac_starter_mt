@@ -79,6 +79,8 @@ def _transaction(
     amount: str = "100.000000",
     tax_number: str | None = None,
     name: str | None = None,
+    reporting_currency: str = "NGN",
+    reporting_amount: str | None = None,
 ) -> HistoricalTaxTransaction:
     """Every NOT NULL column filled, as the real schema requires."""
 
@@ -101,9 +103,10 @@ def _transaction(
         tax_amount=Decimal(amount) * Decimal("0.075"),
         recoverable_amount=Decimal("0"),
         non_recoverable_amount=Decimal(amount) * Decimal("0.075"),
-        reporting_currency_code="NGN",
-        reporting_base_amount=Decimal(amount),
-        reporting_tax_amount=Decimal(amount) * Decimal("0.075"),
+        reporting_currency_code=reporting_currency,
+        reporting_base_amount=Decimal(reporting_amount or amount),
+        reporting_tax_amount=Decimal(reporting_amount or amount) * Decimal("0.075"),
+        counterparty_ref="party-77" if name else None,
         counterparty_name=name,
         counterparty_tax_number=tax_number,
         source_recorded_at=RECORDED,
@@ -170,6 +173,11 @@ def test_list_masks_the_number_and_shows_the_name_only_here(db: Session) -> None
     assert by_record["a"].counterparty_name == "Sole Trader"
     assert by_record["b"].counterparty_tax_number_masked is None
     assert FULL_NUMBER not in repr(page)
+    # Printing a row or a page must not show the other party (logs, error reports).
+    for hidden in ("Sole Trader", "****6789", "party-77"):
+        assert hidden not in repr(by_record["a"]), hidden
+        assert hidden not in repr(page), hidden
+    assert by_record["a"].counterparty_name == "Sole Trader"  # still readable
     assert "counterparty_tax_number" not in {
         item.name for item in fields(type(page.items[0]))
     }
@@ -222,6 +230,11 @@ def test_summary_carries_neither_name_nor_number_and_groups_by_month(
     input_row = next(row for row in rows if row.direction == "input")
     assert input_row.base_amount == Decimal("-20")  # negative amounts are kept
     assert len(rows) == 3
+
+    # Reporting-currency totals are carried beside the recorded ones.
+    assert january_output.reporting_currency_code == "NGN"
+    assert january_output.reporting_base_amount == Decimal("150")
+    assert january_output.reporting_tax_amount == Decimal("11.25")
 
     only_input = summarize_historical_tax(
         db, tenant_id=tenant, request=SummarizeHistoricalTaxV1(direction="input")
@@ -405,3 +418,75 @@ def test_filings_list_returns_returns_and_period_only_rows_by_overlap(
     amended = next(item for item in filed.items if item.source_record_id == "r2a")
     assert amended.amends_filing_id == february.id
     assert amended.currency_code is None and amended.final_amount is None
+
+
+def test_summary_keeps_each_reporting_currency_apart(db: Session) -> None:
+    tenant, jurisdiction, code = _scope(db)
+    db.add_all(
+        [
+            _transaction(tenant, jurisdiction, code, record="n", amount="100"),
+            _transaction(
+                tenant,
+                jurisdiction,
+                code,
+                record="u",
+                amount="100",
+                reporting_currency="USD",
+                reporting_amount="0.20",
+            ),
+        ]
+    )
+    db.flush()
+    rows = summarize_historical_tax(
+        db, tenant_id=tenant, request=SummarizeHistoricalTaxV1()
+    )
+    by_currency = {row.reporting_currency_code: row for row in rows}
+    assert set(by_currency) == {"NGN", "USD"}
+    assert by_currency["USD"].reporting_base_amount == Decimal("0.20")
+    assert by_currency["NGN"].reporting_base_amount == Decimal("100")
+
+
+def test_rows_of_a_period_with_no_return_list_on_their_own(db: Session) -> None:
+    tenant, jurisdiction, _ = _scope(db)
+    db.add_all(
+        [
+            _filing(
+                tenant,
+                jurisdiction,
+                record="none",
+                start=date(2026, 1, 1),
+                end=date(2026, 1, 31),
+            ),
+            _filing(
+                tenant,
+                jurisdiction,
+                record="ret",
+                start=date(2026, 2, 1),
+                end=date(2026, 2, 28),
+                kind="sales_tax",
+                state="filed",
+            ),
+        ]
+    )
+    db.flush()
+    period_only = list_historical_tax_filings(
+        db, tenant_id=tenant, request=ListHistoricalTaxFilingsV1(return_kind_code="")
+    )
+    assert [item.source_record_id for item in period_only.items] == ["none"]
+    returned = list_historical_tax_filings(
+        db,
+        tenant_id=tenant,
+        request=ListHistoricalTaxFilingsV1(return_kind_code="sales_tax"),
+    )
+    assert [item.source_record_id for item in returned.items] == ["ret"]
+    # None means no filter; a blank-but-not-empty kind is still refused.
+    assert (
+        len(
+            list_historical_tax_filings(
+                db, tenant_id=tenant, request=ListHistoricalTaxFilingsV1()
+            ).items
+        )
+        == 2
+    )
+    with pytest.raises(ValueError):
+        ListHistoricalTaxFilingsV1(return_kind_code=" ")

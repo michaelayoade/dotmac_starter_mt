@@ -594,6 +594,12 @@ def test_history_migration_spells_every_security_statement_in_full() -> None:
             f"mod_tax.{table} FOR EACH ROW EXECUTE FUNCTION "
             "mod_tax.protect_tax_evidence();"
         ) in compact
+        # TRUNCATE skips row triggers, so each table needs its own statement trigger.
+        assert (
+            "CREATE TRIGGER protect_tax_evidence_truncate BEFORE TRUNCATE ON "
+            f"mod_tax.{table} FOR EACH STATEMENT EXECUTE FUNCTION "
+            "mod_tax.protect_tax_evidence();"
+        ) in compact
 
 
 def test_history_tables_grant_select_only_and_nothing_to_public() -> None:
@@ -602,8 +608,60 @@ def test_history_tables_grant_select_only_and_nothing_to_public() -> None:
     assert sorted(grants) == sorted(
         ("SELECT", f"mod_tax.{table}", "app_user") for table in HISTORY_TABLES
     )
+    for table in HISTORY_TABLES:
+        # A wider default grant must not survive: revoke, then grant SELECT only.
+        revoke = f"REVOKE ALL ON mod_tax.{table} FROM app_user;"
+        grant = f"GRANT SELECT ON mod_tax.{table} TO app_user;"
+        assert revoke in compact
+        assert compact.index(revoke) < compact.index(grant)
     assert "PUBLIC" not in compact
     assert "SECURITY DEFINER" not in compact
+
+
+def test_history_checks_are_declared_on_the_model_and_match_the_migration() -> None:
+    """PostgreSQL-only checks sit on the model with `ddl_if`, same text and names."""
+
+    _, _, tree = _history_source()
+    migration_checks: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "CheckConstraint"
+        ):
+            name = next(k.value.value for k in node.keywords if k.arg == "name")
+            migration_checks[name] = node.args[0].value
+    model_checks = {
+        constraint.name: str(constraint.sqltext)
+        for model in (models.HistoricalTaxTransaction, models.HistoricalTaxFiling)
+        for constraint in model.__table__.constraints
+        if constraint.__class__.__name__ == "CheckConstraint"
+    }
+    assert migration_checks == model_checks
+    postgres_only = {
+        name
+        for name, text in migration_checks.items()
+        if "~" in text or "btrim" in text or "json_typeof" in text
+    }
+    assert postgres_only  # the detector itself must find something
+    from sqlalchemy.dialects import postgresql, sqlite
+    from sqlalchemy.schema import CreateTable
+
+    for model in (models.HistoricalTaxTransaction, models.HistoricalTaxFiling):
+        on_sqlite = str(CreateTable(model.__table__).compile(dialect=sqlite.dialect()))
+        on_postgres = str(
+            CreateTable(model.__table__).compile(dialect=postgresql.dialect())
+        )
+        for name in model.__table__.constraints:
+            if name.name in postgres_only:
+                assert name.name not in on_sqlite, name.name
+                assert name.name in on_postgres, name.name
+
+
+def test_history_totals_do_not_require_box_values() -> None:
+    source, _, _ = _history_source()
+    assert "box_values IS NOT NULL" not in source
+    assert "json_typeof(box_values) = 'object'" in source
 
 
 def test_history_tables_hold_no_proof_column_and_no_ledger_link() -> None:

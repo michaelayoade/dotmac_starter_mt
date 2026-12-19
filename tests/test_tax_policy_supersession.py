@@ -555,6 +555,10 @@ def test_postgres_downgrade_waits_for_concurrent_evidence_before_deciding(
     from alembic import command as alembic_command
 
     tenant_id, _, _, command, _, config, _, app_url = upgraded_policy_database
+    # Step back over the later, empty history migration BEFORE the author session
+    # opens, so this test still proves the tx_0004/tx_0005 admission lock and is
+    # not stopped earlier by tx_0006 waiting on the author's lock on tax_codes.
+    alembic_command.downgrade(config, "tx_0005_tax_dependencies")
     author, author_engine = _online_session(app_url, tenant_id)
     observer, observer_engine = _online_session(app_url, tenant_id)
 

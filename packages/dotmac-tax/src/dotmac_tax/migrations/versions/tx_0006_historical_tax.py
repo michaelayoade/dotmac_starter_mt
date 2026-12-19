@@ -6,8 +6,10 @@ Revises: tx_0005_tax_dependencies
 The two tables hold what an earlier system recorded, unchanged, so that a later
 release can read it. Nothing here posts to a ledger, touches a live tax
 position or links to a journal table. The tenant application role can only
-SELECT; rows enter through the migration/import role (BYPASSRLS owner), and
-every UPDATE or DELETE is refused for every role by `protect_tax_evidence`.
+SELECT; rows enter through the migration/import role (BYPASSRLS owner). Every
+UPDATE, DELETE and TRUNCATE is refused for every role, the owner included, by
+`protect_tax_evidence` (row triggers for the first two, a statement trigger for
+TRUNCATE).
 Each statement is written out in full, with no loop or f-string, so the
 architecture test that matches literal text can read it.
 """
@@ -240,8 +242,12 @@ def upgrade() -> None:
             "OR (return_kind_code <> '' AND currency_code ~ '^[A-Z]{3}$' "
             "AND output_tax IS NOT NULL AND input_tax IS NOT NULL "
             "AND net_tax IS NOT NULL AND adjustment IS NOT NULL "
-            "AND final_amount IS NOT NULL AND box_values IS NOT NULL)",
+            "AND final_amount IS NOT NULL)",
             name="ck_historical_tax_filings_totals",
+        ),
+        sa.CheckConstraint(
+            "box_values IS NULL OR json_typeof(box_values) = 'object'",
+            name="ck_historical_tax_filings_box_values",
         ),
         sa.CheckConstraint(
             "amends_filing_id IS NULL OR amends_filing_id <> id",
@@ -266,13 +272,17 @@ def upgrade() -> None:
         ALTER TABLE mod_tax.historical_tax_transactions ENABLE ROW LEVEL SECURITY;
         ALTER TABLE mod_tax.historical_tax_transactions FORCE ROW LEVEL SECURITY;
         CREATE POLICY historical_tax_transactions_tenant_isolation ON mod_tax.historical_tax_transactions USING (tenant_id = public.app_current_tenant_id()) WITH CHECK (tenant_id = public.app_current_tenant_id());
+        REVOKE ALL ON mod_tax.historical_tax_transactions FROM app_user;
         GRANT SELECT ON mod_tax.historical_tax_transactions TO app_user;
         CREATE TRIGGER protect_tax_evidence BEFORE UPDATE OR DELETE ON mod_tax.historical_tax_transactions FOR EACH ROW EXECUTE FUNCTION mod_tax.protect_tax_evidence();
+        CREATE TRIGGER protect_tax_evidence_truncate BEFORE TRUNCATE ON mod_tax.historical_tax_transactions FOR EACH STATEMENT EXECUTE FUNCTION mod_tax.protect_tax_evidence();
         ALTER TABLE mod_tax.historical_tax_filings ENABLE ROW LEVEL SECURITY;
         ALTER TABLE mod_tax.historical_tax_filings FORCE ROW LEVEL SECURITY;
         CREATE POLICY historical_tax_filings_tenant_isolation ON mod_tax.historical_tax_filings USING (tenant_id = public.app_current_tenant_id()) WITH CHECK (tenant_id = public.app_current_tenant_id());
+        REVOKE ALL ON mod_tax.historical_tax_filings FROM app_user;
         GRANT SELECT ON mod_tax.historical_tax_filings TO app_user;
         CREATE TRIGGER protect_tax_evidence BEFORE UPDATE OR DELETE ON mod_tax.historical_tax_filings FOR EACH ROW EXECUTE FUNCTION mod_tax.protect_tax_evidence();
+        CREATE TRIGGER protect_tax_evidence_truncate BEFORE TRUNCATE ON mod_tax.historical_tax_filings FOR EACH STATEMENT EXECUTE FUNCTION mod_tax.protect_tax_evidence();
     """)
 
     bind.execute(
@@ -283,10 +293,25 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Dropping populated evidence would silently destroy the only copy of the
-    # earlier system's tax record.
+    # earlier system's tax record. Lock first, look second: an import that is
+    # still open must finish (and be seen) before the decision, and the limit
+    # holds until both drops are done. Dropping the tables takes exclusive locks
+    # on the tables they reference, so those are taken here, in one statement.
+    bind = op.get_bind()
+    caller_timeout = bind.execute(
+        sa.text("SELECT current_setting('lock_timeout')")
+    ).scalar_one()
+    caller_row_security = bind.execute(
+        sa.text("SELECT current_setting('row_security')")
+    ).scalar_one()
     op.execute("""
         DO $$
         BEGIN
+            PERFORM set_config('lock_timeout', '5s', true);
+            LOCK TABLE mod_tax.historical_tax_transactions,
+                mod_tax.historical_tax_filings, mod_tax.tax_codes,
+                mod_tax.tax_jurisdictions, public.tenants
+                IN ACCESS EXCLUSIVE MODE;
             PERFORM set_config('row_security', 'off', true);
             IF EXISTS (SELECT 1 FROM mod_tax.historical_tax_transactions)
                 OR EXISTS (SELECT 1 FROM mod_tax.historical_tax_filings) THEN
@@ -296,3 +321,11 @@ def downgrade() -> None:
     """)
     op.drop_table("historical_tax_filings", schema="mod_tax")
     op.drop_table("historical_tax_transactions", schema="mod_tax")
+    bind.execute(
+        sa.text("SELECT set_config('lock_timeout', :previous, true)"),
+        {"previous": caller_timeout},
+    )
+    bind.execute(
+        sa.text("SELECT set_config('row_security', :previous, true)"),
+        {"previous": caller_row_security},
+    )

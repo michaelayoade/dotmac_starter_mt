@@ -8,8 +8,10 @@ hide a missing database rule. Rows are inserted as the migration/import role
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from time import monotonic, sleep
 from uuid import UUID, uuid4
 
 import pytest
@@ -35,6 +37,7 @@ database = migration_helpers.database
 HISTORY_TABLES = ("historical_tax_transactions", "historical_tax_filings")
 FULL_NUMBER = "TIN-123456789"
 RECORDED = datetime(2026, 1, 5, 9, tzinfo=UTC)
+JSON_NULL = object()  # a JSON `null` value, not an SQL NULL
 
 
 @pytest.fixture
@@ -152,7 +155,13 @@ def _insert(connection, table, values):
         for key in values
     )
     params = {
-        key: json.dumps(value) if key == "box_values" and value is not None else value
+        key: (
+            "null"
+            if value is JSON_NULL
+            else json.dumps(value)
+            if key == "box_values" and value is not None
+            else value
+        )
         for key, value in values.items()
     }
     connection.execute(
@@ -160,6 +169,14 @@ def _insert(connection, table, values):
         params,
     )
     return values["id"]
+
+
+def _refused_by(admin, table, values, constraint):
+    """The insert fails, and the named constraint is the rule that refused it."""
+
+    with pytest.raises(DBAPIError) as refused:
+        _as_importer(admin, table, values)
+    assert f'"{constraint}"' in str(refused.value.orig), constraint
 
 
 def _as_importer(admin, table, values):
@@ -196,6 +213,8 @@ def test_application_role_can_only_read_both_tables(history) -> None:
                     "UPDATE",
                     "DELETE",
                     "TRUNCATE",
+                    "REFERENCES",
+                    "TRIGGER",
                 )
             }
             assert held == {
@@ -204,7 +223,18 @@ def test_application_role_can_only_read_both_tables(history) -> None:
                 "UPDATE": False,
                 "DELETE": False,
                 "TRUNCATE": False,
+                "REFERENCES": False,
+                "TRIGGER": False,
             }, table
+            for privilege in ("INSERT", "UPDATE"):
+                assert not connection.execute(
+                    text(
+                        "SELECT has_any_column_privilege('app_user', "
+                        "format('mod_tax.%I', CAST(:table AS text)), "
+                        "CAST(:privilege AS text))"
+                    ),
+                    {"table": table, "privilege": privilege},
+                ).scalar_one(), (table, privilege)
             public = connection.execute(
                 text(
                     "SELECT count(*) FROM information_schema.role_table_grants "
@@ -283,6 +313,8 @@ def test_the_importing_owner_role_cannot_update_or_delete_either(history) -> Non
             "DELETE FROM mod_tax.historical_tax_filings WHERE id = :id",
             {"id": filing_id},
         ),
+        ("TRUNCATE mod_tax.historical_tax_transactions", {}),
+        ("TRUNCATE mod_tax.historical_tax_filings", {}),
     ):
         with pytest.raises(DBAPIError, match="append-only"):
             with admin.begin() as connection:
@@ -375,6 +407,9 @@ def test_reads_through_the_application_role_mask_and_summarize(history) -> None:
         )
         assert page.items[0].counterparty_tax_number_masked == "****6789"
         assert FULL_NUMBER not in repr(page)
+        assert "Sole Trader" not in repr(page)  # printing must not show the party
+        assert "Sole Trader" not in repr(page.items[0])
+        assert page.items[0].counterparty_name == "Sole Trader"
         rows = summarize_historical_tax(
             session, tenant_id=scope[0], request=SummarizeHistoricalTaxV1()
         )
@@ -422,32 +457,34 @@ def test_transaction_checks_and_keys_are_enforced_by_the_database(history) -> No
         )
 
     refused = (
-        {"direction": "refund"},
-        {"recognition_basis_code": "  "},
-        {"document_ref": ""},
-        {"currency_code": "ngn"},
-        {"reporting_currency_code": "NG"},
-        {"exchange_rate": Decimal("0")},
+        ({"direction": "refund"}, "ck_historical_tax_transactions_direction"),
+        ({"recognition_basis_code": "  "}, "ck_historical_tax_transactions_text"),
+        ({"document_ref": ""}, "ck_historical_tax_transactions_text"),
+        ({"currency_code": "ngn"}, "ck_historical_tax_transactions_currency"),
+        ({"reporting_currency_code": "NG"}, "ck_historical_tax_transactions_currency"),
+        (
+            {"exchange_rate": Decimal("0")},
+            "ck_historical_tax_transactions_exchange_rate",
+        ),
         # A tax code or jurisdiction of another tenant.
-        {"tax_code_id": second[2]},
-        {"jurisdiction_id": second[1]},
-        {"tenant_id": uuid4()},
+        ({"tax_code_id": second[2]}, "fk_historical_tax_transactions_code"),
+        ({"jurisdiction_id": second[1]}, "fk_historical_tax_transactions_jurisdiction"),
     )
-    for overrides in refused:
-        with pytest.raises(DBAPIError):
-            _as_importer(
-                admin,
-                "historical_tax_transactions",
-                _transaction_values(first, **overrides),
-            )
-    duplicate = _transaction_values(first, source_record_id="dup")
-    _as_importer(admin, "historical_tax_transactions", duplicate)
-    with pytest.raises(DBAPIError):
-        _as_importer(
+    for overrides, constraint in refused:
+        _refused_by(
             admin,
             "historical_tax_transactions",
-            _transaction_values(first, source_record_id="dup"),
+            _transaction_values(first, **overrides),
+            constraint,
         )
+    duplicate = _transaction_values(first, source_record_id="dup")
+    _as_importer(admin, "historical_tax_transactions", duplicate)
+    _refused_by(
+        admin,
+        "historical_tax_transactions",
+        _transaction_values(first, source_record_id="dup"),
+        "uq_historical_tax_transactions_source",
+    )
     # The same source identity under another tenant is a different row.
     _as_importer(
         admin,
@@ -502,29 +539,153 @@ def test_filing_checks_keys_and_amendment_order_are_enforced(history) -> None:
     )
 
     same_id = uuid4()
+    no_kind = {**totals, "return_kind_code": ""}
     refused = (
-        _filing_values(first, state="paid"),
-        _filing_values(first, period_end=date(2025, 12, 31)),
+        (_filing_values(first, state="paid"), "ck_historical_tax_filings_state"),
+        (
+            _filing_values(first, period_end=date(2025, 12, 31)),
+            "ck_historical_tax_filings_period",
+        ),
         # An amendment must already exist (the original goes in first).
-        _filing_values(first, amends_filing_id=uuid4()),
+        (
+            _filing_values(first, amends_filing_id=uuid4()),
+            "fk_historical_tax_filings_amends",
+        ),
         # A filing cannot amend itself.
-        _filing_values(first, id=same_id, amends_filing_id=same_id),
+        (
+            _filing_values(first, id=same_id, amends_filing_id=same_id),
+            "ck_historical_tax_filings_not_self_amending",
+        ),
         # An amendment cannot point at another tenant's filing.
-        _filing_values(second, amends_filing_id=original),
+        (
+            _filing_values(second, amends_filing_id=original),
+            "fk_historical_tax_filings_amends",
+        ),
         # A spelling difference in the kind would defeat the later block.
-        _filing_values(first, **{**totals, "return_kind_code": "VAT"}),
-        _filing_values(first, **{**totals, "return_kind_code": "sales tax"}),
-        _filing_values(first, **{**totals, "return_kind_code": "sales__tax"}),
+        (
+            _filing_values(first, **{**totals, "return_kind_code": "VAT"}),
+            "ck_historical_tax_filings_return_kind",
+        ),
+        (
+            _filing_values(first, **{**totals, "return_kind_code": "sales tax"}),
+            "ck_historical_tax_filings_return_kind",
+        ),
+        (
+            _filing_values(first, **{**totals, "return_kind_code": "sales__tax"}),
+            "ck_historical_tax_filings_return_kind",
+        ),
         # Totals need a return kind, and are all or none.
-        _filing_values(first, **{**totals, "return_kind_code": ""}),
-        _filing_values(first, **{**totals, "final_amount": None}),
-        _filing_values(first, **{**totals, "currency_code": "ngn"}),
-        _filing_values(first, period_label=" "),
-        _filing_values(first, source_record_id="r1"),
+        (_filing_values(first, **no_kind), "ck_historical_tax_filings_totals"),
+        (
+            _filing_values(first, **{**totals, "final_amount": None}),
+            "ck_historical_tax_filings_totals",
+        ),
+        (
+            _filing_values(first, **{**totals, "currency_code": "ngn"}),
+            "ck_historical_tax_filings_totals",
+        ),
+        # No totals means no box values.
+        (
+            _filing_values(first, box_values={"a": "1"}),
+            "ck_historical_tax_filings_totals",
+        ),
+        # Box values are an object: JSON null and arrays are not.
+        (
+            _filing_values(first, **{**totals, "box_values": JSON_NULL}),
+            "ck_historical_tax_filings_box_values",
+        ),
+        (
+            _filing_values(first, **{**totals, "box_values": [1]}),
+            "ck_historical_tax_filings_box_values",
+        ),
+        (_filing_values(first, period_label=" "), "ck_historical_tax_filings_text"),
+        (
+            _filing_values(first, source_record_id="r1"),
+            "uq_historical_tax_filings_source",
+        ),
     )
-    for values in refused:
-        with pytest.raises(DBAPIError):
-            _as_importer(admin, "historical_tax_filings", values)
+    for values, constraint in refused:
+        _refused_by(admin, "historical_tax_filings", values, constraint)
+
+
+def test_a_filing_with_totals_needs_no_box_values(history) -> None:
+    """The source may have totals and no boxes; the importer must not invent any."""
+
+    admin, _, scopes, _ = history
+    _as_importer(
+        admin,
+        "historical_tax_filings",
+        _filing_values(
+            scopes[0],
+            return_kind_code="sales_tax",
+            currency_code="NGN",
+            output_tax=Decimal("10"),
+            input_tax=Decimal("4"),
+            net_tax=Decimal("6"),
+            adjustment=Decimal("0"),
+            final_amount=Decimal("6"),
+            box_values=None,
+        ),
+    )
+    _as_importer(
+        admin,
+        "historical_tax_filings",
+        _filing_values(
+            scopes[0],
+            return_kind_code="sales_tax",
+            currency_code="NGN",
+            output_tax=Decimal("1"),
+            input_tax=Decimal("1"),
+            net_tax=Decimal("0"),
+            adjustment=Decimal("0"),
+            final_amount=Decimal("0"),
+            box_values={},
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("table", "values"),
+    (
+        ("historical_tax_transactions", _transaction_values),
+        ("historical_tax_filings", _filing_values),
+    ),
+)
+def test_an_unknown_tenant_is_refused_by_the_tenant_key_itself(
+    history, table, values
+) -> None:
+    """With the jurisdiction and code keys removed, only the tenant key is left.
+
+    The rollback restores the keys; PostgreSQL DDL is transactional.
+    """
+
+    admin, _, scopes, _ = history
+    with admin.connect() as connection:
+        transaction = connection.begin()
+        try:
+            if table == "historical_tax_transactions":
+                connection.execute(
+                    text(
+                        "ALTER TABLE mod_tax.historical_tax_transactions "
+                        "DROP CONSTRAINT fk_historical_tax_transactions_jurisdiction, "
+                        "DROP CONSTRAINT fk_historical_tax_transactions_code"
+                    )
+                )
+            else:
+                connection.execute(
+                    text(
+                        "ALTER TABLE mod_tax.historical_tax_filings "
+                        "DROP CONSTRAINT fk_historical_tax_filings_jurisdiction"
+                    )
+                )
+            with pytest.raises(DBAPIError) as refused:
+                _insert(connection, table, values(scopes[0], tenant_id=uuid4()))
+            assert f'"fk_{table}_tenant"' in str(refused.value.orig)
+        finally:
+            transaction.rollback()
+    # Without the rollback trick the same row is refused by some foreign key.
+    with pytest.raises(DBAPIError, match="foreign key"):
+        _as_importer(admin, table, values(scopes[0], tenant_id=uuid4()))
 
 
 def test_history_has_no_foreign_key_to_a_ledger_or_journal_table(history) -> None:
@@ -592,3 +753,60 @@ def test_downgrade_of_an_empty_history_drops_both_tables_and_reupgrades(
             is not None
         )
     alembic_command.upgrade(config, "heads")
+
+
+@pytest.mark.parametrize("table", HISTORY_TABLES)
+def test_downgrade_waits_for_an_open_import_then_refuses_and_keeps_it(
+    history, table
+) -> None:
+    """Lock first, look second: an uncommitted import is seen, not destroyed."""
+
+    admin, _, scopes, config = history
+    values = (
+        _transaction_values(scopes[0])
+        if table == "historical_tax_transactions"
+        else _filing_values(scopes[0])
+    )
+
+    def downgrade() -> None:
+        with pytest.raises(DBAPIError, match="cannot downgrade tax history"):
+            alembic_command.downgrade(config, "tx_0005_tax_dependencies")
+
+    importer = admin.connect()
+    observer = admin.connect()
+    try:
+        opened = importer.begin()
+        _insert(importer, table, values)  # not committed yet
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(downgrade)
+            try:
+                deadline = monotonic() + 4
+                waiting = False
+                while monotonic() < deadline:
+                    waiting = bool(
+                        observer.execute(
+                            text(
+                                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks "
+                                "WHERE relation = CAST(format('mod_tax.%I', "
+                                "CAST(:table AS text)) AS regclass) "
+                                "AND mode = 'AccessExclusiveLock' AND NOT granted)"
+                            ),
+                            {"table": table},
+                        ).scalar_one()
+                    )
+                    if waiting:
+                        break
+                    sleep(0.025)
+                assert waiting, "downgrade did not wait on the open import"
+            finally:
+                opened.commit()
+            future.result(timeout=15)
+        assert (
+            observer.execute(
+                text(f"SELECT count(*) FROM mod_tax.{table}")  # noqa: S608 # nosec B608
+            ).scalar_one()
+            == 1
+        )
+    finally:
+        importer.close()
+        observer.close()

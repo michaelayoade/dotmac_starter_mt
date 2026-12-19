@@ -16,7 +16,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -146,7 +146,8 @@ class ListHistoricalTaxFilingsV1:
             raise ValueError("page_size must be an integer between 1 and 100")
         _optional_text(self.cursor, "cursor", 1024)
         _optional_uuid(self.jurisdiction_id, "jurisdiction_id")
-        _optional_text(self.return_kind_code, "return_kind_code", 100)
+        if self.return_kind_code != "":  # exactly "" lists period-only rows
+            _optional_text(self.return_kind_code, "return_kind_code", 100)
         if self.state is not None and self.state not in HISTORICAL_FILING_STATES:
             raise ValueError("state is not a known historical filing state")
         _optional_date(self.period_from, "period_from")
@@ -174,9 +175,10 @@ class HistoricalTaxTransactionV1:
     document_number: str | None
     journal_ref: str | None
     counterparty_kind: str | None
-    counterparty_ref: str | None
-    counterparty_name: str | None
-    counterparty_tax_number_masked: str | None
+    # Personal data stays out of repr, so a log line or error report cannot leak it.
+    counterparty_ref: str | None = field(repr=False)
+    counterparty_name: str | None = field(repr=False)
+    counterparty_tax_number_masked: str | None = field(repr=False)
     currency_code: str
     base_amount: Decimal
     tax_rate: Decimal
@@ -203,7 +205,7 @@ class HistoricalTaxTransactionPageV1:
 
 @dataclass(frozen=True, slots=True)
 class HistoricalTaxSummaryRowV1:
-    """Totals for one code, direction, basis, month and currency. No names."""
+    """Totals for one code, direction, basis, month and currency pair. No names."""
 
     tax_code_id: UUID
     direction: str
@@ -216,6 +218,9 @@ class HistoricalTaxSummaryRowV1:
     tax_amount: Decimal
     recoverable_amount: Decimal
     non_recoverable_amount: Decimal
+    reporting_currency_code: str
+    reporting_base_amount: Decimal
+    reporting_tax_amount: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -415,11 +420,14 @@ def summarize_historical_tax(
             year.label("year"),
             month.label("month"),
             table.c.currency_code,
+            table.c.reporting_currency_code,
             func.count().label("row_count"),
             func.sum(table.c.base_amount).label("base_amount"),
             func.sum(table.c.tax_amount).label("tax_amount"),
             func.sum(table.c.recoverable_amount).label("recoverable_amount"),
             func.sum(table.c.non_recoverable_amount).label("non_recoverable_amount"),
+            func.sum(table.c.reporting_base_amount).label("reporting_base_amount"),
+            func.sum(table.c.reporting_tax_amount).label("reporting_tax_amount"),
         ).where(table.c.tenant_id == tenant_id)
         if request.jurisdiction_id is not None:
             statement = statement.where(
@@ -444,6 +452,7 @@ def summarize_historical_tax(
             year,
             month,
             table.c.currency_code,
+            table.c.reporting_currency_code,
         ).order_by(
             table.c.tax_code_id,
             table.c.direction,
@@ -451,6 +460,7 @@ def summarize_historical_tax(
             year,
             month,
             table.c.currency_code,
+            table.c.reporting_currency_code,
         )
         rows = list(db.execute(statement).mappings())
     return tuple(
@@ -466,6 +476,9 @@ def summarize_historical_tax(
             tax_amount=Decimal(row["tax_amount"]),
             recoverable_amount=Decimal(row["recoverable_amount"]),
             non_recoverable_amount=Decimal(row["non_recoverable_amount"]),
+            reporting_currency_code=row["reporting_currency_code"],
+            reporting_base_amount=Decimal(row["reporting_base_amount"]),
+            reporting_tax_amount=Decimal(row["reporting_tax_amount"]),
         )
         for row in rows
     )
