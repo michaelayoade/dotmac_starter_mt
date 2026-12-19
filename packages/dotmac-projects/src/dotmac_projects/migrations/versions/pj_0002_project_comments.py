@@ -214,7 +214,9 @@ def downgrade() -> None:
     # probe below fails closed.
     bind.execute(sa.text("SELECT pg_catalog.set_config('row_security', 'off', true)"))
     op.execute(f"LOCK TABLE {_QUALIFIED} IN ACCESS EXCLUSIVE MODE")
-    if bind.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {_QUALIFIED})")):  # noqa: S608
+    if bind.scalar(
+        sa.text(f"SELECT EXISTS (SELECT 1 FROM {_QUALIFIED})")  # noqa: S608 # nosec B608 -- _QUALIFIED is a module-owned schema.table literal; no input reaches this probe
+    ):
         # Comments are the only record of what was said: rolling the schema back
         # cannot discard them, so recovery needs a forward correction.
         raise RuntimeError("cannot downgrade pj_0002: project comments exist")
