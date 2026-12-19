@@ -436,8 +436,20 @@ def _probe(scratch_: Scratch, plane: str) -> Outcome:
             )
             conn.commit()
             # 3. Force the deferred check to run immediately inside the owner's
-            #    definer call, then withdraw for real.
+            #    definer call. The pairing check legitimately refuses at that
+            #    point (the state update follows the evidence insert), but the
+            #    trigger function has already been compiled and run by then, so
+            #    any capture is visible. Roll the attempt back.
             conn.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+            try:
+                conn.execute(
+                    text(CALL[plane]),
+                    _record_params(scratch_, plane, final_request, uuid.uuid4()),
+                )
+            except DBAPIError as exc:
+                assert "must commit together" in str(exc), exc
+            conn.rollback()
+            # 4. The real withdrawal still succeeds with the plant in place.
             conn.execute(
                 text(CALL[plane]),
                 _record_params(scratch_, plane, final_request, final_withdrawal),
