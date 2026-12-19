@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import delete, literal, select, tuple_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -689,7 +689,10 @@ def list_comments(
     if after is not None:
         statement = statement.where(
             tuple_(ProjectComment.created_at, ProjectComment.id)
-            > tuple_(after.created_at, after.id)
+            > tuple_(
+                literal(after.created_at, ProjectComment.created_at.type),
+                literal(after.id, ProjectComment.id.type),
+            )
         )
     rows = db.scalars(
         statement.order_by(ProjectComment.created_at, ProjectComment.id).limit(
