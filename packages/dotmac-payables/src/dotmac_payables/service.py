@@ -7,18 +7,22 @@ settlement only as an immutable observation from the payment owner.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import fields, is_dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
+from dotmac_kernel.models import Party
 from dotmac_kernel.semantic_encoding import canonical_instant
-from sqlalchemy import event, func, select, text
+from dotmac_kernel.transactions import conflict_savepoint as _profile_savepoint
+from sqlalchemy import and_, event, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, scoped_session
+from sqlalchemy.sql.elements import ColumnElement
 
 from dotmac_payables.contracts import (
     AccountingConsequence,
@@ -55,7 +59,13 @@ from dotmac_payables.contracts import (
     PayablesError,
     RecognizeApprovedInvoice,
     SettlementObservationInput,
+    SupplierKind,
     SupplierPaymentStatus,
+    SupplierProfileChange,
+    SupplierProfileInput,
+    SupplierProfilePage,
+    SupplierProfileRecord,
+    SupplierProfileSummary,
     deferred_tax_release,
 )
 from dotmac_payables.models import (
@@ -80,6 +90,7 @@ from dotmac_payables.models import (
     SupplierPaymentAllocation,
     SupplierPaymentTaxRelease,
     SupplierPaymentWithholding,
+    SupplierProfile,
     TaxDeferralPolicy,
 )
 
@@ -4210,6 +4221,481 @@ def supplier_liability_balance(
     return _money(Decimal(amount or 0))
 
 
+# --- supplier profiles (a8) ------------------------------------------------------
+#
+# One writer per fact. The supplier's name stays on the Party and is only READ
+# here (``Party.display_name``: the declared prerequisite proves ``parties``, not
+# the organisation profile table). Contact points, ids in other systems and bank
+# details live with their own owners and are never copied into a profile.
+# Every function takes the caller's session, flushes and never commits.
+
+_PROFILE_EDITABLE = (
+    "code",
+    "supplier_kind",
+    "tax_number",
+    "registration_number",
+    "payment_terms_days",
+    "currency_code",
+    "withholding_applicable",
+    "withholding_tax_code_ref",
+    "default_tax_code_ref",
+    "default_expense_account_ref",
+    "default_liability_account_ref",
+    "is_related_party",
+    "related_party_relationship",
+    "contact_name",
+    "billing_address",
+    "remittance_address",
+)
+_CURRENCY = re.compile(r"[A-Z]{3}")
+_MAX_TERMS_DAYS = 2_147_483_647
+_MAX_PAGE = 200
+
+
+def supplier_ref_for(profile_id: UUID) -> str:
+    """The join key a document, payment or payee record carries for a profile.
+
+    It is the profile id as lower-case dashed text, so there is no second key
+    column that could drift from the profile. References written before profiles
+    existed stay valid.
+    """
+    if not isinstance(profile_id, UUID):
+        raise TypeError("profile_id must be a UUID")
+    return str(profile_id)
+
+
+def _profile_text(value: object, label: str, maximum: int | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise _refuse(InvalidTransition, f"{label} must be text", "supplier_text_type")
+    result = value.strip()
+    if not result:
+        return None
+    if maximum is not None and len(result) > maximum:
+        raise _refuse(
+            InvalidTransition,
+            f"{label} must be at most {maximum} characters",
+            "supplier_text_too_long",
+        )
+    return result
+
+
+def _profile_flag(value: object, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise _refuse(InvalidTransition, f"{label} must be a boolean", "supplier_flag")
+    return value
+
+
+def _clean_profile(profile: SupplierProfileInput) -> dict[str, object]:
+    """Normalize and check the editable facts. Refusals never echo a value."""
+    code = _profile_text(profile.code, "supplier code", 40)
+    if code is None:
+        raise _refuse(InvalidTransition, "supplier code is required", "supplier_code")
+    try:
+        kind = SupplierKind(profile.supplier_kind)
+    except ValueError:
+        raise _refuse(
+            InvalidTransition, "supplier type is not recognized", "supplier_kind"
+        ) from None
+    terms = profile.payment_terms_days
+    if (
+        not isinstance(terms, int)
+        or isinstance(terms, bool)
+        or not 0 <= terms <= _MAX_TERMS_DAYS
+    ):
+        raise _refuse(
+            InvalidTransition,
+            "payment terms must be a whole number of days, zero or more",
+            "supplier_terms",
+        )
+    currency = _profile_text(profile.currency_code, "currency code", None)
+    currency = currency.upper() if currency is not None else None
+    if currency is None or _CURRENCY.fullmatch(currency) is None:
+        raise _refuse(
+            InvalidTransition,
+            "currency code must be three capital letters",
+            "supplier_currency",
+        )
+    withholding = _profile_flag(profile.withholding_applicable, "withholding flag")
+    withholding_code = _profile_text(
+        profile.withholding_tax_code_ref, "withholding tax code", 255
+    )
+    if withholding and withholding_code is None:
+        # Old data may hold withholding with no code (the database allows it so an
+        # import can count it); a new or revised profile may not.
+        raise _refuse(
+            InvalidTransition,
+            "withholding needs a withholding tax code",
+            "supplier_withholding_code_missing",
+        )
+    related = _profile_flag(profile.is_related_party, "related-party flag")
+    relationship = _profile_text(
+        profile.related_party_relationship, "related-party relationship", None
+    )
+    if kind is SupplierKind.RELATED_PARTY and not related:
+        raise _refuse(
+            InvalidTransition,
+            "a related-party supplier must carry the related-party flag",
+            "supplier_related_flag_missing",
+        )
+    if relationship is not None and not related:
+        raise _refuse(
+            InvalidTransition,
+            "a relationship text needs the related-party flag",
+            "supplier_related_text_without_flag",
+        )
+    return {
+        "code": code,
+        "supplier_kind": kind.value,
+        "tax_number": _profile_text(profile.tax_number, "tax number", 50),
+        "registration_number": _profile_text(
+            profile.registration_number, "registration number", 50
+        ),
+        "payment_terms_days": terms,
+        "currency_code": currency,
+        "withholding_applicable": withholding,
+        "withholding_tax_code_ref": withholding_code,
+        "default_tax_code_ref": _profile_text(
+            profile.default_tax_code_ref, "default tax code", 255
+        ),
+        "default_expense_account_ref": _profile_text(
+            profile.default_expense_account_ref, "default expense account", 255
+        ),
+        "default_liability_account_ref": _profile_text(
+            profile.default_liability_account_ref, "default liability account", 255
+        ),
+        "is_related_party": related,
+        "related_party_relationship": relationship,
+        "contact_name": _profile_text(profile.contact_name, "contact name", 200),
+        "billing_address": _profile_text(
+            profile.billing_address, "billing address", None
+        ),
+        "remittance_address": _profile_text(
+            profile.remittance_address, "remittance address", None
+        ),
+    }
+
+
+def _mask_tax_number(value: str | None) -> tuple[bool, str | None]:
+    """Whether a number is present, and its last four characters if it is long.
+
+    Nothing is shown for a number shorter than eight characters.
+    """
+    if value is None:
+        return False, None
+    return True, (value[-4:] if len(value) >= 8 else None)
+
+
+def _profile_conflict(exc: IntegrityError) -> PayablesError:
+    """Map a database refusal to the module's own, never echoing row values.
+
+    PostgreSQL's detail text can include the offending row, so only the constraint
+    name is read and the original error is not chained.
+    """
+    diag = getattr(exc.orig, "diag", None)
+    name = getattr(diag, "constraint_name", None) or ""
+    if name == "uq_supplier_profiles_tenant_code":
+        return _refuse(Conflict, "supplier code already exists", "supplier_code_taken")
+    if name == "uq_supplier_profiles_tenant_party":
+        return _refuse(
+            Conflict, "the party already has a supplier profile", "supplier_party_taken"
+        )
+    if name == "fk_supplier_profiles_tenant_party":
+        return _refuse(Conflict, "the party was not found", "supplier_party_missing")
+    if name.startswith("ck_supplier_profiles_"):
+        return _refuse(
+            InvalidTransition,
+            "supplier profile breaks a database rule",
+            "supplier_rule_refused",
+        )
+    return _refuse(
+        Conflict, "supplier profile was refused by the database", "supplier_refused"
+    )
+
+
+def _write_profile(db: Session, mutate: Callable[[], None]) -> None:
+    try:
+        with _profile_savepoint(db):
+            mutate()
+            db.flush()
+    except IntegrityError as exc:
+        raise _profile_conflict(exc) from None
+
+
+def _profile_row(
+    db: Session, tenant_id: UUID, profile_id: UUID, *, lock: bool = False
+) -> SupplierProfile:
+    stmt = select(SupplierProfile).where(
+        SupplierProfile.tenant_id == tenant_id, SupplierProfile.id == profile_id
+    )
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = db.scalar(stmt)
+    if row is None:
+        raise NotFound("supplier profile was not found")
+    return row
+
+
+def _require_code_free(
+    db: Session, tenant_id: UUID, code: str, *, except_id: UUID | None = None
+) -> None:
+    stmt = select(SupplierProfile.id).where(
+        SupplierProfile.tenant_id == tenant_id, SupplierProfile.code == code
+    )
+    if except_id is not None:
+        stmt = stmt.where(SupplierProfile.id != except_id)
+    if db.scalar(stmt) is not None:
+        raise _refuse(Conflict, "supplier code already exists", "supplier_code_taken")
+
+
+def _profile_join(tenant_id: UUID) -> ColumnElement[bool]:
+    return and_(
+        Party.tenant_id == SupplierProfile.tenant_id,
+        Party.id == SupplierProfile.party_id,
+        SupplierProfile.tenant_id == tenant_id,
+    )
+
+
+def _profile_record(row: SupplierProfile, party: Party) -> SupplierProfileRecord:
+    has_tax, suffix = _mask_tax_number(row.tax_number)
+    return SupplierProfileRecord(
+        id=row.id,
+        party_id=row.party_id,
+        display_name=party.display_name,
+        party_type=str(getattr(party.party_type, "value", party.party_type)),
+        code=row.code,
+        supplier_kind=row.supplier_kind,
+        payment_terms_days=row.payment_terms_days,
+        currency_code=row.currency_code,
+        withholding_applicable=row.withholding_applicable,
+        withholding_tax_code_ref=row.withholding_tax_code_ref,
+        default_tax_code_ref=row.default_tax_code_ref,
+        default_expense_account_ref=row.default_expense_account_ref,
+        default_liability_account_ref=row.default_liability_account_ref,
+        is_related_party=row.is_related_party,
+        related_party_relationship=row.related_party_relationship,
+        is_active=row.is_active,
+        has_tax_number=has_tax,
+        tax_number_suffix=suffix,
+        registration_number=row.registration_number,
+        contact_name=row.contact_name,
+        billing_address=row.billing_address,
+        remittance_address=row.remittance_address,
+    )
+
+
+def create_supplier_profile(
+    db: Session,
+    *,
+    scope: TenantScope,
+    party_id: UUID,
+    profile: SupplierProfileInput,
+    profile_id: UUID | None = None,
+) -> SupplierProfileRecord:
+    """Give an existing Party a supplier profile in this tenant.
+
+    The Party must already exist: this call never creates one. ``profile_id`` lets
+    an importer keep an id issued elsewhere. Invoice and payment commands do not
+    require a profile yet.
+    """
+    if not isinstance(party_id, UUID):
+        raise TypeError("party_id must be a UUID")
+    if profile_id is not None and not isinstance(profile_id, UUID):
+        raise TypeError("profile_id must be a UUID")
+    values = _clean_profile(profile)
+    tenant_id = scope.tenant_id
+    party = db.scalar(
+        select(Party).where(Party.tenant_id == tenant_id, Party.id == party_id)
+    )
+    if party is None:
+        raise NotFound("party was not found")
+    _require_code_free(db, tenant_id, str(values["code"]))
+    if db.scalar(
+        select(SupplierProfile.id).where(
+            SupplierProfile.tenant_id == tenant_id,
+            SupplierProfile.party_id == party_id,
+        )
+    ):
+        raise _refuse(
+            Conflict, "the party already has a supplier profile", "supplier_party_taken"
+        )
+    row = SupplierProfile(
+        id=profile_id or uuid4(), tenant_id=tenant_id, party_id=party_id, **values
+    )
+    _write_profile(db, lambda: db.add(row))
+    return _profile_record(row, party)
+
+
+def revise_supplier_profile(
+    db: Session,
+    *,
+    scope: TenantScope,
+    profile_id: UUID,
+    profile: SupplierProfileInput,
+) -> SupplierProfileChange:
+    """Replace every editable field; return the NAMES of the fields that changed.
+
+    The caller writes the audit event from the names (changes to withholding, tax
+    number, terms and the active state matter most). The row is locked and
+    refreshed first. The Party link and the tenant never change.
+    """
+    values = _clean_profile(profile)
+    tenant_id = scope.tenant_id
+    row = _profile_row(db, tenant_id, profile_id, lock=True)
+    changed = tuple(
+        name for name in _PROFILE_EDITABLE if getattr(row, name) != values[name]
+    )
+    if "code" in changed:
+        _require_code_free(db, tenant_id, str(values["code"]), except_id=row.id)
+
+    def apply() -> None:
+        for name in changed:
+            setattr(row, name, values[name])
+
+    if changed:
+        _write_profile(db, apply)
+    return SupplierProfileChange(profile_id=row.id, changed_fields=changed)
+
+
+def set_supplier_active(
+    db: Session, *, scope: TenantScope, profile_id: UUID, active: bool
+) -> SupplierProfileChange:
+    """Activate or deactivate a supplier. Open invoices and payments are untouched."""
+    wanted = _profile_flag(active, "active")
+    row = _profile_row(db, scope.tenant_id, profile_id, lock=True)
+    if row.is_active == wanted:
+        return SupplierProfileChange(profile_id=row.id, changed_fields=())
+
+    def apply() -> None:
+        row.is_active = wanted
+
+    _write_profile(db, apply)
+    return SupplierProfileChange(profile_id=row.id, changed_fields=("is_active",))
+
+
+def get_supplier_profile(
+    db: Session,
+    *,
+    scope: TenantScope,
+    profile_id: UUID | None = None,
+    code: str | None = None,
+) -> SupplierProfileRecord:
+    """One profile by id or by code, with the Party's name and a masked tax number."""
+    if (profile_id is None) == (code is None):
+        raise _refuse(
+            InvalidTransition, "name exactly one of id and code", "supplier_lookup"
+        )
+    stmt = (
+        select(SupplierProfile, Party)
+        .join(Party, _profile_join(scope.tenant_id))
+        .where(SupplierProfile.tenant_id == scope.tenant_id)
+    )
+    if profile_id is not None:
+        stmt = stmt.where(SupplierProfile.id == profile_id)
+    else:
+        stmt = stmt.where(SupplierProfile.code == (code or "").strip())
+    found = db.execute(stmt).first()
+    if found is None:
+        raise NotFound("supplier profile was not found")
+    return _profile_record(found[0], found[1])
+
+
+def list_supplier_profiles(
+    db: Session,
+    *,
+    scope: TenantScope,
+    search: str | None = None,
+    is_active: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> SupplierProfilePage:
+    """A page of profiles, ordered by code.
+
+    Text search covers the code and the Party's name only. Searching by tax number
+    would let a caller confirm a hidden number by guessing, so it is not offered.
+    Rows leave out the contact name, addresses and registration number, and show
+    the tax number masked.
+    """
+    if (
+        not isinstance(limit, int)
+        or isinstance(limit, bool)
+        or not 1 <= limit <= _MAX_PAGE
+    ):
+        raise _refuse(
+            InvalidTransition,
+            f"limit must be between 1 and {_MAX_PAGE}",
+            "supplier_page_limit",
+        )
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        raise _refuse(
+            InvalidTransition, "offset must be zero or more", "supplier_page_offset"
+        )
+    tenant_id = scope.tenant_id
+    conditions = [SupplierProfile.tenant_id == tenant_id]
+    if is_active is not None:
+        conditions.append(
+            SupplierProfile.is_active == _profile_flag(is_active, "active")
+        )
+    term = (search or "").strip()
+    if term:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        conditions.append(
+            or_(
+                SupplierProfile.code.ilike(pattern, escape="\\"),
+                Party.display_name.ilike(pattern, escape="\\"),
+            )
+        )
+    total = db.scalar(
+        select(func.count())
+        .select_from(SupplierProfile)
+        .join(Party, _profile_join(tenant_id))
+        .where(*conditions)
+    )
+    rows = db.execute(
+        select(SupplierProfile, Party.display_name)
+        .join(Party, _profile_join(tenant_id))
+        .where(*conditions)
+        .order_by(SupplierProfile.code, SupplierProfile.id)
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    items = []
+    for row, display_name in rows:
+        has_tax, suffix = _mask_tax_number(row.tax_number)
+        items.append(
+            SupplierProfileSummary(
+                id=row.id,
+                party_id=row.party_id,
+                display_name=display_name,
+                code=row.code,
+                supplier_kind=row.supplier_kind,
+                payment_terms_days=row.payment_terms_days,
+                currency_code=row.currency_code,
+                withholding_applicable=row.withholding_applicable,
+                is_related_party=row.is_related_party,
+                is_active=row.is_active,
+                has_tax_number=has_tax,
+                tax_number_suffix=suffix,
+            )
+        )
+    return SupplierProfilePage(
+        items=tuple(items), total=int(total or 0), limit=limit, offset=offset
+    )
+
+
+def read_supplier_tax_number(
+    db: Session, *, scope: TenantScope, profile_id: UUID
+) -> str | None:
+    """The full tax number of one supplier.
+
+    No permission is declared by this package yet. The CALLER must check that the
+    actor may see a full number and must write an audit event for the read.
+    """
+    return _profile_row(db, scope.tenant_id, profile_id).tax_number
+
+
 __all__ = [
     "build_credit_application_accounting_consequence",
     "credit_application_tax_releases",
@@ -4241,4 +4727,11 @@ __all__ = [
     "supplier_liability_balance",
     "void_credit_note",
     "void_invoice",
+    "create_supplier_profile",
+    "get_supplier_profile",
+    "list_supplier_profiles",
+    "read_supplier_tax_number",
+    "revise_supplier_profile",
+    "set_supplier_active",
+    "supplier_ref_for",
 ]

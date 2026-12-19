@@ -4,7 +4,16 @@
 liabilities, due-date payment obligations, credit applications and immutable
 settlement/accounting observations.
 
-Version `0.1.0a7` is an unpublished candidate and is not adopted by this change.
+Version `0.1.0a8` is an unpublished candidate and is not adopted by this change.
+It adds supplier profiles (`supplier_profiles`, migration `pa_0008`): payables' own
+trading terms with a supplier (code, type, payment terms, tax and registration numbers
+used for withholding, defaults, document addresses), keyed to an existing Party. The
+supplier's name is read from the Party and never copied; contact points and bank details
+stay with their own owners. Tax numbers are masked in lists and records; the full number
+has one reader, `read_supplier_tax_number`, whose caller checks permission and audits.
+See the changelog; the boundary change awaits Michael's acceptance (ADR-0042 amendment).
+
+Version `0.1.0a7` is published.
 It makes separation of duties on supplier payments an optional per-tenant policy
 (D-9; Michael's ruling that two-person approval is never compulsory). Prepare,
 approve, record and reverse take a keyword-only `separation_of_duties` (default

@@ -1,5 +1,56 @@
 # Changelog — dotmac-payables
 
+## 0.1.0a8 — unreleased (draft)
+
+Publication happens only through the release lane after review and Michael's separate
+release go. No assembly adopts this candidate by this change. Billing is untouched.
+Accepting the proposed ADR-0042 amendment is Michael's decision at the merge go.
+
+Supplier profiles: payables' own trading terms with a supplier, one row per supplier.
+
+- Migration `pa_0008_supplier_profiles`: one new table `mod_payables.supplier_profiles`
+  (code, type, tax and registration numbers, payment terms, currency, withholding
+  settings, default accounts, related-party flag, contact name, two document
+  addresses, active flag). No released table changes. Forced row-level security;
+  `app_user` gets SELECT, INSERT and UPDATE on every column except `id`, `tenant_id`,
+  `party_id` and `created_at`; no DELETE (suppliers are deactivated); nothing to PUBLIC.
+  Unique `(tenant_id, id)`, `(tenant_id, party_id)` and `(tenant_id, code)`; composite
+  RESTRICT foreign key `(tenant_id, party_id)` to `public.parties`. The tax-number
+  index is deliberately not unique. Database checks cover the type word, terms, the
+  currency (three capital letters), the trimmed non-empty code, and the related-party
+  type/flag/relationship pair. Withholding on with no code is allowed by the database
+  (old data may hold it) and refused by the service for new and revised profiles.
+  Downgrade locks the table and refuses while any profile exists.
+- One writer per fact: the supplier's name is read from `parties.display_name` only
+  (a Party of person or organisation type is accepted; the declared requirement proves
+  `parties`, not the organisation profile table). Email, phone, ids in other systems
+  and bank details are never copied into the profile (not even last digits).
+- Requirement `party_person_catalog.v1` added to the manifest and to `pa_0008`
+  (`REQUIRES`, `depends_on = resolve_depends_on(REQUIRES)`, `require_prerequisites`
+  before any DDL). Kernel floor stays `0.1.0a103`: `Party`, `PartyType` and the
+  requirement ship from a71, `dotmac_kernel.transactions.conflict_savepoint` from a98.
+- Service (all take `TenantScope`, flush only, never commit): `create_supplier_profile`
+  (the Party must already exist), `revise_supplier_profile` (full replacement, row
+  locked and refreshed; returns the NAMES of changed fields, never values),
+  `set_supplier_active` (open invoices and payments untouched), `get_supplier_profile`,
+  `list_supplier_profiles` (paged; text search over code and Party name only; no
+  contact name, addresses or registration number), `read_supplier_tax_number` (the
+  caller must check permission and write an audit event) and `supplier_ref_for`
+  (`supplier_ref` is the profile id as lower-case dashed text; existing references stay
+  valid). Tax numbers are masked everywhere else: last four characters, nothing when
+  shorter than eight, plus a presence flag; never in `repr`, logs or refusals. A database
+  integrity error is mapped to the module's own refusal and not chained, because
+  PostgreSQL's detail text can carry row values.
+- No permission is declared (nothing here uses one yet); the screen change will declare
+  one to manage suppliers and a separate one to see a full tax number.
+- Invoice and payment commands do not change and do not yet require a profile.
+- `contact_name` is payables' own: `dotmac-party` a1 has no contact-person field. It moves
+  to Party if Party gains contact persons. The two addresses are for invoices and
+  remittance, not the supplier's general address.
+- Proposed boundary change (needs Michael's acceptance): the proposed ADR-0042 amendment of 2026-12-19 and
+  `docs/inventories/accounting-payables-sources.md` now say payables owns the terms on
+  which a tenant trades with a supplier, including the tax number used for withholding.
+  Identity, contact points and bank details stay with their owners.
 ## 0.1.0a7 — unreleased
 
 Publication happens only through the release lane after review and Michael's separate

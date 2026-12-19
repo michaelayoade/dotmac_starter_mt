@@ -109,6 +109,34 @@ SUPPLIER_PAYMENT_SOD_CHECK = (
 )
 
 
+# a8 supplier-profile database rules. Plain SQL that SQLite also parses, so the
+# in-memory unit fixtures can create the table; PostgreSQL is the only authority
+# the importer meets. Frozen copies live in pa_0008 and a test keeps them equal.
+SUPPLIER_KINDS = (
+    "vendor",
+    "contractor",
+    "service_provider",
+    "utility",
+    "government",
+    "related_party",
+)
+SUPPLIER_PROFILE_KIND_CHECK = (
+    "supplier_kind IN (" + ", ".join(f"'{kind}'" for kind in SUPPLIER_KINDS) + ")"
+)
+SUPPLIER_PROFILE_TERMS_CHECK = "payment_terms_days >= 0"
+SUPPLIER_PROFILE_CURRENCY_CHECK = (
+    "length(currency_code) = 3"
+    " AND ltrim(currency_code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') = ''"
+)
+SUPPLIER_PROFILE_CODE_CHECK = "code <> '' AND code = trim(code)"
+SUPPLIER_PROFILE_RELATED_KIND_CHECK = (
+    "supplier_kind <> 'related_party' OR is_related_party"
+)
+SUPPLIER_PROFILE_RELATED_TEXT_CHECK = (
+    "is_related_party OR related_party_relationship IS NULL"
+)
+
+
 def _enum(enum_type: type[enum.Enum], name: str) -> sa.Enum:
     return sa.Enum(
         enum_type,
@@ -1308,6 +1336,87 @@ class CreditApplicationTaxRelease(Base):
     )
 
 
+class SupplierProfile(Base, TimestampMixin):
+    """Payables' own trading terms with one supplier (a8).
+
+    One writer per fact: the supplier's name lives on the Party (read through
+    ``party_id``), contact points live with Party's contact points, and bank
+    details live with the payee owner. None of them is copied here. The tax
+    number and contact name are personal data for a sole trader.
+    """
+
+    __tablename__ = "supplier_profiles"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_supplier_profiles_tenant_id_id"),
+        UniqueConstraint(
+            "tenant_id", "party_id", name="uq_supplier_profiles_tenant_party"
+        ),
+        UniqueConstraint("tenant_id", "code", name="uq_supplier_profiles_tenant_code"),
+        ForeignKeyConstraint(
+            ["tenant_id", "party_id"],
+            ["parties.tenant_id", "parties.id"],
+            ondelete="RESTRICT",
+            name="fk_supplier_profiles_tenant_party",
+        ),
+        CheckConstraint(SUPPLIER_PROFILE_KIND_CHECK, name="ck_supplier_profiles_kind"),
+        CheckConstraint(
+            SUPPLIER_PROFILE_TERMS_CHECK, name="ck_supplier_profiles_terms"
+        ),
+        CheckConstraint(
+            SUPPLIER_PROFILE_CURRENCY_CHECK, name="ck_supplier_profiles_currency"
+        ),
+        CheckConstraint(SUPPLIER_PROFILE_CODE_CHECK, name="ck_supplier_profiles_code"),
+        CheckConstraint(
+            SUPPLIER_PROFILE_RELATED_KIND_CHECK,
+            name="ck_supplier_profiles_related_kind",
+        ),
+        CheckConstraint(
+            SUPPLIER_PROFILE_RELATED_TEXT_CHECK,
+            name="ck_supplier_profiles_related_text",
+        ),
+        Index("ix_supplier_profiles_tenant_active", "tenant_id", "is_active"),
+        # Deliberately NOT unique: duplicates are reported, never merged.
+        Index(
+            "ix_supplier_profiles_tenant_tax_number",
+            "tenant_id",
+            "tax_number",
+            postgresql_where=sa.text("tax_number IS NOT NULL"),
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = _tenant_id()
+    party_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    code: Mapped[str] = mapped_column(String(40), nullable=False)
+    supplier_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    tax_number: Mapped[str | None] = mapped_column(String(50))
+    registration_number: Mapped[str | None] = mapped_column(String(50))
+    payment_terms_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False)
+    withholding_applicable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    withholding_tax_code_ref: Mapped[str | None] = mapped_column(String(255))
+    default_tax_code_ref: Mapped[str | None] = mapped_column(String(255))
+    default_expense_account_ref: Mapped[str | None] = mapped_column(String(255))
+    default_liability_account_ref: Mapped[str | None] = mapped_column(String(255))
+    is_related_party: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    related_party_relationship: Mapped[str | None] = mapped_column(Text)
+    contact_name: Mapped[str | None] = mapped_column(String(200))
+    billing_address: Mapped[str | None] = mapped_column(Text)
+    remittance_address: Mapped[str | None] = mapped_column(Text)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=sa.true()
+    )
+
+    def __repr__(self) -> str:
+        # Identity only: the tax number and contact name are personal data.
+        return f"<SupplierProfile id={self.id}>"
+
+
 ALL_MODELS = (
     CreditNoteTaxSplit,
     CreditApplicationTaxRelease,
@@ -1331,6 +1440,7 @@ ALL_MODELS = (
     SupplierPayment,
     SupplierPaymentAllocation,
     SupplierPaymentWithholding,
+    SupplierProfile,
 )
 TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
 
@@ -1364,6 +1474,14 @@ __all__ = [
     "SupplierPayment",
     "SupplierPaymentAllocation",
     "SupplierPaymentWithholding",
+    "SupplierProfile",
+    "SUPPLIER_KINDS",
+    "SUPPLIER_PROFILE_CODE_CHECK",
+    "SUPPLIER_PROFILE_CURRENCY_CHECK",
+    "SUPPLIER_PROFILE_KIND_CHECK",
+    "SUPPLIER_PROFILE_RELATED_KIND_CHECK",
+    "SUPPLIER_PROFILE_RELATED_TEXT_CHECK",
+    "SUPPLIER_PROFILE_TERMS_CHECK",
     "SUPPLIER_PAYMENT_EVIDENCE_CHECK",
     "SUPPLIER_PAYMENT_SOD_CHECK",
     "metadata_table",
