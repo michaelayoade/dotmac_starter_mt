@@ -1,6 +1,6 @@
 # dotmac-campaigns changelog
 
-## 0.1.0a1+dev — source preparation, unpublished
+## 0.1.0a2 — release candidate
 
 - Typed dated occurrences for one-time greetings with an explicit IANA zone.
 - Optional revision-owned delivery deadlines, distinct from retention.
@@ -10,8 +10,12 @@
 - ca_0002 also repairs the shared snapshot trigger's table-specific field
   access while preserving frozen snapshots and recipient privacy scrubbing.
 
-This is not a bare successor allocation, package release, product adoption or
-Selfcare deployment. Git-hosted CI and product cutover evidence remain required.
+- Typed recipient stops for replies and quote requests, enforced at timer
+  acceptance and at final delivery admission, with terminal history retained.
+- The ca_0003 expansion persists tenant-scoped recipient stop evidence.
+
+Publication requires protected-main release CI. Product adoption and Selfcare
+activation are separate.
 
 ## 0.1.0a1 — 2026-08-21
 

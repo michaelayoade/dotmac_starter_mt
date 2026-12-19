@@ -25,12 +25,15 @@ a component to the contract fails this file until the release lane proves it.
 
 from __future__ import annotations
 
+import os
 import re
 import runpy
+import subprocess  # nosec B404
 from pathlib import Path
 
 import dotmac_ui
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parent.parent.parent
 WORKFLOW = REPO / ".github" / "workflows" / "release-ui.yml"
@@ -260,3 +263,51 @@ def test_component_class_proof_distinguishes_classes_from_data_hooks() -> None:
     declared = {"dmui-notice-banner", "dmui-notice-banner__dismiss"}
     assert emitted - declared == {"dmui-undeclared"}
     assert declared - emitted == set()
+
+
+def _run_the_version_assertion(
+    tmp_path: Path, *, package: str, dispatched: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the workflow's own version step against a stand-in `poetry`."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    (script,) = (
+        step["run"]
+        for job in workflow["jobs"].values()
+        for step in job["steps"]
+        if step.get("name") == "Assert version input matches package metadata"
+    )
+    poetry = tmp_path / "poetry"
+    poetry.write_text(f"#!/bin/sh\necho '{package}'\n", encoding="utf-8")
+    poetry.chmod(0o755)
+    script = script.replace("${{ inputs.version }}", dispatched)
+    return subprocess.run(  # noqa: S603  # nosec B603 B607
+        ["bash", "-euo", "pipefail", "-c", script],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"},
+    )
+
+
+def test_the_release_refuses_a_local_version(tmp_path: Path) -> None:
+    """`X+dev` is the unreleased marker; no package index can publish it."""
+    result = _run_the_version_assertion(
+        tmp_path, package="0.1.0a9+dev", dispatched="0.1.0a9+dev"
+    )
+    assert result.returncode == 1
+    assert "local version segment" in result.stdout
+
+
+def test_the_release_accepts_a_matching_public_version(tmp_path: Path) -> None:
+    result = _run_the_version_assertion(
+        tmp_path, package="0.1.0a10", dispatched="0.1.0a10"
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_release_refuses_a_mismatched_version(tmp_path: Path) -> None:
+    result = _run_the_version_assertion(
+        tmp_path, package="0.1.0a10", dispatched="0.1.0a9"
+    )
+    assert result.returncode == 1
+    assert "!= package version" in result.stdout

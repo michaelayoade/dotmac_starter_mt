@@ -62,11 +62,6 @@
     "`recover-module-release.yml` exists to repair, so reporting it is correct."
   ],
   "unpublished": {
-    "dotmac-accounting": {
-      "declared": "0.1.0a4",
-      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a3 is published and tagged (dotmac-accounting-v0.1.0a3) and its migration bytes remain unchanged. 0.1.0a4 adds the GAP-7 A1 posting-intake contract (accounting.posting.consequence.v1: typed message, canonical digest, JSON schema, role-catalogue registry, accounting.posting settings, governed rule and output-VAT-timing commands, producer conformance kit) and ac_0005_posting_intake (posting_intake_rows, posting_intake_windows), and raises the kernel floor to a105. The intake engine is A2. Publication requires the release lane and Michael's separate release go; remove this row only when the publication tag exists.",
-      "state": "declared-unpublished"
-    },
     "dotmac-access-admin": {
       "declared": "0.1.0a1",
       "reason": "Unpublished stateless access-administration module (users, roles, grants, leaver revoke) awaiting architect review R3, the Wave 0 release train and the protected release lifecycle; source only, not publication or adoption evidence.",
@@ -85,11 +80,6 @@
     "dotmac-brand-profiles": {
       "declared": "0.1.0a1+dev",
       "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. The previously released 0.1.0a1 remains immutable. This local PEP 440 development marker prevents source preparation from allocating a bare successor identity while the approved tagline addition is completed. Remove this row only after a separately authorized successor allocation and verified publication record; this entry grants no release, adoption, deployment, or flip authority.",
-      "state": "declared-unpublished"
-    },
-    "dotmac-campaigns": {
-      "declared": "0.1.0a1+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the dated-occurrence and delivery-deadline proposal from released bytes without allocating a bare successor. The ca_0002 expansion, typed contracts and adoption notes require Git-hosted CI and review. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
       "state": "declared-unpublished"
     },
     "dotmac-connector-flutterwave": {
