@@ -854,7 +854,11 @@ _STATE = text(
 
 def _function_state(engine: Engine) -> list[tuple[Any, ...]]:
     with engine.connect() as conn:
-        return [tuple(row) for row in conn.execute(_STATE)]
+        return _function_state_on(conn)
+
+
+def _function_state_on(conn: Connection) -> list[tuple[Any, ...]]:
+    return [tuple(row) for row in conn.execute(_STATE)]
 
 
 @dataclass(frozen=True)
@@ -902,9 +906,16 @@ def _assert_refused(
     message: str,
     *,
     as_role: str | None = None,
+    altered_before_refusal: bool = False,
 ) -> None:
     """Break the precondition, run the revision, and require the specific
-    refusal and an untouched catalogue (settings, owner and ACL)."""
+    refusal and an untouched catalogue (settings, owner and ACL).
+
+    The state is read on the migration's own connection before the rollback,
+    so a refusal that came after a change would be caught. A refusal raised by
+    the final checks (``altered_before_refusal``) legitimately follows the
+    pins, so there the in-transaction state must differ and only the state
+    after the rollback must equal the original."""
     engine = create_engine(db.superuser_url, poolclass=NullPool)
     try:
         with engine.begin() as conn:
@@ -918,6 +929,11 @@ def _assert_refused(
             migration = _ap_0004_operations(conn)
             with pytest.raises(RuntimeError, match=message):
                 migration.upgrade()
+            in_transaction = _function_state_on(conn)
+            if altered_before_refusal:
+                assert in_transaction != before
+            else:
+                assert in_transaction == before
             transaction.rollback()
         assert _function_state(engine) == before
         assert all("pg_temp" not in str(row[3]) for row in before)
@@ -978,6 +994,23 @@ def test_an_overloaded_function_is_refused(ap0003_database: Ap0003Database) -> N
         ],
         r"ap_0004 pre-check: expected exactly one "
         r"mod_approvals\.record_tenant_withdrawal, found 2",
+    )
+
+
+def test_a_function_with_an_extra_setting_fails_the_post_check(
+    ap0003_database: Ap0003Database,
+) -> None:
+    """The final checks demand exactly the pin. An extra setting survives the
+    ALTER, so the revision refuses after applying it and rolls everything back."""
+    _assert_refused(
+        ap0003_database,
+        [
+            "ALTER FUNCTION mod_approvals.check_tenant_withdrawal_insert() "
+            "SET work_mem = '1MB'"
+        ],
+        r"ap_0004 post-check: mod_approvals\.check_tenant_withdrawal_insert "
+        r"is not pinned to exactly",
+        altered_before_refusal=True,
     )
 
 
@@ -1075,6 +1108,9 @@ def test_a_non_app_admin_owner_migrates_and_behaviour_is_identical(
 
         outcome_before = _tenant_withdrawal_outcome(db, before_request)
         assert outcome_before[0] == "42501", outcome_before
+        assert "only the database withdrawal operation" in outcome_before[1], (
+            outcome_before
+        )
 
         with superuser.connect() as conn:
             transaction = conn.begin()
