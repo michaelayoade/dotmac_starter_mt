@@ -109,7 +109,14 @@ def test_saved_definition_and_revision_identity() -> None:
     assert result == CATALOG.preview(ctx, definition=DEFINITION, query=query)
     assert result.definition_fingerprint == DEFINITION.fingerprint
     assert len(result.steps) == 4
-    assert result.steps[1].advance_on == frozenset({DeliveryState.ACCEPTED})
+    # A saved journey selects exactly one outcome, even if the runtime
+    # defaults for unconfigured follow-ups allow either outcome.
+    assert [step.advance_on for step in result.steps] == [
+        frozenset({DeliveryState.DELIVERED}),
+        frozenset({DeliveryState.ACCEPTED}),
+        frozenset({DeliveryState.DELIVERED}),
+        frozenset({DeliveryState.DELIVERED}),
+    ]
     assert result.steps[-1].delay == timedelta(hours=3)
     assert [step.position for step in result.steps] == list(range(4))
     assert all(step.template_channel == "sms" for step in result.steps)
