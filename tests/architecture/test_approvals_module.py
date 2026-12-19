@@ -117,7 +117,8 @@ def test_ap_0004_is_a_pin_only_revision_with_no_new_kernel_binding() -> None:
     assert revision == "ap_0004_definer_pg_temp"
     assert len(revision) <= 32
     assert ast.literal_eval(assigned["down_revision"]) == "ap_0003_withdrawals"
-    assert ast.literal_eval(assigned["REQUIRES"]) == ()
+    for name in ("COMMON_REQUIRES", "TENANT_REQUIRES", "PLATFORM_REQUIRES"):
+        assert f"{name}: tuple[str, ...] = ()" in source
     kernel_imports = {
         name for name in _imported_names(PIN_MIGRATION) if name.startswith("dotmac")
     }
@@ -271,9 +272,9 @@ def test_no_foreign_key_crosses_the_planes_or_leaves_the_module() -> None:
                     f"{table.name} references host table {target.name}; the only "
                     "permitted host reference is the tenant scope"
                 )
-                assert table in tenant_tables, (
-                    f"platform table {table.name} references the tenant scope"
-                )
+                assert (
+                    table in tenant_tables
+                ), f"platform table {table.name} references the tenant scope"
                 continue
             if table in platform_tables:
                 assert target.name in platform_names, (
@@ -355,9 +356,9 @@ def test_the_outbox_adapter_is_the_only_file_touching_kernel_messaging() -> None
     for source in MODULE_ROOT.rglob("*.py"):
         if source.name == "outbox.py":
             continue
-        assert not any("messaging" in name for name in _imported_names(source)), (
-            source.name
-        )
+        assert not any(
+            "messaging" in name for name in _imported_names(source)
+        ), source.name
 
 
 def test_withdrawal_has_no_public_state_only_bypass() -> None:

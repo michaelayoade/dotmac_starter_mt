@@ -44,7 +44,8 @@ Create Date: 2026-12-19
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Collection
+from typing import NamedTuple
 
 import sqlalchemy as sa
 from dotmac_kernel.planes import ModulePlane, selected_module_planes
@@ -69,8 +70,9 @@ _PINNED = ["search_path=pg_catalog, pg_temp"]
 _PREVIOUS_DEFINER = ["search_path=pg_catalog"]
 
 
-@dataclass(frozen=True)
-class _Function:
+class _Function(NamedTuple):
+    # NamedTuple, not a dataclass: Alembic loads this file without registering
+    # the module in sys.modules, which dataclass processing requires.
     name: str
     arguments: str  # pg_catalog.oidvectortypes() form; empty for triggers
     definer: bool
@@ -117,7 +119,7 @@ _OWNERSHIP = sa.text(
 )
 
 
-def _expected(planes: tuple[ModulePlane, ...]) -> tuple[_Function, ...]:
+def _expected(planes: Collection[ModulePlane]) -> tuple[_Function, ...]:
     functions = list(_SHARED)
     if ModulePlane.TENANT in planes:
         functions.extend(_TENANT)
