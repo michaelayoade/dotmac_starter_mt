@@ -136,14 +136,13 @@ those decisions.
 Rejected because CRM and Sub are one consolidating lineage. A fork proves
 duplication, not reuse.
 
-## Proposed amendment, 2026-12-19: comments on projects and tasks
+## Amendment, 2026-12-19: comments on projects and tasks
 
-**Status: PROPOSED. Not accepted.** It needs Michael's acceptance, requested at the
-merge go for the `dotmac-projects` 0.1.0a2 change (migration `pj_0002`). Until he
-accepts it, the exclusion of comments stands as written and this text changes
-nothing. His go of 2026-12-19 covers building the draft only.
+**Status: accepted 2026-12-19 (register v3342).** Merge and release of the
+`dotmac-projects` 0.1.0a2 change (migration `pj_0002`) each need their own go; this
+amendment authorizes neither.
 
-Proposed: the module owns `project_comments`, one table of comments on a project or
+The module owns `project_comments`, one table of comments on a project or
 on one of its tasks, with three flush-only commands (`add_comment`,
 `withdraw_comment`, `list_comments`). It still owns no file, mention, reply,
 notification, screen or route.

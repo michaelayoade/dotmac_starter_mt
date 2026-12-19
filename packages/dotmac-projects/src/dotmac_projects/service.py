@@ -615,7 +615,8 @@ def withdraw_comment(
     The row is read FOR UPDATE and refreshed, so of two withdrawals at once one
     wins and the other raises ``CommentAlreadyWithdrawn``.  Erasing an already
     withdrawn comment whose text is still held is allowed once, and keeps the
-    first actor.  Who may withdraw or erase is the caller's decision.
+    first actor.  Who may withdraw is the caller's decision; erasing needs the
+    declared permission.
     """
     if occurred_at.tzinfo is None:
         raise ValueError("occurred_at must be timezone-aware")
@@ -673,6 +674,9 @@ def list_comments(
         raise TypeError("limit must be an integer")
     if not 1 <= limit <= _MAX_PAGE:
         raise ValueError(f"limit must be between 1 and {_MAX_PAGE}")
+    # A string such as "false" is truthy and would return internal notes.
+    if not isinstance(include_internal, bool):
+        raise TypeError("include_internal must be True or False")
     statement = select(ProjectComment).where(
         ProjectComment.tenant_id == tenant_id,
         ProjectComment.project_id == project_id,

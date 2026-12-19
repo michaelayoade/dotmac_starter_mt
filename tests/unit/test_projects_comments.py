@@ -436,3 +436,17 @@ def test_a_plain_withdrawal_needs_no_reader(db: Session) -> None:
         db, tenant_id=TENANT_A, comment_id=record.id, actor_id=ACTOR, occurred_at=NOW
     )
     assert done.withdrawn_at == NOW
+
+
+@pytest.mark.parametrize("flag", ["false", "true", 1, 0, None])
+def test_list_refuses_a_non_boolean_include_internal(db: Session, flag: object) -> None:
+    project = _project(db)
+    _comment(db, project.id, is_internal=True)
+    with pytest.raises(TypeError):
+        list_comments(
+            db,
+            tenant_id=TENANT_A,
+            project_id=project.id,
+            task_id=None,
+            include_internal=flag,  # type: ignore[arg-type]
+        )

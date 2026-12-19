@@ -169,7 +169,7 @@
     },
     "dotmac-projects": {
       "declared": "0.1.0a2",
-      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a1 is published and tagged (dotmac-projects-v0.1.0a1) and its pj_0001 migration bytes remain unchanged. 0.1.0a2 adds project_comments through the additive pj_0002 migration: comments on a project or one of its tasks, never edited, withdrawn once, with a trigger and a four-column UPDATE grant. The ownership change is a PROPOSED ADR-0051 amendment that needs Michael's acceptance. Hosted acceptance, an authorized publication and install-back verification precede any adopter pin; this row authorizes no tag, adoption or production migration. Remove this row only through an oracle-backed release record for an authorized exact 0.1.0a2 publication, never by editing the declared version down.",
+      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a1 is published and tagged (dotmac-projects-v0.1.0a1) and its pj_0001 migration bytes remain unchanged. 0.1.0a2 adds project_comments through the additive pj_0002 migration: comments on a project or one of its tasks, never edited, withdrawn once, with a trigger and a four-column UPDATE grant. The ownership change is a ADR-0051 amendment accepted 2026-12-19 (register v3342); merge and release each need their own go. Hosted acceptance, an authorized publication and install-back verification precede any adopter pin; this row authorizes no tag, adoption or production migration. Remove this row only through an oracle-backed release record for an authorized exact 0.1.0a2 publication, never by editing the declared version down.",
       "state": "declared-unpublished"
     },
     "dotmac-qualification": {

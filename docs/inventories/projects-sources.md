@@ -165,8 +165,8 @@ tasks, task dependencies and task assignees. It declares the `pj` lineage and
 requires the tenant-scope catalogue and module database roles.
 
 The initial package deliberately excludes comments, files, milestones, time
-entries, resources and costs. **Proposed amendment, 2026-12-19 (not accepted until
-ADR-0051's amendment is):** `0.1.0a2` adds `project_comments`; see ADR-0051. Files,
+entries, resources and costs. **Amendment accepted 2026-12-19 (register v3342; merge and release
+need their own go):** `0.1.0a2` adds `project_comments`; see ADR-0051. Files,
 milestones, time entries, resources and costs stay excluded. Those are not zero-consumer stubs; an adopter may
 request a new typed seam only with source behavior and a named owner.
 

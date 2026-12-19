@@ -29,7 +29,8 @@ its `pj_0001` bytes are unchanged.
   product's decision.
 - Downgrade refuses while any comment exists and fails closed for a role that cannot
   bypass row-level security.
-- Kernel floor unchanged (`>=0.1.0a85`): no new kernel symbol is used.
+- The kernel floor is unchanged (`>=0.1.0a85`); the permission types the module now
+  imports exist since a85.
 
 ## 0.1.0a1 — 2026-08-21
 
