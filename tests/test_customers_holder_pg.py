@@ -18,6 +18,7 @@ from collections.abc import Iterator
 import pytest
 from dotmac_customers import service
 from dotmac_customers.contracts import (
+    AccountStatus,
     Conflict,
     HolderIsolationRequired,
     PartyHolderAmbiguous,
@@ -146,7 +147,9 @@ class _Loser:
             self._pid_ready.set()
             session.close()
 
-    def start_and_wait_until_blocked(self, admin: Engine) -> None:
+    def start_and_wait_until_blocked(
+        self, admin: Engine, *, locktypes: tuple[str, ...] = ("advisory",)
+    ) -> None:
         self.thread.start()
         assert self._pid_ready.wait(timeout=15)
         deadline = time.monotonic() + 15
@@ -157,14 +160,14 @@ class _Loser:
                 waiting = connection.execute(
                     text(
                         "SELECT count(*) FROM pg_locks WHERE pid = :pid "
-                        "AND locktype = 'advisory' AND NOT granted"
+                        "AND locktype = ANY(:kinds) AND NOT granted"
                     ),
-                    {"pid": self.outcome["pid"]},
+                    {"pid": self.outcome["pid"], "kinds": list(locktypes)},
                 ).scalar_one()
             if waiting:
                 return
             time.sleep(0.05)
-        raise AssertionError("the second session never waited on the advisory lock")
+        raise AssertionError(f"the second session never waited on {locktypes}")
 
     def join(self) -> None:
         self.thread.join(timeout=30)
@@ -445,3 +448,43 @@ def test_two_direct_reopens_of_one_closed_account_report_one_reopen(
     assert isinstance(result, type(won))
     assert result.reopened is False
     assert result.account.status.value == "PROSPECT"
+
+
+def test_ensure_reuses_an_account_a_direct_reopen_activated_first(
+    engines: tuple[Engine, Engine],
+) -> None:
+    """``ensure`` reads CLOSED, then waits on a direct reopen's row lock."""
+    admin, app = engines
+    tenant = _tenant(admin, "reopen3")
+    setup = _session(app, tenant)
+    account = _ensure(setup, tenant, number="RO-3").account.id
+    setup.commit()
+    setup.close()
+    with admin.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE mod_customers.customer_accounts SET status = 'CLOSED' "
+                "WHERE id = :i"
+            ),
+            {"i": account},
+        )
+    direct = _session(app, tenant)
+    won = reopen_account(
+        direct,
+        scope=TenantScope(tenant),
+        account_id=account,
+        target=AccountStatus.ACTIVE,
+    )
+    assert won.reopened is True
+    loser = _Loser(app, tenant, number="NEVER-USED")
+    loser.start_and_wait_until_blocked(admin, locktypes=("transactionid", "tuple"))
+    direct.commit()
+    direct.close()
+    loser.join()
+    assert "error" not in loser.outcome, loser.outcome.get("error")
+    holder = loser.outcome["holder"]
+    assert isinstance(holder, PartyHolder)
+    assert (holder.created, holder.reopened) == (False, False)
+    assert holder.account.id == account
+    assert holder.account.status == AccountStatus.ACTIVE  # left as reopened
+    assert _counts(admin, tenant) == (1, 1)
