@@ -1,6 +1,6 @@
 # Changelog — dotmac-customers
 
-## 0.1.0a2+dev — source preparation, unpublished
+## 0.1.0a3 — unreleased
 
 ### Added
 
@@ -22,7 +22,9 @@
   is reopened to the call's `status` (PROSPECT by default, so intake never
   activates) inside the same lock and savepoint and returned with
   `created=False, reopened=True`: Michael's 2026-12-15 decision that a returning
-  customer reuses the old account. A reopen restores the old account (id,
+  customer reuses the old account. If a direct `reopen_account` commits first,
+  the live account is reused as it is (`reopened=False`), never refused with a
+  `Conflict`. A reopen restores the old account (id,
   number, contact links, display name; Sub decides whether to rename). Old
   subscriptions and services are not resurrected and any balance stays with
   Billing. Over-width values raise `FieldTooLong`, never truncated. No
@@ -42,8 +44,8 @@
   the transaction is not READ WRITE READ COMMITTED on PostgreSQL) and
   `FieldTooLong(ValueError)`. Existing `except Conflict` callers keep working.
 
-This is not a bare successor allocation, package release or consumer adoption.
-Git-hosted CI remains required.
+Allocated version; not yet published. Publication is a separate
+`workflow_dispatch` of `release-module.yml`, and no consumer adoption is implied.
 
 ## 0.1.0a2 — 2026-11-20
 
