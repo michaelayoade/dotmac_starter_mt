@@ -8720,6 +8720,24 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-durable-timers ──
+    "dotmac-durable-timers-v0.1.0a4": (
+        "dotmac-durable-timers",
+        "8f2e796237cb3f4cf1b862a5c7ed0c88a0c0299b",
+        {
+            "dt_0001_durable_timers.py": (
+                "12bdaad16e18a2dca53b989adb80b9c6c2873e2971ab4a8713ccbc1a2b8d4370"
+            ),
+            "dt_0002_job_states.py": (
+                "5411996cfe4808f0c05a2dfa4af19ec1ee28391061911894a96713ebe14fa13a"
+            ),
+            "dt_0003_typed_claim.py": (
+                "e0d2851754844c413ad795dfd9211a2b21815235dd698d8c9754ff2b62a3bbbb"
+            ),
+            "dt_0004_definer_pg_temp.py": (
+                "eaf3dc507862036da3125d0e24ec54f18c886603cd056fc855866fd449c6d4be"
+            ),
+        },
+    ),
     "dotmac-durable-timers-v0.1.0a3": (
         "dotmac-durable-timers",
         "5b73b6d1ec405d850dce7f2fd145b1a2c642fbec",
@@ -9952,8 +9970,9 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-campaigns": frozenset(),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
-    # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the
-    # job runner; editable until `dotmac-durable-timers` 0.1.0a3 is tagged.
+    # `dt_0004` pins the lookup path of the six timer functions; editable until
+    # `dotmac-durable-timers` 0.1.0a4 is tagged. dt_0001..dt_0003 stay frozen by
+    # the 0.1.0a3 entry.
     "dotmac-durable-timers": frozenset(),
     # `ex_0002` adds the claim liability lifecycle; editable until
     # `dotmac-expenses` 0.1.0a2 is tagged.
