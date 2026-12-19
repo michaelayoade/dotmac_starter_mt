@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import os
 import tomllib
+import uuid
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import fastapi
 import pytest
 import starlette
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from packaging.specifiers import SpecifierSet
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -81,3 +85,94 @@ def test_json_and_page_routes_are_analysed_by_the_installed_framework(
     assert expected <= operations
     assert "JobRead" in schema["components"]["schemas"]
     assert "CommandResult" in schema["components"]["schemas"]
+
+
+def _view(**overrides: object) -> object:
+    from dotmac_durable_timers import admin
+
+    base: dict[str, object] = {
+        "module_code": "m",
+        "job_code": "j",
+        "description": "",
+        "cadence": "every 5 minutes",
+        "paused": False,
+        "paused_at": None,
+        "paused_by": None,
+        "generation": None,
+        "next_due_at": None,
+        "last_run_at": None,
+        "last_outcome": None,
+        "last_detail": None,
+        "consecutive_failures": 0,
+        "dead_lettered_at": None,
+        "dead_letter_generation": None,
+    }
+    base.update(overrides)
+    return admin.JobView(**base)
+
+
+def test_json_responses_serialize_on_the_installed_framework(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request is actually sent and the response serialized, database-free."""
+    from dotmac_durable_timers import admin, router, runtime
+    from dotmac_kernel.deps import get_db, require_tenant
+
+    tenant = SimpleNamespace(id=uuid.uuid4())
+    actor = SimpleNamespace(id=uuid.uuid4())
+    catalogue = SimpleNamespace(
+        get=lambda module_code, job_code: SimpleNamespace(
+            module_code=module_code, spec=SimpleNamespace(code=job_code)
+        )
+    )
+    provided = {
+        get_db: lambda: object(),
+        require_tenant: lambda: tenant,
+        runtime.request_catalogue: lambda: catalogue,
+        runtime.utc_now: lambda: datetime(2030, 1, 1, tzinfo=UTC),
+    }
+    for route in router.router.routes:
+        for dependency in route.dependant.dependencies:
+            app.dependency_overrides[dependency.call] = provided.get(
+                dependency.call, lambda: actor
+            )
+
+    stamp = datetime(2030, 1, 2, 3, 4, 5, tzinfo=UTC)
+    dead = _view(
+        module_code="a",
+        job_code="dead",
+        description="d",
+        paused=True,
+        paused_at=stamp,
+        paused_by="someone",
+        generation=3,
+        next_due_at=stamp,
+        last_run_at=stamp,
+        last_outcome="failed",
+        last_detail="x",
+        consecutive_failures=2,
+        dead_lettered_at=stamp,
+        dead_letter_generation=3,
+    )
+    bare = _view(module_code="b", job_code="bare")
+    monkeypatch.setattr(admin, "list_jobs", lambda *a, **k: [dead, bare])
+    monkeypatch.setattr(admin, "pause", lambda *a, **k: True)
+    monkeypatch.setattr(router, "_audit", lambda *a, **k: None)
+
+    client = TestClient(app)
+    listed = client.get("/api/durable-timers/jobs")
+    assert listed.status_code == 200
+    rows = listed.json()
+    assert len(rows) == 2
+    fields = set(router.JobRead.model_fields)
+    assert all(set(row) == fields for row in rows)
+    assert datetime.fromisoformat(rows[0]["next_due_at"]) == stamp
+    assert rows[1]["next_due_at"] is None and rows[1]["paused_by"] is None
+
+    letters = client.get("/api/durable-timers/dead-letters")
+    assert letters.status_code == 200
+    assert [row["job_code"] for row in letters.json()] == ["dead"]
+
+    paused = client.post("/api/durable-timers/jobs/a/dead/pause")
+    assert paused.status_code == 200
+    assert paused.json() == {"module_code": "a", "job_code": "dead", "changed": True}

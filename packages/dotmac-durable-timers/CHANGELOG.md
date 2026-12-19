@@ -7,7 +7,8 @@ immutable.
 
 - The supported FastAPI range is widened from `>=0.111,<0.116` to
   `>=0.111,<0.141`, matching the Kernel's range. No migration, schema,
-  behaviour or Kernel-floor change.
+  behaviour or Kernel-floor change. On FastAPI 0.118 and later, dependencies
+  with `yield` finish after the response is sent.
 
 ## 0.1.0a4 (function search_path hardening)
 

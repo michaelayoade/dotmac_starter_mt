@@ -786,6 +786,7 @@ jobs:
               "test_declared_range_admits_the_newest_supported_fastapi",
               "test_the_job_runs_the_framework_it_claims_to",
               "test_json_and_page_routes_are_analysed_by_the_installed_framework",
+              "test_json_responses_serialize_on_the_installed_framework",
               "test_durable_timers_conforms_under_admin_and_root_prefixes",
           }
           assert needed <= names and len(cases) == len(needed) and not bad, (names, bad)
