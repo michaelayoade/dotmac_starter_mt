@@ -17,6 +17,43 @@ The complete source and retirement evidence is in
 [`docs/inventories/campaigns-sources.md`](../../docs/inventories/campaigns-sources.md).
 ADR-0056 owns the boundary and the Sub-first/Backoffice-second sequence.
 
+## Reusable journeys (unpublished development source)
+
+Import `journeys` from `dotmac_campaigns`. The published a2 package predates
+this API. An assembly registers each trigger with its own source and eligibility
+policy factories. The catalog holds factories and capability metadata only.
+Pass the request context to each preview. The library never constructs a
+database session or consults a product registry directly.
+
+```python
+from dotmac_campaigns import journeys
+
+catalog = journeys.JourneyCatalog(
+    (journeys.Binding(trigger, audience_factory, policy_factory),),
+    enabled=capability_is_available,
+)
+definition = journeys.JourneyDefinition.model_validate_json(saved_json)
+catalog.validate_definition(definition)
+preview = catalog.preview(
+    context,
+    definition=definition,
+    query=journeys.PreviewQuery(tenant_id, subject_id, campaign_id, revision),
+)
+```
+
+Build editor choices from `catalog.triggers`. Each registration constrains
+the channel, maximum steps, predecessor outcomes, permitted exits and
+mandatory exits. The first step starts immediately. Later delays start from
+the selected predecessor outcome. Unknown or disabled capabilities, missing
+permission, suppressed addresses and identity mismatches cannot yield a
+candidate. Keep the returned audience private. It contains the destination.
+
+`catalog.review_stop` takes a trusted tenant ID, the reviewed definition,
+an event and matched enrollments. It returns a proposed `StopRecipient` only
+for a unique match with the correct owner and required correlation. Neither
+operation enrolls, schedules, sends or stops anyone. Runtime commands and
+final consent checks remain separate. See the [portable examples](../../tests/unit/test_campaign_journeys.py).
+
 ## Public shape
 
 The top-level package exports commands, value contracts, lifecycle services,

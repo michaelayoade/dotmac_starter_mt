@@ -1,6 +1,14 @@
 # dotmac-campaigns changelog
 
-## 0.1.0a2 — release candidate
+## 0.1.0a2+dev — source preparation, unpublished
+
+- Extracted the typed journey catalog, reusable sequence and audience
+  preview, and recipient exit correlation from Sub. Assemblies supply the
+  registered capabilities, policies, sources and current tenant.
+- Declared Pydantic as a direct dependency for immutable JSON definitions.
+  The existing campaign tables and delivery services are unchanged.
+
+## 0.1.0a2
 
 - Typed dated occurrences for one-time greetings with an explicit IANA zone.
 - Optional revision-owned delivery deadlines, distinct from retention.

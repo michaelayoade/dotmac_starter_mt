@@ -726,7 +726,7 @@ url = "packages/dotmac-brand-profiles"
 
 [[package]]
 name = "dotmac-campaigns"
-version = "0.1.0a2"
+version = "0.1.0a2+dev"
 description = "Provider-neutral outbound campaign lifecycle, immutable audiences and ordered recipient progression"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -736,6 +736,7 @@ develop = true
 
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a73"
+pydantic = ">=2.7.4,<3.0"
 sqlalchemy = "^2.0"
 
 [package.source]

@@ -1,5 +1,6 @@
 """Public surface for the independently installable campaigns module."""
 
+from dotmac_campaigns import journeys
 from dotmac_campaigns.contracts import (
     AudienceBatch,
     AudienceCandidate,
@@ -81,7 +82,7 @@ from dotmac_campaigns.service import (
     stop_recipient,
 )
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a2+dev"
 
 __all__ = [
     "CAMPAIGN_CATEGORY",
@@ -145,6 +146,7 @@ __all__ = [
     "create_campaign",
     "delivery_intent",
     "ingest_audience",
+    "journeys",
     "module",
     "next_send_at",
     "pause_campaign",
