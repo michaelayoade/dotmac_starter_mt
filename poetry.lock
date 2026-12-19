@@ -535,7 +535,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a105"
+dotmac-kernel = ">=0.1.0a111"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -687,7 +687,7 @@ url = "packages/dotmac-banking"
 
 [[package]]
 name = "dotmac-billing"
-version = "0.1.0a18"
+version = "0.1.0a19"
 description = "DotMac dual-plane operational receivables owner"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -726,7 +726,7 @@ url = "packages/dotmac-brand-profiles"
 
 [[package]]
 name = "dotmac-campaigns"
-version = "0.1.0a1+dev"
+version = "0.1.0a2"
 description = "Provider-neutral outbound campaign lifecycle, immutable audiences and ordered recipient progression"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1048,7 +1048,7 @@ url = "packages/dotmac-content"
 
 [[package]]
 name = "dotmac-customers"
-version = "0.1.0a2"
+version = "0.1.0a2+dev"
 description = "Tenant customer accounts, profiles, and party references"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2058,7 +2058,7 @@ url = "packages/dotmac-runner-transport-github-actions"
 
 [[package]]
 name = "dotmac-sales"
-version = "0.1.0a1"
+version = "0.1.0a1+dev"
 description = "DotMac leads, pipelines and immutable accepted-Quote handoff"
 optional = false
 python-versions = ">=3.11,<3.14"
