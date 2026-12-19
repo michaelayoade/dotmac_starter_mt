@@ -245,11 +245,12 @@ def ensure_party_account_holder(
     (PROSPECT by default, so intake never activates) through ``reopen_account``
     inside the same lock and savepoint, and the result is
     ``PartyHolder(account, created=False, reopened=True)`` (Michael's decision of
-    2026-12-15: a returning customer reuses the old account). A reopen restores
-    the old account as it was (id, number, contact links, display name; Sub
-    decides whether to rename). Old subscriptions and services are not
-    resurrected, and any balance stays with Billing. The caller records the
-    audit event.
+    2026-12-15: a returning customer reuses the old account). If a direct
+    ``reopen_account`` commits first, the live account is reused as it is, with
+    ``reopened=False``. A reopen restores the old account as it was (id, number,
+    contact links, display name; Sub decides whether to rename). Old
+    subscriptions and services are not resurrected, and any balance stays with
+    Billing. The caller records the audit event.
 
     Take at most one holder lock per transaction. A ``lock_timeout`` or a
     deadlock abort surfaces as ``OperationalError`` (transient; redeliver).
@@ -291,6 +292,12 @@ def ensure_party_account_holder(
     if existing is not None:
         if existing.status == AccountStatus.CLOSED:
             with conflict_savepoint(db):
+                # The holder lock does not exclude a direct ``reopen_account``.
+                # Decide again under the row lock: if one committed first, the
+                # account is live again and is reused as it is.
+                current = _locked_account(db, scope=scope, account_id=existing.id)
+                if current.status != AccountStatus.CLOSED:
+                    return PartyHolder(current, False)
                 result = reopen_account(
                     db, scope=scope, account_id=existing.id, target=status
                 )
@@ -395,7 +402,12 @@ def link_party_reference(
 def transition_account(
     db: Session, *, scope: TenantScope, account_id: UUID, target: AccountStatus
 ) -> CustomerAccount:
-    account = cast(CustomerAccount, get_account(db, scope=scope, account_id=account_id))
+    """Move the account along ``_TRANSITIONS``; CLOSED is terminal here.
+
+    The row is locked (``FOR UPDATE``, refreshed) before the check, so a
+    concurrent change is judged against the committed status, never overwritten.
+    """
+    account = _locked_account(db, scope=scope, account_id=account_id)
     if target == account.status:
         return account
     if target not in _TRANSITIONS[account.status]:
@@ -405,6 +417,24 @@ def transition_account(
         raise Conflict(f"{detail} customer lifecycle transition")
     account.status = target
     db.flush()
+    return account
+
+
+def _locked_account(
+    db: Session, *, scope: TenantScope, account_id: UUID
+) -> CustomerAccount:
+    """The tenant's account, locked ``FOR UPDATE`` and refreshed."""
+    account = db.scalar(
+        select(CustomerAccount)
+        .where(
+            CustomerAccount.tenant_id == _tenant(scope),
+            CustomerAccount.id == account_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if account is None:
+        raise NotFound("customer account was not found in the tenant")
     return account
 
 
@@ -439,17 +469,7 @@ def reopen_account(
     """
     if target not in _HOLDER_CREATE_STATUSES:
         raise ValueError("a reopened account must be PROSPECT or ACTIVE")
-    account = db.scalar(
-        select(CustomerAccount)
-        .where(
-            CustomerAccount.tenant_id == _tenant(scope),
-            CustomerAccount.id == account_id,
-        )
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if account is None:
-        raise NotFound("customer account was not found in the tenant")
+    account = _locked_account(db, scope=scope, account_id=account_id)
     if account.status == target:
         return ReopenResult(account, False)
     if account.status != AccountStatus.CLOSED:
