@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -128,7 +128,57 @@ class TemplateDefinition:
     description: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CommentCreate:
+    """A new comment.  ``is_internal`` and ``author_id`` have no default.
+
+    ``task_id`` empty means a comment on the project itself.  ``body`` is kept
+    out of ``repr`` so the text never reaches a log through a traceback.
+    """
+
+    project_id: UUID
+    body: str = field(repr=False)
+    is_internal: bool
+    author_id: UUID | None
+    task_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CommentPosition:
+    """Where a page stopped: pass it as ``after`` to read the next page."""
+
+    created_at: datetime
+    id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class CommentRecord:
+    """A comment as read back.  ``body`` is None once withdrawn or erased."""
+
+    id: UUID
+    tenant_id: UUID
+    project_id: UUID
+    task_id: UUID | None
+    body: str | None = field(repr=False)
+    is_internal: bool
+    author_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+    withdrawn_at: datetime | None
+    withdrawn_by_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class CommentPage:
+    items: tuple[CommentRecord, ...]
+    next_after: CommentPosition | None
+
+
 __all__ = [
+    "CommentCreate",
+    "CommentPage",
+    "CommentPosition",
+    "CommentRecord",
     "DependencySpec",
     "DependencyType",
     "Priority",

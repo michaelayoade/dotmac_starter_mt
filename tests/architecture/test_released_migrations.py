@@ -9911,7 +9911,9 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # `dotmac-positioning` 0.2.0a2 is tagged.
     "dotmac-positioning": frozenset({"po_0002_observation_holds.py"}),
     "dotmac-procurement": frozenset(),
-    "dotmac-projects": frozenset(),
+    # `pj_0002` adds project comments; still editable until `dotmac-projects`
+    # 0.1.0a2 is tagged. `pj_0001` stays byte-frozen by the 0.1.0a1 entry.
+    "dotmac-projects": frozenset({"pj_0002_project_comments.py"}),
     "dotmac-publishing": frozenset(),
     "dotmac-records": frozenset(),
     # `rf_0002` adds the opaque service-location ref; still editable until

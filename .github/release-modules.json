@@ -3010,6 +3010,7 @@
           "dotmac_projects/manifest.py",
           "dotmac_projects/migrations/__init__.py",
           "dotmac_projects/migrations/versions/pj_0001_projects.py",
+          "dotmac_projects/migrations/versions/pj_0002_project_comments.py",
           "dotmac_projects/models.py",
           "dotmac_projects/service.py"
         ],

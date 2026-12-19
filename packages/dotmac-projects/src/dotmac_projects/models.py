@@ -330,6 +330,86 @@ class ProjectTaskAssignee(Base, TimestampMixin):
     assignee_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
 
 
+# A body may be empty only after erasure, and "empty" means what Python's
+# str.strip() removes.  btrim removes exactly those characters (`\v` is not
+# written: PostgreSQL would read it as the letter v), so the database and the
+# service agree.  PostgreSQL-only, so it is declared with ddl_if.
+COMMENT_BODY_CHECK = (
+    "withdrawn_at IS NOT NULL OR (body IS NOT NULL AND btrim(body, E' "
+    "\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0085\\u00a0"
+    "\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009"
+    "\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000') <> '')"
+)
+COMMENT_WITHDRAWN_CHECK = (
+    "(withdrawn_at IS NULL AND withdrawn_by_id IS NULL) OR "
+    "(withdrawn_at IS NOT NULL AND withdrawn_by_id IS NOT NULL)"
+)
+
+
+class ProjectComment(Base, TimestampMixin):
+    """One comment on a project, or on one of its tasks.
+
+    The text is never edited.  A comment is withdrawn once (the line stays, the
+    text is hidden) and a withdrawn comment may then have its text erased.  A
+    database trigger enforces both, and ``app_user`` can neither delete a
+    comment nor change its subject, author, date or internal flag.  Only the
+    owning project or task being deleted removes a comment.
+
+    ``project_id`` is always set, also for a task comment, so the task foreign
+    key can never name a task of another project.  ``author_id`` is an opaque
+    person id with no foreign key; empty means "not recorded".
+    """
+
+    __tablename__ = "project_comments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id"],
+            [f"{SCHEMA}.projects.tenant_id", f"{SCHEMA}.projects.id"],
+            name="fk_project_comments_project",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "project_id", "task_id"],
+            [
+                f"{SCHEMA}.project_tasks.tenant_id",
+                f"{SCHEMA}.project_tasks.project_id",
+                f"{SCHEMA}.project_tasks.id",
+            ],
+            name="fk_project_comments_task",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_project_comments_tenant_id_id"),
+        CheckConstraint(COMMENT_WITHDRAWN_CHECK, name="ck_project_comments_withdrawn"),
+        CheckConstraint(COMMENT_BODY_CHECK, name="ck_project_comments_body").ddl_if(
+            dialect="postgresql"
+        ),
+        Index(
+            "ix_project_comments_subject",
+            "tenant_id",
+            "project_id",
+            "task_id",
+            "created_at",
+            "id",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    project_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    task_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # No default: every caller must say whether the comment is internal.
+    is_internal: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    author_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    withdrawn_by_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+
+
 TENANT_MODELS = (
     Project,
     ProjectTemplate,
@@ -338,14 +418,18 @@ TENANT_MODELS = (
     ProjectTask,
     ProjectTaskDependency,
     ProjectTaskAssignee,
+    ProjectComment,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in TENANT_MODELS)
 
 __all__ = [
+    "COMMENT_BODY_CHECK",
+    "COMMENT_WITHDRAWN_CHECK",
     "SCHEMA",
     "TENANT_MODELS",
     "TENANT_TABLES",
     "Project",
+    "ProjectComment",
     "ProjectTask",
     "ProjectTaskAssignee",
     "ProjectTaskDependency",

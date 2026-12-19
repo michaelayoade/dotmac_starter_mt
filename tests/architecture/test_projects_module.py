@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 import tomllib
 from pathlib import Path
 
@@ -15,6 +16,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = REPO_ROOT / "packages/dotmac-projects"
 MODULE_ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = MODULE_ROOT / "migrations/versions/pj_0001_projects.py"
+COMMENTS_MIGRATION = MODULE_ROOT / "migrations/versions/pj_0002_project_comments.py"
+# pj_0001 gives app_user full rights on its tables; comments are tighter and are
+# checked in their own migration below.
+COMMENT_TABLES = ("project_comments",)
+FIRST_MIGRATION_TABLES = tuple(
+    table for table in models.TENANT_TABLES if table not in COMMENT_TABLES
+)
 
 
 def test_manifest_matches_the_immutable_namespace_allocation() -> None:
@@ -117,9 +125,16 @@ def test_services_flush_but_never_own_the_transaction() -> None:
     assert ".flush(" in source
 
 
+def test_the_two_migrations_between_them_cover_every_table() -> None:
+    assert set(FIRST_MIGRATION_TABLES) | set(COMMENT_TABLES) == set(
+        models.TENANT_TABLES
+    )
+    assert not set(FIRST_MIGRATION_TABLES) & set(COMMENT_TABLES)
+
+
 def test_the_migration_enables_and_forces_rls_on_every_table() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
-    for table in models.TENANT_TABLES:
+    for table in FIRST_MIGRATION_TABLES:
         qualified = f"mod_projects.{table}"
         assert f"ALTER TABLE {qualified} ENABLE ROW LEVEL SECURITY;" in source
         assert f"ALTER TABLE {qualified} FORCE ROW LEVEL SECURITY;" in source
@@ -158,3 +173,138 @@ def test_distribution_runtime_and_dossier_versions_agree() -> None:
     assert dossier["source_mode"] == "product-first"
     assert dossier["contract_consumers"] == []
     assert dossier["candidate_consumers"] == ["dotmac_sub", "dotmac_erp"]
+
+
+def _comments_source() -> str:
+    return COMMENTS_MIGRATION.read_text(encoding="utf-8")
+
+
+def test_the_comments_migration_chains_from_the_first_and_fits_the_id_limit() -> None:
+    tree = ast.parse(_comments_source())
+    values = {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Constant)
+    }
+    assert values["revision"] == "pj_0002_project_comments"
+    assert len(values["revision"]) <= 32
+    assert values["down_revision"] == "pj_0001_projects"
+    assert values["branch_labels"] is None
+
+
+def test_the_comments_migration_enables_and_forces_rls_with_the_tenant_policy() -> None:
+    source = _comments_source()
+    assert "ALTER TABLE {_QUALIFIED} ENABLE ROW LEVEL SECURITY;" in source
+    assert "ALTER TABLE {_QUALIFIED} FORCE ROW LEVEL SECURITY;" in source
+    assert 'f"{_SCHEMA}.{_TABLE}"' in source
+    assert "CREATE POLICY {_TABLE}_tenant_isolation ON {_QUALIFIED}" in source
+    assert "USING (tenant_id = public.app_current_tenant_id())" in source
+    assert "WITH CHECK (tenant_id = public.app_current_tenant_id())" in source
+
+
+def test_comment_rights_are_revoked_first_then_granted_exactly() -> None:
+    source = _comments_source()
+    upgrade = source.split("def upgrade")[1].split("def downgrade")[0]
+    revoke = upgrade.index(
+        "REVOKE ALL ON {_QUALIFIED} FROM PUBLIC, app_user, platform_api;"
+    )
+    grant_rows = upgrade.index("GRANT SELECT, INSERT ON {_QUALIFIED} TO app_user;")
+    grant_columns = upgrade.index("GRANT UPDATE ({', '.join(_UPDATABLE)})")
+    assert revoke < grant_rows < grant_columns
+    assert not re.search(r"GRANT[^;]*\b(DELETE|TRUNCATE|ALL)\b", upgrade, re.I)
+    assert not re.search(r"GRANT[^;]*TO (PUBLIC|platform_api)", upgrade, re.I)
+    tree = ast.parse(source)
+    updatable = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "_UPDATABLE"
+    )
+    assert updatable == ("body", "withdrawn_at", "withdrawn_by_id", "updated_at")
+
+
+def test_the_comments_migration_never_names_the_removal_word_before_downgrade() -> None:
+    before_downgrade = _comments_source().split("def downgrade")[0]
+    assert not re.search(r"\bDELETE\b", before_downgrade, re.I)
+
+
+def test_the_comment_guard_is_a_plain_pinned_update_only_trigger() -> None:
+    source = _comments_source()
+    assert "SECURITY DEFINER" not in source.upper()
+    assert "SET search_path = pg_catalog, pg_temp" in source
+    assert "REVOKE ALL ON FUNCTION {_FUNCTION}() FROM PUBLIC;" in source
+    assert "BEFORE UPDATE ON {_QUALIFIED} " in source
+    assert "UPDATE OR DELETE" not in source.upper()
+    assert source.count("CREATE FUNCTION") == 1
+    # Its messages must never carry the comment text.
+    for message in re.findall(r"RAISE EXCEPTION '([^']*)'", source):
+        assert "%" not in message
+
+
+def test_the_comments_downgrade_fails_closed_and_refuses_while_rows_exist() -> None:
+    down = _comments_source().split("def downgrade")[1]
+    assert "'row_security', 'off'" in down
+    assert down.index("'row_security', 'off'") < down.index("LOCK TABLE")
+    assert "RuntimeError" in down
+    assert down.index("RuntimeError") < down.index("drop_table")
+
+
+def test_the_frozen_migration_checks_equal_the_model_today() -> None:
+    import importlib
+
+    migration = importlib.import_module(
+        "dotmac_projects.migrations.versions.pj_0002_project_comments"
+    )
+    assert migration.COMMENT_BODY_CHECK == models.COMMENT_BODY_CHECK
+    assert migration.COMMENT_WITHDRAWN_CHECK == models.COMMENT_WITHDRAWN_CHECK
+    model_columns = set(models.ProjectComment.__table__.c.keys())
+    assert set(migration._UPDATABLE) <= model_columns
+
+
+def test_the_comment_model_pins_its_subject_and_leaves_the_flag_undefaulted() -> None:
+    from sqlalchemy.dialects import postgresql, sqlite
+    from sqlalchemy.schema import CreateTable
+
+    table = models.ProjectComment.__table__
+    foreign = {
+        constraint.name: tuple(constraint.column_keys)
+        for constraint in table.foreign_key_constraints
+    }
+    assert foreign["fk_project_comments_project"] == ("tenant_id", "project_id")
+    assert foreign["fk_project_comments_task"] == (
+        "tenant_id",
+        "project_id",
+        "task_id",
+    )
+    for constraint in table.foreign_key_constraints:
+        assert {element.ondelete for element in constraint.elements} == {"CASCADE"}
+    assert table.c["is_internal"].default is None
+    assert table.c["is_internal"].server_default is None
+    assert not table.c["project_id"].nullable and table.c["task_id"].nullable
+    assert table.c["author_id"].nullable and not table.c["author_id"].foreign_keys
+    # The PostgreSQL-only body check is on the model, and only for PostgreSQL.
+    pg_ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
+    lite_ddl = str(CreateTable(table).compile(dialect=sqlite.dialect()))
+    assert "ck_project_comments_body" in pg_ddl
+    assert "ck_project_comments_body" not in lite_ddl
+    assert "ck_project_comments_withdrawn" in lite_ddl
+
+
+def test_comment_text_is_kept_out_of_reprs_and_errors() -> None:
+    import dataclasses
+    from uuid import uuid4
+
+    from dotmac_projects.contracts import CommentCreate, CommentRecord
+
+    command = CommentCreate(
+        project_id=uuid4(), body="secret words", is_internal=False, author_id=None
+    )
+    assert "secret words" not in repr(command)
+    fields = {field.name: field for field in dataclasses.fields(CommentRecord)}
+    assert fields["body"].repr is False
+    source = (MODULE_ROOT / "service.py").read_text(encoding="utf-8")
+    assert "hide_parameters = True" in source
+    assert "logging" not in source and "logger" not in source
