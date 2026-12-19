@@ -303,7 +303,104 @@ jobs:
           path: ${{ runner.temp }}/release-authority-review/
           if-no-files-found: error
 
+  # `unit` and `integration` are the status contexts branch protection
+  # requires. They are GATE jobs: each succeeds only when its plan job, every
+  # shard and (for unit) the package lane succeeded AND the shards together ran
+  # exactly the node ids of one unsharded collection (scripts/ci_shard.py gate).
+  # Do not rename them and do not give them any other trigger condition.
   unit:
+    needs: [unit-plan, unit-shard, unit-packages]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the plan, every shard and the package lane to have succeeded
+        env:
+          PLAN_RESULT: ${{ needs.unit-plan.result }}
+          SHARD_RESULT: ${{ needs.unit-shard.result }}
+          PACKAGES_RESULT: ${{ needs.unit-packages.result }}
+        run: |
+          for result in "$PLAN_RESULT" "$SHARD_RESULT" "$PACKAGES_RESULT"; do
+            test "$result" = success || { echo "a unit prerequisite job did not succeed: $PLAN_RESULT/$SHARD_RESULT/$PACKAGES_RESULT" >&2; exit 1; }
+          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, like every job that reads release history.
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: unit-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: unit-plan
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: unit-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: unit-shards
+      - name: Prove the shards ran exactly the unsharded node ids
+        run: python scripts/ci_shard.py gate unit --plan unit-plan/unit-nodeids-plan.txt --shard-dir unit-shards
+      - name: Merge shard junit for the identity evidence check
+        run: python scripts/ci_shard.py merge-junit --out identity-unit.xml unit-shards/unit-junit-*.xml
+      - name: Require eight Kernel identity and all changed Learning unit modules
+        id: identity_unit_collection
+        if: always()
+        env:
+          UNIT_OUTCOME: ${{ needs.unit-shard.result }}
+        run: |
+          python - <<'PYCODE'
+          import ast, json, os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          required = {
+              "tests.unit.test_" + name for name in (
+                  "audit_connection_writer", "authenticated_account_password_change",
+                  "credential_account_reset", "credential_assignment", "identity_history",
+                  "identity_history_composed_heads", "identity_history_verification",
+                  "identity_provisioning",
+              )
+          }
+          required.update(['tests.unit.test_learning_admission_enrollment', 'tests.unit.test_learning_delivery_migrations', 'tests.unit.test_learning_delivery_public_surface', 'tests.unit.test_learning_enrollment_initial_state', 'tests.unit.test_learning_invitation_assignment', 'tests.unit.test_learning_participation_models', 'tests.unit.test_learning_public_surface', 'tests.unit.test_learning_scheduling', 'tests.unit.test_learning_bank_lifecycle', 'tests.unit.test_learning_composable_terms'])
+          path = Path("identity-unit.xml")
+          cases = list(ET.parse(path).iter("testcase")) if path.exists() else []
+          selected = [c for c in cases if any(c.get("classname", "") == m or c.get("classname", "").startswith(m + ".") for m in required)]
+          seen = {m for m in required if any(c.get("classname", "") == m or c.get("classname", "").startswith(m + ".") for c in selected)}
+          definitions = set()
+          for module in required:
+              module_source = Path(*module.split(".")).with_suffix(".py")
+              for node in ast.parse(module_source.read_text()).body:
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                      definitions.add((module, node.name))
+                  elif isinstance(node, ast.ClassDef):
+                      definitions.update((module + "." + node.name, n.name) for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
+          collected = {(c.get("classname", ""), c.get("name", "").split("[", 1)[0]) for c in selected}
+          missing = sorted(definitions - collected)
+          refused = [c for c in selected if any(c.find(k) is not None for k in ("skipped", "failure", "error"))]
+          receipt = {
+              "status": "passed" if os.environ["UNIT_OUTCOME"] == "success" and seen == required and not missing and not refused else "failed",
+              "unit_outcome": os.environ["UNIT_OUTCOME"],
+              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "source_sha": os.environ["GITHUB_SHA"],
+              "required_modules": sorted(required), "collected_modules": sorted(seen),
+              "missing_definitions": missing,
+              "required_nodes": [c.get("classname", "") + "::" + c.get("name", "") for c in selected],
+              "unrelated_skips": [c.get("classname", "") + "::" + c.get("name", "") for c in cases if c not in selected and c.find("skipped") is not None],
+          }
+          Path("identity-unit-collection.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          if receipt["status"] != "passed":
+              raise SystemExit("Required identity unit collection/pass evidence incomplete")
+          PYCODE
+      - name: Retain full unit and separate identity collection evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kernel-identity-unit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            identity-unit.xml
+            identity-unit-collection.json
+
+  # Sharded unit lane: plan + shards + packages feed the `unit` gate above.
+  unit-plan:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -338,8 +435,115 @@ jobs:
       # clobbered.
       - run: '[ -d .venv ] || python -m venv .venv'
       - run: poetry install
-      - run: poetry run pytest tests/unit tests/architecture -q --cov=app --cov=dotmac_kernel --cov-report=term --junitxml=identity-unit.xml
+      - name: Prove the file partition is disjoint and complete
+        run: python scripts/ci_shard.py verify unit --of 3
+      - name: Collect node ids of the unsharded unit target (what `unit` ran before sharding)
+        run: poetry run pytest -o addopts= --collect-only -q tests/unit tests/architecture > unit-nodeids-plan.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unit-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: unit-nodeids-plan.txt
+          if-no-files-found: error
+
+  unit-shard:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: "3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # TAG EVIDENCE, not convenience. `tests/architecture/
+          # test_declared_publication.py` decides whether a declared version was
+          # ever published by asking for this repository's release TAGS, which a
+          # default checkout does not fetch. Without them the sweep refuses and
+          # the whole module used to skip — so the gate ran green, on every PR,
+          # while checking nothing. The gate now FAILS on a refusal, which makes
+          # this line load-bearing rather than optional.
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      # Poetry delegates venv creation to `virtualenv`, which on this runner
+      # rejects the argv Poetry builds:
+      #   virtualenv: error: argument dest: the destination . is not write-able at /
+      # It fires only when the `.venv` cache MISSES — i.e. on any change to
+      # poetry.lock — which is why it appeared the moment a version was bumped
+      # and not before. Verified NOT to be our toolchain: poetry 2.4.1 +
+      # virtualenv 21.7.1 + this exact lockfile installs cleanly in a
+      # linux/amd64 python:3.12-slim container.
+      #
+      # The stdlib `venv` builds the same directory Poetry would adopt, and
+      # sidesteps the delegation entirely. Guarded so a restored cache is never
+      # clobbered.
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: Select this shard's test files (deterministic partition)
+        run: python scripts/ci_shard.py files unit --shard "$SHARD" --of "$SHARD_COUNT" > "unit-files-$SHARD.txt"
+      - name: Record the node ids this shard collects
+        run: poetry run pytest -o addopts= --collect-only -q $(cat "unit-files-$SHARD.txt") > "unit-nodeids-$SHARD.txt"
+      # Coverage here is REPORT-ONLY (the unsharded job set no threshold). Each
+      # shard reports its own slice; the data file is retained per shard.
+      - run: poetry run pytest $(cat "unit-files-$SHARD.txt") -q --cov=app --cov=dotmac_kernel --cov-report=term --junitxml="unit-junit-$SHARD.xml"
         id: identity_unit
+        env:
+          COVERAGE_FILE: coverage-unit-${{ matrix.shard }}.dat
+      - name: Retain this shard's evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unit-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            unit-files-${{ matrix.shard }}.txt
+            unit-nodeids-${{ matrix.shard }}.txt
+            unit-junit-${{ matrix.shard }}.xml
+            coverage-unit-${{ matrix.shard }}.dat
+          if-no-files-found: warn
+
+  unit-packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # TAG EVIDENCE, not convenience. `tests/architecture/
+          # test_declared_publication.py` decides whether a declared version was
+          # ever published by asking for this repository's release TAGS, which a
+          # default checkout does not fetch. Without them the sweep refuses and
+          # the whole module used to skip — so the gate ran green, on every PR,
+          # while checking nothing. The gate now FAILS on a refusal, which makes
+          # this line load-bearing rather than optional.
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      # Poetry delegates venv creation to `virtualenv`, which on this runner
+      # rejects the argv Poetry builds:
+      #   virtualenv: error: argument dest: the destination . is not write-able at /
+      # It fires only when the `.venv` cache MISSES — i.e. on any change to
+      # poetry.lock — which is why it appeared the moment a version was bumped
+      # and not before. Verified NOT to be our toolchain: poetry 2.4.1 +
+      # virtualenv 21.7.1 + this exact lockfile installs cleanly in a
+      # linux/amd64 python:3.12-slim container.
+      #
+      # The stdlib `venv` builds the same directory Poetry would adopt, and
+      # sidesteps the delegation entirely. Guarded so a restored cache is never
+      # clobbered.
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
       # Ordinary unit/architecture collection does not include packages/*/tests.
       - name: Test FreeRADIUS package (hermetic; no live provider)
         id: freeradius_unit
@@ -423,62 +627,7 @@ jobs:
           path: |
             smtp-unit.xml
             smtp-unit-collection.json
-      - name: Require eight Kernel identity and all changed Learning unit modules
-        id: identity_unit_collection
-        if: always()
-        env:
-          UNIT_OUTCOME: ${{ steps.identity_unit.outcome }}
-        run: |
-          python - <<'PYCODE'
-          import ast, json, os
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-          required = {
-              "tests.unit.test_" + name for name in (
-                  "audit_connection_writer", "authenticated_account_password_change",
-                  "credential_account_reset", "credential_assignment", "identity_history",
-                  "identity_history_composed_heads", "identity_history_verification",
-                  "identity_provisioning",
-              )
-          }
-          required.update(['tests.unit.test_learning_admission_enrollment', 'tests.unit.test_learning_delivery_migrations', 'tests.unit.test_learning_delivery_public_surface', 'tests.unit.test_learning_enrollment_initial_state', 'tests.unit.test_learning_invitation_assignment', 'tests.unit.test_learning_participation_models', 'tests.unit.test_learning_public_surface', 'tests.unit.test_learning_scheduling', 'tests.unit.test_learning_bank_lifecycle', 'tests.unit.test_learning_composable_terms'])
-          path = Path("identity-unit.xml")
-          cases = list(ET.parse(path).iter("testcase")) if path.exists() else []
-          selected = [c for c in cases if any(c.get("classname", "") == m or c.get("classname", "").startswith(m + ".") for m in required)]
-          seen = {m for m in required if any(c.get("classname", "") == m or c.get("classname", "").startswith(m + ".") for c in selected)}
-          definitions = set()
-          for module in required:
-              module_source = Path(*module.split(".")).with_suffix(".py")
-              for node in ast.parse(module_source.read_text()).body:
-                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-                      definitions.add((module, node.name))
-                  elif isinstance(node, ast.ClassDef):
-                      definitions.update((module + "." + node.name, n.name) for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
-          collected = {(c.get("classname", ""), c.get("name", "").split("[", 1)[0]) for c in selected}
-          missing = sorted(definitions - collected)
-          refused = [c for c in selected if any(c.find(k) is not None for k in ("skipped", "failure", "error"))]
-          receipt = {
-              "status": "passed" if os.environ["UNIT_OUTCOME"] == "success" and seen == required and not missing and not refused else "failed",
-              "unit_outcome": os.environ["UNIT_OUTCOME"],
-              "run_id": os.environ["GITHUB_RUN_ID"], "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
-              "source_sha": os.environ["GITHUB_SHA"],
-              "required_modules": sorted(required), "collected_modules": sorted(seen),
-              "missing_definitions": missing,
-              "required_nodes": [c.get("classname", "") + "::" + c.get("name", "") for c in selected],
-              "unrelated_skips": [c.get("classname", "") + "::" + c.get("name", "") for c in cases if c not in selected and c.find("skipped") is not None],
-          }
-          Path("identity-unit-collection.json").write_text(json.dumps(receipt, indent=2) + "\n")
-          if receipt["status"] != "passed":
-              raise SystemExit("Required identity unit collection/pass evidence incomplete")
-          PYCODE
-      - name: Retain full unit and separate identity collection evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: kernel-identity-unit-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            identity-unit.xml
-            identity-unit-collection.json
+
 
 
   # The reference unit lane keeps its locked older framework. This disjoint
@@ -646,86 +795,40 @@ jobs:
           name: console-document-policy-${{ github.sha }}
           path: console-document-policy.xml
           if-no-files-found: error
-
   integration:
+    needs: [integration-plan, integration-shard]
+    if: always()
     runs-on: ubuntu-latest
-    # Single source of truth for the disposable CI Postgres. `make test-db-up`
-    # brings up docker-compose.test.yml (compose up --wait) and runs
-    # `alembic upgrade head` against it, then `make test-integration` composes
-    # TEST_DATABASE_URL (app_user) and TEST_MIGRATION_DATABASE_URL (admin)
-    # from these same TEST_DB_* values — identical to a local run.
-    # NOTE: the `env:` context is not available in `jobs.<job>.services`, so
-    # this job cannot use a `services:` block; docker-compose.test.yml (which
-    # also sets POSTGRES_HOST_AUTH_METHOD: trust, for the same reason — the
-    # initial Alembic migration creates `app_user` with LOGIN but no
-    # password — trust auth is fine since this is a disposable,
-    # localhost-only CI database) is the actual source of the Postgres
-    # container instead.
-    env:
-      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
-      IDENTITY_REFERENCE_DB_NAME: starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
-      IDENTITY_REFERENCE_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
-      IDENTITY_GRAPH_DB_NAME: starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
-      LEARNING_PAIR_DB_NAME: starter_learning_pair_${{ github.run_id }}_${{ github.run_attempt }}
-      LEARNING_BASE_SHA: "2376d6cfa86b0578bc36b711c467995af6c5d24b"
-      IDENTITY_INSTALLED_DB_NAME: starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
-      IDENTITY_GRAPH_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
-      IDENTITY_INSTALLED_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
-      TEST_DB_PORT: "5433"
-      TEST_DB_HOST: localhost
-      TEST_DB_NAME: starter_test
-      TEST_DB_ADMIN_USER: postgres
-      TEST_DB_ADMIN_PASSWORD: postgres
-      TEST_DB_USER: app_user
-      TEST_DB_PASSWORD: app_user
     steps:
+      - name: Require the plan and every shard to have succeeded
+        env:
+          PLAN_RESULT: ${{ needs.integration-plan.result }}
+          SHARD_RESULT: ${{ needs.integration-shard.result }}
+        run: |
+          for result in "$PLAN_RESULT" "$SHARD_RESULT"; do
+            test "$result" = success || { echo "an integration prerequisite job did not succeed: $PLAN_RESULT/$SHARD_RESULT" >&2; exit 1; }
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The real-PostgreSQL Approvals upgrade proofs reconstruct each
-          # published ap_0001 byte set with `git show <tag>:<path>`. A shallow
-          # checkout makes every case fail before it reaches PostgreSQL.
+          # Release-history proofs read tags; keep the full checkout every
+          # history-reading job carries.
           fetch-depth: 0
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - uses: ./.github/actions/setup-poetry
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          path: ~/.cache/pypoetry/artifacts
-          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
-      # Poetry delegates venv creation to `virtualenv`, which on this runner
-      # rejects the argv Poetry builds:
-      #   virtualenv: error: argument dest: the destination . is not write-able at /
-      # It fires only when the `.venv` cache MISSES — i.e. on any change to
-      # poetry.lock — which is why it appeared the moment a version was bumped
-      # and not before. Verified NOT to be our toolchain: poetry 2.4.1 +
-      # virtualenv 21.7.1 + this exact lockfile installs cleanly in a
-      # linux/amd64 python:3.12-slim container.
-      #
-      # The stdlib `venv` builds the same directory Poetry would adopt, and
-      # sidesteps the delegation entirely. Guarded so a restored cache is never
-      # clobbered.
-      - run: '[ -d .venv ] || python -m venv .venv'
-      - run: poetry install
-      - run: make test-db-up
-        id: identity_shared_prepare
-      - run: make test-identity-reference-db-create
-        id: identity_reference_create
-      - name: Migrate actual four-lineage reference as its owner
-        id: identity_reference_migrate
-        run: |
-          set -o pipefail
-          make test-identity-reference-db-migrate 2>&1 | tee identity-reference-migrations.log
-      - run: make test-identity-graph-db-create
-        id: identity_graph_create
-      - name: Prove bootstrap cancellation and custody before the full integration suite
-        id: identity_bootstrap_preflight
-        run: |
-          PYTEST_ADDOPTS='-k "test_actual_postgresql_owner_denial_cancellation_and_custody or test_safe_exception_stage_excludes_material_and_bounds_chains"' \
-            make test-integration INTEGRATION_JUNIT=identity-bootstrap-preflight.xml
-      - name: Full ordinary integration suite including identity graph
-        id: identity_integration
-        run: make test-integration
+          name: integration-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: integration-plan
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: integration-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: integration-shards
+      - name: Prove the shards ran exactly the unsharded node ids
+        run: python scripts/ci_shard.py gate integration --plan integration-plan/integration-nodeids-plan.txt --shard-dir integration-shards
+      - name: Merge shard junit for the identity evidence check
+        run: python scripts/ci_shard.py merge-junit --out identity-integration.xml integration-shards/integration-junit-*.xml
       - name: Require Kernel identity and Learning integration nodes without required skips
         id: identity_collection
         if: always()
@@ -772,10 +875,203 @@ jobs:
           if receipt["status"] != "passed":
               raise SystemExit("Required identity collection/pass evidence incomplete")
           PYCODE
+      - name: Require the membership-cleanup evidence from the shard that ran it
+        run: |
+          python - <<'PYCODE'
+          import json
+          from pathlib import Path
+          found = sorted(Path("integration-shards").glob("identity-membership-cleanup-*.json"))
+          records = [json.loads(p.read_text()) for p in found]
+          status = {"status": "success" if records and all(r.get("status") == "success" for r in records) else ("not_observed" if not records else "failed"), "shards": [p.name for p in found]}
+          Path("identity-membership-cleanup.json").write_text(json.dumps(status, indent=2) + "\n")
+          if status["status"] != "success":
+              raise SystemExit("Identity membership cleanup not observed as success: " + status["status"])
+          PYCODE
+      - name: Retain the merged identity evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kernel-identity-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            identity-integration.xml
+            identity-collection.json
+            identity-membership-cleanup.json
+
+  # Sharded integration lane: plan + shards feed the `integration` gate above.
+  integration-plan:
+    runs-on: ubuntu-latest
+    # Single source of truth for the disposable CI Postgres. `make test-db-up`
+    # brings up docker-compose.test.yml (compose up --wait) and runs
+    # `alembic upgrade head` against it, then `make test-integration` composes
+    # TEST_DATABASE_URL (app_user) and TEST_MIGRATION_DATABASE_URL (admin)
+    # from these same TEST_DB_* values — identical to a local run.
+    # NOTE: the `env:` context is not available in `jobs.<job>.services`, so
+    # this job cannot use a `services:` block; docker-compose.test.yml (which
+    # also sets POSTGRES_HOST_AUTH_METHOD: trust, for the same reason — the
+    # initial Alembic migration creates `app_user` with LOGIN but no
+    # password — trust auth is fine since this is a disposable,
+    # localhost-only CI database) is the actual source of the Postgres
+    # container instead.
+    env:
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DB_NAME: starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DB_NAME: starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_PAIR_DB_NAME: starter_learning_pair_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_BASE_SHA: "2376d6cfa86b0578bc36b711c467995af6c5d24b"
+      IDENTITY_INSTALLED_DB_NAME: starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      SHARD_COUNT: "5"
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The real-PostgreSQL Approvals upgrade proofs reconstruct each
+          # published ap_0001 byte set with `git show <tag>:<path>`. A shallow
+          # checkout makes every case fail before it reaches PostgreSQL.
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      # Poetry delegates venv creation to `virtualenv`, which on this runner
+      # rejects the argv Poetry builds:
+      #   virtualenv: error: argument dest: the destination . is not write-able at /
+      # It fires only when the `.venv` cache MISSES — i.e. on any change to
+      # poetry.lock — which is why it appeared the moment a version was bumped
+      # and not before. Verified NOT to be our toolchain: poetry 2.4.1 +
+      # virtualenv 21.7.1 + this exact lockfile installs cleanly in a
+      # linux/amd64 python:3.12-slim container.
+      #
+      # The stdlib `venv` builds the same directory Poetry would adopt, and
+      # sidesteps the delegation entirely. Guarded so a restored cache is never
+      # clobbered.
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: Prove the file partition is disjoint and complete
+        run: python scripts/ci_shard.py verify integration --of 5
+      - name: Collect node ids of the unsharded integration target (what `integration` ran before sharding)
+        run: make -s test-integration INTEGRATION_JUNIT=plan-collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > integration-nodeids-plan.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: integration-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: integration-nodeids-plan.txt
+          if-no-files-found: error
+
+  integration-shard:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    # Single source of truth for the disposable CI Postgres. `make test-db-up`
+    # brings up docker-compose.test.yml (compose up --wait) and runs
+    # `alembic upgrade head` against it, then `make test-integration` composes
+    # TEST_DATABASE_URL (app_user) and TEST_MIGRATION_DATABASE_URL (admin)
+    # from these same TEST_DB_* values — identical to a local run.
+    # NOTE: the `env:` context is not available in `jobs.<job>.services`, so
+    # this job cannot use a `services:` block; docker-compose.test.yml (which
+    # also sets POSTGRES_HOST_AUTH_METHOD: trust, for the same reason — the
+    # initial Alembic migration creates `app_user` with LOGIN but no
+    # password — trust auth is fine since this is a disposable,
+    # localhost-only CI database) is the actual source of the Postgres
+    # container instead.
+    env:
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DB_NAME: starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DB_NAME: starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_PAIR_DB_NAME: starter_learning_pair_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_BASE_SHA: "2376d6cfa86b0578bc36b711c467995af6c5d24b"
+      IDENTITY_INSTALLED_DB_NAME: starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: "5"
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The real-PostgreSQL Approvals upgrade proofs reconstruct each
+          # published ap_0001 byte set with `git show <tag>:<path>`. A shallow
+          # checkout makes every case fail before it reaches PostgreSQL.
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      # Poetry delegates venv creation to `virtualenv`, which on this runner
+      # rejects the argv Poetry builds:
+      #   virtualenv: error: argument dest: the destination . is not write-able at /
+      # It fires only when the `.venv` cache MISSES — i.e. on any change to
+      # poetry.lock — which is why it appeared the moment a version was bumped
+      # and not before. Verified NOT to be our toolchain: poetry 2.4.1 +
+      # virtualenv 21.7.1 + this exact lockfile installs cleanly in a
+      # linux/amd64 python:3.12-slim container.
+      #
+      # The stdlib `venv` builds the same directory Poetry would adopt, and
+      # sidesteps the delegation entirely. Guarded so a restored cache is never
+      # clobbered.
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - run: make test-db-up
+        id: identity_shared_prepare
+      - run: make test-identity-reference-db-create
+        id: identity_reference_create
+      - name: Migrate actual four-lineage reference as its owner
+        id: identity_reference_migrate
+        run: |
+          set -o pipefail
+          make test-identity-reference-db-migrate 2>&1 | tee "identity-reference-migrations-$SHARD.log"
+      - run: make test-identity-graph-db-create
+        id: identity_graph_create
+      - name: Prove bootstrap cancellation and custody before the full integration suite
+        id: identity_bootstrap_preflight
+        if: matrix.shard == 1
+        run: |
+          PYTEST_ADDOPTS='-k "test_actual_postgresql_owner_denial_cancellation_and_custody or test_safe_exception_stage_excludes_material_and_bounds_chains"' \
+            make test-integration INTEGRATION_JUNIT=identity-bootstrap-preflight.xml
+      - name: Select this shard's test files (deterministic partition)
+        run: python scripts/ci_shard.py files integration --shard "$SHARD" --of "$SHARD_COUNT" > "integration-files-$SHARD.txt"
+      - name: Record the node ids this shard collects
+        run: make -s test-integration INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT=collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > "integration-nodeids-$SHARD.txt"
+      - name: Full ordinary integration suite including identity graph (this shard's files)
+        id: identity_integration
+        run: make test-integration INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT="integration-junit-$SHARD.xml"
+      - name: Give per-shard evidence unique names
+        if: always()
+        run: |
+          for name in identity-membership-cleanup identity-reference-catalog; do
+            if [ -f "$name.json" ]; then mv "$name.json" "$name-$SHARD.json"; fi
+          done
       - run: make test-identity-installed-db-create
+        if: matrix.shard == 1
         id: identity_installed_create
       - name: Build and exercise exact candidate wheel outside checkout
         id: identity_installed
+        if: matrix.shard == 1
         env:
           IDENTITY_SOURCE_SHA: ${{ github.sha }}
         run: |
@@ -801,9 +1097,11 @@ jobs:
           cd "$probe_dir"
           env -u PYTHONPATH "$probe_dir/venv/bin/python" -I "$probe_dir/probe.py"
       - run: make test-learning-pair-db-create
+        if: matrix.shard == 1
         id: learning_pair_create
       - name: Build Learning once and exercise the exact installed pair
         id: learning_installed
+        if: matrix.shard == 1
         timeout-minutes: 10
         run: |
           set -euo pipefail
@@ -838,40 +1136,54 @@ jobs:
           REFERENCE_CREATE_OUTCOME: ${{ steps.identity_reference_create.outcome }}
           REFERENCE_MIGRATE_OUTCOME: ${{ steps.identity_reference_migrate.outcome }}
           GRAPH_CREATE_OUTCOME: ${{ steps.identity_graph_create.outcome }}
-          INSTALLED_CREATE_OUTCOME: ${{ steps.identity_installed_create.outcome }}
           INTEGRATION_OUTCOME: ${{ steps.identity_integration.outcome }}
-          COLLECTION_OUTCOME: ${{ steps.identity_collection.outcome }}
+          CLEANUP_OUTCOME: ${{ steps.identity_cleanup.outcome }}
+          # Shard 1 alone runs these (they build one wheel pair); elsewhere they are skipped.
+          PREFLIGHT_OUTCOME: ${{ steps.identity_bootstrap_preflight.outcome }}
+          INSTALLED_CREATE_OUTCOME: ${{ steps.identity_installed_create.outcome }}
           INSTALLED_OUTCOME: ${{ steps.identity_installed.outcome }}
           LEARNING_CREATE_OUTCOME: ${{ steps.learning_pair_create.outcome }}
           LEARNING_INSTALLED_OUTCOME: ${{ steps.learning_installed.outcome }}
-          CLEANUP_OUTCOME: ${{ steps.identity_cleanup.outcome }}
         run: |
           python - <<'PYCODE'
           import json, os
           from pathlib import Path
-          keys = ("SHARED_PREPARE_OUTCOME", "REFERENCE_CREATE_OUTCOME", "REFERENCE_MIGRATE_OUTCOME", "GRAPH_CREATE_OUTCOME", "INSTALLED_CREATE_OUTCOME", "INTEGRATION_OUTCOME", "COLLECTION_OUTCOME", "INSTALLED_OUTCOME", "LEARNING_CREATE_OUTCOME", "LEARNING_INSTALLED_OUTCOME", "CLEANUP_OUTCOME")
-          status = {k: os.environ[k] for k in keys}
-          status.update(run_id=os.environ["GITHUB_RUN_ID"], run_attempt=os.environ["GITHUB_RUN_ATTEMPT"], source_sha=os.environ["GITHUB_SHA"])
-          membership = Path("identity-membership-cleanup.json")
-          status["MEMBERSHIP_CLEANUP"] = json.loads(membership.read_text()) if membership.exists() else {"status": "not_observed"}
-          Path("identity-status.json").write_text(json.dumps(status, indent=2) + "\n")
-          if any(status[k] != "success" for k in keys) or status["MEMBERSHIP_CLEANUP"]["status"] != "success":
+          shard = os.environ["SHARD"]
+          always = ("SHARED_PREPARE_OUTCOME", "REFERENCE_CREATE_OUTCOME", "REFERENCE_MIGRATE_OUTCOME", "GRAPH_CREATE_OUTCOME", "INTEGRATION_OUTCOME", "CLEANUP_OUTCOME")
+          first_only = ("PREFLIGHT_OUTCOME", "INSTALLED_CREATE_OUTCOME", "INSTALLED_OUTCOME", "LEARNING_CREATE_OUTCOME", "LEARNING_INSTALLED_OUTCOME")
+          required = always + (first_only if shard == "1" else ())
+          status = {k: os.environ[k] for k in always + first_only}
+          status.update(shard=shard, run_id=os.environ["GITHUB_RUN_ID"], run_attempt=os.environ["GITHUB_RUN_ATTEMPT"], source_sha=os.environ["GITHUB_SHA"])
+          Path(f"identity-status-{shard}.json").write_text(json.dumps(status, indent=2) + "\n")
+          if any(status[k] != "success" for k in required):
               raise SystemExit("Identity preparation, qualification or cleanup incomplete")
+          if shard != "1" and any(status[k] != "skipped" for k in first_only):
+              raise SystemExit("A shard-1-only step ran on another shard")
           PYCODE
-      - name: Retain candidate-only identity evidence even on failure
+      - name: Retain this shard's identity evidence even on failure
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: kernel-identity-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: error
+          name: integration-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
           path: |
-            identity-integration.xml
+            integration-files-${{ matrix.shard }}.txt
+            integration-nodeids-${{ matrix.shard }}.txt
+            integration-junit-${{ matrix.shard }}.xml
             identity-bootstrap-preflight.xml
-            identity-collection.json
-            identity-status.json
-            identity-membership-cleanup.json
-            identity-reference-catalog.json
-            identity-reference-migrations.log
+            identity-status-${{ matrix.shard }}.json
+            identity-membership-cleanup-${{ matrix.shard }}.json
+            identity-reference-catalog-${{ matrix.shard }}.json
+            identity-reference-migrations-${{ matrix.shard }}.log
+      # The probe receipts live under RUNNER_TEMP, outside the workspace; in one
+      # artifact they would re-root every path, so they are retained separately.
+      - name: Retain the installed-wheel probe receipts (shard 1 builds them)
+        if: always() && matrix.shard == 1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: kernel-identity-probes-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: |
             ${{ env.IDENTITY_PROBE_DIR }}/installed-identity.json
             ${{ env.LEARNING_PROBE_DIR }}/installed-learning-pair.json
             ${{ env.LEARNING_PROBE_DIR }}/source-expectation.json

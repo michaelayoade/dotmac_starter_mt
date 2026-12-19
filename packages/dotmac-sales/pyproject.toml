@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-sales"
-version = "0.1.0a1"
+version = "0.1.0a1+dev"
 description = "DotMac leads, pipelines and immutable accepted-Quote handoff"
 authors = ["DotMac"]
 readme = "README.md"

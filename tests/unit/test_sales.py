@@ -455,3 +455,843 @@ def test_cross_tenant_ids_are_indistinguishable_from_missing(db: Session) -> Non
             to_status=QuoteStatus.SENT,
             clock=FixedClock(),
         )
+
+
+# Shared, product-neutral consumer helpers. Producer output is the fixture;
+# neither ERP nor Sub needs a local serializer or pricing recomputation.
+def _wire_line(payload: dict[str, object], position: int) -> dict[str, object]:
+    return cast(list[dict[str, object]], payload["lines"])[position]
+
+
+def _wire_identity(payload: dict[str, object], field: str) -> dict[str, object]:
+    return cast(dict[str, object], payload[field])
+
+
+def _consumer_handoff_payload(db: Session) -> dict[str, object]:
+    quote = _author(db)
+    output = RecordingOutput()
+    accept_quote(
+        db,
+        AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR, "consumer-proof"),
+        actor_port=ActorPort(),
+        subject_port=SubjectPort(),
+        output=output,
+        clock=FixedClock(),
+    )
+    return dict(output.events[0][2])
+
+
+def test_shared_consumer_parser_roundtrips_real_producer_without_wire_changes(
+    db: Session,
+) -> None:
+    import json
+    from dataclasses import asdict, replace
+
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1, AcceptedQuoteHandoffV1
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = _consumer_handoff_payload(db)
+    before = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    parsed = AcceptedQuoteHandoffV1.from_payload(payload)
+    assert parsed.as_payload() == payload
+    # Historical v1 serialized asdict through str(UUID/datetime/Decimal).
+    # Compare unsorted JSON too, so root/line key order cannot drift silently.
+    plain = replace(
+        parsed,
+        accepted_by=dict(parsed.accepted_by),
+        sales_subject=dict(parsed.sales_subject),
+    )
+    legacy_payload = json.loads(json.dumps(asdict(plain), default=str))
+    assert json.dumps(parsed.as_payload()) == json.dumps(legacy_payload)
+    assert (
+        json.dumps(parsed.as_payload(), sort_keys=True, separators=(",", ":")) == before
+    )
+    assert parsed.total == "241.89" and parsed.subtotal == "250.01"
+    assert parsed.lines[0].unit_price == "100.005"
+    assert parsed.lines[0].catalogue_ref == "offer:dia:v4"
+    assert parsed.lines[1].catalogue_ref is None
+    assert parsed.sales_subject == {
+        "kind": "party",
+        "opaque_id": "party-9",
+        "version": "3",
+    }
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    assert ACCEPTED_QUOTE_DIGEST_DOMAIN_V1 == "dotmac.sales.accepted-quote.v1"
+    assert (
+        canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
+        == parsed.accepted_snapshot_sha256
+    )
+    assert len(payload) == 16 and len(_wire_line(payload, 0)) == 11
+    # Parsing copies nested identity data: mutation of a decoded JSON object
+    # after verification cannot mutate the verified handoff.
+    _wire_identity(payload, "accepted_by")["opaque_id"] = "changed"
+    assert parsed.accepted_by["opaque_id"] != "changed"
+
+
+@pytest.mark.parametrize(
+    "field", ["total", "tenant_id", "quote_id", "event_id", "sales_subject_label"]
+)
+def test_shared_parser_refuses_tampered_producer_payload(
+    db: Session, field: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+
+    payload = _consumer_handoff_payload(db)
+    payload[field] = str(uuid.uuid4()) if field.endswith("_id") else "999.99"
+    with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema_version", True),
+        ("schema_version", 2),
+        ("event_id", "not-a-uuid"),
+        ("event_id", uuid.UUID(int=1)),
+        ("accepted_at", "2026-08-18 12:00:00"),
+        ("accepted_at", "2026-08-18T12:00:00Z"),
+        ("total", 241.89),
+        ("total", Decimal("241.89")),
+        ("total", "NaN"),
+        ("total", "Infinity"),
+        ("total", "2.4189E+2"),
+        ("total", " 241.89"),
+        ("total", "+241.89"),
+        ("accepted_by", {"kind": "party", "opaque_id": "a", "extra": "x"}),
+        ("sales_subject", {"kind": "party", "opaque_id": "s"}),
+        ("sales_subject", {"kind": "party", "opaque_id": "s", "version": 1}),
+        ("lines", []),
+        ("lines", "not-an-array"),
+    ],
+)
+def test_shared_parser_validates_shape_even_with_recomputed_digest(
+    db: Session, field: str, value: object
+) -> None:
+    from dotmac_sales import (
+        ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+        AcceptedQuoteHandoffV1,
+        InvalidAcceptedQuotePayload,
+    )
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = _consumer_handoff_payload(db)
+    payload[field] = value
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    with pytest.raises(InvalidAcceptedQuotePayload):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "extra",
+        "missing",
+        "nested_extra",
+        "duplicate_id",
+        "duplicate_position",
+        "float_quantity",
+    ],
+)
+def test_shared_parser_refuses_ambiguous_shape_and_lines(
+    db: Session, change: str
+) -> None:
+    import copy
+
+    from dotmac_sales import (
+        ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+        AcceptedQuoteHandoffV1,
+        InvalidAcceptedQuotePayload,
+    )
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = copy.deepcopy(_consumer_handoff_payload(db))
+    if change == "extra":
+        payload["subscription_id"] = str(uuid.uuid4())
+    elif change == "missing":
+        payload.pop("currency")
+    elif change == "nested_extra":
+        _wire_line(payload, 0)["service_id"] = str(uuid.uuid4())
+    elif change == "duplicate_id":
+        _wire_line(payload, 1)["line_id"] = _wire_line(payload, 0)["line_id"]
+    elif change == "duplicate_position":
+        _wire_line(payload, 1)["position"] = _wire_line(payload, 0)["position"]
+    else:
+        _wire_line(payload, 0)["quantity"] = 2.0
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    with pytest.raises(InvalidAcceptedQuotePayload):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+def test_shared_parser_preserves_decimal_scale_and_opaque_references(
+    db: Session,
+) -> None:
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1, AcceptedQuoteHandoffV1
+    from dotmac_sales.contracts import canonical_digest
+
+    payload = _consumer_handoff_payload(db)
+    _wire_line(payload, 0)["quantity"] = "2.0000"
+    _wire_line(payload, 0)["catalogue_ref"] = "opaque:vendor/value?version=7#item"
+    _wire_identity(payload, "sales_subject")["opaque_id"] = "opaque:customer/one"
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    parsed = AcceptedQuoteHandoffV1.from_payload(payload)
+    assert parsed.as_payload() == payload
+    assert parsed.lines[0].quantity == "2.0000"
+    assert parsed.lines[0].catalogue_ref == "opaque:vendor/value?version=7#item"
+
+
+@pytest.mark.parametrize("section", ["line", "actor", "subject"])
+def test_shared_parser_detects_nested_content_tampering(
+    db: Session, section: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+
+    payload = _consumer_handoff_payload(db)
+    if section == "line":
+        _wire_line(payload, 0)["amount"] = "193.52"
+    elif section == "actor":
+        _wire_identity(payload, "accepted_by")["opaque_id"] = "other-actor"
+    else:
+        _wire_identity(payload, "sales_subject")["opaque_id"] = "other-customer"
+    with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+        AcceptedQuoteHandoffV1.from_payload(payload)
+
+
+def test_parsed_identity_maps_and_payload_copies_cannot_change_verified_snapshot(
+    db: Session,
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1
+
+    payload = _consumer_handoff_payload(db)
+    parsed = AcceptedQuoteHandoffV1.from_payload(payload)
+    original = parsed.as_payload()
+    with pytest.raises(TypeError):
+        cast(dict[str, str], parsed.accepted_by)["opaque_id"] = "forged"
+    with pytest.raises(TypeError):
+        cast(dict[str, str | None], parsed.sales_subject)["opaque_id"] = "forged"
+    copy = parsed.as_payload()
+    _wire_line(copy, 0)["amount"] = "999.99"
+    _wire_identity(copy, "sales_subject")["opaque_id"] = "forged"
+    assert parsed.as_payload() == original
+
+
+def _resign(payload: dict[str, object]) -> dict[str, object]:
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    from dotmac_sales.contracts import canonical_digest
+
+    unsigned = dict(payload)
+    unsigned.pop("accepted_snapshot_sha256")
+    payload["accepted_snapshot_sha256"] = canonical_digest(
+        unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    )
+    return payload
+
+
+def test_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
+    # Deliberately imports no Sales serialisation code: only the data constants.
+    import hashlib
+
+    from dotmac_sales.testing.accepted_quote_vectors import (
+        ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES,
+        ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256,
+    )
+
+    computed = hashlib.sha256(
+        b"dotmac.sales.accepted-quote.v1\x00" + ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES
+    ).hexdigest()
+    assert (
+        computed == ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256
+    ), f"set ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256 to {computed}"
+
+
+def test_sales_serialisation_agrees_with_the_literal_vector() -> None:
+    import json
+
+    from dotmac_sales import ACCEPTED_QUOTE_DIGEST_DOMAIN_V1, AcceptedQuoteHandoffV1
+    from dotmac_sales.contracts import canonical_digest
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    assert vectors.DIGEST_DOMAIN_V1 == ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+    unsigned = vectors.valid_payload()
+    unsigned.pop("accepted_snapshot_sha256")
+    assert (
+        json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+        == vectors.ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES
+    )
+    # Typed parse and re-encode (UUID/datetime via str) yields the same bytes.
+    typed = _resign(vectors.valid_payload())
+    reencoded = AcceptedQuoteHandoffV1.from_payload(typed).as_payload()
+    reencoded.pop("accepted_snapshot_sha256")
+    assert json.loads(vectors.ACCEPTED_QUOTE_VECTOR_CANONICAL_BYTES) == reencoded
+    assert (
+        canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
+        == vectors.ACCEPTED_QUOTE_VECTOR_SNAPSHOT_SHA256
+    )
+
+
+def test_known_answer_vector_parses_and_variants_are_refused() -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    parsed = AcceptedQuoteHandoffV1.from_payload(vectors.valid_payload())
+    assert parsed.as_payload() == vectors.valid_payload()
+    assert (parsed.currency, parsed.total) == ("NGN", "241.89")
+    assert str(parsed.event_id) == vectors.ACCEPTED_QUOTE_VECTOR_EVENT_ID
+    for variant in (vectors.changed_content_payload, vectors.bad_digest_payload):
+        with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+            AcceptedQuoteHandoffV1.from_payload(variant())
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        ("currency_lower", "invalid_currency"),
+        ("currency_long", "invalid_currency"),
+        ("positions_gap", "non_contiguous_line_positions"),
+        ("positions_from_two", "non_contiguous_line_positions"),
+        ("negative_line_amount", "negative_amount"),
+        ("negative_line_discount", "negative_amount"),
+        ("negative_root_discount", "negative_amount"),
+        ("total_mismatch", "line_total_mismatch"),
+    ],
+)
+def test_parser_semantic_checks_run_on_verified_snapshots(
+    mutate: str, reason: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    payload = vectors.valid_payload()
+    first, second = (
+        _wire_line(payload, 0),
+        _wire_line(payload, 1),
+    )
+    if mutate == "currency_lower":
+        payload["currency"] = "ngn"
+    elif mutate == "currency_long":
+        payload["currency"] = "NGNN"
+    elif mutate == "positions_gap":
+        second["position"] = 3
+    elif mutate == "positions_from_two":
+        first["position"], second["position"] = 2, 3
+    elif mutate == "negative_line_amount":
+        first["amount"] = "-193.51"
+    elif mutate == "negative_line_discount":
+        first["discount_amount"] = "-20.00"
+    elif mutate == "negative_root_discount":
+        payload["discount_amount"] = "-25.00"
+    else:
+        payload["total"] = "241.90"
+    with pytest.raises(InvalidAcceptedQuotePayload) as caught:
+        AcceptedQuoteHandoffV1.from_payload(_resign(payload))
+    assert caught.value.reason == reason == str(caught.value)
+
+
+def test_parser_reason_attribute_matches_message_for_shape_refusals() -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+
+    with pytest.raises(InvalidAcceptedQuotePayload) as caught:
+        AcceptedQuoteHandoffV1.from_payload({})
+    assert caught.value.reason == "invalid_payload_shape" == str(caught.value)
+
+
+def test_allocation_never_yields_a_negative_share() -> None:
+    from dotmac_sales.service import _allocate
+
+    one = Decimal("1.00")
+    zero = Decimal("0.00")
+    cent = Decimal("0.01")
+    # Zero-price last line must not absorb a residue (previously -0.01).
+    assert _allocate(cent, [one, one, zero]) == [cent, zero, zero]
+    # Rounding up on early lines must not drive the last share negative.
+    shares = _allocate(Decimal("0.03"), [one] * 5)
+    assert all(share >= zero for share in shares)
+    assert sum(shares, zero) == Decimal("0.03")
+    # Ordinary proportional split keeps total and HALF_UP semantics.
+    assert _allocate(Decimal("25.00"), [Decimal("200.01"), Decimal("50.00")]) == [
+        Decimal("20.00"),
+        Decimal("5.00"),
+    ]
+
+
+def test_allocation_caps_each_share_at_its_weight_and_spills_backwards() -> None:
+    from dotmac_sales.service import _allocate
+
+    weights = [Decimal("0.03")] * 10 + [Decimal("0.01")]
+    shares = _allocate(Decimal("0.15"), weights)
+    assert shares == [Decimal("0.01")] * 8 + [
+        Decimal("0.03"),
+        Decimal("0.03"),
+        Decimal("0.01"),
+    ]
+    assert sum(shares, Decimal("0")) == Decimal("0.15")
+
+
+def test_allocation_grid_shares_are_within_bounds_and_sum_exactly() -> None:
+    from itertools import product
+
+    from dotmac_sales.service import _allocate
+
+    zero = Decimal("0.00")
+    values = [Decimal(v) for v in ("0.00", "0.01", "0.03", "1.00", "7.31")]
+    for weights in product(values, repeat=4):
+        weight_total = sum(weights, zero)
+        for cents in range(0, int(weight_total * 100) + 1, 31):
+            total = Decimal(cents) / 100
+            if total > 0 and weight_total == 0:
+                continue
+            shares = _allocate(total, list(weights))
+            assert sum(shares, zero) == total, (weights, total)
+            assert all(zero <= s <= w for s, w in zip(shares, weights, strict=True)), (
+                weights,
+                total,
+                shares,
+            )
+
+
+def test_producer_currency_is_ascii_only_like_the_parser() -> None:
+    from dotmac_sales.service import _currency
+
+    assert _currency(" ngn ") == "NGN"
+    for bad in ("ñgn", "NG", "NGNN", "N1N"):
+        with pytest.raises(ValueError):
+            _currency(bad)
+
+
+def test_accept_refuses_stored_splits_the_parser_would_refuse(db: Session) -> None:
+    from dotmac_sales import SalesConflict
+
+    quote = _author(db)
+    quote.lines[0].discount_amount = Decimal("-1.00")
+    db.flush()
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="negative_amount") as caught:
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert getattr(caught.value, "reason", None) == "negative_amount"
+    assert "change its discount" in str(caught.value)
+    assert output.events == []
+
+
+def test_accept_refuses_a_naive_clock_before_any_event(db: Session) -> None:
+    from dotmac_sales import SalesConflict
+
+    class NaiveClock:
+        def now(self) -> datetime:
+            return datetime(2026, 8, 18, 12, 0)
+
+    quote = _author(db)
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="noncanonical_accepted_at") as caught:
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=NaiveClock(),
+        )
+    assert getattr(caught.value, "reason", None) == "noncanonical_accepted_at"
+    assert "clock or port output" in str(caught.value)
+    assert output.events == []
+    assert quote.status == QuoteStatus.DRAFT.value
+    assert quote.accepted_event_id is None
+    assert quote.accepted_handoff is None
+
+
+def test_accept_refuses_a_non_string_subject_label_before_any_event(
+    db: Session,
+) -> None:
+    from dotmac_sales import SalesConflict
+
+    class NoLabelSubjects:
+        def require_subject(
+            self, *, tenant_id: uuid.UUID, subject: SalesSubjectRef
+        ) -> SalesSubjectSnapshot:
+            return SalesSubjectSnapshot(subject, cast(str, None))
+
+    quote = _author(db)
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="expected_string") as caught:
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=NoLabelSubjects(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert getattr(caught.value, "reason", None) == "expected_string"
+    assert output.events == []
+    assert quote.status == QuoteStatus.DRAFT.value
+    assert quote.accepted_event_id is None
+    assert quote.accepted_handoff is None
+
+
+def test_accept_refuses_a_non_string_actor_kind_before_any_event(
+    db: Session,
+) -> None:
+    from dotmac_sales import SalesConflict
+
+    class OddActors:
+        def require_actor(
+            self, *, tenant_id: uuid.UUID, actor: SalesActorRef
+        ) -> SalesActorSnapshot:
+            return SalesActorSnapshot(
+                SalesActorRef(cast(str, None), actor.opaque_id), "Ada"
+            )
+
+    quote = _author(db)
+    output = RecordingOutput()
+    with pytest.raises(SalesConflict, match="expected_string"):
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=OddActors(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert output.events == []
+    assert quote.accepted_event_id is None
+
+
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        ("scale_line_amount", "invalid_money_scale"),
+        ("scale_root_total", "invalid_money_scale"),
+        ("scale_integer_subtotal", "invalid_money_scale"),
+        ("negative_line_tax", "negative_amount"),
+        ("negative_line_gross", "negative_amount"),
+        ("negative_subtotal", "negative_amount"),
+        ("negative_tax_total", "negative_amount"),
+        ("zero_quantity", "invalid_quantity"),
+        ("negative_quantity", "invalid_quantity"),
+        ("negative_unit_price", "negative_amount"),
+        ("subtotal_mismatch", "subtotal_mismatch"),
+        ("discount_total_mismatch", "discount_total_mismatch"),
+        ("tax_total_mismatch", "tax_total_mismatch"),
+        ("line_amount_mismatch", "line_amount_mismatch"),
+        ("total_identity_mismatch", "line_total_mismatch"),
+    ],
+)
+def test_parser_money_invariants_hold_with_a_recomputed_digest(
+    mutate: str, reason: str
+) -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    payload = vectors.valid_payload()
+    first = _wire_line(payload, 0)
+    if mutate == "scale_line_amount":
+        first["amount"] = "193.5100"
+    elif mutate == "scale_root_total":
+        payload["total"] = "241.890"
+    elif mutate == "scale_integer_subtotal":
+        payload["subtotal"] = "250"
+    elif mutate == "negative_line_tax":
+        first["tax_amount"] = "-13.50"
+    elif mutate == "negative_line_gross":
+        first["gross_amount"] = "-200.01"
+    elif mutate == "negative_subtotal":
+        payload["subtotal"] = "-250.01"
+    elif mutate == "negative_tax_total":
+        payload["tax_total"] = "-16.88"
+    elif mutate == "zero_quantity":
+        first["quantity"] = "0.000000"
+    elif mutate == "negative_quantity":
+        first["quantity"] = "-1.000000"
+    elif mutate == "negative_unit_price":
+        first["unit_price"] = "-100.005000"
+    elif mutate == "subtotal_mismatch":
+        payload["subtotal"] = "250.02"
+    elif mutate == "discount_total_mismatch":
+        payload["discount_amount"] = "25.01"
+    elif mutate == "tax_total_mismatch":
+        payload["tax_total"] = "16.89"
+    elif mutate == "line_amount_mismatch":
+        first["amount"] = "193.52"
+    else:
+        payload["total"] = "241.88"
+    with pytest.raises(InvalidAcceptedQuotePayload) as caught:
+        AcceptedQuoteHandoffV1.from_payload(_resign(payload))
+    assert caught.value.reason == reason == str(caught.value)
+
+
+def test_every_raised_payload_reason_is_in_the_public_set() -> None:
+    import ast
+    import inspect
+
+    from dotmac_sales import ACCEPTED_QUOTE_PAYLOAD_REASONS, contracts, service
+
+    assert isinstance(ACCEPTED_QUOTE_PAYLOAD_REASONS, frozenset)
+    named = {
+        value for name, value in vars(contracts).items() if name.startswith("REASON_")
+    }
+    assert named == ACCEPTED_QUOTE_PAYLOAD_REASONS
+    raised: set[str] = set()
+    for node in ast.walk(ast.parse(inspect.getsource(contracts))):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "InvalidAcceptedQuotePayload"
+        ):
+            (arg,) = node.args
+            # Always a named constant; a string literal here would be a new,
+            # unenumerated reason.
+            assert isinstance(arg, ast.Name), ast.dump(arg)
+            raised.add(getattr(contracts, arg.id))
+    assert raised == ACCEPTED_QUOTE_PAYLOAD_REASONS
+    for node in ast.walk(ast.parse(inspect.getsource(service))):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            assert node.func.id != "InvalidAcceptedQuotePayload"
+
+
+def test_accepted_quote_without_event_is_refused_never_synthesised(
+    db: Session,
+) -> None:
+    from dotmac_sales import AcceptedQuoteWithoutEvent, SalesConflict
+
+    quote = _author(db)
+    # Imported history: status written directly, no accept_quote event row.
+    quote.status = QuoteStatus.ACCEPTED.value
+    db.flush()
+    output = RecordingOutput()
+    with pytest.raises(
+        AcceptedQuoteWithoutEvent, match="accepted_quote_without_event"
+    ) as caught:
+        accept_quote(
+            db,
+            AcceptQuoteCommand(TENANT, uuid.uuid4(), quote.id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            output=output,
+            clock=FixedClock(),
+        )
+    assert isinstance(caught.value, SalesConflict)
+    assert caught.value.reason == "accepted_quote_without_event"
+    assert output.events == []
+    assert quote.accepted_event_id is None
+    assert quote.accepted_handoff is None
+    assert quote.accepted_snapshot_sha256 is None
+
+
+def test_allocation_refuses_a_total_above_the_sum_of_weights() -> None:
+    from dotmac_sales.service import _allocate
+
+    with pytest.raises(ValueError, match="exceeds"):
+        _allocate(Decimal("0.05"), [Decimal("0.03"), Decimal("0.01")])
+
+
+def test_v2_known_answer_digest_is_hashlib_over_literal_bytes() -> None:
+    # Imports only data constants; no Sales serialisation code.
+    import hashlib
+
+    from dotmac_sales.testing.accepted_quote_vectors import (
+        ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES,
+        ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256,
+    )
+
+    computed = hashlib.sha256(
+        b"dotmac.sales.accepted-quote.v1\x00" + ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES
+    ).hexdigest()
+    assert (
+        computed == ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256
+    ), f"set ACCEPTED_QUOTE_VECTOR_V2_SNAPSHOT_SHA256 to {computed}"
+
+
+def test_v2_producer_output_agrees_with_the_literal_vector(db: Session) -> None:
+    import json
+
+    from dotmac_sales import (
+        AcceptedQuoteHandoffV1,
+        CreateLeadCommand,
+        SalesActorRef,
+        SalesActorSnapshot,
+        SalesSubjectRef,
+        SalesSubjectSnapshot,
+    )
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    tenant = uuid.UUID(vectors.ACCEPTED_QUOTE_VECTOR_V2_TENANT_ID)
+    quote_id = uuid.UUID(vectors.ACCEPTED_QUOTE_VECTOR_V2_QUOTE_ID)
+    actor = SalesActorRef("user", "user-v2")
+    subject = SalesSubjectRef(
+        vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_KIND,
+        vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_OPAQUE_ID,
+        "1",
+    )
+
+    class V2Actors:
+        def require_actor(
+            self, *, tenant_id: uuid.UUID, actor: SalesActorRef
+        ) -> SalesActorSnapshot:
+            assert tenant_id == tenant
+            return SalesActorSnapshot(actor, "Grace")
+
+    class V2Subjects:
+        def require_subject(
+            self, *, tenant_id: uuid.UUID, subject: SalesSubjectRef
+        ) -> SalesSubjectSnapshot:
+            assert tenant_id == tenant
+            return SalesSubjectSnapshot(subject, "Example Customer V2 Ltd")
+
+    class V2Clock:
+        def now(self) -> datetime:
+            return datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+
+    class V2Output:
+        def __init__(self) -> None:
+            self.payloads: list[dict[str, object]] = []
+
+        def stage(
+            self,
+            db: object,
+            *,
+            tenant_id: uuid.UUID,
+            event_type: str,
+            event_id: uuid.UUID,
+            payload: Mapping[str, object],
+            correlation_id: str | None,
+        ) -> None:
+            del db, tenant_id, event_type, event_id, correlation_id
+            self.payloads.append(dict(payload))
+
+    pipeline = create_pipeline(db, CreatePipelineCommand(tenant, "Direct Sales"))
+    stage = create_stage(
+        db, CreateStageCommand(tenant, pipeline.id, "Qualified", 20, 70)
+    )
+    lead = create_lead(
+        db,
+        CreateLeadCommand(
+            tenant,
+            subject,
+            "Lagos branch",
+            pipeline.id,
+            stage.id,
+            "NGN",
+            Decimal("125000.00"),
+        ),
+        subject_port=V2Subjects(),
+    )
+    quote = author_quote(
+        db,
+        AuthorQuoteCommand(
+            tenant_id=tenant,
+            command_id=uuid.uuid4(),
+            quote_id=quote_id,
+            actor=actor,
+            lead_id=lead.id,
+            status=QuoteStatus.DRAFT,
+            currency="NGN",
+            lines=(
+                QuoteLineDraft(
+                    "Dedicated internet",
+                    Decimal("2"),
+                    Decimal("100.005"),
+                    "offer:dia:v5",
+                    "price:dia:2026-12-15",
+                ),
+                QuoteLineDraft(
+                    "Installation",
+                    Decimal("1"),
+                    Decimal("50"),
+                    "offer:install:v1",
+                    "price:install:2026-12-15",
+                ),
+            ),
+            discount=DiscountInput(
+                DiscountType.PERCENTAGE, Decimal("10"), "launch offer"
+            ),
+            tax_rate=Decimal("7.5"),
+        ),
+        actor_port=V2Actors(),
+        subject_port=V2Subjects(),
+        clock=V2Clock(),
+    )
+    output = V2Output()
+    accept_quote(
+        db,
+        AcceptQuoteCommand(tenant, uuid.uuid4(), quote.id, actor),
+        actor_port=V2Actors(),
+        subject_port=V2Subjects(),
+        output=output,
+        clock=V2Clock(),
+    )
+    produced = output.payloads[0]
+    # The producer's own digest verifies over its own random ids.
+    AcceptedQuoteHandoffV1.from_payload(produced)
+    expected = vectors.v2_valid_payload()
+    expected.pop("accepted_snapshot_sha256")
+    produced.pop("accepted_snapshot_sha256")
+    # Producer-generated ids are random; substitute only those, and the
+    # in-session decimal spelling of quantity/unit_price (a PostgreSQL reload
+    # gives Numeric(18,6)), after checking they are numerically equal.
+    produced["event_id"] = expected["event_id"]
+    produced["lead_id"] = expected["lead_id"]
+    produced_lines = cast(list[dict[str, object]], produced["lines"])
+    expected_lines = cast(list[dict[str, object]], expected["lines"])
+    for got, want in zip(produced_lines, expected_lines, strict=True):
+        got["line_id"] = want["line_id"]
+        for key in ("quantity", "unit_price"):
+            assert Decimal(str(got[key])) == Decimal(str(want[key]))
+            got[key] = want[key]
+    assert (
+        json.dumps(produced, sort_keys=True, separators=(",", ":")).encode()
+        == vectors.ACCEPTED_QUOTE_VECTOR_V2_CANONICAL_BYTES
+    )
+
+
+def test_v2_parses_and_variants_behave_as_documented() -> None:
+    from dotmac_sales import AcceptedQuoteHandoffV1, InvalidAcceptedQuotePayload
+    from dotmac_sales.testing import accepted_quote_vectors as vectors
+
+    parsed = AcceptedQuoteHandoffV1.from_payload(vectors.v2_valid_payload())
+    assert parsed.as_payload() == vectors.v2_valid_payload()
+    assert (parsed.currency, parsed.total) == ("NGN", "241.89")
+    assert all(
+        line.catalogue_ref and line.pricing_snapshot_ref for line in parsed.lines
+    )
+    assert all(Decimal(line.discount_amount) > 0 for line in parsed.lines)
+    assert parsed.sales_subject["kind"] == vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_KIND
+    assert (
+        parsed.sales_subject["opaque_id"]
+        == vectors.ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_OPAQUE_ID
+    )
+    # Stale digest: refused by the parser.
+    with pytest.raises(InvalidAcceptedQuotePayload, match="digest_mismatch"):
+        AcceptedQuoteHandoffV1.from_payload(
+            vectors.v2_changed_content_stale_digest_payload()
+        )
+    # Recomputed digest: the parser accepts; the receiver must refuse by ledger.
+    changed = vectors.v2_changed_content_recomputed_digest_payload()
+    changed_parsed = AcceptedQuoteHandoffV1.from_payload(changed)
+    assert changed_parsed.event_id == parsed.event_id
+    assert changed_parsed.accepted_snapshot_sha256 != parsed.accepted_snapshot_sha256
+    # Second event for the same quote: valid, different event id.
+    other = AcceptedQuoteHandoffV1.from_payload(
+        vectors.v2_second_event_same_quote_payload()
+    )
+    assert (other.tenant_id, other.quote_id) == (parsed.tenant_id, parsed.quote_id)
+    assert str(other.event_id) == vectors.ACCEPTED_QUOTE_VECTOR_V2_OTHER_EVENT_ID
+    assert other.event_id != parsed.event_id

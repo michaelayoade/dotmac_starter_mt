@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -12,9 +13,21 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from dotmac_sales.contracts import (
+    ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+    REASON_DISCOUNT_TOTAL_MISMATCH,
+    REASON_EXPECTED_STRING,
+    REASON_INVALID_ACCEPTED_AT,
+    REASON_LINE_AMOUNT_MISMATCH,
+    REASON_LINE_TOTAL_MISMATCH,
+    REASON_NEGATIVE_AMOUNT,
+    REASON_NONCANONICAL_ACCEPTED_AT,
+    REASON_SUBTOTAL_MISMATCH,
+    REASON_TAX_TOTAL_MISMATCH,
     AcceptedQuoteHandoffV1,
     AcceptedQuoteImmutable,
+    AcceptedQuoteInvariantViolation,
     AcceptedQuoteLineV1,
+    AcceptedQuoteWithoutEvent,
     AcceptQuoteCommand,
     ActorPort,
     AuthorQuoteCommand,
@@ -28,6 +41,7 @@ from dotmac_sales.contracts import (
     DiscountAction,
     DiscountInput,
     DiscountType,
+    InvalidAcceptedQuotePayload,
     InvalidSalesTransition,
     LeadStatus,
     OwnerOutputPort,
@@ -52,6 +66,26 @@ from dotmac_sales.models import (
 )
 
 MONEY = Decimal("0.01")
+
+# Parser refusals a discount change can repair (stored line splits).
+_RECALCULABLE_REASONS = frozenset(
+    {
+        REASON_NEGATIVE_AMOUNT,
+        REASON_SUBTOTAL_MISMATCH,
+        REASON_DISCOUNT_TOTAL_MISMATCH,
+        REASON_TAX_TOTAL_MISMATCH,
+        REASON_LINE_AMOUNT_MISMATCH,
+        REASON_LINE_TOTAL_MISMATCH,
+    }
+)
+# Refusals caused by what the injected clock or ports returned.
+_PORT_OUTPUT_REASONS = frozenset(
+    {
+        REASON_INVALID_ACCEPTED_AT,
+        REASON_NONCANONICAL_ACCEPTED_AT,
+        REASON_EXPECTED_STRING,
+    }
+)
 ACCEPTED_QUOTE_EVENT_V1 = "sales.accepted-quote.v1"
 ACCEPT_QUOTE_SCOPE_V1 = "sales.accept-quote.v1"
 
@@ -452,7 +486,7 @@ def accept_quote(
         digest_payload = unsigned.as_payload()
         digest_payload.pop("accepted_snapshot_sha256")
         digest = canonical_digest(
-            digest_payload, domain="dotmac.sales.accepted-quote.v1"
+            digest_payload, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
         )
         handoff = _handoff(
             quote,
@@ -463,6 +497,20 @@ def accept_quote(
             digest=digest,
         )
         payload = handoff.as_payload()
+        try:
+            # The producer must never emit what the shared parser refuses, so
+            # run the exact wire payload through the full parser (shape, digest
+            # and semantics). A draft authored under an earlier allocation keeps
+            # its stored splits until a discount change recalculates it.
+            AcceptedQuoteHandoffV1.from_payload(payload)
+        except InvalidAcceptedQuotePayload as exc:
+            if exc.reason in _RECALCULABLE_REASONS:
+                advice = "change its discount to recalculate line amounts"
+            elif exc.reason in _PORT_OUTPUT_REASONS:
+                advice = "correct the clock or port output; the Quote is unchanged"
+            else:
+                advice = "re-author the Quote; its stored data cannot be recalculated"
+            raise AcceptedQuoteInvariantViolation(quote.id, exc.reason, advice) from exc
         quote.status = QuoteStatus.ACCEPTED.value
         quote.accepted_at = now
         quote.accepted_by_kind = actor.ref.kind
@@ -627,21 +675,47 @@ def _recalculate(quote: Quote) -> None:
 
 
 def _allocate(total: Decimal, weights: list[Decimal]) -> list[Decimal]:
+    """Split ``total`` pro rata; no share is negative or above its weight.
+
+    Each share is the HALF_UP-rounded proportion, capped at what remains. The
+    remainder goes to the last line with a positive weight, so a zero-weight
+    line (for example a zero-price last line) never absorbs a rounding residue.
+    Precondition: ``0 <= total <= sum(weights)``; otherwise the excess cannot be
+    placed and ValueError is raised rather than returning a wrong split.
+    """
     if not weights:
         return []
     weight_total = sum(weights, Decimal("0"))
-    if total == 0 or weight_total == 0:
+    if total > weight_total:
+        raise ValueError("allocation total exceeds the sum of weights")
+    positive = [index for index, weight in enumerate(weights) if weight > 0]
+    if total == 0 or weight_total == 0 or not positive:
         return [Decimal("0.00") for _ in weights]
+    last = positive[-1]
     values: list[Decimal] = []
     running = Decimal("0.00")
     for index, weight in enumerate(weights):
-        share = (
-            total - running
-            if index == len(weights) - 1
-            else _money(total * weight / weight_total)
-        )
+        if index == last:
+            share = total - running
+        elif weight <= 0:
+            share = Decimal("0.00")
+        else:
+            share = min(_money(total * weight / weight_total), total - running)
         values.append(share)
         running += share
+    # A share never exceeds its own weight: push any excess on the last positive
+    # line back into earlier lines' headroom. It always fits (total <= weights).
+    excess = values[last] - weights[last]
+    if excess > 0:
+        values[last] = weights[last]
+        for index in range(last - 1, -1, -1):
+            take = min(max(weights[index] - values[index], Decimal("0.00")), excess)
+            values[index] += take
+            excess -= take
+            if excess == 0:
+                break
+        if excess != 0:
+            raise ValueError("allocation total exceeds the sum of weights")
     return values
 
 
@@ -744,8 +818,11 @@ def _stored_acceptance(quote: Quote, *, quote_replayed: bool) -> dict[str, objec
         quote.accepted_event_id is None
         or quote.accepted_at is None
         or quote.accepted_snapshot_sha256 is None
+        or quote.accepted_handoff is None
     ):
-        raise SalesConflict("accepted Quote is missing its immutable handoff identity")
+        # Imported or legacy history: no accept_quote event exists, and none is
+        # ever synthesised from stored rows.
+        raise AcceptedQuoteWithoutEvent(quote.id)
     return {
         "quote_id": str(quote.id),
         "event_id": str(quote.accepted_event_id),
@@ -781,7 +858,7 @@ def _probability(value: int) -> None:
 
 def _currency(value: str) -> str:
     normalized = value.strip().upper()
-    if len(normalized) != 3 or not normalized.isalpha():
+    if re.fullmatch(r"[A-Z]{3}", normalized) is None:
         raise ValueError("currency must be a three-letter code")
     return normalized
 

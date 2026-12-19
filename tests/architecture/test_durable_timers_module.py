@@ -24,6 +24,7 @@ MODULE_ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = MODULE_ROOT / "migrations/versions/dt_0001_durable_timers.py"
 JOB_STATES_MIGRATION = MODULE_ROOT / "migrations/versions/dt_0002_job_states.py"
 TYPED_CLAIM_MIGRATION = MODULE_ROOT / "migrations/versions/dt_0003_typed_claim.py"
+DEFINER_PIN_MIGRATION = MODULE_ROOT / "migrations/versions/dt_0004_definer_pg_temp.py"
 
 # The composition roots, named so the canary below can state EXACTLY what each
 # may do that the rest of the module may not:
@@ -118,7 +119,12 @@ def _declared_requires(path: Path) -> dict[str, tuple[str, ...]]:
 def test_migrations_declare_exactly_the_manifest_prerequisites() -> None:
     declared = [
         _declared_requires(path)
-        for path in (MIGRATION, JOB_STATES_MIGRATION, TYPED_CLAIM_MIGRATION)
+        for path in (
+            MIGRATION,
+            JOB_STATES_MIGRATION,
+            TYPED_CLAIM_MIGRATION,
+            DEFINER_PIN_MIGRATION,
+        )
     ]
 
     def joined(key: str) -> tuple[str, ...]:
