@@ -448,6 +448,8 @@ def _probe(scratch_: Scratch, plane: str) -> Outcome:
                 )
             except DBAPIError as exc:
                 assert "must commit together" in str(exc), exc
+            else:
+                pytest.fail("the immediate pairing check did not refuse")
             conn.rollback()
             # 4. The real withdrawal still succeeds with the plant in place.
             conn.execute(
@@ -588,6 +590,7 @@ def test_re_pinning_discards_a_poisoned_compile_in_a_live_session(
             notices = _plant(conn, scratch, plane)
             conn.execute(text(REQUESTS[plane]), {"i": request_id})  # warm
             conn.commit()
+            assert notices.fired, "the unpinned function was not poisoned"
             # The upgrade happens while the attacker's session stays open.
             _admin_execute(scratch, _alter(plane, template, _PIN_SQL))
             conn.execute(
@@ -816,3 +819,274 @@ def test_withdrawal_behaviour_and_metadata_are_identical_across_ap_0004() -> Non
     for plane in PLANES:
         assert behaviour_before[plane] == behaviour_after[plane], plane
         assert any(item[1] == "ok" for item in behaviour_after[plane]), plane
+
+
+# ── refusals of the migration itself ────────────────────────────────────────
+
+BOTH_PLANES = frozenset({ModulePlane.TENANT, ModulePlane.PLATFORM})
+PIN_MIGRATION = APPROVALS_VERSIONS / "ap_0004_definer_pg_temp.py"
+
+
+def _ap_0004_operations(conn: Connection) -> Any:
+    """Load the revision and bind it to a real connection, both planes."""
+    import importlib.util
+
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+
+    spec = importlib.util.spec_from_file_location("ap_0004_live_probe", PIN_MIGRATION)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    migration.op = Operations(MigrationContext.configure(conn))
+    migration.selected_module_planes = lambda _code: BOTH_PLANES
+    return migration
+
+
+_STATE = text(
+    "SELECT p.proname, pg_catalog.pg_get_userbyid(p.proowner), "
+    "CAST(p.proacl AS pg_catalog.text), CAST(p.proconfig AS pg_catalog.text) "
+    "FROM pg_catalog.pg_proc p "
+    "JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+    "WHERE n.nspname = 'mod_approvals' ORDER BY p.proname, p.oid"
+)
+
+
+def _function_state(engine: Engine) -> list[tuple[Any, ...]]:
+    with engine.connect() as conn:
+        return [tuple(row) for row in conn.execute(_STATE)]
+
+
+@dataclass(frozen=True)
+class Ap0003Database:
+    scratch: Scratch
+    superuser_url: str
+
+
+@pytest.fixture
+def owner_role() -> Iterator[str]:
+    name = f"zz_ap_owner_{uuid.uuid4().hex[:10]}"
+    server = create_engine(_superuser_url(), isolation_level="AUTOCOMMIT")
+    with server.connect() as conn:
+        conn.execute(text(f'CREATE ROLE "{name}" NOLOGIN'))
+    try:
+        yield name
+    finally:
+        with server.connect() as conn:
+            conn.execute(text(f'DROP ROLE IF EXISTS "{name}"'))
+        server.dispose()
+
+
+@pytest.fixture
+def ap0003_database(owner_role: str) -> Iterator[Ap0003Database]:
+    """A throwaway database whose approvals functions are at the ap_0003
+    settings (migrated to heads, then ap_0004 reverted)."""
+    from alembic import command
+
+    del owner_role  # requested first so the role outlives the database
+    with _database() as (admin_url, user_url, platform_url):
+        cfg = _alembic_config(admin_url)
+        command.upgrade(cfg, "heads")
+        tenant_id, other_tenant_id = _seed_two_tenants(admin_url)
+        command.downgrade(cfg, "ap_0003_withdrawals")
+        name = admin_url.rpartition("/")[2]
+        yield Ap0003Database(
+            Scratch(admin_url, user_url, platform_url, tenant_id, other_tenant_id),
+            _url_for(_superuser_url(), name),
+        )
+
+
+def _assert_refused(
+    db: Ap0003Database,
+    statements: list[str],
+    message: str,
+    *,
+    as_role: str | None = None,
+) -> None:
+    """Break the precondition, run the revision, and require the specific
+    refusal and an untouched catalogue (settings, owner and ACL)."""
+    engine = create_engine(db.superuser_url, poolclass=NullPool)
+    try:
+        with engine.begin() as conn:
+            for statement in statements:
+                conn.execute(text(statement))
+        before = _function_state(engine)
+        with engine.connect() as conn:
+            transaction = conn.begin()
+            if as_role is not None:
+                conn.execute(text(f'SET ROLE "{as_role}"'))
+            migration = _ap_0004_operations(conn)
+            with pytest.raises(RuntimeError, match=message):
+                migration.upgrade()
+            transaction.rollback()
+        assert _function_state(engine) == before
+        assert all("pg_temp" not in str(row[3]) for row in before)
+    finally:
+        engine.dispose()
+
+
+def test_an_unknown_function_in_the_schema_is_refused(
+    ap0003_database: Ap0003Database,
+) -> None:
+    _assert_refused(
+        ap0003_database,
+        [
+            "CREATE FUNCTION mod_approvals.zz_unknown() RETURNS integer "
+            "LANGUAGE sql AS 'SELECT 1'"
+        ],
+        r"ap_0004 pre-check: unexpected functions in mod_approvals: "
+        r"\['zz_unknown'\]",
+    )
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "ALTER FUNCTION mod_approvals.check_tenant_withdrawal_insert() "
+        "SECURITY DEFINER",
+        "ALTER FUNCTION mod_approvals.record_platform_withdrawal"
+        "(uuid, uuid, uuid, text, text, text) SECURITY INVOKER",
+    ],
+)
+def test_an_altered_function_is_refused(
+    ap0003_database: Ap0003Database, statement: str
+) -> None:
+    name = statement.split("mod_approvals.")[1].split("(")[0]
+    _assert_refused(
+        ap0003_database,
+        [statement],
+        rf"ap_0004 pre-check: mod_approvals\.{name} differs from the ap_0003 "
+        r"definition",
+    )
+
+
+def test_a_missing_function_is_refused(ap0003_database: Ap0003Database) -> None:
+    _assert_refused(
+        ap0003_database,
+        ["DROP FUNCTION mod_approvals.refuse_withdrawal_mutation() CASCADE"],
+        r"ap_0004 pre-check: expected exactly one "
+        r"mod_approvals\.refuse_withdrawal_mutation, found 0",
+    )
+
+
+def test_an_overloaded_function_is_refused(ap0003_database: Ap0003Database) -> None:
+    _assert_refused(
+        ap0003_database,
+        [
+            "CREATE FUNCTION mod_approvals.record_tenant_withdrawal(integer) "
+            "RETURNS void LANGUAGE sql AS 'SELECT 1'"
+        ],
+        r"ap_0004 pre-check: expected exactly one "
+        r"mod_approvals\.record_tenant_withdrawal, found 2",
+    )
+
+
+def test_a_role_that_does_not_own_the_functions_is_refused(
+    ap0003_database: Ap0003Database, owner_role: str
+) -> None:
+    _assert_refused(
+        ap0003_database,
+        [],
+        r"ap_0004 pre-check: the migration role does not own mod_approvals\.",
+        as_role=owner_role,
+    )
+
+
+# ── a non-app_admin owner (the ERP-v2 shape) ────────────────────────────────
+
+
+def _tenant_withdrawal_outcome(
+    db: Ap0003Database, request_id: uuid.UUID
+) -> tuple[str, str]:
+    engine = create_engine(db.scratch.user_url, poolclass=NullPool)
+    try:
+        with engine.connect() as conn:
+            conn.execute(
+                text("SELECT set_config('app.current_tenant', :t, false)"),
+                {"t": str(db.scratch.tenant_id)},
+            )
+            conn.commit()
+            try:
+                conn.execute(
+                    text(CALL["tenant"]),
+                    _record_params(db.scratch, "tenant", request_id, uuid.uuid4()),
+                )
+                conn.commit()
+            except DBAPIError as exc:
+                conn.rollback()
+                orig = exc.orig
+                return (
+                    str(getattr(orig, "sqlstate", None)),
+                    str(orig.diag.message_primary),  # type: ignore[union-attr]
+                )
+            return ("ok", "")
+    finally:
+        engine.dispose()
+
+
+def test_a_non_app_admin_owner_migrates_and_behaviour_is_identical(
+    ap0003_database: Ap0003Database, owner_role: str
+) -> None:
+    """Every function, table and the schema belong to another role (as in an
+    install whose migrations ran as that role). The revision succeeds as that
+    role, keeps it as owner, pins all 13 functions, and the withdrawal outcome
+    is the same before and after (a 42501 refusal today)."""
+    db = ap0003_database
+    admin = create_engine(db.scratch.admin_url, poolclass=NullPool)
+    try:
+        with Session(admin) as session, session.begin():
+            before_request = _approved_tenant_request(
+                session, db.scratch.tenant_id, key=uuid.uuid4().hex[:12]
+            )
+        with Session(admin) as session, session.begin():
+            after_request = _approved_tenant_request(
+                session, db.scratch.tenant_id, key=uuid.uuid4().hex[:12]
+            )
+    finally:
+        admin.dispose()
+
+    superuser = create_engine(db.superuser_url, poolclass=NullPool)
+    try:
+        with superuser.begin() as conn:
+            conn.execute(text(f'ALTER SCHEMA mod_approvals OWNER TO "{owner_role}"'))
+            tables = conn.execute(
+                text(
+                    "SELECT CAST(c.oid AS pg_catalog.regclass)::pg_catalog.text "
+                    "FROM pg_catalog.pg_class c "
+                    "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'mod_approvals' AND c.relkind = 'r'"
+                )
+            ).scalars()
+            for table in list(tables):
+                conn.execute(text(f'ALTER TABLE {table} OWNER TO "{owner_role}"'))
+            functions = conn.execute(
+                text(
+                    "SELECT CAST(p.oid AS pg_catalog.regprocedure)::pg_catalog.text "
+                    "FROM pg_catalog.pg_proc p "
+                    "JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+                    "WHERE n.nspname = 'mod_approvals'"
+                )
+            ).scalars()
+            for function in list(functions):
+                conn.execute(text(f'ALTER FUNCTION {function} OWNER TO "{owner_role}"'))
+        state_before = _function_state(superuser)
+        assert len(state_before) == len(ALL_FUNCTIONS)
+        assert {row[1] for row in state_before} == {owner_role}
+
+        outcome_before = _tenant_withdrawal_outcome(db, before_request)
+        assert outcome_before[0] == "42501", outcome_before
+
+        with superuser.connect() as conn:
+            transaction = conn.begin()
+            conn.execute(text(f'SET ROLE "{owner_role}"'))
+            _ap_0004_operations(conn).upgrade()
+            transaction.commit()
+
+        state_after = _function_state(superuser)
+        assert [(r[0], r[1], r[2]) for r in state_after] == [
+            (r[0], r[1], r[2]) for r in state_before
+        ]
+        assert all(r[3] == '{"search_path=pg_catalog, pg_temp"}' for r in state_after)
+    finally:
+        superuser.dispose()
+    assert _tenant_withdrawal_outcome(db, after_request) == outcome_before

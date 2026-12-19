@@ -21,6 +21,11 @@ the newly allocated `0.1.0a10`. Publication happens through a separate
   difference. The kernel floor stays `>=0.1.0a100`.
 - Run the migration as the role that owns the functions (the role that ran
   `ap_0003`).
+- Offline SQL rendering (`--sql`) is not supported for this revision, because
+  it reads the live function catalogue. Prove it on a restored copy instead.
+- Use the same plane selection that ran `ap_0003`. If a plane was deselected
+  afterwards, the other plane's functions are treated as unexpected and the
+  upgrade refuses.
 
 ## 0.1.0a9 — 2026-11-12 — published (tag `dotmac-approvals-v0.1.0a9`)
 
