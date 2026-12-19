@@ -766,6 +766,30 @@ jobs:
                  if any(c.find(k) is not None for k in ("skipped", "failure", "error"))]
           assert len(cases) >= 30 and not bad, (len(cases), bad)
           PYROUTES
+      - name: Prove the durable-timers routers on FastAPI 0.140
+        env:
+          TIMERS_EXPECT_FASTAPI: "0.140.13"
+          TIMERS_EXPECT_STARLETTE: "1.10.0"
+        run: |
+          export PYTHONPATH="${CONSOLE_FRAMEWORK_OVERLAY}${PYTHONPATH:+:$PYTHONPATH}"
+          .venv/bin/python -m pytest \
+            tests/unit/test_durable_timers_fastapi_range.py \
+            tests/unit/test_surface_conformance_durable_timers.py \
+            -q --junitxml=durable-timers-0140.xml
+          python - <<'PYTIMERS'
+          import xml.etree.ElementTree as ET
+          cases = list(ET.parse("durable-timers-0140.xml").iter("testcase"))
+          names = {c.get("name") for c in cases}
+          bad = [c.get("name") for c in cases
+                 if any(c.find(k) is not None for k in ("skipped", "failure", "error"))]
+          needed = {
+              "test_declared_range_admits_the_newest_supported_fastapi",
+              "test_the_job_runs_the_framework_it_claims_to",
+              "test_json_and_page_routes_are_analysed_by_the_installed_framework",
+              "test_durable_timers_conforms_under_admin_and_root_prefixes",
+          }
+          assert needed <= names and len(cases) == len(needed) and not bad, (names, bad)
+          PYTIMERS
       - name: Require complete passing document-policy execution evidence
         if: always()
         env:

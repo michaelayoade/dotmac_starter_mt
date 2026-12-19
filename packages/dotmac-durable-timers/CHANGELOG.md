@@ -1,9 +1,17 @@
 # Changelog
 
-## UNRELEASED - 0.1.0a4 (function search_path hardening)
+## UNRELEASED - 0.1.0a5 (wider FastAPI range)
 
-Source preparation only; not built or published. 0.1.0a3 is published and
+Source preparation only; not built or published. 0.1.0a4 is published and
 immutable.
+
+- The supported FastAPI range is widened from `>=0.111,<0.116` to
+  `>=0.111,<0.141`, matching the Kernel's range. No migration, schema,
+  behaviour or Kernel-floor change.
+
+## 0.1.0a4 (function search_path hardening)
+
+Published (tag `dotmac-durable-timers-v0.1.0a4`).
 
 - Migration `dt_0004_definer_pg_temp`: hardens the `search_path` of the six
   `mod_timers` functions that run with their owner's rights, setting it to
