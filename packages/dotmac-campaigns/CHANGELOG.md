@@ -7,6 +7,8 @@
 - Deadline checks before intent publication and immediately before transport;
   expiry cannot overwrite earlier terminal delivery observations.
 - Nullable ca_0002 expansion preserves existing unbounded campaigns.
+- Assemblies can stop one campaign recipient after an authoritative conversion.
+  The existing due-work and final transport gates enforce the stop.
 - ca_0002 also repairs the shared snapshot trigger's table-specific field
   access while preserving frozen snapshots and recipient privacy scrubbing.
 
