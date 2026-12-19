@@ -137,9 +137,19 @@ def opening_hold_subject_id(command: AdmitHeldOpeningAccountV2) -> str:
     return f"{command.window_id}:{command.import_command.partition.account_id}"
 
 
-def opening_hold_content_digest(command: AdmitHeldOpeningAccountV2) -> str:
-    """Digest the approver approves: the exact partition command plus disposition."""
-    scope = command.scope
+def opening_hold_content_digest_of(
+    *,
+    scope: Scope,
+    window_id: UUID,
+    import_command_digest: str,
+    disposition_ref: str,
+    disposition_digest: str,
+    maker_ref: str,
+) -> str:
+    """The one formula behind the admission's ``content_digest``.
+
+    Shared by the writer (from the command) and the a19 reader (from the stored
+    fields) so both can never drift apart."""
     digest = fingerprint_of(
         {
             "domain": "billing.opening.hold.admission.v1",
@@ -147,16 +157,26 @@ def opening_hold_content_digest(command: AdmitHeldOpeningAccountV2) -> str:
             "scope_id": str(scope.tenant_id)
             if isinstance(scope, TenantScope)
             else "platform",
-            "window_id": str(command.window_id),
-            "import_command_digest": opening_account_command_digest_v2(
-                command.import_command
-            ),
-            "disposition_ref": command.disposition.disposition_ref,
-            "disposition_digest": command.disposition.disposition_digest,
-            "maker_ref": command.maker_ref,
+            "window_id": str(window_id),
+            "import_command_digest": import_command_digest,
+            "disposition_ref": disposition_ref,
+            "disposition_digest": disposition_digest,
+            "maker_ref": maker_ref,
         }
     )
     return f"sha256:{digest}"
+
+
+def opening_hold_content_digest(command: AdmitHeldOpeningAccountV2) -> str:
+    """Digest the approver approves: the exact partition command plus disposition."""
+    return opening_hold_content_digest_of(
+        scope=command.scope,
+        window_id=command.window_id,
+        import_command_digest=opening_account_command_digest_v2(command.import_command),
+        disposition_ref=command.disposition.disposition_ref,
+        disposition_digest=command.disposition.disposition_digest,
+        maker_ref=command.maker_ref,
+    )
 
 
 def require_hold_no_approval(command: AdmitHeldOpeningAccountV2) -> None:
