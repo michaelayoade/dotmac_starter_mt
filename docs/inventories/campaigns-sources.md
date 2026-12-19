@@ -29,6 +29,29 @@ This inventory is characterization evidence, not authority. ADR-0056 owns the
 campaign boundary and cutover sequence. `packages/dotmac-campaigns/EXTRACTION.toml`
 is the executable extraction dossier.
 
+## Journey authoring and preview extension, 2026-12-19
+
+Sub [PR 3983](https://github.com/michaelayoade/dotmac_sub/pull/3983) at
+`4cb38a5865a72c7df40aaf6695f38861426cb758` supplies `app/services/campaign_journey.py`,
+the binding selector and tests for campaign journeys, fibre enquiries and
+independent composition. This is proposed preview code with no production
+adoption claim. Additional inspection used committed trees.
+
+| Product | Evidence | Boundary |
+| --- | --- | --- |
+| ERP | `93d7e111d9278b8377bac311e78308c99f51da79` | No matching Python journey compiler or campaign step implementation |
+| CRM | `a922decf1356f296f1816aba06cf2bcf966fc212`, `app/services/crm/campaigns.py` | Audience previews and step CRUD operate on CRM records |
+| Mkt | `1a185b47164e34601769c84976e95578996c4523`, `app/models/campaign.py` | Editorial assets and membership remain product concerns |
+| Backoffice | Existing source 4 audit below | Independent adopter after Sub |
+| Starter | `919c841ce6d8bbf594082258c95e30830edc1357` | Reuse audience, sequence and recipient stop contracts |
+
+Retain saved definition JSON, enrollment identity and definition fingerprints.
+Products supply sources, policy, event availability and opaque correlation.
+Keep authorization, event discovery, preset content, forms, draft history and
+audit with each assembly. Compare ordered steps, eligibility and stop results
+against these fixtures and retire the local compiler and selector together
+after an exact verified package pin. No new writer or scheduler is required.
+
 ## Sequencing conflict resolved
 
 The earlier marketing-to-service-agent programme named Backoffice first for the

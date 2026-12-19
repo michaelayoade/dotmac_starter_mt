@@ -686,6 +686,7 @@
           "dotmac_campaigns/py.typed",
           "dotmac_campaigns/contracts.py",
           "dotmac_campaigns/fakes.py",
+          "dotmac_campaigns/journeys.py",
           "dotmac_campaigns/manifest.py",
           "dotmac_campaigns/migrations/__init__.py",
           "dotmac_campaigns/migrations/versions/ca_0001_campaigns.py",
@@ -702,6 +703,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "pydantic",
           "sqlalchemy",
           "python"
         ]
