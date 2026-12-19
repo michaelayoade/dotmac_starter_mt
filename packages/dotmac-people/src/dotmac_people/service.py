@@ -8,6 +8,9 @@ notification, provisions an account, or writes a consuming domain.
 from __future__ import annotations
 
 import hashlib
+import math
+import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import TypeVar, cast
 from uuid import UUID
@@ -22,26 +25,37 @@ from sqlalchemy.orm import Session
 from dotmac_people.contracts import (
     ActivateEmploymentType,
     AssignmentType,
+    CircleBoundary,
     Conflict,
     CreateCatalogEntry,
     CreateEmployee,
     CreateEmploymentType,
+    CreateGrade,
+    CreateLocation,
     CreatePosition,
     DeactivateEmploymentType,
+    EmployeeReferenceChange,
     EmployeeStatus,
     EmploymentTypePage,
     EmploymentTypeQuery,
     EmploymentTypeReconcileOutcome,
     EmploymentTypeRecord,
+    GradeRecord,
     InvalidHierarchy,
     InvalidLifecycle,
+    LocationBoundary,
+    LocationKind,
+    LocationRecord,
     NotFound,
+    PolygonBoundary,
     PositionAssignmentCommand,
     ReconcileAction,
     ReconcileEmploymentType,
     RehireEmployee,
     ResolutionResult,
     ReviseEmploymentType,
+    ReviseGrade,
+    ReviseLocation,
     VacancyRoutingAlert,
     VacancyRoutingPolicy,
 )
@@ -50,6 +64,8 @@ from dotmac_people.models import (
     Designation,
     Employee,
     EmploymentType,
+    Grade,
+    Location,
     Position,
     PositionAssignment,
 )
@@ -638,6 +654,10 @@ def create_employee(
             raise InvalidLifecycle(
                 f"employment type {command.employment_type_id} is inactive"
             )
+    if command.grade_id is not None:
+        _lock_active_grade(db, tenant_id, command.grade_id)
+    if command.location_id is not None:
+        _lock_active_location(db, tenant_id, command.location_id)
     if (
         command.probation_end_date is not None
         and command.probation_end_date < command.date_of_joining
@@ -657,6 +677,8 @@ def create_employee(
             department_id=command.department_id,
             designation_id=command.designation_id,
             employment_type_id=command.employment_type_id,
+            grade_id=command.grade_id,
+            location_id=command.location_id,
             date_of_joining=command.date_of_joining,
             probation_end_date=command.probation_end_date,
             confirmation_date=command.confirmation_date,
@@ -1044,6 +1066,536 @@ def search_employees(
     )
 
 
+# --- grades and locations --------------------------------------------------
+
+_INT32_MAX = 2**31 - 1
+_COUNTRY_CODE = re.compile(r"[A-Z]{2}")
+_PRIVATE_KINDS = (None, LocationKind.REMOTE.value)
+
+
+def _bounded_code(value: str, *, field: str) -> str:
+    normalized = _code(value, field=field)
+    if len(normalized) > 20:
+        raise ValueError(f"{field} must be at most 20 characters")
+    return normalized
+
+
+def _bounded_name(value: str, *, field: str) -> str:
+    normalized = _name(value, field=field)
+    if len(normalized) > 100:
+        raise ValueError(f"{field} must be at most 100 characters")
+    return normalized
+
+
+def _optional_text(value: str | None, *, field: str, limit: int) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    if not normalized:
+        return None
+    if len(normalized) > limit:
+        raise ValueError(f"{field} must be at most {limit} characters")
+    return normalized
+
+
+def _rank(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("grade rank must be an integer")
+    if not -_INT32_MAX <= value <= _INT32_MAX:
+        raise ValueError("grade rank is out of range")
+    return value
+
+
+def _coordinate(value: float | None, *, field: str, limit: float) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{field} must be a number")
+    number = float(value)
+    if not math.isfinite(number) or not -limit <= number <= limit:
+        raise ValueError(f"{field} must be between -{limit:g} and {limit:g}")
+    return round(number, 6)
+
+
+def _check_active(row: Grade | Location, *, label: str) -> None:
+    if not row.is_active:
+        raise InvalidLifecycle(f"{label} {row.id} is inactive")
+
+
+def _apply(db: Session, row: _Model, values: dict[str, object], *, detail: str) -> None:
+    from dotmac_kernel.transactions import conflict_savepoint
+
+    try:
+        with conflict_savepoint(db):
+            for key, value in values.items():
+                setattr(row, key, value)
+            db.flush()
+    except IntegrityError as exc:
+        raise Conflict(detail) from exc
+
+
+def _grade(db: Session, tenant_id: UUID, row_id: UUID) -> Grade:
+    return _one(
+        db,
+        select(Grade).where(Grade.tenant_id == tenant_id, Grade.id == row_id),
+        detail=f"grade {row_id} was not found",
+    )
+
+
+def _location(db: Session, tenant_id: UUID, row_id: UUID) -> Location:
+    return _one(
+        db,
+        select(Location).where(Location.tenant_id == tenant_id, Location.id == row_id),
+        detail=f"location {row_id} was not found",
+    )
+
+
+def _lock_active_grade(db: Session, tenant_id: UUID, row_id: UUID) -> Grade:
+    """Read a grade under FOR SHARE so it cannot be deactivated before the save."""
+    row = _one(
+        db,
+        select(Grade)
+        .where(Grade.tenant_id == tenant_id, Grade.id == row_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True),
+        detail=f"grade {row_id} was not found",
+    )
+    _check_active(row, label="grade")
+    return row
+
+
+def _lock_active_location(db: Session, tenant_id: UUID, row_id: UUID) -> Location:
+    row = _one(
+        db,
+        select(Location)
+        .where(Location.tenant_id == tenant_id, Location.id == row_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True),
+        detail=f"location {row_id} was not found",
+    )
+    _check_active(row, label="location")
+    return row
+
+
+def _grade_record(row: Grade) -> GradeRecord:
+    return GradeRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        code=row.code,
+        name=row.name,
+        description=row.description,
+        rank=row.rank,
+        is_active=row.is_active,
+        created_at=_aware(row.created_at),
+        updated_at=_aware(row.updated_at),
+    )
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _grade_values(
+    *, code: str, name: str, description: str | None, rank: int
+) -> dict[str, object]:
+    return {
+        "code": _bounded_code(code, field="grade code"),
+        "name": _bounded_name(name, field="grade name"),
+        "description": description,
+        "rank": _rank(rank),
+    }
+
+
+def create_grade(
+    db: Session, *, scope: TenantScope, command: CreateGrade
+) -> GradeRecord:
+    tenant_id = _tenant(scope)
+    values = _grade_values(
+        code=command.code,
+        name=command.name,
+        description=command.description,
+        rank=command.rank,
+    )
+    if db.scalar(
+        select(Grade.id).where(
+            Grade.tenant_id == tenant_id, Grade.code == values["code"]
+        )
+    ):
+        raise Conflict(f"grade code {values['code']!r} already exists")
+    row = _flush_new(
+        db,
+        Grade(tenant_id=tenant_id, **values),
+        detail=f"grade code {values['code']!r} conflicts",
+    )
+    return _grade_record(row)
+
+
+def revise_grade(
+    db: Session, *, scope: TenantScope, command: ReviseGrade
+) -> GradeRecord:
+    tenant_id = _tenant(scope)
+    row = _grade(db, tenant_id, command.grade_id)
+    values = _grade_values(
+        code=command.code,
+        name=command.name,
+        description=command.description,
+        rank=command.rank,
+    )
+    if db.scalar(
+        select(Grade.id).where(
+            Grade.tenant_id == tenant_id,
+            Grade.code == values["code"],
+            Grade.id != row.id,
+        )
+    ):
+        raise Conflict(f"grade code {values['code']!r} already exists")
+    _apply(db, row, values, detail=f"grade code {values['code']!r} conflicts")
+    return _grade_record(row)
+
+
+def set_grade_active(
+    db: Session, *, scope: TenantScope, grade_id: UUID, active: bool
+) -> GradeRecord:
+    """Deactivate or reactivate; employees who already hold the grade keep it."""
+    row = _grade(db, _tenant(scope), grade_id)
+    if row.is_active != active:
+        row.is_active = active
+        db.flush()
+    return _grade_record(row)
+
+
+def get_grade(db: Session, *, scope: TenantScope, grade_id: UUID) -> GradeRecord:
+    return _grade_record(_grade(db, _tenant(scope), grade_id))
+
+
+def list_grades(
+    db: Session,
+    *,
+    scope: TenantScope,
+    active: bool | None = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> tuple[GradeRecord, ...]:
+    tenant_id = _tenant(scope)
+    if offset < 0:
+        raise ValueError("grade offset must be non-negative")
+    if not 1 <= limit <= 200:
+        raise ValueError("grade limit must be between 1 and 200")
+    statement = select(Grade).where(Grade.tenant_id == tenant_id)
+    if active is not None:
+        statement = statement.where(Grade.is_active.is_(active))
+    rows = db.scalars(
+        statement.order_by(Grade.rank.desc(), Grade.code, Grade.id)
+        .offset(offset)
+        .limit(limit)
+    )
+    return tuple(_grade_record(row) for row in rows)
+
+
+def _location_values(
+    *,
+    code: str,
+    name: str,
+    kind: LocationKind | None,
+    address_line_1: str | None,
+    address_line_2: str | None,
+    city: str | None,
+    region: str | None,
+    postal_code: str | None,
+    country_code: str | None,
+    latitude: float | None,
+    longitude: float | None,
+    boundary: LocationBoundary | None,
+    boundary_enabled: bool,
+) -> dict[str, object]:
+    country = _optional_text(country_code, field="country code", limit=2)
+    if country is not None and _COUNTRY_CODE.fullmatch(country) is None:
+        raise ValueError("country code must be two capital letters")
+    lat = _coordinate(latitude, field="latitude", limit=90)
+    lon = _coordinate(longitude, field="longitude", limit=180)
+    if (lat is None) != (lon is None):
+        raise ValueError("latitude and longitude must be given together")
+    if not isinstance(boundary_enabled, bool):
+        raise TypeError("boundary_enabled must be a bool")
+    values: dict[str, object] = {
+        "code": _bounded_code(code, field="location code"),
+        "name": _bounded_name(name, field="location name"),
+        "kind": None if kind is None else LocationKind(kind).value,
+        "address_line_1": _optional_text(
+            address_line_1, field="address line 1", limit=255
+        ),
+        "address_line_2": _optional_text(
+            address_line_2, field="address line 2", limit=255
+        ),
+        "city": _optional_text(city, field="city", limit=100),
+        "region": _optional_text(region, field="region", limit=100),
+        "postal_code": _optional_text(postal_code, field="postal code", limit=20),
+        "country_code": country,
+        "latitude": lat,
+        "longitude": lon,
+        "boundary_kind": None,
+        "boundary_radius_m": None,
+        "boundary_points": None,
+        "boundary_enabled": boundary_enabled,
+    }
+    if isinstance(boundary, CircleBoundary):
+        radius = boundary.radius_m
+        if isinstance(radius, bool) or not isinstance(radius, int) or radius <= 0:
+            raise ValueError("circle radius must be a positive whole number of metres")
+        if radius > _INT32_MAX:
+            raise ValueError("circle radius is out of range")
+        if lat is None:
+            raise ValueError("a circle boundary needs the location's position")
+        values["boundary_kind"] = "circle"
+        values["boundary_radius_m"] = radius
+    elif isinstance(boundary, PolygonBoundary):
+        if len(boundary.points) < 3:
+            raise ValueError("a polygon boundary needs at least three points")
+        points: list[list[float]] = []
+        for point in boundary.points:
+            if len(point) != 2:
+                raise ValueError("a boundary point is a latitude and a longitude")
+            point_lat = _coordinate(point[0], field="boundary latitude", limit=90)
+            point_lon = _coordinate(point[1], field="boundary longitude", limit=180)
+            if point_lat is None or point_lon is None:
+                raise ValueError("a boundary point needs both numbers")
+            points.append([point_lat, point_lon])
+        values["boundary_kind"] = "polygon"
+        values["boundary_points"] = points
+    elif boundary is not None:
+        raise TypeError(f"unsupported boundary {type(boundary).__name__}")
+    if boundary_enabled and boundary is None:
+        raise ValueError("a boundary cannot be enabled without a shape")
+    return values
+
+
+def _boundary_of(row: Location) -> LocationBoundary | None:
+    if row.boundary_kind == "circle" and row.boundary_radius_m is not None:
+        return CircleBoundary(radius_m=row.boundary_radius_m)
+    if row.boundary_kind == "polygon" and row.boundary_points is not None:
+        return PolygonBoundary(
+            points=tuple((float(p[0]), float(p[1])) for p in row.boundary_points)
+        )
+    return None
+
+
+def _has_private_detail(row: Location) -> bool:
+    return any(
+        value is not None
+        for value in (
+            row.address_line_1,
+            row.address_line_2,
+            row.city,
+            row.region,
+            row.postal_code,
+            row.country_code,
+            row.latitude,
+            row.longitude,
+            row.boundary_kind,
+        )
+    )
+
+
+def _location_record(row: Location, *, withhold: bool) -> LocationRecord:
+    kind = None if row.kind is None else LocationKind(row.kind)
+    hide = withhold and row.kind in _PRIVATE_KINDS and _has_private_detail(row)
+    return LocationRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        code=row.code,
+        name=row.name,
+        kind=kind,
+        address_line_1=None if hide else row.address_line_1,
+        address_line_2=None if hide else row.address_line_2,
+        city=None if hide else row.city,
+        region=None if hide else row.region,
+        postal_code=None if hide else row.postal_code,
+        country_code=None if hide else row.country_code,
+        latitude=None if hide else row.latitude,
+        longitude=None if hide else row.longitude,
+        boundary=None if hide else _boundary_of(row),
+        boundary_enabled=False if hide else row.boundary_enabled,
+        is_active=row.is_active,
+        created_at=_aware(row.created_at),
+        updated_at=_aware(row.updated_at),
+        details_withheld=hide,
+    )
+
+
+def create_location(
+    db: Session, *, scope: TenantScope, command: CreateLocation
+) -> LocationRecord:
+    tenant_id = _tenant(scope)
+    values = _location_values(
+        code=command.code,
+        name=command.name,
+        kind=command.kind,
+        address_line_1=command.address_line_1,
+        address_line_2=command.address_line_2,
+        city=command.city,
+        region=command.region,
+        postal_code=command.postal_code,
+        country_code=command.country_code,
+        latitude=command.latitude,
+        longitude=command.longitude,
+        boundary=command.boundary,
+        boundary_enabled=command.boundary_enabled,
+    )
+    if db.scalar(
+        select(Location.id).where(
+            Location.tenant_id == tenant_id, Location.code == values["code"]
+        )
+    ):
+        raise Conflict(f"location code {values['code']!r} already exists")
+    row = _flush_new(
+        db,
+        Location(tenant_id=tenant_id, **values),
+        detail=f"location code {values['code']!r} conflicts",
+    )
+    return _location_record(row, withhold=False)
+
+
+def revise_location(
+    db: Session, *, scope: TenantScope, command: ReviseLocation
+) -> LocationRecord:
+    tenant_id = _tenant(scope)
+    row = _location(db, tenant_id, command.location_id)
+    values = _location_values(
+        code=command.code,
+        name=command.name,
+        kind=command.kind,
+        address_line_1=command.address_line_1,
+        address_line_2=command.address_line_2,
+        city=command.city,
+        region=command.region,
+        postal_code=command.postal_code,
+        country_code=command.country_code,
+        latitude=command.latitude,
+        longitude=command.longitude,
+        boundary=command.boundary,
+        boundary_enabled=command.boundary_enabled,
+    )
+    if db.scalar(
+        select(Location.id).where(
+            Location.tenant_id == tenant_id,
+            Location.code == values["code"],
+            Location.id != row.id,
+        )
+    ):
+        raise Conflict(f"location code {values['code']!r} already exists")
+    _apply(db, row, values, detail=f"location code {values['code']!r} conflicts")
+    return _location_record(row, withhold=False)
+
+
+def set_location_active(
+    db: Session, *, scope: TenantScope, location_id: UUID, active: bool
+) -> LocationRecord:
+    """Deactivate or reactivate; employees who already hold it keep it."""
+    row = _location(db, _tenant(scope), location_id)
+    if row.is_active != active:
+        row.is_active = active
+        db.flush()
+    return _location_record(row, withhold=False)
+
+
+def get_location(
+    db: Session, *, scope: TenantScope, location_id: UUID
+) -> LocationRecord:
+    """Return the full row, including address, position and boundary.
+
+    A ``REMOTE`` or kind-less location may be someone's home.  This function
+    does not check permission; the caller must, before showing the result.
+    """
+    return _location_record(_location(db, _tenant(scope), location_id), withhold=False)
+
+
+def list_locations(
+    db: Session,
+    *,
+    scope: TenantScope,
+    active: bool | None = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> tuple[LocationRecord, ...]:
+    """List locations; a ``REMOTE`` or kind-less row carries only a flag.
+
+    Its address, position and boundary are withheld and
+    ``details_withheld`` says they exist.  ``get_location`` returns them.
+    """
+    tenant_id = _tenant(scope)
+    if offset < 0:
+        raise ValueError("location offset must be non-negative")
+    if not 1 <= limit <= 200:
+        raise ValueError("location limit must be between 1 and 200")
+    statement = select(Location).where(Location.tenant_id == tenant_id)
+    if active is not None:
+        statement = statement.where(Location.is_active.is_(active))
+    rows = db.scalars(
+        statement.order_by(Location.code, Location.id).offset(offset).limit(limit)
+    )
+    return tuple(_location_record(row, withhold=True) for row in rows)
+
+
+def _set_employee_reference(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    employee_id: UUID,
+    attribute: str,
+    new_id: UUID | None,
+    lock_target: Callable[[Session, UUID, UUID], Grade | Location],
+) -> EmployeeReferenceChange:
+    # Lock the employee row first, refreshed, so the old id read is current.
+    employee = _one(
+        db,
+        select(Employee)
+        .where(Employee.tenant_id == tenant_id, Employee.id == employee_id)
+        .with_for_update()
+        .execution_options(populate_existing=True),
+        detail=f"employee {employee_id} was not found",
+    )
+    previous_id: UUID | None = getattr(employee, attribute)
+    if new_id is not None and new_id != previous_id:
+        lock_target(db, tenant_id, new_id)
+    if new_id != previous_id:
+        setattr(employee, attribute, new_id)
+        db.flush()
+    return EmployeeReferenceChange(
+        employee_id=employee.id, previous_id=previous_id, new_id=new_id
+    )
+
+
+def set_employee_grade(
+    db: Session, *, scope: TenantScope, employee_id: UUID, grade_id: UUID | None
+) -> EmployeeReferenceChange:
+    """Point an employee at an active grade, or clear it with ``None``.
+
+    A grade hints at pay level: the caller audits the returned old and new ids.
+    """
+    return _set_employee_reference(
+        db,
+        tenant_id=_tenant(scope),
+        employee_id=employee_id,
+        attribute="grade_id",
+        new_id=grade_id,
+        lock_target=_lock_active_grade,
+    )
+
+
+def set_employee_location(
+    db: Session, *, scope: TenantScope, employee_id: UUID, location_id: UUID | None
+) -> EmployeeReferenceChange:
+    """Point an employee at an active location, or clear it with ``None``."""
+    return _set_employee_reference(
+        db,
+        tenant_id=_tenant(scope),
+        employee_id=employee_id,
+        attribute="location_id",
+        new_id=location_id,
+        lock_target=_lock_active_location,
+    )
+
+
 __all__ = [
     "activate_employment_type",
     "assign_position",
@@ -1051,11 +1603,17 @@ __all__ = [
     "create_designation",
     "create_employee",
     "create_employment_type",
+    "create_grade",
+    "create_location",
     "create_position",
     "deactivate_employment_type",
     "employment_type_fingerprint",
     "end_assignment",
+    "get_grade",
+    "get_location",
     "list_employment_types",
+    "list_grades",
+    "list_locations",
     "position_is_vacant",
     "read_employment_type",
     "reconcile_employment_type",
@@ -1067,5 +1625,11 @@ __all__ = [
     "resolve_direct_reports",
     "resolve_manager",
     "revise_employment_type",
+    "revise_grade",
+    "revise_location",
     "search_employees",
+    "set_employee_grade",
+    "set_employee_location",
+    "set_grade_active",
+    "set_location_active",
 ]

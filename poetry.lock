@@ -1775,7 +1775,7 @@ url = "packages/dotmac-payroll"
 
 [[package]]
 name = "dotmac-people"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Tenant employment directory, positions, and temporal reporting resolution"
 optional = false
 python-versions = ">=3.11,<3.14"

@@ -138,6 +138,138 @@ class EmploymentTypeReconcileOutcome:
     target_fingerprint: str
 
 
+class LocationKind(enum.StrEnum):
+    HEAD_OFFICE = "HEAD_OFFICE"
+    BRANCH = "BRANCH"
+    WAREHOUSE = "WAREHOUSE"
+    PLANT = "PLANT"
+    REMOTE = "REMOTE"
+
+
+@dataclass(frozen=True, slots=True)
+class CircleBoundary:
+    """A circle around the location's own position, radius in metres."""
+
+    radius_m: int
+
+
+@dataclass(frozen=True, slots=True)
+class PolygonBoundary:
+    """At least three ``(latitude, longitude)`` points, positioning's order."""
+
+    points: tuple[tuple[float, float], ...]
+
+
+LocationBoundary = CircleBoundary | PolygonBoundary
+
+
+@dataclass(frozen=True, slots=True)
+class CreateGrade:
+    code: str
+    name: str
+    description: str | None = None
+    rank: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ReviseGrade:
+    grade_id: UUID
+    code: str
+    name: str
+    description: str | None
+    rank: int
+
+
+@dataclass(frozen=True, slots=True)
+class GradeRecord:
+    id: UUID
+    tenant_id: UUID
+    code: str
+    name: str
+    description: str | None
+    rank: int
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CreateLocation:
+    code: str
+    name: str
+    kind: LocationKind | None = None
+    address_line_1: str | None = None
+    address_line_2: str | None = None
+    city: str | None = None
+    region: str | None = None
+    postal_code: str | None = None
+    country_code: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    boundary: LocationBoundary | None = None
+    boundary_enabled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ReviseLocation:
+    """Full replacement of a location's descriptive fields; active state is kept."""
+
+    location_id: UUID
+    code: str
+    name: str
+    kind: LocationKind | None = None
+    address_line_1: str | None = None
+    address_line_2: str | None = None
+    city: str | None = None
+    region: str | None = None
+    postal_code: str | None = None
+    country_code: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    boundary: LocationBoundary | None = None
+    boundary_enabled: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class LocationRecord:
+    """A location as read.
+
+    ``details_withheld`` is true when the row is a ``REMOTE`` or kind-less
+    location that holds an address, position or boundary (it may be someone's
+    home) and the read was a list.  Those fields are then ``None``.  Only
+    ``get_location`` returns them, and its caller must check permission first.
+    """
+
+    id: UUID
+    tenant_id: UUID
+    code: str
+    name: str
+    kind: LocationKind | None
+    address_line_1: str | None
+    address_line_2: str | None
+    city: str | None
+    region: str | None
+    postal_code: str | None
+    country_code: str | None
+    latitude: float | None
+    longitude: float | None
+    boundary: LocationBoundary | None
+    boundary_enabled: bool
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    details_withheld: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class EmployeeReferenceChange:
+    """Old and new id of an employee's grade or location, for the caller's audit."""
+
+    employee_id: UUID
+    previous_id: UUID | None
+    new_id: UUID | None
+
+
 @dataclass(frozen=True, slots=True)
 class CreateEmployee:
     party_id: UUID
@@ -149,6 +281,8 @@ class CreateEmployee:
     employment_type_id: UUID | None = None
     probation_end_date: date | None = None
     confirmation_date: date | None = None
+    grade_id: UUID | None = None
+    location_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,27 +326,38 @@ class ResolutionResult:
 __all__ = [
     "ActivateEmploymentType",
     "AssignmentType",
+    "CircleBoundary",
     "Conflict",
     "CreateCatalogEntry",
     "CreateEmployee",
     "CreateEmploymentType",
+    "CreateGrade",
+    "CreateLocation",
     "CreatePosition",
     "DeactivateEmploymentType",
+    "EmployeeReferenceChange",
     "EmployeeStatus",
     "EmploymentTypePage",
     "EmploymentTypeQuery",
     "EmploymentTypeReconcileOutcome",
     "EmploymentTypeRecord",
+    "GradeRecord",
     "InvalidHierarchy",
     "InvalidLifecycle",
+    "LocationBoundary",
+    "LocationKind",
+    "LocationRecord",
     "NotFound",
     "PeopleError",
+    "PolygonBoundary",
     "PositionAssignmentCommand",
     "ReconcileAction",
     "ReconcileEmploymentType",
     "RehireEmployee",
     "ResolutionResult",
     "ReviseEmploymentType",
+    "ReviseGrade",
+    "ReviseLocation",
     "VacancyRoutingAlert",
     "VacancyRoutingPolicy",
 ]

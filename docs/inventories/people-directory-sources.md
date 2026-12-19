@@ -18,6 +18,9 @@ The candidate `dotmac-people` module owns a tenant's **employment directory**:
 - whether a kernel `Party` holds an employment relationship;
 - the stable employee code and employment lifecycle dates/state;
 - departments, designations and employment types;
+- grades (code, name, rank, active state) and work locations (address, position
+  and an optional boundary stored as plain data), added 2026-12-19 in
+  `dotmac-people` 0.1.0a3 (see the amendments below);
 - positions, their hierarchy and vacancy-routing policy;
 - temporal employee-to-position assignments; and
 - manager, direct-report and approval-chain resolution derived from the
@@ -25,8 +28,9 @@ The candidate `dotmac-people` module owns a tenant's **employment directory**:
 
 It does **not** own personal identity or contact data, authentication, RBAC,
 invitations, attendance, leave, scheduling, discipline, performance, training,
-compensation, payroll, bank details, tax, GL dimensions, physical locations,
-files, notifications or external-system provisioning. Those are separate
+compensation, payroll, bank details, tax, GL dimensions, warehouses, network
+sites, evaluation of positions against a boundary, files, notifications or
+external-system provisioning. Those are separate
 owners or typed consumers of an employee reference.
 
 That separation is load-bearing. ERP's `Employee` row currently carries fields
@@ -105,6 +109,13 @@ name while leaving the money would split one concept between two authorities;
 moving the money would put payroll into the identity seam. It remains in ERP
 until the compensation/payroll slice names its owner.
 
+*Amended 2026-12-19 (a3).* The reason above was that one idea would have two
+owners. It is answered by splitting the idea, not by moving it whole: people
+owns the grade's code, name, rank and active state; payroll owns money. They
+share only the grade's id, so no fact has two writers. Payroll will own the
+minimum and maximum salary of a grade, keyed by the grade's id (ruling of
+2026-12-19). People never stores them.
+
 ### Writers and decision logic
 
 - `app/services/people/hr/employees.py` — employee lookup, creation, core
@@ -112,8 +123,10 @@ until the compensation/payroll slice names its owner.
   RBAC grants, invite email, Sub provisioning, payroll and attendance fields do
   not.
 - `app/services/people/hr/organization.py` — department, designation and
-  employment-type catalogues. Location and grade methods stay with their own
-  domains.
+  employment-type catalogues. *Amended 2026-12-19:* grade and work-location
+  catalogue methods now port too (code, name, rank, address, position and
+  boundary as data); pay ranges, warehouses and network sites stay with their
+  own domains.
 - `app/services/people/hr/positions.py` — position hierarchy, assignment
   overlap/uniqueness, vacancy state and org-chart projection.
 - `app/services/people/hr/org_resolver.py` — date-aware manager, incumbent,
@@ -156,8 +169,11 @@ an untested source method is not inherited merely because it exists.
    position incumbent. The module derives the head through the declared head
    position/assignment rather than storing a second employee pointer.
 5. **Cross-domain foreign keys.** Department cost centre, employee payroll
-   account, attendance shift and physical location links remain with consuming
-   domains. A typed reference/adapter is added only when that consumer moves.
+   account and attendance shift links remain with consuming domains. A typed
+   reference/adapter is added only when that consumer moves. *Amended
+   2026-12-19 (a3):* the employee's work-location link (`location_id`) and grade
+   link (`grade_id`) are owned here as composite tenant foreign keys to `locations`
+   and `grades`; warehouse and network-site links stay with their own domains.
 6. **Product-specific side effects in the owner.** Passwords, default roles,
    invite email, notifications and Sub synchronization leave through assembly
    adapters/outbox after the employment transaction; the module never imports
@@ -173,7 +189,8 @@ an untested source method is not inherited merely because it exists.
 
 ## Target persistence and service boundary
 
-The first coherent module lineage owns six tables in `mod_people`:
+The first coherent module lineage owns six tables in `mod_people` (a3 adds
+`grades` and `locations` in `pe_0002_grades_locations`, see the amendments above):
 
 | Table | Authority |
 |---|---|
