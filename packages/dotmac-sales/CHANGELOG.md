@@ -1,6 +1,6 @@
 # Changelog — dotmac-sales
 
-## 0.1.0a1+dev — source preparation, unpublished
+## 0.1.0a2 — unreleased
 
 - `AcceptedQuoteHandoffV1.from_payload(payload)`: strict parser and digest
   verifier for the accepted-quote wire payload. It refuses unknown or missing
@@ -45,8 +45,8 @@
   digest) and second-event variants. V1 is unchanged. The subject constants are
   named `ACCEPTED_QUOTE_VECTOR_V2_SUBJECT_KIND` and `..._SUBJECT_OPAQUE_ID`.
 
-This is not a bare successor allocation, package release or consumer adoption.
-Git-hosted CI remains required.
+Allocated version; not yet published. Publication is a separate
+`workflow_dispatch` of `release-module.yml`, and no consumer adoption is implied.
 
 ## 0.1.0a1
 

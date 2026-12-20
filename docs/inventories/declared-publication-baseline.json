@@ -183,8 +183,8 @@
       "state": "never-published"
     },
     "dotmac-sales": {
-      "declared": "0.1.0a1+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the strict AcceptedQuoteHandoffV1.from_payload parser and digest verifier and the exported accepted-quote digest-domain and event constants from released bytes without allocating a bare successor. The producer's per-line discount and tax allocation also changes in defective edge cases only (negative or over-line shares); quote totals, wire format, digest domain and migrations are unchanged, and the dotmac_sales.testing known-answer vectors are added. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
+      "declared": "0.1.0a2",
+      "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a1 is the last published and tagged version (dotmac-sales-v0.1.0a1) and its released sa_0001 bytes are unchanged. 0.1.0a2 adds the strict AcceptedQuoteHandoffV1.from_payload parser and digest verifier, the exported accepted-quote digest-domain, event and refusal-reason constants, and the dotmac_sales.testing known-answer vectors. The producer's per-line discount and tax allocation changes in defective edge cases only; quote totals, wire format, digest domain and migrations are unchanged. Hosted acceptance, authorized publication and install-back verification precede any adopter pin; this row authorizes no tag, adoption or production migration. Remove this row only through an oracle-backed release record for an authorized exact 0.1.0a2 publication, never by editing the declared version down.",
       "state": "declared-unpublished"
     },
     "dotmac-service-orders": {
