@@ -2936,6 +2936,15 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-customers ──
+    "dotmac-customers-v0.1.0a3": (
+        "dotmac-customers",
+        "34eac9f2565e4c90962880864179b72a95d32e2f",
+        {
+            "cu_0001_customer_accounts.py": (
+                "0a6ba209d80c4dabf40e40dd4023b1d08803c92ed904fde95869ad9e480256c9"
+            ),
+        },
+    ),
     "dotmac-customers-v0.1.0a2": (
         "dotmac-customers",
         "236107be1e1565abfaa688379a71c0a64caf5aa5",
