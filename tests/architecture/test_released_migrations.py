@@ -703,6 +703,24 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
     # ap_0001 was edited in place twice before this guard enrolled the module.
     # The exact three historical byte sets are recorded here; the explicit
     # grandfathered-divergence ledger below decides which one the tree retains.
+    "dotmac-approvals-v0.1.0a10": (
+        "dotmac-approvals",
+        "b59c812cda831a6cc98945edc07a11448fff2531",
+        {
+            "ap_0001_approvals.py": (
+                "102110e3e50c2ebfe0e73c5eb5e77bafe014e4835edad45a41a91a9ae0c144cb"
+            ),
+            "ap_0002_outbox_relay.py": (
+                "6aace60a4925ad5f5c693b81a356807c1ad2b9ffe1664fdfcd1417429d127e2d"
+            ),
+            "ap_0003_withdrawals.py": (
+                "6446e2301fbe4ca0401835a320cee8948fbc9912e7d8c3ddd294d90854e78c36"
+            ),
+            "ap_0004_definer_pg_temp.py": (
+                "91e4587af670be42c47db9f0e41ff8aa219c483d2d71c249dfda49d5bb8f65f5"
+            ),
+        },
+    ),
     "dotmac-approvals-v0.1.0a9": (
         "dotmac-approvals",
         "8d13c456713a17f5ef3f9c33b4ae4946819988c8",
@@ -8720,6 +8738,24 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-durable-timers ──
+    "dotmac-durable-timers-v0.1.0a5": (
+        "dotmac-durable-timers",
+        "b6fe5b5c4aa63df10a45b53e64ee75038d8b149b",
+        {
+            "dt_0001_durable_timers.py": (
+                "12bdaad16e18a2dca53b989adb80b9c6c2873e2971ab4a8713ccbc1a2b8d4370"
+            ),
+            "dt_0002_job_states.py": (
+                "5411996cfe4808f0c05a2dfa4af19ec1ee28391061911894a96713ebe14fa13a"
+            ),
+            "dt_0003_typed_claim.py": (
+                "e0d2851754844c413ad795dfd9211a2b21815235dd698d8c9754ff2b62a3bbbb"
+            ),
+            "dt_0004_definer_pg_temp.py": (
+                "eaf3dc507862036da3125d0e24ec54f18c886603cd056fc855866fd449c6d4be"
+            ),
+        },
+    ),
     "dotmac-durable-timers-v0.1.0a4": (
         "dotmac-durable-timers",
         "8f2e796237cb3f4cf1b862a5c7ed0c88a0c0299b",
@@ -9802,6 +9838,7 @@ GRANDFATHERED_DIVERGENCES: dict[tuple[str, str], GrandfatheredDivergence] = {
                         "dotmac-approvals-v0.1.0a7",
                         "dotmac-approvals-v0.1.0a8",
                         "dotmac-approvals-v0.1.0a9",
+                        "dotmac-approvals-v0.1.0a10",
                     }
                 ),
             ),
@@ -9867,8 +9904,8 @@ GRANDFATHERED_DIVERGENCES: dict[tuple[str, str], GrandfatheredDivergence] = {
 #: "released" is read from tags rather than from an intended version number.
 UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-numbering": frozenset(),
-    # `ap_0003` records approved-decision withdrawals; still editable until
-    # `dotmac-approvals` 0.1.0a7 is tagged.
+    # `ap_0003` shipped in a7 and is frozen. `ap_0004` pins the function
+    # search_path; still editable until `dotmac-approvals` 0.1.0a10 is tagged.
     "dotmac-approvals": frozenset(),
     # `ig_0019` adds the nullable delivery `terminal_at` retention clock.
     # `ig_0017` adds the durable PROVISION runtime tables and the SPI 1.7
