@@ -2017,6 +2017,28 @@
           "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-projects",
+      "version": "0.1.0a2",
+      "tag": "dotmac-projects-v0.1.0a2",
+      "tag_object": "136728145a98475dff801086e0662459c2c7d708",
+      "peeled_commit": "48295058e5a0db7f0887817d17a5f7b1c823e969",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_projects-0.1.0a2-py3-none-any.whl": "b79b282406a8e493ff59a6b7aab7abc5e882d27601974e003a4b03ece6048d5f"
+      },
+      "verification_run_id": "50627857065",
+      "source_run_id": "50627857065",
+      "release_authority_digest": "sha256:1b332bcd8ae7e865d5a1d087f7e7d4ab791f3f42ac4c3ef45e43224e0bcc28bd",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
     }
   ]
 }
