@@ -1710,7 +1710,7 @@ def test_the_declared_database_catalog_matches_the_live_migrated_schema(
         distribution_version=dotmac_approvals.__version__,
         composed_lineage_head=ComposedDatabaseLineageHeadV1(
             DatabaseCatalogOwnerV1(DatabaseCatalogOwnerKind.MODULE, module.code),
-            "ap_0003_withdrawals",
+            "ap_0004_definer_pg_temp",
         ),
     )
     engine = create_engine(admin_url)

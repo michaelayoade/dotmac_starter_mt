@@ -3,10 +3,31 @@
 All notable changes to the `dotmac-approvals` distribution. This package follows
 [Semantic Versioning](https://semver.org). The `.github/release-modules.json`
 entry landed once the live Postgres migration and catalog gate passed;
-`0.1.0a1` through `0.1.0a8` have since been published; `0.1.0a9` is the
-unreleased dev marker.
+`0.1.0a1` through `0.1.0a9` have been published; `0.1.0a10` is the
+unreleased candidate.
 
-## 0.1.0a9 — unreleased (dev)
+## 0.1.0a10 — unreleased
+
+**Database hardening; no behaviour or API change.** `0.1.0a9` is published and
+tagged; this source adds the `ap_0004_definer_pg_temp` migration, so it declares
+the newly allocated `0.1.0a10`. Publication happens through a separate
+`workflow_dispatch` of `release-module.yml`.
+
+- `ap_0004_definer_pg_temp` sets `search_path = pg_catalog, pg_temp` on the two
+  withdrawal functions and the eleven trigger functions of the selected planes,
+  so every function resolves names through the system catalogue first and the
+  session's temporary schema last. Function bodies, owners and access lists are
+  unchanged; the migration checks both before and after and refuses on any
+  difference. The kernel floor stays `>=0.1.0a100`.
+- Run the migration as the role that owns the functions (the role that ran
+  `ap_0003`).
+- Offline SQL rendering (`--sql`) is not supported for this revision, because
+  it reads the live function catalogue. Prove it on a restored copy instead.
+- Use the same plane selection that ran `ap_0003`. If a plane was deselected
+  afterwards, the other plane's functions are treated as unexpected and the
+  upgrade refuses.
+
+## 0.1.0a9 — 2026-11-12 — published (tag `dotmac-approvals-v0.1.0a9`)
 
 **Export-only; no behaviour change.** `0.1.0a8` is published and tagged; this
 source adds names to the package root, so it declares the newly allocated
