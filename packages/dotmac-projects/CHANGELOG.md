@@ -6,7 +6,7 @@
 
 - Adds `project_comments` through the additive `pj_0002_project_comments`
   migration: comments on a project or on one of its tasks. `project_id` is always
-  set, so the composite key makes a task of another project impossible. Proposed
+  set, so the composite key makes a task of another project impossible. Accepted
   ownership change (ADR-0051 amendment); see the README.
 - Text is never edited. A trigger allows one withdrawal (the line stays, the text is
   hidden) and the erasure of a withdrawn comment's text; the author, date, subject
