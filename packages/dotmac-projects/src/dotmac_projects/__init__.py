@@ -1,6 +1,12 @@
 """Public contract for the reusable Dotmac projects owner."""
 
 from dotmac_projects.contracts import (
+    COMMENT_ERASE_PERMISSION,
+    ActorPermissionReader,
+    CommentCreate,
+    CommentPage,
+    CommentPosition,
+    CommentRecord,
     DependencySpec,
     DependencyType,
     Priority,
@@ -27,20 +33,35 @@ from dotmac_projects.lifecycle import (
 from dotmac_projects.manifest import module
 from dotmac_projects.migrations import versions_dir
 from dotmac_projects.service import (
+    CommentAlreadyWithdrawn,
+    CommentNotFound,
+    CommentPermissionDenied,
     ProjectNotFound,
+    add_comment,
     create_project,
     create_task,
     create_template,
     instantiate_template,
+    list_comments,
     replace_task_assignees,
     replace_task_dependencies,
     transition_project_status,
     transition_task_status,
+    withdraw_comment,
 )
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 
 __all__ = [
+    "COMMENT_ERASE_PERMISSION",
+    "ActorPermissionReader",
+    "CommentAlreadyWithdrawn",
+    "CommentCreate",
+    "CommentNotFound",
+    "CommentPermissionDenied",
+    "CommentPage",
+    "CommentPosition",
+    "CommentRecord",
     "DependencySpec",
     "DependencyType",
     "InvalidTransition",
@@ -58,10 +79,12 @@ __all__ = [
     "TemplateDefinition",
     "TemplateDependency",
     "TemplateTask",
+    "add_comment",
     "create_project",
     "create_task",
     "create_template",
     "instantiate_template",
+    "list_comments",
     "module",
     "replace_task_assignees",
     "replace_task_dependencies",
@@ -72,4 +95,5 @@ __all__ = [
     "transition_task_status",
     "validate_dependency_replacement",
     "versions_dir",
+    "withdraw_comment",
 ]

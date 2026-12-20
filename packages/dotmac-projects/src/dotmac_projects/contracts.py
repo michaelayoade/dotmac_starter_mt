@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import Protocol
 from uuid import UUID
 
 
@@ -128,7 +129,76 @@ class TemplateDefinition:
     description: str | None = None
 
 
+COMMENT_ERASE_PERMISSION = "projects.comment.erase"
+
+
+class ActorPermissionReader(Protocol):
+    """Adapter the adopting product wires over its own permission decision.
+
+    The module records an actor and cannot itself attest who holds a permission,
+    so erasing a comment's text asks the wired reader whether the actor holds
+    ``COMMENT_ERASE_PERMISSION``.  With no reader wired the command refuses.
+    ``holds`` authorizes the actor the CALLER names; it does not authenticate the
+    caller.  The product must guard the route with the same code, pass the
+    authenticated party as ``actor_ref`` and never a value from the request.
+    """
+
+    def holds(self, *, tenant_id: UUID, actor_ref: str, code: str) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CommentCreate:
+    """A new comment.  ``is_internal`` and ``author_id`` have no default.
+
+    ``task_id`` empty means a comment on the project itself.  ``body`` is kept
+    out of ``repr`` so the text never reaches a log through a traceback.
+    """
+
+    project_id: UUID
+    body: str = field(repr=False)
+    is_internal: bool
+    author_id: UUID | None
+    task_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CommentPosition:
+    """Where a page stopped: pass it as ``after`` to read the next page."""
+
+    created_at: datetime
+    id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class CommentRecord:
+    """A comment as read back.  ``body`` is None once withdrawn or erased."""
+
+    id: UUID
+    tenant_id: UUID
+    project_id: UUID
+    task_id: UUID | None
+    body: str | None = field(repr=False)
+    is_internal: bool
+    author_id: UUID | None
+    created_at: datetime
+    updated_at: datetime
+    withdrawn_at: datetime | None
+    withdrawn_by_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class CommentPage:
+    items: tuple[CommentRecord, ...]
+    next_after: CommentPosition | None
+
+
 __all__ = [
+    "COMMENT_ERASE_PERMISSION",
+    "ActorPermissionReader",
+    "CommentCreate",
+    "CommentPage",
+    "CommentPosition",
+    "CommentRecord",
     "DependencySpec",
     "DependencyType",
     "Priority",

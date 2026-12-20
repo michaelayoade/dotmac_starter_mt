@@ -135,3 +135,28 @@ those decisions.
 
 Rejected because CRM and Sub are one consolidating lineage. A fork proves
 duplication, not reuse.
+
+## Amendment, 2026-12-19: comments on projects and tasks
+
+**Status: accepted 2026-12-19 (register v3342).** Merge and release of the
+`dotmac-projects` 0.1.0a2 change (migration `pj_0002`) each need their own go; this
+amendment authorizes neither.
+
+The module owns `project_comments`, one table of comments on a project or
+on one of its tasks, with three flush-only commands (`add_comment`,
+`withdraw_comment`, `list_comments`). It still owns no file, mention, reply,
+notification, screen or route.
+
+- A comment is never edited. It can be withdrawn once (the line stays, the text is
+  hidden) and a withdrawn comment's text can then be erased. A database trigger
+  enforces this, and the request role has no right to remove a comment or to
+  change its subject, author, date or internal flag. Removing a project or task
+  still removes its comments.
+- "Internal" is a label the product decides on; the module takes it as a required
+  argument and returns internal comments only when asked.
+- The author is an opaque person id with no foreign key. Who may add, withdraw or
+  erase is the product's decision, except that erasing text is the one command the module itself guards: it declares `projects.comment.erase` and refuses without a wired `ActorPermissionReader` that confirms it; the module records the actor.
+- Comment text never goes into an error, a log, a receipt or a search.
+- Other comment tables in other modules use the same column names, checked by
+  `tests/architecture/test_comment_table_contract.py`; `ticket_comments` and
+  `work_order_notes` are older shapes.

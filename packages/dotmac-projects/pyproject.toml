@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-projects"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Dotmac Projects — tenant-scoped project, task, template, dependency, scheduling, and assignment ownership"
 authors = ["DotMac"]
 readme = "README.md"
