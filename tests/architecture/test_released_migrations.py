@@ -9307,6 +9307,18 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-projects ──
+    "dotmac-projects-v0.1.0a2": (
+        "dotmac-projects",
+        "48295058e5a0db7f0887817d17a5f7b1c823e969",
+        {
+            "pj_0001_projects.py": (
+                "0342699ea131a1128ab1b112743a56d53e3e37dd9ed4086607c31c8ad4bf19aa"
+            ),
+            "pj_0002_project_comments.py": (
+                "c6bd3b900df0398ad7fdc6b7ffd4b289511331aa4ce7941b9bf1e95e55dec5d1"
+            ),
+        },
+    ),
     "dotmac-projects-v0.1.0a1": (
         "dotmac-projects",
         "20d24703e70e4d361de2f406165df4b36cbee507",
@@ -10062,7 +10074,7 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-procurement": frozenset(),
     # `pj_0002` adds project comments; still editable until `dotmac-projects`
     # 0.1.0a2 is tagged. `pj_0001` stays byte-frozen by the 0.1.0a1 entry.
-    "dotmac-projects": frozenset({"pj_0002_project_comments.py"}),
+    "dotmac-projects": frozenset(),
     "dotmac-publishing": frozenset(),
     "dotmac-records": frozenset(),
     # `rf_0002` adds the opaque service-location ref; still editable until
