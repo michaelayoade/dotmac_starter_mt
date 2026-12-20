@@ -456,9 +456,9 @@ def reopen_account(
 
     ``target`` is PROSPECT (the default, so a returning customer is never
     activated by intake) or ACTIVE; anything else is a ``ValueError``.
-    ``transition_account`` and its table are unchanged and still refuse CLOSED
-    as terminal. Idempotent: an account already at ``target`` is returned with
-    ``reopened=False``. Any other non-CLOSED account raises ``Conflict``.
+    ``transition_account`` still refuses CLOSED as terminal; its allowed
+    transitions are unchanged. Idempotent: an account already at ``target`` is
+    returned with ``reopened=False``. Any other non-CLOSED account raises ``Conflict``.
     The row is locked (``FOR UPDATE``, refreshed) so two direct callers cannot
     both report a reopen; exactly one gets ``reopened=True``.
 

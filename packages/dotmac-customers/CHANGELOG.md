@@ -32,8 +32,8 @@
 - `reopen_account(db, *, scope, account_id, target=PROSPECT)` returns
   `ReopenResult(account, reopened)`: CLOSED -> `target` (PROSPECT or ACTIVE,
   otherwise `ValueError`), the only path out of CLOSED (Michael, 2026-12-15).
-  `transition_account` and its table are unchanged and still refuse CLOSED as
-  terminal. Idempotent when the account is already at `target`
+  `transition_account` still refuses CLOSED as terminal; its allowed transitions
+  are unchanged. Idempotent when the account is already at `target`
   (`reopened=False`); any other non-CLOSED account raises `Conflict`. The row is
   locked `FOR UPDATE` and refreshed, so two direct callers cannot both report a
   reopen. Tenant-scoped; id, number, links and display name never change. The
