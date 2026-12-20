@@ -2936,6 +2936,15 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-customers ──
+    "dotmac-customers-v0.1.0a3": (
+        "dotmac-customers",
+        "34eac9f2565e4c90962880864179b72a95d32e2f",
+        {
+            "cu_0001_customer_accounts.py": (
+                "0a6ba209d80c4dabf40e40dd4023b1d08803c92ed904fde95869ad9e480256c9"
+            ),
+        },
+    ),
     "dotmac-customers-v0.1.0a2": (
         "dotmac-customers",
         "236107be1e1565abfaa688379a71c0a64caf5aa5",
@@ -2985,6 +2994,15 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-sales ──
+    "dotmac-sales-v0.1.0a2": (
+        "dotmac-sales",
+        "f76e7614f060e1085355e808678c18ea33155938",
+        {
+            "sa_0001_sales.py": (
+                "25d918ceda444edf244ca96096d02283682f8f46c014171138ae47900cfa2553"
+            ),
+        },
+    ),
     "dotmac-sales-v0.1.0a1": (
         "dotmac-sales",
         "1eef66eddcde3cb051886e5a2a61bdb30dc972a5",

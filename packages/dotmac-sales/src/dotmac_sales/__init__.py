@@ -55,7 +55,7 @@ from dotmac_sales.service import (
     update_quote,
 )
 
-__version__ = "0.1.0a1+dev"
+__version__ = "0.1.0a2"
 __all__ = [
     "ACCEPTED_QUOTE_DIGEST_DOMAIN_V1",
     "ACCEPTED_QUOTE_EVENT_V1",

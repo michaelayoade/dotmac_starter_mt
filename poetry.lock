@@ -1048,7 +1048,7 @@ url = "packages/dotmac-content"
 
 [[package]]
 name = "dotmac-customers"
-version = "0.1.0a2+dev"
+version = "0.1.0a3"
 description = "Tenant customer accounts, profiles, and party references"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2058,7 +2058,7 @@ url = "packages/dotmac-runner-transport-github-actions"
 
 [[package]]
 name = "dotmac-sales"
-version = "0.1.0a1+dev"
+version = "0.1.0a2"
 description = "DotMac leads, pipelines and immutable accepted-Quote handoff"
 optional = false
 python-versions = ">=3.11,<3.14"

@@ -117,11 +117,6 @@
       "reason": "DECLARED BY THE APPROVED-TEMPLATE CATALOGUE SLICE, NOT YET RELEASED. a3 IS published (peeled tag dotmac-connector-whatsapp-v0.1.0a3 -> 70459efd468dd2dcc9e31693b9910b04fec21447), so the catalogue capability, the required waba_id on messaging.send.v1 and the attachment gates could not be added to a3 in place without one version number naming two contracts; the exact a3 manifest is preserved as DELIVERY_MANIFEST for adoption. It is NOT to be repaired by editing the version down: remove this row only when the connector release workflow installs, verifies and tags 0.1.0a4, and never merge an Integrator pin before that tag exists.",
       "state": "declared-unpublished"
     },
-    "dotmac-customers": {
-      "declared": "0.1.0a2+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a2 remains immutable. The local development marker separates the read-only get_account_by_party_reference tenant-scoped party lookup and ensure_party_account_holder (a transaction-scoped advisory lock on tenant, party and role, then account and link in one savepoint) and reopen_account (the only path out of CLOSED; PROSPECT or ACTIVE target, row-locked) from released bytes without allocating a bare successor. No migration or model change; create_account and link_party_reference remain the only row writers. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
-      "state": "declared-unpublished"
-    },
     "dotmac-deploy-agent": {
       "declared": "0.1.0a1",
       "reason": "INTENDED UNTIL THE WP6 SECURITY REVIEW AND A SIGNED AGENT BUILD. The product-neutral deploy launcher (build-once generic deploy design, WP3) is source and tests only: it is not allowlisted in any release lane, has no signed build, and nothing is enrolled or enabled by it. Remove this row only with the oracle-backed record of an authorized publication, never by editing the declared version down.",
@@ -186,11 +181,6 @@
       "declared": "0.1.0a1",
       "reason": "INTENDED UNTIL THE GITHUB ACTIONS PILOT PROVES THE EXACT SNAPSHOT. The adapter owns GitHub's current exact actions_inbound full-domain set, including its transitive result-storage names, but is deliberately absent from release-adapters.json until VMID 124 proves control, acquisition, result upload and provider-recorded success through the rendered proxy before and after a cold reboot. Metadata drift never auto-admits a domain. Remove this row only with the reviewed adapter-lane enrollment and pilot evidence; do not replace exact names with Azure CIDRs or a cloud-wide wildcard.",
       "state": "never-published"
-    },
-    "dotmac-sales": {
-      "declared": "0.1.0a1+dev",
-      "reason": "SOURCE PREPARATION ONLY; UNPUBLISHED AND UNALLOCATED. Published 0.1.0a1 remains immutable. The local development marker separates the strict AcceptedQuoteHandoffV1.from_payload parser and digest verifier and the exported accepted-quote digest-domain and event constants from released bytes without allocating a bare successor. The producer's per-line discount and tax allocation also changes in defective edge cases only (negative or over-line shares); quote totals, wire format, digest domain and migrations are unchanged, and the dotmac_sales.testing known-answer vectors are added. This row authorizes no package publication, consumer adoption, authority switch or deployment; remove it only with a separately authorized successor allocation and verified publication record.",
-      "state": "declared-unpublished"
     },
     "dotmac-service-orders": {
       "declared": "0.1.0a2",

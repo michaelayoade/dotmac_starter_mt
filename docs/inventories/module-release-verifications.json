@@ -1973,6 +1973,50 @@
           "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-sales",
+      "version": "0.1.0a2",
+      "tag": "dotmac-sales-v0.1.0a2",
+      "tag_object": "b85f949c42de8d86f86268b4dc1466854c6656c1",
+      "peeled_commit": "f76e7614f060e1085355e808678c18ea33155938",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_sales-0.1.0a2-py3-none-any.whl": "17aa43fa918d05f61a7bcaed9c95d7babfee8471ad4c85053cd61d7c30c4170d"
+      },
+      "verification_run_id": "50589679656",
+      "source_run_id": "50589679656",
+      "release_authority_digest": "sha256:b32d1aa0d5db36dfa4df854adbb06698153471eb09069c5dda3fac7403c6fd2a",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
+    },
+    {
+      "distribution": "dotmac-customers",
+      "version": "0.1.0a3",
+      "tag": "dotmac-customers-v0.1.0a3",
+      "tag_object": "01bc43073c54ff832a76a8ddc6c3c2e57b43ee40",
+      "peeled_commit": "34eac9f2565e4c90962880864179b72a95d32e2f",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_customers-0.1.0a3-py3-none-any.whl": "6cff02d09fdc22bb749d687b3fc858525849a70c1eff3e86d0b08eb677629f87"
+      },
+      "verification_run_id": "50599887986",
+      "source_run_id": "50599887986",
+      "release_authority_digest": "sha256:b32d1aa0d5db36dfa4df854adbb06698153471eb09069c5dda3fac7403c6fd2a",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
     }
   ]
 }
