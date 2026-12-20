@@ -8738,6 +8738,24 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-durable-timers ──
+    "dotmac-durable-timers-v0.1.0a5": (
+        "dotmac-durable-timers",
+        "b6fe5b5c4aa63df10a45b53e64ee75038d8b149b",
+        {
+            "dt_0001_durable_timers.py": (
+                "12bdaad16e18a2dca53b989adb80b9c6c2873e2971ab4a8713ccbc1a2b8d4370"
+            ),
+            "dt_0002_job_states.py": (
+                "5411996cfe4808f0c05a2dfa4af19ec1ee28391061911894a96713ebe14fa13a"
+            ),
+            "dt_0003_typed_claim.py": (
+                "e0d2851754844c413ad795dfd9211a2b21815235dd698d8c9754ff2b62a3bbbb"
+            ),
+            "dt_0004_definer_pg_temp.py": (
+                "eaf3dc507862036da3125d0e24ec54f18c886603cd056fc855866fd449c6d4be"
+            ),
+        },
+    ),
     "dotmac-durable-timers-v0.1.0a4": (
         "dotmac-durable-timers",
         "8f2e796237cb3f4cf1b862a5c7ed0c88a0c0299b",
