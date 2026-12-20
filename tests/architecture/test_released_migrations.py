@@ -703,6 +703,24 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
     # ap_0001 was edited in place twice before this guard enrolled the module.
     # The exact three historical byte sets are recorded here; the explicit
     # grandfathered-divergence ledger below decides which one the tree retains.
+    "dotmac-approvals-v0.1.0a10": (
+        "dotmac-approvals",
+        "b59c812cda831a6cc98945edc07a11448fff2531",
+        {
+            "ap_0001_approvals.py": (
+                "102110e3e50c2ebfe0e73c5eb5e77bafe014e4835edad45a41a91a9ae0c144cb"
+            ),
+            "ap_0002_outbox_relay.py": (
+                "6aace60a4925ad5f5c693b81a356807c1ad2b9ffe1664fdfcd1417429d127e2d"
+            ),
+            "ap_0003_withdrawals.py": (
+                "6446e2301fbe4ca0401835a320cee8948fbc9912e7d8c3ddd294d90854e78c36"
+            ),
+            "ap_0004_definer_pg_temp.py": (
+                "91e4587af670be42c47db9f0e41ff8aa219c483d2d71c249dfda49d5bb8f65f5"
+            ),
+        },
+    ),
     "dotmac-approvals-v0.1.0a9": (
         "dotmac-approvals",
         "8d13c456713a17f5ef3f9c33b4ae4946819988c8",
@@ -2082,6 +2100,81 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-billing ──
+    "dotmac-billing-v0.1.0a19": (
+        "dotmac-billing",
+        "500e8170deda1505320b5f02ef70401dd71cb6ca",
+        {
+            "bi_0001_billing.py": (
+                "f82a962e7c0745cf11e2c8187042a5af412dd80a254be5b2e0975d0c7aa36373"
+            ),
+            "bi_0002_multiline.py": (
+                "08fd8d9e2c4f5586180066a831df93dc61b153178e61b7c07aa41aac8ea019c9"
+            ),
+            "bi_0003_issued_line_freeze.py": (
+                "ffcd0231cce9a4c7a0b1db668b258e8728d44e74a63d876ff5bbd9c574ed6f8f"
+            ),
+            "bi_0004_withholding_discharge.py": (
+                "348eb9a16c9eb84dca542a3ab004445d1ff52c3a74f5ef4427d073cdfb9fc9a3"
+            ),
+            "bi_0005_non_cash_credit.py": (
+                "2179d2fc20f2ea24378255f70d4da21223dcf9d2b3dc12b738334c483c338c3f"
+            ),
+            "bi_0006_cash_source_claim.py": (
+                "a9d26132d0825532831d463e5f0a661a866780c68ec6f69c7b307e4b7f0acff5"
+            ),
+            "bi_0007_opening_cash.py": (
+                "5e1cba7a3674fb03d6ed0b349c04a992e03a1bc9230ddcd44c004484b172f654"
+            ),
+            "bi_0008_opening_receivables.py": (
+                "d9b70b73c1265e1f9713c0751bbedbade65b0a26702ec1c162149f4e0d133ba1"
+            ),
+            "bi_0009_opening_window.py": (
+                "04e32fd5fa1e90ebf98c50d577349aa82feb4bf2453cd3b3dcc79ad3d9cd7f47"
+            ),
+            "bi_0010_line_source_key.py": (
+                "1ebbc2ef6ffc34abfb9789f51230321dc2ca977f1643f58de4cf2203c8d8a4fe"
+            ),
+            "bi_0011_settlement_earmarks.py": (
+                "0ce8eea45e33d38267884a860ae9550cc72f170dd71972385d2fe549e9bb1913"
+            ),
+            "bi_0012_tax_evidence.py": (
+                "47b6becfaa74ce741d31e453a036f54734f737284aadee8ec2aadca709d00ab8"
+            ),
+            "bi_0013_opening_hold_admission.py": (
+                "b4aee71233f5469ddc4a8f426e550b4febb7422a441bb4c4d07d4e98c12e8671"
+            ),
+            "bi_0014_opening_variance_ledger.py": (
+                "3e9ee0f6297b1449f93eb4208e66862ada215a16615ff35cbee286a0e6b7b6d9"
+            ),
+            "bi_0015_line_price_version_fk.py": (
+                "fef1c8a13b40955afa128c5c0c3896a1e2a8ae2fcdcff4acc94391609723348b"
+            ),
+            "bi_0016_withholding_components.py": (
+                "7f19b4fed9ae6f922c80afc7530d4ccdfd81432faf53d9d12034630842b2ab54"
+            ),
+            "bi_0017_open_documents_index.py": (
+                "f8fc37a43af6315e007630d4acdadad27f6e1036bbad9ea2e6d1db88964b3679"
+            ),
+            "bi_0018_account_terms.py": (
+                "b4ff57dae90c0e9ace5cad345066d48e06c88f051fcf26bf748b7c2383d385b0"
+            ),
+            "bi_0019_opening_dual_control.py": (
+                "7d992490cd879f7ca10c26d2c005455a1cec55d21d55d394dc6f754782d63033"
+            ),
+            "bi_0020_withholding_releases.py": (
+                "ec003339e6a127fa59db03add0407c8a9c5c19aee777e75c0b06118885d9f25b"
+            ),
+            "bi_0021_opening_late_items.py": (
+                "d8fc6cf757aa956c933745084e8939856b210c948b5379778264574308ecce6f"
+            ),
+            "bi_0022_posting_projection.py": (
+                "6cfd7acab92d695b89b832bc1c5234bf581a8cd9c4a319a41549c52072d2e146"
+            ),
+            "bi_0023_opening_parse_once.py": (
+                "486b0556d45c1fc02efd546b15f60a89d6517c15904cbedfe4b3ea17f3f61bff"
+            ),
+        },
+    ),
     "dotmac-billing-v0.1.0a18": (
         "dotmac-billing",
         "fc0aa9b0d8fa1e3c82242f08cf206d35da510423",
@@ -8645,6 +8738,42 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-durable-timers ──
+    "dotmac-durable-timers-v0.1.0a5": (
+        "dotmac-durable-timers",
+        "b6fe5b5c4aa63df10a45b53e64ee75038d8b149b",
+        {
+            "dt_0001_durable_timers.py": (
+                "12bdaad16e18a2dca53b989adb80b9c6c2873e2971ab4a8713ccbc1a2b8d4370"
+            ),
+            "dt_0002_job_states.py": (
+                "5411996cfe4808f0c05a2dfa4af19ec1ee28391061911894a96713ebe14fa13a"
+            ),
+            "dt_0003_typed_claim.py": (
+                "e0d2851754844c413ad795dfd9211a2b21815235dd698d8c9754ff2b62a3bbbb"
+            ),
+            "dt_0004_definer_pg_temp.py": (
+                "eaf3dc507862036da3125d0e24ec54f18c886603cd056fc855866fd449c6d4be"
+            ),
+        },
+    ),
+    "dotmac-durable-timers-v0.1.0a4": (
+        "dotmac-durable-timers",
+        "8f2e796237cb3f4cf1b862a5c7ed0c88a0c0299b",
+        {
+            "dt_0001_durable_timers.py": (
+                "12bdaad16e18a2dca53b989adb80b9c6c2873e2971ab4a8713ccbc1a2b8d4370"
+            ),
+            "dt_0002_job_states.py": (
+                "5411996cfe4808f0c05a2dfa4af19ec1ee28391061911894a96713ebe14fa13a"
+            ),
+            "dt_0003_typed_claim.py": (
+                "e0d2851754844c413ad795dfd9211a2b21815235dd698d8c9754ff2b62a3bbbb"
+            ),
+            "dt_0004_definer_pg_temp.py": (
+                "eaf3dc507862036da3125d0e24ec54f18c886603cd056fc855866fd449c6d4be"
+            ),
+        },
+    ),
     "dotmac-durable-timers-v0.1.0a3": (
         "dotmac-durable-timers",
         "5b73b6d1ec405d850dce7f2fd145b1a2c642fbec",
@@ -9709,6 +9838,7 @@ GRANDFATHERED_DIVERGENCES: dict[tuple[str, str], GrandfatheredDivergence] = {
                         "dotmac-approvals-v0.1.0a7",
                         "dotmac-approvals-v0.1.0a8",
                         "dotmac-approvals-v0.1.0a9",
+                        "dotmac-approvals-v0.1.0a10",
                     }
                 ),
             ),
@@ -9774,8 +9904,8 @@ GRANDFATHERED_DIVERGENCES: dict[tuple[str, str], GrandfatheredDivergence] = {
 #: "released" is read from tags rather than from an intended version number.
 UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-numbering": frozenset(),
-    # `ap_0003` records approved-decision withdrawals; still editable until
-    # `dotmac-approvals` 0.1.0a7 is tagged.
+    # `ap_0003` shipped in a7 and is frozen. `ap_0004` pins the function
+    # search_path; still editable until `dotmac-approvals` 0.1.0a10 is tagged.
     "dotmac-approvals": frozenset(),
     # `ig_0019` adds the nullable delivery `terminal_at` retention clock.
     # `ig_0017` adds the durable PROVISION runtime tables and the SPI 1.7
@@ -9877,8 +10007,9 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-campaigns": frozenset(),
     "dotmac-content": frozenset(),
     "dotmac-documents": frozenset(),
-    # `dt_0002` adds the per-tenant job state (pause flag, last outcome) for the
-    # job runner; editable until `dotmac-durable-timers` 0.1.0a3 is tagged.
+    # `dt_0004` pins the lookup path of the six timer functions; editable until
+    # `dotmac-durable-timers` 0.1.0a4 is tagged. dt_0001..dt_0003 stay frozen by
+    # the 0.1.0a3 entry.
     "dotmac-durable-timers": frozenset(),
     # `ex_0002` adds the claim liability lifecycle; editable until
     # `dotmac-expenses` 0.1.0a2 is tagged.

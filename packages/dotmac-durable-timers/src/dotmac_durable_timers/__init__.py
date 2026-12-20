@@ -22,7 +22,7 @@ from dotmac_durable_timers.service import (
     schedule_timer,
 )
 
-__version__ = "0.1.0a3"
+__version__ = "0.1.0a5"
 
 __all__ = [
     "AcceptanceOutcome",

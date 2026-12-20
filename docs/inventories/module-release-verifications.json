@@ -1885,6 +1885,94 @@
           "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
         }
       ]
+    },
+    {
+      "distribution": "dotmac-billing",
+      "version": "0.1.0a19",
+      "tag": "dotmac-billing-v0.1.0a19",
+      "tag_object": "570c01380261a9c59fe17014f4891dca5fc7d4d4",
+      "peeled_commit": "500e8170deda1505320b5f02ef70401dd71cb6ca",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_billing-0.1.0a19-py3-none-any.whl": "7267ea319f2249cd4a3196033a2587373992aca8907f3027ae978ede8a59cfaa"
+      },
+      "verification_run_id": "50490131330",
+      "source_run_id": "50490131330",
+      "release_authority_digest": "sha256:e4f27806cb4ff0110592cf7c881cee56c8475ea3d8dbe4f5d891e9c0faef2c3e",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
+    },
+    {
+      "distribution": "dotmac-durable-timers",
+      "version": "0.1.0a4",
+      "tag": "dotmac-durable-timers-v0.1.0a4",
+      "tag_object": "ca249e8c8b7e00d02d9c4abbd7b746b80735b150",
+      "peeled_commit": "8f2e796237cb3f4cf1b862a5c7ed0c88a0c0299b",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_durable_timers-0.1.0a4-py3-none-any.whl": "eec53f07d62c0dbd0188012ea037d1dbc3be02cef9d16ea80778fc13e37588d6"
+      },
+      "verification_run_id": "50525503923",
+      "source_run_id": "50525503923",
+      "release_authority_digest": "sha256:cc8583aa939d99aa27ee70e16d9c865989cde7e1d4c52000e73110c79f3b08a6",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
+    },
+    {
+      "distribution": "dotmac-approvals",
+      "version": "0.1.0a10",
+      "tag": "dotmac-approvals-v0.1.0a10",
+      "tag_object": "66beb423d7d33d0a8235c254ee6d00f31c19d37d",
+      "peeled_commit": "b59c812cda831a6cc98945edc07a11448fff2531",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_approvals-0.1.0a10-py3-none-any.whl": "43f5c2f55e35ed78f88af34583b9d6246e6a4273c1c1c0787eb035b63a26f835"
+      },
+      "verification_run_id": "50567476974",
+      "source_run_id": "50567476974",
+      "release_authority_digest": "sha256:ddc680c6524e3c7c606a7a5d374d59f619d236b389b0dd4eefb621fe43712f04",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
+    },
+    {
+      "distribution": "dotmac-durable-timers",
+      "version": "0.1.0a5",
+      "tag": "dotmac-durable-timers-v0.1.0a5",
+      "tag_object": "bff8b341ce75900a2fe5db0e963f5805e77e30f7",
+      "peeled_commit": "b6fe5b5c4aa63df10a45b53e64ee75038d8b149b",
+      "status": "released",
+      "pinnable": true,
+      "sha256": {
+        "dotmac_durable_timers-0.1.0a5-py3-none-any.whl": "435c3996d06899bac487f020cec39889a46061c8ace0152f4a6cd7f4e37b7de1"
+      },
+      "verification_run_id": "50580308938",
+      "source_run_id": "50580308938",
+      "release_authority_digest": "sha256:b32d1aa0d5db36dfa4df854adbb06698153471eb09069c5dda3fac7403c6fd2a",
+      "adopting_run_id": null,
+      "smoke_dependency_wheels": [
+        {
+          "filename": "dotmac_kernel-0.1.0a112-py3-none-any.whl",
+          "sha256": "1859ebd9ee031ca62d520f4a4aa9716dcca31478b31787deabbfe21f4f03d7b5"
+        }
+      ]
     }
   ]
 }
