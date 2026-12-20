@@ -2985,6 +2985,15 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-sales ──
+    "dotmac-sales-v0.1.0a2": (
+        "dotmac-sales",
+        "f76e7614f060e1085355e808678c18ea33155938",
+        {
+            "sa_0001_sales.py": (
+                "25d918ceda444edf244ca96096d02283682f8f46c014171138ae47900cfa2553"
+            ),
+        },
+    ),
     "dotmac-sales-v0.1.0a1": (
         "dotmac-sales",
         "1eef66eddcde3cb051886e5a2a61bdb30dc972a5",
