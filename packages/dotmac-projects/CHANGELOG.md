@@ -1,9 +1,8 @@
 # Changelog — dotmac-projects
 
-## 0.1.0a2 — UNRELEASED
+## 0.1.0a2
 
-Allocated development version; not published. 0.1.0a1 is published and tagged and
-its `pj_0001` bytes are unchanged.
+0.1.0a1's `pj_0001` bytes are unchanged.
 
 - Adds `project_comments` through the additive `pj_0002_project_comments`
   migration: comments on a project or on one of its tasks. `project_id` is always
