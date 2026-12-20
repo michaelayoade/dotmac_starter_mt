@@ -615,7 +615,7 @@ url = "packages/dotmac-application-directory"
 
 [[package]]
 name = "dotmac-approvals"
-version = "0.1.0a9"
+version = "0.1.0a10"
 description = "DotMac dual-plane approval policy revisions, content-bound requests and decisions"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -687,7 +687,7 @@ url = "packages/dotmac-banking"
 
 [[package]]
 name = "dotmac-billing"
-version = "0.1.0a18"
+version = "0.1.0a19"
 description = "DotMac dual-plane operational receivables owner"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1183,7 +1183,7 @@ url = "packages/dotmac-documents"
 
 [[package]]
 name = "dotmac-durable-timers"
-version = "0.1.0a3"
+version = "0.1.0a5"
 description = "DotMac dual-plane durable timer identity and generation lifecycle"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1193,7 +1193,7 @@ develop = true
 
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a111"
-fastapi = ">=0.111,<0.116"
+fastapi = ">=0.111,<0.141"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -2058,7 +2058,7 @@ url = "packages/dotmac-runner-transport-github-actions"
 
 [[package]]
 name = "dotmac-sales"
-version = "0.1.0a1+dev"
+version = "0.1.0a2"
 description = "DotMac leads, pipelines and immutable accepted-Quote handoff"
 optional = false
 python-versions = ">=3.11,<3.14"

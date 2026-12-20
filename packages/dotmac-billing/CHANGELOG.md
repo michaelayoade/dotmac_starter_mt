@@ -2,7 +2,25 @@
 
 All notable changes follow Semantic Versioning.
 
-## 0.1.0a18 — UNRELEASED
+## 0.1.0a19 — UNRELEASED
+
+Adds the read-only opening-fact admission reader for Accounting's held-release
+rule: `get_opening_fact_admission_v1` and `list_opening_fact_admissions_v1`, with
+their frozen contracts (`GetOpeningFactAdmissionV1`, `ListOpeningFactAdmissionsV1`,
+`OpeningFactAdmissionV1`, `OpeningFactAdmissionPageV1`, cursor). The answer is
+total over V5 opening facts and reports the admission STORED on the posting
+consequence (`pre_seal`, `post_seal`, `held_release`), never recomputed from
+time, bound to the receipt, window, seal, hold admission, the receipt's variances
+and their V6 facts, the economic cutoff and the partition key, sealed by an
+`evidence_digest` (domain `billing.opening.fact_admission.v1`). Every check passes
+or the call refuses with a named code: `fact_not_found`, `fact_digest_mismatch`,
+`fact_version_unsupported`, `admission_evidence_missing`,
+`admission_window_mismatch`, `admission_evidence_conflict`, `admission_unwind`,
+`admission_evidence_tampered`, `admission_route_unsupported`. The
+`with_activity_v1` route is reserved and always refused. No write, migration,
+fact encoding, posting schema or admission behaviour changes.
+
+## 0.1.0a18
 
 A credit void now restores only the tax closeout still active after deallocation.
 An adjusted reversal keeps its predecessor reference and states the balanced

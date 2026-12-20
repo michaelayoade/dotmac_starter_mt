@@ -34,7 +34,7 @@ from dotmac_durable_timers.web import template_dir
 
 module = ModuleManifest(
     code="durable_timers",
-    version="0.1.0a3",
+    version="0.1.0a5",
     contract_version=2,
     core=False,
     short_code="timers",
