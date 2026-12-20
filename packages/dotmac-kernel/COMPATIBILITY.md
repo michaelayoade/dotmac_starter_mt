@@ -303,6 +303,7 @@ Two rules travel with it:
 | `dotmac_kernel.query` | `apply_pagination`, `escape_like`, `pagination_context` |
 | `dotmac_kernel.semantic_encoding` | `encode`, `encode_fields`, `encode_ordered`, `encode_unordered`, `digest_of`, `ABSENT`, `CANONICAL_ALGORITHM`, `CanonicalEncodingError`, `canonical_decimal`, `canonical_instant` (the length-prefixed, self-describing encoding every `cv1:` digest is taken over. `encode_ordered` accepts VALUES and therefore frames a `bytes` value with the same `x` tag as `encode`; already-encoded frame composition is kernel-internal. The ENCODING is the contract: a change to produced bytes changes every digest computed from them, so it moves only with a called-out break) |
 | `dotmac_kernel.security` | `hash_password`, `verify_password`, `password_needs_rehash`, `hash_token`, `issue_access_token`, `decode_access_token` |
+| `dotmac_kernel.status_vocabulary` | `StatusVocabularySpec`, `StatusState`, `StatusVocabularyRegistry`, `StatusPresentation`, `STATUS_TONES`, `UNKNOWN`, `UNKNOWN_CODE`, `StatusVocabularyError`, `DuplicateStatusVocabularyError`, `UndeclaredStatusVocabularyError`, `UndeclaredStatusError`, `StatusVocabulariesNotInstalledError` (status vocabulary registry; see "Manifest declaration catalogues" below) |
 | `dotmac_kernel.setting_domains` | `SettingDomainRegistry`, `SettingDomainsNotInstalledError`, `DuplicateSettingDomainError`, `UndeclaredSettingDomainError`, `install_setting_domains`, `active_setting_domains` |
 | `dotmac_kernel.settings_models` | `SettingDomain`, `SettingValueType`, `DomainSetting`, `KERNEL_SETTING_DOMAINS` |
 | `dotmac_kernel.settings_resolver` | `SettingSpec`, `register_specs`, `resolve`, `resolve_strict`, `resolve_value`, `StrictSettingResolutionError`, `StrictSettingResolutionReason` |
@@ -318,7 +319,7 @@ Two rules travel with it:
 | `dotmac_kernel.testing.route_inventory` | `route_inventory` (sorted `(method, path, name)` of every mounted route, for an assembly's committed snapshot test) |
 | `dotmac_kernel.testing.surface_conformance` | `assert_surface_conformance`, `check_surface_conformance`, `ConformanceReport`, `SurfaceConformanceError`, `DEFAULT_PREFIXES` (boots a module's surfaces under `/admin` and `/` facets; kernel permission/machine-scope guard on every route matched by function identity, CSRF on mutations, named-route navigation, no absolute template URLs, template namespace isolation; `public_routes=` for declared entry routes) |
 | `dotmac_kernel.web_deps` | `require_web_party`, `require_web_auth`, `require_web_permission`, `TENANT_COOKIE_AUTHENTICATION`, `TenantCookieAuthenticationProvider`, `is_secure_request`, `safe_next_url`, `WebAuthRedirect` |
-| `dotmac_kernel.web_surfaces` | The interactive-browser composition contract: `WebFacetMount`, `WebSurfaceContribution`, `WebSurfaceRegistry`, `AuthenticationProfileBinding`, `BrowserAuthenticationProvider`, `BrowserCredentialTransport`, `BrowserSecurityPlane`, `BrowserSessionPolicy`, `InlineScriptHashV1`, `BrowserDocumentPolicyV1`, browser-capability, template/static namespace, navigation, route-reference and request `SurfaceContext` types, their validation errors, plus `qualified_route_name`, `surface_route_name` and `surface_path` |
+| `dotmac_kernel.web_surfaces` | The interactive-browser composition contract: `WebFacetMount`, `WebSurfaceContribution`, `WebSurfaceRegistry`, `AuthenticationProfileBinding`, `BrowserAuthenticationProvider`, `BrowserCredentialTransport`, `BrowserSecurityPlane`, `BrowserSessionPolicy`, `InlineScriptHashV1`, `BrowserDocumentPolicyV1`, browser-capability, template/static namespace, navigation, route-reference, declared-page (`WebPage`, `ResolvedWebPage`) and request `SurfaceContext` types, their validation errors, plus `qualified_route_name`, `surface_route_name` and `surface_path` |
 
 ### Module manifest and registry (`dotmac_kernel.modules`)
 
@@ -329,7 +330,7 @@ it never grants entitlement and it never deploys anything.
 
 - **`ModuleManifest`** (frozen) — `code`, `version`, `contract_version`,
   `dependencies`, `api_routers`, `web_surfaces`, `capabilities`,
-  `permissions`, `audit_actions`, `outbox_event_types`, `feature_flags`, `setting_domains`,
+  `permissions`, `audit_actions`, `outbox_event_types`, `status_vocabularies`, `feature_flags`, `setting_domains`,
   `short_code`, `migration_prefix`,
   `migration_branch`, `tables`, `platform_tables`, `core`, `enabled_by_default`,
   `seed`. `code`
@@ -830,6 +831,32 @@ change authorization behavior by itself.
   against `active_outbox_event_types()` before it takes a lock or adds rows.
   Timer mechanics therefore remain provider-neutral while the consuming
   module remains the sole owner of whether an event type exists.
+
+#### Route page declarations and status vocabularies (unreleased)
+
+- `WebSurfaceContribution.pages` declares `WebPage(route_name, title)` for a
+  surface's GET routes. A `WebNavItem` with `label=None` derives its label from
+  the page, and a nav item may not carry its own label for a route that has a
+  page (one name, declared once). Registration refuses a page naming a missing
+  or non-GET route, two pages for one route, a label-less nav item with no page,
+  and two pages in one facet with the same title or message id. The runtime
+  sets `SurfaceContext.page` from the matched route and `render()` injects it as
+  `page_title`; a route that also passes `page_title` for a declared page is
+  refused with `ValueError`. Breadcrumb parents and icons are not yet declared.
+- `ModuleManifest.status_vocabularies` declares `StatusVocabularySpec` (states
+  with a label and one of five tones, plus an optional `absent` state). The
+  tone set is closed (`STATUS_TONES`, backed by the `--dmui-status-*` tokens)
+  and is not a declaration registry. `create_app` builds the registry on
+  `app.state.status_vocabulary_registry`; the `status_of(vocabulary, value)`
+  template global resolves a stored value. An undeclared value raises
+  `UndeclaredStatusError`, a non-`str` value (a plain `Enum`) raises
+  `TypeError`, `None` maps to the vocabulary's `absent` state when it declares
+  one and otherwise to the kernel-owned neutral `unknown` state, and the stored
+  string `"unknown"` always maps to that same `unknown` state, which no module
+  may redeclare.
+- `check_surface_conformance(..., template_dirs=...)` accepts extra template
+  roots (for example `dotmac_ui.template_dir()`) so a surface template may
+  reference a component namespace the assembly composes.
 
 #### Audit actor and time contract
 

@@ -23,7 +23,9 @@ consumer must fail the build immediately rather than accumulate here.
 
 from __future__ import annotations
 
+import ast
 import pathlib
+import re
 from uuid import uuid4
 
 import pytest
@@ -58,8 +60,16 @@ from dotmac_kernel.setting_domains import (
 )
 from dotmac_kernel.settings_models import SettingDomain
 from dotmac_kernel.settings_resolver import all_specs, upsert_by_key
+from dotmac_kernel.status_vocabulary import (
+    DuplicateStatusVocabularyError,
+    StatusState,
+    StatusVocabularyRegistry,
+    StatusVocabularySpec,
+    UndeclaredStatusError,
+)
 from dotmac_kernel.templating import install_surface_globals
 from dotmac_kernel.testing import create_test_engine, isolated_session
+from dotmac_kernel.web_surfaces import LocalizedText
 from fastapi import APIRouter, Depends
 
 from app.features import FEATURE_MODULES
@@ -395,3 +405,129 @@ def test_kernel_audit_declaration_requires_a_real_consumer(monkeypatch) -> None:
     )
     with pytest.raises(AssertionError, match=r"identity\.history_imported"):
         test_no_orphan_audit_action_declarations()
+
+
+# ── Status vocabularies (rule 12): unique, referenced, consumed ─────────────
+
+
+def _status_spec(code: str = "probe.state") -> StatusVocabularySpec:
+    return StatusVocabularySpec(
+        code,
+        (StatusState("ok", LocalizedText("probe.ok", "Fine"), "positive"),),
+    )
+
+
+def test_two_modules_declaring_the_same_status_vocabulary_fails() -> None:
+    with pytest.raises(DuplicateStatusVocabularyError):
+        StatusVocabularyRegistry([("a", _status_spec()), ("b", _status_spec())])
+
+
+def test_rendering_an_undeclared_status_fails() -> None:
+    registry = StatusVocabularyRegistry([("a", _status_spec())])
+    with pytest.raises(UndeclaredStatusError):
+        registry.present("probe.state", "mystery")
+
+
+def _declared_status_vocabulary_codes() -> set[str]:
+    """Every `StatusVocabularySpec(code=...)` literal under `packages/*/src`.
+
+    Derived from the source tree rather than listed, so a new module's
+    vocabulary is in scope the day it is written (rule 25).
+    """
+    codes: set[str] = set()
+    for path in (_repo_root() / "packages").glob("*/src/**/*.py"):
+        if "status_vocabulary.py" == path.name or "__pycache__" in path.parts:
+            continue
+        codes |= _status_codes_in_source(path.read_text(encoding="utf-8"))
+    return codes
+
+
+def _status_codes_in_source(source: str) -> set[str]:
+    codes: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if not (
+            isinstance(node, ast.Call)
+            and getattr(node.func, "id", getattr(node.func, "attr", ""))
+            == "StatusVocabularySpec"
+        ):
+            continue
+        first = node.args[0] if node.args else None
+        for keyword in node.keywords:
+            if keyword.arg == "code":
+                first = keyword.value
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            codes.add(first.value)
+        else:
+            # A constant or computed code would hide a declaration from the
+            # orphan check, so it is refused rather than skipped.
+            raise AssertionError(
+                "StatusVocabularySpec code must be a string literal so the "
+                f"orphan check can see it (line {node.lineno})"
+            )
+    return codes
+
+
+def _status_consumer_corpus() -> str:
+    """Templates and Python that can ask `status_of`/`present` for a code.
+
+    `_consumer_corpus` reads only `.py` under `app` and the kernel, but a status
+    vocabulary's consumer is a TEMPLATE inside the owning package, so this
+    corpus is its own.
+    """
+    root = _repo_root()
+    chunks: list[str] = []
+    for pattern in (
+        "packages/*/src/**/templates/**/*.html",
+        "app/**/*.html",
+        "templates/**/*.html",
+        "app/**/*.py",
+    ):
+        for path in root.glob(pattern):
+            chunks.append(path.read_text(encoding="utf-8"))
+    return "\n".join(chunks)
+
+
+def _status_orphans(codes: set[str], corpus: str) -> set[str]:
+    return {
+        code
+        for code in codes
+        if not re.search(
+            r"(?:status_of|present)\(\s*[\"']" + re.escape(code) + r"[\"']", corpus
+        )
+    }
+
+
+def test_no_orphan_status_vocabulary_declarations() -> None:
+    """Real extent, derived. It may be empty until a module declares one."""
+    codes = _declared_status_vocabulary_codes()
+    orphans = _status_orphans(codes, _status_consumer_corpus())
+    assert not orphans, (
+        f"status vocabularies declared but never asked for: {sorted(orphans)}. "
+        "A declaration with no consumer is a dead control (rule 12)."
+    )
+
+
+def test_status_declaration_scan_finds_a_planted_declaration() -> None:
+    planted = (
+        "from dotmac_kernel.status_vocabulary import StatusVocabularySpec\n"
+        "A = StatusVocabularySpec('planted.one', ())\n"
+        "B = StatusVocabularySpec(code='planted.two', states=())\n"
+        "C = unrelated('not.a.spec')\n"
+    )
+    assert _status_codes_in_source(planted) == {"planted.one", "planted.two"}
+
+
+def test_a_non_literal_status_vocabulary_code_is_refused() -> None:
+    planted = "CODE = 'planted.const'\nA = StatusVocabularySpec(code=CODE, states=())\n"
+    with pytest.raises(AssertionError, match="string literal"):
+        _status_codes_in_source(planted)
+    with pytest.raises(AssertionError, match="string literal"):
+        _status_codes_in_source("A = StatusVocabularySpec(CODE, ())\n")
+
+
+def test_status_orphan_scan_detects_a_planted_orphan() -> None:
+    corpus = _status_consumer_corpus()
+    assert _status_orphans({"nobody.asks.for.this"}, corpus) == {"nobody.asks.for.this"}
+    consumed = corpus + "\n{% set o = status_of('planted.one', x) %}"
+    assert _status_orphans({"planted.one"}, consumed) == set()
+    assert _status_orphans({"planted.one"}, corpus) == {"planted.one"}

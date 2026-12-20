@@ -70,6 +70,7 @@ from dotmac_ui.components import (
     METRIC_CARD,
     NOTICE_BANNER,
     NOTIFICATION_TOAST,
+    STATUS_BADGE,
     TEMPLATE_NAMESPACE,
     ComponentContract,
     component_classes,
@@ -113,7 +114,7 @@ from dotmac_ui.tokens import (
 #: `test_declared_version_matches_pyproject` — `importlib.metadata` is not used
 #: because the package must be importable straight from a source checkout (an
 #: air-gapped or vendored consumer) where no distribution is installed.
-__version__: Final[str] = "0.1.0a9"
+__version__: Final[str] = "0.1.0a9+dev"
 
 #: Public submodules. `from dotmac_ui.<module> import X` is supported for any
 #: `X` in that module's `__all__`.
@@ -166,6 +167,7 @@ __all__ = [
     "NOTIFICATION_TOAST",
     "PUBLISHED_COMPONENT_CLASSES",
     "SEMANTIC_INTENTS",
+    "STATUS_BADGE",
     "STYLESHEET_RELPATH",
     "SUPPORTED_MODULES",
     "SUPPORTED_UI_CONTRACT_VERSIONS",

@@ -1,7 +1,7 @@
 /*!
  * dotmac-ui — the DotMac shared UI design system.
  * UI contract version: 1
- * Package version:     0.1.0a9
+ * Package version:     0.1.0a9+dev
  * Accessibility:       WCAG 2.2 Level AA
  *
  * GENERATED FILE — do not edit by hand. The source of truth is
@@ -1169,6 +1169,78 @@
   color: var(--dmui-text-secondary);
   font-size: var(--dmui-font-size-lg);
   cursor: pointer;
+}
+
+.dmui-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dmui-space-xs);
+  padding: var(--dmui-space-3xs) var(--dmui-space-xs);
+  border: 1px solid var(--dmui-status-neutral-border);
+  border-radius: var(--dmui-radius-full);
+  background: var(--dmui-status-neutral-surface);
+  color: var(--dmui-status-neutral-foreground);
+  font-family: var(--dmui-font-body);
+  font-size: var(--dmui-font-size-xs);
+  font-weight: var(--dmui-font-weight-medium);
+  line-height: var(--dmui-line-height-snug);
+  white-space: nowrap;
+}
+
+.dmui-status-badge__indicator {
+  inline-size: var(--dmui-space-xs);
+  block-size: var(--dmui-space-xs);
+  flex: none;
+  border-radius: var(--dmui-radius-full);
+  background: var(--dmui-status-neutral-indicator);
+}
+
+.dmui-status-badge--neutral {
+  border-color: var(--dmui-status-neutral-border);
+  background: var(--dmui-status-neutral-surface);
+  color: var(--dmui-status-neutral-foreground);
+}
+
+.dmui-status-badge__label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dmui-status-badge--positive {
+  border-color: var(--dmui-status-positive-border);
+  background: var(--dmui-status-positive-surface);
+  color: var(--dmui-status-positive-foreground);
+}
+.dmui-status-badge--positive .dmui-status-badge__indicator {
+  background: var(--dmui-status-positive-indicator);
+}
+
+.dmui-status-badge--info {
+  border-color: var(--dmui-status-info-border);
+  background: var(--dmui-status-info-surface);
+  color: var(--dmui-status-info-foreground);
+}
+.dmui-status-badge--info .dmui-status-badge__indicator {
+  background: var(--dmui-status-info-indicator);
+}
+
+.dmui-status-badge--warning {
+  border-color: var(--dmui-status-warning-border);
+  background: var(--dmui-status-warning-surface);
+  color: var(--dmui-status-warning-foreground);
+}
+.dmui-status-badge--warning .dmui-status-badge__indicator {
+  background: var(--dmui-status-warning-indicator);
+}
+
+.dmui-status-badge--negative {
+  border-color: var(--dmui-status-negative-border);
+  background: var(--dmui-status-negative-surface);
+  color: var(--dmui-status-negative-foreground);
+}
+.dmui-status-badge--negative .dmui-status-badge__indicator {
+  background: var(--dmui-status-negative-indicator);
 }
 
 @media (max-width: 55.999rem) {

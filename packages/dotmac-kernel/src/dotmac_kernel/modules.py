@@ -83,6 +83,7 @@ from dotmac_kernel.prerequisites import validate_prerequisites
 from dotmac_kernel.product_database_catalog import (
     ModuleDatabaseCatalogContributionV1,
 )
+from dotmac_kernel.status_vocabulary import StatusVocabularySpec
 from dotmac_kernel.web_surfaces import WebSurfaceContribution
 
 if TYPE_CHECKING:
@@ -200,6 +201,9 @@ class ModuleManifest:
     # kernel carries declarations but does not enumerate their members.
     charge_models: Sequence[str] = field(default_factory=tuple)
     obligation_sources: Sequence[str] = field(default_factory=tuple)
+    # Status vocabularies this module owns: stored status code -> label + tone.
+    # Read by the `status_of` template global; see `dotmac_kernel.status_vocabulary`.
+    status_vocabularies: Sequence[StatusVocabularySpec] = field(default_factory=tuple)
     # Setting domains this module declares and owns. Enforced when a spec is
     # registered and at the write; see `dotmac_kernel.setting_domains`.
     setting_domains: Sequence[str] = field(default_factory=tuple)
@@ -326,6 +330,7 @@ class ModuleManifest:
             "provisioning_participants",
             "charge_models",
             "obligation_sources",
+            "status_vocabularies",
             "setting_domains",
             "setting_value_types",
             "scope_kinds",

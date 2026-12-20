@@ -60,7 +60,7 @@ deprecation cycle**.
 | `dotmac_ui.theme` | `bootstrap_script`, `set_theme_script`, `THEME_STORAGE_KEY`, `THEME_VALUES`, `DEFAULT_THEME` (pre-paint theme selection; returns source, not a `<script>` tag, so the host owns the CSP nonce) |
 | `dotmac_ui.assets` | `static_dir`, `stylesheet_path`, `stylesheet_url`, `manifest_path`, `asset_manifest`, `asset_digest`, `STYLESHEET_RELPATH`, `MANIFEST_RELPATH`, `ASSET_NAMESPACE`, `DIGEST_LENGTH` |
 | `dotmac_ui.a11y` | `ACCESSIBILITY_TARGET`, `TEXT_CONTRAST_MINIMUM`, `NON_TEXT_CONTRAST_MINIMUM`, `ContrastRequirement`, `ContrastFailure`, `CONTRAST_REQUIREMENTS`, `check_contrast`, `token_contrast`, `contrast_ratio`, `relative_luminance` |
-| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `component_classes` |
+| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `STATUS_BADGE`, `component_classes` |
 
 The whole of that surface is also re-exported at the top level, and there is no
 DB-touching subset to keep out of it: `import dotmac_ui` has no side effect
@@ -324,6 +324,7 @@ with none of the kernel's globals or filters installed.
 | `dotmac_ui/components/notice_banner.html` | `notice_banner` | `title`, `message`, `dismiss_label` | `dmui-notice-banner` and its content, indicator, title, message and dismiss classes |
 | `dotmac_ui/components/dashboard_line_chart.html` | `dashboard_line_chart` | `title`, `description`, `series`, `range_label`, `filter_label`, `filter_name`, `filter_options` | `dmui-line-chart`, its heading/filter/legend/figure classes, and the neutral/positive/info/warning/negative swatch and series modifiers |
 | `dotmac_ui/components/notification_toast.html` | `notification_toast` | `title`, `message`, `action_label`, `action_url`, `dismiss_label`, `auto_dismiss_ms` | `dmui-notification-toast` and its content, title, message, actions, action and dismiss classes |
+| `dotmac_ui/components/status_badge.html` | `status_badge` | `label`, `tone` | `dmui-status-badge`, its five tone modifiers, and its indicator and label classes |
 
 `empty_state` renders the "nothing to show here" panel for a list, table body or
 card. In a table the **caller** owns the row and the `colspan`; the component
@@ -379,6 +380,12 @@ technology behavior do not depend on JavaScript. `notice_banner` and
 publishes `data-dmui-auto-dismiss-ms` (default `8000`) and a polite atomic live
 region, but the host owns the runtime and source event. No polling, mentions,
 ticket lookup or timer is embedded in this dependency-free package.
+
+`status_badge` renders a host-supplied label in one of five tones; an unknown
+tone renders neutral. It does not map a stored status to either: the owning
+module declares that mapping and the host passes the result in. The visible
+label is the accessible name (no tone text, no live region), so a tone is never
+the only signal. Unreleased; audit-complete with no independent adopter yet.
 
 ## Accessibility contract
 

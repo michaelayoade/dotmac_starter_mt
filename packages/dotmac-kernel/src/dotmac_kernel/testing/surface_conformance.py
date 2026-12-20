@@ -206,6 +206,7 @@ def check_surface_conformance(
     capability_provisions: Sequence[BrowserCapabilityProvision] | None = None,
     spec_for_prefix: Callable[[str], ProductAssemblySpec] | None = None,
     public_routes: Collection[WebRouteRef] = (),
+    template_dirs: Sequence[Path] = (),
 ) -> ConformanceReport:
     """Return the report; ``violations`` is empty when the module conforms.
 
@@ -220,6 +221,11 @@ def check_surface_conformance(
     from the permission-guard check ONLY, and each must be a declared
     ``entry_routes`` member of its facet (the kit adds them to its own facet;
     with ``spec_for_prefix`` the supplied facet must already declare them).
+
+    ``template_dirs`` adds extra template roots to the kit's own loader, for a
+    surface template that references a component namespace the assembly
+    composes (for example ``dotmac_ui.template_dir()``). A reference must still
+    resolve; it is never skipped.
     """
     extras = tuple(extra_modules)
     violations: list[str] = []
@@ -259,8 +265,7 @@ def check_surface_conformance(
         }
         for ref in sorted(public - declared_entries):
             violations.append(
-                f"[{prefix}] public route {ref!r} is not a declared facet "
-                "entry route"
+                f"[{prefix}] public route {ref!r} is not a declared facet entry route"
             )
         mounted: set[tuple[str, str]] = set()
         for surface in manifest.web_surfaces:
@@ -364,6 +369,7 @@ def check_surface_conformance(
                     delimiter="/",
                 ),
                 FileSystemLoader(str(TEMPLATES_DIR)),
+                *(FileSystemLoader(str(root)) for root in template_dirs),
             ]
         ),
     )
@@ -462,6 +468,7 @@ def assert_surface_conformance(
     capability_provisions: Sequence[BrowserCapabilityProvision] | None = None,
     spec_for_prefix: Callable[[str], ProductAssemblySpec] | None = None,
     public_routes: Collection[WebRouteRef] = (),
+    template_dirs: Sequence[Path] = (),
 ) -> ConformanceReport:
     """Raise :class:`SurfaceConformanceError` listing every violation."""
     report = check_surface_conformance(
@@ -471,6 +478,7 @@ def assert_surface_conformance(
         capability_provisions=capability_provisions,
         spec_for_prefix=spec_for_prefix,
         public_routes=public_routes,
+        template_dirs=template_dirs,
     )
     if report.violations:
         raise SurfaceConformanceError(

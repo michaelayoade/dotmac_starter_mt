@@ -60,6 +60,10 @@ from dotmac_kernel.branding import get_brand
 from dotmac_kernel.display import DisplaySettings, default_display
 from dotmac_kernel.features import NavItem
 from dotmac_kernel.modules import AnyManifest
+from dotmac_kernel.status_vocabulary import (
+    StatusPresentation,
+    StatusVocabulariesNotInstalledError,
+)
 from dotmac_kernel.web_surfaces import SurfaceContext, surface_route_name
 
 # Templates and static assets are shipped as KERNEL PACKAGE DATA and resolved
@@ -307,6 +311,33 @@ def surface_url(context: Any, local_route_name: str, **path_params: object) -> s
 templates.env.globals["surface_url"] = surface_url
 
 
+@pass_context
+def status_of(context: Any, vocabulary: str, value: object) -> StatusPresentation:
+    """Label and tone of a stored status, from the app's declared vocabularies.
+
+    Refuses an undeclared vocabulary or value rather than printing the stored
+    word; see `dotmac_kernel.status_vocabulary`.
+    """
+
+    request = context.get("request")
+    if request is None:
+        raise StatusVocabulariesNotInstalledError(
+            "status_of requires a request template context; inside an imported "
+            "macro, import it `with context` or resolve the status in the caller"
+        )
+    app = getattr(request, "scope", {}).get("app")
+    registry = getattr(getattr(app, "state", None), "status_vocabulary_registry", None)
+    if registry is None:
+        raise StatusVocabulariesNotInstalledError(
+            "status_of requires an app built by create_app, which installs the "
+            "status vocabulary registry on app.state"
+        )
+    return registry.present(vocabulary, value)
+
+
+templates.env.globals["status_of"] = status_of
+
+
 def render(
     request: Request,
     name: str,
@@ -359,6 +390,13 @@ def render(
         )
 
     ctx = dict(context or {})
+    if "page_title" in ctx and getattr(
+        getattr(request.state, "surface_context", None), "page", None
+    ):
+        raise ValueError(
+            "page_title is declared once, on the surface's WebPage; a route "
+            "must not also pass it"
+        )
     surface: SurfaceContext | None = getattr(request.state, "surface_context", None)
     if surface is None:
         # Request.app indexes scope["app"] and raises for a bare request.
@@ -379,6 +417,8 @@ def render(
     # unaffected: `mount_web_surfaces` sets both the per-request context and
     # `app.state.default_surface_context`, so `surface` is never None there.
     ctx.setdefault("surface", surface or SurfaceContext.empty())
+    if surface is not None and surface.page is not None:
+        ctx["page_title"] = surface.page.title
     if surface is not None:
         ctx.setdefault("enabled_features", surface.enabled_modules)
         ctx.setdefault("nav_items", surface.navigation)

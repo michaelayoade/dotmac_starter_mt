@@ -90,10 +90,10 @@ specifics) points here and must never fork these rules.
     dynamically by `tests/test_rls_catalog.py` plus the per-feature
     isolation canaries — Postgres only (`make test-db-up &&
     make test-integration`); SQLite cannot enforce RLS.
-12. **Manifest declarations are unique, referenced, and consumed.** NINE
+12. **Manifest declarations are unique, referenced, and consumed.** TEN
     vocabularies work this way — permissions, capabilities, audit actions,
     outbox event types, feature flags, setting domains, provisioning
-    participants, charge models and obligation sources — and every later
+    participants, charge models, obligation sources and status vocabularies — and every later
     vocabulary whose members belong to modules must be another declaration
     registry, never an enum or a fixed list. ADR-0008 is a FLEET-WIDE standard:
     it binds every Dotmac
@@ -109,7 +109,10 @@ specifics) points here and must never fork these rules.
     a CHECK constraint would re-close the list and cost a kernel migration
     per consuming product. Orphan allowlists are EMPTY and may only shrink.
     (`tests/architecture/test_manifest_declarations.py`;
-    `tests/unit/test_permissions.py`, `tests/unit/test_audit_actions.py`)
+    `tests/unit/test_permissions.py`, `tests/unit/test_audit_actions.py`;
+    status vocabularies also `tests/architecture/test_status_rendering.py` and
+    `tests/architecture/test_route_titles.py`, both disclosed heuristic
+    ratchets)
 13. **Migration discipline.** Migrations run as `app_admin`
     (`MIGRATION_DATABASE_URL`), never on container boot — the Dockerfile
     `CMD` only runs `uvicorn`; `scripts/deploy.sh` is the only place

@@ -7,6 +7,19 @@ separate axis from the package version. Pre-1.0 (`0.x`, incl. this alpha) the
 surface is still settling — a `0.MINOR` bump may carry breaking changes, each
 called out here.
 
+## Unreleased
+
+`UI_CONTRACT_VERSION` stays **1**. Source after the published `0.1.0a9`; no
+version is allocated here.
+
+### Added
+
+- `status_badge(label, tone)`: an inert label-and-tone badge over the five
+  `--dmui-status-*` tone groups. An unknown tone renders neutral. The macro
+  carries no domain mapping (the owning module maps its stored status to a label
+  and tone), no `aria-label` naming the tone, no live region and no icon. New
+  `.dmui-status-badge*` classes in the regenerated stylesheet.
+
 ## 0.1.0a9 — 2026-10-17
 
 `UI_CONTRACT_VERSION` stays **1**. This additive release publishes the
