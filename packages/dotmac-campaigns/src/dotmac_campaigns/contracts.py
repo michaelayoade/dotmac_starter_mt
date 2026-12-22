@@ -620,6 +620,7 @@ class ObservationResult:
 class RecipientStopReason(str, Enum):
     REPLY = "reply"
     QUOTE_REQUEST = "quote_request"
+    CONVERSION = "conversion"
 
 
 @dataclass(frozen=True, slots=True)
