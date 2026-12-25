@@ -49,6 +49,12 @@ def _package_pyproject(name: str) -> dict:
 
 LOCKED = _locked_path_packages()
 
+#: Never installed here, so never locked here: it declares the one Foundation
+#: execution-bindings entry point, and installing it beside anything else makes
+#: discovery refuse. `test_recovery_postgres_isolation.py` pins this set exactly
+#: and pins that no manifest or lock in the repository names it.
+DEDICATED_ENVIRONMENT_ONLY = frozenset({"dotmac-recovery-postgres"})
+
 
 def _normalise_name(name: str) -> str:
     return name.lower().replace("_", "-")
@@ -100,7 +106,10 @@ def test_every_workspace_package_is_locked() -> None:
     """A package that is not locked is a package CI never installs from source,
     so nothing here would notice it drifting at all."""
     on_disk = {
-        path.name for path in PACKAGES.iterdir() if (path / "pyproject.toml").is_file()
+        path.name
+        for path in PACKAGES.iterdir()
+        if (path / "pyproject.toml").is_file()
+        and path.name not in DEDICATED_ENVIRONMENT_ONLY
     }
     assert on_disk <= set(LOCKED), (
         f"workspace packages missing from poetry.lock: {sorted(on_disk - set(LOCKED))}"
