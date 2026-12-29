@@ -124,7 +124,7 @@ def test_assembly_seed_hook_respects_the_startup_flag(monkeypatch):
 
     calls: list[str] = []
     monkeypatch.setattr(
-        assembly_module, "seed_platform_defaults", lambda: calls.append("seed")
+        assembly_module, "clear_stored_defaults", lambda: calls.append("seed")
     )
     settings.seed_on_startup = False
     asyncio.run(assembly_module._seed_setting_defaults())
@@ -140,7 +140,7 @@ def test_assembly_seed_hook_failure_is_non_fatal(monkeypatch):
     def boom() -> None:
         raise RuntimeError("database unreachable")
 
-    monkeypatch.setattr(assembly_module, "seed_platform_defaults", boom)
+    monkeypatch.setattr(assembly_module, "clear_stored_defaults", boom)
     settings.seed_on_startup = True
     asyncio.run(assembly_module._seed_setting_defaults())  # must not raise
 
@@ -154,6 +154,8 @@ def test_import_app_main_works_with_settings_admin_disabled():
         "DATABASE_URL": "postgresql+psycopg://x:x@127.0.0.1:59999/x",
         "DISABLED_FEATURES": "settings_admin",
         "SEED_ON_STARTUP": "false",
+        # A probe, not a deployment: an unstated environment is production.
+        "ENVIRONMENT": "test",
     }
     result = subprocess.run(  # noqa: S603 # nosec B603 — fixed argv, no shell
         [sys.executable, "-c", "import app.main; print('ok')"],

@@ -700,12 +700,11 @@ def test_pinned_definers_do_not_depend_on_the_kernel_qualifying_its_helper(
 
 
 def _run_scenarios(
-    scratch_: Scratch, plane: str, tag: str
+    scratch_: Scratch, plane: str, tag: str, approved: uuid.UUID
 ) -> list[tuple[str, str, str]]:
     """Fixed scenario table; results are (label, sqlstate, message-or-event)."""
     results: list[tuple[str, str, str]] = []
     engine = _attacker_engine(scratch_, plane)
-    approved = _approved(scratch_, plane)
 
     def attempt(label: str, request_id: uuid.UUID, authority: str, tenant: Any) -> None:
         withdrawal_id = uuid.uuid4()
@@ -779,6 +778,11 @@ def test_withdrawal_behaviour_and_metadata_are_identical_across_ap_0004() -> Non
             admin_url, user_url, platform_url, tenant_id, other_tenant_id
         )
 
+        # Requests are made now: the service needs the columns of later
+        # revisions, which the downgrade removes and the rows survive.
+        before_request = {plane: _approved(scratch_, plane) for plane in PLANES}
+        after_request = {plane: _approved(scratch_, plane) for plane in PLANES}
+
         # Return the lineage to the ap_0003 settings: definers on the bare
         # `pg_catalog` path, trigger functions with none.
         command.downgrade(cfg, "ap_0003_withdrawals")
@@ -795,11 +799,12 @@ def test_withdrawal_behaviour_and_metadata_are_identical_across_ap_0004() -> Non
         finally:
             admin.dispose()
         behaviour_before = {
-            plane: _run_scenarios(scratch_, plane, "before") for plane in PLANES
+            plane: _run_scenarios(scratch_, plane, "before", before_request[plane])
+            for plane in PLANES
         }
 
-        # Upgrade with withdrawal evidence already present.
-        command.upgrade(cfg, "heads")
+        # Upgrade with withdrawal evidence already present, to ap_0004 alone.
+        command.upgrade(cfg, "ap_0004_definer_pg_temp")
         admin = _admin(scratch_)
         try:
             with admin.connect() as conn:
@@ -807,7 +812,8 @@ def test_withdrawal_behaviour_and_metadata_are_identical_across_ap_0004() -> Non
         finally:
             admin.dispose()
         behaviour_after = {
-            plane: _run_scenarios(scratch_, plane, "after") for plane in PLANES
+            plane: _run_scenarios(scratch_, plane, "after", after_request[plane])
+            for plane in PLANES
         }
 
     assert len(snapshot_before) == len(snapshot_after) == len(ALL_FUNCTIONS)
@@ -865,6 +871,8 @@ def _function_state_on(conn: Connection) -> list[tuple[Any, ...]]:
 class Ap0003Database:
     scratch: Scratch
     superuser_url: str
+    before_request: uuid.UUID
+    after_request: uuid.UUID
 
 
 @pytest.fixture
@@ -892,11 +900,23 @@ def ap0003_database(owner_role: str) -> Iterator[Ap0003Database]:
         cfg = _alembic_config(admin_url)
         command.upgrade(cfg, "heads")
         tenant_id, other_tenant_id = _seed_two_tenants(admin_url)
+        # Made before the downgrade: the service needs later columns.
+        admin = create_engine(admin_url, poolclass=NullPool)
+        requests = []
+        for _ in range(2):
+            with Session(admin) as session, session.begin():
+                requests.append(
+                    _approved_tenant_request(
+                        session, tenant_id, key=uuid.uuid4().hex[:12]
+                    )
+                )
+        admin.dispose()
         command.downgrade(cfg, "ap_0003_withdrawals")
         name = admin_url.rpartition("/")[2]
         yield Ap0003Database(
             Scratch(admin_url, user_url, platform_url, tenant_id, other_tenant_id),
             _url_for(_superuser_url(), name),
+            *requests,
         )
 
 
@@ -1065,18 +1085,6 @@ def test_a_non_app_admin_owner_migrates_and_behaviour_is_identical(
     role, keeps it as owner, pins all 13 functions, and the withdrawal outcome
     is the same before and after (a 42501 refusal today)."""
     db = ap0003_database
-    admin = create_engine(db.scratch.admin_url, poolclass=NullPool)
-    try:
-        with Session(admin) as session, session.begin():
-            before_request = _approved_tenant_request(
-                session, db.scratch.tenant_id, key=uuid.uuid4().hex[:12]
-            )
-        with Session(admin) as session, session.begin():
-            after_request = _approved_tenant_request(
-                session, db.scratch.tenant_id, key=uuid.uuid4().hex[:12]
-            )
-    finally:
-        admin.dispose()
 
     superuser = create_engine(db.superuser_url, poolclass=NullPool)
     try:
@@ -1106,7 +1114,7 @@ def test_a_non_app_admin_owner_migrates_and_behaviour_is_identical(
         assert len(state_before) == len(ALL_FUNCTIONS)
         assert {row[1] for row in state_before} == {owner_role}
 
-        outcome_before = _tenant_withdrawal_outcome(db, before_request)
+        outcome_before = _tenant_withdrawal_outcome(db, db.before_request)
         assert outcome_before[0] == "42501", outcome_before
         assert (
             "only the database withdrawal operation" in outcome_before[1]
@@ -1125,4 +1133,4 @@ def test_a_non_app_admin_owner_migrates_and_behaviour_is_identical(
         assert all(r[3] == '{"search_path=pg_catalog, pg_temp"}' for r in state_after)
     finally:
         superuser.dispose()
-    assert _tenant_withdrawal_outcome(db, after_request) == outcome_before
+    assert _tenant_withdrawal_outcome(db, db.after_request) == outcome_before

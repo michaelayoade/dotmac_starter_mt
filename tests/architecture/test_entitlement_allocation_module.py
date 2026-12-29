@@ -20,6 +20,7 @@ import ast
 import inspect
 import json
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,8 @@ from dotmac_kernel.planes import (
     validate_module_plane_selections,
 )
 from dotmac_kernel.prerequisites import IDEMPOTENCY_LEDGER_V1
+
+from scripts.module_edges import named_links
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODULE_ROOT = Path(inspect.getfile(ports)).parent
@@ -159,12 +162,45 @@ def test_the_module_imports_no_assembly_and_no_sibling_module() -> None:
                 assert not name.startswith(forbidden), f"{path.name}: {name}"
 
 
+def _outside_its_links(
+    dependencies: Mapping[str, object],
+    extras: Mapping[str, list[str]],
+    links: set[str],
+) -> set[str]:
+    """Packages of ours, the kernel aside, that no link of this one accounts for:
+    required ones, and optional ones in no extra named after a link."""
+    for_links = {name for link in links for name in extras.get(link, ())}
+    return {
+        name
+        for name, value in dependencies.items()
+        if name.startswith("dotmac-")
+        and name != "dotmac-kernel"
+        and not (
+            name in for_links
+            and isinstance(value, dict)
+            and value.get("optional") is True
+        )
+    }
+
+
+def test_an_optional_package_in_an_extra_that_is_no_link_is_refused() -> None:
+    optional = {"version": "*", "optional": True}
+    dependencies = {"dotmac-kernel": "*", "dotmac-x": optional, "dotmac-y": "*"}
+    extras = {"a_link": ["dotmac-x", "dotmac-y"], "no_link": ["dotmac-x"]}
+    assert _outside_its_links(dependencies, extras, {"a_link"}) == {"dotmac-y"}
+    assert _outside_its_links(dependencies, extras, set()) == {"dotmac-x", "dotmac-y"}
+
+
 def test_the_package_depends_on_the_kernel_and_nothing_else_dotmac() -> None:
     manifest = tomllib.loads(
         (PACKAGE_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
-    deps = manifest["tool"]["poetry"]["dependencies"]
-    assert {name for name in deps if name.startswith("dotmac")} == {"dotmac-kernel"}
+    poetry = manifest["tool"]["poetry"]
+    assert "dotmac-kernel" in poetry["dependencies"]
+    links = named_links(MODULE_ROOT)
+    assert not _outside_its_links(
+        poetry["dependencies"], poetry.get("extras", {}), set().union(*links.values())
+    )
 
 
 # ── Validation cannot be switched off ────────────────────────────────────────

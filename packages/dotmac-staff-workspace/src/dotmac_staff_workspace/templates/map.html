@@ -1,0 +1,13 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/map_view.html" import map_view %}
+{% block head %}{% for href in assets.styles %}<link rel="stylesheet" href="{{ static_asset_url('/static/' ~ href) }}">
+{% endfor %}{% endblock %}
+{% block admin_content %}
+{% call page_frame(title) %}
+{% if more %}<p class="dmui-notice" role="status">{{ words.map_more }}</p>{% endif %}
+{{ map_view("map", title, map_words, features, background=background if background.kind != "none" else none) }}
+{% endcall %}
+{% endblock %}
+{% block scripts %}{% for src in assets.scripts %}<script src="{{ static_asset_url('/static/' ~ src) }}" defer></script>
+{% endfor %}{% endblock %}

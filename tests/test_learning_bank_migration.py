@@ -149,7 +149,7 @@ def test_lr_0010_backfill_publishes_v1_and_pins_open_sittings(learning_database)
         command.upgrade(cfg, "learning@head")
         with admin.connect() as conn:
             heads = set(conn.scalars(text("SELECT version_num FROM alembic_version")))
-            assert "lr_0012_completion_capability" in heads
+            assert "lr_0017_announcement_departments" in heads
         with app.begin() as conn:
             _scope(conn, tenant)
             version = conn.execute(
@@ -275,7 +275,7 @@ def test_lr_0010_refuses_duplicate_bank_natural_keys(learning_database):
                     ),
                     {"id": uuid4(), "t": tenant, "course": course},
                 )
-        with pytest.raises(Exception, match="duplicate question-bank"):
+        with pytest.raises(RuntimeError, match="duplicate question-bank"):
             command.upgrade(cfg, "learning@head")
     finally:
         # Restore head for fixture teardown symmetry on a clean tenant.
@@ -310,7 +310,7 @@ def test_lr_0010_downgrade_refuses_once_populated(learning_database):
                 ),
                 {"id": uuid4(), "t": tenant, "bank": ids["bank"]},
             )
-        with pytest.raises(Exception, match="rehearsal-only"):
+        with pytest.raises(RuntimeError, match="rehearsal-only"):
             command.downgrade(cfg, "lr_0009_composable_policies")
     finally:
         admin.dispose()

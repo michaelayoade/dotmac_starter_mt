@@ -1,35 +1,24 @@
-"""Normalized tenant usage facts."""
+"""What each service used: session reports, days and counters."""
 
-from dotmac_usage.contracts import (
-    Conflict,
-    CorrectUsage,
-    ProjectUsageAggregate,
-    RecordUsageObservation,
-    UsageError,
+from dotmac_usage.contracts import Conflict, UsageError
+from dotmac_usage.counting import (
+    SessionReport,
+    correct_day,
+    record_report,
+    used_between,
 )
 from dotmac_usage.manifest import module
 from dotmac_usage.migrations import versions_dir
-from dotmac_usage.models import UsageAggregate, UsageCorrection, UsageObservation
-from dotmac_usage.service import (
-    project_usage_aggregate,
-    record_usage_correction,
-    record_usage_observation,
-)
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a3"
 __all__ = [
     "Conflict",
-    "CorrectUsage",
-    "ProjectUsageAggregate",
-    "RecordUsageObservation",
-    "UsageAggregate",
-    "UsageCorrection",
+    "SessionReport",
     "UsageError",
-    "UsageObservation",
     "__version__",
+    "correct_day",
     "module",
-    "project_usage_aggregate",
-    "record_usage_correction",
-    "record_usage_observation",
+    "record_report",
+    "used_between",
     "versions_dir",
 ]

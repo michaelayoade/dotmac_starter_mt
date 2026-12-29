@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-device-cli"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Stateless device CLI knowledge and dialogue logic (capability profiles, prompt/pager/confirmation state machine, response classification, parsers, limiter policy). No transport, credentials or I/O."
 authors = ["DotMac"]
 readme = "README.md"

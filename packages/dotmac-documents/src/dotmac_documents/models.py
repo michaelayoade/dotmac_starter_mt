@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.namespaces import module_schema
+from dotmac_kernel.party_held import holds, ignored, says
 from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -50,6 +53,8 @@ class DocumentLibrary(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    #: The day it was retired: its documents stay, no new one goes into it.
+    retired_on: Mapped[date | None] = mapped_column(Date)
 
 
 class DocumentTypeVersion(Base):
@@ -191,7 +196,9 @@ class DocumentVersion(Base):
     ordinal: Mapped[int] = mapped_column(Integer(), nullable=False)
     major_number: Mapped[int] = mapped_column(Integer(), nullable=False)
     minor_number: Mapped[int] = mapped_column(Integer(), nullable=False)
-    file_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        nullable=False, info={"file_reference": True}
+    )
     checksum_sha256: Mapped[str] = mapped_column(String(71), nullable=False)
     media_type: Mapped[str] = mapped_column(String(200), nullable=False)
     byte_length: Mapped[int] = mapped_column(BigInteger(), nullable=False)
@@ -236,7 +243,9 @@ class DocumentRendition(Base):
     source_version_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     source_checksum_sha256: Mapped[str] = mapped_column(String(71), nullable=False)
-    file_id: Mapped[uuid.UUID] = mapped_column(nullable=False)
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        nullable=False, info={"file_reference": True}
+    )
     output_checksum_sha256: Mapped[str] = mapped_column(String(71), nullable=False)
     media_type: Mapped[str] = mapped_column(String(200), nullable=False)
     byte_length: Mapped[int] = mapped_column(BigInteger(), nullable=False)
@@ -517,3 +526,73 @@ __all__ = [
     "DocumentVersion",
     "SCHEMA",
 ]
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    DocumentVersion,
+    written_by=("dotmac_documents.service:add_version",),
+    shown=False,
+)
+table_words.say(
+    DocumentRendition,
+    written_by=("dotmac_documents.service:add_rendition",),
+    shown=False,
+)
+table_words.say(
+    DocumentClassification,
+    written_by=("dotmac_documents.service:classify_document",),
+    shown=False,
+)
+table_words.say(
+    DocumentRelation,
+    written_by=("dotmac_documents.service:relate_documents",),
+    shown=False,
+)
+table_words.say(
+    DocumentCheckout,
+    written_by=(
+        "dotmac_documents.service:acquire_checkout",
+        "dotmac_documents.service:renew_checkout",
+        "dotmac_documents.service:release_checkout",
+    ),
+    shown=False,
+)
+table_words.say(
+    DocumentAnnotation,
+    written_by=(
+        "dotmac_documents.service:add_annotation",
+        "dotmac_documents.service:resolve_annotation",
+    ),
+    shown=False,
+)
+table_words.say(
+    DocumentAcknowledgement,
+    written_by=("dotmac_documents.service:acknowledge_version",),
+    shown=False,
+)
+table_words.say(
+    DocumentEvent,
+    written_by=("dotmac_documents.service:_event",),
+    shown=False,
+)
+
+
+# who these name when two are put together or one is retired (party_held)
+says(
+    DocumentAccessGrant.principal_ref,
+    holds(
+        "right to a document",
+        "expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP",
+    ),
+)
+says(
+    DocumentCheckout.owner_id,
+    holds(
+        "document they have checked out",
+        "released_at IS NULL AND expires_at > CURRENT_TIMESTAMP",
+    ),
+)
+says(DocumentAnnotation.principal_ref, ignored("history, kept as it was"))
+says(DocumentAcknowledgement.principal_ref, ignored("what they confirmed then"))

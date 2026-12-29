@@ -72,6 +72,8 @@ class ReasonSpec:
     description: str
     owner: str
     statuses: frozenset[Status] = field(default_factory=frozenset)
+    #: A short label for screens (empty: made from the code).
+    label: str = ""
 
     def __post_init__(self) -> None:
         if not self.code or len(self.code) > _REASON_CODE_MAX:
@@ -90,6 +92,8 @@ class ReasonSpec:
             raise ValueError(f"reason {self.code!r} needs a description")
         if not self.owner.strip():
             raise ValueError(f"reason {self.code!r} needs an owning module code")
+        if len(self.label) > 40:
+            raise ValueError(f"reason {self.code!r} label is at most 40 characters")
         if not self.statuses:
             raise ValueError(
                 f"reason {self.code!r} must declare at least one status it is "
@@ -183,10 +187,31 @@ CORE_REASONS: Final[tuple[ReasonSpec, ...]] = (
         statuses=frozenset({Status.ON_HOLD, Status.PENDING}),
     ),
     ReasonSpec(
+        code="awaiting_customer_reply",
+        description="Waiting for the requester to answer a question.",
+        owner="ticketing",
+        statuses=frozenset({Status.WAITING_ON_CUSTOMER}),
+    ),
+    ReasonSpec(
         code="duplicate",
         description="Closed or cancelled because another ticket covers this work.",
         owner="ticketing",
         statuses=frozenset({Status.CANCELLED, Status.CLOSED, Status.MERGED}),
+    ),
+    ReasonSpec(
+        code="automation",
+        description="Moved by the system or an automation, with no person involved.",
+        owner="ticketing",
+        statuses=frozenset(
+            {
+                Status.PENDING,
+                Status.WAITING_ON_CUSTOMER,
+                Status.ON_HOLD,
+                Status.RESOLVED,
+                Status.CLOSED,
+                Status.CANCELLED,
+            }
+        ),
     ),
     ReasonSpec(
         code="withdrawn_by_requester",

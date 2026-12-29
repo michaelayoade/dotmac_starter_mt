@@ -54,7 +54,7 @@ import importlib
 import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, FastAPI
 
@@ -99,12 +99,18 @@ class FeatureManifest:
     nav: Sequence[NavItem] = field(default_factory=tuple)
     core: bool = True
     enabled_by_default: bool = True
+    #: Why an installation cannot switch this off; empty: it can.
+    stays_on: str = ""
     # Optional startup hook (e.g. seeding the feature's own default data).
     # `app.main`'s lifespan calls this for every ENABLED manifest that
     # declares one, gated by `settings.seed_on_startup` — added so main.py
     # never has to hard-import a specific feature's seed function (final-
     # review Group 3). Most features have no seed data and leave this None.
     seed: Callable[[], None] | None = None
+    #: Links this feature owns (``modules.LinkRef``): what of it needs a module
+    #: that may not be there. ``job_package``: the package their files are in.
+    links: Sequence[Any] = field(default_factory=tuple)
+    job_package: str | None = None
     # Capability codes this module DECLARES (WS1 capability catalogue). A
     # capability like "inventory.use" is the code-authoritative statement that a
     # module's capability physically exists; downstream authorities (entitlement

@@ -1,0 +1,29 @@
+{# Advanced filter parts. Drawing only.
+   date_range(name_from, name_to, label, words, from_value="", to_value="", error=none)
+       Two date fields in one labelled group. words: from, to, range_invalid. form-parts.js keeps the
+       end's minimum at the start and flags an end before the start; the server checks with
+       date_range_valid.
+   condition_rows(name, fields, operators, rows, words, min_rows=0, max_rows=0, blank_rows=0)
+       "field / operator / value" rows on top of repeatable_rows. fields and operators are
+       (value, label) pairs the host declares; rows are mappings {field, operator, value}.
+       words: field, operator, value and the repeatable words. Read back with read_conditions. #}
+{% from "dotmac_ui/components/form_fields.html" import text_field, select_field %}
+{% from "dotmac_ui/components/repeatable_rows.html" import repeatable_rows %}
+{% macro date_range(name_from, name_to, label, words, from_value="", to_value="", error=none) -%}
+<fieldset class="dmui-date-range" data-date-range data-invalid-text="{{ words.range_invalid }}">
+<legend class="dmui-date-range__label">{{ label }}</legend>
+<div class="dmui-date-range__fields">
+{{ text_field(name_from, words["from"], value=from_value, kind="date", error=error) }}
+{{ text_field(name_to, words["to"], value=to_value, kind="date") }}
+</div>
+</fieldset>
+{%- endmacro %}
+{% macro condition_rows(name, fields, operators, rows, words, min_rows=0, max_rows=0, blank_rows=0) -%}
+{% call(row, index) repeatable_rows(name, rows, words, min_rows, max_rows, blank_rows) %}
+<div class="dmui-condition">
+{{ select_field(name ~ "-" ~ index ~ "-field", words.field, fields, value=(row.field if row else ""), blank_label="") }}
+{{ select_field(name ~ "-" ~ index ~ "-operator", words.operator, operators, value=(row.operator if row else ""), blank_label="") }}
+{{ text_field(name ~ "-" ~ index ~ "-value", words.value, value=(row.value if row else "")) }}
+</div>
+{% endcall %}
+{%- endmacro %}

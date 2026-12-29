@@ -8,18 +8,37 @@ not even appear to exist off the platform host.
 
 from __future__ import annotations
 
+import functools
+from contextlib import contextmanager
+from types import SimpleNamespace
+
 import pytest
 from dotmac_kernel import platform_auth
+from dotmac_kernel.app_health import (
+    DEPLOYMENT,
+    ORGANISATION,
+    HealthAction,
+    HealthLine,
+    HealthSection,
+)
+from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
 from dotmac_kernel.config import settings
 from dotmac_kernel.db import get_db, get_platform_db
 from dotmac_kernel.deps import get_db as deps_get_db
 from dotmac_kernel.deps import get_platform_db as deps_get_platform_db
 from dotmac_kernel.errors import register_error_handlers
 from dotmac_kernel.flag_models import FeatureFlagOverride
-from dotmac_kernel.models_platform import PlatformAdmin, PlatformSession
+from dotmac_kernel.models_platform import (
+    PlatformAdmin,
+    PlatformAuditEvent,
+    PlatformSession,
+)
+from dotmac_kernel.modules import ModuleManifest, ModuleRegistry
+from dotmac_kernel.monitoring import MonitoringSettings
 from dotmac_kernel.platform_web import PLATFORM_COOKIE
 from dotmac_kernel.platform_web import router as platform_router
 from dotmac_kernel.security import hash_password, hash_token
+from dotmac_kernel.web_surfaces import LocalizedText
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -260,3 +279,257 @@ def test_an_undeclared_flag_cannot_be_overridden(client, db, platform_admin) -> 
 # idiom), and SQLite has no such function. Faking it in the unit lane would
 # mean testing a code path no deployment runs — the same reason tenancy
 # correctness has always lived in the Postgres canaries.
+
+
+# ── Sign-in limits per account (same as the tenant staff sign-in) ────────────
+
+
+def _limit(client, *, per_address=3, wide=6):
+    from dotmac_kernel.middleware.rate_limit import AccountAttemptLimit, MemoryStore
+
+    client.app.state.account_attempts = AccountAttemptLimit(
+        store=MemoryStore(max_keys=100),
+        requests=per_address,
+        window_seconds=900,
+        wide_requests=wide,
+        wide_window_seconds=3600,
+    )
+
+
+def _login(client, email, password):
+    return client.post(
+        "/platform/login",
+        data={"email": email, "password": password},
+        headers={"Host": _HOST},
+    )
+
+
+def test_one_operator_account_is_limited_from_one_address(client, platform_admin):
+    _limit(client)
+    codes = [
+        _login(client, platform_admin.email, "wrong").status_code for _ in range(3)
+    ]
+    assert codes == [200, 200, 200]
+    refused = _login(client, platform_admin.email, "platform-password")
+    assert refused.status_code == 429
+    assert 1 <= int(refused.headers["retry-after"]) <= 900
+    # Spelling variants are the same account; a missing account is counted the same.
+    assert _login(client, platform_admin.email.upper(), "x").status_code == 429
+    for _ in range(3):
+        _login(client, "nobody@example.com", "wrong")
+    assert _login(client, "nobody@example.com", "wrong").status_code == 429
+
+
+def test_a_store_that_cannot_count_refuses_the_operator_sign_in(
+    client, platform_admin, monkeypatch
+):
+    _limit(client)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("gone")
+
+    monkeypatch.setattr(client.app.state.account_attempts.store, "hit", broken)
+    assert _login(client, platform_admin.email, "platform-password").status_code == 503
+
+
+def test_the_operator_account_from_any_address_spares_a_known_browser(
+    client, db, platform_admin
+):
+    from dotmac_kernel.middleware.rate_limit import AccountAttemptLimit, MemoryStore
+
+    client.app.state.account_attempts = AccountAttemptLimit(
+        store=MemoryStore(max_keys=100),
+        requests=1000,
+        window_seconds=900,
+        wide_requests=5,
+        wide_window_seconds=3600,
+    )
+    owner = _login(client, platform_admin.email, "platform-password")
+    assert owner.status_code == 302
+    remembered = [c for c in client.cookies.jar if c.name.startswith("dmkb_")]
+    assert len(remembered) == 1
+    cookie = remembered[0]
+    for _ in range(8):  # strangers, other browsers
+        stranger = TestClient(client.app, follow_redirects=False)
+        _login(stranger, platform_admin.email, "wrong")
+    stranger = TestClient(client.app, follow_redirects=False)
+    missing = TestClient(client.app, follow_redirects=False)
+    right = _login(stranger, platform_admin.email, "platform-password")
+    ordinary = _login(missing, "nobody@example.com", "platform-password")
+    assert right.status_code == 200 and PLATFORM_COOKIE not in right.cookies
+    assert right.text == ordinary.text and "retry-after" not in right.headers
+    # The owner's browser still gets in...
+    assert _login(client, platform_admin.email, "platform-password").status_code == 302
+    # ...until the password changes.
+    platform_admin.password_hash = hash_password("new-platform-password")
+    db.flush()
+    after = _login(client, platform_admin.email, "new-platform-password")
+    assert after.status_code == 200 and PLATFORM_COOKIE not in after.cookies
+    assert cookie.value  # the old cookie is still held, and no longer opens it
+
+
+def test_the_operator_api_login_is_limited_per_account(db):
+    app = FastAPI()
+    app.include_router(platform_auth.platform_auth_router)
+    register_error_handlers(app)
+    app.dependency_overrides[get_platform_db] = lambda: db
+    app.dependency_overrides[deps_get_platform_db] = lambda: db
+    api = TestClient(app, follow_redirects=False)
+    _limit(api)
+    body = {"email": "ops@platform.example.com", "password": "wrong"}
+    codes = [
+        api.post("/platform/auth/login", json=body, headers={"Host": _HOST}).status_code
+        for _ in range(4)
+    ]
+    assert codes == [401, 401, 401, 429]
+
+
+def test_the_operator_api_login_has_the_account_wide_limit(db, platform_admin):
+    from dotmac_kernel.middleware.rate_limit import AccountAttemptLimit, MemoryStore
+
+    app = FastAPI()
+    app.include_router(platform_auth.platform_auth_router)
+    register_error_handlers(app)
+    app.dependency_overrides[get_platform_db] = lambda: db
+    app.dependency_overrides[deps_get_platform_db] = lambda: db
+    app.state.account_attempts = AccountAttemptLimit(
+        store=MemoryStore(max_keys=100),
+        requests=1000,
+        window_seconds=900,
+        wide_requests=4,
+        wide_window_seconds=3600,
+    )
+    api = TestClient(app, follow_redirects=False)
+
+    def login(email, password):
+        return api.post(
+            "/platform/auth/login",
+            json={"email": email, "password": password},
+            headers={"Host": _HOST},
+        )
+
+    for _ in range(4):
+        assert login(platform_admin.email, "wrong").status_code == 401
+    stranger = login(platform_admin.email, "platform-password")
+    ordinary = login("nobody@example.com", "platform-password")
+    assert stranger.status_code == ordinary.status_code == 401
+    assert stranger.json() == ordinary.json()
+    assert "retry-after" not in stranger.headers
+
+
+# ── Health lines about the installation ──────────────────────────────────────
+
+
+def _declare_health(client, db, monkeypatch) -> list[tuple[object, str, str]]:
+    client.health_db = db
+    monkeypatch.setattr(settings, "tenancy", "multi")
+    monkeypatch.setattr(
+        settings,
+        "__pydantic_fields_set__",
+        {*settings.model_fields_set, "tenancy"},
+    )
+    marks: list[tuple[object, str, str]] = []
+
+    def mark(context, ref: str, person: str) -> str:
+        if ref != "run-1":
+            raise LookupError(ref)
+        marks.append((context.tenant_id, ref, person))
+        return "billing.close_period"
+
+    def section(code: str, value: str, scope: str) -> HealthSection:
+        return HealthSection(
+            code,
+            LocalizedText(code, code),
+            lambda context: [HealthLine("line", value, ref="run-1")],
+            scope=scope,
+            action=HealthAction(LocalizedText("checked", "Checked"), mark),
+        )
+
+    manifest = ModuleManifest(
+        code="stand_in",
+        version="1",
+        health_sections=(
+            section("stand_in.whole", "shown-to-operator", DEPLOYMENT),
+            section("stand_in.own", "organisation-only", ORGANISATION),
+        ),
+    )
+    client.app.state.module_registry = ModuleRegistry((manifest,))
+    client.app.state.module_inventory = [SimpleNamespace(code="stand_in", enabled=True)]
+
+    @contextmanager
+    def sessions(scope, tenant_id):
+        yield client.health_db
+
+    client.app.state.health_sessions = sessions
+    return marks
+
+
+def test_the_operator_sees_the_installation_lines_only(
+    client, db, platform_admin, monkeypatch
+) -> None:
+    _declare_health(client, db, monkeypatch)
+    assert (
+        client.get("/platform/app-health", headers={"Host": _HOST}).status_code == 302
+    )
+    client.cookies.set(PLATFORM_COOKIE, _session_cookie(db, platform_admin))
+
+    page = client.get("/platform/app-health", headers={"Host": _HOST})
+
+    assert page.status_code == 200
+    assert "shown-to-operator" in page.text and "Checked" in page.text
+    assert "organisation-only" not in page.text
+
+
+def test_the_operator_marks_an_installation_line_and_it_is_recorded(
+    client, db, platform_admin, monkeypatch
+) -> None:
+    marks = _declare_health(client, db, monkeypatch)
+    install_audit_actions(AuditActionRegistry.from_manifests(()))
+    client.cookies.set(PLATFORM_COOKIE, _session_cookie(db, platform_admin))
+    post = functools.partial(
+        client.post, "/platform/app-health", headers={"Host": _HOST}
+    )
+
+    assert post(data={"section": "stand_in.own", "ref": "run-1"}).status_code == 404
+    assert post(data={"section": "stand_in.whole", "ref": "none"}).status_code == 404
+    done = post(data={"section": "stand_in.whole", "ref": "run-1"})
+
+    assert done.status_code == 204
+    assert marks == [(None, "run-1", str(platform_admin.id))]
+    recorded = db.scalars(select(PlatformAuditEvent)).one()
+    assert recorded.action == "kernel.health.marked"
+    assert recorded.actor_admin_id == platform_admin.id
+    assert recorded.details["subject"] == "billing.close_period"
+
+
+# ── Monitoring values ───────────────────────────────────────────────────────
+
+
+def _monitoring_page(client, db, platform_admin) -> str:
+    client.cookies.set(PLATFORM_COOKIE, _session_cookie(db, platform_admin))
+    response = client.get("/platform/monitoring", headers={"Host": _HOST})
+    assert response.status_code == 200
+    return response.text
+
+
+def test_the_monitoring_values_need_a_platform_admin(client) -> None:
+    response = client.get("/platform/monitoring", headers={"Host": _HOST})
+    assert response.status_code == 302
+
+
+def test_the_monitoring_screen_shows_the_values_in_force(
+    client, db, platform_admin
+) -> None:
+    client.app.state.monitoring_settings = MonitoringSettings(
+        service_name="svc-shown", log_level="warning"
+    )
+    page = _monitoring_page(client, db, platform_admin)
+    assert "svc-shown" in page and "WARNING" in page
+    assert page.count("Applies after restart") == 38
+    assert 'name="log_level"' not in page
+
+
+def test_the_monitoring_screen_says_when_nothing_is_set_up(
+    client, db, platform_admin
+) -> None:
+    assert "not set up" in _monitoring_page(client, db, platform_admin)

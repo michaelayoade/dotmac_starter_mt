@@ -32,11 +32,11 @@ dotmac-ui = { path = "packages/dotmac-ui", develop = true }
 # `app/assembly.py` (its manifest, its packaged template dir) and its version
 # location in `alembic.ini`.
 dotmac-template-studio = { path = "packages/dotmac-template-studio", develop = true }
-# Users, roles, grants and leaver revoke (stateless; Starter parity programme W0 lane D).
-dotmac-access-admin = { path = "packages/dotmac-access-admin", develop = true }
+# Staff sign-in, users and roles, and the workspace shell (stateless).
+dotmac-staff-workspace = { path = "packages/dotmac-staff-workspace", develop = true }
 # The second installable module (ADR-0006 M2). Same footing as the first: an
 # editable path dependency, no copied files, no import shims.
-dotmac-ticketing = { path = "packages/dotmac-ticketing", develop = true }
+dotmac-ticketing = { path = "packages/dotmac-ticketing", develop = true, extras = ["screens"] }
 # The third installable module (ADR-0006 M3), and the first whose tables are
 # PLATFORM CATALOG rather than tenant-scoped. Same footing as the other two.
 #
@@ -47,10 +47,8 @@ dotmac-ticketing = { path = "packages/dotmac-ticketing", develop = true }
 dotmac-release-catalog = { path = "packages/dotmac-release-catalog", develop = true }
 # The fourth installable module (ADR-0006 M4), and the second vendor-side one.
 dotmac-entitlement-allocation = { path = "packages/dotmac-entitlement-allocation", develop = true }
-# The durable vendor<->operator commercial agreement (ADR-0057 § 1). Like the
-# two above it is vendor-side: `app/assembly.py` does not compose it, and the
-# "assembly must not install vendor-only modules" contract below is what keeps
-# that true rather than merely current.
+# The commercial agreement (ADR-0057 § 1) with its platform tables for the
+# vendor and, since signed agreements, a tenant plane ordinary apps compose.
 dotmac-commercial-agreements = { path = "packages/dotmac-commercial-agreements", develop = true }
 # The ISSUER half of WS8 (ADR-0057 § 2). Vendor-side, and the most strongly
 # so of the three: it names the signing material that must never be reachable
@@ -104,7 +102,6 @@ dotmac-people = { path = "packages/dotmac-people", develop = true }
 # ADR-0058 ISP essential-domain cohort. Built and proven here, but deliberately
 # uncomposed and release-unallowlisted until each source product's named cutover.
 dotmac-customers = { path = "packages/dotmac-customers", develop = true }
-dotmac-service-catalog = { path = "packages/dotmac-service-catalog", develop = true }
 dotmac-qualification = { path = "packages/dotmac-qualification", develop = true }
 dotmac-services = { path = "packages/dotmac-services", develop = true }
 dotmac-usage = { path = "packages/dotmac-usage", develop = true }
@@ -128,6 +125,8 @@ dotmac-inventory = { path = "packages/dotmac-inventory", develop = true }
 # Tenant-only durable-unit owner (ADR-0037). Network modules bind to an asset
 # opaquely and retain only network-specific identity and behavior.
 dotmac-assets = { path = "packages/dotmac-assets", develop = true }
+# Staff goals and appraisals. Needs dotmac-people and nothing else.
+dotmac-performance = { path = "packages/dotmac-performance", develop = true }
 # ADR-0038 network-suite-v1 candidates. Built and validated together here, but
 # not composed by the reference assembly and not adopted incrementally in Sub.
 dotmac-ipam = { path = "packages/dotmac-ipam", develop = true }
@@ -193,7 +192,6 @@ dotmac-analytics = { path = "packages/dotmac-analytics", develop = true }
 dotmac-banking = { path = "packages/dotmac-banking", develop = true }
 dotmac-documents = { path = "packages/dotmac-documents", develop = true }
 dotmac-expenses = { path = "packages/dotmac-expenses", develop = true }
-dotmac-finance = { path = "packages/dotmac-finance", develop = true }
 dotmac-inbox = { path = "packages/dotmac-inbox", develop = true }
 dotmac-party = { path = "packages/dotmac-party", develop = true }
 dotmac-payables = { path = "packages/dotmac-payables", develop = true }
@@ -202,6 +200,9 @@ dotmac-procurement = { path = "packages/dotmac-procurement", develop = true }
 dotmac-projects = { path = "packages/dotmac-projects", develop = true }
 dotmac-records = { path = "packages/dotmac-records", develop = true }
 dotmac-surveys = { path = "packages/dotmac-surveys", develop = true }
+dotmac-support-flows = { path = "packages/dotmac-support-flows", develop = true }
+dotmac-reporting = { path = "packages/dotmac-reporting", develop = true }
+dotmac-portal = { path = "packages/dotmac-portal", develop = true }
 dotmac-tax = { path = "packages/dotmac-tax", develop = true }
 dotmac-work-orders = { path = "packages/dotmac-work-orders", develop = true }
 # ADR-0040 tenant ISP parity cohort. The packages exchange only opaque values
@@ -227,6 +228,8 @@ dotmac-document-rendering = { path = "packages/dotmac-document-rendering", devel
 # machine over an injected channel, and limiter policy over an injected lock
 # store. Installed for verification here; no transport, credential or I/O.
 dotmac-device-cli = { path = "packages/dotmac-device-cli", develop = true }
+# Posting definitions two applications read the same way (D-2253). Data only.
+dotmac-posting-contracts = { path = "packages/dotmac-posting-contracts", develop = true }
 # Stateless layered-configuration composition engine (ADR-0078). Installed for
 # verification here; this assembly does not compose it.
 dotmac-config-layers = { path = "packages/dotmac-config-layers", develop = true }
@@ -264,6 +267,13 @@ dotmac-runner-transport = { path = "packages/dotmac-runner-transport", develop =
 dotmac-runner-transport-github-actions = { path = "packages/dotmac-runner-transport-github-actions", develop = true }
 pytest = "^8.3"
 pytest-asyncio = "^0.24"
+# The test tools mark runs spread over workers; their tests run one.
+pytest-xdist = "^3.6"
+# The import tests read old-format workbooks and compare the reader with
+# openpyxl; they fail, not skip, where one is missing.
+openpyxl = "^3.1"
+xlrd = ">=2.0.1,<2.1"
+xlwt = "^1.3"
 httpx = "^0.27"
 ruff = "^0.6"
 mypy = "^1.11"
@@ -272,20 +282,41 @@ import-linter = "^2.13"
 bandit = "^1.9.4"
 pre-commit = "^4.6.0"
 cryptography = "^45"
+# Parts the unit suite loads that no runtime dependency of the assembly brings:
+# image limits of document rendering, and the kernel's `metrics` extra.
+pillow = ">=10"
+prometheus-client = ">=0.20"
 # Build/test input only. The Starter assembly never hosts provider plugins;
 # dotmac_integrator pins the independently released connector at runtime.
+dotmac-connector-twilio = { path = "packages/dotmac-connector-twilio", develop = true }
 dotmac-connector-whatsapp = { path = "packages/dotmac-connector-whatsapp", develop = true }
 dotmac-connector-meta-social = { path = "packages/dotmac-connector-meta-social", develop = true }
+dotmac-connector-oidc = { path = "packages/dotmac-connector-oidc", develop = true }
+dotmac-connector-map-tiles = { path = "packages/dotmac-connector-map-tiles", develop = true }
+dotmac-connector-mailcow = { path = "packages/dotmac-connector-mailcow", develop = true }
+dotmac-connector-currency-api = { path = "packages/dotmac-connector-currency-api", develop = true }
+dotmac-connector-webchat = { path = "packages/dotmac-connector-webchat", develop = true }
 dotmac-connector-paystack = { path = "packages/dotmac-connector-paystack", develop = true }
 dotmac-connector-flutterwave = { path = "packages/dotmac-connector-flutterwave", develop = true }
 dotmac-connector-freeradius = { path = "packages/dotmac-connector-freeradius", develop = true }
+dotmac-connector-routeros = { path = "packages/dotmac-connector-routeros", develop = true }
+dotmac-connector-olt-cli = { path = "packages/dotmac-connector-olt-cli", develop = true }
+dotmac-connector-genieacs = { path = "packages/dotmac-connector-genieacs", develop = true }
 dotmac-connector-linkedin = { path = "packages/dotmac-connector-linkedin", develop = true }
 dotmac-connector-mono = { path = "packages/dotmac-connector-mono", develop = true }
+dotmac-connector-model = { path = "packages/dotmac-connector-model", develop = true }
+dotmac-connector-webhook = { path = "packages/dotmac-connector-webhook", develop = true }
 dotmac-connector-remita = { path = "packages/dotmac-connector-remita", develop = true }
 dotmac-connector-nira = { path = "packages/dotmac-connector-nira", develop = true }
+dotmac-connector-s3 = { path = "packages/dotmac-connector-s3", develop = true }
+dotmac-connector-sentry = { path = "packages/dotmac-connector-sentry", develop = true }
 dotmac-connector-smtp = { path = "packages/dotmac-connector-smtp", develop = true }
 dotmac-connector-sub-accounting = { path = "packages/dotmac-connector-sub-accounting", develop = true }
 dotmac-connector-traccar = { path = "packages/dotmac-connector-traccar", develop = true }
+dotmac-connector-app-feed = { path = "packages/dotmac-connector-app-feed", develop = true }
+dotmac-connector-google = { path = "packages/dotmac-connector-google", develop = true }
+dotmac-connector-snmp = { path = "packages/dotmac-connector-snmp", develop = true }
+dotmac-connector-fcm = { path = "packages/dotmac-connector-fcm", develop = true }
 dotmac-app-sync = { path = "packages/dotmac-app-sync", develop = true }
 
 [tool.ruff]
@@ -341,7 +372,6 @@ module = [
     "dotmac_numbering.*",
     "dotmac_people.*",
     "dotmac_customers.*",
-    "dotmac_service_catalog.*",
     "dotmac_qualification.*",
     "dotmac_services.*",
     "dotmac_usage.*",
@@ -357,6 +387,7 @@ module = [
     "dotmac_response_obligations.*",
     "dotmac_inventory.*",
     "dotmac_assets.*",
+    "dotmac_performance.*",
     "dotmac_ipam.*",
     "dotmac_network_inventory.*",
     "dotmac_network_observability.*",
@@ -386,7 +417,6 @@ module = [
     "dotmac_banking.*",
     "dotmac_documents.*",
     "dotmac_expenses.*",
-    "dotmac_finance.*",
     "dotmac_inbox.*",
     "dotmac_party.*",
     "dotmac_payables.*",
@@ -405,6 +435,7 @@ module = [
     "dotmac_sales.*",
     "dotmac_document_rendering.*",
     "dotmac_device_cli.*",
+    "dotmac_posting_contracts.*",
     "dotmac_config_layers.*",
     "dotmac_forms.*",
     "dotmac_workflow_runtime.*",
@@ -463,6 +494,8 @@ markers = [
     # developer chasing a fast loop can `-m 'not slow'` deliberately, rather
     # than the suite quietly skipping the expensive proofs for everyone.
     "slow: builds an artifact or shells out; seconds, not milliseconds",
+    "relationship(id): a test of one relationship of the register",
+    "journey(*ids, part=False, also=False): tests of docs/inventories/journeys.json ids",
 ]
 
 [tool.importlinter]
@@ -472,7 +505,7 @@ root_packages = [
     "dotmac_kernel",
     "dotmac_ui",
     "dotmac_template_studio",
-    "dotmac_access_admin",
+    "dotmac_staff_workspace",
     "dotmac_ticketing",
     "dotmac_release_catalog",
     "dotmac_entitlement_allocation",
@@ -484,12 +517,13 @@ root_packages = [
     "dotmac_brand_profiles",
     "dotmac_application_directory",
     "dotmac_files",
+    "dotmac_reporting",
+    "dotmac_portal",
     "dotmac_imports",
     "dotmac_approvals",
     "dotmac_numbering",
     "dotmac_people",
     "dotmac_customers",
-    "dotmac_service_catalog",
     "dotmac_qualification",
     "dotmac_services",
     "dotmac_usage",
@@ -505,6 +539,7 @@ root_packages = [
     "dotmac_response_obligations",
     "dotmac_inventory",
     "dotmac_assets",
+    "dotmac_performance",
     "dotmac_ipam",
     "dotmac_network_inventory",
     "dotmac_network_observability",
@@ -538,7 +573,6 @@ root_packages = [
     "dotmac_banking",
     "dotmac_documents",
     "dotmac_expenses",
-    "dotmac_finance",
     "dotmac_inbox",
     "dotmac_party",
     "dotmac_payables",
@@ -557,6 +591,7 @@ root_packages = [
     "dotmac_sales",
     "dotmac_document_rendering",
     "dotmac_device_cli",
+    "dotmac_posting_contracts",
     "dotmac_config_layers",
     "dotmac_forms",
     "dotmac_workflow_runtime",
@@ -564,6 +599,36 @@ root_packages = [
     "dotmac_learning",
     "dotmac_learning_bank_rules",
     "dotmac_money_flows",
+    "dotmac_support_flows",
+    "dotmac_delivery_resend",
+    "dotmac_connector_flutterwave",
+    "dotmac_connector_freeradius",
+    "dotmac_connector_routeros",
+    "dotmac_connector_olt_cli",
+    "dotmac_connector_genieacs",
+    "dotmac_connector_linkedin",
+    "dotmac_connector_mono",
+    "dotmac_connector_remita",
+    "dotmac_connector_sub_accounting",
+    "dotmac_connector_traccar",
+    "dotmac_connector_app_feed",
+    "dotmac_connector_currency_api",
+    "dotmac_connector_fcm",
+    "dotmac_connector_map_tiles",
+    "dotmac_connector_model",
+    "dotmac_connector_oidc",
+    "dotmac_connector_s3",
+    "dotmac_connector_sentry",
+    "dotmac_connector_twilio",
+    "dotmac_connector_webchat",
+    "dotmac_connector_webhook",
+    "dotmac_connector_mailcow",
+    "dotmac_connector_google",
+    "dotmac_connector_snmp",
+    "dotmac_app_sync",
+    "dotmac_deploy_agent",
+    "dotmac_runner_transport",
+    "dotmac_runner_transport_github_actions",
 ]
 
 [[tool.importlinter.contracts]]
@@ -609,6 +674,14 @@ name = "The assembly and the kernel must not import the device CLI"
 type = "forbidden"
 source_modules = ["app", "dotmac_kernel"]
 forbidden_modules = ["dotmac_device_cli"]
+
+[[tool.importlinter.contracts]]
+# D-2253. Definitions two applications read the same way: data only, so neither
+# side of the contract drags a module, the kernel or an application behind it.
+name = "The posting contracts must not import the kernel, the UI or the assembly"
+type = "forbidden"
+source_modules = ["dotmac_posting_contracts"]
+forbidden_modules = ["app", "dotmac_kernel", "dotmac_ui"]
 
 [[tool.importlinter.contracts]]
 name = "Kernel must not import the assembly"
@@ -657,7 +730,7 @@ name = "Modules must not import the assembly"
 type = "forbidden"
 source_modules = [
     "dotmac_template_studio",
-    "dotmac_access_admin",
+    "dotmac_staff_workspace",
     "dotmac_ticketing",
     "dotmac_release_catalog",
     "dotmac_entitlement_allocation",
@@ -669,6 +742,8 @@ source_modules = [
     "dotmac_brand_profiles",
     "dotmac_application_directory",
     "dotmac_files",
+    "dotmac_reporting",
+    "dotmac_portal",
     "dotmac_imports",
     "dotmac_integration",
     "dotmac_media_observations",
@@ -676,7 +751,6 @@ source_modules = [
     "dotmac_numbering",
     "dotmac_people",
     "dotmac_customers",
-    "dotmac_service_catalog",
     "dotmac_qualification",
     "dotmac_services",
     "dotmac_usage",
@@ -692,6 +766,7 @@ source_modules = [
     "dotmac_response_obligations",
     "dotmac_inventory",
     "dotmac_assets",
+    "dotmac_performance",
     "dotmac_ipam",
     "dotmac_network_inventory",
     "dotmac_network_observability",
@@ -718,7 +793,6 @@ source_modules = [
     "dotmac_banking",
     "dotmac_documents",
     "dotmac_expenses",
-    "dotmac_finance",
     "dotmac_inbox",
     "dotmac_party",
     "dotmac_payables",
@@ -742,6 +816,8 @@ source_modules = [
     "dotmac_fulfillment",
     "dotmac_learning",
     "dotmac_money_flows",
+    "dotmac_support_flows",
+    "dotmac_delivery_resend",
 ]
 forbidden_modules = ["app"]
 
@@ -778,19 +854,275 @@ source_modules = ["app"]
 forbidden_modules = [
     "dotmac_release_catalog",
     "dotmac_entitlement_allocation",
-    "dotmac_commercial_agreements",
     "dotmac_licensing",
     "dotmac_deployment_control",
     "dotmac_platform_health",
     "dotmac_support_access",
 ]
 
+# A connector is a plugin: none of them builds on another.
+[[tool.importlinter.contracts]]
+name = "Connector plugins are independent of each other"
+type = "independence"
+modules = [
+    "dotmac_connector_whatsapp",
+    "dotmac_connector_paystack",
+    "dotmac_connector_nira",
+    "dotmac_connector_smtp",
+    "dotmac_connector_flutterwave",
+    "dotmac_connector_freeradius",
+    "dotmac_connector_routeros",
+    "dotmac_connector_olt_cli",
+    "dotmac_connector_genieacs",
+    "dotmac_connector_linkedin",
+    "dotmac_connector_mono",
+    "dotmac_connector_remita",
+    "dotmac_connector_sub_accounting",
+    "dotmac_connector_traccar",
+    "dotmac_connector_app_feed",
+    "dotmac_connector_currency_api",
+    "dotmac_connector_fcm",
+    "dotmac_connector_map_tiles",
+    "dotmac_connector_model",
+    "dotmac_connector_oidc",
+    "dotmac_connector_s3",
+    "dotmac_connector_sentry",
+    "dotmac_connector_twilio",
+    "dotmac_connector_webchat",
+    "dotmac_connector_webhook",
+    "dotmac_connector_mailcow",
+    "dotmac_connector_google",
+    "dotmac_connector_snmp",
+    "dotmac_connector_meta_social",
+]
+
+# Tool and contract packages are not modules (no manifest, no lineage). They
+# stand alone, and nothing in the kernel or a module imports them.
+[[tool.importlinter.contracts]]
+name = "Tool packages import no module, kernel or assembly"
+type = "forbidden"
+source_modules = [
+    "dotmac_app_sync",
+    "dotmac_deploy_agent",
+    "dotmac_runner_transport",
+    "dotmac_runner_transport_github_actions",
+]
+forbidden_modules = [
+    "dotmac_staff_workspace",
+    "app",
+    "dotmac_money_flows",
+    "dotmac_support_flows",
+    "dotmac_accounting",
+    "dotmac_ai_operations",
+    "dotmac_analytics",
+    "dotmac_assets",
+    "dotmac_performance",
+    "dotmac_banking",
+    "dotmac_billing",
+    "dotmac_campaigns",
+    "dotmac_collections",
+    "dotmac_commercial_agreements",
+    "dotmac_compliance_reporting",
+    "dotmac_content",
+    "dotmac_deployment_control",
+    "dotmac_entitlement_allocation",
+    "dotmac_expenses",
+    "dotmac_fiber_plant",
+    "dotmac_fulfillment",
+    "dotmac_inbox",
+    "dotmac_inbox_operations",
+    "dotmac_inventory",
+    "dotmac_ipam",
+    "dotmac_learning",
+    "dotmac_licensing",
+    "dotmac_media_observations",
+    "dotmac_network_access",
+    "dotmac_network_assurance",
+    "dotmac_network_control",
+    "dotmac_network_inventory",
+    "dotmac_network_observability",
+    "dotmac_network_topology",
+    "dotmac_operational_escalations",
+    "dotmac_payables",
+    "dotmac_payments",
+    "dotmac_payroll",
+    "dotmac_pon_access",
+    "dotmac_procurement",
+    "dotmac_projects",
+    "dotmac_publishing",
+    "dotmac_qualification",
+    "dotmac_referrals",
+    "dotmac_release_catalog",
+    "dotmac_remote_access",
+    "dotmac_reseller_management",
+    "dotmac_response_obligations",
+    "dotmac_sales",
+    "dotmac_service_access_policy",
+    "dotmac_service_changes",
+    "dotmac_service_orders",
+    "dotmac_services",
+    "dotmac_sites",
+    "dotmac_subscriptions",
+    "dotmac_support_access",
+    "dotmac_surveys",
+    "dotmac_ticketing",
+    "dotmac_usage",
+    "dotmac_usage_rating",
+    "dotmac_web_analytics",
+    "dotmac_work_orders",
+    "dotmac_workflow_runtime",
+    "dotmac_customers",
+    "dotmac_documents",
+    "dotmac_people",
+    "dotmac_records",
+    "dotmac_tax",
+    "dotmac_workforce",
+    "dotmac_fx_policy",
+    "dotmac_party",
+    "dotmac_positioning",
+    "dotmac_approvals",
+    "dotmac_platform_health",
+    "dotmac_application_directory",
+    "dotmac_brand_profiles",
+    "dotmac_delivery_resend",
+    "dotmac_forms",
+    "dotmac_imports",
+    "dotmac_integration",
+    "dotmac_template_studio",
+    "dotmac_auth_oidc",
+    "dotmac_config_layers",
+    "dotmac_device_cli",
+    "dotmac_posting_contracts",
+    "dotmac_document_rendering",
+    "dotmac_durable_timers",
+    "dotmac_files",
+    "dotmac_reporting",
+    "dotmac_portal",
+    "dotmac_learning_bank_rules",
+    "dotmac_numbering",
+    "dotmac_settings_admin",
+    "dotmac_kernel",
+    "dotmac_ui",
+]
+
+[[tool.importlinter.contracts]]
+name = "Modules and the kernel do not import tool packages"
+type = "forbidden"
+source_modules = [
+    "dotmac_staff_workspace",
+    "dotmac_money_flows",
+    "dotmac_support_flows",
+    "dotmac_accounting",
+    "dotmac_ai_operations",
+    "dotmac_analytics",
+    "dotmac_assets",
+    "dotmac_performance",
+    "dotmac_banking",
+    "dotmac_billing",
+    "dotmac_campaigns",
+    "dotmac_collections",
+    "dotmac_commercial_agreements",
+    "dotmac_compliance_reporting",
+    "dotmac_content",
+    "dotmac_deployment_control",
+    "dotmac_entitlement_allocation",
+    "dotmac_expenses",
+    "dotmac_fiber_plant",
+    "dotmac_fulfillment",
+    "dotmac_inbox",
+    "dotmac_inbox_operations",
+    "dotmac_inventory",
+    "dotmac_ipam",
+    "dotmac_learning",
+    "dotmac_licensing",
+    "dotmac_media_observations",
+    "dotmac_network_access",
+    "dotmac_network_assurance",
+    "dotmac_network_control",
+    "dotmac_network_inventory",
+    "dotmac_network_observability",
+    "dotmac_network_topology",
+    "dotmac_operational_escalations",
+    "dotmac_payables",
+    "dotmac_payments",
+    "dotmac_payroll",
+    "dotmac_pon_access",
+    "dotmac_procurement",
+    "dotmac_projects",
+    "dotmac_publishing",
+    "dotmac_qualification",
+    "dotmac_referrals",
+    "dotmac_release_catalog",
+    "dotmac_remote_access",
+    "dotmac_reseller_management",
+    "dotmac_response_obligations",
+    "dotmac_sales",
+    "dotmac_service_access_policy",
+    "dotmac_service_changes",
+    "dotmac_service_orders",
+    "dotmac_services",
+    "dotmac_sites",
+    "dotmac_subscriptions",
+    "dotmac_support_access",
+    "dotmac_surveys",
+    "dotmac_ticketing",
+    "dotmac_usage",
+    "dotmac_usage_rating",
+    "dotmac_web_analytics",
+    "dotmac_work_orders",
+    "dotmac_workflow_runtime",
+    "dotmac_customers",
+    "dotmac_documents",
+    "dotmac_people",
+    "dotmac_records",
+    "dotmac_tax",
+    "dotmac_workforce",
+    "dotmac_fx_policy",
+    "dotmac_party",
+    "dotmac_positioning",
+    "dotmac_approvals",
+    "dotmac_platform_health",
+    "dotmac_application_directory",
+    "dotmac_brand_profiles",
+    "dotmac_delivery_resend",
+    "dotmac_forms",
+    "dotmac_imports",
+    "dotmac_integration",
+    "dotmac_template_studio",
+    "dotmac_auth_oidc",
+    "dotmac_config_layers",
+    "dotmac_device_cli",
+    "dotmac_posting_contracts",
+    "dotmac_document_rendering",
+    "dotmac_durable_timers",
+    "dotmac_files",
+    "dotmac_reporting",
+    "dotmac_portal",
+    "dotmac_learning_bank_rules",
+    "dotmac_numbering",
+    "dotmac_settings_admin",
+    "dotmac_kernel",
+]
+forbidden_modules = [
+    "dotmac_app_sync",
+    "dotmac_deploy_agent",
+    "dotmac_runner_transport",
+    "dotmac_runner_transport_github_actions",
+]
+
+[[tool.importlinter.contracts]]
+name = "The runner transport does not import its adapter"
+type = "forbidden"
+source_modules = ["dotmac_runner_transport"]
+forbidden_modules = ["dotmac_runner_transport_github_actions"]
+
 [[tool.importlinter.contracts]]
 name = "Modules are independent of each other"
+id = "modules-independent"
 type = "independence"
 modules = [
     "dotmac_template_studio",
-    "dotmac_access_admin",
+    "dotmac_staff_workspace",
     "dotmac_ticketing",
     "dotmac_release_catalog",
     "dotmac_entitlement_allocation",
@@ -802,6 +1134,8 @@ modules = [
     "dotmac_brand_profiles",
     "dotmac_application_directory",
     "dotmac_files",
+    "dotmac_reporting",
+    "dotmac_portal",
     "dotmac_imports",
     "dotmac_integration",
     "dotmac_media_observations",
@@ -809,7 +1143,6 @@ modules = [
     "dotmac_numbering",
     "dotmac_people",
     "dotmac_customers",
-    "dotmac_service_catalog",
     "dotmac_qualification",
     "dotmac_services",
     "dotmac_usage",
@@ -825,6 +1158,7 @@ modules = [
     "dotmac_response_obligations",
     "dotmac_inventory",
     "dotmac_assets",
+    "dotmac_performance",
     "dotmac_ipam",
     "dotmac_network_inventory",
     "dotmac_network_observability",
@@ -851,7 +1185,6 @@ modules = [
     "dotmac_banking",
     "dotmac_documents",
     "dotmac_expenses",
-    "dotmac_finance",
     "dotmac_inbox",
     "dotmac_party",
     "dotmac_payables",
@@ -870,11 +1203,634 @@ modules = [
     "dotmac_sales",
     "dotmac_document_rendering",
     "dotmac_device_cli",
+    "dotmac_posting_contracts",
     "dotmac_config_layers",
     "dotmac_forms",
     "dotmac_workflow_runtime",
     "dotmac_fulfillment",
     "dotmac_learning",
+    "dotmac_delivery_resend",
+]
+# ADR-0024 section 16 (2026-12-22). One line per approved edge, written as
+# "dotmac_upper.** -> dotmac_lower": only the lower module's front door, and a
+# line nobody uses fails the build. Direction is the layers contract below;
+# declarations, table classes and schema access are
+# tests/architecture/test_module_edges.py.
+ignore_imports = [
+    "dotmac_expenses.** -> dotmac_approvals",
+    "dotmac_expenses.** -> dotmac_files",
+    "dotmac_ticketing.** -> dotmac_files",
+    "dotmac_ticketing.** -> dotmac_records",
+    "dotmac_expenses.** -> dotmac_numbering",
+    "dotmac_reporting.** -> dotmac_files",
+    "dotmac_reporting.** -> dotmac_durable_timers",
+    "dotmac_imports.** -> dotmac_files",
+    "dotmac_integration.** -> dotmac_durable_timers",
+    # Subscriptions asks money-flows for its charges and hangs on it
+    # (relationships-and-tests-design-20261226.md, part A). Named, one way; the
+    # edges also end the chain to billing that runs through money-flows.
+    # The warning before a prepaid stop, only where an app composes notices.
+    # Extra use and bought data are asked of money-flows, by its front door.
+    "dotmac_customers.** -> dotmac_party",
+    "dotmac_sales.** -> dotmac_customers",
+    "dotmac_sales.** -> dotmac_party",
+    "dotmac_sales.** -> dotmac_template_studio",
+    "dotmac_sales.** -> dotmac_document_rendering",
+    "dotmac_sales.** -> dotmac_billing",
+    "dotmac_sales.** -> dotmac_money_flows",
+    "dotmac_sales.** -> dotmac_projects",
+    "dotmac_billing.** -> dotmac_customers",
+    "dotmac_billing.** -> dotmac_document_rendering",
+    "dotmac_billing.** -> dotmac_template_studio",
+    "dotmac_subscriptions.** -> dotmac_customers",
+    "dotmac_subscriptions.** -> dotmac_durable_timers",
+    "dotmac_subscriptions.** -> dotmac_template_studio",
+    "dotmac_subscriptions.** -> dotmac_money_flows",
+    "dotmac_usage.** -> dotmac_customers",
+    "dotmac_usage_rating.** -> dotmac_billing",
+    "dotmac_usage_rating.** -> dotmac_customers",
+    "dotmac_usage_rating.** -> dotmac_money_flows",
+    "dotmac_service_changes.** -> dotmac_customers",
+    "dotmac_service_changes.** -> dotmac_money_flows",
+    "dotmac_service_changes.** -> dotmac_template_studio",
+    "dotmac_money_flows.** -> dotmac_billing",
+    "dotmac_money_flows.** -> dotmac_payments",
+    "dotmac_money_flows.** -> dotmac_durable_timers",
+    "dotmac_money_flows.** -> dotmac_integration",
+    "dotmac_banking.** -> dotmac_imports",
+    "dotmac_banking.** -> dotmac_integration",
+    "dotmac_payables.** -> dotmac_party",
+    "dotmac_payables.** -> dotmac_tax",
+    "dotmac_payables.** -> dotmac_approvals",
+    "dotmac_payables.** -> dotmac_banking",
+    "dotmac_payables.** -> dotmac_template_studio",
+    "dotmac_expenses.** -> dotmac_banking",
+    "dotmac_expenses.** -> dotmac_imports",
+    "dotmac_expenses.** -> dotmac_tax",
+    "dotmac_expenses.** -> dotmac_template_studio",
+    "dotmac_tax.** -> dotmac_durable_timers",
+    "dotmac_payroll.** -> dotmac_durable_timers",
+    "dotmac_payroll.** -> dotmac_banking",
+    "dotmac_payroll.** -> dotmac_integration",
+    "dotmac_payroll.** -> dotmac_document_rendering",
+    "dotmac_payroll.** -> dotmac_people",
+    "dotmac_payroll.** -> dotmac_party",
+    "dotmac_reseller_management.** -> dotmac_customers",
+    "dotmac_reseller_management.** -> dotmac_party",
+    "dotmac_reseller_management.** -> dotmac_template_studio",
+    "dotmac_accounting.** -> dotmac_files",
+    "dotmac_accounting.** -> dotmac_durable_timers",
+    "dotmac_accounting.** -> dotmac_integration",
+    "dotmac_commercial_agreements.** -> dotmac_template_studio",
+    "dotmac_sales.** -> dotmac_forms",
+    "dotmac_banking.** -> dotmac_durable_timers",
+    "dotmac_performance.** -> dotmac_people",
+    "dotmac_ai_operations.** -> dotmac_durable_timers",
+    "dotmac_campaigns.** -> dotmac_party",
+    "dotmac_campaigns.** -> dotmac_template_studio",
+    "dotmac_campaigns.** -> dotmac_durable_timers",
+    "dotmac_procurement.** -> dotmac_party",
+    "dotmac_projects.** -> dotmac_party",
+    "dotmac_projects.** -> dotmac_people",
+    "dotmac_work_orders.** -> dotmac_party",
+    "dotmac_network_assurance.** -> dotmac_template_studio",
+    "dotmac_operational_escalations.** -> dotmac_template_studio",
+    "dotmac_surveys.** -> dotmac_forms",
+    "dotmac_support_flows.** -> dotmac_forms",
+    "dotmac_support_flows.** -> dotmac_party",
+    "dotmac_inbox_operations.** -> dotmac_inbox",
+    "dotmac_inbox_operations.** -> dotmac_template_studio",
+    "dotmac_compliance_reporting.** -> dotmac_template_studio",
+    "dotmac_reporting.** -> dotmac_template_studio",
+    "dotmac_approvals.** -> dotmac_template_studio",
+    "dotmac_documents.** -> dotmac_template_studio",
+    "dotmac_inventory.** -> dotmac_template_studio",
+    "dotmac_procurement.** -> dotmac_template_studio",
+    "dotmac_projects.** -> dotmac_template_studio",
+    "dotmac_services.** -> dotmac_template_studio",
+    # services' rows are keys into customers' accounts and addresses
+    "dotmac_services.** -> dotmac_customers",
+    "dotmac_work_orders.** -> dotmac_template_studio",
+    "dotmac_workflow_runtime.** -> dotmac_template_studio",
+    "dotmac_ticketing.** -> dotmac_template_studio",
+    "dotmac_assets.** -> dotmac_template_studio",
+    "dotmac_procurement.** -> dotmac_document_rendering",
+    "dotmac_projects.** -> dotmac_files",
+    "dotmac_ticketing.** -> dotmac_customers",
+    "dotmac_inbox.** -> dotmac_files",
+    "dotmac_inbox.** -> dotmac_records",
+    "dotmac_inbox.** -> dotmac_party",
+    "dotmac_inbox.** -> dotmac_integration",
+    "dotmac_inbox.** -> dotmac_template_studio",
+    "dotmac_integration.** -> dotmac_auth_oidc",
+    "dotmac_people.** -> dotmac_party",
+    "dotmac_people.** -> dotmac_document_rendering",
+    "dotmac_people.** -> dotmac_template_studio",
+    "dotmac_people.** -> dotmac_approvals",
+    "dotmac_people.** -> dotmac_staff_workspace",
+    "dotmac_billing.** -> dotmac_posting_contracts",
+    "dotmac_accounting.** -> dotmac_posting_contracts",
+    "dotmac_subscriptions.** -> dotmac_billing",
+    # Links (``joins=``): written by scripts/module_edges.py --write.
+    "dotmac_accounting.approvals_link -> dotmac_approvals",
+    "dotmac_assets.billing_link -> dotmac_billing.asset_sales",
+    "dotmac_assets.billing_link -> dotmac_billing.errors",
+    "dotmac_assets.billing_link -> dotmac_billing.invoice_draft",
+    "dotmac_assets.billing_link -> dotmac_billing.models",
+    "dotmac_assets.billing_link -> dotmac_billing.posting_store",
+    "dotmac_assets.escalation_link -> dotmac_operational_escalations",
+    "dotmac_assets.people_care_link -> dotmac_people",
+    "dotmac_assets.tracking -> dotmac_integration.capability_registry",
+    "dotmac_assets.tracking -> dotmac_integration.connector_source",
+    "dotmac_assets.tracking -> dotmac_integration.device_sessions",
+    "dotmac_assets.tracking -> dotmac_integration.engine_context",
+    "dotmac_assets.tracking -> dotmac_integration.planes",
+    "dotmac_assets.tracking -> dotmac_integration.query_contract",
+    "dotmac_assets.tracking -> dotmac_integration.spi",
+    "dotmac_assets.tracking -> dotmac_positioning.contracts",
+    "dotmac_assets.tracking -> dotmac_positioning.service",
+    "dotmac_banking.reports_link -> dotmac_reporting.access",
+    "dotmac_banking.reports_link -> dotmac_reporting.errors",
+    "dotmac_banking.reports_link -> dotmac_reporting.exports",
+    "dotmac_banking.reports_link -> dotmac_reporting.layouts",
+    "dotmac_billing.approvals_link -> dotmac_approvals",
+    "dotmac_billing.customer_had_link -> dotmac_customers.standing",
+    "dotmac_billing.customers_link -> dotmac_customers.points",
+    "dotmac_billing.customers_link -> dotmac_customers.timeline",
+    "dotmac_billing.payment_import -> dotmac_imports",
+    "dotmac_billing.tax_link -> dotmac_tax",
+    "dotmac_campaigns.approval_link -> dotmac_approvals",
+    "dotmac_campaigns.customers_link -> dotmac_customers",
+    "dotmac_campaigns.customers_link -> dotmac_customers.contracts",
+    "dotmac_campaigns.customers_link -> dotmac_customers.points",
+    "dotmac_campaigns.news_link -> dotmac_forms.openings",
+    "dotmac_campaigns.news_link -> dotmac_forms.service",
+    "dotmac_collections.billing_customers_link -> dotmac_billing",
+    "dotmac_collections.billing_link -> dotmac_billing",
+    "dotmac_collections.billing_portal_link -> dotmac_billing",
+    "dotmac_collections.billing_portal_link -> dotmac_money_flows.arrangement_records",
+    "dotmac_collections.billing_portal_link -> dotmac_money_flows.documents",
+    "dotmac_collections.payments_link -> dotmac_payments",
+    "dotmac_commercial_agreements.campaign_dates_link -> dotmac_customers.by_party",
+    "dotmac_commercial_agreements.campaign_dates_link -> dotmac_party.dates",
+    "dotmac_commercial_agreements.customer_had_link -> dotmac_customers.standing",
+    "dotmac_commercial_agreements.customers_link -> dotmac_customers",
+    "dotmac_commercial_agreements.customers_link -> dotmac_party.addresses",
+    "dotmac_compliance_reporting.people_duties_link -> dotmac_people",
+    "dotmac_content.approval_link -> dotmac_approvals",
+    "dotmac_customers.point_lookup_link -> dotmac_integration.live",
+    "dotmac_document_rendering.files_link -> dotmac_files",
+    "dotmac_document_rendering.keeping_link -> dotmac_files",
+    "dotmac_document_rendering.keeping_link -> dotmac_files.holds",
+    "dotmac_document_rendering.keeping_link -> dotmac_files.references",
+    "dotmac_document_rendering.keeping_link -> dotmac_files.uses",
+    "dotmac_document_rendering.keeping_link -> dotmac_records",
+    "dotmac_entitlement_allocation.customer_had_link -> dotmac_customers.standing",
+    "dotmac_expenses.cards_banking_link -> dotmac_banking.models",
+    "dotmac_expenses.claim_feed -> dotmac_integration.connections",
+    "dotmac_expenses.claim_feed -> dotmac_integration.flows",
+    "dotmac_expenses.claim_feed -> dotmac_integration.local",
+    "dotmac_expenses.claim_feed -> dotmac_integration.planes",
+    "dotmac_expenses.claim_feed -> dotmac_staff_workspace.staff_feed.records",
+    "dotmac_expenses.claim_files -> dotmac_files.cleanup",
+    "dotmac_expenses.claim_files -> dotmac_files.contracts",
+    "dotmac_expenses.claim_files -> dotmac_files.outsiders",
+    "dotmac_expenses.claim_files -> dotmac_files.own",
+    "dotmac_expenses.claim_files -> dotmac_files.providers",
+    "dotmac_expenses.claim_files -> dotmac_integration.app_feed_file",
+    "dotmac_expenses.claim_files -> dotmac_integration.connections",
+    "dotmac_expenses.claim_files -> dotmac_integration.copying",
+    "dotmac_expenses.claim_files -> dotmac_integration.flows",
+    "dotmac_expenses.claim_files -> dotmac_integration.local",
+    "dotmac_expenses.claim_files -> dotmac_integration.mapping",
+    "dotmac_expenses.claim_files -> dotmac_integration.planes",
+    "dotmac_fiber_plant.approval_link -> dotmac_approvals",
+    "dotmac_fiber_plant.approval_link -> dotmac_approvals.registry",
+    "dotmac_files.bin -> dotmac_records",
+    "dotmac_files.connected_link -> dotmac_integration.live",
+    "dotmac_imports.standard_host -> dotmac_durable_timers",
+    "dotmac_inbox.customer_link -> dotmac_customers",
+    "dotmac_inbox.customer_link -> dotmac_customers.signins",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.cases",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.contracts",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.definitions",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.service",
+    "dotmac_inbox.portal_link -> dotmac_files.cleanup",
+    "dotmac_inbox.portal_link -> dotmac_files.contracts",
+    "dotmac_inbox.portal_link -> dotmac_files.outsiders",
+    "dotmac_inbox.portal_link -> dotmac_files.own",
+    "dotmac_inbox.portal_link -> dotmac_portal",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.actions",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.contracts",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.lifecycle",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.links",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.models",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.screens.ports",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.screens.told",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.service",
+    "dotmac_inbox.timeline_link -> dotmac_customers.timeline",
+    "dotmac_inbox_operations.department_link -> dotmac_people",
+    "dotmac_inbox_operations.team_link -> dotmac_workforce.ports",
+    "dotmac_integration.publishing_link -> dotmac_publishing.contracts",
+    "dotmac_integration.publishing_link -> dotmac_publishing.lifecycle",
+    "dotmac_integration.publishing_link -> dotmac_publishing.models",
+    "dotmac_integration.publishing_link -> dotmac_publishing.service",
+    "dotmac_integration.publishing_link -> dotmac_publishing.waiting",
+    "dotmac_inventory.purchase_link -> dotmac_procurement.contracts",
+    "dotmac_inventory.purchase_link -> dotmac_procurement.models",
+    "dotmac_inventory.purchase_link -> dotmac_procurement.ports",
+    "dotmac_inventory.store_request_feed -> dotmac_integration.connections",
+    "dotmac_inventory.store_request_feed -> dotmac_integration.flows",
+    "dotmac_inventory.store_request_feed -> dotmac_integration.local",
+    "dotmac_inventory.store_request_feed -> dotmac_integration.planes",
+    "dotmac_inventory.store_request_feed -> dotmac_staff_workspace.staff_feed.records",
+    "dotmac_inventory.store_request_taken_feed -> dotmac_integration.connections",
+    "dotmac_inventory.store_request_taken_feed -> dotmac_integration.flows",
+    "dotmac_inventory.store_request_taken_feed -> dotmac_integration.mapping",
+    "dotmac_learning.bin -> dotmac_files",
+    "dotmac_learning.bin -> dotmac_records",
+    "dotmac_learning.people_learning_link -> dotmac_people",
+    "dotmac_money_flows.banking_link -> dotmac_banking",
+    "dotmac_money_flows.customers_link -> dotmac_customers",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.actions",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.contracts",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.lifecycle",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.links",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.models",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.ports",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.screens.points",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.screens.told",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.service",
+    "dotmac_network_assurance.ticket_visits -> dotmac_ticketing.models",
+    "dotmac_network_assurance.ticket_visits -> dotmac_ticketing.screens.points",
+    "dotmac_network_assurance.ticket_visits -> dotmac_work_orders.models",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.definitions",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.lifecycle",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.schemas",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.service",
+    "dotmac_network_control.sending_link -> dotmac_integration",
+    "dotmac_network_control.sending_link -> dotmac_integration.equipment",
+    "dotmac_network_observability.telling -> dotmac_operational_escalations",
+    "dotmac_network_observability.telling -> dotmac_operational_escalations.ports",
+    "dotmac_network_observability.telling -> dotmac_template_studio",
+    "dotmac_network_observability.telling -> dotmac_template_studio.notice_service",
+    "dotmac_network_observability.telling -> dotmac_template_studio.notices",
+    "dotmac_party.capabilities -> dotmac_integration.capability_registry",
+    "dotmac_party.capabilities -> dotmac_integration.checks",
+    "dotmac_payables.contractor_feed -> dotmac_integration.connections",
+    "dotmac_payables.contractor_feed -> dotmac_integration.copying",
+    "dotmac_payables.contractor_feed -> dotmac_integration.flows",
+    "dotmac_payables.contractor_feed -> dotmac_integration.local",
+    "dotmac_payables.contractor_feed -> dotmac_integration.mapping",
+    "dotmac_payables.contractor_feed -> dotmac_integration.planes",
+    "dotmac_payables.contractor_feed -> dotmac_integration.source_marks",
+    "dotmac_payables.invoice_feed -> dotmac_integration.flows",
+    "dotmac_payables.invoice_files -> dotmac_files.cleanup",
+    "dotmac_payables.invoice_files -> dotmac_files.contracts",
+    "dotmac_payables.invoice_files -> dotmac_files.outsiders",
+    "dotmac_payables.invoice_files -> dotmac_files.own",
+    "dotmac_payables.invoice_files -> dotmac_files.providers",
+    "dotmac_payables.invoice_files -> dotmac_integration.app_feed_file",
+    "dotmac_payables.invoice_files -> dotmac_integration.flows",
+    "dotmac_payables.procurement_link -> dotmac_procurement",
+    "dotmac_payables.procurement_link -> dotmac_procurement.commitments",
+    "dotmac_payables.procurement_link -> dotmac_procurement.contracts",
+    "dotmac_payables.procurement_link -> dotmac_procurement.portal_let_in",
+    "dotmac_payables.procurement_link -> dotmac_procurement.ports",
+    "dotmac_payables.procurement_link -> dotmac_procurement.receiving",
+    "dotmac_payables.supplier_feed -> dotmac_integration.connections",
+    "dotmac_payables.supplier_feed -> dotmac_integration.flows",
+    "dotmac_payables.supplier_feed -> dotmac_integration.mapping",
+    "dotmac_payables.supplier_feed -> dotmac_integration.planes",
+    "dotmac_payables.supplier_import -> dotmac_imports.contracts",
+    "dotmac_payables.supplier_import -> dotmac_imports.kinds",
+    "dotmac_payments.integration_link -> dotmac_integration.checks",
+    "dotmac_payments.integration_link -> dotmac_integration.payments",
+    "dotmac_people.mailbox_link -> dotmac_integration",
+    "dotmac_people.mailbox_link -> dotmac_integration.equipment",
+    "dotmac_people.party_link -> dotmac_party.dates",
+    "dotmac_people.party_link -> dotmac_party.identity",
+    "dotmac_people.workforce_leave -> dotmac_workforce.contracts",
+    "dotmac_people.workforce_leave -> dotmac_workforce.models",
+    "dotmac_people.workforce_leave -> dotmac_workforce.service",
+    "dotmac_procurement.approvals_link -> dotmac_approvals",
+    "dotmac_procurement.order_told_link -> dotmac_integration.connections",
+    "dotmac_procurement.order_told_link -> dotmac_integration.mapping",
+    "dotmac_procurement.order_told_link -> dotmac_integration.planes",
+    "dotmac_procurement.their_orders_feed -> dotmac_integration.flows",
+    "dotmac_projects.customer_had_link -> dotmac_customers.standing",
+    "dotmac_projects.customer_link -> dotmac_customers",
+    "dotmac_projects.customer_link -> dotmac_customers.timeline",
+    "dotmac_projects.project_feed -> dotmac_integration.flows",
+    "dotmac_projects.project_feed -> dotmac_integration.mapping",
+    "dotmac_projects.project_feed -> dotmac_integration.planes",
+    "dotmac_referrals.billing_link -> dotmac_billing",
+    "dotmac_referrals.billing_link -> dotmac_billing.account_closing",
+    "dotmac_referrals.billing_link -> dotmac_billing.models",
+    "dotmac_referrals.billing_link -> dotmac_customers",
+    "dotmac_referrals.billing_link -> dotmac_customers.models",
+    "dotmac_referrals.billing_link -> dotmac_party",
+    "dotmac_referrals.billing_link -> dotmac_party.models",
+    "dotmac_reseller_management.campaign_dates_link -> dotmac_customers.by_party",
+    "dotmac_reseller_management.campaign_dates_link -> dotmac_party.dates",
+    "dotmac_reseller_management.month_link -> dotmac_billing.models",
+    "dotmac_reseller_management.month_link -> dotmac_sales.models",
+    "dotmac_reseller_management.sales_link -> dotmac_sales",
+    "dotmac_reseller_management.sales_link -> dotmac_sales.messages",
+    "dotmac_reseller_management.sales_link -> dotmac_sales.models",
+    "dotmac_sales.lead_forms -> dotmac_integration.capability_registry",
+    "dotmac_sales.lead_forms -> dotmac_integration.flows",
+    "dotmac_sales.pay_link -> dotmac_money_flows.pay_link",
+    "dotmac_sales.pay_link -> dotmac_payments.contracts",
+    "dotmac_sales.pay_link -> dotmac_payments.models",
+    "dotmac_sales.pay_link -> dotmac_payments.provider",
+    "dotmac_sales.people_care_link -> dotmac_people",
+    "dotmac_sales.signing_link -> dotmac_commercial_agreements.signature",
+    "dotmac_sales.signing_link -> dotmac_commercial_agreements.signature_models",
+    "dotmac_sales.signing_link -> dotmac_commercial_agreements.web",
+    "dotmac_sales.signing_link -> dotmac_document_rendering.models",
+    "dotmac_sales.signing_link -> dotmac_document_rendering.pdf",
+    "dotmac_sales.signing_link -> dotmac_document_rendering.register",
+    "dotmac_sales.signing_link -> dotmac_document_rendering.screens",
+    "dotmac_sales.signing_link -> dotmac_template_studio.service",
+    "dotmac_sales.work_orders_sale_link -> dotmac_work_orders",
+    "dotmac_service_changes.coverage_link -> dotmac_sales.coverage",
+    "dotmac_service_orders.customer_had_link -> dotmac_customers",
+    "dotmac_service_orders.customer_had_link -> dotmac_customers.standing",
+    "dotmac_services.acceptance_bill_link -> dotmac_subscriptions.charged.charges",
+    "dotmac_services.acceptance_bill_link -> dotmac_subscriptions.models",
+    "dotmac_services.acceptance_project_link -> dotmac_projects.caught_up",
+    "dotmac_services.acceptance_project_link -> dotmac_sales.models",
+    "dotmac_services.acceptance_project_link -> dotmac_subscriptions.models",
+    "dotmac_services.acceptance_project_link -> dotmac_subscriptions.pages",
+    "dotmac_services.acceptance_visit_link -> dotmac_work_orders.caught_up",
+    "dotmac_services.addresses_link -> dotmac_ipam",
+    "dotmac_services.addresses_link -> dotmac_ipam.errors",
+    "dotmac_services.addresses_link -> dotmac_ipam.models",
+    "dotmac_services.collection_link -> dotmac_work_orders.records",
+    "dotmac_services.customer_search_link -> dotmac_customers.found_by",
+    "dotmac_services.device_link -> dotmac_pon_access.models",
+    "dotmac_services.device_link -> dotmac_pon_access.service",
+    "dotmac_services.installed_link -> dotmac_subscriptions.charges",
+    "dotmac_services.installed_link -> dotmac_subscriptions.models",
+    "dotmac_services.ipam_customer_search_link -> dotmac_customers.found_by",
+    "dotmac_services.ipam_customer_search_link -> dotmac_ipam",
+    "dotmac_services.move_hold_link -> dotmac_service_changes.models",
+    "dotmac_services.move_hold_link -> dotmac_service_changes.requests",
+    "dotmac_services.network_access_customer_search_link -> dotmac_customers.found_by",
+    "dotmac_services.network_access_customer_search_link -> dotmac_network_access",
+    "dotmac_services.network_alarms_link -> dotmac_network_access.models",
+    "dotmac_services.network_alarms_link -> dotmac_network_control.settings",
+    "dotmac_services.network_link -> dotmac_network_access",
+    "dotmac_services.network_link -> dotmac_network_access.logins",
+    "dotmac_services.network_link -> dotmac_network_access.models",
+    "dotmac_services.network_link -> dotmac_network_access.service",
+    "dotmac_services.network_link -> dotmac_network_control.desired",
+    "dotmac_services.network_link -> dotmac_network_control.kinds",
+    "dotmac_services.network_link -> dotmac_network_control.models",
+    "dotmac_services.network_link -> dotmac_network_control.sections",
+    "dotmac_services.network_link -> dotmac_network_control.sending",
+    "dotmac_services.payers_link -> dotmac_billing",
+    "dotmac_services.payers_link -> dotmac_subscriptions.handover_checks",
+    "dotmac_services.payers_link -> dotmac_subscriptions.models",
+    "dotmac_services.payers_link -> dotmac_usage_rating.periods",
+    "dotmac_services.payers_link -> dotmac_usage_rating.unfinished",
+    "dotmac_services.place_link -> dotmac_customers.place_changes",
+    "dotmac_services.pon_access_customer_search_link -> dotmac_customers.found_by",
+    "dotmac_services.pon_access_customer_search_link -> dotmac_pon_access",
+    "dotmac_services.sales_link -> dotmac_sales.handover",
+    "dotmac_services.sales_link -> dotmac_sales.models",
+    "dotmac_services.sales_link -> dotmac_subscriptions.models",
+    "dotmac_services.sales_link -> dotmac_subscriptions.pages",
+    "dotmac_services.sessions_link -> dotmac_network_access",
+    "dotmac_services.sessions_link -> dotmac_network_access.logins",
+    "dotmac_services.sessions_link -> dotmac_network_access.models",
+    "dotmac_services.sessions_link -> dotmac_network_access.service",
+    "dotmac_services.sessions_link -> dotmac_network_access.settings",
+    "dotmac_services.sessions_link -> dotmac_usage.counting",
+    "dotmac_services.sessions_link -> dotmac_usage.jobs",
+    "dotmac_services.sites_link -> dotmac_network_inventory.models",
+    "dotmac_services.speed_link -> dotmac_subscriptions",
+    "dotmac_services.take_over_link -> dotmac_subscriptions.actions",
+    "dotmac_services.take_over_link -> dotmac_subscriptions.settings",
+    "dotmac_services.unlinked_link -> dotmac_network_access.models",
+    "dotmac_services.use_link -> dotmac_usage.counting",
+    "dotmac_services.use_link -> dotmac_usage_rating.periods",
+    "dotmac_services.visit_link -> dotmac_work_orders.sold",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.connections",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.copying",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.flows",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.planes",
+    "dotmac_subscriptions.agreements_link -> dotmac_commercial_agreements.contracts",
+    "dotmac_subscriptions.campaign_dates_link -> dotmac_customers.by_party",
+    "dotmac_subscriptions.campaign_dates_link -> dotmac_party.dates",
+    "dotmac_subscriptions.handover_file -> dotmac_imports.contracts",
+    "dotmac_subscriptions.handover_file -> dotmac_imports.kinds",
+    "dotmac_subscriptions.portal_add_ons -> dotmac_service_changes.settings",
+    "dotmac_support_flows.customers_link -> dotmac_customers",
+    "dotmac_surveys.customer_had_link -> dotmac_customers.standing",
+    "dotmac_surveys.party_link -> dotmac_party",
+    "dotmac_surveys.template_studio_link -> dotmac_template_studio.notices",
+    "dotmac_surveys.tickets_link -> dotmac_customers",
+    "dotmac_surveys.tickets_link -> dotmac_ticketing.service",
+    "dotmac_surveys.visits_link -> dotmac_work_orders.models",
+    "dotmac_tax.customer_had_link -> dotmac_customers.standing",
+    "dotmac_ticketing.campaign_dates_link -> dotmac_party.dates",
+    "dotmac_ticketing.chosen_link -> dotmac_workforce.assignment_rules",
+    "dotmac_ticketing.chosen_link -> dotmac_workforce.models",
+    "dotmac_ticketing.people_care_link -> dotmac_people",
+    "dotmac_ticketing.screens.portal -> dotmac_files.outsiders",
+    "dotmac_ticketing.screens.portal -> dotmac_files.own",
+    "dotmac_ticketing.screens.portal -> dotmac_portal",
+    "dotmac_work_orders.customer_link -> dotmac_customers",
+    "dotmac_work_orders.customer_link -> dotmac_customers.timeline",
+    "dotmac_work_orders.identity_paper_link -> dotmac_files.links",
+    "dotmac_work_orders.identity_paper_link -> dotmac_party.identity_captures",
+    "dotmac_work_orders.identity_paper_link -> dotmac_party.manifest",
+    "dotmac_work_orders.people_care_link -> dotmac_people",
+    "dotmac_work_orders.planning -> dotmac_workforce.assignment",
+    "dotmac_work_orders.planning -> dotmac_workforce.assignment_rules",
+    "dotmac_work_orders.planning -> dotmac_workforce.candidates",
+    "dotmac_work_orders.planning -> dotmac_workforce.conditions",
+    "dotmac_work_orders.planning -> dotmac_workforce.contracts",
+    "dotmac_work_orders.planning -> dotmac_workforce.models",
+    "dotmac_work_orders.planning -> dotmac_workforce.ports",
+    "dotmac_work_orders.their_work_feed -> dotmac_integration.connections",
+    "dotmac_work_orders.their_work_feed -> dotmac_integration.flows",
+    "dotmac_work_orders.their_work_feed -> dotmac_integration.mapping",
+    "dotmac_work_orders.ticket_link -> dotmac_customers",
+    "dotmac_work_orders.ticket_link -> dotmac_ticketing.models",
+    "dotmac_work_orders.visit_place_link -> dotmac_customers",
+    "dotmac_workforce.notices_link -> dotmac_template_studio.notices",
+]
+
+# Downward only; the only exceptions are named lines of links. Members of one layer are independent of
+# each other. On its own this would allow every downward pair, which is why the
+# independence contract above keeps all its members.
+[[tool.importlinter.contracts]]
+name = "Modules import downward only"
+id = "modules-layers"
+type = "layers"
+# A link's lines only, the same as in the list above.
+ignore_imports = [
+    # Links (``joins=``): written by scripts/module_edges.py --write.
+    "dotmac_assets.billing_link -> dotmac_billing.asset_sales",
+    "dotmac_assets.billing_link -> dotmac_billing.errors",
+    "dotmac_assets.billing_link -> dotmac_billing.invoice_draft",
+    "dotmac_assets.billing_link -> dotmac_billing.models",
+    "dotmac_assets.billing_link -> dotmac_billing.posting_store",
+    "dotmac_assets.escalation_link -> dotmac_operational_escalations",
+    "dotmac_document_rendering.files_link -> dotmac_files",
+    "dotmac_document_rendering.keeping_link -> dotmac_files",
+    "dotmac_document_rendering.keeping_link -> dotmac_files.holds",
+    "dotmac_document_rendering.keeping_link -> dotmac_files.references",
+    "dotmac_document_rendering.keeping_link -> dotmac_files.uses",
+    "dotmac_document_rendering.keeping_link -> dotmac_records",
+    "dotmac_files.bin -> dotmac_records",
+    "dotmac_files.connected_link -> dotmac_integration.live",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.cases",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.contracts",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.definitions",
+    "dotmac_inbox.escalation_link -> dotmac_operational_escalations.service",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.actions",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.contracts",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.lifecycle",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.links",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.models",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.screens.ports",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.screens.told",
+    "dotmac_inbox.ticket_link -> dotmac_ticketing.service",
+    "dotmac_integration.publishing_link -> dotmac_publishing.contracts",
+    "dotmac_integration.publishing_link -> dotmac_publishing.lifecycle",
+    "dotmac_integration.publishing_link -> dotmac_publishing.models",
+    "dotmac_integration.publishing_link -> dotmac_publishing.service",
+    "dotmac_integration.publishing_link -> dotmac_publishing.waiting",
+    "dotmac_inventory.purchase_link -> dotmac_procurement.contracts",
+    "dotmac_inventory.purchase_link -> dotmac_procurement.models",
+    "dotmac_inventory.purchase_link -> dotmac_procurement.ports",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.actions",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.contracts",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.lifecycle",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.links",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.models",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.ports",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.screens.points",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.screens.told",
+    "dotmac_network_assurance.ticket_link -> dotmac_ticketing.service",
+    "dotmac_network_assurance.ticket_visits -> dotmac_ticketing.models",
+    "dotmac_network_assurance.ticket_visits -> dotmac_ticketing.screens.points",
+    "dotmac_network_assurance.ticket_visits -> dotmac_work_orders.models",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.definitions",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.lifecycle",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.schemas",
+    "dotmac_network_assurance.visit_link -> dotmac_work_orders.service",
+    "dotmac_network_observability.telling -> dotmac_operational_escalations",
+    "dotmac_network_observability.telling -> dotmac_operational_escalations.ports",
+    "dotmac_payables.procurement_link -> dotmac_procurement",
+    "dotmac_payables.procurement_link -> dotmac_procurement.commitments",
+    "dotmac_payables.procurement_link -> dotmac_procurement.contracts",
+    "dotmac_payables.procurement_link -> dotmac_procurement.portal_let_in",
+    "dotmac_payables.procurement_link -> dotmac_procurement.ports",
+    "dotmac_payables.procurement_link -> dotmac_procurement.receiving",
+    "dotmac_people.workforce_leave -> dotmac_workforce.contracts",
+    "dotmac_people.workforce_leave -> dotmac_workforce.models",
+    "dotmac_people.workforce_leave -> dotmac_workforce.service",
+    "dotmac_referrals.billing_link -> dotmac_billing",
+    "dotmac_referrals.billing_link -> dotmac_billing.account_closing",
+    "dotmac_referrals.billing_link -> dotmac_billing.models",
+    "dotmac_reseller_management.month_link -> dotmac_billing.models",
+    "dotmac_reseller_management.month_link -> dotmac_sales.models",
+    "dotmac_reseller_management.sales_link -> dotmac_sales",
+    "dotmac_reseller_management.sales_link -> dotmac_sales.messages",
+    "dotmac_reseller_management.sales_link -> dotmac_sales.models",
+    "dotmac_service_changes.coverage_link -> dotmac_sales.coverage",
+    "dotmac_services.acceptance_bill_link -> dotmac_subscriptions.charged.charges",
+    "dotmac_services.acceptance_bill_link -> dotmac_subscriptions.models",
+    "dotmac_services.acceptance_project_link -> dotmac_projects.caught_up",
+    "dotmac_services.acceptance_project_link -> dotmac_sales.models",
+    "dotmac_services.acceptance_project_link -> dotmac_subscriptions.models",
+    "dotmac_services.acceptance_project_link -> dotmac_subscriptions.pages",
+    "dotmac_services.acceptance_visit_link -> dotmac_work_orders.caught_up",
+    "dotmac_services.addresses_link -> dotmac_ipam",
+    "dotmac_services.addresses_link -> dotmac_ipam.errors",
+    "dotmac_services.addresses_link -> dotmac_ipam.models",
+    "dotmac_services.collection_link -> dotmac_work_orders.records",
+    "dotmac_services.device_link -> dotmac_pon_access.models",
+    "dotmac_services.device_link -> dotmac_pon_access.service",
+    "dotmac_services.installed_link -> dotmac_subscriptions.charges",
+    "dotmac_services.installed_link -> dotmac_subscriptions.models",
+    "dotmac_services.ipam_customer_search_link -> dotmac_ipam",
+    "dotmac_services.move_hold_link -> dotmac_service_changes.models",
+    "dotmac_services.move_hold_link -> dotmac_service_changes.requests",
+    "dotmac_services.network_access_customer_search_link -> dotmac_network_access",
+    "dotmac_services.network_alarms_link -> dotmac_network_access.models",
+    "dotmac_services.network_alarms_link -> dotmac_network_control.settings",
+    "dotmac_services.network_link -> dotmac_network_access",
+    "dotmac_services.network_link -> dotmac_network_access.logins",
+    "dotmac_services.network_link -> dotmac_network_access.models",
+    "dotmac_services.network_link -> dotmac_network_access.service",
+    "dotmac_services.network_link -> dotmac_network_control.desired",
+    "dotmac_services.network_link -> dotmac_network_control.kinds",
+    "dotmac_services.network_link -> dotmac_network_control.models",
+    "dotmac_services.network_link -> dotmac_network_control.sections",
+    "dotmac_services.network_link -> dotmac_network_control.sending",
+    "dotmac_services.payers_link -> dotmac_billing",
+    "dotmac_services.payers_link -> dotmac_subscriptions.handover_checks",
+    "dotmac_services.payers_link -> dotmac_subscriptions.models",
+    "dotmac_services.payers_link -> dotmac_usage_rating.periods",
+    "dotmac_services.payers_link -> dotmac_usage_rating.unfinished",
+    "dotmac_services.pon_access_customer_search_link -> dotmac_pon_access",
+    "dotmac_services.sales_link -> dotmac_sales.handover",
+    "dotmac_services.sales_link -> dotmac_sales.models",
+    "dotmac_services.sales_link -> dotmac_subscriptions.models",
+    "dotmac_services.sales_link -> dotmac_subscriptions.pages",
+    "dotmac_services.sessions_link -> dotmac_network_access",
+    "dotmac_services.sessions_link -> dotmac_network_access.logins",
+    "dotmac_services.sessions_link -> dotmac_network_access.models",
+    "dotmac_services.sessions_link -> dotmac_network_access.service",
+    "dotmac_services.sessions_link -> dotmac_network_access.settings",
+    "dotmac_services.sessions_link -> dotmac_usage.counting",
+    "dotmac_services.sessions_link -> dotmac_usage.jobs",
+    "dotmac_services.sites_link -> dotmac_network_inventory.models",
+    "dotmac_services.speed_link -> dotmac_subscriptions",
+    "dotmac_services.take_over_link -> dotmac_subscriptions.actions",
+    "dotmac_services.take_over_link -> dotmac_subscriptions.settings",
+    "dotmac_services.unlinked_link -> dotmac_network_access.models",
+    "dotmac_services.use_link -> dotmac_usage.counting",
+    "dotmac_services.use_link -> dotmac_usage_rating.periods",
+    "dotmac_services.visit_link -> dotmac_work_orders.sold",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.connections",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.copying",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.flows",
+    "dotmac_staff_workspace.staff_feed.feed -> dotmac_integration.planes",
+    "dotmac_surveys.tickets_link -> dotmac_ticketing.service",
+    "dotmac_surveys.visits_link -> dotmac_work_orders.models",
+    "dotmac_tax.customer_had_link -> dotmac_customers.standing",
+    "dotmac_work_orders.ticket_link -> dotmac_ticketing.models",
+]
+layers = [
+    # Above money-flows: what asks it for charges (later Sales and Usage too).
+    "dotmac_sales | dotmac_subscriptions | dotmac_usage_rating",
+    # They ask money-flows too; services' links ask them.
+    "dotmac_collections | dotmac_service_changes",
+    # 8 flows, and the inbox's operations, which stand on the inbox.
+    "dotmac_money_flows | dotmac_support_flows | dotmac_inbox_operations",
+    # 6 business
+    "dotmac_accounting | dotmac_ai_operations | dotmac_analytics | dotmac_assets | dotmac_billing | dotmac_campaigns | dotmac_commercial_agreements | dotmac_compliance_reporting | dotmac_content | dotmac_deployment_control | dotmac_entitlement_allocation | dotmac_expenses | dotmac_fiber_plant | dotmac_fulfillment | dotmac_inbox | dotmac_inventory | dotmac_ipam | dotmac_learning | dotmac_licensing | dotmac_media_observations | dotmac_network_access | dotmac_network_assurance | dotmac_network_control | dotmac_network_inventory | dotmac_network_observability | dotmac_network_topology | dotmac_operational_escalations | dotmac_payables | dotmac_payments | dotmac_payroll | dotmac_performance | dotmac_pon_access | dotmac_procurement | dotmac_projects | dotmac_publishing | dotmac_qualification | dotmac_referrals | dotmac_release_catalog | dotmac_remote_access | dotmac_reseller_management | dotmac_response_obligations | dotmac_service_access_policy | dotmac_service_orders | dotmac_services | dotmac_sites | dotmac_support_access | dotmac_surveys | dotmac_ticketing | dotmac_usage | dotmac_web_analytics | dotmac_work_orders | dotmac_workflow_runtime",
+    # 5 shared records
+    "dotmac_banking | dotmac_customers | dotmac_documents | dotmac_people | dotmac_records | dotmac_tax | dotmac_workforce",
+    # 4 shared facts
+    "dotmac_fx_policy | dotmac_party | dotmac_positioning",
+    # 3 platform services
+    "dotmac_approvals | dotmac_platform_health | dotmac_portal | dotmac_reporting",
+    # 2 platform tools that may use level 1
+    "dotmac_application_directory | dotmac_brand_profiles | dotmac_delivery_resend | dotmac_forms | dotmac_imports | dotmac_integration | dotmac_template_studio",
+    # 1 single-job platform modules
+    "dotmac_auth_oidc | dotmac_config_layers | dotmac_device_cli | dotmac_document_rendering | dotmac_durable_timers | dotmac_files | dotmac_learning_bank_rules | dotmac_numbering | dotmac_posting_contracts | dotmac_settings_admin | dotmac_staff_workspace",
+    # 0
+    "dotmac_kernel | dotmac_ui",
 ]
 
 # The OIDC client is a PROTOCOL package: it speaks to an identity provider and
@@ -910,11 +1866,12 @@ forbidden_modules = ["dotmac_kernel", "app"]
 name = "Modules and connectors must not import money flows"
 type = "forbidden"
 source_modules = [
+    "dotmac_support_flows",
     "dotmac_deployment_foundation",
     "dotmac_kernel",
     "dotmac_ui",
     "dotmac_template_studio",
-    "dotmac_access_admin",
+    "dotmac_staff_workspace",
     "dotmac_ticketing",
     "dotmac_release_catalog",
     "dotmac_entitlement_allocation",
@@ -926,27 +1883,27 @@ source_modules = [
     "dotmac_brand_profiles",
     "dotmac_application_directory",
     "dotmac_files",
+    "dotmac_reporting",
+    "dotmac_portal",
     "dotmac_imports",
     "dotmac_approvals",
     "dotmac_numbering",
     "dotmac_people",
     "dotmac_customers",
-    "dotmac_service_catalog",
     "dotmac_qualification",
     "dotmac_services",
     "dotmac_usage",
-    "dotmac_usage_rating",
     "dotmac_service_access_policy",
     "dotmac_inbox_operations",
     "dotmac_workforce",
     "dotmac_fx_policy",
     "dotmac_service_orders",
     "dotmac_payments",
-    "dotmac_service_changes",
     "dotmac_operational_escalations",
     "dotmac_response_obligations",
     "dotmac_inventory",
     "dotmac_assets",
+    "dotmac_performance",
     "dotmac_ipam",
     "dotmac_network_inventory",
     "dotmac_network_observability",
@@ -959,8 +1916,6 @@ source_modules = [
     "dotmac_positioning",
     "dotmac_durable_timers",
     "dotmac_billing",
-    "dotmac_collections",
-    "dotmac_subscriptions",
     "dotmac_integration",
     "dotmac_media_observations",
     "dotmac_auth_oidc",
@@ -980,7 +1935,6 @@ source_modules = [
     "dotmac_banking",
     "dotmac_documents",
     "dotmac_expenses",
-    "dotmac_finance",
     "dotmac_inbox",
     "dotmac_party",
     "dotmac_payables",
@@ -996,21 +1950,66 @@ source_modules = [
     "dotmac_ai_operations",
     "dotmac_web_analytics",
     "dotmac_settings_admin",
-    "dotmac_sales",
     "dotmac_document_rendering",
     "dotmac_device_cli",
+    "dotmac_posting_contracts",
     "dotmac_config_layers",
     "dotmac_forms",
     "dotmac_workflow_runtime",
     "dotmac_fulfillment",
     "dotmac_learning",
     "dotmac_learning_bank_rules",
+    "dotmac_delivery_resend",
+    "dotmac_connector_flutterwave",
+    "dotmac_connector_freeradius",
+    "dotmac_connector_routeros",
+    "dotmac_connector_olt_cli",
+    "dotmac_connector_genieacs",
+    "dotmac_connector_linkedin",
+    "dotmac_connector_mono",
+    "dotmac_connector_remita",
+    "dotmac_connector_sub_accounting",
+    "dotmac_connector_traccar",
+    "dotmac_connector_app_feed",
+    "dotmac_connector_currency_api",
+    "dotmac_connector_fcm",
+    "dotmac_connector_map_tiles",
+    "dotmac_connector_model",
+    "dotmac_connector_oidc",
+    "dotmac_connector_s3",
+    "dotmac_connector_sentry",
+    "dotmac_connector_twilio",
+    "dotmac_connector_webchat",
+    "dotmac_connector_webhook",
+    "dotmac_connector_mailcow",
+    "dotmac_connector_google",
+    "dotmac_connector_snmp",
+    "dotmac_app_sync",
+    "dotmac_deploy_agent",
+    "dotmac_runner_transport",
+    "dotmac_runner_transport_github_actions",
+]
+ignore_imports = [
+    # Links (``joins=``): written by scripts/module_edges.py --write.
+    "dotmac_services.payers_link -> dotmac_usage_rating.periods",
+    "dotmac_services.payers_link -> dotmac_usage_rating.unfinished",
+    "dotmac_services.speed_link -> dotmac_subscriptions",
+    "dotmac_services.use_link -> dotmac_usage_rating.periods",
 ]
 forbidden_modules = ["dotmac_money_flows"]
 
 [[tool.importlinter.contracts]]
 name = "Connector plugins depend only on the integration SPI"
 type = "forbidden"
+# What a connector itself imports. What it reaches by a detour is computed by
+# scripts/module_edges.py (rule 6): every road that doesn't go through the
+# integrator, whose own front loads the kernel (D-1523).
+allow_indirect_imports = true
+# One named edge: the OLT connector speaks to the CLI knowledge package, and only
+# through its public top-level names (a submodule import is still refused).
+ignore_imports = [
+    "dotmac_connector_olt_cli.** -> dotmac_device_cli",
+]
 # The contract is named for connector PLUGINS, so its source list is the
 # defect whenever it names fewer than it claims (AGENTS.md rule 25: where a
 # guard's stated scope is broader than its configuration, the configuration is
@@ -1022,13 +2021,38 @@ source_modules = [
     "dotmac_connector_paystack",
     "dotmac_connector_nira",
     "dotmac_connector_smtp",
+    "dotmac_connector_flutterwave",
+    "dotmac_connector_freeradius",
+    "dotmac_connector_routeros",
+    "dotmac_connector_olt_cli",
+    "dotmac_connector_genieacs",
+    "dotmac_connector_linkedin",
+    "dotmac_connector_mono",
+    "dotmac_connector_remita",
+    "dotmac_connector_sub_accounting",
+    "dotmac_connector_traccar",
+    "dotmac_connector_app_feed",
+    "dotmac_connector_currency_api",
+    "dotmac_connector_fcm",
+    "dotmac_connector_map_tiles",
+    "dotmac_connector_model",
+    "dotmac_connector_oidc",
+    "dotmac_connector_s3",
+    "dotmac_connector_sentry",
+    "dotmac_connector_twilio",
+    "dotmac_connector_webchat",
+    "dotmac_connector_webhook",
+    "dotmac_connector_mailcow",
+    "dotmac_connector_google",
+    "dotmac_connector_snmp",
+    "dotmac_connector_meta_social",
 ]
 forbidden_modules = [
     "app",
     "dotmac_kernel",
     "dotmac_ui",
     "dotmac_template_studio",
-    "dotmac_access_admin",
+    "dotmac_staff_workspace",
     "dotmac_ticketing",
     "dotmac_release_catalog",
     "dotmac_entitlement_allocation",
@@ -1040,13 +2064,14 @@ forbidden_modules = [
     "dotmac_brand_profiles",
     "dotmac_application_directory",
     "dotmac_files",
+    "dotmac_reporting",
+    "dotmac_portal",
     "dotmac_imports",
     "dotmac_approvals",
     "dotmac_numbering",
     "dotmac_media_observations",
     "dotmac_people",
     "dotmac_customers",
-    "dotmac_service_catalog",
     "dotmac_qualification",
     "dotmac_services",
     "dotmac_usage",
@@ -1062,6 +2087,7 @@ forbidden_modules = [
     "dotmac_response_obligations",
     "dotmac_inventory",
     "dotmac_assets",
+    "dotmac_performance",
     "dotmac_ipam",
     "dotmac_network_inventory",
     "dotmac_network_observability",
@@ -1084,7 +2110,6 @@ forbidden_modules = [
     "dotmac_banking",
     "dotmac_documents",
     "dotmac_expenses",
-    "dotmac_finance",
     "dotmac_inbox",
     "dotmac_party",
     "dotmac_payables",
@@ -1108,6 +2133,20 @@ forbidden_modules = [
     "dotmac_learning",
     "dotmac_learning_bank_rules",
     "dotmac_money_flows",
+    "dotmac_support_flows",
+    "dotmac_campaigns",
+    "dotmac_referrals",
+    "dotmac_reseller_management",
+    "dotmac_web_analytics",
+    "dotmac_delivery_resend",
+    "dotmac_device_cli",
+    "dotmac_posting_contracts",
+    "dotmac_settings_admin",
+    "dotmac_deployment_foundation",
+    "dotmac_app_sync",
+    "dotmac_deploy_agent",
+    "dotmac_runner_transport",
+    "dotmac_runner_transport_github_actions",
 ]
 
 [[tool.importlinter.contracts]]
@@ -1115,10 +2154,8 @@ name = "Features are independent of each other"
 type = "independence"
 modules = [
     "app.features.tenants",
-    "app.features.auth",
     "app.features.parties",
     "app.features.rbac",
-    "app.features.presentation",
     "app.features.custom_fields",
     "app.features.licensing",
     "app.features.comms_operations",

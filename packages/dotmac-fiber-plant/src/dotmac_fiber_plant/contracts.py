@@ -16,6 +16,7 @@ class StructureKind(StrEnum):
     DUCT = "duct"
     MANHOLE = "manhole"
     BUILDING_ENTRY = "building_entry"
+    SPLITTER = "splitter"
     OTHER = "other"
 
 
@@ -25,6 +26,12 @@ class StrandState(StrEnum):
     CONNECTED = "connected"
     DAMAGED = "damaged"
     RETIRED = "retired"
+
+
+class PortUse(StrEnum):
+    FREE = "free"
+    RESERVED = "reserved"
+    USED = "used"
 
 
 class ChangeState(StrEnum):

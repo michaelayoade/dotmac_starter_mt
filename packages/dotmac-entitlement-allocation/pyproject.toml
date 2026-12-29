@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-entitlement-allocation"
-version = "0.1.0a7"
+version = "0.1.0a7+dev"
 description = "DotMac Entitlement Allocation — an immutable projection of what an activated contract entitles, validated against the product's manifest-declared capability catalogue (ADR-0006 M4)"
 authors = ["DotMac"]
 readme = "README.md"
@@ -46,8 +46,12 @@ python = ">=3.11,<3.14"
 # false positive in the separate comparator module that VERIFIES this
 # declaration, kernel PR #715, but nothing this manifest imports needs a104
 # to load.)
-dotmac-kernel = ">=0.1.0a100"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
 sqlalchemy = "^2.0"
+
+[tool.poetry.extras]
+entitlement_allocation_customers_had = ["dotmac-customers"]
 
 [build-system]
 requires = ["poetry-core"]

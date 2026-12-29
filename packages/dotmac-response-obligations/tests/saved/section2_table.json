@@ -1,0 +1,277 @@
+{
+ "source": "The table of design section 2 (target 24 hours), module rows: what the clock itself says. The report-level rows (a switch date, a week already filed) are decided by the report, not here.",
+ "policy": {
+  "code": "clock",
+  "subject_type": "ticket",
+  "match_order": [
+   "typed",
+   "priority",
+   "default"
+  ]
+ },
+ "stops": {
+  "waiting_on_customer": true,
+  "pending": true,
+  "on_hold": true
+ },
+ "targets": [
+  {
+   "match_kind": "default",
+   "hours": 24
+  }
+ ],
+ "cases": [
+  {
+   "name": "resolved after 30 hours, 10 of them waiting on the customer",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 10,
+     "op": "stop",
+     "code": "waiting_on_customer"
+    },
+    {
+     "h": 20,
+     "op": "stop",
+     "code": "open"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "MET",
+    "running_h": 20,
+    "within_24_running": true
+   }
+  },
+  {
+   "name": "same, but on pending",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 10,
+     "op": "stop",
+     "code": "pending"
+    },
+    {
+     "h": 20,
+     "op": "stop",
+     "code": "open"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "MET",
+    "running_h": 20,
+    "within_24_running": true
+   }
+  },
+  {
+   "name": "same, but on hold",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 10,
+     "op": "stop",
+     "code": "on_hold"
+    },
+    {
+     "h": 20,
+     "op": "stop",
+     "code": "open"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "MET",
+    "running_h": 20,
+    "within_24_running": true
+   }
+  },
+  {
+   "name": "closed at 30 hours straight from a wait that began at hour 20",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 20,
+     "op": "stop",
+     "code": "waiting_on_customer"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "MET",
+    "due_h": 34,
+    "running_h": 20,
+    "within_24_running": true
+   }
+  },
+  {
+   "name": "resolved at 20, reopened at 30, resolved again at 36",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 20,
+     "op": "finish"
+    },
+    {
+     "h": 30,
+     "op": "round"
+    },
+    {
+     "h": 36,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "MET",
+    "round": 2,
+    "running_h": 6,
+    "within_24_running": true,
+    "history": [
+     {
+      "round": 1,
+      "status": "MET"
+     },
+     {
+      "round": 2,
+      "status": "MET"
+     }
+    ]
+   }
+  },
+  {
+   "name": "last-mile rerun for 10 hours: our own work, the clock runs",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 10,
+     "op": "stop",
+     "code": "open:last-mile rerun"
+    },
+    {
+     "h": 20,
+     "op": "stop",
+     "code": "open"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "BREACHED",
+    "running_h": 30,
+    "within_24_running": false
+   }
+  },
+  {
+   "name": "site under construction for 10 hours: the clock runs",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 10,
+     "op": "stop",
+     "code": "open:site under construction"
+    },
+    {
+     "h": 20,
+     "op": "stop",
+     "code": "open"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "BREACHED",
+    "running_h": 30,
+    "within_24_running": false
+   }
+  },
+  {
+   "name": "resolved after 30 hours, no wait",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "BREACHED",
+    "running_h": 30,
+    "within_24_running": false
+   }
+  },
+  {
+   "name": "waiting after being late changes nothing",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 25,
+     "op": "run"
+    },
+    {
+     "h": 26,
+     "op": "stop",
+     "code": "waiting_on_customer"
+    },
+    {
+     "h": 36,
+     "op": "stop",
+     "code": "open"
+    },
+    {
+     "h": 40,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "BREACHED",
+    "due_h": 24,
+    "late": true,
+    "breach_observations": 1
+   }
+  }
+ ]
+}

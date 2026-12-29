@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# script-kind: one-time ends=2027-03-31 owner=billing-team
 """Read-only opening-rehearsal assembly drafter: identity mapping only.
 
 Drafts a *candidate* ``billing.opening.rehearsal.assembly.v1`` document (plus a

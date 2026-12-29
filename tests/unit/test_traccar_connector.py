@@ -108,7 +108,7 @@ def _position(**overrides: object) -> dict[str, object]:
 def test_manifest_is_an_exact_request_runtime_contract() -> None:
     plugin = _plugin(_authenticated(lambda request: httpx.Response(200, json={})))
     assert MANIFEST.connector_key == "traccar"
-    assert MANIFEST.version == __version__ == "0.1.0a1"
+    assert MANIFEST.version == __version__ == "0.1.0a2"
     assert plugin.modes == frozenset({ConnectorMode.REQUEST})
     assert MANIFEST.capability_ids == {
         HEALTH_CAPABILITY_ID,
@@ -138,6 +138,9 @@ def test_manifest_claims_every_reviewed_owner_contract_digest() -> None:
         ),
         HISTORY_CAPABILITY_ID: (
             "028f65a0b79dc81309e0fa794d74d3d1ab7ee70f0ac5cebd23148a3d08802cbb"
+        ),
+        "vehicle.tracking.positions.v1": (
+            "35c4915151009199ca8631457f6cb18c9955a85ffd0464e232efb940c59a7300"
         ),
     }
     assert dict(CONTRACT_DIGESTS) == expected

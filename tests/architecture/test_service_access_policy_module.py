@@ -15,6 +15,7 @@ from dotmac_service_access_policy.manifest import module
 
 ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = ROOT / "migrations/versions/sap_0001_access_policy.py"
+LINKS = ROOT / "migrations/versions/sap_0003_plan_policy_link.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -26,10 +27,7 @@ def test_manifest_and_secure_plane_are_exact() -> None:
         module.migration_prefix,
         module.db_schema,
     ) == ("service_access_policy", "serviceaccess", "sap", "mod_serviceaccess")
-    assert tuple(module.tables) == (
-        "service_access_inputs",
-        "desired_access_decisions",
-    )
+    assert tuple(module.tables) == ("plan_policy_links",)
     assert tuple(module.platform_tables) == ()
     for name in module.tables:
         table = models.metadata_table(name)
@@ -98,12 +96,15 @@ def test_root_migration_declares_the_whole_forced_rls_plane() -> None:
     assert ast.literal_eval(assigned["down_revision"]) is None
     assert ast.literal_eval(assigned["branch_labels"]) == ("service_access_policy",)
     assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires)
-    for table in module.tables:
-        qualified = f"mod_serviceaccess.{table}"
-        assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source
-        assert f"{qualified} FORCE ROW LEVEL SECURITY" in source
-        assert f"CREATE POLICY {table}_tenant_isolation" in source
-        assert f"ON {qualified} TO app_user" in source
+    links = LINKS.read_text(encoding="utf-8")
+    assert tuple(module.tables) == ("plan_policy_links",)
+    for statement in (
+        "ENABLE ROW LEVEL SECURITY",
+        "FORCE ROW LEVEL SECURITY",
+        "CREATE POLICY plan_policy_links_tenant_isolation",
+        "TO app_user",
+    ):
+        assert statement in links
 
 
 def test_lineage_passes_the_composed_migration_gate() -> None:

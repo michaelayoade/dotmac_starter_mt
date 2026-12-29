@@ -10,12 +10,15 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 
+from tests.past_the_orm import write_past_the_orm
+
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
 VERSIONS = (
     ROOT / "packages/dotmac-usage-rating/src/dotmac_usage_rating/migrations/versions"
 )
-TABLES = ("rating_rules", "rated_usage_obligations")
+CUSTOMERS = ROOT / "packages/dotmac-customers/src/dotmac_customers/migrations/versions"
+TABLES = ("rating_rules", "rated_usage_obligations", "usage_months")
 
 
 def _url(base: str, database: str, user: str | None = None) -> str:
@@ -51,7 +54,7 @@ def migrated() -> Iterator[tuple[str, str]]:
 
         cfg = Config(str(ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(ROOT / "alembic"))
-        cfg.set_main_option("version_locations", f"{KERNEL} {VERSIONS}")
+        cfg.set_main_option("version_locations", f"{KERNEL} {CUSTOMERS} {VERSIONS}")
         os.environ["MIGRATION_DATABASE_URL"] = admin
         command.upgrade(cfg, "heads")
         yield admin, _url(superuser, name, "app_user")
@@ -82,7 +85,8 @@ def test_all_rating_rows_are_cross_tenant_isolated(migrated: tuple[str, str]) ->
                 ),
                 {"id": tenant, "slug": f"ur-{index}"},
             )
-            connection.execute(
+            write_past_the_orm(
+                connection,
                 text(
                     "INSERT INTO mod_usage_rate.rating_rules "
                     "(id, tenant_id, code, meter_code, unit, unit_price, currency, "
@@ -107,6 +111,16 @@ def test_all_rating_rows_are_cross_tenant_isolated(migrated: tuple[str, str]) ->
                     "service": f"service-{index}",
                     "rule": rule,
                 },
+            )
+            write_past_the_orm(
+                connection,
+                text(
+                    "INSERT INTO mod_usage_rate.usage_months (id, tenant_id, "
+                    "service_id, period_start, state, uncharged) VALUES "
+                    "(gen_random_uuid(), :tenant, gen_random_uuid(), "
+                    "current_date, 'not_read', true)"
+                ),
+                {"tenant": tenant},
             )
     admin.dispose()
     app = create_engine(app_url)

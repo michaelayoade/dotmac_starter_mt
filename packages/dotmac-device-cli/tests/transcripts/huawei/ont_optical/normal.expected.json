@@ -1,0 +1,21 @@
+{
+  "result": {
+    "status": "ok",
+    "value": {
+      "kind": "OpticalLevels",
+      "ref": "0/2/1 0",
+      "rx_dbm": -20.13,
+      "tx_dbm": 2.41,
+      "olt_rx_dbm": -21.55,
+      "temperature_c": 42.0
+    }
+  },
+  "sent": [
+    "config\n",
+    "interface gpon 0/2\n",
+    "{command}\n",
+    "quit\n",
+    "quit\n"
+  ],
+  "final_state": "privileged"
+}

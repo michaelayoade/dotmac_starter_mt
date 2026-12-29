@@ -31,7 +31,7 @@
                     {{ action_buttons(
                         detail_url="/admin/parties/" ~ party.id,
                         edit_url="/admin/parties/" ~ party.id ~ "/edit",
-                        delete_url="/admin/parties/" ~ party.id ~ "/delete",
+                        delete_url="/admin/parties/" ~ party.id ~ "/delete?seen=" ~ seen_of[party.id],
                         delete_confirm="Delete this party? This action cannot be undone."
                     ) }}
                 </td>

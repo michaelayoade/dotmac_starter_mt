@@ -53,8 +53,14 @@ from uuid import UUID
 from dotmac_kernel.deps import get_db, require_capability, require_tenant
 from dotmac_kernel.exceptions import BadRequestError, ConflictError
 from dotmac_kernel.models import Tenant
+from dotmac_kernel.record_versions import (
+    require_same,
+    require_seen,
+    row_version,
+    stamp,
+)
 from dotmac_kernel.templating import render
-from dotmac_kernel.web_deps import require_web_auth
+from dotmac_kernel.web_deps import require_web_auth, require_web_permission
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
@@ -68,15 +74,23 @@ from app.features.custom_fields.schemas import CustomFieldCreate, CustomFieldUpd
 router = APIRouter(
     prefix="/admin/custom-fields",
     tags=["web"],
-    # Same capability gate as the JSON API — one feature, one entitlement
-    # decision, both surfaces. NOTE: this also gates the values-panel
-    # FRAGMENT that `templates/admin/parties/detail.html` htmx-loads, so an
-    # un-entitled tenant gets a 403 where the panel would render. Harmless
-    # today (every existing tenant is backfilled), but the fragment needs
-    # the same optional-slot treatment `enabled_features` already gives a
-    # disabled feature before any tenant is genuinely un-entitled.
-    dependencies=[Depends(require_capability("custom_fields.use"))],
 )
+# A person's values panel asks the party module's right: mounted by ``link.py``,
+# only where that module is.
+person_router = APIRouter(
+    prefix="/admin/custom-fields",
+    tags=["web"],
+)
+# As the JSON API: only making a new definition asks the licence.
+_NEW = [Depends(require_capability("custom_fields.use"))]
+
+# The definitions are the field designer's; a person's values are that person's
+# record: each route names which.
+_DEFINE = [Depends(require_web_permission("custom_fields.manage"))]
+_PERSON_READ = [Depends(require_web_permission("party.see_all"))]
+_PERSON_CHANGE = [
+    Depends(require_web_permission("parties.party.change", "party.see_all"))
+]
 
 _PARTY_ENTITY_TYPE = "party"
 
@@ -95,7 +109,7 @@ def _field_errors(exc: ValidationError) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-@router.get("")
+@router.get("", dependencies=_DEFINE)
 def index(
     request: Request,
     entity_type: str | None = None,
@@ -116,6 +130,8 @@ def index(
         "entity_types": entity_types,
         "selected_entity_type": selected or "",
         "definitions": definitions,
+        # each deactivate button carries the version this list showed
+        "seen_of": {item.id: row_version(item) for item in definitions},
     }
     if request.headers.get("HX-Request"):
         return render(request, "admin/custom_fields/_table.html", context)
@@ -284,12 +300,13 @@ def _render_form(
             "field_types": [t.value for t in CustomFieldType],
             "errors": errors or {},
             "form": form,
+            "seen": row_version(field) if field is not None else "",
         },
         status_code=status_code,
     )
 
 
-@router.get("/create")
+@router.get("/create", dependencies=[*_NEW, *_DEFINE])
 def create_form(
     request: Request,
     entity_type: str | None = None,
@@ -300,14 +317,21 @@ def create_form(
     return _render_form(request, mode="create", entity_type=entity_type)
 
 
-@router.post("", response_model=None)
-async def create_submit(
+async def _read_form(request: Request) -> FormData:
+    """Read the form in a dependency so the handler itself can be a plain `def`
+    (run in a worker thread) and never block the event loop on database work."""
+    return await request.form()
+
+
+@router.post("", response_model=None, dependencies=[*_NEW, *_DEFINE])
+def create_submit(
     request: Request,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse | RedirectResponse:
-    form_data = await request.form()
+    form_data = request_form
     view = _form_view(form_data)
     raw = _raw_from_form(view)
     try:
@@ -330,7 +354,7 @@ async def create_submit(
     return response
 
 
-@router.get("/{field_id}/edit")
+@router.get("/{field_id}/edit", dependencies=_DEFINE)
 def edit_form(
     request: Request,
     field_id: UUID,
@@ -342,22 +366,29 @@ def edit_form(
     return _render_form(request, mode="edit", field=field)
 
 
-@router.post("/{field_id}/edit", response_model=None)
-async def edit_submit(
+@router.post("/{field_id}/edit", response_model=None, dependencies=_DEFINE)
+def edit_submit(
     request: Request,
     field_id: UUID,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse | RedirectResponse:
     field = custom_fields_service.get_field(db, tenant.id, field_id)
-    form_data = await request.form()
+    form_data = request_form
     view = _form_view(form_data)
     raw = _raw_from_form(view)
     # entity_type/field_code are immutable (service.update_field's docstring)
     # — never even acceptable input on this route, not just silently dropped.
     raw.pop("entity_type", None)
     raw.pop("field_code", None)
+    try:
+        require_seen(db, field, str(form_data.get("seen", "")))
+    except ConflictError as exc:
+        return _render_form(
+            request, mode="edit", field=field, errors={"_form": str(exc)}, form=view
+        )
     try:
         payload = CustomFieldUpdate(**raw)
     except ValidationError as exc:
@@ -380,7 +411,7 @@ async def edit_submit(
     return response
 
 
-@router.post("/{field_id}/deactivate", response_model=None)
+@router.post("/{field_id}/deactivate", response_model=None, dependencies=_DEFINE)
 def deactivate(
     request: Request,
     field_id: UUID,
@@ -388,6 +419,11 @@ def deactivate(
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
 ) -> RedirectResponse:
+    require_seen(
+        db,
+        custom_fields_service.get_field(db, tenant.id, field_id),
+        request.query_params.get("seen", ""),
+    )
     field = custom_fields_service.deactivate_field(db, tenant.id, field_id)
     redirect_url = f"/admin/custom-fields?entity_type={field.entity_type}"
     response = RedirectResponse(url=redirect_url, status_code=302)
@@ -466,13 +502,19 @@ def _render_values_panel(
             "definitions_form": definitions_form,
             "definitions_detail": definitions_detail,
             "values": values,
+            # what is stored now, not what was typed
+            "seen": stamp(
+                custom_fields_service.get_values(
+                    db, tenant.id, _PARTY_ENTITY_TYPE, party_id
+                )
+            ),
             "errors": errors or {},
         },
         status_code=status_code,
     )
 
 
-@router.get("/party/{party_id}/values-panel")
+@person_router.get("/party/{party_id}/values-panel", dependencies=_PERSON_READ)
 def party_values_panel(
     request: Request,
     party_id: UUID,
@@ -508,13 +550,18 @@ def party_values_panel(
     )
 
 
-@router.post("/party/{party_id}/values-panel", response_model=None)
-async def party_values_panel_submit(
+@person_router.post(
+    "/party/{party_id}/values-panel",
+    response_model=None,
+    dependencies=_PERSON_CHANGE,
+)
+def party_values_panel_submit(
     request: Request,
     party_id: UUID,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse:
     # Only `show_in_form` fields are ever extracted from the submitted form
     # data below — a field hidden from the form (`show_in_form=False`) has
@@ -525,14 +572,17 @@ async def party_values_panel_submit(
     definitions_form = custom_fields_service.list_for_entity(
         db, tenant.id, _PARTY_ENTITY_TYPE, visible_in="form"
     )
-    form_data = await request.form()
+    form_data = request_form
     submitted_values = _values_from_form(form_data, definitions_form)
 
     try:
+        row = custom_fields_service.values_row(db, _PARTY_ENTITY_TYPE, party_id)
+        db.refresh(row, with_for_update=True)
+        require_same(stamp(dict(row.custom_fields or {})), str(form_data.get("seen")))
         updated = custom_fields_service.set_values(
             db, tenant.id, _PARTY_ENTITY_TYPE, party_id, submitted_values
         )
-    except BadRequestError as exc:
+    except (BadRequestError, ConflictError) as exc:
         # Re-render with what the admin submitted (not the pre-existing
         # stored values) so a validation failure doesn't silently discard
         # their edits — same "re-render, don't redirect" convention as every
@@ -575,4 +625,4 @@ async def party_values_panel_submit(
     )
 
 
-__all__ = ["router"]
+__all__ = ["person_router", "router"]

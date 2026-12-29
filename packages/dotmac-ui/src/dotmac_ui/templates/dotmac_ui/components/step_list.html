@@ -1,0 +1,21 @@
+{# Step indicator. Drawing only.
+   step_list(steps, words)
+   steps: mappings {label, state, href}; state is done, current or upcoming (anything else is upcoming);
+   href (optional) makes a finished step a link back to it.
+   words: steps (the list's label), done, current, upcoming (read out beside each step, so state is
+   never colour alone). The current step carries aria-current="step". #}
+{% macro step_list(steps, words) -%}
+<nav aria-label="{{ words.steps }}">
+<ol class="dmui-steps">
+{%- for step in steps %}
+{%- set state = step.state if (step.state is defined and step.state in ("done", "current", "upcoming")) else "upcoming" %}
+<li class="dmui-step dmui-step--{{ state }}"{% if state == "current" %} aria-current="step"{% endif %}>
+<span class="dmui-step__number" aria-hidden="true">{{ loop.index }}</span>
+{%- if state == "done" and step.href is defined and step.href %}<a class="dmui-step__link" href="{{ step.href }}"><span class="dmui-step__label">{{ step.label }}</span></a>
+{%- else %}<span class="dmui-step__label">{{ step.label }}</span>{% endif %}
+<span class="dmui-step__state">{{ words[state] }}</span>
+</li>
+{%- endfor %}
+</ol>
+</nav>
+{%- endmacro %}

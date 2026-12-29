@@ -7,6 +7,7 @@ traits needed for threading and message identity.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
@@ -133,11 +134,28 @@ def registered_channels() -> tuple[ChannelSpec, ...]:
     return tuple(_REGISTRY[code] for code in sorted(_REGISTRY))
 
 
+_FALLBACK: list[Callable[[str], ChannelSpec | None]] = []
+
+
+def install_channel_fallback(find: Callable[[str], ChannelSpec | None]) -> None:
+    """Asked for a code nothing registered: a connector's channel, say.
+
+    The registry and this fallback belong to the process. A second, different
+    function is refused; a second application that gives the same one is not
+    noticed, so this does not itself keep a process to one assembly."""
+    if _FALLBACK and _FALLBACK[0] is not find:
+        raise RuntimeError("a process holds one assembly: the channels are fixed")
+    _FALLBACK[:] = [find]
+
+
 def channel_spec(code: str | None) -> ChannelSpec:
     normalized = (code or "").strip().lower()
     try:
         return _REGISTRY[normalized]
     except KeyError:
+        for find in _FALLBACK:
+            if (spec := find(normalized)) is not None:
+                return spec  # not kept: a connector may be switched off
         known = ", ".join(sorted(_REGISTRY)) or "(none declared)"
         raise UnknownChannelError(
             f"channel {code!r} is not declared. Declared channels: {known}. "
@@ -148,6 +166,7 @@ def channel_spec(code: str | None) -> ChannelSpec:
 def reset_channel_registry_for_tests() -> None:
     """Clear declarations. Test support only; runtime deregistration is absent."""
     _REGISTRY.clear()
+    _FALLBACK.clear()
 
 
 __all__ = [

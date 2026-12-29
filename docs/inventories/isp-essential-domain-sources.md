@@ -35,6 +35,8 @@ account identity/profile plus explicit Party-role references.
 
 ## 2. Service Catalog — Sub first
 
+*27 December 2026: retired (ADR 0058, amended). The text below is the dated source audit; no extraction or cutover is owed.*
+
 Sub proves plan-family publication and technical access/service attributes but
 stores them beside commercial offers and subscriptions.
 

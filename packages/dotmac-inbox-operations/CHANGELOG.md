@@ -1,5 +1,22 @@
 # Changelog — dotmac-inbox-operations
 
+## Own availability is listed (unreleased, not tested)
+
+- D-1825: who may see only their own availability got an error instead of the
+  list.
+
+## An agent sees their own availability (unreleased, not tested)
+
+- D-1870: the own condition read `viewer.id`; without the manage right every press and list of presence ended in an error.
+
+## Inbox is asked at its front door (unreleased, not tested)
+
+- No reading of inbox's table and no import past its door. No behaviour change.
+
+## Staff are asked of people (unreleased, not tested)
+
+- Same rows as before; the staff table is no longer read here.
+
 ## 0.1.0a5 — 2026-08-23 (unreleased)
 
 - Makes agent availability an explicit choice with four states — AVAILABLE,

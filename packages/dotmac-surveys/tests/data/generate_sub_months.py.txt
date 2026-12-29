@@ -1,0 +1,89 @@
+"""Run today's Sub CSAT report code over the made-up rating cases and save the
+monthly figures it gives. Read-only use of the Sub checkout:
+
+    cd <sub checkout>; PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. \
+      DATABASE_URL=sqlite:// SUB_CASES_IN=<rating_cases.json> \
+      SUB_CASES_OUT=<sub_months.json> <sub venv>/bin/python <this file as .py>
+
+It builds only Sub's ``support_csat_requests`` table in memory (SQLite) and
+calls Sub's own ``report_summary`` and ``report_trend``; nothing is written in
+the checkout.
+Sub's CSAT table knows two sources (ticket, conversation) and no withdrawn
+state, so work-order rows and withdrawn rows are not loaded: they are not in
+today's report either. Months are cut from resolution_at the way
+``report_summary`` filters it (``resolution_at >= from`` and ``< to``); the
+daily ``report_trend`` points (grouped by ``date(resolution_at)``) are saved too.
+"""
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from datetime import datetime
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.models.csat import SupportCsatRequest
+from app.services.support_csat import CsatReportQuery, report_summary, report_trend
+
+IN, OUT = os.environ["SUB_CASES_IN"], os.environ["SUB_CASES_OUT"]
+SOURCE = {"ticket": "support_ticket", "conversation": "inbox_conversation"}
+STATUS = {"completed": "submitted", "pending": "pending", "expired": "expired"}
+
+
+def when(value):
+    return datetime.fromisoformat(value) if value else None
+
+
+def main():
+    engine = create_engine("sqlite://")
+    SupportCsatRequest.__table__.create(engine)
+    db_session = Session(engine)
+    cases = json.load(open(IN))
+    for row in cases["requests"]:
+        if row["source"] not in SOURCE or row["state"] not in STATUS:
+            continue
+        db_session.add(
+            SupportCsatRequest(
+                id=uuid.UUID(row["invitation_id"]),
+                source_type=SOURCE[row["source"]],
+                source_id=uuid.uuid5(uuid.NAMESPACE_URL, row["subject_id"]),
+                resolution_cycle_key=row["cycle_key"],
+                status=STATUS[row["state"]],
+                rating=row["rating"],
+                resolution_at=when(row["finished_at"]),
+                requested_at=when(row["asked_at"]),
+                submitted_at=when(row["answered_at"]),
+            )
+        )
+    db_session.flush()
+    months = {}
+    for month in ("2026-01", "2026-02", "2026-03"):
+        year, number = map(int, month.split("-"))
+        start = datetime.fromisoformat(f"{month}-01T00:00:00+00:00")
+        end = datetime.fromisoformat(
+            f"{year + (number == 12)}-{(number % 12) + 1:02d}-01T00:00:00+00:00"
+        )
+        s = report_summary(db_session, CsatReportQuery(date_from=start, date_to=end))
+        months[month] = {
+            "asked": s.total,
+            "answered": s.submitted,
+            "average": None if s.average_rating is None else str(s.average_rating),
+            "positive": s.positive_count,
+            "positive_percent": None
+            if s.positive_percentage is None
+            else str(s.positive_percentage),
+            "response_rate": None if s.response_rate is None else str(s.response_rate),
+        }
+    days = [
+        {"period": p.period, "asked": p.requested, "answered": p.submitted,
+         "positive": p.positive,
+         "average": None if p.average_rating is None else str(p.average_rating)}
+        for p in report_trend(db_session, CsatReportQuery(status=None))
+    ]
+    json.dump({"months": months, "days": days}, open(OUT, "w"), indent=1, sort_keys=True)
+
+
+if __name__ == "__main__":
+    main()

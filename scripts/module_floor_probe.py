@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# script-kind: developer-check
 """Installed tagged-source floor evidence. Registry wheel identity is separate.
 
 Run by the hosted floor lane with python -I. Unit doubles exercise classification

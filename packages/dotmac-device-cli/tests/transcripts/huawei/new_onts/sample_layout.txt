@@ -1,0 +1,29 @@
+{command}
+  { <cr>||<K> }:
+
+  In port 0/2/1, the total of ONTs that are found: 2
+   ----------------------------------------------------------------------------
+   Number              : 1
+   F/S/P               : 0/2/1
+   Ont SN              : 4857544300000001 (HWTC-00000001)
+   Loid                :
+   VendorID            : HWTC
+   Ont Version         : 168D.A
+   Ont SoftwareVersion : V5R020C00S115
+   Ont EquipmentID     : EG8145V5
+   Ont autofind time   : 2024-01-01 10:00:00+00:00
+   ----------------------------------------------------------------------------
+   Number              : 2
+   F/S/P               : 0/2/1
+   Ont SN              : 4857544300000002 (HWTC-00000002)
+   Loid                :
+   VendorID            : HWTC
+   Ont Version         : 168D.A
+   Ont SoftwareVersion : V5R020C00S115
+   Ont EquipmentID     : EG8145V5
+   Ont MAC             : 00-00-5E-00-53-01
+   Ont Equipment SN    : SYNTHETIC0002
+   Ont autofind time   : 2024-01-01 10:00:00+00:00
+   ----------------------------------------------------------------------------
+
+lab-olt#

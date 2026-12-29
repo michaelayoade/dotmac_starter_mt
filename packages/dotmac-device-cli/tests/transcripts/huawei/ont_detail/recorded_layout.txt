@@ -1,0 +1,16 @@
+{command}
+  F/S/P                   : 0/2/1
+  ONT-ID                  : 0
+  Control flag            : active
+  Run state               : offline
+  Config state            : initial
+  Match state             : initial
+  SN                      : 4857544300000001 (HWTC-00000001)
+  ONT distance(m)         : -
+  Description             : CUSTOMER_01_zone_Zone_1_authd_20240101
+  Last down cause         : -
+---- More ( Press 'Q' to break ) ----[37D                                     [37D  Last up time            : -
+  Last down time          : -
+  Last dying gasp time    : -
+
+lab-olt#

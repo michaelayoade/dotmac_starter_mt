@@ -70,17 +70,23 @@ to reset, so there is no reset that can be skipped.
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import re
 import threading
+import weakref
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from sqlalchemy import Connection, Engine, create_engine, event, text
 from sqlalchemy.engine import NestedTransaction, RootTransaction
 from sqlalchemy.orm import Session, SessionTransaction, sessionmaker
+from sqlalchemy.pool import NullPool
+
+from dotmac_kernel.recycle_bin import SHOW_DELETED
 
 if TYPE_CHECKING:
     from dotmac_kernel.identity_provisioning import IdentityProvisioningAssemblyV1
@@ -89,11 +95,16 @@ __all__ = [
     "CANONICAL_TENANT_SETTING",
     "DatabaseRuntime",
     "NoDatabaseRuntimeError",
+    "RequestCommitError",
     "RuntimeBindingError",
     "TenantLookup",
+    "abort_request_session",
     "bind_database_runtime",
+    "commit_request_session",
     "resolve_database_runtime",
 ]
+
+_log = logging.getLogger(__name__)
 
 #: The one Postgres setting every composed module's RLS policy reads, via
 #: `public.app_current_tenant_id()`. Not a knob — see the module docstring.
@@ -111,6 +122,214 @@ TenantLookup = Callable[[Session, str], "tuple[Any, Any]"]
 _SETTING_NAME = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
 
 
+class RequestCommitError(RuntimeError):
+    """A request session's commit failed earlier and another dependency hid it.
+
+    Raised at the end of the request so the kernel never commits a second time
+    over a transaction it already failed to commit.
+    """
+
+
+class _RequestState(Enum):
+    OPEN = "open"
+    COMMITTING = "committing"
+    COMMITTED = "committed"
+    FAILED = "failed"
+    ABORTED = "aborted"
+
+
+class _RequestBoundary:
+    """The commit state of ONE request session (private).
+
+    The boundary holds NO reference to its session: every method takes the
+    session as an argument, so a registry entry that is missed can never keep a
+    session alive.
+
+    `commit_for_response` commits the SAME root transaction exactly once and
+    runs no statement, begin, refresh, expire or re-prime first: an app's own
+    `before_commit` guard compares that transaction, its connection and its
+    tenant setting, and may refuse.
+
+    While a commit runs (`COMMITTING`) only the committing thread may touch or
+    close the session. Any other close request is recorded and carried out by
+    that thread when the commit ends, so a cancelled request can never close a
+    session underneath a running commit. The lock guards only the state fields
+    and is never held while the database works.
+    """
+
+    __slots__ = (
+        "state",
+        "finished",
+        "close_requested",
+        "rollback_requested",
+        "late_flush",
+        "_lock",
+        "__weakref__",
+    )
+
+    def __init__(self) -> None:
+        self.state = _RequestState.OPEN
+        self.finished = False
+        self.close_requested = False
+        self.rollback_requested = False
+        self.late_flush = False
+        self._lock = threading.Lock()
+
+    def accepts_tenant(self) -> bool:
+        """May a new root transaction still be given the request's tenant?"""
+        return not self.finished and self.state in (
+            _RequestState.OPEN,
+            _RequestState.COMMITTED,
+        )
+
+    def commit_for_response(self, db: Session) -> bool:
+        """Commit once; returns False (and does nothing) unless still `OPEN`."""
+        with self._lock:
+            if self.state is not _RequestState.OPEN or self.finished:
+                return False
+            self.state = _RequestState.COMMITTING
+        previous = db.expire_on_commit
+        # Loaded values stay readable for code that runs after the answer
+        # (middleware, background tasks): touching an expired attribute there
+        # would start a new transaction.
+        db.expire_on_commit = False
+        failed = False
+        try:
+            db.commit()
+        except BaseException:
+            failed = True
+            # This thread owns the session: release the transaction and its locks
+            # now, whether or not anyone is left to run the dependency's exit.
+            with contextlib.suppress(Exception):
+                db.rollback()
+            raise
+        finally:
+            db.expire_on_commit = previous
+            self._commit_ended(db, failed=failed)
+        return True
+
+    def _commit_ended(self, db: Session, *, failed: bool) -> None:
+        with self._lock:
+            self.state = _RequestState.FAILED if failed else _RequestState.COMMITTED
+            handed_over = self.close_requested
+            if handed_over:
+                self.finished = True
+        if handed_over:
+            # A close was requested while this thread was committing: it is
+            # carried out here, by the one thread allowed to touch the session.
+            try:
+                if failed or self.rollback_requested:
+                    db.rollback()
+            finally:
+                db.close()
+        elif not failed and isinstance(db, Session):
+            event.listen(db, "after_flush", self._note_late_flush)
+
+    def _note_late_flush(self, *_: Any) -> None:
+        self.late_flush = True
+
+    def abort(self) -> None:
+        with self._lock:
+            if self.state is _RequestState.OPEN:
+                self.state = _RequestState.ABORTED
+
+    def finish(self, db: Session) -> None:
+        """End of the request, no exception in flight."""
+        with self._lock:
+            state = self.state
+        if state is _RequestState.OPEN:
+            self.commit_for_response(db)
+        elif state is _RequestState.COMMITTED:
+            if db.in_transaction():
+                if self.late_flush or db.new or db.dirty or db.deleted:
+                    _log.warning(
+                        "request session wrote after its response commit; "
+                        "committed at the end of the request, with no promise "
+                        "to the client"
+                    )
+                db.commit()
+        elif state is _RequestState.FAILED:
+            db.rollback()
+            raise RequestCommitError("the request session commit failed earlier")
+        elif state is _RequestState.ABORTED:
+            db.rollback()
+        # COMMITTING: another thread owns the session; it closes it.
+
+    def release(self, db: Session, *, rollback: bool) -> None:
+        """Roll back if asked, then close, unless a commit is running; then the
+        committing thread does it."""
+        with self._lock:
+            if self.state is _RequestState.COMMITTING:
+                self.close_requested = True
+                self.rollback_requested = self.rollback_requested or rollback
+                return
+            self.finished = True
+        try:
+            if rollback:
+                db.rollback()
+        finally:
+            db.close()
+
+
+_boundaries: weakref.WeakKeyDictionary[Session, _RequestBoundary] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _boundary_of(db: object) -> _RequestBoundary | None:
+    try:
+        return _boundaries.get(cast(Session, db))
+    except TypeError:  # not a weak-referenceable session (a test double)
+        return None
+
+
+def request_session_state(db: object) -> str | None:
+    """The commit state of a kernel request session, or None when it is not (or
+    no longer) one. For the web adapter's sharing rule."""
+    boundary = _boundary_of(db)
+    return None if boundary is None else boundary.state.value
+
+
+def commit_request_session(db: Session) -> None:
+    """Commit a kernel request session for the response, once.
+
+    Does nothing unless the session is still open: a closed or already
+    committed session (a scope mix-up, a late call) is left alone.
+    """
+    boundary = _boundary_of(db)
+    if boundary is not None:
+        boundary.commit_for_response(db)
+
+
+def abort_request_session(db: Session) -> None:
+    """Mark a kernel request session as ended by an error (no commit later)."""
+    boundary = _boundary_of(db)
+    if boundary is not None:
+        boundary.abort()
+
+
+def _boundary_session(
+    db: Session, prime: Callable[[_RequestBoundary], None] | None = None
+) -> Generator[Session, None, None]:
+    """The request boundary around a session the caller just made."""
+    boundary = _RequestBoundary()
+    _boundaries[db] = boundary
+    rollback = False
+    try:
+        if prime is not None:
+            prime(boundary)
+        yield db
+        boundary.finish(db)
+    except BaseException as exc:
+        boundary.abort()
+        rollback = isinstance(exc, Exception)
+        raise
+    finally:
+        # Gone from the registry before anything that can fail.
+        _boundaries.pop(db, None)
+        boundary.release(db, rollback=rollback)
+
+
 class _TransactionMode(Enum):
     """One of the two per-transaction PostgreSQL isolation modes this
     runtime knows how to apply. Deliberately NOT a general execution-options
@@ -122,6 +341,7 @@ class _TransactionMode(Enum):
 
     READ_ONLY = "read_only"
     SERIALIZABLE = "serializable"
+    SNAPSHOT = "snapshot"
 
 
 #: The exact SQLAlchemy execution options each mode applies, keyed by
@@ -153,6 +373,9 @@ _EXECUTION_OPTIONS: dict[_TransactionMode, dict[str, Any]] = {
     _TransactionMode.SERIALIZABLE: {
         "isolation_level": "SERIALIZABLE",
     },
+    _TransactionMode.SNAPSHOT: {
+        "isolation_level": "REPEATABLE READ",
+    },
 }
 
 
@@ -176,13 +399,20 @@ def _default_tenant_lookup(db: Session, slug: str) -> tuple[Any, Any]:
     return tenant.id, tenant
 
 
+#: Where the recording pool is kept among the bounded ones; no bounded pool can
+#: be asked for with this size.
+_RECORDING: tuple[int, float] = (0, 0.0)
+
+
 class DatabaseRuntime:
     """One product's engines, session factories and tenant-scope discipline.
 
-    Construct ONE per deployment, in the assembly, and pass its bound methods
-    where the framework wants callables (`get_db` as a FastAPI dependency, for
-    instance). The bound methods are created once at construction and kept, so
-    their identity is stable — `dependency_overrides` keyed on them works.
+    Construct ONE per deployment, in the assembly. A web request reaches it
+    through `dotmac_kernel.request_sessions.serve_request_session` /
+    `serve_platform_request_session`, written inside the product's own
+    dependency; `request_session` and `platform_request_session` are generators
+    for that adapter and for direct calls, not framework dependencies, and
+    `create_app` refuses them as route dependencies on FastAPI 0.118 and later.
     """
 
     def __init__(
@@ -229,6 +459,7 @@ class DatabaseRuntime:
 
         # Built once so the callables have stable identity (see class docstring).
         self._scope_sql = self._build_scope_sql()
+        self._start_sql = self._build_scope_sql(close_bin=True)
         self._reset_sql = tuple(text(f"RESET {name}") for name in self.tenant_settings)
 
     # ── construction ────────────────────────────────────────────────────────
@@ -246,8 +477,13 @@ class DatabaseRuntime:
         platform_max_overflow: int = 2,
         legacy_tenant_settings: Sequence[str] = (),
         tenant_lookup: TenantLookup | None = None,
+        pooled: bool = True,
     ) -> DatabaseRuntime:
         """Build the engines from DSNs the deployment resolved.
+
+        ``pooled=False`` opens a connection per use and keeps none, for a
+        process where no session state may pass from one piece of work to the
+        next; the pool sizes are then ignored.
 
         The platform pool is small on purpose: that role serves the control
         plane, not the request path, and sizing it like the tenant pool would
@@ -255,21 +491,26 @@ class DatabaseRuntime:
         traffic. A product that needs different numbers passes its own engines
         to `__init__` rather than growing knobs here.
         """
-        engine = create_engine(
-            database_url,
-            pool_pre_ping=True,
-            hide_parameters=hide_parameters,
-            echo=False,
-            pool_size=pool_size,
-            max_overflow=max_overflow,
-        )
-        platform_engine = create_engine(
+
+        def build(url: str, size: int, overflow: int) -> Engine:
+            options: dict[str, Any] = (
+                {"pool_size": size, "max_overflow": overflow}
+                if pooled
+                else {"poolclass": NullPool}
+            )
+            return create_engine(
+                url,
+                pool_pre_ping=True,
+                hide_parameters=hide_parameters,
+                echo=False,
+                **options,
+            )
+
+        engine = build(database_url, pool_size, max_overflow)
+        platform_engine = build(
             platform_database_url or database_url,
-            pool_pre_ping=True,
-            hide_parameters=hide_parameters,
-            echo=False,
-            pool_size=platform_pool_size,
-            max_overflow=platform_max_overflow,
+            platform_pool_size,
+            platform_max_overflow,
         )
         return cls(
             engine=engine,
@@ -300,10 +541,15 @@ class DatabaseRuntime:
             seen.append(name)
         return tuple(seen)
 
-    def _build_scope_sql(self) -> Any:
+    def _build_scope_sql(self, *, close_bin: bool = False) -> Any:
+        """With ``close_bin`` the same statement also closes the recycle bin's
+        setting, so one left open on a pooled connection ends where the next
+        tenant is set. Not used inside a savepoint: the bin's own block is one."""
+        values = [f"'{name}', :tenant_id" for name in self.tenant_settings]
+        if close_bin:
+            values.append(f"'{SHOW_DELETED}', ''")
         calls = ", ".join(
-            f"pg_catalog.set_config('{name}', :tenant_id, :is_local)"
-            for name in self.tenant_settings
+            f"pg_catalog.set_config({value}, :is_local)" for value in values
         )
         # One statement, so a scope is never half-applied: a failure between two
         # separate statements would leave the canonical setting armed and a
@@ -358,7 +604,7 @@ class DatabaseRuntime:
           `ObjectDeletedError`. `tenant_session` uses this, and resets on exit.
         """
         db.execute(
-            self._scope_sql,
+            self._scope_sql if db.in_nested_transaction() else self._start_sql,
             {"tenant_id": str(tenant_id), "is_local": transaction_local},
         )
 
@@ -396,15 +642,19 @@ class DatabaseRuntime:
         """
         params = {"tenant_id": str(tenant_id), "is_local": True}
 
-        def _arm(_session: Session, _transaction: Any, connection: Any) -> None:
+        def _arm(_session: Session, transaction: Any, connection: Any) -> None:
             # `connection`, not the session: re-entering the session here would
             # begin the very transaction this listener is handling.
-            connection.execute(self._scope_sql, params)
+            nested = transaction.parent is not None
+            connection.execute(self._scope_sql if nested else self._start_sql, params)
 
         event.listen(db, "after_begin", _arm)
         try:
             if db.in_transaction():
-                db.execute(self._scope_sql, params)
+                db.execute(
+                    self._scope_sql if db.in_nested_transaction() else self._start_sql,
+                    params,
+                )
             yield db
         finally:
             event.remove(db, "after_begin", _arm)
@@ -437,16 +687,13 @@ class DatabaseRuntime:
         that scope to die at (which is the case `tenant_scope` exists for).
         """
         db = self._session_factory()
-        try:
+
+        def prime(boundary: _RequestBoundary) -> None:
             if tenant_id is not None:
                 self.set_tenant(db, tenant_id)
-            yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
+                self._arm_root_transactions(db, tenant_id, boundary)
+
+        yield from _boundary_session(db, prime)
 
     def platform_request_session(self) -> Generator[Session, None, None]:
         """Per-request platform boundary, on the platform engine.
@@ -454,15 +701,28 @@ class DatabaseRuntime:
         That role must not have BYPASSRLS; migrations and offline maintenance
         use a separate credential.
         """
-        db = self._platform_session_factory()
-        try:
-            yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
+        yield from _boundary_session(self._platform_session_factory())
+
+    def _arm_root_transactions(
+        self, db: Session, tenant_id: object, boundary: _RequestBoundary
+    ) -> None:
+        """Re-apply the SAME tenant on every later ROOT transaction of a live
+        request.
+
+        The first transaction was primed by the caller. Nested transactions
+        (savepoints) are skipped: the value is already there, and a write
+        inside a savepoint could replace a tenant the caller set on purpose.
+        Nothing is re-applied once the request has ended, been aborted or
+        failed, or while its commit runs.
+        """
+        params = {"tenant_id": str(tenant_id), "is_local": True}
+
+        def _arm(_session: Session, transaction: Any, connection: Any) -> None:
+            if transaction.parent is not None or not boundary.accepts_tenant():
+                return
+            connection.execute(self._start_sql, params)
+
+        event.listen(db, "after_begin", _arm)
 
     # ── bounded side-channel pool ───────────────────────────────────────────
 
@@ -523,6 +783,42 @@ class DatabaseRuntime:
                 )
             yield db
             db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    @contextmanager
+    def recording_session(self, tenant_id: object) -> Generator[Session, None, None]:
+        """A tenant boundary on a small pool of its own, for a record written
+        while the caller still holds its connection (`private_reads`): taken
+        from the application's pool, enough such reads at once would all wait
+        for each other. Commit on success, rollback on error, close always."""
+        if self._engine.dialect.name != "postgresql":
+            with self.tenant_session(tenant_id) as db:
+                yield db
+            return
+        with self._bounded_lock:
+            factory = self._bounded.get(_RECORDING)
+            if factory is None:
+                engine = create_engine(
+                    self._engine.url,
+                    pool_pre_ping=True,
+                    hide_parameters=True,
+                    echo=False,
+                    pool_size=2,
+                    max_overflow=3,
+                    pool_timeout=10,
+                    pool_recycle=300,
+                )
+                factory = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+                self._bounded[_RECORDING] = factory
+        db = factory()
+        try:
+            with self.tenant_scope(db, tenant_id):
+                yield db
+                db.commit()
         except BaseException:
             db.rollback()
             raise
@@ -737,6 +1033,18 @@ class DatabaseRuntime:
             db.close()
 
     @contextmanager
+    def snapshot_session(self, tenant_id: object) -> Generator[Session, None, None]:
+        """`tenant_session` in one REPEATABLE READ transaction that may write:
+        every read sees the database as it was at the first one. The level is set
+        before the tenant's settings. A row changed underneath fails the write
+        (``40001``); run the whole again."""
+        with (
+            self._isolated_session(_TransactionMode.SNAPSHOT) as db,
+            self.tenant_scope(db, tenant_id),
+        ):
+            yield db
+
+    @contextmanager
     def tenant_session_by_slug(
         self, slug: str
     ) -> Generator[tuple[Session, Any], None, None]:
@@ -872,7 +1180,10 @@ class DatabaseRuntime:
 # first and a later strict bind refuses against that recorded claim, or a
 # strict bind seals first and the reference import refuses against THAT.
 # There is no gap between deciding and recording: both happen inside the same
-# critical section.
+# critical section. What the reference import does with its loss changed in
+# kernel a113: it no longer raises, it loads `dotmac_kernel.db` in a strict
+# form that builds nothing and serves only `conflict_savepoint`
+# (`_claim_reference_runtime_import` returns False; ADR-0066).
 _claim_lock = threading.Lock()
 _reference_claimed = False
 _binding: _Binding | None = None
@@ -1038,34 +1349,63 @@ def _identity_provisioning_assembly() -> IdentityProvisioningAssemblyV1:
         return bound.identity_provisioning
 
 
-def _claim_reference_runtime_import() -> None:
+_REFERENCE_REFUSAL = (
+    "dotmac_kernel.db refuses to construct the reference "
+    "runtime: this process already sealed a REQUIRED "
+    "database-runtime binding (typically "
+    "ProductAssemblySpec.require_database_runtime). Using this name would "
+    "hand out an engine the deployment "
+    "explicitly refused to fall back to -- find what asked dotmac_kernel.db "
+    "for it (a module-scope import reached during "
+    "manifest/feature discovery is the usual cause) and make it "
+    "resolve through "
+    "dotmac_kernel.session_runtime.resolve_database_runtime() "
+    "instead. Under a strict binding dotmac_kernel.db serves only "
+    "conflict_savepoint (also public, engine-free, at "
+    "dotmac_kernel.transactions)."
+)
+
+
+def _claim_reference_runtime_import() -> bool:
     """The reference-runtime import's half of the atomic claim.
 
     `dotmac_kernel.db` calls this ONCE, at its own module scope, BEFORE
     constructing any engine. Under the SAME lock `bind_database_runtime`
-    uses: refuses if a strict binding is already sealed (the mirror image of
-    that function's own check), otherwise records that the reference-runtime
-    slot is claimed, so a strict bind arriving AFTER this point refuses
-    too — closing the TOCTOU window a pair of independent boolean reads left
-    open (see the module comment above).
+    uses, exactly one of two things is decided and recorded in one critical
+    section:
+
+    * **No strict binding is sealed: returns True.** The reference-runtime
+      slot is recorded as claimed, so a strict bind arriving AFTER this point
+      refuses — closing the TOCTOU window a pair of independent boolean reads
+      left open (see the module comment above). The caller builds the
+      reference runtime, exactly as before.
+    * **A strict binding is already sealed: returns False.** Nothing is
+      claimed and the caller must build NOTHING. `dotmac_kernel.db` then
+      loads in its strict form, serving only `conflict_savepoint` and
+      refusing every other name through `_refuse_reference_runtime`.
+
+    The decision is made once, here, and never revisited: a module that
+    loaded in the strict form has no engine to hand out later, and a strict
+    bind after the reference form loaded still refuses against the recorded
+    claim. (Before kernel a113 this raised for the strict case, so a bare
+    `import dotmac_kernel.db` in a strict app failed; that one bare-import
+    refusal is what a113 weakens — see ADR-0066.)
     """
     global _reference_claimed
     with _claim_lock:
         if _binding is not None and _binding.required:
-            raise RuntimeError(
-                "dotmac_kernel.db refuses to construct the reference "
-                "runtime: this process already sealed a REQUIRED "
-                "database-runtime binding (typically "
-                "ProductAssemblySpec.require_database_runtime). Importing "
-                "this module now would build an engine the deployment "
-                "explicitly refused to fall back to -- find what imported "
-                "dotmac_kernel.db (a module-scope import reached during "
-                "manifest/feature discovery is the usual cause) and make it "
-                "resolve through "
-                "dotmac_kernel.session_runtime.resolve_database_runtime() "
-                "instead."
-            )
+            return False
         _reference_claimed = True
+        return True
+
+
+def _refuse_reference_runtime(name: str) -> NoReturn:
+    """Refuse a request for a reference-runtime name under a strict binding.
+
+    The text names the requested attribute only; it carries no DSN, setting
+    or runtime state.
+    """
+    raise RuntimeError(f"{_REFERENCE_REFUSAL} (requested: {name!r})")
 
 
 def resolve_database_runtime() -> DatabaseRuntime:

@@ -1,0 +1,545 @@
+# How the check recognises things. Edit here, not in code.
+
+source_roots = ["app", "src"]
+template_roots = ["templates", "app"]
+skip_dirs = ["tests", "node_modules", ".venv", "__pycache__", "migrations", "alembic"]
+
+# A file counts for a job when it holds that job's mechanism (`signature`),
+# whatever it is called; it may hold several. `uses` are import prefixes: the
+# job's module is used when one is imported.
+#
+# signature keys, any one of which is enough:
+#   tables   ORM tables the file defines or writes (also reads, with read = true)
+#   imports  libraries that do the job
+#   calls    called names that do the job
+#   defines  functions or classes that are the job
+#   routes   literal route paths and router prefixes that serve it
+#   strings  string literals that start it
+#   serials  true: code that adds one and writes the result with leading zeros
+# A name-matched file also counts beside it: a helper or index of a counted
+# file, or in a package named for the job that holds the mechanism.
+# `files` is not evidence on its own: a file it matches also counts when every
+# module of the app that imports it already counts for the job (its helpers).
+
+[[job]]
+name = "Sign-in"
+files = '(auth|login|passwords?|mfa|oidc|sso|sign_?in)([_./]|$)'
+uses = ["dotmac_staff_auth", "dotmac_staff_workspace"]
+[job.signature]
+routes = '^/(login|logout|forgot-password|reset-password|mfa|mfa-methods|user-credentials|api-keys)(/|$)|^/oidc(/|$)'
+imports = ["passlib", "bcrypt", "argon2", "pyotp", "authlib", "jwt", "jose"]
+tables = '^(user_credentials?|mfa_methods?|federated_identit(y|ies)|password_reset\w*|api_keys?)$|^oidc_\w+$'
+defines = '(?i)^_?(verify_password|hash_password|decode_access_token|issue_access_token|authflow\w*|reset_password\w*|forgot_password|require_(user|web|tenant|admin|portal)_?(auth|access)|validate_password_strength)$|^_?(login|logout)(_\w+)?$|^(Login|Token|PasswordReset|Mfa|UserCredential|MFAMethod)\w*(Base|Create|Update|Read|Request|Response)$|^(create|get|list|update|delete)_(user_credential|mfa_method)s?$|\w*(mobileceremony|oidc|vendorlogin|loginidentity|websocket_auth|passwordrecovery|mfaremoval|mfa_enrollment)\w*|^session_proof$|^_claims_key$'
+
+[[job]]
+name = "Sessions"
+files = '(auth_session|web_session|session_manager|portal_session|session_store)'
+uses = ["dotmac_kernel.session_runtime"]
+[job.signature]
+tables = '^(sessions|(auth|web|portal|user|mobile|login|customer|reseller|vendor)(_portal)?_sessions?)$'
+defines = '(?i)(revoke|rotate|validate|issue|create)_\w*(web|auth|portal|login|customer|reseller|vendor)_?session|session_?store|session_cookie|hash_session_token|^(load|store|list|delete)_sessions?$|^sessionrevocation\w*$|portal_session'
+
+[[job]]
+name = "Roles"
+files = '(rbac|roles?|permissions?)([_./]|$)'
+uses = ["dotmac_access_admin", "dotmac_kernel.permission"]
+[job.signature]
+routes = '^/(roles|permissions|person-roles|role-permissions|rbac)(/|$)'
+tables = '^(roles|permissions|role_permissions|person_roles|user_roles|subscriber_roles|system_user_roles|\w+_role_permissions|\w+_permissions)$'
+defines = '(?i)^_?(require_(any_)?(role|permission|scope)s?|has_(any_)?(role|permission|scope)s?|check_permission|sync_permissions|seed_(rbac|roles|permissions)|(create|get|list|update|delete)_(role|permission|person_role|role_permission)s?|(Role|Permission|PersonRole|RolePermission)(Base|Create|Update|Read))$|\w*permission\w*|\w*role_(forms?|payload)\w*|^revalidate_staff_admission$'
+
+[[job]]
+name = "Settings"
+files = 'settings?([_./]|$)'
+uses = ["dotmac_settings_admin", "dotmac_kernel.settings"]
+[job.signature]
+routes = '(^|/)settings(/|$)'
+tables = '^(domain_settings|domain_setting_history|settings|setting_history|app_settings|system_settings)$'
+read = true
+defines = '(?i)^_?(settingspec|resolve_(value|setting)\w*|settingscache|settings(cache|resolver|store)|domainsettings?\w*|settingdomain\w*|modulesettingdomains|\w*settingswebservice)$|^(get|upsert|set)_(\w+_)?setting(_response)?$|^get_(int|float|bool)_setting$|^list_\w+_settings_response$'
+
+[[job]]
+name = "Audit"
+files = 'audit'
+uses = ["dotmac_kernel.audit"]
+[job.signature]
+tables = '^(audit_(log|event|trail)s?|field_change_logs?|\w+_audit_(logs?|events?|trail))$'
+read = true
+defines = '(?i)^_?((fire|log|record|write|emit|register)_(\w+_)?audit(_\w+)?|record_event|audit_?(log|event|listener|trail|middleware|info)\w*|(\w+_)?audit_actions|declare_audit\w*|fieldchange\w*|register_field_tracking)$'
+routes = 'audit-(events|logs?|trail)|data-changes|^/audit(/|$)'
+
+[[job]]
+name = "Files"
+files = '(file_storage|file_upload|file_service|attachment|object_storage|storage|uploads?|avatar)([_./s]|$)'
+uses = ["dotmac_files"]
+[job.signature]
+imports = ["boto3", "botocore", "minio"]
+tables = '^(files|stored_files|uploads|attachments?|file_\w+|\w+_attachments?|\w+_files)$'
+defines = '(?i)^_?((save|store|read|write|delete|upload|serve)_(\w+_)?(file|upload|attachment|avatar)\w*|\w*(filestorage|fileupload|objectstorage|storagebackend)\w*|\w*attachment\w*service)$|^(email|support|communication|invoice)?\w*attachment(error|service)$|^attachment_content$|^\w*_avatar$|^upload_\w+_asset$|^resolvedemailattachment$'
+
+[[job]]
+name = "Notices"
+files = '(notification|notify|email|sms|push_|whatsapp)'
+uses = ["dotmac_template_studio", "dotmac_inbox"]
+[job.signature]
+routes = '(^|/)notifications?(/|$)'
+imports = ["smtplib", "email.mime", "aiosmtplib", "firebase_admin", "pywebpush", "twilio"]
+tables = '^(notifications?|notification_\w+|email_(queue|outbox|logs?|delivery|deliveries|profiles?)|sms_\w+|push_\w+|device_tokens?)$|^payment_email_\w+$'
+defines = '(?i)^_?((send|queue|deliver|render|requeue)_(\w+_)?(email|sms|push|whatsapp|notification)s?\w*|\w*(notification|email|sms|push|whatsapp)\w*(service|sender|client|read|response))$|^\w+_event_message$|^\w*(notification|whatsapp|email_?verification|payment_?email)\w*$|^(render_template_text|personalization_spec|publish_operation_status)$|^nccweekly\w*$'
+
+[[job]]
+name = "Tasks and timers"
+files = '((^|/)tasks?/|celery|scheduler|timers?([_./]|$))'
+uses = ["dotmac_durable_timers", "dotmac_tasks"]
+[job.signature]
+strings = '^celery$'
+defines = '(?i)^\w*(scheduledtask\w*|_scheduled_tasks?|schedulerservice)$|^(create|get|list|update|delete)_scheduled_tasks?$|\w*durabletimer\w*|\w*scheduler_\w*(overview|task|action)\w*|^scheduler_actions$'
+calls = '(^|\.)(shared_task|Celery|worker_main|send_task)$|celery\w*\.task$'
+imports = ["celery", "apscheduler", "rq", "redbeat"]
+tables = '^(scheduled_tasks?|task_schedules?|periodic_tasks?|job_runs?)$|^durable_timers?$'
+
+[[job]]
+name = "Event delivery"
+files = '(outbox|event_(dispatch|delivery|bus|store|handler)|webhook_deliver|relay)'
+uses = ["dotmac_kernel.delivery", "dotmac_kernel.outbox", "dotmac_kernel.messaging"]
+[job.signature]
+tables = '(outbox|^event_store$|webhook_deliver|^inbox_records$|event_deliver|^webhook_(endpoints|subscriptions)$|dead_letter|event_handler|relay_heartbeats?)'
+defines = '(?i)^_?((relay|publish|dispatch|deliver|fire)_(\w+_)?(outbox|event|webhook)s?\w*|\w*(outbox\w*|eventdispatcher|eventbus|eventhandlers?|eventrouter|eventconsumers|relay(composition|health|verdict|notconfigurederror)|withdrawalhandler))$|^\w*withdrawalconflict\w*$|^\w*relay\w*$|^(write_heartbeat|claim_rows|record_cycle|observe_dispatcher)$|^heartbeat_(path_from_env|is_fresh)$'
+
+[[job]]
+name = "Numbering"
+files = '(numbering|number_series|sequence)'
+uses = ["dotmac_numbering"]
+[job.signature]
+tables = '(numbering|number_series|number_sequences?|document_sequences?|^sequences?$|sequence_counters?)'
+defines = '(?i)^_?((next|generate|allocate|reserve)_(\w+_)?(number|sequence_number)\w*|series_\w+|should_reset\w*|\w*numbering(service)?)$'
+# Adding one to a count, a highest value or a counter and writing it with
+# leading zeros is making a number, whatever the function is called. So is one
+# more than a highest value or a count read from the database, a kept counter
+# moved on, and a code written with zeros behind its letters.
+serials = true
+serial_sql = '''(?is)\b(max|count)\s*\(\s*(distinct\s+)?(?![\w.]{0,80}(version|revision|attempt|retry|line|row|step|run|period|installment|sort|sequence|position|rank))[^;]{0,200}?\+\s*1\b|\b([a-z_]{0,40}(next|last|current|seq|serial)_?(number|value|no)[a-z_]{0,40})\s*=\s*(\w{1,40}\.)?\4\s*\+\s*1\b|\b1\s*\+\s*(coalesce\s*\(\s*)?max\s*\(|\bset\s+\w{0,40}(number|code|reference|_no)\s*=\s*'[a-z]{1,8}[-_/]'\s*\|\|'''
+counter = '(?i)^((next|last|current)_?(number|value|no|seq|serial)|current_value|last_value|counter_value|(sequence|serial|number)_(value|counter|seq))$'
+code_prefix = '^[A-Z]{1,8}[-_/]'
+# What is counted within one record, or orders its rows, is no document number.
+step_name = '(?i)(^|_)(version|revision|attempt|retry|line|row|step|run|period|installment|sort|sort_?order|display_?order|sequence|seq|position|rank)s?(_?(number|no|num|order|index))?$'
+# A function matched by its name alone is no number maker when it makes nothing
+# and only asks these, or reads the app's list of number columns.
+delegates = ["dotmac_numbering"]
+# A name that ends in a step within one record is no document number's maker,
+# unless the function writes a text or makes something.
+steps = '(?i)_(version|revision|attempt|retry)s?(_?(number|no|num))?$'
+# `series_...` also names chart data: it counts in a file that has to do with
+# numbering, or when the function writes a text or makes something.
+loose = '(?i)^_?series_'
+sequence_sql = '''(?i)\bnextval\s*\(\s*'(?![\w.]{0,80}(version|revision))'''
+declaration = "app-numbers.toml"
+
+[[job]]
+name = "Exports"
+files = 'export'
+uses = ["dotmac_reporting"]
+# Used is a call, not an import: of the gate, and where the app exports in the
+# background, of the shared road too. A name alone counts unless the code is
+# shown to make no bytes, start no task, keep no file and answer with none but
+# the gate's. These directories are read for writers as well.
+writer_roots = ["scripts", "tools", "jobs"]
+# Used also asks for the app's own running test, run with --run-export-test.
+runtime_test = "tests/test_export_answers.py"
+browser_roots = ["templates", "app", "static"]
+# A file made in the browser.
+browser = '(?s)new Blob\([^;]{0,300}?(text/csv|spreadsheetml|vnd\.ms-excel)|data:(text/csv|application/vnd\.(ms-excel|openxml))|\bXLSX\.(write|writeFile)\b'
+[job.signature]
+gate = '^dotmac_kernel\.(list_export\.export_(list|workbook|csv_sections|fixed_workbook|fixed_file|rendered_file)|dataset_export\.export_dataset)$'
+road = '^dotmac_reporting(\.\w+)*\.\w*export\w*$'
+background = '(?i)export'
+# Writers however imported, and the kernel's own beside the gate.
+writers = '^(csv\.(writer|DictWriter)|(openpyxl(\.workbook)?\.)?Workbook|xlsxwriter\.Workbook|(\w+\.)*ExcelWriter|dotmac_kernel\.tabular\.(csv_bytes|csv_chunks|csv_sections|xlsx_bytes|xlsx_chunks|fixed_xlsx)|dotmac_kernel\.list_export\.write_csv|tablib\.(\w+\.)*(Dataset|Databook)|xlwt\.(\w+\.)*Workbook|pyexcel(_\w+)?\.(\w+\.)*(i?save\w*|Sheet|Book))$'
+xml = '<(worksheet|sheetData)\b|<Workbook[\s>]'
+columns = '^dotmac_kernel\.(datasets|lists|tabular)\.\w*Column$'
+defines = '(?i)^_?((queue|stage|open|build)_(\w+_)?export\w*|get_export_status|\w*export\w*(request|file|service|writer)s?|\w*exporter)$'
+calls = '^(csv\.(DictWriter|writer)|(openpyxl\.)?Workbook|xlsxwriter\.Workbook|DictWriter)$'
+
+[[job]]
+name = "PDF"
+files = 'pdf'
+uses = ["dotmac_document_rendering"]
+[job.signature]
+imports = ["weasyprint", "reportlab", "xhtml2pdf", "pdfkit", "fpdf"]
+# Only code that drives a PDF engine: an import of one, or its own fonts or page
+# set-up. Gathering a document's content and handing it to Starter is business.
+strings = '(?i)@font-face\b|@page\b[^{}]{0,40}\{|\bwkhtmltopdf\b'
+
+[[job]]
+name = "Templates"
+files = 'template'
+uses = ["dotmac_template_studio"]
+[job.signature]
+imports = ["jinja2.sandbox", "jinja2.Environment", "jinja2.Template", "string.Template"]
+tables = '^((document|email|notification|message|sms)_templates?|templates)$'
+defines = '(?i)^_?(render_(\w+_)?(email|sms|message|document|notification)_?template\w*|\w*templaterenderer)$|^paymentemail(publication|draft)$'
+
+[[job]]
+name = "Imports"
+files = '(^|[/_])(imports?|importers?)([_./]|$)'
+uses = ["dotmac_imports"]
+[job.signature]
+routes = '^/imports?(/|-|$)|/import/(preview|template|validate|execute|columns)|/import-export'
+tables = '^(import_(batch|batches|runs?|jobs?|rows?|errors?)|data_imports?)$'
+calls = '^(csv\.(DictReader|reader)|(openpyxl\.)?load_workbook|DictReader)$'
+defines = '(?i)^(\w*import(er|service|webservice)|import_(csv|excel|xlsx|rows?|records?|file|data|spreadsheet|statement)\w*|import_\w+_(fields|rows|records|csv)|\w*import(command|storageprovider|configurationerror)|\w*spreadsheet_formats\w*)$|^convert_to_statement_lines$'
+
+[[job]]
+name = "Approvals"
+files = 'approv'
+uses = ["dotmac_approvals"]
+[job.signature]
+tables = '^(approval_\w+|\w+_approval_(request|step|workflow|rule|policy|level|chain|decision)s?|\w+_approvals?)$'
+defines = '(?i)^_?((submit|create|request|record)_(for_)?(\w+_)?approval\w*|approval(service|workflow\w*|engine))$|^\w*(approver|billingapproval)\w*$|^(publish_policy|record_decision|withdraw_request)$'
+
+[[job]]
+name = "Health"
+files = '(health|monitoring)'
+uses = ["dotmac_platform_health", "dotmac_kernel.health"]
+[job.signature]
+tables = '^(infrastructure_(health\w*|alerts?)|health_(status|checks?)|service_health\w*)$'
+defines = '(?i)^_?((health|readiness|liveness)_?(check|probe|endpoint)?\w*|run_\w*health_checks?|check_(database|redis|broker|storage|app|service)_health)$|^get_system_health$'
+routes = '^/(health|healthz|ready|readyz|livez?)(/|$)'
+
+[start]
+factories = ["create_app"]
+# The kernel's factory by its full names: it sets up the log.
+factory_calls = ["dotmac_kernel.app_factory.create_app", "dotmac_kernel.create_app"]
+environment_names = ["ENVIRONMENT"]
+environment_files = [".env.example", "docker-compose.yml", "Dockerfile"]
+# Where the processes of an app are declared: each start is checked on its own.
+start_files = ["docker-compose.yml", "Dockerfile"]
+sign_in_paths = '/(login|signin|sign-in)$'
+# An app that imports or calls any of these declares jobs or events: its
+# installation description must start a job runner and a relay worker.
+background_packages = ["dotmac_durable_timers"]
+background_calls = ["JobSpec", "EventHandlerSpec", "create_dispatch"]
+description_file = "deploy/product.toml"
+job_runners = ["jobs", "dotmac_durable_timers.run"]
+relays = ["relay", "dotmac_kernel.messaging.relay_process"]
+signers = ["signer"]
+key_root = "/app-keys/"
+# Full names: a function of the same name elsewhere is not one of these.
+# A process that opens a database takes the row values out of its error texts:
+# by the call itself or by one that sets up its log.
+cleaning_calls = [
+    "dotmac_kernel.database_errors.install_database_error_cleaning",
+    "dotmac_kernel.monitoring.scrub.install_redaction",
+    "dotmac_kernel.monitoring.logs.install_logging",
+    "dotmac_kernel.monitoring.install_logging",
+    "dotmac_kernel.logging.setup_logging",
+    "dotmac_kernel.monitoring.setup_monitoring",
+]
+# The same for a locked read that gives the row as it is now.
+locked_read_calls = [
+    "dotmac_kernel.locked_reads.install_fresh_locked_reads",
+    "dotmac_kernel.monitoring.scrub.install_redaction",
+    "dotmac_kernel.monitoring.logs.install_logging",
+    "dotmac_kernel.monitoring.install_logging",
+    "dotmac_kernel.logging.setup_logging",
+    "dotmac_kernel.monitoring.setup_monitoring",
+]
+alembic_environments = ["alembic/env.py"]
+engine_calls = ["create_engine", "create_async_engine", "engine_from_config"]
+
+# An app that binds channels to its inbox declares the contract their messages
+# arrive under, and one that declares it binds them. An inbox with no outside
+# connections is asked neither. With
+# Tickets too, the link kind a ticket made of a conversation keeps.
+[inbox]
+contract = "messaging.receive.v1"
+contract_calls = ["dotmac_inbox.integrator.receive_contract"]
+channel_calls = ["dotmac_inbox.integrator.with_channels"]
+link_kind = "conversation"
+link_calls = ["dotmac_inbox.ticket_link.install"]
+link_module = "dotmac_inbox.ticket_link"
+
+[settings]
+tables = '^(Domain)?Setting(s|History)?$'
+
+[screens]
+# Raw elements a shared component stands for.
+elements = ["table", "button", "select", "input"]
+own_component_dirs = '(^|/)(components|macros|partials)/'
+shared_imports = '^(components|dotmac_ui|dotmac-ui)/'
+
+[exceptions]
+identity = '(^|_)(role|roles|role_name|email|username|app|app_name|product|source_app|source_application)($|_)'
+calls = ["require_role", "has_role", "require_any_role"]
+placeholder_domains = '@(example\.|test\.|localhost)'
+
+# An app's own alembic environment: it must run migrations through one of these,
+# or the recorder refuses a migration that writes a recorded table.
+[migrations]
+files = "env.py"
+skip_dirs = ["tests", "node_modules", ".venv", "venv", "__pycache__", "vendor", ".git"]
+accepted = ["run_online_migrations", "recording_migrations"]
+add = "add: from dotmac_kernel.migrations.environment import run_online_migrations, and call run_online_migrations(context, connection, ...) for the online run"
+
+# Scripts and entry points. Each has one kind. The kinds, and what counts as
+# evidence for one, are all below. A directory name never makes a script pass.
+[scripts]
+dirs = ["scripts", "bin", "deploy", "tools", "ops", ".claude/hooks"]
+suffixes = [".py", ".sh", ".bash", ".sql", ".js", ".mjs", ".ts", ".ps1"]
+shell_suffixes = [".sh", ".bash"]
+skip_dirs = ["tests", "node_modules", ".venv", "venv", "__pycache__", "dist", "vendor", ".git"]
+# Skipped outside `dirs` only: there a migration is already where it belongs.
+schema_dirs = ["alembic", "migrations"]
+# A kind written in the first lines of a script:
+#   # script-kind: developer-check
+#   # script-kind: one-time ends=2027-01-31 owner=billing-team
+declaration = '^\s*(?:#|--|//)\s*script-kind:\s*([a-z-]+)(.*)$'
+declaration_lines = 20
+# A schedule written as a crontab line.
+crontab = '^[\s#>`$-]*(?:@(?:hourly|daily|weekly|monthly|reboot)|(?:[0-9*/,-]+\s+){4}[0-9A-Za-z*/,-]+)\s'
+# Lines of a caller that name a file without running it.
+not_a_call = '''^\s*(?:(?:COPY|ADD)\s|(?:files|exclude):|-\s*["']?[\w./*-]+["']?\s*$|#)'''
+# Who may run a script that says it is demo data; run by anything else, it is not.
+demo_may_be_run_by = ["run by checks"]
+# Being run by checks makes a script a developer check only inside `dirs`, never
+# an entry point of the application. A script that saves data is not called a developer check just because CI runs it.
+saves_data = '\.commit\(\)|^\s*(?:INSERT|UPDATE|DELETE)\s'
+
+# `passes` kinds may stay scripts. `needs` are the fields its declaration must give.
+[[scripts.kind]]
+id = "repeated"
+means = "repeated work: a Starter background task"
+
+[[scripts.kind]]
+id = "admin-action"
+means = "administrator action: a screen with permission and audit"
+
+[[scripts.kind]]
+id = "deployment"
+means = "deployment, backup or restore: the deployment foundation"
+
+[[scripts.kind]]
+id = "database-change"
+means = "database change: a migration"
+
+[[scripts.kind]]
+id = "old-import"
+means = "import from the old apps: the import tool"
+
+# Named so that what it makes up is not read as issuing numbers (numbers.py). It
+# does not pass: demo data is neither a developer check nor one-time work.
+[[scripts.kind]]
+id = "demo-data"
+means = "demo or test data: made up, never issued"
+
+[[scripts.kind]]
+id = "developer-check"
+means = "developer check: stays a script"
+passes = true
+
+[[scripts.kind]]
+id = "one-time"
+means = "one-time work: has an end date and an owner"
+passes = true
+needs = ["ends", "owner"]
+
+# Proven from the source, never declared: a project below the root declares it
+# as an entry point, a test imports it, it knows no app, and it writes no other
+# module's tables. A schedule still overrules it.
+[[scripts.kind]]
+id = "package-command"
+means = "a command its own package ships: stays a command"
+passes = true
+
+[scripts.packaged]
+app_modules = ["app", "scripts", "tools", "tests"]
+# A string that is itself an app's name or a path into it; prose may name one.
+app_names = '^\S*\bdotmac_(?:sub|erp|academy|cp|crm)\b\S*$'
+
+# Evidence, strongest first. The first group that finds anything decides; two
+# kinds in one group is no decision. A declaration in the script comes before
+# all of it, except that a schedule overrules a declared developer check.
+[[scripts.evidence]]
+group = "code"
+[[scripts.evidence.imports]]
+kind = "database-change"
+modules = ["alembic.op"]
+[[scripts.evidence.imports]]
+kind = "old-import"
+modules = ["dotmac_imports"]
+[[scripts.evidence.runs]]
+kind = "deployment"
+programs = ["pg_dump", "pg_dumpall", "pg_restore", "pg_basebackup"]
+[[scripts.evidence.text]]
+kind = "database-change"
+files = '\.sql$'
+pattern = '^\s*(?:CREATE|ALTER|DROP|GRANT|REVOKE)\s+(?!TEMP)'
+# A repair that builds scratch tables or changes rows is not a migration.
+unless = '^\s*(?:CREATE\s+TEMP|INSERT|UPDATE|DELETE)\b'
+[[scripts.evidence.text]]
+kind = "old-import"
+pattern = '\b(?:CRM|SPLYNX|ERPNEXT)_[A-Z_]*(?:URL|DSN|HOST|API_KEY)\b'
+
+[[scripts.evidence]]
+group = "schedule"
+[[scripts.evidence.schedule]]
+kind = "repeated"
+
+[[scripts.evidence]]
+group = "declared place"
+[[scripts.evidence.path]]
+kind = "deployment"
+pattern = '(^|/)deploy/|^scripts/backup/'
+[[scripts.evidence.path]]
+kind = "one-time"
+pattern = '(^|/)one_off/'
+
+[[scripts.evidence]]
+group = "run by deployment"
+[[scripts.evidence.caller]]
+kind = "database-change"
+files = '(^|/)alembic/versions/[^/]+\.py$'
+# A revision that only mentions a script does not run it.
+lines = '^\s*(?:from|import)\s'
+[[scripts.evidence.caller]]
+kind = "deployment"
+files = '^\.github/workflows/[^/]*(deploy|release|rollback|backup|restore|publish|promot|image|ghcr|reconcile)[^/]*\.ya?ml$'
+[[scripts.evidence.caller]]
+kind = "deployment"
+files = '(^|/)([^/]*compose[^/]*\.ya?ml|Dockerfile[^/]*|[^/]+\.service)$'
+[[scripts.evidence.make]]
+kind = "deployment"
+targets = '^(prod-|(deploy|backup|restore|rollback|release)($|-))'
+
+[[scripts.evidence]]
+group = "run by checks"
+[[scripts.evidence.caller]]
+kind = "developer-check"
+files = '^(\.github/(workflows|actions)/.*\.ya?ml|\.pre-commit-config\.yaml|package\.json|\.claude/settings\.json)$'
+[[scripts.evidence.make]]
+kind = "developer-check"
+targets = '(^(lint|test|check|format|type|security|semgrep)|-check$)'
+
+# An app not built by the starter must register a readiness check of its tables.
+[health]
+table_check_calls = ["columns_readable"]
+required_setting = "MONITORING_REQUIRED_CHECKS"
+# Off until reviewed: the check says when an app switches one on.
+off_until_reviewed = [
+    { setting = "MONITORING_ERRORS_DSN", argument = "errors_dsn", kind = "value", code = "error-reports-on" },
+    { setting = "MONITORING_TRACING_ENABLED", argument = "tracing_enabled", kind = "flag", code = "tracing-on" },
+]
+
+# Alert rules that can never fire: a time above the last bucket, or a job name
+# that is not the one recorded. `largest` is the starter's default.
+[alerts]
+files = [
+    "deploy/product.toml",
+    "deploy/**/*.rules.yml",
+    "deploy/**/*.rules.yaml",
+    "monitoring/**/*.rules.yml",
+    "monitoring/**/*.rules.yaml",
+]
+job_metrics = ["job_runs_total", "job_duration_seconds"]
+task_decorators = ["shared_task", "task"]
+
+[[alerts.histogram]]
+metric = "job_duration_seconds"
+largest = 3600
+setting = "MONITORING_JOB_BUCKETS"
+
+[[alerts.histogram]]
+metric = "http_request_duration_seconds"
+largest = 10
+setting = "MONITORING_HTTP_BUCKETS"
+
+[[alerts.histogram]]
+metric = "database_transaction_span_seconds"
+largest = 120
+
+# Numbers (numbers.py). The proof is the database: every column that holds a
+# number is answered in `declaration`, by a series or by where else its value
+# comes from. The signs below are only a help list for whoever answers.
+[numbers]
+declaration = "app-numbers.toml"
+suffixes = [".py", ".sql", ".js", ".mjs", ".jsx", ".ts", ".tsx", ".vue", ".html", ".jinja", ".j2", ".sh"]
+skip_dirs = ["tests", "node_modules", "__pycache__", "venv"]
+# Where a column that no series fills gets its value.
+column_sources = ["typed", "received", "technical-key", "version-of-parent"]
+# An id cut short (cuts.py). Labelled as an ID, it says what it is.
+id_label = '\b(ID|Id)\b'
+# Else it reads as a number when marked as one, ...
+number_label = '(?i)#|\bno\.|(?<![a-z])(number|reference|ref)\b'
+# ... when it follows or stands under the name of a kind of document, ...
+document_label = '(?i)(?<![a-z])(invoice|credit note|debit note|payment|receipt|quote|quotation|order|subscription|arrangement|operation|application|journal|transaction|claim|entry|ledger|voucher|proof|statement|contract|ticket|rule)s?[\s:#·]*$'
+# ... or when it stands where a number that is missing would.
+missing_number = '\b(?!\w*serial)\w*(number|reference|code)\b(?:["\x27]\s*[\])])?\s*(\||or\b|if\b)'
+# What a column that counts within its parent may be named for, and what is no
+# parent: the tenant or organisation that every row belongs to.
+step_name = '(?i)(^|_)(version|revision|attempt|retry|line|row|step|run|period|installment)(_?(number|no|num))?$'
+owner_columns = ["tenant_id", "organization_id", "organisation_id"]
+owner_tables = ["tenants", "tenant", "organizations", "organization", "organisations", "organisation"]
+# Such a column quoted as a document's number: behind a code's letters.
+quoted = '(?:^|[^A-Za-z0-9])[A-Z]{1,8}[-_/]$'
+quoted_text = [
+    '''(?:^|[^A-Za-z0-9])[A-Z]{1,8}[-_/](?:(?:\{\{-?|\$\{)\s*|'\s*\|\|\s*)(?:\w+\.)*(\w+)''',
+    '''%0(?:[3-9]|\d\d)\d*d['"]\s*(?:%\s*\(?|\|\s*format\()\s*(?:\w+\.)*(\w+)''',
+    '''(?:\w+\.)*(\w+)\)?(?:\.toString\(\))?\.padStart\(\s*(?:[3-9]|\d\d)''',
+]
+# A field for the version of its own row, raised in place.
+own_version = '(?i)(^|_)(version|revision)(_?(number|no|num))?$'
+# A name that holds a number: of a field, variable or key.
+number_name = '(?i)(^|_)(number|no|num|code|reference|ref|sku|barcode|login|username)$|(Number|Code|Reference)$'
+# A function or field whose job is to make one.
+maker_name = '(?i)(generate|make|next|new|build|allocate)_?\w*(number|code|reference|sku|barcode|login|username)'
+# What "one more" is counted from.
+counted_name = '(?i)(max|^len$|count|last|latest|highest|^top$|seq|next|serial|counter|number)'
+# A kept counter that `+= 1` moves on; a plain tally is not one.
+stored_counter = '(?i)(seq|next|serial|number|counter|current_value|last_value)'
+chance_calls = ["uuid4", "uuid1", "token_hex", "token_urlsafe", "secrets.choice", "secrets.randbelow", "random.randint", "random.choice", "random.choices", "random.randrange", "randint"]
+clock_calls = ["now", "utcnow", "today", "time.time", "time_ns"]
+# Text that begins a code: "INV-", "WF_".
+code_prefix = '^[A-Z]{1,8}[-_/]'
+column_name = '(?i)(^|_)(number|no|num|code|reference|ref|sku|barcode|login|username|serial|serial_no)$'
+text_types = ["text", "varchar", "bpchar", "citext"]
+number_types = ["int2", "int4", "int8"]
+
+# SQL written inside Python text.
+[numbers.sql]
+padding = '''\blpad\s*\(|to_char\s*\([^;]*'FM[09]*0|repeat\s*\(\s*'0'|%0\d*d|\{\w*:(0[<>=^]?|[<>=^]0)(\d|\{)'''
+next = '\b(max|count)\s*\([^;]*\+\s*1\b|\brow_number\s*\(|\b(\w+)\s*=\s*(\w+\.)?\2\s*\+\s*1\b'
+database = '\bnextval\s*\(|create\s+(or\s+replace\s+)?(temp\w*\s+)?sequence\b|\b(big|small)?serial\b\s*(primary|unique|not|,)|generated\s+(always|by\s+default)\s+as\s+identity|before\s+insert\b[^;]*\bexecute\s+(function|procedure)|\bnew\.\w*(number|code|reference|_no)\w*\s*:?='
+chance = '(number|code|reference)[^;]*\b(random|gen_random_uuid|md5)\s*\('
+
+[numbers.text.padding]
+sql = '''\blpad\s*\(|to_char\s*\([^;]*'FM[09]*0|repeat\s*\(\s*'0''''
+js = '''padStart\s*\([^)]*['"`]0|['"`]0{2,}['"`]\s*\+|\.zfill\s*\('''
+mjs = '''padStart\s*\([^)]*['"`]0|['"`]0{2,}['"`]\s*\+'''
+jsx = '''padStart\s*\([^)]*['"`]0|['"`]0{2,}['"`]\s*\+'''
+ts = '''padStart\s*\([^)]*['"`]0|['"`]0{2,}['"`]\s*\+'''
+tsx = '''padStart\s*\([^)]*['"`]0|['"`]0{2,}['"`]\s*\+'''
+vue = '''padStart\s*\([^)]*['"`]0|['"`]0{2,}['"`]\s*\+'''
+html = '''padStart\s*\([^)]*['"`]0|['"`]0{2,}['"`]\s*\+|%0\d+d|\.zfill\s*\('''
+jinja = '''padStart\s*\([^)]*['"`]0|%0\d+d|\.zfill\s*\('''
+j2 = '''padStart\s*\([^)]*['"`]0|%0\d+d|\.zfill\s*\('''
+sh = 'printf[^\n]*%0\d+d|\bnextval\b'
+
+[numbers.text.next]
+sql = '\b(max|count)\s*\([^;]*\+\s*1\b|\brow_number\s*\(|\b(\w+)\s*=\s*(\w+\.)?\2\s*\+\s*1\b'
+js = '(max|count|length|last|seq|next|number|counter)\w*[\]\)\}\s]*\+\s*1\b'
+mjs = '(max|count|length|last|seq|next|number|counter)\w*[\]\)\}\s]*\+\s*1\b'
+jsx = '(max|count|length|last|seq|next|number|counter)\w*[\]\)\}\s]*\+\s*1\b'
+ts = '(max|count|length|last|seq|next|number|counter)\w*[\]\)\}\s]*\+\s*1\b'
+tsx = '(max|count|length|last|seq|next|number|counter)\w*[\]\)\}\s]*\+\s*1\b'
+vue = '(max|count|length|last|seq|next|number|counter)\w*[\]\)\}\s]*\+\s*1\b'
+html = '(max|count|length|last|seq|next_?number|counter)\w*[\]\)\}\s|a-z]*\+\s*1\b'
+
+[numbers.text.database]
+sql = '\bnextval\s*\(|create\s+(or\s+replace\s+)?sequence\b|\b(big|small)?serial\b\s*(primary|unique|not|,)|generated\s+(always|by\s+default)\s+as\s+identity|create\s+trigger\b|\bnew\.\w*(number|code|reference|_no)\w*\s*:?='
+
+[numbers.text.chance]
+js = '''(number|code|reference)\w*['"]?\s*[:=][^;\n]*(Math\.random|Date\.now|randomUUID|new Date)'''
+ts = '''(number|code|reference)\w*['"]?\s*[:=][^;\n]*(Math\.random|Date\.now|randomUUID|new Date)'''
+tsx = '''(number|code|reference)\w*['"]?\s*[:=][^;\n]*(Math\.random|Date\.now|randomUUID|new Date)'''
+jsx = '''(number|code|reference)\w*['"]?\s*[:=][^;\n]*(Math\.random|Date\.now|randomUUID|new Date)'''
+html = '''(number|code|reference)\w*['"]?\s*[:=][^;\n]*(Math\.random|Date\.now|randomUUID)'''

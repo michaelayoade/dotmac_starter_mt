@@ -12,15 +12,24 @@ identity is never configured: it is whatever the database actually held.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from uuid import NAMESPACE_DNS, uuid5
 
 import pytest
 from dotmac_kernel import app_factory, session_runtime
-from dotmac_kernel.tenancy import clear_single_tenant_binding, single_tenant_binding
+from dotmac_kernel.tenancy import (
+    SingleTenant,
+    SingleTenantError,
+    bound_single_tenant,
+    clear_single_tenant_binding,
+    resolve_single_tenant,
+    single_tenant_binding,
+)
 
 
 class _FakeTenant:
     def __init__(self, slug: str) -> None:
         self.slug = slug
+        self.id = uuid5(NAMESPACE_DNS, slug)
 
 
 class _FakeRuntime:
@@ -71,7 +80,7 @@ def _run(
 
 
 def test_multi_tenant_does_not_check_or_bind(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The default costs nothing and binds nothing."""
+    """Many organisations cost nothing and bind nothing."""
     assert _run(monkeypatch, tenancy="multi", slugs=["a", "b", "c"]) == []
     assert single_tenant_binding() is None
 
@@ -98,24 +107,50 @@ def test_no_tenants_is_a_startup_error(monkeypatch: pytest.MonkeyPatch) -> None:
     assert single_tenant_binding() is None
 
 
-def test_an_unreachable_store_is_not_a_tenancy_verdict(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A dead database says nothing about how many tenants exist.
-
-    Reporting a tenancy failure for a connection error would take production
-    down for the wrong reason — the same argument `_required_setting_errors`
-    makes for its own store.
-    """
-    monkeypatch.setattr(app_factory.settings, "tenancy", "single", raising=False)
-
+def _unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     @contextmanager
     def _boom():
-        raise RuntimeError("connection refused")
+        raise RuntimeError("connection refused at db.example.test")
         yield  # pragma: no cover
 
     monkeypatch.setattr(
         session_runtime, "resolve_database_runtime", lambda: _FakeRuntime(_boom)
     )
-    assert app_factory._tenancy_errors() == []
+
+
+def test_an_unreachable_store_is_a_startup_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deployment that cannot prove it holds one tenant does not start."""
+    monkeypatch.setattr(app_factory.settings, "tenancy", "single", raising=False)
+    _unreachable(monkeypatch)
+    errors = app_factory._tenancy_errors()
+    assert len(errors) == 1
+    assert "could not be read (RuntimeError)" in errors[0]
+    assert "db.example.test" not in errors[0]
     assert single_tenant_binding() is None
+
+
+def test_resolve_returns_and_binds_id_and_slug(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        session_runtime,
+        "resolve_database_runtime",
+        lambda: _FakeRuntime(_fake_db(["Academy"])),
+    )
+    expected = uuid5(NAMESPACE_DNS, "Academy")
+    assert resolve_single_tenant() == SingleTenant(expected, "Academy")
+    assert bound_single_tenant() == SingleTenant(expected, "academy")
+
+
+def test_a_failed_resolve_keeps_an_existing_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Clearing it would open the host check to any tenant."""
+    with _fake_db(["academy"])() as session:
+        resolve_single_tenant(session)
+    _unreachable(monkeypatch)
+    with pytest.raises(SingleTenantError):
+        resolve_single_tenant()
+    assert single_tenant_binding() == "academy"

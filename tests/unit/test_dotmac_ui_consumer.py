@@ -29,7 +29,7 @@ from dotmac_kernel.templating import install_stylesheets, templates
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
-from app.assembly import _presentation_stylesheets, assembly
+from app.assembly import assembly
 from app.main import app
 
 #: Test assemblies declare the development policy explicitly: the kernel
@@ -57,12 +57,6 @@ def test_the_reference_assembly_declares_the_design_system() -> None:
     assert assembly.stylesheets == (
         dotmac_ui.stylesheet_url(),
         "/branding/theme.css",
-    )
-
-
-def test_disabling_presentation_removes_its_dynamic_link_not_ui_defaults() -> None:
-    assert _presentation_stylesheets(frozenset({"presentation"})) == (
-        dotmac_ui.stylesheet_url(),
     )
 
 

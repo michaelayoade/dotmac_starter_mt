@@ -117,10 +117,10 @@ The module owns that sentence and nothing else. Concretely:
 | **status reason** | product manifest | Sub `lastmile_rerun`; ERP `replied` — see the second amendment: these are reasons, not statuses |
 | priority vocabulary | product manifest | Sub's extra `lower`/`normal` rungs |
 | channel vocabulary | product manifest | Sub's 5; ERP declares none |
-| category taxonomy | product | Sub's NCC regulatory categories; ERP's `category_id` |
+| category **values** | the customer, as settings | which categories exist, their labels and any time targets (see the boundary decision below) |
 | **subject linkage** | product | Sub → subscriber/lead; ERP → project/customer; vendor → licence |
 | extra role-holders | product | Sub's technician, site coordinator, ticket manager |
-| routing / automation policy | product | Sub's assignment + automation rules |
+| routing / automation **values** | the customer, as settings | which people and teams exist, which rules apply (see the boundary decision below) |
 | additional fields | product, via `custom_fields` | ERP's `contact_address`, `resolution` |
 
 ## The mechanism that makes the vocabulary open
@@ -404,3 +404,34 @@ Sub's work-order handoff (`TICKET_WORK_ORDER_HANDOFF_SOT.md`), which is
 adjacent and product-owned; the agent workqueue, which is a projection over
 tickets rather than part of them; vendor CP's `approvals`, which should be read
 before the core is fixed.
+
+
+## Boundary decision (20 December 2026): machinery in the module, values with the customer
+
+Earlier lines in this document, and the module's `EXTRACTION.toml`, said routing
+policy and category taxonomies stay out of the module. That is narrowed:
+
+* **The module holds the machinery and its tables**: how a ticket is assigned
+  (person, team, roles on a ticket), how assignment rules are evaluated, and the
+  lists a ticket is classified by (any number of lists, up to two levels,
+  active or not, required or not, optional matching rules and time targets, all
+  as data).
+* **The customer holds the values**: which people and teams exist, which
+  categories and rules are in use, what they are called and what targets they
+  carry. The module ships none of them: no category, team, region or rule
+  belongs to any one customer or country.
+
+Three uses need the machinery: two running products and the next version of the
+first. Leaving it out would mean building it three times. This slice builds
+none of it; it keeps room for it (a ticket already has a nullable team column,
+and the people, recorder, guard and change-hook ports are the seams the rest uses).
+
+## Package split (20 December 2026)
+
+The ticket screens (lists, the ticket record, wording, pages and the JSON router)
+are the separate package `dotmac-ticketing-screens`. The core, `dotmac-ticketing`,
+holds the tables, the commands and the ports, loads on kernel 0.1.0a107 and
+depends on no UI package. The screens depend on the core and on kernel and UI
+floors that are not yet published; they reach the transaction savepoint through
+their own `atomic` port, so the core's floor stays derivable from published tags.
+Both are listed in `docs/MODULE_CATALOG.md`.

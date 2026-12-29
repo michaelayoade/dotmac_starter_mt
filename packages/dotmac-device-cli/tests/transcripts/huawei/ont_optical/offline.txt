@@ -1,0 +1,4 @@
+{command}
+  Failure: The ONT is not online
+
+lab-olt(config-if-gpon-0/2)#

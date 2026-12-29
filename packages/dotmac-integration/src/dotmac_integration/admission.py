@@ -80,7 +80,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
-from dotmac_integration.models import ConnectorInstallation, DeliveryAttempt
+from dotmac_kernel.app_keys import outside_paused
+
+from dotmac_integration.planes import PLATFORM, Installation, deliveries, scope_of
 from dotmac_integration.policy import DEFAULT_POLICY, ExecutionPolicy
 
 __all__ = [
@@ -88,6 +90,7 @@ __all__ = [
     "AdmissionDecision",
     "admit",
     "admit_installation",
+    "admit_outside",
     "admit_runtime",
     "apply_provider_cooldown",
 ]
@@ -104,12 +107,19 @@ ADMITTED: Final = "admitted"
 DISPATCH_HALTED: Final = "dispatch_halted"
 INSTALLATION_QUARANTINED: Final = "installation_quarantined"
 INSTALLATION_AT_CONCURRENCY_LIMIT: Final = "installation_at_concurrency_limit"
+OUTSIDE_PAUSED: Final = "outside_paused"
+
+#: What a person is told who presses something that would go outside.
+PAUSED_WORDS: Final = (
+    "Work outside is paused until this database is confirmed on the server."
+)
 
 ADMISSION_REASONS: Final[tuple[str, ...]] = (
     ADMITTED,
     DISPATCH_HALTED,
     INSTALLATION_QUARANTINED,
     INSTALLATION_AT_CONCURRENCY_LIMIT,
+    OUTSIDE_PAUSED,
 )
 
 #: The state an installation is quarantined INTO. One name, referenced rather
@@ -169,9 +179,17 @@ def admit_runtime(policy: ExecutionPolicy = DEFAULT_POLICY) -> AdmissionDecision
     )
 
 
+def admit_outside(db: Any) -> AdmissionDecision:
+    """Whether anything may go outside from this database at all: not on a
+    restored or copied one (D-1558). Nothing is taken up, nothing fails."""
+    if not outside_paused(db):
+        return _ADMIT
+    return AdmissionDecision(admitted=False, reason=OUTSIDE_PAUSED, detail=PAUSED_WORDS)
+
+
 def admit_installation(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     policy: ExecutionPolicy = DEFAULT_POLICY,
     now: datetime | None = None,
@@ -189,6 +207,10 @@ def admit_installation(
     `DispatchUnavailable` for a disabled or draft installation, and this
     function does not quietly take that case over.
     """
+    outside = admit_outside(db)
+    if not outside.admitted:
+        return outside
+
     if installation.state == QUARANTINED_STATE:
         return AdmissionDecision(
             admitted=False,
@@ -212,19 +234,20 @@ def admit_installation(
     from sqlalchemy import func, select
 
     moment = now or datetime.now(UTC)
+    held = deliveries(scope_of(installation))
     in_flight = int(
         db.execute(
             select(func.count())
-            .select_from(DeliveryAttempt)
+            .select_from(held)
             .where(
-                DeliveryAttempt.installation_id == installation.id,
-                DeliveryAttempt.state == "in_flight",
+                held.installation_id == installation.id,
+                held.state == "in_flight",
                 # A LIVE lease only. An expired one is stranded work that
                 # `operations.release_expired_leases` moves to reconciliation,
                 # and counting it as concurrency would let one dead worker
                 # throttle an installation until someone noticed.
-                DeliveryAttempt.leased_until.is_not(None),
-                DeliveryAttempt.leased_until >= moment,
+                held.leased_until.is_not(None),
+                held.leased_until >= moment,
             )
         ).scalar_one()
         or 0
@@ -246,7 +269,7 @@ def admit_installation(
 
 def admit(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     policy: ExecutionPolicy = DEFAULT_POLICY,
     now: datetime | None = None,
@@ -262,6 +285,7 @@ def apply_provider_cooldown(
     db: Any,
     *,
     installation_id: UUID,
+    tenant_id: UUID = PLATFORM,
     cooldown_seconds: int,
     now: datetime | None = None,
     policy: ExecutionPolicy = DEFAULT_POLICY,
@@ -290,14 +314,15 @@ def apply_provider_cooldown(
     moment = now or datetime.now(UTC)
     seconds = max(0, min(int(cooldown_seconds), policy.max_backoff_seconds))
     until = moment + timedelta(seconds=seconds)
+    held = deliveries(tenant_id)
     result = db.execute(
-        update(DeliveryAttempt)
+        update(held)
         .where(
-            DeliveryAttempt.installation_id == installation_id,
-            DeliveryAttempt.state.in_(("pending", "retryable")),
+            held.installation_id == installation_id,
+            held.state.in_(("pending", "retryable")),
             or_(
-                DeliveryAttempt.next_attempt_at.is_(None),
-                DeliveryAttempt.next_attempt_at < until,
+                held.next_attempt_at.is_(None),
+                held.next_attempt_at < until,
             ),
         )
         .values(next_attempt_at=until)

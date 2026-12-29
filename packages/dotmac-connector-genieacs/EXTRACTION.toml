@@ -1,0 +1,52 @@
+schema_version = 1
+package = "dotmac-connector-genieacs"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+owner = "GenieACS northbound transport: the fixed TR-069 reads and changes, read-back and observe-before-anything-else after a lost answer, the generated provision script and preset, and refusal of any server outside the installation's bound network targets before any I/O"
+contract = "Implement dotmac-integration SPI >=1.7,<2.0 for connector key genieacs. REQUEST capabilities acs.device.find.v1, acs.parameter.read.v1, acs.task.read.v1, acs.fault.read.v1 and acs.automation.read.v1; PROVISION capabilities acs.device.change.v1 and acs.automation.change.v1. Every change states the device, the wished state and the expected state, is read back, and is never sent a second time after a lost answer. Own no table, queue, retry, limiter, device list or business decision, and expose no arbitrary task, path or query."
+source_repositories = ["dotmac_sub", "dotmac_erp", "dotmac_starter_mt"]
+source_revisions = [
+  "dotmac_sub:7bd1db385ffb7a1fc40be94cc8986f38dce5c079",
+  "dotmac_starter_mt:a1ff4c904b62714b0112e74b5d0a44f72b678855",
+  "dotmac_erp:ed49df940601f7a7fea56efa3c70e3be1496ab5f",
+]
+source_paths = [
+  "dotmac_sub:app/services/genieacs_client.py",
+  "dotmac_sub:app/services/tr069_presets.py",
+  "dotmac_sub:app/services/tr069_provisions.py",
+  "dotmac_sub:docker/genieacs/provisions/bootstrap.js",
+]
+preserved_tests = [
+  "dotmac_starter_mt:packages/dotmac-connector-genieacs/tests/test_changes.py",
+  "dotmac_starter_mt:packages/dotmac-connector-genieacs/tests/test_reads_and_automation.py",
+  "dotmac_starter_mt:packages/dotmac-connector-genieacs/tests/test_real_server.py",
+  "dotmac_starter_mt:tests/architecture/test_device_connector_boundary.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_sub", "dotmac_integrator"]
+inventory_evidence = [
+  "docs/inventories/device-connector-sources.md",
+]
+first_cutover = "After the integration engine can run REQUEST reads and device limits, Sub moves its ACS reads first, then changes, then generated scripts. This dossier authorizes none of that."
+shadow_and_drift = "Proof is the real GenieACS tests with simulated devices, then a preview on real records from a database copy without sending, then one device. No side-by-side sending."
+local_copy_retirement = "Sub deletes app/services/genieacs_client.py, tr069_presets.py, tr069_provisions.py, their pages and the raw ACS paths in tr069.py in the change that moves each caller."
+next_action = "Architect review of how changes are made; release stays disabled."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "7bd1db385ffb7a1fc40be94cc8986f38dce5c079"
+evidence_paths = [
+  "app/services/genieacs_client.py",
+  "app/services/tr069_presets.py",
+  "app/services/tr069_provisions.py",
+]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "ed49df940601f7a7fea56efa3c70e3be1496ab5f"
+evidence_paths = ["pyproject.toml"]

@@ -1,5 +1,7 @@
 """Public typed surface for ``dotmac-forms``."""
 
+from pathlib import Path
+
 from dotmac_forms.contracts import (
     AnswerInput,
     ContractError,
@@ -10,8 +12,16 @@ from dotmac_forms.contracts import (
     SectionDefinition,
     SubmissionRequest,
 )
+from dotmac_forms.definitions import (
+    Question,
+    Questionnaire,
+    Section,
+    publish_questionnaire,
+)
 from dotmac_forms.manifest import module
 from dotmac_forms.migrations import versions_dir
+from dotmac_forms.openings import HAND_IN_POINT, PublicHandIn, Told
+from dotmac_forms.prerequisites import QUESTIONNAIRES_V1
 from dotmac_forms.service import (
     FormError,
     FormUnavailable,
@@ -29,6 +39,13 @@ from dotmac_forms.service import (
 
 __version__ = "0.2.0a1"
 
+
+def templates_dir() -> Path:
+    """This module's pages' templates, for a page of another module that draws
+    a form with them."""
+    return Path(__file__).resolve().parent / "templates"
+
+
 __all__ = [
     "AnswerInput",
     "ContractError",
@@ -38,6 +55,15 @@ __all__ = [
     "FormError",
     "FormUnavailable",
     "FormValidationError",
+    "HAND_IN_POINT",
+    "PublicHandIn",
+    "QUESTIONNAIRES_V1",
+    "Question",
+    "Questionnaire",
+    "Section",
+    "Told",
+    "publish_questionnaire",
+    "templates_dir",
     "OptionDefinition",
     "SectionDefinition",
     "SubmissionConflict",

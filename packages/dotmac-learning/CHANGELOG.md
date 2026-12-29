@@ -1,5 +1,121 @@
 # Changelog — dotmac-learning
 
+## Record buttons take the id they are handed (unreleased, not tested)
+
+- D-1907: these ended in an error at every press: take down an announcement and add a department to it. No check, right or amount changes.
+
+## Marks, bookmarks and notes name their own company's lesson (unreleased, not tested)
+
+- D-1950 step `lr_0019_company_keys`: the six keys that named a lesson or course
+  by its id alone now name it with the company. No row is rewritten; a row that
+  doesn't fit stops the step with its reason.
+
+## A printed day is the company's (unreleased, not tested)
+
+- D-1880, D-1881: a day printed or taken from a stored moment is the company's
+  (was world time). Ahead of world time, from 23:00 to 00:00 world time, it now
+  says the next day. Files and records already made stay as they are.
+
+## The open days are the company's (unreleased, not tested)
+
+- D-1874: announcements for a person ask the company's day of employment. A
+  certificate's validity ends at the company's midnight of the said day.
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: _offer_skill,
+  weekly_buckets. In a company ahead of world time, between midnight and one
+  o'clock: a date of today is taken where it was refused as later than today
+  (wider), and what ended yesterday counts as ended (narrower). Stored moments
+  and days already stored stay as they are.
+
+## The academy transfer writes recorded tables through the model (unreleased, not tested)
+
+- D-1803: courses, activities, certificates, chapters, cohorts, tracks and class
+  sessions are written one object each, and their history says "brought in by the
+  transfer". No table is taken off the record. Other tables are written as before.
+- Widening: the transfer can write these tables again.
+- Narrowing: the tool must name its application (`install_host_application`) and
+  its sign-in needs INSERT on the audit; rules of the record now judge these rows
+  (a switched-off part refuses them); the destination must be at the current step.
+- Still not working (D-1854): the transfer refuses a database at the current step,
+  before any write, for columns added by lr_0014 and lr_0015.
+
+## A removed lesson goes to the recycle bin (unreleased, not tested)
+
+- D-1446: "Remove lesson" no longer deletes. The lesson goes to the shared
+  recycle bin with its files and its place on the course, and can be brought
+  back. New step `lr_0018_lesson_bin`; new link `learning_bin` (files, learning,
+  records); learning now requires `record_removal.v1`. A removed lesson's number
+  is free for another; bringing it back is then refused. Activities and question
+  banks name a lesson by number and are not moved.
+- `delete_chapter` takes `actor_id` and `now`, hands the lesson to the bin and
+  refuses where there is none. The curriculum transfer refuses while a lesson of
+  the company is in the bin.
+- Widening: `records.bin.restore` brings a lesson back.
+- Narrowing: a lesson stays when a learner opened it, an activity of its number
+  is not retired, or work was handed in on one; without a recycle bin nothing is
+  removed.
+
+## Marks are fixed once somebody has handed in (unreleased, not tested)
+
+- Narrowing: an activity's pass mark and weight can't be changed after the first
+  submission, by anybody, through `patch_activity` or `update_activity` (so
+  Change, "Pass mark and weight" and the API). Make a new activity for other
+  ones. The trusted import's `stage_activity_patch` is as before, as for the
+  scoring policy.
+
+## Changes to activities and tracks are kept (unreleased, not tested)
+
+- Activities and tracks have change history, as courses and classes do: what
+  changed, by whom and when. No database step. Whoever writes them says who they
+  are first (`set_audit_actor`, or a job); a write past the model is refused.
+- Narrowing: the academy transfer's inserts into these two tables are now
+  refused, as its inserts into courses and classes already are.
+- A course added to or moved on a track is logged as the action pressed, without
+  naming the course.
+
+## A track takes more courses (unreleased, not tested)
+
+- D-1794: "Add a course" and "Move a course" on the track, and its courses in
+  order, through the module's own commands. Widening: `learning.track.change`
+  adds a course to a track for a class that takes it (which puts it on offer to
+  that class only) and changes the order (for every class on the track).
+
+## Activities and tracks can be made (unreleased, not tested)
+
+- New and Change on the lists of activities and tracks (D-1788), through the
+  module's own commands. A new track is made for a training class with its first
+  course, which is thereby on offer to the class. Widening:
+  `learning.activity.change` makes and changes activities;
+  `learning.track.change` makes tracks and changes their name and course order.
+- The pass mark and the weight are asked by New and changed by "Pass mark and
+  weight" on the activity, judged as a bank's import judges them.
+- An activity's question bank and pinned version are not offered: they change by
+  the bank's import and by repointing only.
+
+## Announcements open for their readers (unreleased, not tested)
+
+- D-1857: who reads an announcement is asked with sub-questions that name their column; who may not write announcements got an error on the list, page and file.
+
+## The staff directory's part, said by learning (unreleased, not tested)
+
+- The `people_learning` link is learning's own now: same code and answers.
+
+## A phone push says the announcement's title (unreleased, not tested)
+
+- A shipped push text, used only where push is turned on for the notice.
+
+## Unreleased — source marker `0.1.0a6+dev`, no version allocated
+
+- A retired activity is off a learner's dashboard, progress, deadlines and agenda, unless they had handed something in on it (not tested).
+- Retiring or bringing back an activity counts again who is part way through its course; activities and tracks have their pack lines (not tested).
+- A lesson a learner has read, bookmarked or noted is not removed: removal took their marks and notes with it (not tested).
+- A withdrawn announcement is kept, no longer shown, instead of deleted (lr_0014) (not tested).
+
+- Actions and records of the change history have names (manifest `words`); the
+  kernel floor is the release that introduces them (`0.1.0a113`).
+
 ## 0.1.0a6 — allocated source candidate, not yet published
 
 Add `lr_0012_completion_capability`: `mod_learning.recompute_completion_v1`

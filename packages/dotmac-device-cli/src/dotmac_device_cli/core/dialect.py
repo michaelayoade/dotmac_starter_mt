@@ -67,6 +67,74 @@ class ParsedTable:
     missing_descriptions: int = 0  # data rows with no description-table row
 
 
+# The single-ONT and per-device reads. A value a device printed as "-" (or left
+# blank) is None; it is never turned into zero.
+
+
+@dataclass(frozen=True, slots=True)
+class OntDetail:
+    ref: OntRef
+    serial: str
+    control_flag: str
+    run_state: str
+    config_state: str
+    match_state: str
+    description: str
+    last_down_cause: str | None
+    distance_m: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class OpticalLevels:
+    ref: OntRef
+    rx_dbm: float | None
+    tx_dbm: float | None
+    olt_rx_dbm: float | None
+    temperature_c: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class ServicePort:
+    index: int
+    vlan: int
+    ref: OntRef
+    gem: int
+    state: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceProfileRow:
+    profile_id: int
+    name: str
+    bindings: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class NewOnt:
+    """An ONT seen on a port and not yet registered."""
+
+    port: OntRef
+    serial: str
+    vendor_id: str
+    equipment_id: str
+    software_version: str
+
+
+@dataclass(frozen=True, slots=True)
+class OntAbsent:
+    """The device said, in its own words, that this ONT does not exist."""
+
+    ref: OntRef
+
+
+@dataclass(frozen=True, slots=True)
+class ParseFailure:
+    """A reply that cannot be trusted whole. Never an empty result."""
+
+    truncated: bool
+    detail: str
+
+
 class Dialect(Protocol):
     name: str
 
@@ -84,6 +152,19 @@ class Dialect(Protocol):
         ...
 
     def parse_ont_table(self, text: str) -> ParsedTable: ...
+
+    def compose_context(
+        self, operation: str, profile: Profile, ref: OntRef | None
+    ) -> str | None:
+        """The interface line the command must be run under, or None."""
+        ...
+
+    def parse_reply(
+        self, operation: str, text: str, ref: OntRef | None
+    ) -> object | ParseFailure:
+        """A whole reply to one read other than the ONT table: the value, or why
+        it cannot be trusted. A reply that may be cut short is a failure."""
+        ...
 
     def operations(self) -> frozenset[str]:
         """Operations this dialect can compose AND parse at all."""
@@ -112,7 +193,14 @@ def registered_dialects() -> Mapping[str, Dialect]:
 
 
 __all__ = [
+    "DeviceProfileRow",
     "Dialect",
+    "NewOnt",
+    "OntAbsent",
+    "OntDetail",
+    "OpticalLevels",
+    "ParseFailure",
+    "ServicePort",
     "OntRef",
     "OntRow",
     "ParsedTable",

@@ -1,6 +1,15 @@
 # Changelog
 
+## What makes these records (unreleased, not tested)
+
+- The records nothing names a maker of say in words what makes them
+  (`made_note=`); none of them claims one the register could not check.
+  Declarations only: no right, road or write changes.
+
 ## 0.2.0a2 — unreleased
+
+- prune_observations takes tracked_unit_ids, so one product's retention leaves another's evidence, and forget_current, which empties a last position that is past keeping.
+- A release of a hold is kept (`po_0003_hold_releases`): when, who and why, with no key to the observation. `release_observation_hold` asks for all three.
 
 - Add neutral observation retention holds (`po_0002_observation_holds`,
   additive; released `po_0001` bytes are unchanged). A hold pins one

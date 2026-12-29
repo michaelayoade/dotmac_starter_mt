@@ -1,0 +1,20 @@
+{# list_tabs(tabs, label="", words=none): tabs are dotmac_ui.tables.Tab (label, href, count, active). Plain links, so it works
+   without script. A count that could not be read draws the declared "Unavailable" word, never 0. #}
+{% macro list_tabs(tabs, label="", words=none) -%}
+{%- set w = words or {} -%}
+{%- set rest = tabs | selectattr("more") | list -%}
+{% macro one(tab, css) -%}
+<a class="{{ css }}{% if tab.active %} dmui-tabs__tab--active{% endif %}" href="{{ tab.href }}"{% if tab.active %} aria-current="page"{% endif %}><span>{{ tab.label }}</span> <span class="dmui-tabs__count">{% if tab.count is none %}{{ w.get('list.unavailable', 'Unavailable') }}{% else %}{{ tab.count }}{% endif %}</span></a>
+{%- endmacro -%}
+{% if rest %}<div class="dmui-tabs-row">{% endif %}
+<nav class="dmui-tabs" aria-label="{{ label or w.get('list.tabs', 'Views') }}">
+{%- for tab in tabs if not tab.more %}
+{{ one(tab, "dmui-tabs__tab") }}
+{%- endfor %}
+</nav>
+{%- if rest %}
+<details class="dmui-more"><summary class="dmui-button">{{ w.get('list.more', 'More') }}</summary>
+<div class="dmui-more__menu">{% for tab in rest %}{{ one(tab, "dmui-more__item") }}{% endfor %}</div></details>
+</div>
+{%- endif %}
+{%- endmacro %}

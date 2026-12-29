@@ -92,6 +92,7 @@ from dotmac_kernel.prerequisites import (
     MODULE_DATABASE_ROLES_V1,
     PARTY_PERSON_CATALOG_V1,
     TENANT_AUDIT_LOG_V1,
+    TENANT_RECORD_FILES_V1,
     TENANT_SCOPE_CATALOG_V1,
     validate_prerequisites,
 )
@@ -294,8 +295,7 @@ def revision_id(prefix: str, sequence: int, slug: str) -> str:
     validate_migration_prefix(prefix)
     if sequence < 0 or sequence >= 10**REVISION_SEQUENCE_DIGITS:
         raise InvalidRevisionIdError(
-            f"revision sequence {sequence} must fit "
-            f"{REVISION_SEQUENCE_DIGITS} digits"
+            f"revision sequence {sequence} must fit {REVISION_SEQUENCE_DIGITS} digits"
         )
     if not _SLUG_RE.match(slug):
         raise InvalidRevisionIdError(
@@ -355,6 +355,9 @@ class MigrationOwner:
     db_schema: str | None = None
     legacy_revision_pattern: str | None = None
     provides: tuple[str, ...] = ()
+    #: Where this module's rows come when one command locks several modules',
+    #: smallest first. Fixed once given and unique; only money modules need one.
+    lock_rank: int | None = None
 
     def __post_init__(self) -> None:
         if not self.owner:
@@ -521,6 +524,7 @@ FILES_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="fi",
     branch_label="files",
     db_schema=module_schema("files"),
+    provides=(TENANT_RECORD_FILES_V1.name,),
 )
 
 # `dotmac-imports` — the SEVENTH allocated installable module. The durable
@@ -539,6 +543,16 @@ IMPORTS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="im",
     branch_label="imports",
     db_schema=module_schema("imports"),
+)
+
+# `dotmac-staff-workspace`: what another application of the company says about
+# its staff, and the switch for closing access on it. `sw` leaves the revision
+# ids short.
+STAFF_WORKSPACE_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
+    owner="staff_workspace",
+    prefix="sw",
+    branch_label="staff_workspace",
+    db_schema=module_schema("staffws"),
 )
 
 # `dotmac-integration` — the EIGHTH allocated installable module, and the first
@@ -787,6 +801,7 @@ INVENTORY_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="iv",
     branch_label="inventory",
     db_schema=module_schema("inventory"),
+    lock_rank=500,
 )
 
 # `dotmac-assets` — the twenty-third allocated installable module. It owns each
@@ -798,6 +813,7 @@ ASSETS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="as",
     branch_label="assets",
     db_schema=module_schema("assets"),
+    lock_rank=800,
 )
 
 # Network-suite-v1 — the twenty-fourth through thirty-second allocations
@@ -914,6 +930,7 @@ ACCOUNTING_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="ac",
     branch_label="accounting",
     db_schema=module_schema("accounting"),
+    lock_rank=900,
 )
 
 ANALYTICS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -928,6 +945,7 @@ BANKING_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="bk",
     branch_label="banking",
     db_schema=module_schema("banking"),
+    lock_rank=600,
 )
 
 DOCUMENTS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -942,6 +960,7 @@ EXPENSES_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="ex",
     branch_label="expenses",
     db_schema=module_schema("expenses"),
+    lock_rank=760,
 )
 
 FINANCE_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -970,6 +989,7 @@ PAYABLES_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="pa",
     branch_label="payables",
     db_schema=module_schema("payables"),
+    lock_rank=750,
 )
 
 PAYROLL_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -977,6 +997,7 @@ PAYROLL_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="py",
     branch_label="payroll",
     db_schema=module_schema("payroll"),
+    lock_rank=770,
 )
 
 PROCUREMENT_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -984,6 +1005,8 @@ PROCUREMENT_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="pc",
     branch_label="procurement",
     db_schema=module_schema("procurement"),
+    # after stock, before the supplier's bill
+    lock_rank=740,
 )
 
 PROJECTS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -1012,6 +1035,7 @@ TAX_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="tx",
     branch_label="tax",
     db_schema=module_schema("tax"),
+    lock_rank=550,
 )
 
 WORK_ORDERS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -1109,6 +1133,13 @@ FORMS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     db_schema=module_schema("forms"),
 )
 
+SUPPORT_FLOWS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
+    owner="support_flows",
+    prefix="sfl",
+    branch_label="support_flows",
+    db_schema=module_schema("supportflows"),
+)
+
 WORKFLOW_RUNTIME_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     owner="workflow_runtime",
     prefix="wr",
@@ -1159,6 +1190,7 @@ BILLING_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="bi",
     branch_label="billing",
     db_schema=module_schema("billing"),
+    lock_rank=300,
 )
 
 # `coll` rather than `collections`: the schema is the permanent database
@@ -1169,6 +1201,7 @@ COLLECTIONS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="cl",
     branch_label="collections",
     db_schema=module_schema("coll"),
+    lock_rank=400,
 )
 
 ORDERS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -1183,6 +1216,8 @@ SUBSCRIPTIONS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="su",
     branch_label="subscriptions",
     db_schema=module_schema("subscriptions"),
+    # A service is locked before anything its charge locks.
+    lock_rank=100,
 )
 
 # The two Cloud service-lifecycle owners (ADR-0030, amended 2026-08-23).
@@ -1255,6 +1290,8 @@ USAGE_RATING_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="ur",
     branch_label="usage_rating",
     db_schema=module_schema("usage_rate"),
+    # before billing: its credit approval calls billing
+    lock_rank=250,
 )
 
 INBOX_OPERATIONS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
@@ -1311,6 +1348,7 @@ PAYMENTS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="pm",
     branch_label="payments",
     db_schema=module_schema("payments"),
+    lock_rank=200,
 )
 
 # The durable customer-initiated change request — plan change, relocation,
@@ -1365,6 +1403,7 @@ MONEY_FLOWS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     prefix="mf",
     branch_label="money_flows",
     db_schema=module_schema("mflows"),
+    lock_rank=700,
 )
 
 # Starter parity programme Wave 0 (decision D3, 2026-11-24): physical identity
@@ -1462,6 +1501,14 @@ CUSTOM_FIELDS_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
     db_schema=module_schema("custfld"),
 )
 
+# Document rendering's issued-document register (the renderers stay stateless).
+DOCUMENT_RENDERING_MIGRATION_OWNER: Final[MigrationOwner] = MigrationOwner(
+    owner="document_rendering",
+    prefix="dr",
+    branch_label="document_rendering",
+    db_schema=module_schema("docrender"),
+)
+
 MIGRATION_OWNER_LEDGER: Final[tuple[MigrationOwner, ...]] = (
     *HOST_MIGRATION_OWNERS,
     TEMPLATE_STUDIO_MIGRATION_OWNER,
@@ -1521,6 +1568,7 @@ MIGRATION_OWNER_LEDGER: Final[tuple[MigrationOwner, ...]] = (
     SUPPORT_ACCESS_MIGRATION_OWNER,
     SERVICE_ACCESS_POLICY_MIGRATION_OWNER,
     FORMS_MIGRATION_OWNER,
+    SUPPORT_FLOWS_MIGRATION_OWNER,
     WORKFLOW_RUNTIME_MIGRATION_OWNER,
     PLATFORM_HEALTH_MIGRATION_OWNER,
     REMOTE_ACCESS_MIGRATION_OWNER,
@@ -1560,9 +1608,11 @@ MIGRATION_OWNER_LEDGER: Final[tuple[MigrationOwner, ...]] = (
     FLEET_MIGRATION_OWNER,
     HELP_CENTRE_MIGRATION_OWNER,
     WEBHOOKS_MIGRATION_OWNER,
+    STAFF_WORKSPACE_MIGRATION_OWNER,
     NOTIFICATIONS_MIGRATION_OWNER,
     REPORTING_MIGRATION_OWNER,
     CUSTOM_FIELDS_MIGRATION_OWNER,
+    DOCUMENT_RENDERING_MIGRATION_OWNER,
 )
 
 
@@ -1663,6 +1713,7 @@ def encode_migration_owner(owner: MigrationOwner) -> bytes:
                 else ABSENT,
             ),
             ("provides", encode_unordered(encode(name) for name in owner.provides)),
+            ("lock_rank", owner.lock_rank if owner.lock_rank is not None else ABSENT),
         )
     )
 
@@ -1705,7 +1756,7 @@ def migration_owner_ledger_digest(
 #: advertise a plain SHA-256 over some unstated serialization and invite a
 #: consumer to recompute the wrong thing.
 MIGRATION_OWNER_LEDGER_DIGEST: Final[str] = (
-    "cv1:abb1636129b70e792473ef2a9e170d52f99fb7c181805868165462e19bd8b3cf"
+    "cv1:9256c2b730798420e1fbc6fe5af4a0e263b9d98095b36084be7e411578180881"
 )
 
 
@@ -1784,6 +1835,7 @@ class NamespaceRegistry:
             lambda o: o.branch_label,
             DuplicateBranchLabelError,
         )
+        self._check_unique(declared, "lock rank", lambda o: o.lock_rank, NamespaceError)
         self._owners: tuple[MigrationOwner, ...] = declared
         tenant_declared = tables_by_owner or {}
         platform_declared = platform_tables_by_owner or {}
@@ -1932,10 +1984,10 @@ class NamespaceRegistry:
     def _check_unique(
         owners: Sequence[MigrationOwner],
         what: str,
-        key: Callable[[MigrationOwner], str | None],
+        key: Callable[[MigrationOwner], object],
         error: type[NamespaceError],
     ) -> None:
-        seen: dict[str, str] = {}
+        seen: dict[object, str] = {}
         for owner in owners:
             value = key(owner)
             if value is None:
@@ -2090,6 +2142,7 @@ __all__ = [
     "SUPPORT_ACCESS_MIGRATION_OWNER",
     "SERVICE_ACCESS_POLICY_MIGRATION_OWNER",
     "FORMS_MIGRATION_OWNER",
+    "SUPPORT_FLOWS_MIGRATION_OWNER",
     "WORKFLOW_RUNTIME_MIGRATION_OWNER",
     "PLATFORM_HEALTH_MIGRATION_OWNER",
     "REMOTE_ACCESS_MIGRATION_OWNER",
@@ -2122,6 +2175,7 @@ __all__ = [
     "FLEET_MIGRATION_OWNER",
     "HELP_CENTRE_MIGRATION_OWNER",
     "WEBHOOKS_MIGRATION_OWNER",
+    "STAFF_WORKSPACE_MIGRATION_OWNER",
     "NOTIFICATIONS_MIGRATION_OWNER",
     "REPORTING_MIGRATION_OWNER",
     "CUSTOM_FIELDS_MIGRATION_OWNER",

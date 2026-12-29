@@ -1,0 +1,8 @@
+{# An error of an attached page, in the app's own frame. Without one (nobody is
+   signed in, or the app's menu cannot be read) the plain page serves. #}
+{% set own = staff_app_page_of_error(request, refusal.code) %}
+{% set nobody = not own %}
+{% extends "app_shell.html" if own else "errors/_page.html" %}
+{% block title %}{{ [refusal.heading, own.name if own]|select|join(" · ") }}{% endblock %}
+{% block admin_content %}{% set framed = true %}{% include "errors/_refusal.html" %}{% endblock %}
+{% block scripts %}<script src="{{ static_asset_url('/static/js/components.js') }}"></script>{% endblock %}

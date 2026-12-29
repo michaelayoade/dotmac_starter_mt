@@ -16,7 +16,7 @@ from types import MappingProxyType
 from typing import Final, Protocol
 from uuid import UUID
 
-ACCEPTED_QUOTE_DIGEST_DOMAIN_V1: Final = "dotmac.sales.accepted-quote.v1"
+ACCEPTED_QUOTE_DIGEST_DOMAIN_V2: Final = "dotmac.sales.accepted-quote.v2"
 
 # Every reason InvalidAcceptedQuotePayload can carry. A fixed, public vocabulary
 # so a consumer can map each reason to a disposition and compare it across the
@@ -84,6 +84,33 @@ class LeadStatus(enum.StrEnum):
     NEGOTIATION = "negotiation"
     WON = "won"
     LOST = "lost"
+
+
+class LineKind(enum.StrEnum):
+    INSTALLATION = "installation"
+    RUNNING_SERVICE = "running_service"
+    ADD_ON = "add_on"
+    #: A charge with nothing to deliver.
+    FEE = "fee"
+    OTHER = "other"
+
+
+class HowAgreed(enum.StrEnum):
+    PHONE = "phone"
+    EMAIL = "email"
+    SIGNED_PAPER = "signed_paper"
+    IN_PERSON = "in_person"
+    #: By the customer themselves, in the portal.
+    ONLINE = "online"
+
+
+class ChoiceOutcome(enum.StrEnum):
+    """What became of a visitor's choice of a plan."""
+
+    WAITING = "waiting"
+    ORDERED = "ordered"
+    PERSON = "person"
+    REFUSED = "refused"
 
 
 class QuoteStatus(enum.StrEnum):
@@ -266,6 +293,8 @@ class QuoteLineDraft:
     unit_price: Decimal
     catalogue_ref: str | None = None
     pricing_snapshot_ref: str | None = None
+    #: A ``LineKind``; empty on a line that was never given one.
+    line_kind: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,7 +310,8 @@ class AuthorQuoteCommand:
     command_id: UUID
     quote_id: UUID
     actor: SalesActorRef
-    lead_id: UUID
+    #: One of ``lead_id`` and ``customer_id``.
+    lead_id: UUID | None
     status: QuoteStatus
     currency: str
     lines: tuple[QuoteLineDraft, ...]
@@ -289,6 +319,8 @@ class AuthorQuoteCommand:
     tax_rate: Decimal = Decimal("0")
     expires_at: datetime | None = None
     notes: str | None = None
+    #: A quote for an existing customer, without a lead.
+    customer_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,12 +366,13 @@ class AcceptedQuoteLineV1:
 
 
 @dataclass(frozen=True, slots=True)
-class AcceptedQuoteHandoffV1:
+class AcceptedQuoteHandoffV2:
     schema_version: int
     event_id: UUID
     tenant_id: UUID
     quote_id: UUID
-    lead_id: UUID
+    #: Empty for a quote made for an existing customer.
+    lead_id: UUID | None
     accepted_at: datetime
     accepted_by: Mapping[str, str]
     sales_subject: Mapping[str, str | None]
@@ -353,7 +386,7 @@ class AcceptedQuoteHandoffV1:
     accepted_snapshot_sha256: str
 
     def as_payload(self) -> dict[str, object]:
-        # Preserve v1 field order/encodings while permitting immutable parsed
+        # Preserve the field order/encodings while permitting immutable parsed
         # identity maps (dataclasses.asdict cannot deepcopy MappingProxyType).
         value = _json_value(
             {
@@ -366,12 +399,12 @@ class AcceptedQuoteHandoffV1:
             }
         )
         if not isinstance(value, dict):  # pragma: no cover - asdict is a mapping
-            raise TypeError("AcceptedQuoteHandoffV1 did not encode as an object")
+            raise TypeError("AcceptedQuoteHandoffV2 did not encode as an object")
         return value
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, object]) -> AcceptedQuoteHandoffV1:
-        """Verify and decode the exact v1 owner output for either adopter.
+    def from_payload(cls, payload: Mapping[str, object]) -> AcceptedQuoteHandoffV2:
+        """Verify and decode the exact v2 owner output for either adopter.
 
         Decimal strings and opaque references are preserved, never rerated or
         normalized. The digest is integrity evidence, NOT sender authorization
@@ -380,7 +413,7 @@ class AcceptedQuoteHandoffV1:
         that the typed result discards. No unsafe verification bypass exists.
         """
         data = _payload_shape(payload, frozenset(field.name for field in fields(cls)))
-        if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+        if type(data["schema_version"]) is not int or data["schema_version"] != 2:
             raise InvalidAcceptedQuotePayload(REASON_UNSUPPORTED_SCHEMA_VERSION)
         accepted_at_raw = _payload_string(data["accepted_at"])
         try:
@@ -443,11 +476,11 @@ class AcceptedQuoteHandoffV1:
         if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
             raise InvalidAcceptedQuotePayload(REASON_INVALID_SNAPSHOT_DIGEST)
         handoff = cls(
-            schema_version=1,
+            schema_version=2,
             event_id=_payload_uuid(data["event_id"]),
             tenant_id=_payload_uuid(data["tenant_id"]),
             quote_id=_payload_uuid(data["quote_id"]),
-            lead_id=_payload_uuid(data["lead_id"]),
+            lead_id=None if data["lead_id"] is None else _payload_uuid(data["lead_id"]),
             accepted_at=accepted_at,
             accepted_by=accepted_by,
             sales_subject=sales_subject,
@@ -465,7 +498,7 @@ class AcceptedQuoteHandoffV1:
         # mutable caller mappings from changing the verified object afterward.
         unsigned = handoff.as_payload()
         unsigned.pop("accepted_snapshot_sha256")
-        expected = canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1)
+        expected = canonical_digest(unsigned, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V2)
         if not hmac.compare_digest(digest, expected):
             raise InvalidAcceptedQuotePayload(REASON_DIGEST_MISMATCH)
         # Semantic invariants run only on a digest-verified snapshot, so a
@@ -484,7 +517,7 @@ class QuoteAcceptanceOutcome:
     replayed: bool
 
 
-def _verify_semantics(handoff: AcceptedQuoteHandoffV1) -> None:
+def _verify_semantics(handoff: AcceptedQuoteHandoffV2) -> None:
     if re.fullmatch(r"[A-Z]{3}", handoff.currency) is None:
         raise InvalidAcceptedQuotePayload(REASON_INVALID_CURRENCY)
     if [line.position for line in handoff.lines] != list(
@@ -602,10 +635,10 @@ def _json_value(value: object) -> object:
 
 
 __all__ = [
-    "ACCEPTED_QUOTE_DIGEST_DOMAIN_V1",
+    "ACCEPTED_QUOTE_DIGEST_DOMAIN_V2",
     "ACCEPTED_QUOTE_PAYLOAD_REASONS",
     "AcceptQuoteCommand",
-    "AcceptedQuoteHandoffV1",
+    "AcceptedQuoteHandoffV2",
     "AcceptedQuoteImmutable",
     "AcceptedQuoteInvariantViolation",
     "AcceptedQuoteWithoutEvent",
@@ -622,9 +655,11 @@ __all__ = [
     "DiscountAction",
     "DiscountInput",
     "DiscountType",
+    "HowAgreed",
     "InvalidAcceptedQuotePayload",
     "InvalidSalesTransition",
     "LeadStatus",
+    "LineKind",
     "OwnerOutputPort",
     "QuoteAcceptanceOutcome",
     "QuoteLineDraft",

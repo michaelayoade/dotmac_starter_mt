@@ -658,17 +658,14 @@ def test_version_read_exposes_layout_slug(db, tenant_row, template):
 def test_editor_create_layout_opt_in_preview_and_publish(
     client, cookies, db, tenant_row, template
 ):
-    created = client.post(
-        "/admin/templates",
-        cookies=cookies,
-        data={
-            "slug": "brand",
-            "channel": "email_layout",
-            "context": "email_layout",
-            "name": "Brand",
-        },
+    service.create_template(
+        db,
+        tenant_row.id,
+        slug="brand",
+        channel="email_layout",
+        context="email_layout",
+        name="Brand",
     )
-    assert created.status_code == 200
     lay = service.get_by_slug(db, tenant_row.id, "brand", "email_layout")
     v = service.create_version(
         db, tenant_row.id, lay.id, body=LAYOUT_TEXT, html_body=LAYOUT_HTML

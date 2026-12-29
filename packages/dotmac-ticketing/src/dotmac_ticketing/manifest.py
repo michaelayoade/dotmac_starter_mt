@@ -29,66 +29,183 @@ in the direction that matters.
 
 ## Why `core=False`
 
-A product may genuinely not want tickets — the vendor control plane's licensing
-surface is a plausible deployment with none. Being non-core means "is this
-tenant entitled to it" is a real question with a real answer rather than a
-formality, and it is what a `ticketing.use` capability will gate once there is a
-router to gate. See the comment in the manifest body for why that declaration is
-deliberately absent from this release.
+A product may genuinely not want tickets, so "is this tenant entitled to it" is
+a real question. No `ticketing.use` capability is declared yet: it would gate
+nothing the `ticketing.*` permissions do not already gate.
+
+## No audit or outbox requirement
+
+The core writes no audit table and no outbox row of its own: the application's
+recorder port does, in the caller's save. So the core asks the database for
+roles, the tenant catalogue and the at-most-once ledger, and nothing else.
+
+## Screens and API
+
+None here. This manifest is the module without screens: it needs kernel 0.1.0a113.
+An application with staff pages composes `dotmac_ticketing.screens.manifest.module`
+INSTEAD: the same module with its lists, record, pages and wording; it needs a
+newer kernel and UI.
+The application supplies `dotmac_ticketing.ports` (people, recorder, guard,
+timers, numbers) before it calls a command.
 """
 
 from __future__ import annotations
 
-from dotmac_kernel.modules import ModuleManifest
+from dotmac_kernel.modules import LinkRef, ModuleManifest
+from dotmac_kernel.permissions import PermissionSpec
 from dotmac_kernel.planes import ModulePlane
 from dotmac_kernel.prerequisites import (
+    IDEMPOTENCY_LEDGER_V1,
     MODULE_DATABASE_ROLES_V1,
+    RECORD_REMOVAL_V1,
     TENANT_SCOPE_CATALOG_V1,
+    TENANT_SETTINGS_V1,
+)
+from dotmac_kernel.wording import audit_words
+
+from dotmac_ticketing import rule_effect  # noqa: F401 - offered to rules
+from dotmac_ticketing.found import FIND_RIGHT
+from dotmac_ticketing.models import PLATFORM_TABLES, TENANT_TABLES
+from dotmac_ticketing.vocabulary import CORE_REASONS, register_reasons
+
+# The reasons this module owns are declared at import, as the registry requires.
+register_reasons(CORE_REASONS)
+
+#: What the change history calls this module's entries.
+_AUDIT_WORDS = audit_words(
+    {
+        "ticketing.ticket.create": "Ticket created",
+        "ticketing.ticket.update": "Ticket changed",
+        "ticketing.ticket.transition": "Status changed",
+        "ticketing.ticket.assign": "Ticket assigned",
+        "ticketing.ticket.merge": "Ticket merged",
+        "ticketing.comment.add": "Comment added",
+        "ticketing.confirmation.ask": "Confirmation requested",
+        "ticketing.confirmation.settle": "Confirmation settled",
+        "ticketing.comment.edit": "Comment changed",
+        "ticketing.comment.delete": "Comment deleted",
+        "ticketing.comment.attach": "File attached",
+        "ticketing.comment.mentions": "Mentions changed",
+    }
 )
 
+#: Everything here exists in kernel 0.1.0a113.
 module = ModuleManifest(
+    links=(
+        # a leaver's running tickets, for "To hand over"
+        LinkRef(
+            "dotmac_ticketing.people_care_link:module",
+            ("people", "ticketing"),
+        ),
+        LinkRef(
+            "dotmac_ticketing.campaign_dates_link:module",
+            ("ticketing", "party"),
+        ),
+    ),
     code="ticketing",
-    version="0.1.0a4",
+    version="0.1.0a5",
     core=False,
     # ── D1 database identity ────────────────────────────────────────────────
     short_code="tkt",
     migration_prefix="tk",
     migration_branch="ticketing",
-    tables=("tickets", "ticket_comments"),
-    platform_tables=("platform_tickets", "platform_ticket_comments"),
-    # ── No capabilities, permissions or audit actions YET ───────────────────
-    # This release ships no routers, and every one of those declarations exists
-    # to gate or annotate a route. CI proved the point rather than leaving it to
-    # judgement: `test_every_declared_capability_is_enforced_somewhere` failed
-    # this manifest with "capability code(s) declared but enforced by no mounted
-    # route: ['ticketing.use'] — wire a require_capability guard, or drop the
-    # declaration until there is something to gate."
-    #
-    # Dropping it is the honest half of that instruction. A declared code with
-    # no consumer is dead vocabulary that reads as a working gate, which is the
-    # failure mode ADR-0008's registries exist to prevent, and it would have
-    # shipped as a permanent allowlist entry if the contract were weaker.
-    #
-    # `ticketing.use`, the read/work/administer permission split, and the five
-    # audit actions all land in the release that ships the routers — with the
-    # guards that reference them in the same change.
+    tables=TENANT_TABLES,
+    platform_tables=PLATFORM_TABLES,
+    api_routers=[],
+    web_surfaces=(),
+    permissions=[
+        PermissionSpec(
+            code=FIND_RIGHT,
+            description="Let another application find tickets (on a key).",
+            default_roles=("admin",),
+        ),
+        PermissionSpec(
+            code="ticketing.read",
+            description="Read tickets, their replies, notes and history.",
+            default_roles=("agent", "supervisor", "admin"),
+        ),
+        PermissionSpec(
+            code="ticketing.read_internal",
+            description="Read the internal notes of tickets as data.",
+            default_roles=("agent", "supervisor", "admin"),
+        ),
+        PermissionSpec(
+            code="ticketing.work",
+            description="Open tickets, reply, add notes, change status, take tickets.",
+            default_roles=("agent", "supervisor", "admin"),
+        ),
+        PermissionSpec(
+            code="ticketing.administer",
+            description="Assign tickets to others and cancel tickets.",
+            default_roles=("supervisor", "admin"),
+        ),
+        # held by no role until an administrator gives it
+        PermissionSpec(
+            code="ticketing.staff_figures",
+            description="See other people's answering and solving figures.",
+            default_roles=("ticketing.staff_figures",),
+            sensitive=True,
+        ),
+        PermissionSpec(
+            code="ticketing.regulator",
+            description="Fill what a regulator's return asks of a ticket.",
+            default_roles=("admin",),
+        ),
+        PermissionSpec(
+            code="ticketing.export",
+            description="Export the ticket list.",
+            default_roles=("supervisor", "admin"),
+        ),
+    ],
+    words=_AUDIT_WORDS,
+    audit_actions=[
+        "ticketing.ticket.create",
+        "ticketing.ticket.update",
+        "ticketing.ticket.transition",
+        "ticketing.ticket.assign",
+        "ticketing.ticket.merge",
+        "ticketing.comment.add",
+        "ticketing.confirmation.ask",
+        "ticketing.confirmation.settle",
+        "ticketing.comment.edit",
+        "ticketing.comment.delete",
+        "ticketing.comment.attach",
+        "ticketing.comment.mentions",
+    ],
+    # Ids and codes only, never text. See `dotmac_ticketing.actions`.
+    outbox_event_types=[
+        "ticketing.ticket.created",
+        "ticketing.ticket.changed",
+        "ticketing.ticket.status_changed",
+        "ticketing.ticket.assigned",
+        "ticketing.ticket.merged",
+        "ticketing.comment.added",
+        "ticketing.ticket.confirmation_asked",
+        "ticketing.ticket.confirmation_settled",
+        "ticketing.ticket.mentioned",
+    ],
     # Split by PLANE: roles to create anything, a tenant catalogue only for the
     # tenant plane. Never the kernel's identity/RBAC/audit estate either way;
     # the assembly binds these effects to the revisions that supply them
     # (ADR-0006 D1 amendment).
     requires=(MODULE_DATABASE_ROLES_V1.name,),
-    tenant_requires=(TENANT_SCOPE_CATALOG_V1.name,),
-    # ADR-0028. Under ADR-0027 this module inferred its planes from which
-    # prerequisites happened to be bound, which reads provider availability as
-    # if it were intent. The vendor control plane is where those two part
-    # company: it composes a truthful tenant catalogue and still wants only
-    # platform tickets, so nothing is missing and inference has nothing to see.
-    # The assembly now SELECTS, and every combination below is one this lineage
-    # is actually built and tested to produce.
+    tenant_requires=(
+        TENANT_SCOPE_CATALOG_V1.name,
+        IDEMPOTENCY_LEDGER_V1.name,
+        RECORD_REMOVAL_V1.name,
+        TENANT_SETTINGS_V1.name,  # read by the screens
+    ),
+    # ADR-0028. The assembly SELECTS the planes; see the dossier.
     supported_plane_sets=(
         (ModulePlane.TENANT,),
         (ModulePlane.PLATFORM,),
         (ModulePlane.TENANT, ModulePlane.PLATFORM),
+    ),
+    plane_notices=(
+        (
+            ModulePlane.PLATFORM,
+            "platform tickets have no recycle bin: they cannot be deleted or restored",
+        ),
     ),
 )
 

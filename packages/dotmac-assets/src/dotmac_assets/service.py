@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from dotmac_kernel.audit_record import signed_in_person
+from dotmac_kernel.booking import has_books
+from dotmac_kernel.display import company_day
+from dotmac_kernel.exceptions import ConflictError, ForbiddenError
+from dotmac_kernel.record_numbers import give_numbers
+from dotmac_kernel.web_surfaces import STAFF
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,9 +24,6 @@ from dotmac_assets.contracts import (
     AssignmentEnd,
     AssignmentStatus,
     AssignmentTransfer,
-    DisposalApprove,
-    DisposalCancel,
-    DisposalComplete,
     DisposalRequest,
     DisposalStatus,
     MaintenanceCancel,
@@ -31,13 +34,13 @@ from dotmac_assets.contracts import (
 from dotmac_assets.lifecycle import (
     transition_asset,
     transition_assignment,
-    transition_disposal,
     transition_maintenance,
 )
 from dotmac_assets.models import (
     Asset,
     AssetAssignment,
     AssetDisposal,
+    AssetHandout,
     AssetLifecycleEvent,
     AssetMaintenance,
 )
@@ -47,7 +50,7 @@ class AssetNotFound(LookupError):
     """The requested aggregate member is absent from this tenant."""
 
 
-class AssetConflict(ValueError):
+class AssetConflict(ConflictError, ValueError):
     """The command conflicts with authoritative asset state."""
 
 
@@ -248,12 +251,22 @@ def _retirement_ready(db: Session, tenant_id: UUID, asset_id: UUID) -> None:
         raise AssetConflict("asset has open maintenance")
 
 
+def today(db: Session, tenant_id: UUID) -> date:
+    """The company's day, not UTC's."""
+    return company_day(db, tenant_id, datetime.now(UTC))
+
+
 def create_asset(db: Session, *, tenant_id: UUID, request: AssetCreate) -> Asset:
-    if request.acquired_on is not None and request.acquired_on > date.today():
+    if request.acquired_on is not None and request.acquired_on > today(db, tenant_id):
         raise ValueError("asset acquisition date cannot be in the future")
+    record_id = uuid4()
+    code = request.code.strip()
+    if not code:
+        code = give_numbers(db, tenant_id, Asset.__table__, record_id)["code"]
     row = Asset(
+        id=record_id,
         tenant_id=tenant_id,
-        code=_clean(request.code, "asset code"),
+        code=code,
         name=_clean(request.name, "asset name"),
         kind=_clean(request.kind, "asset kind"),
         description=_optional_clean(request.description),
@@ -319,44 +332,6 @@ def create_asset_snapshot(
     )
 
 
-def transition_asset_state(
-    db: Session,
-    *,
-    tenant_id: UUID,
-    asset_id: UUID,
-    expected: AssetState,
-    requested: AssetState,
-    actor_id: UUID | None,
-    notes: str | None = None,
-    occurred_at: datetime | None = None,
-) -> Asset:
-    asset = _asset(db, tenant_id, asset_id)
-    current = AssetState(asset.state)
-    if requested is AssetState.RETIRED:
-        _retirement_ready(db, tenant_id, asset_id)
-    if (
-        requested is AssetState.IN_SERVICE
-        and current is AssetState.OUT_OF_SERVICE
-        and _open_maintenance(db, tenant_id, asset_id) is not None
-    ):
-        raise AssetConflict("asset has open maintenance")
-    asset.state = transition_asset(current, requested, expected=expected).value
-    _event(
-        db,
-        tenant_id=tenant_id,
-        asset_id=asset.id,
-        event_type="asset_state_changed",
-        actor_id=actor_id,
-        source_id=asset.id,
-        occurred_at=occurred_at,
-        previous_state=current.value,
-        new_state=asset.state,
-        notes=notes,
-    )
-    db.flush()
-    return asset
-
-
 def move_asset(
     db: Session,
     *,
@@ -368,7 +343,7 @@ def move_asset(
     notes: str | None = None,
 ) -> Asset:
     asset = _asset(db, tenant_id, asset_id)
-    if AssetState(asset.state) is AssetState.DISPOSED:
+    if AssetState(asset.state) in {AssetState.RETIRED, AssetState.DISPOSED}:
         raise AssetConflict("disposed asset location cannot change")
     previous = asset.location_id
     if previous == location_id:
@@ -390,12 +365,32 @@ def move_asset(
     return asset
 
 
+def _ask_holder(db: Session, asset: Asset, row: AssetAssignment) -> None:
+    """The person it is given to is asked whether they have it."""
+    db.add(
+        AssetHandout(
+            tenant_id=asset.tenant_id,
+            holder_id=row.custodian_id,
+            asset_id=asset.id,
+            assignment_id=row.id,
+            asset_name=asset.name[:200],
+            asset_code=asset.code[:80],
+            given_on=row.starts_on,
+        )
+    )
+    db.flush()
+
+
 def assign_asset(
     db: Session, *, tenant_id: UUID, request: AssignmentCreate
 ) -> AssetAssignment:
     asset = _asset(db, tenant_id, request.asset_id)
     state = AssetState(asset.state)
-    if state not in {AssetState.REGISTERED, AssetState.IN_SERVICE}:
+    if state not in {
+        AssetState.REGISTERED,
+        AssetState.IN_STORE,
+        AssetState.IN_SERVICE,
+    }:
         raise AssetConflict(f"asset in {state.value} state cannot be assigned")
     if request.expected_return_on and request.expected_return_on < request.starts_on:
         raise ValueError("expected return date precedes assignment start")
@@ -425,16 +420,19 @@ def assign_asset(
 
     try:
         with conflict_savepoint(db):
-            if state is AssetState.REGISTERED:
+            # "Hand out sets it in use". Outside the hand-out action the
+            # kernel refuses this write.
+            entering = state in {AssetState.REGISTERED, AssetState.IN_STORE}
+            if entering:
                 asset.state = transition_asset(
-                    state,
-                    AssetState.IN_SERVICE,
-                    expected=AssetState.REGISTERED,
+                    state, AssetState.IN_SERVICE, expected=state
                 ).value
+            asset.custodian_id = request.custodian_id
             if request.location_id is not None:
                 asset.location_id = request.location_id
             db.add(row)
             db.flush()
+            _ask_holder(db, asset, row)
             _event(
                 db,
                 tenant_id=tenant_id,
@@ -445,7 +443,7 @@ def assign_asset(
                 new_custodian_id=row.custodian_id,
                 notes=row.notes,
             )
-            if state is AssetState.REGISTERED:
+            if entering:
                 _event(
                     db,
                     tenant_id=tenant_id,
@@ -495,6 +493,7 @@ def end_assignment(
         request.condition_on_return.value if request.condition_on_return else None
     )
     row.ended_by_id = request.actor_id
+    asset.custodian_id = None
     if request.notes is not None:
         row.notes = _optional_clean(request.notes)
     _event(
@@ -557,10 +556,12 @@ def transfer_asset(
             previous.status = AssignmentStatus.TRANSFERRED.value
             previous.ended_on = request.transferred_on
             previous.ended_by_id = request.actor_id
+            asset.custodian_id = request.new_custodian_id
             if request.new_location_id is not None:
                 asset.location_id = request.new_location_id
             db.add(row)
             db.flush()
+            _ask_holder(db, asset, row)
             _event(
                 db,
                 tenant_id=tenant_id,
@@ -691,7 +692,9 @@ def complete_maintenance(
     db: Session, *, tenant_id: UUID, request: MaintenanceComplete
 ) -> AssetMaintenance:
     asset, row = _maintenance_scope(db, tenant_id, request.maintenance_id)
-    if row.started_at is not None and request.completed_on < row.started_at.date():
+    if row.started_at is not None and request.completed_on < company_day(
+        db, tenant_id, row.started_at
+    ):
         raise ValueError("maintenance completion precedes its start")
     row.status = transition_maintenance(
         MaintenanceStatus(row.status),
@@ -784,20 +787,31 @@ def request_disposal(
     db: Session, *, tenant_id: UUID, request: DisposalRequest
 ) -> AssetDisposal:
     asset = _asset(db, tenant_id, request.asset_id)
-    if AssetState(asset.state) is not AssetState.RETIRED:
-        raise AssetConflict("asset must be retired before disposal is requested")
-    _retirement_ready(db, tenant_id, asset.id)
+    requester = _staff_on(db)
+    require_disposable(db, tenant_id, asset)
+    if request.proceeds < 0 or request.selling_costs < 0:
+        raise ValueError("proceeds and costs are never negative")
+    if (
+        has_books()
+        and request.proceeds != request.selling_costs
+        and request.money_account_id is None
+    ):
+        raise ValueError("say which account receives or pays the money")
     row = AssetDisposal(
         tenant_id=tenant_id,
         asset_id=asset.id,
         method=request.method.value,
         status=DisposalStatus.REQUESTED.value,
         requested_on=request.requested_on,
-        requested_by_id=request.actor_id,
-        reason=_clean(request.reason, "disposal reason"),
+        requested_by_id=requester,
+        disposal_reason=_clean(request.reason, "disposal reason"),
         recipient_ref=_optional_clean(request.recipient_ref),
         external_authorization_ref=_optional_clean(request.external_authorization_ref),
         notes=_optional_clean(request.notes),
+        proceeds=request.proceeds,
+        selling_costs=request.selling_costs,
+        money_account_id=request.money_account_id,
+        invoice_ref=_optional_clean(request.invoice_ref),
     )
     from dotmac_kernel.db import conflict_savepoint
 
@@ -810,9 +824,9 @@ def request_disposal(
                 tenant_id=tenant_id,
                 asset_id=asset.id,
                 event_type="disposal_requested",
-                actor_id=request.actor_id,
+                actor_id=requester,
                 source_id=row.id,
-                notes=row.reason,
+                notes=row.disposal_reason,
             )
             db.flush()
     except IntegrityError as exc:
@@ -820,122 +834,49 @@ def request_disposal(
     return row
 
 
-def approve_disposal(
-    db: Session, *, tenant_id: UUID, request: DisposalApprove
-) -> AssetDisposal:
-    asset, row = _disposal_scope(db, tenant_id, request.disposal_id)
-    if request.approved_at.date() < row.requested_on:
-        raise ValueError("disposal approval precedes its request")
-    row.status = transition_disposal(
-        DisposalStatus(row.status),
-        DisposalStatus.APPROVED,
-        expected=request.expected,
-        requested_by_id=row.requested_by_id,
-        actor_id=request.actor_id,
-    ).value
-    row.approved_by_id = request.actor_id
-    row.approved_at = request.approved_at
-    _event(
-        db,
-        tenant_id=tenant_id,
-        asset_id=asset.id,
-        event_type="disposal_approved",
-        actor_id=request.actor_id,
-        source_id=row.id,
-    )
-    db.flush()
-    return row
+def _staff_on(db: Session) -> UUID:
+    """Who is signed in on this session; never a name the caller gives."""
+    person = signed_in_person(db)
+    if person is None or getattr(person, "audience", STAFF) != STAFF:
+        raise ForbiddenError("Only a signed-in member of staff asks for this.")
+    return person.id  # type: ignore[attr-defined]
 
 
-def complete_disposal(
-    db: Session, *, tenant_id: UUID, request: DisposalComplete
-) -> AssetDisposal:
-    asset, row = _disposal_scope(db, tenant_id, request.disposal_id)
-    if request.disposed_on < row.requested_on:
-        raise ValueError("disposal completion precedes its request")
-    if AssetState(asset.state) is not AssetState.RETIRED:
-        raise AssetConflict("only a retired asset can complete disposal")
+#: An asset is never disposed of from these: not in use, in store, under repair,
+#: or already gone.
+NOT_DISPOSABLE = frozenset(
+    {
+        AssetState.REGISTERED,
+        AssetState.IN_STORE,
+        AssetState.UNDER_REPAIR,
+        AssetState.RETIRED,
+        AssetState.DISPOSED,
+    }
+)
+
+
+def require_disposable(db: Session, tenant_id: UUID, asset: Asset) -> None:
+    """Checked at the request and again at booking."""
+    state = AssetState(asset.state)
+    if state in NOT_DISPOSABLE:
+        raise AssetConflict(f"asset in {state.value} state cannot be disposed of")
     _retirement_ready(db, tenant_id, asset.id)
-    row.status = transition_disposal(
-        DisposalStatus(row.status),
-        DisposalStatus.COMPLETED,
-        expected=request.expected,
-        requested_by_id=row.requested_by_id,
-        actor_id=request.actor_id,
-    ).value
-    row.disposed_on = request.disposed_on
-    row.completed_by_id = request.actor_id
-    row.external_finance_ref = _optional_clean(request.external_finance_ref)
-    if request.notes is not None:
-        row.notes = _optional_clean(request.notes)
-    previous = AssetState(asset.state)
-    asset.state = transition_asset(
-        previous, AssetState.DISPOSED, expected=AssetState.RETIRED
-    ).value
-    _event(
-        db,
-        tenant_id=tenant_id,
-        asset_id=asset.id,
-        event_type="disposal_completed",
-        actor_id=request.actor_id,
-        source_id=row.id,
-        notes=row.notes,
-    )
-    _event(
-        db,
-        tenant_id=tenant_id,
-        asset_id=asset.id,
-        event_type="asset_state_changed",
-        actor_id=request.actor_id,
-        source_id=row.id,
-        previous_state=previous.value,
-        new_state=asset.state,
-        notes="asset disposal completed",
-    )
-    db.flush()
-    return row
-
-
-def cancel_disposal(
-    db: Session, *, tenant_id: UUID, request: DisposalCancel
-) -> AssetDisposal:
-    asset, row = _disposal_scope(db, tenant_id, request.disposal_id)
-    row.status = transition_disposal(
-        DisposalStatus(row.status),
-        DisposalStatus.CANCELLED,
-        expected=request.expected,
-        requested_by_id=row.requested_by_id,
-        actor_id=request.actor_id,
-    ).value
-    _event(
-        db,
-        tenant_id=tenant_id,
-        asset_id=asset.id,
-        event_type="disposal_cancelled",
-        actor_id=request.actor_id,
-        source_id=row.id,
-        notes=_clean(request.reason, "cancellation reason"),
-    )
-    db.flush()
-    return row
 
 
 __all__ = [
+    "NOT_DISPOSABLE",
     "AssetConflict",
     "AssetNotFound",
-    "approve_disposal",
     "assign_asset",
-    "cancel_disposal",
     "cancel_maintenance",
-    "complete_disposal",
     "complete_maintenance",
     "create_asset",
     "create_asset_snapshot",
     "end_assignment",
     "move_asset",
     "request_disposal",
+    "require_disposable",
     "schedule_maintenance",
     "start_maintenance",
     "transfer_asset",
-    "transition_asset_state",
 ]

@@ -1,0 +1,29 @@
+schema_version = 1
+package = "dotmac-connector-mailcow"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+
+owner = "Dotmac Integrator connector for mailboxes on a Mailcow server."
+contract = "Make a mailbox, set its first password and suspend it: mail.account.v1, provision only. Own no staff record, state, schedule or password."
+
+source_repositories = ["dotmac_erp"]
+source_revisions = ["dotmac_erp:74fa788ae562905e4c8a1fcd46616585e4bf7694"]
+source_paths = ["dotmac_erp@74fa788ae562905e4c8a1fcd46616585e4bf7694:app/services/mailcow/client.py"]
+preserved_tests = []
+
+contract_consumers = []
+candidate_consumers = ["dotmac_erp"]
+inventory_evidence = ["docs/adr/0024-apps-compose-by-synchronizing-data.md"]
+
+first_cutover = "ERP's joiners, after one trial on a real mail server."
+shadow_and_drift = "None: nothing runs through it yet."
+local_copy_retirement = "Delete ERP's Mailcow provisioning client and its activation link."
+next_action = "Try the five points of the README on a real server, then run the tests."
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "74fa788ae562905e4c8a1fcd46616585e4bf7694"
+evidence_paths = ["app/services/mailcow/client.py", "app/services/people/hr/mailbox_provisioning.py", "app/services/people/hr/offboarding.py"]

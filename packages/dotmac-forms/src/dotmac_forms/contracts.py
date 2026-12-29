@@ -152,6 +152,7 @@ class SubmissionRequest:
     submitted_at: datetime
     subject_ref: str | None = None
     submitted_by_ref: str | None = None
+    agreed_channels: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(

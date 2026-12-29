@@ -1,0 +1,17 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% from "forms/questions.html" import questions %}
+{% block admin_content %}
+{% call page_frame(questionnaire.name) %}
+{% if state == "saved" %}{{ status_badge("Saved", "positive") }}{% elif state == "refused" %}{{ status_badge("Check the answers", "negative") }}{% endif %}
+{% if state == "closed" %}<p>{{ said }}</p>{% else %}
+<form method="post" action="{{ surface_url('submit', code=questionnaire.code) }}">
+{{ csrf_field(csrf_token) }}<input type="hidden" name="submission_key" value="{{ key }}">{% if about %}<input type="hidden" name="_about" value="{{ about }}">{% endif %}
+{{ questions(questionnaire.sections, values) }}
+<button type="submit" class="dmui-button">Save</button>
+</form>
+{% endif %}
+{% endcall %}
+{% endblock %}

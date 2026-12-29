@@ -85,7 +85,6 @@ from dotmac_auth_oidc.state import (
 )
 from dotmac_auth_oidc.transport import (
     DEFAULT_TIMEOUT_SECONDS,
-    HttpxTransport,
     Transport,
 )
 
@@ -122,7 +121,6 @@ __all__ = [
     "AuthorizationRedirect",
     "ConfigurationError",
     "DiscoveryError",
-    "HttpxTransport",
     "IDTokenError",
     "InMemoryStateStore",
     "IssuerMismatchError",

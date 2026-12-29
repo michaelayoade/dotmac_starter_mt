@@ -1,0 +1,46 @@
+schema_version = 1
+package = "dotmac-reporting"
+classification = "optional-module"
+status = "audit-complete"
+source_mode = "product-first"
+owner = "Tenant reports over declared data: saved and ready-made reports, exports with versioned file layouts, scheduled files and the stored figures of closed periods"
+contract = "Make a report or a file from data another module declares, read with the rights the asking person holds when it is made. A published file layout is kept by version; a closed period's figures never change. NOT the facts a report reads, NOT stored bytes, transport or a clock, NOT classification of a source's records."
+source_repositories = ["dotmac_sub", "dotmac_erp"]
+source_revisions = ["dotmac_sub:6077485f0aae3252fda94a61f94e6edaab3f84a6", "dotmac_erp:4aab56812d6fb243c814ada15c13fabea6234da8"]
+source_paths = [
+  "dotmac_sub:app/services/ncc_categorisation.py",
+  "dotmac_sub:app/services/ncc_filing.py",
+  "dotmac_sub:app/services/ncc_filing_profile.py",
+  "dotmac_sub:app/services/ncc_sla_contracts.py",
+  "dotmac_sub:app/services/ncc_workbook.py",
+  "dotmac_sub:app/services/ncc_complaints_report.py",
+]
+preserved_tests = [
+  "dotmac_sub:tests/test_ncc_categorisation.py",
+  "dotmac_sub:tests/test_ncc_filing_profile.py",
+  "dotmac_sub:tests/test_ncc_sla_settings.py",
+  "dotmac_sub:tests/test_ncc_workbook.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_sub"]
+adoption_evidence = []
+composition_boundary = "Source owners declare their sources and keep their facts; this module imports none of them. Files stores bytes, delivery transports, Durable Timers schedules. A regulator, a country or an application is data in a profile and in the application's own source adapter, never a name in this package."
+inventory_evidence = ["docs/inventories/sub-vnext-parity-sources.md", "docs/inventories/sub-vnext-parity-dispositions.toml"]
+first_cutover = "Sub's weekly regulator return as a published file layout over the ticket data, sent by a scheduled file; categories are fields of the ticket, decided on the source side."
+shadow_and_drift = "New tests from the layout definitions; the return's category mapping is not part of this module."
+local_copy_retirement = "Retire Sub's ncc_* services, the ncc fields on a ticket and the weekly job once the first file has gone out from this module."
+next_action = "Sub's side: the return's categories on the ticket, then its layout."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "6077485f0aae3252fda94a61f94e6edaab3f84a6"
+evidence_paths = ["app/services/ncc_filing.py", "app/services/ncc_filing_profile.py", "app/services/ncc_categorisation.py"]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "4aab56812d6fb243c814ada15c13fabea6234da8"
+evidence_paths = []

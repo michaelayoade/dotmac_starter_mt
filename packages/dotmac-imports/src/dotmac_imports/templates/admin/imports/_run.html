@@ -1,0 +1,70 @@
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, field_message %}
+{% from "dotmac_ui/components/record_layout.html" import record_facts %}
+<div id="import-run"{% if poll %} hx-get="{{ poll }}" hx-trigger="load delay:3s" hx-swap="outerHTML"{% endif %}>
+{% call page_frame(title, back_href=back, back_label="Imports", badges=[badge]) %}
+{% if error %}{{ field_message("run", error) }}{% endif %}
+{% if run.error_message %}{{ field_message("reason", run.error_message) }}{% endif %}
+{% set facts = [{"label": "Kind", "text": kind_name}] %}
+{% for label, value in figures %}{% set _ = facts.append({"label": label, "text": value | string}) %}{% endfor %}
+{{ record_facts(facts) }}
+<p role="status">{% if daily %}What follows is as if typed: automations start and outside addresses are told as usual.{% else %}Automations aren't started for loaded records. Outside addresses aren't told about them by themselves.{% endif %}</p>
+{% if loaded_before %}<p role="status">Loaded before{% for one in earlier %} <a href="{{ one.href }}">{{ one.file }}, {{ one.at | local_datetime }}</a>{% endfor %}</p>{% endif %}
+{% if rules %}
+{% call(s) data_table([{"key": "name", "label": "Automation"}, {"key": "reach", "label": "What it reaches"}], rules, label="Automations on a schedule that are switched on", layout="cards") %}
+  {% call data_cell("", "Automation") %}{{ s.name }}{% endcall %}
+  {% call data_cell("", "What it reaches") %}{{ s.reach }}{% endcall %}
+{% endcall %}
+{% endif %}
+{% if rules_unseen %}<p role="status">{% if rules %}And {% endif %}{{ rules_unseen }} on records you don't see.</p>{% endif %}
+{% if left_out %}
+{% call(d) data_table([{"key": "name", "label": "Document"}, {"key": "why", "label": "Why it is refused"}], left_out, label="Documents refused", layout="cards") %}
+  {% call data_cell("", "Document") %}{{ d.name }}{% endcall %}
+  {% call data_cell("", "Why it is refused") %}{{ d.why }}{% endcall %}
+{% endcall %}
+{% if left_out_more %}<p role="status">And {{ left_out_more }} more: see Rejected rows.</p>{% endif %}
+{% endif %}
+{% for number in split %}<p role="status">{{ number }} stands in more than one part of the file: correct it first.</p>{% endfor %}
+<div class="dmui-form-actions">
+{% for b in buttons %}<form method="post" action="{{ b.action }}">{{ csrf_field(csrf_token) }}{% if rules_on and b.tone == 'primary' %}<label><input type="checkbox" name="rules_seen" value="{{ rules_key }}" required> Go on with these automations switched on</label> {% endif %}{% if b.leave_out %}<label><input type="checkbox" name="leave_out" value="{{ b.leave_out }}" required> Leave these {{ b.leave_out }} out</label> {% endif %}<button type="submit" class="dmui-button{% if b.tone == 'primary' %} dmui-button--primary{% endif %}">{{ b.label }}</button></form>{% endfor %}
+{% for l in links %}<a class="dmui-button" href="{{ l.href }}">{{ l.label }}</a>{% endfor %}
+</div>
+{% if left %}
+{% call(l) data_table([{"key": "row", "label": "Row", "align": "end"}, {"key": "why", "label": "Why it stays"}], left, label="Left in place", layout="cards") %}
+  {% call data_cell("end", "Row") %}{{ l.row }}{% endcall %}
+  {% call data_cell("", "Why it stays") %}{{ l.why }}{% endcall %}
+{% endcall %}
+{% endif %}
+{% if undo_dropped %}<p role="status">{{ undo_dropped }}</p>{% endif %}
+{% if undo %}
+{% if undo.until %}<p role="status">Possible until {{ undo.until | local_datetime }}</p>{% endif %}
+<p role="status">{{ undo.how }}: {{ undo.takes }}. Left in place: {{ undo.refused | length }}.{% if undo.refused %} {{ undo.instead }}{% endif %}</p>
+{% if undo.refused %}
+{% call(r) data_table([{"key": "name", "label": "Record"}, {"key": "why", "label": "Why it stays"}], undo.refused, label="Left in place", layout="cards") %}
+  {% call data_cell("", "Record") %}{{ r.name }}{% endcall %}
+  {% call data_cell("", "Why it stays") %}{{ r.why }}{% endcall %}
+{% endcall %}
+{% endif %}
+{% if undo.takes %}
+<form method="post" action="{{ undo_action }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="expected" value="{{ undo.takes }}"><label>Why <input type="text" name="reason" maxlength="500" required></label> {% if undo.refused %}<label><input type="checkbox" name="rest" value="yes" required> Take back the rest</label> {% endif %}<button type="submit" class="dmui-button dmui-button--primary">Undo {{ undo.takes }}</button></form>
+{% endif %}
+{% endif %}
+{% if will %}
+{% call(w) data_table([{"key": "row", "label": "Row", "align": "end"}, {"key": "message", "label": "What it will do"}], will, label="What it will do", layout="cards") %}
+  {% call data_cell("end", "Row") %}{{ w.row }}{% endcall %}
+  {% call data_cell("", "What it will do") %}{{ w.message }}{% endcall %}
+{% endcall %}
+{% if will_more %}<a class="dmui-button" href="{{ will_more }}">More</a>{% endif %}
+{% endif %}
+{% if problems %}
+{% set columns = [{"key": "row", "label": "Row", "align": "end"}, {"key": "field", "label": "Field"}, {"key": "message", "label": "Problem"}] %}
+{% call(p) data_table(columns, problems, label="Problems", layout="cards") %}
+  {% call data_cell("end", "Row") %}{{ p.row }}{% endcall %}
+  {% call data_cell("", "Field") %}{{ p.field }}{% endcall %}
+  {% call data_cell("", "Problem") %}{{ p.message }}{% endcall %}
+{% endcall %}
+{% if more %}<a class="dmui-button" href="{{ more }}">More</a>{% endif %}
+{% endif %}
+{% endcall %}
+</div>

@@ -1,0 +1,22 @@
+[tool.poetry]
+name = "dotmac-performance"
+version = "0.1.0a1"
+description = "Dotmac Performance — goals, appraisals, improvement plans, scorecards and weekly meeting reports for staff"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_performance", from = "src" }]
+include = [
+    { path = "src/dotmac_performance/py.typed", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_performance/migrations/**/*", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-party = ">=0.1.0a2"
+dotmac-people = ">=0.1.0a3"
+sqlalchemy = "^2.0"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

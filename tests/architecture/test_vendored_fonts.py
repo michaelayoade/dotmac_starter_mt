@@ -46,10 +46,10 @@ def test_no_two_weights_are_byte_identical() -> None:
 
 
 def test_every_fonts_css_weight_file_exists() -> None:
-    """Every `url(/static/fonts/<file>.woff2)` in fonts.css must resolve to a
+    """Every `url(<file>.woff2)` in fonts.css must resolve to a
     file present on disk (no dead @font-face src)."""
     css = (FONTS_DIR / "fonts.css").read_text()
-    referenced = set(re.findall(r"url\(/static/fonts/([^)]+\.woff2)\)", css))
+    referenced = set(re.findall(r"url\(([^)/]+\.woff2)\)", css))
     assert referenced, "fonts.css references no woff2 files"
     for name in referenced:
         assert (FONTS_DIR / name).is_file(), f"fonts.css references missing {name}"

@@ -30,21 +30,23 @@ import json
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, Final, Generic, TypeVar, cast
 from uuid import UUID
 
-from sqlalchemy import Select, delete, select
-from sqlalchemy.engine import CursorResult
+from sqlalchemy import Select, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dotmac_kernel.config import settings
 from dotmac_kernel.exceptions import BadRequestError
 from dotmac_kernel.setting_domains import active_setting_domains
+from dotmac_kernel.setting_scopes import (
+    PERSON as PERSON_SCOPE,
+)
 from dotmac_kernel.setting_scopes import (
     SettingScope,
     active_scope_kinds,
@@ -59,8 +61,14 @@ from dotmac_kernel.settings_cache import MISS as _CACHE_MISS
 from dotmac_kernel.settings_cache import cached as _cached
 from dotmac_kernel.settings_cache import invalidate as _invalidate_cache
 from dotmac_kernel.settings_cache import store_resolved as _store_resolved
-from dotmac_kernel.settings_crypto import decrypt_value, encrypt_value
+from dotmac_kernel.settings_crypto import (
+    SettingPlace,
+    decrypt_value,
+    encrypt_value,
+    looks_encrypted,
+)
 from dotmac_kernel.settings_models import (
+    PERSONAL_DOMAIN,
     DomainSetting,
     DomainSettingHistory,
     SettingChangeAction,
@@ -101,6 +109,10 @@ class SettingChangeContext:
     ip_address: str | None = None
     user_agent: str | None = None
     request_id: str | None = None
+    #: ONE moment shared by every setting a page saves together, so the history
+    #: rows (one per setting) read, and restore, as one change. ``None`` keeps
+    #: the per-row time of a single-setting write.
+    changed_at: datetime | None = None
 
 
 #: The actor string recorded on a row `seed_settings_from_env` creates.
@@ -113,6 +125,10 @@ class SettingChangeContext:
 #: to answer. This is a stable, greppable prefix rather than prose so an
 #: operator can find every env-seeded row.
 BOOTSTRAP_PROVENANCE: Final = "system:settings-env-bootstrap"
+
+
+#: The reason on a creating line where the writer named nobody and nothing.
+UNNAMED_SAVE: Final = "saved without a named person or reason"
 
 
 def bootstrap_change_context(env_var: str) -> SettingChangeContext:
@@ -204,6 +220,23 @@ class SettingSpec(Generic[T]):
     max_value: int | None = None
     is_secret: bool = False
     validator: Callable[[object], None] | None = None
+    # What a READ checks, when it must be looser than a write: a stored row that
+    # is already imperfect (a retired word id) is still read safely, while every
+    # write path goes through `validator` and stays strict. None: same as write.
+    read_validator: Callable[[object], None] | None = None
+    # A check on WRITE that needs the database (and so the tenant): another
+    # stored row decides whether this value is acceptable. Raises ValueError.
+    write_check: Callable[[Any, UUID | None, object], None] | None = None
+    # What a person may choose, asked of the database: ``(db, tenant_id)`` to
+    # ``(value, name)`` pairs. A settings page draws the choice and says a stored
+    # value that is none of them; ``write_check`` is what refuses a new one.
+    choices: Callable[[Any, UUID | None], Sequence[tuple[str, str]]] | None = None
+    # A setting a module's own COMMAND governs (an enable switch, frozen rules):
+    # ``owned_by`` names the command and ``change_in`` says where a person changes
+    # it. The generic settings writer refuses it on every road and names the
+    # place; the module's command writes it directly. Both or neither.
+    owned_by: str | None = None
+    change_in: str | None = None
 
 
 _REGISTRY: dict[tuple[SettingDomain, str], SettingSpec[Any]] = {}
@@ -281,7 +314,12 @@ def _fingerprint(spec: SettingSpec[Any]) -> tuple[object, ...]:
         spec.min_value,
         spec.max_value,
         spec.is_secret,
+        spec.owned_by,
+        spec.change_in,
         getattr(spec.validator, "__qualname__", None),
+        getattr(spec.read_validator, "__qualname__", None),
+        getattr(spec.write_check, "__qualname__", None),
+        getattr(spec.choices, "__qualname__", None),
     )
 
 
@@ -340,6 +378,12 @@ def all_specs() -> list[SettingSpec[Any]]:
     return list(_REGISTRY.values())
 
 
+def tenant_visible_specs() -> list[SettingSpec[Any]]:
+    """Every spec a tenant settings page, search, export or history may show:
+    all but the `personal` area, which holds one person's own choices."""
+    return [spec for spec in _REGISTRY.values() if spec.domain != PERSONAL_DOMAIN]
+
+
 def get_spec(domain: SettingDomain, key: str) -> SettingSpec:
     """Look up a registered spec. Raises `KeyError` if unregistered.
 
@@ -373,6 +417,21 @@ def _scope_for(
     if resolved is None:
         return SettingScope.platform()
     return SettingScope.tenant(cast("UUID", resolved))
+
+
+def _require_matching_scope(domain: SettingDomain, scope: SettingScope) -> None:
+    """The person scope belongs to the `personal` domain and nothing else does.
+
+    A person row in a tenant domain could be read by nothing and listed by
+    everything; a tenant row in `personal` would be one person's choice made for
+    everybody. Both are refused at the writers."""
+    is_person = scope.kind == PERSON_SCOPE
+    is_personal = str(domain) == str(PERSONAL_DOMAIN)
+    if is_person != is_personal:
+        raise BadRequestError(
+            "the person scope is for the personal settings area, and the "
+            "personal area is written only at the person scope"
+        )
 
 
 def _at_scope(
@@ -413,6 +472,10 @@ class _SettingSnapshot:
     value_text: str | None
     is_secret: bool
     tenant_id: UUID | None
+    scope_kind: str
+    scope_id: UUID | None
+    domain: str
+    key: str
 
 
 def _select_snapshot(
@@ -427,6 +490,10 @@ def _select_snapshot(
                 DomainSetting.value_text,
                 DomainSetting.is_secret,
                 DomainSetting.tenant_id,
+                DomainSetting.scope_kind,
+                DomainSetting.scope_id,
+                DomainSetting.domain,
+                DomainSetting.key,
             ),
             domain,
             key,
@@ -467,7 +534,7 @@ def _extract_raw(setting: DomainSetting | _SettingSnapshot | None) -> object | N
     if setting.value_json is not None:
         return setting.value_json
     if setting.is_secret:
-        return decrypt_value(setting.value_text, tenant_id=setting.tenant_id)
+        return decrypt_value(setting.value_text, place=SettingPlace.of(setting))
     return setting.value_text
 
 
@@ -551,9 +618,10 @@ def _check_against_spec(
             return None, f"below the minimum of {spec.min_value}"
         if spec.max_value is not None and value > spec.max_value:
             return None, f"above the maximum of {spec.max_value}"
-    if spec.validator is not None:
+    check = spec.read_validator or spec.validator
+    if check is not None:
         try:
-            spec.validator(value)
+            check(value)
         except ValueError as exc:
             return None, str(exc)
     return value, None
@@ -897,6 +965,62 @@ def resolve_value(
     return value
 
 
+def holds_since(
+    db: Session, spec: SettingSpec[Any], *, tenant_id: UUID | None
+) -> datetime | None:
+    """Since when the value that holds for this organisation (``None``: the
+    platform) has held: the newest history line that changed it, a changed
+    default's line included. ``None``: nobody changed it that is known of.
+
+    A save of the same value changes nothing, nor does removing a row whose
+    value is what holds anyway. Where no line was ever written, the row's own
+    day answers.
+    """
+    at_platform = SettingScope.platform()
+    row = None
+    places = [DomainSettingHistory.tenant_id.is_(None)]
+    if tenant_id is not None:
+        row = _select_row(db, spec.domain, spec.key, SettingScope.tenant(tenant_id))
+        mine = DomainSettingHistory.tenant_id == tenant_id
+        # an organisation's own value is not touched by the platform's lines
+        places = [mine] if row is not None or not spec.inherits else [mine, *places]
+    if row is None and (tenant_id is None or spec.inherits):
+        row = _select_row(db, spec.domain, spec.key, at_platform)
+    lines = db.scalars(
+        select(DomainSettingHistory)
+        .where(
+            DomainSettingHistory.domain == spec.domain,
+            DomainSettingHistory.key == spec.key,
+            or_(*places),
+        )
+        .order_by(DomainSettingHistory.changed_at.desc())
+    ).all()
+    if not lines:
+        return None if row is None else _utc(row.updated_at)
+    holds = _history_text(spec, resolve(db, spec, tenant_id=tenant_id))
+    for line in lines:
+        if not line.secret_changed:
+            if line.action == SettingChangeAction.delete:
+                if holds is not None and line.value_after == holds:
+                    continue
+            elif line.value_before == line.value_after:
+                continue
+        return _utc(line.changed_at)
+    return None
+
+
+def _utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _history_text(spec: SettingSpec[Any], value: object) -> str | None:
+    """``value`` as a history line records it; None for a secret or no value."""
+    if value is None or spec.is_secret:
+        return None
+    text, stored = _normalize_for_db(spec.value_type, value)
+    return text if stored is None else json.dumps(stored)
+
+
 def resolve_many(
     db: Session,
     domain: SettingDomain,
@@ -1011,47 +1135,6 @@ def _select_rows(
         else DomainSetting.scope_id == scope.scope_id
     )
     return db.scalars(statement).all()
-
-
-def prune_setting_history(
-    db: Session,
-    *,
-    older_than_days: int,
-    scope: SettingScope | None = None,
-) -> int:
-    """Delete history rows older than `older_than_days`. Returns the count.
-
-    `DomainSettingHistory` is append-only and had no retention, so it grows for
-    the life of the deployment. Append-only is about who may rewrite it, not
-    about keeping it forever.
-
-    Deliberately a FUNCTION a caller schedules rather than something the write
-    path does: pruning inside a write would make an ordinary setting change
-    occasionally do unbounded work, and the operator — not the kernel — decides
-    how long a change record is worth keeping.
-
-    `scope=None` prunes every scope. Callers hold the transaction; this flushes
-    but never commits, like every other writer here.
-    """
-    if older_than_days < 1:
-        raise ValueError("older_than_days must be at least 1")
-    cutoff = datetime.now(UTC) - timedelta(days=older_than_days)
-    statement = delete(DomainSettingHistory).where(
-        DomainSettingHistory.changed_at < cutoff
-    )
-    if scope is not None:
-        statement = statement.where(
-            DomainSettingHistory.tenant_id.is_(None)
-            if scope.tenant_id is None
-            else DomainSettingHistory.tenant_id == scope.tenant_id
-        )
-    # `CursorResult` carries `rowcount`; the base `Result` protocol does not,
-    # and a DELETE always yields the former.
-    result = cast("CursorResult[Any]", db.execute(statement))
-    removed = result.rowcount or 0
-    db.flush()
-    logger.info("Pruned %d setting-history row(s) older than %s", removed, cutoff)
-    return removed
 
 
 def seed_settings_from_env(db: Session) -> int:
@@ -1240,7 +1323,7 @@ def _normalize_for_db(
     value: object,
     *,
     is_secret: bool = False,
-    tenant_id: UUID | None = None,
+    place: SettingPlace | None = None,
 ) -> tuple[str | None, dict[str, Any] | None]:
     """Split a Python value into the model's (value_text, value_json) pair.
 
@@ -1264,7 +1347,11 @@ def _normalize_for_db(
             )
         return None, cast("dict[str, Any]", stored)
     text = str(stored)
-    return (encrypt_value(text, tenant_id=tenant_id) if is_secret else text), None
+    if not is_secret:
+        return text, None
+    if looks_encrypted(text):
+        raise BadRequestError("Type the secret itself, not its stored text")
+    return encrypt_value(text, place=place), None
 
 
 def _stored_text(row: DomainSetting) -> str | None:
@@ -1336,7 +1423,7 @@ def _record_history(
     action: SettingChangeAction,
     before: str | None,
     changed_by: SettingChangeContext | None = None,
-) -> DomainSettingHistory:
+) -> DomainSettingHistory | None:
     """Record one value transition. Called by both writers, never by a caller.
 
     A secret's value is redacted rather than stored — see
@@ -1346,6 +1433,10 @@ def _record_history(
     operator answering "who turned this off" would be joining tables on
     timestamp proximity.
     """
+    if str(row.domain) == str(PERSONAL_DOMAIN):
+        # A person's own choices are not a tenant change record: the history rows
+        # carry only a tenant and are read across settings by tenant admins.
+        return None
     entry = DomainSettingHistory(
         tenant_id=row.tenant_id,
         domain=row.domain,
@@ -1361,6 +1452,8 @@ def _record_history(
         user_agent=changed_by.user_agent if changed_by else None,
         request_id=changed_by.request_id if changed_by else None,
     )
+    if changed_by is not None and changed_by.changed_at is not None:
+        entry.changed_at = changed_by.changed_at
     db.add(entry)
     db.flush()
     return entry
@@ -1387,6 +1480,7 @@ def upsert_by_key(
     """
     domain = active_setting_domains().require(domain)
     target = _scope_for(tenant_id, scope)
+    _require_matching_scope(domain, target)
     active_scope_kinds().require(target.kind)
     spec = get_spec(domain, key)
     # Enforced HERE, not only in whichever service remembered to call it. The
@@ -1396,8 +1490,18 @@ def upsert_by_key(
     # default — so the operator saw no error and the setting silently did not
     # take effect. Returns the coerced value, which is what gets stored.
     value = validate_spec_value(spec, value)
+    if spec.write_check is not None:
+        try:
+            spec.write_check(db, target.tenant_id, value)
+        except ValueError as exc:
+            raise BadRequestError(
+                f"Invalid value for {spec.domain.value}.{spec.key}: {exc}"
+            ) from None
     value_text, value_json = _normalize_for_db(
-        spec.value_type, value, is_secret=spec.is_secret, tenant_id=target.tenant_id
+        spec.value_type,
+        value,
+        is_secret=spec.is_secret,
+        place=SettingPlace(target.tenant_id, target.kind, target.scope_id, domain, key),
     )
 
     row = _select_row(db, domain, key, target)
@@ -1409,6 +1513,9 @@ def upsert_by_key(
         row.value_type = spec.value_type
         row.value_text = value_text
         row.value_json = value_json
+        # The database hides a row from a read-only login by this mark, so a
+        # spec that became secret must reach a row written before it did.
+        row.is_secret = spec.is_secret
         db.flush()
         _record_history(
             db,
@@ -1435,17 +1542,70 @@ def upsert_by_key(
     )
     db.add(row)
     db.flush()
+    # A creating line by no one, without a reason, is the sign of a default the
+    # start once stored, which it removes (D-1667). A save is never that.
+    told = changed_by or SettingChangeContext()
+    if not (told.actor_party_id or told.reason or told.request_id):
+        told = replace(told, reason=UNNAMED_SAVE)
     _record_history(
         db,
         row=row,
         spec=spec,
         action=SettingChangeAction.create,
         before=None,
-        changed_by=changed_by,
+        changed_by=told,
     )
     _invalidate_cache(domain, key, scope=target)
     _emit_change(db, spec=spec, key=key, scope=target, action="create")
     return row
+
+
+def write_owned(
+    db: Session,
+    spec: SettingSpec[T],
+    value: object,
+    *,
+    command: str,
+    scope: SettingScope,
+    changed_by: SettingChangeContext,
+    reason: str,
+) -> DomainSetting:
+    """The write of a setting that only its own command may change.
+
+    Refuses unless `spec` is the registered one, `command` is its `owned_by`,
+    and both the person and the reason are given. Then `upsert_by_key`: the
+    same check, history row and change event.
+    """
+    registered = get_spec(spec.domain, spec.key)
+    name = f"{spec.domain.value}.{spec.key}"
+    if _fingerprint(registered) != _fingerprint(spec):
+        raise ValueError(f"{name} is not the registered setting")
+    if not command or registered.owned_by != command:
+        raise ValueError(f"{name} is not written by the command {command!r}")
+    if changed_by.actor_party_id is None or not reason.strip():
+        raise ValueError(f"a change of {name} needs a person and a reason")
+    return upsert_by_key(
+        db,
+        spec.domain,
+        spec.key,
+        value,
+        scope=scope,
+        changed_by=replace(changed_by, reason=reason),
+    )
+
+
+def _value_without(db: Session, spec: SettingSpec[Any], target: SettingScope) -> object:
+    """What a read at ``target`` will give once that scope's own row is gone."""
+    chain = (
+        resolution_chain(target, active_scope_kinds()) if spec.inherits else (target,)
+    )
+    for candidate in chain:
+        if candidate == target:
+            continue
+        row = _select_row(db, spec.domain, spec.key, candidate)
+        if row is not None:
+            return _finish(spec, _extract_raw(row), candidate.kind)[0]
+    return _finish(spec, None, "default")[0]
 
 
 def clear_by_key(
@@ -1474,12 +1634,22 @@ def clear_by_key(
     """
     domain = active_setting_domains().require(domain)
     target = _scope_for(tenant_id, scope)
+    _require_matching_scope(domain, target)
     active_scope_kinds().require(target.kind)
     spec = get_spec(domain, key)
 
     row = _select_row(db, domain, key, target)
     if row is None:
         return False
+
+    # Clearing is a save of what then holds: asked before the row goes.
+    if spec.write_check is not None:
+        try:
+            spec.write_check(db, target.tenant_id, _value_without(db, spec, target))
+        except ValueError as exc:
+            raise BadRequestError(
+                f"Invalid value for {spec.domain.value}.{spec.key}: {exc}"
+            ) from None
 
     before = _stored_text(row)
     _record_history(
@@ -1511,8 +1681,8 @@ def ensure_by_key(
 
     Idempotent and never overwrites an existing (e.g. operator-set) row —
     unlike `upsert_by_key`, a second call with a different `value` is a no-op.
-    Used by `seed.py::seed_platform_defaults()` so re-seeding on every app
-    boot never clobbers an admin's changes.
+    Used by `seed_settings_from_env`, so a later boot never clobbers an
+    admin's changes.
 
     Race-safe: if two callers race to insert the same row (e.g. two app
     instances seeding concurrently on startup), the partial unique index
@@ -1523,7 +1693,7 @@ def ensure_by_key(
 
     WARNING — the bare `db.rollback()` on the race path above is safe ONLY
     because this function is called exclusively from a dedicated PLATFORM
-    session (`seed_platform_defaults()` at startup, outside any request),
+    session (`seed_settings_from_env` at startup, outside any request),
     which owns its whole transaction and sets no per-request state on it.
     NEVER call `ensure_by_key` from a request-scoped `get_db` session — a
     full rollback there would discard that session's `SET LOCAL
@@ -1540,6 +1710,7 @@ def ensure_by_key(
     """
     domain = active_setting_domains().require(domain)
     target = _scope_for(tenant_id, scope)
+    _require_matching_scope(domain, target)
     active_scope_kinds().require(target.kind)
     existing = _select_row(db, domain, key, target)
     if existing is not None:
@@ -1549,8 +1720,18 @@ def ensure_by_key(
     # Same enforcement as `upsert_by_key`: a seed that plants a value the spec
     # forbids should fail at boot, not resolve to the default forever after.
     value = validate_spec_value(spec, value)
+    if spec.write_check is not None:
+        try:
+            spec.write_check(db, target.tenant_id, value)
+        except ValueError as exc:
+            raise BadRequestError(
+                f"Invalid value for {spec.domain.value}.{spec.key}: {exc}"
+            ) from None
     value_text, value_json = _normalize_for_db(
-        spec.value_type, value, is_secret=spec.is_secret, tenant_id=target.tenant_id
+        spec.value_type,
+        value,
+        is_secret=spec.is_secret,
+        place=SettingPlace(target.tenant_id, target.kind, target.scope_id, domain, key),
     )
     row = DomainSetting(
         tenant_id=target.tenant_id,
@@ -1597,10 +1778,10 @@ __all__ = [
     "StrictSettingResolutionReason",
     "active_setting_defaults",
     "bootstrap_change_context",
+    "holds_since",
     "clear_by_key",
     "install_setting_defaults",
     "missing_required_settings",
-    "prune_setting_history",
     "register_specs",
     "resolve",
     "resolve_many",
@@ -1608,5 +1789,7 @@ __all__ = [
     "resolve_value",
     "seed_settings_from_env",
     "stored_at",
+    "upsert_by_key",
     "validate_required_settings",
+    "write_owned",
 ]

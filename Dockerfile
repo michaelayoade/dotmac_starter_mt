@@ -83,7 +83,7 @@ RUN poetry install --only main --no-root --no-interaction
 
 # The final image receives installed dependencies and editable module sources,
 # never cargo, rustc, gcc or the build-stage OS packages.
-FROM python:3.12-slim-bookworm
+FROM python:3.12-slim-bookworm AS app
 ARG APP_PORT=8000
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -95,7 +95,7 @@ COPY --from=dependency-builder /srv/app/packages ./packages
 
 COPY app ./app
 COPY alembic ./alembic
-COPY alembic.ini VERSION brand.json ./
+COPY alembic.ini VERSION ./
 # templates/ and static/ (js, css sources) arrived under ./packages via the
 # `COPY packages` layer above (they are kernel package data). The compiled
 # Tailwind CSS is a gitignored build artifact — overlay it from css-builder
@@ -105,5 +105,51 @@ COPY --from=css-builder \
     /build/packages/dotmac-kernel/src/dotmac_kernel/static/css/main.css \
     ./packages/dotmac-kernel/src/dotmac_kernel/static/css/main.css
 
+# Never root: the key folders are mounted per role and protected by file rights.
+USER 10001:10001
+
 EXPOSE ${APP_PORT}
 CMD python -m app.runtime --port ${APP_PORT}
+
+# The control company's image (`--target control`): the same app with the
+# vendor-only assembly and the mail connector it sends its notices with.
+FROM app AS control
+COPY example_control ./example_control
+USER root
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --no-deps \
+    --no-build-isolation ./packages/dotmac-connector-smtp
+USER 10001:10001
+
+# An application's image: `--target application --build-arg APPLICATION=erp`, or
+# `books`, on the same base. Its list says which connectors it can switch on;
+# none runs before a person does so.
+FROM app AS application
+ARG APPLICATION
+RUN test -n "${APPLICATION}" && test -f "app/${APPLICATION}/application.py"
+USER root
+# A new volume takes the owner of the folder it is mounted on.
+RUN install -d -o 10001 -g 10001 -m 0750 /var/lib/dotmac/files
+# What deploy/application.toml says of every program
+# (tests/unit/test_applications.py compares them). The server's file can't point
+# the files elsewhere.
+ENV DOTMAC_APP_NAME=dotmac_${APPLICATION} \
+    DOTMAC_APP_KEY_DIR=/etc/dotmac/app-keys/dotmac_${APPLICATION} \
+    ENVIRONMENT=production \
+    FILES_STORAGE_DIR=/var/lib/dotmac/files
+# What the server's engine reads out of the image. It needs no database: the
+# address is a stand-in of this one step, so that the application loads. The tool
+# is read from its folder: no program of the application has it installed.
+COPY deploy/application.toml ./deploy/application.toml
+RUN DATABASE_URL=postgresql+psycopg://none@127.0.0.1:1/none \
+    python -m app.frame.description "app.${APPLICATION}" --into /tmp/described \
+    && xargs -r python -m pip install --disable-pip-version-check --no-cache-dir \
+         --no-deps --no-build-isolation < /tmp/described/connectors.txt
+RUN DATABASE_URL=postgresql+psycopg://none@127.0.0.1:1/none \
+    PYTHONPATH=packages/dotmac-deployment-foundation/src python -m dotmac_deployment_foundation.cli image-facts --description /tmp/described/product.toml \
+    --alembic "app/${APPLICATION}/alembic.ini" --into /dotmac/deploy && rm -r /tmp/described
+USER 10001:10001
+# the shell form: the application follows from the name above
+CMD exec python -m app.frame.start "app.${DOTMAC_APP_NAME#dotmac_}" python -m app.runtime --app "app.${DOTMAC_APP_NAME#dotmac_}.main:app" --port ${APP_PORT}
+
+# Last, so that a build without a target stays the reference app.
+FROM app

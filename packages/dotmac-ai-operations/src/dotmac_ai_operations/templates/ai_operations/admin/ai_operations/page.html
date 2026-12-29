@@ -1,0 +1,52 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, select_field, text_field %}
+{% block admin_content %}
+{% if off %}
+<p>{% if off == "off" %}The assistant is off.{% else %}No connection is chosen for the assistant.{% endif %}</p>
+{% else %}
+<p>{{ used }} of {{ limit }} this month</p>
+{% if refused %}<p role="alert">{{ refused | replace("_", " ") }}</p>{% endif %}
+<form method="post" action="{{ surface_url('create') }}">{{ csrf_field(csrf_token) }}
+<input type="hidden" name="record" value="{{ record }}">
+<input type="hidden" name="record_id" value="{{ record_id }}">
+{% if record %}
+{{ select_field("use", "Do what", [("summary", "Summarise"), ("reply", "Propose a reply")], value=wanted, required=true) }}
+{% else %}
+<input type="hidden" name="use" value="ask">
+{% endif %}
+{{ text_field("question", "Question") }}
+<button type="submit" class="dmui-button dmui-button--primary">Ask</button>
+</form>
+{% endif %}
+{% if row %}
+<section{% if row.status == "waiting" %} hx-get="{{ surface_url('question', question_id=row.id) }}" hx-trigger="load delay:3s" hx-target="body"{% endif %}>
+<h2>{{ row.question or row.use }}</h2>
+{% if row.status == "waiting" %}
+<p>Working</p>
+{% elif row.status == "looking" %}
+<form method="post" action="{{ surface_url('step', question_id=row.id) }}" hx-post="{{ surface_url('step', question_id=row.id) }}" hx-trigger="load" hx-target="body">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">Continue</button></form>
+{% elif row.status == "failed" %}
+<p role="alert">No answer: {{ row.problem | replace("_", " ") }}</p>
+{% elif not visible %}
+<p>You may no longer see what this answer was made from.</p>
+{% else %}
+<p style="white-space: pre-wrap">{{ row.answer }}</p>
+{% for proposal in row.proposals %}
+<form method="post" action="{{ surface_url('press', question_id=row.id, number=loop.index0) }}">{{ csrf_field(csrf_token) }}
+<span>{{ proposal.label }} ({{ proposal.record }} {{ proposal.id }}) {{ proposal.reason }}</span>
+{% if proposal.done %}<span>Done</span>{% else %}{{ text_field("reason", "Reason") }}<button type="submit" class="dmui-button">{{ proposal.label }}</button>{% endif %}
+</form>
+{% endfor %}
+{% endif %}
+{% if visible %}
+<details><summary>What was sent out{% if row.model %} to {{ row.model }}{% endif %}</summary>
+<pre style="white-space: pre-wrap">{{ row.sent | tojson(indent=2) }}</pre></details>
+{% endif %}
+</section>
+{% endif %}
+<ul>
+{% for item in recent %}
+<li><a href="{{ surface_url('question', question_id=item.id) }}">{{ item.question or item.use }}</a></li>
+{% endfor %}
+</ul>
+{% endblock %}

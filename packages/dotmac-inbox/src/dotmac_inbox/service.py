@@ -5,10 +5,12 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel.audit_record import acting
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from dotmac_inbox import facts
 from dotmac_inbox.channels import TransportMessageIdScope, channel_spec
 from dotmac_inbox.lifecycle import (
     Direction,
@@ -18,7 +20,9 @@ from dotmac_inbox.lifecycle import (
     validate_transition,
 )
 from dotmac_inbox.models import (
+    VISIT_REF,
     Conversation,
+    ConversationMove,
     ConversationReadState,
     Message,
     MessageTransportRef,
@@ -93,6 +97,22 @@ def _message_by_key(db: Session, tenant_id: UUID, message_key: str) -> Message |
     )
 
 
+def locked_conversation(
+    db: Session, tenant_id: UUID, conversation_id: UUID
+) -> Conversation | None:
+    """The conversation, locked and read afresh, for a caller outside Inbox that
+    is about to write to it; none where the organisation has no such one."""
+    return db.scalar(
+        select(Conversation)
+        .where(
+            Conversation.tenant_id == tenant_id,
+            Conversation.id == conversation_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 def _message(db: Session, tenant_id: UUID, message_id: UUID) -> Message:
     row = db.scalar(
         select(Message)
@@ -136,8 +156,42 @@ def _require_same_message(
     return row
 
 
+def note_move(
+    db: Session,
+    row: Conversation,
+    was: str,
+    at: datetime,
+    *,
+    person_id: UUID | None,
+    cause: str,
+) -> None:
+    """Keep that the status changed: ``cause`` is ``person``, ``customer``,
+    ``job`` or ``rule``. No change, no line."""
+    if was == row.status:
+        return
+    if row.channel != "review":  # an ended review is nobody's solved case
+        facts.moved(db, row.tenant_id, row.id, was, row.status, at, person_id)
+    db.add(
+        ConversationMove(
+            tenant_id=row.tenant_id,
+            conversation_id=row.id,
+            channel=row.channel,
+            from_status=was,
+            to_status=row.status,
+            moved_at=at,
+            person_id=person_id,
+            cause=cause,
+            outcome=row.outcome if row.status == Status.RESOLVED.value else None,
+        )
+    )
+
+
 def _apply_message_activity(
-    conversation: Conversation, *, direction: Direction, occurred_at: datetime
+    db: Session,
+    conversation: Conversation,
+    *,
+    direction: Direction,
+    occurred_at: datetime,
 ) -> None:
     first = conversation.first_message_at
     last = conversation.last_message_at
@@ -152,10 +206,25 @@ def _apply_message_activity(
         current is Status.RESOLVED
         or (current is Status.SNOOZED and conversation.snoozed_until is None)
     ):
-        conversation.status = validate_transition(current, Status.OPEN).value
-        conversation.status_reason = None
-        conversation.resolved_at = None
-        conversation.snoozed_until = None
+        # imported here: the manifest stands on the services
+        from dotmac_inbox.manifest import module
+
+        # nobody pressed "Open again": the customer's message did
+        with acting(db, module, Conversation, "reopen", cause="message_received"):
+            conversation.status = validate_transition(current, Status.OPEN).value
+            if current is Status.RESOLVED:
+                conversation.outcome = None
+            conversation.status_reason = None
+            conversation.resolved_at = None
+            conversation.snoozed_until = None
+        note_move(
+            db,
+            conversation,
+            current.value,
+            occurred_at,
+            person_id=None,
+            cause="customer",
+        )
 
 
 def create_conversation(
@@ -234,6 +303,8 @@ def transition_conversation_status(
     validated_reason = validate_reason(reason, status=resolved)
     persisted_snoozed_until = _persisted_snooze_deadline(resolved, snoozed_until)
 
+    if current is Status.RESOLVED and resolved is not Status.RESOLVED:
+        row.outcome = None  # the next end asks again
     row.status = resolved.value
     row.status_reason = validated_reason
     row.resolved_at = occurred if resolved is Status.RESOLVED else None
@@ -297,9 +368,19 @@ def record_message(
         with conflict_savepoint(db):
             db.add(row)
             _apply_message_activity(
-                conversation, direction=direction, occurred_at=occurred
+                db, conversation, direction=direction, occurred_at=occurred
             )
             db.flush()
+            ref = identity.supplied_message_ref or ""
+            # a website chat is read as written; other channels are counted
+            # once delivery says sent (`facts.count_sent`)
+            if (
+                direction is Direction.OUTBOUND
+                and channel == "webchat"
+                and author_id is not None
+                and not ref.startswith(VISIT_REF)
+            ):
+                facts.answered(db, tenant_id, conversation.id, author_id, occurred)
     except IntegrityError as exc:
         winner = _message_by_key(db, tenant_id, key.value)
         if winner is None:

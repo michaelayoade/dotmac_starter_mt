@@ -29,8 +29,11 @@ class AuditWriterNotConfiguredError(RuntimeError):
 
 
 def configure_audit_writer(writer: AuditWriter | None) -> None:
-    """Bind (or with None, unbind) the writer. Called by the assembly at import."""
+    """Bind the writer. Called by the assembly at import, once per process: the
+    same again does nothing, another writer or None after it is refused."""
     global _writer
+    if _writer is not None and writer is not _writer:
+        raise RuntimeError("an audit writer is already bound")
     _writer = writer
 
 
