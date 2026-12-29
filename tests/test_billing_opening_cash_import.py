@@ -55,6 +55,7 @@ from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.fingerprints import fingerprint_of
 from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.planes import ModulePlane
+from dotmac_kernel.testing.stand_ins import stand_in
 from sqlalchemy import create_engine, event, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
@@ -69,6 +70,7 @@ from tests.billing_frozen_fixtures import (
     withholding_command as frozen_withholding_command,
 )
 from tests.billing_predecessor_fixtures import predecessor_obligation_columns
+from tests.past_the_orm import write_past_the_orm
 from tests.unit import test_billing_opening_manifest as preflight
 
 REVISION = "bi_0007_opening_cash"
@@ -1198,7 +1200,7 @@ def test_failure_after_opening_artifacts_and_real_outbox_rolls_back_only_operati
             observed.append(counts)
             raise RuntimeError("fault after opening artifacts and outbox")
 
-        monkeypatch.setattr(s, "_emit", fail_after_real_event)
+        monkeypatch.setattr(s, "_emit", stand_in(s._emit, fail_after_real_event))
         with pytest.raises(
             RuntimeError, match="fault after opening artifacts and outbox"
         ):
@@ -1544,13 +1546,23 @@ def test_real_bi6_upgrade_preserves_settlement_claims_ledger_and_v1_v3_history(
                 s, "resolve_receivable_backing", native_predecessor_backing
             )
             historical.setattr(
-                s, "_require_historical_source_unclaimed", lambda *args, **kwargs: None
+                s,
+                "_require_historical_source_unclaimed",
+                stand_in(
+                    s._require_historical_source_unclaimed, lambda *args, **kwargs: None
+                ),
             )
             historical.setattr(
-                s, "_opening_document_applied", lambda *a, **k: Decimal(0)
+                s,
+                "_opening_document_applied",
+                stand_in(s._opening_document_applied, lambda *a, **k: Decimal(0)),
             )
             # bi6 predates the frozen withholding component table (bi_0016).
-            historical.setattr(s, "_require_frozen_withholding", lambda *a, **k: None)
+            historical.setattr(
+                s,
+                "_require_frozen_withholding",
+                stand_in(s._require_frozen_withholding, lambda *a, **k: None),
+            )
             with b._session(url, scope) as session:
                 for name in (
                     "opening_import_receipts",
@@ -1796,7 +1808,7 @@ def test_fault_after_both_mixed_inverse_halves_keeps_original_draw_and_cash_room
             observed.append(True)
             raise RuntimeError("fault after both inverse sources and outbox")
 
-        monkeypatch.setattr(s, "_emit", fail_after_both_halves)
+        monkeypatch.setattr(s, "_emit", stand_in(s._emit, fail_after_both_halves))
         inverse = _inverse(scope, draw_id, "100")
         with pytest.raises(
             RuntimeError, match="fault after both inverse sources and outbox"
@@ -2665,18 +2677,19 @@ def _native_target_write(session, scope, account_id, kind):
     assert row["lifecycle"] == "draft" and row["issued_at"] is None
     session.commit()
     if kind == "draft_move":
-        session.execute(table.insert().values(**row))
+        write_past_the_orm(session, table.insert().values(**row))
         session.commit()
 
         def write(db):
-            result = db.execute(
+            result = write_past_the_orm(
+                db,
                 table.update()
                 .where(
                     table.c.id == row["id"],
                     table.c.lifecycle == "draft",
                     table.c.issued_at.is_(None),
                 )
-                .values(billing_account_id=account_id)
+                .values(billing_account_id=account_id),
             )
             assert result.rowcount == 1
             return row["id"]
@@ -2684,7 +2697,7 @@ def _native_target_write(session, scope, account_id, kind):
         row["billing_account_id"] = account_id
 
         def write(db):
-            db.execute(table.insert().values(**row))
+            write_past_the_orm(db, table.insert().values(**row))
             return row["id"]
 
     return write, document_model
@@ -2874,7 +2887,11 @@ def test_read_committed_prior_native_state_is_refused_by_service_and_sql_admissi
         # rejected SQL attack, never an approved public import success.
         with monkeypatch.context() as direct_sql_probe:
             direct_sql_probe.setattr(
-                s, "_require_pristine_opening_target", lambda *args, **kwargs: None
+                s,
+                "_require_pristine_opening_target",
+                stand_in(
+                    s._require_pristine_opening_target, lambda *args, **kwargs: None
+                ),
             )
             with pytest.raises(DBAPIError) as error:
                 _prepare_window(db, scope, command)

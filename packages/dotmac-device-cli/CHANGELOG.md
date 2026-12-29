@@ -1,5 +1,20 @@
 # Changelog - dotmac-device-cli
 
+## 0.1.0a2 - UNRELEASED
+
+- An echo printed with its spaces collapsed is recognised. Inside configuration
+  mode only a read from the profile's own list is typed.
+- A command template may set `max_bytes` (default 4 MiB, configuration export
+  16 MiB). A longer reply is refused as `output_too_large`, never shortened.
+- Readers for one ONT's detail, light levels and service ports, line and service
+  profiles, and new ONTs; each refuses a reply that may be cut short. Proven on
+  invented replies only.
+- `export_config`: the running configuration, whole or not at all, in a value
+  that never prints itself.
+- A read template may name an interface line; the session enters configuration
+  mode and the interface, reads, and leaves one proven prompt at a time
+  (`privilege.configure`).
+
 ## 0.1.0a1 - UNRELEASED
 
 First source slice (ADR-0077). Nothing is published, pinned or adopted.

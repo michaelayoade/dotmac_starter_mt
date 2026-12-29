@@ -1,0 +1,42 @@
+{% extends "portal/shell.html" %}
+{% from "portal/_facts.html" import facts %}
+{% block portal_content %}
+{% if waiting %}
+<section class="mb-4">
+  <h1 class="mb-2 text-xl font-semibold">{{ words.waiting }}</h1>
+  <ul>
+    {% for label, url in waiting %}<li class="mb-2"><a class="block rounded border p-4 font-semibold" href="{{ url }}">{{ label }}</a></li>{% endfor %}
+  </ul>
+  {% for total in totals %}<p class="font-semibold">{{ words.in_all }}: {{ total }}</p>{% endfor %}
+</section>
+{% endif %}
+{% for part in leading %}
+<section class="mb-4">
+  <h2 class="mb-2 font-semibold"><a href="{{ part.url }}">{{ part.label }}</a></h2>
+  {% for row in part.rows %}
+  <div class="mb-2 rounded border p-4">
+    <a class="font-semibold underline" href="{{ row.url }}">{{ row.title or words.open }}</a>
+    {{ facts(row.facts) }}
+  </div>
+  {% endfor %}
+</section>
+{% endfor %}
+{% if nothing %}
+<section class="mb-4 rounded border p-4">
+  <p>{{ words.no_service }}</p>
+  {% if asks %}<p class="mt-2 font-semibold">{{ words.ask_for }}</p>
+  {% for label, url in asks %}<a class="block py-2 underline" href="{{ url }}">{{ label }}</a>{% endfor %}{% endif %}
+  {% if reach %}<p class="mt-2">{{ words.reach }} <a class="underline" href="mailto:{{ reach }}">{{ reach }}</a></p>{% endif %}
+</section>
+{% endif %}
+{% for heading, tiles in groups %}
+<section class="mb-4">
+  {% if heading %}<h2 class="mb-2 font-semibold">{{ heading }}</h2>{% endif %}
+  <ul>
+    {% for label, count, url in tiles %}
+    <li class="mb-2"><a class="flex justify-between rounded border p-4" href="{{ url }}"><span>{{ label }}</span><strong>{{ count }}</strong></a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

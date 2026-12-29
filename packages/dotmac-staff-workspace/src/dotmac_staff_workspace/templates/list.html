@@ -1,0 +1,88 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, select_field %}
+{% from "dotmac_ui/components/dashboard_panel.html" import dashboard_panel %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell, selection_banner %}
+{% from "dotmac_ui/components/pagination.html" import pagination %}
+{% from "dotmac_ui/components/list_tabs.html" import list_tabs %}
+{% from "dotmac_ui/components/list_toolbar.html" import list_toolbar %}
+{% from "dotmac_ui/components/list_refresh.html" import list_refresh, list_part %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/actions.html" import row_menu, bulk_bar %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts %}
+{% from "dotmac_ui/components/figures.html" import figure_card, layout_grid %}
+{% from "dotmac_ui/components/actions.html" import action_bar %}
+
+{% block admin_content %}
+{% set page_actions = (create_actions or []) + ([board_link] if board_link else []) + (planning_links or []) + ([{"label": words.export, "href": export_url, "variant": "secondary"}] if export_url else []) %}
+{% call page_frame(title, actions=page_actions, more=export_menu, more_label=words.export) %}
+{% set shown = columns + [{"key": "_actions", "label": words.actions, "priority": 1}] %}
+{% call list_refresh(refresh_id, words, retry_url=retry_href) %}
+{% call list_part("tabs") %}{% if tabs %}{{ list_tabs(tabs, label=title, words=words) }}{% endif %}{% endcall %}
+{#- With a dropped filter the address no longer holds it: every control would
+    lead to the whole list, so only "Clear filters" is drawn. #}
+{% if dropped %}{% call list_part("chips") %}{% endcall %}{% else %}{{ list_toolbar(view, columns=panel, switch=switch, words=words) }}{% endif %}
+{% call list_part("views") %}{% if not dropped %}
+<div class="dmui-form-actions">
+{% for saved in views %}
+<form method="post" action="{{ views_url }}">{{ csrf_field(csrf_token) }}<a class="dmui-button" href="{{ saved.href }}">{{ saved.name }}{% if saved.role %} ({{ saved.role }}){% endif %}</a>{% if saved.removable %}<input type="hidden" name="name" value="{{ saved.name }}"><input type="hidden" name="role" value="{{ saved.role }}"><button type="submit" class="dmui-button" name="remove" value="yes">{{ words.view_remove }}</button>{% endif %}</form>
+{% endfor %}
+{% if query_text %}
+<form class="dmui-form" method="post" action="{{ views_url }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="query" value="{{ query_text }}">{{ text_field("name", words.view_name, value="", required=true) }}{% if view_roles %}{{ select_field("role", words.view_for, [("", words.view_only_me)] + view_roles, value="") }}{% endif %}<button type="submit" class="dmui-button">{{ words.view_save }}</button></form>
+{% endif %}
+</div>
+{% endif %}{% endcall %}
+{% call list_part("cards") %}{% if cards %}{% call layout_grid("small", title) %}{% for card in cards %}{{ figure_card(card, words) }}{% endfor %}{% endcall %}{% endif %}{% endcall %}
+{% call list_part("table") %}
+{% if stages %}
+<div class="dmui-dashboard-grid" data-board>
+{% for stage in stages %}
+{% call dashboard_panel(stage.title ~ " (" ~ stage.cards | length ~ ")") %}
+{% for card in stage.cards %}<p data-card>{% if card.href %}{{ record_link(card.href, card.title) }}{% else %}{{ card.title }}{% endif %}{% for move in card.moves %} <a class="dmui-button" href="{{ move.href }}">{{ move.label }}</a>{% endfor %}</p>{% endfor %}
+{% endcall %}
+{% endfor %}
+</div>
+{% else %}
+{% if selection and selection.mode != "none" %}{{ selection_banner(selection, rows | length, words) }}{% endif %}
+{#- A dropped filter is said where "no matches" would be, with the way back. #}
+{% set table_words = {"list.no_match_title": words.filter_unavailable, "list.no_match_message": ""} if dropped else words %}
+{% call(row) data_table(shown, rows, query=none if dropped else query, base_url=base_url, label=title, row_ids=row_ids, selection=selection, layout=layout, words=table_words, failed=failed, filtered=filtered, empty_title=words.empty_title, empty_message=words.empty_message, clear_url=clear_url, retry_url=retry_url) %}
+{% for cell in row.cells %}
+{% set ident = cell.text and " " not in cell.text %}
+{% set name = "" if loop.first else shown[loop.index0].label %}{#- On a phone the headings are gone; the first column names the row. #}
+{% set mark %}{% if shown[loop.index0].priority == 3 %}<span data-cell-priority="3"></span>{% endif %}{% if cell.picture %}<img src="{{ cell.picture }}" alt="" width="24" height="24" loading="lazy"> {% endif %}{% endset %}
+{% if cell.kind == "record_link" %}{% call data_cell("title", name) %}{{ mark }}{% if ident %}<span class="dmui-table__cell--nowrap">{% endif %}{% if cell.href %}{{ record_link(cell.href, cell.text) }}{% else %}{{ cell.text }}{% endif %}{% if ident %}</span>{% endif %}{% endcall %}
+{% elif cell.kind == "status" %}{% call data_cell() %}{{ mark }}{% if cell.text %}{{ status_badge(cell.text, cell.tone) }}{% endif %}{% endcall %}
+{% elif cell.kind in ("number", "money") %}{% call data_cell("end", name) %}{{ mark }}{{ cell.text }}{% endcall %}
+{% elif cell.kind == "date" %}{% call data_cell("nowrap", name) %}{{ mark }}{{ cell.text }}{% endcall %}
+{% elif cell.href %}{% call data_cell("", name) %}{{ mark }}{{ record_link(cell.href, cell.text) }}{% endcall %}
+{% else %}{% call data_cell("", name) %}{{ mark }}{% if ident %}<span class="dmui-table__cell--nowrap">{{ cell.text }}</span>{% else %}{{ cell.text }}{% endif %}{% endcall %}
+{% endif %}
+{% endfor %}
+{% call data_cell("end") %}{{ mark }}
+{% set full = (row.cells | selectattr("kind", "equalto", "record_link") | selectattr("href") | map(attribute="href") | first) %}
+<a class="dmui-button" href="{{ full if (row.record.get("peek") and full) else peek_hrefs[row.id] }}"{% if row.record.get("peek") %} data-peek="{{ row.record.peek }}"{% endif %}>{{ words.preview }}</a>
+{% set mine = row_actions.get(row.id) %}
+{% if mine %}{{ row_menu(mine, words, csrf_token, row.label, words.target | replace("{count}", "1") | replace("{noun}", words.noun), row.id, "row-" ~ row.id) }}{% endif %}
+{% endcall %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% call list_part("pagination") %}{% if not dropped %}{{ pagination(meta, query, base_url, sizes=page_sizes, words=words) }}{% endif %}{% endcall %}
+{% endcall %}
+{% if selection %}
+<input type="hidden" form="bulk-form" name="query" value="{{ query_text }}">
+{% if select_all %}<input type="hidden" form="bulk-form" name="select" value="all">{% endif %}
+{{ bulk_bar(bulk_actions, words, csrf_token, "bulk-form", bulk_url, words.nothing_selected, noun=words.noun, noun_plural=words.noun_plural, count=0, export_url=export_chosen_url) }}
+{% endif %}
+{% include "staff_workspace/_list_peek.html" %}
+{% endcall %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_asset_url('/static/dotmac-ui/js/panels.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/table-fit.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/list-select.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/actions.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/list-refresh.js') }}" defer></script>
+{% endblock %}

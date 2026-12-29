@@ -60,9 +60,15 @@ from dotmac_integration import (
 )
 from dotmac_integration.conformance import FAKE_CAPABILITY, FakePlugin, fake_plugin
 from dotmac_integration.manifest import module
+from dotmac_integration.sealed_store import ConnectorSecret
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+from tests.record_app_key import record_app_key
+
+poll_once = with_reader(poll_once)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = (
@@ -83,12 +89,14 @@ def engine() -> Engine:
     for model in (
         ConnectorInstallation,
         ConnectorConfigRevision,
+        ConnectorSecret,
         CapabilityBinding,
         InboxReceipt,
         PollingCheckpoint,
         PollingAttemptFailure,
     ):
         cast(Any, model.__table__).create(value)
+    record_app_key(value)
     return value
 
 
@@ -127,12 +135,12 @@ def _seed(
             config_digest=payload_digest(
                 {
                     "config": {"variant": "primary"},
-                    "secret_refs": {"token": "bao://integrator/poll/token"},
+                    "secret_refs": {"token": "poll-token"},
                     "schema_version": "1",
                 }
             ),
             config_json={"variant": "primary"},
-            secret_refs={"token": "bao://integrator/poll/token"},
+            secret_refs={"token": "poll-token"},
         )
         db.add(revision)
         db.flush()
@@ -573,6 +581,7 @@ def test_a_disabled_binding_or_installation_is_never_selected(
         for model in (
             ConnectorInstallation,
             ConnectorConfigRevision,
+            ConnectorSecret,
             CapabilityBinding,
             InboxReceipt,
             PollingCheckpoint,
@@ -580,6 +589,7 @@ def test_a_disabled_binding_or_installation_is_never_selected(
         ):
             cast(Any, model.__table__).create(value)
         _seed(value, **cast(Any, kwargs))
+        record_app_key(value)
         with Session(value) as db:
             assert due_polling_jobs(db, now=NOW) == ()
 
@@ -867,7 +877,7 @@ def test_the_evidence_write_is_best_effort_and_never_replaces_the_real_error(
 
 def test_the_new_table_is_declared_on_the_platform_plane(engine: Engine) -> None:
     assert "polling_attempt_failures" in module.platform_tables
-    assert module.tables == ()
+    assert "polling_attempt_failures" not in module.tables
     columns = {column.name for column in cast(Any, PollingAttemptFailure.__table__).c}
     assert "tenant_id" not in columns
 

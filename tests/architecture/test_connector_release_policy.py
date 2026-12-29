@@ -661,12 +661,16 @@ def test_the_executable_conformance_actually_calls_the_kit() -> None:
 def test_the_allowlist_opens_for_only_the_proven_connector() -> None:
     """Release-enabled entries resolve; held-back and neighbouring ones refuse."""
     assert set(_policy()["connectors"]) == {
+        "dotmac-connector-app-feed",
         "dotmac-connector-flutterwave",
         "dotmac-connector-freeradius",
+        "dotmac-connector-genieacs",
         "dotmac-connector-linkedin",
         "dotmac-connector-meta-social",
         "dotmac-connector-mono",
         "dotmac-connector-nira",
+        "dotmac-connector-olt-cli",
+        "dotmac-connector-routeros",
         "dotmac-connector-paystack",
         "dotmac-connector-remita",
         "dotmac-connector-smtp",
@@ -793,17 +797,17 @@ def test_the_paystack_entry_resolves_through_the_release_command(
     import argparse
 
     gate = _gate()
-    # a14 rather than a11: the outbound slice declares SPI 1.4, and a floor
-    # naming a release whose SPI cannot admit the connector is not a floor.
+    # a23: the list names itself (SPI 1.8), and a floor naming a release whose
+    # SPI cannot admit the connector is not a floor.
     monkeypatch.setattr(
-        gate, "git_tags", lambda *_args, **_kwargs: ["dotmac-integration-v0.1.0a14"]
+        gate, "git_tags", lambda *_args, **_kwargs: ["dotmac-integration-v0.1.0a23"]
     )
     gate.cmd_resolve(
-        argparse.Namespace(distribution="dotmac-connector-paystack", version="0.1.0a3")
+        argparse.Namespace(distribution="dotmac-connector-paystack", version="0.1.0a4")
     )
     output = capsys.readouterr().out
     assert "connector_key=paystack" in output
-    assert "tag=dotmac-connector-paystack-v0.1.0a3" in output
+    assert "tag=dotmac-connector-paystack-v0.1.0a4" in output
 
 
 def test_the_flutterwave_entry_resolves_through_the_release_command(

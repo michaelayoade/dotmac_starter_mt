@@ -1,0 +1,26 @@
+# The practice server: one Linux machine that sees nothing of the Mac.
+# No shared folder, no Docker socket, no forwarded port in either direction, and
+# no way to the Mac's loopback services. The two ports it needs (stand-in control
+# plane, practice registry) are carried in by an SSH reverse tunnel.
+minimumLimaVersion: 2.3.0
+base:
+- template:_images/ubuntu-24.04
+vmType: vz
+cpus: 4
+memory: 8GiB
+disk: 60GiB
+mounts: []
+containerd:
+  system: false
+  user: false
+ssh:
+  forwardAgent: false
+  loadDotSSHPubKeys: false
+propagateProxyEnv: false
+networkOpts:
+  hostLoopback: false
+portForwards:
+- guestIP: "0.0.0.0"
+  guestIPMustBeZero: false
+  guestPortRange: [1, 65535]
+  ignore: true

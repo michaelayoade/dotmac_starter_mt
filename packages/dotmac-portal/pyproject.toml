@@ -1,0 +1,21 @@
+[tool.poetry]
+name = "dotmac-portal"
+version = "0.1.0a1"
+description = "One portal for audiences besides staff: menu, start page, own records and details"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_portal", from = "src" }]
+include = [
+  { path = "src/dotmac_portal/py.typed", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_portal/templates/**/*", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.12,<3.14"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a9"
+sqlalchemy = "^2.0"
+
+[build-system]
+requires = ["poetry-core>=2.0.0"]
+build-backend = "poetry.core.masonry.api"

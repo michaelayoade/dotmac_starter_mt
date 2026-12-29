@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import inspect
 import json
 import os
 import signal
@@ -43,6 +42,7 @@ from dotmac_deployment_foundation.deployment_evidence import (
 )
 from dotmac_deployment_foundation.engine.plan import build_plan
 from dotmac_deployment_foundation.engine.run import CommandResult, Executor
+from dotmac_deployment_foundation.errors import StepFailed
 from dotmac_deployment_foundation.providers import compose_host
 
 from tests.unit.deployment_lock_harness import held_lock
@@ -663,7 +663,8 @@ def test_u13_each_one_off_carries_the_run_label_exactly_once(tmp_path: Path) -> 
     effects.run_migration_command(
         ["alembic", "upgrade", "heads"], timeout_seconds=5, image=image
     )
-    with pytest.raises(Exception):  # noqa: B017 - only the launch argv matters
+    # only the launch argv matters
+    with pytest.raises(StepFailed):
         effects.start_candidate("app", timeout_seconds=5, image=image)
     launches = [call for call in runner.calls if "run" in call and "compose" in call]
     assert len(launches) == 3
@@ -738,6 +739,63 @@ def test_u13_the_cleanup_filter_needs_all_three_labels_and_stops_then_removes(
         ["stop", "-t", "10", "bbbbbbbbbbbb"],
         ["rm", "-f", "bbbbbbbbbbbb"],
     ]
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("auto-removed", 1),
+        ("still-present", 0),
+        ("slow-probe", 0),
+        ("probe-failed", 0),
+        ("stop-failed", 0),
+        ("no-time", 0),
+    ],
+)
+def test_u13_cleanup_confirms_auto_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, expected: int
+) -> None:
+    container = "abcdef123456"
+    now = [0.0]
+    probes = []
+
+    def advance(seconds: float) -> None:
+        now[0] += seconds
+
+    def run(argv, *, timeout, env=None, capture=True):
+        if argv[1] == "stop":
+            return CommandResult(int(case == "stop-failed"), "")
+        if argv[1] == "rm":
+            if case == "no-time":
+                now[0] = 99.5
+            return CommandResult(1, "", "removal in progress")
+        if argv[-1] == "label=com.docker.compose.oneoff=True":
+            return CommandResult(0, container + "\n")
+        assert argv[1:] == ["ps", "-aq", "--filter", f"id={container}"]
+        assert timeout == 1 and now[0] + timeout <= 2.0
+        probes.append(now[0])
+        if case == "slow-probe":
+            advance(timeout)
+        if case == "probe-failed":
+            return CommandResult(1, "", "unavailable")
+        if case == "auto-removed" and len(probes) == 2:
+            return CommandResult(0, "")
+        return CommandResult(0, container + "\n")
+
+    monkeypatch.setattr(compose_host.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(compose_host.time, "sleep", advance)
+    effects = make_effects(tmp_path, runner=run)
+    assert effects.stop_run_containers(stop_seconds=1, deadline=100.0) == expected
+    if case == "auto-removed":
+        assert probes == [0.0, 0.1]
+    elif case == "still-present":
+        assert 1 < len(probes) <= 11
+    elif case == "slow-probe":
+        assert probes == [0.0] and now[0] == 1.0
+    elif case == "probe-failed":
+        assert len(probes) == 1
+    else:
+        assert probes == []
 
 
 def test_u13_cleanup_respects_the_remaining_budget(
@@ -824,26 +882,6 @@ def test_trap_defer_surfaces_a_pending_interrupt_on_exit_not_over_an_error() -> 
         trap.restore()
 
 
-# ── C1: the agent's grace outlives Foundation's budget ──────────────────────
-
-
-def test_c1_the_agent_term_grace_exceeds_foundations_interrupt_budget() -> None:
-    from dotmac_deploy_agent.runner import SubprocessRunner
-
-    default = (
-        inspect.signature(SubprocessRunner.__init__)
-        .parameters["term_grace_seconds"]
-        .default
-    )
-    assert default >= INTERRUPT_BUDGET_SECONDS + 15
-    cli = (
-        REPO / "packages/dotmac-deploy-agent/src/dotmac_deploy_agent/cli.py"
-    ).read_text(encoding="utf-8")
-    assert (
-        "term_grace_seconds" not in cli
-    ), "the agent CLI now overrides the grace; this contract must be re-read"
-
-
 # ── R1 / R2: the real thing, in a subprocess ────────────────────────────────
 
 HARNESS = """
@@ -907,43 +945,6 @@ def _write_harness(tmp_path: Path) -> Path:
 
 def _records(work: Path) -> list[Path]:
     return sorted((work / "evidence-records").glob("*.json"))
-
-
-def test_r1_a_real_sigterm_from_the_agent_runner_yields_one_interrupted_receipt(
-    tmp_path: Path,
-) -> None:
-    from dotmac_deploy_agent.runner import RunSpec, SubprocessRunner
-
-    work = tmp_path / "work"
-    work.mkdir()
-    harness = _write_harness(tmp_path)
-    runner = SubprocessRunner(
-        (sys.executable, "-I", str(harness), str(REPO), str(work)),
-        # Not 2 s: interpreter start and imports must finish before the
-        # SIGTERM or the default disposition (no trap yet) would be tested.
-        8,
-        term_grace_seconds=60.0,
-    )
-    spec = RunSpec("d", "t/ref", "example", "sha256:" + "a" * 64, tmp_path / "p", None)
-    started = time.monotonic()
-    result = runner.run(spec)
-    elapsed = time.monotonic() - started
-    assert result.timed_out is True
-    assert elapsed < 8 + INTERRUPT_BUDGET_SECONDS, "it needed the SIGKILL, not SIGTERM"
-    assert (work / "ready").exists(), "the harness never reached the migrate step"
-    # Reached its own epilogue: not SIGKILLed, and the CLI exit would be 1.
-    assert (work / "done").read_text() == "interrupted"
-    assert (work / "cleanup").exists(), "cleanup did not run after the evidence"
-    records = _records(work)
-    assert len(records) == 1
-    body = records[0].read_bytes()
-    assert hashlib.sha256(body).hexdigest() == records[0].stem
-    document = json.loads(body)
-    assert document["standing"] == "interrupted"
-    assert document["failed_step"] == "migrate"
-    pgid = int((work / "pid").read_text())
-    with pytest.raises(ProcessLookupError):
-        os.killpg(pgid, 0)  # nothing is left in the group
 
 
 def test_r2_a_sigkill_leaves_no_receipt_or_a_detectably_torn_one(

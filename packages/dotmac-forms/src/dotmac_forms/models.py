@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference as unguarded
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -20,6 +24,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -47,12 +52,53 @@ class Form(Base, TimestampMixin):
     )
 
     id: Mapped[UUID] = uuid_pk()
+    #: Retired from this day; empty while in use.
+    retired_on: Mapped[date | None] = mapped_column(Date(), nullable=True)
     tenant_id: Mapped[UUID] = tenant_id_column()
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     form_type: Mapped[str] = mapped_column(String(80), nullable=False)
     owner_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    published_version_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    published_version_id: Mapped[UUID | None] = unguarded(
+        "Published version",
+        why="guarded by the database key to form_versions, which is no record kind",
+    )
+
+
+class FormOpening(Base, TimestampMixin):
+    """One time a form was open to the public (see `openings`)."""
+
+    __tablename__ = "form_openings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_form_openings_tenant_id_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "form_version_id"],
+            [f"{SCHEMA}.form_versions.tenant_id", f"{SCHEMA}.form_versions.id"],
+            name="fk_form_openings_version",
+        ),
+        Index(
+            "uq_form_openings_open",
+            "tenant_id",
+            "form_id",
+            unique=True,
+            postgresql_where=text("status = 'open'"),
+            sqlite_where=text("status = 'open'"),
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = tenant_id_column()
+    form_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    form_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    form_version_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    consent_text: Mapped[str] = mapped_column(String(2000), nullable=False, default="")
+    hand_in: Mapped[str] = mapped_column(String(80), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="open")
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class FormVersion(Base):
@@ -81,7 +127,9 @@ class FormVersion(Base):
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    form_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    form_id: Mapped[UUID] = unguarded(
+        "Form", why="guarded by the database key to forms, which is no record kind"
+    )
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     settings: Mapped[dict[str, object]] = mapped_column(
@@ -126,7 +174,10 @@ class FormSection(Base):
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    version_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    version_id: Mapped[UUID] = unguarded(
+        "Version",
+        why="guarded by the database key to form_versions, which is no record kind",
+    )
     key: Mapped[str] = mapped_column(String(80), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -168,8 +219,14 @@ class FormField(Base):
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    version_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    section_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    version_id: Mapped[UUID] = unguarded(
+        "Version",
+        why="guarded by the database key to form_sections, which is no record kind",
+    )
+    section_id: Mapped[UUID] = unguarded(
+        "Section",
+        why="guarded by the database key to form_sections, which is no record kind",
+    )
     key: Mapped[str] = mapped_column(String(80), nullable=False)
     label: Mapped[str] = mapped_column(String(240), nullable=False)
     field_type: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -211,7 +268,10 @@ class FormFieldOption(Base):
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    field_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    field_id: Mapped[UUID] = unguarded(
+        "Field",
+        why="guarded by the database key to form_fields, which is no record kind",
+    )
     value: Mapped[str] = mapped_column(String(160), nullable=False)
     label: Mapped[str] = mapped_column(String(240), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -238,9 +298,16 @@ class FormSubmission(Base):
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
     submission_key: Mapped[str] = mapped_column(String(255), nullable=False)
-    form_version_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    form_version_id: Mapped[UUID] = unguarded(
+        "Form version",
+        why="guarded by the database key to form_versions, which is no record kind",
+    )
     subject_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     submitted_by_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    #: what the visitor agreed to, channel codes; written and read in service
+    agreed_channels: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="", server_default=""
+    )
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="submitted")
     submitted_at: Mapped[datetime] = mapped_column(
@@ -275,14 +342,22 @@ class FormAnswer(Base):
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    submission_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    field_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    submission_id: Mapped[UUID] = unguarded(
+        "Submission",
+        why="guarded by the database key to form_submissions, which is no record kind",
+    )
+    field_id: Mapped[UUID] = unguarded(
+        "Field",
+        why="guarded by the database key to form_fields, which is no record kind",
+    )
     field_key_snapshot: Mapped[str] = mapped_column(String(80), nullable=False)
     field_label_snapshot: Mapped[str] = mapped_column(String(240), nullable=False)
     field_type_snapshot: Mapped[str] = mapped_column(String(32), nullable=False)
     value_json: Mapped[object | None] = mapped_column(JSON, nullable=True)
     display_value: Mapped[str | None] = mapped_column(Text, nullable=True)
-    file_ref: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    file_ref: Mapped[str | None] = mapped_column(
+        String(500), nullable=True, info={"file_reference": True}
+    )
 
 
 TENANT_MODELS = (
@@ -293,6 +368,7 @@ TENANT_MODELS = (
     FormFieldOption,
     FormSubmission,
     FormAnswer,
+    FormOpening,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in TENANT_MODELS)
 
@@ -308,3 +384,60 @@ __all__ = [
     "FormSubmission",
     "FormVersion",
 ]
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    FormAnswer,
+    written_by=(
+        "dotmac_forms.service:submit_form",
+        "dotmac_forms.service:forget_answers",
+    ),
+    shown=False,
+)
+table_words.say(
+    FormVersion,
+    written_by=(
+        "dotmac_forms.service:create_draft_version",
+        "dotmac_forms.service:publish_version",
+    ),
+    sees=table_words.by_link(
+        "the questions of the version the opening names",
+        ends="when the opening is closed or public forms are switched off",
+    ),
+)
+table_words.say(
+    FormSection,
+    written_by=("dotmac_forms.service:add_section",),
+    sees=table_words.by_link(
+        "the questions of the version the opening names",
+        ends="when the opening is closed or public forms are switched off",
+    ),
+)
+table_words.say(
+    FormField,
+    written_by=(
+        "dotmac_forms.service:add_field",
+        "dotmac_forms.service:remove_field",
+    ),
+    sees=table_words.by_link(
+        "the questions of the version the opening names",
+        ends="when the opening is closed or public forms are switched off",
+    ),
+)
+table_words.say(
+    FormFieldOption,
+    written_by=(
+        "dotmac_forms.service:add_option",
+        "dotmac_forms.service:remove_field",
+    ),
+    sees=table_words.by_link(
+        "the questions of the version the opening names",
+        ends="when the opening is closed or public forms are switched off",
+    ),
+)
+
+
+# what a merge and a retiring do with each column that may name a person
+says(FormSubmission.subject_ref, ignored("history, kept in the name it was made in"))

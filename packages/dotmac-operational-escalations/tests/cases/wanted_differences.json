@@ -1,0 +1,4 @@
+{
+ "about": "Where the module deliberately differs from today's Sub code. 'case' names the saved case; 'new' is the result the module must give (a fault otherwise); 'reason' says why.",
+ "differences": []
+}

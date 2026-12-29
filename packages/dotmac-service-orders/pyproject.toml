@@ -12,7 +12,11 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a91"
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
 sqlalchemy = "^2.0"
+[tool.poetry.extras]
+service_orders_customers_had = ["dotmac-customers"]
+
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"

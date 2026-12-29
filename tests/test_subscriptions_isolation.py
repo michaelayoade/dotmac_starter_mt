@@ -19,6 +19,8 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from tests.past_the_orm import write_past_the_orm
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = (
     REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
@@ -148,7 +150,8 @@ def test_tenant_rows_are_invisible_across_tenant_contexts(
     offer_id = uuid.uuid4()
     left_engine = _tenant_engine(user_url, left)
     with left_engine.begin() as conn:
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.offers "
                 "(id, tenant_id, code, name, status) "
@@ -178,7 +181,8 @@ def test_offer_catalog_read_cannot_cross_tenant_scope(
         ):
             offer_id = uuid.uuid4()
             version_id = uuid.uuid4()
-            conn.execute(
+            write_past_the_orm(
+                conn,
                 text(
                     "INSERT INTO mod_subscriptions.offers "
                     "(id, tenant_id, code, name, status) "
@@ -191,7 +195,8 @@ def test_offer_catalog_read_cannot_cross_tenant_scope(
                     "name": name,
                 },
             )
-            conn.execute(
+            write_past_the_orm(
+                conn,
                 text(
                     "INSERT INTO mod_subscriptions.offer_versions "
                     "(id, tenant_id, offer_id, version, charge_model_code, "
@@ -212,7 +217,8 @@ def test_offer_catalog_read_cannot_cross_tenant_scope(
                     "digest": tenant_id.hex * 2,
                 },
             )
-            conn.execute(
+            write_past_the_orm(
+                conn,
                 text(
                     "INSERT INTO mod_subscriptions.offer_version_prices "
                     "(id, tenant_id, offer_version_id, price_key, "
@@ -244,7 +250,8 @@ def test_rls_canary_is_sensitive_to_the_policy(
     left, right = _make_tenants(admin_url)
     left_engine = _tenant_engine(user_url, left)
     with left_engine.begin() as conn:
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.offers "
                 "(id, tenant_id, code, name, status) "
@@ -412,7 +419,8 @@ def test_published_offer_version_and_price_are_structurally_immutable(
     with engine.connect() as conn:
         offer_id = uuid.uuid4()
         version_id = uuid.uuid4()
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.offers "
                 "(id, tenant_id, code, name, status) "
@@ -420,7 +428,8 @@ def test_published_offer_version_and_price_are_structurally_immutable(
             ),
             {"id": offer_id, "tenant": left},
         )
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.offer_versions "
                 "(id, tenant_id, offer_id, version, charge_model_code, "
@@ -438,7 +447,8 @@ def test_published_offer_version_and_price_are_structurally_immutable(
             },
         )
         with pytest.raises(DBAPIError, match="immutable"):
-            conn.execute(
+            write_past_the_orm(
+                conn,
                 text(
                     "UPDATE mod_subscriptions.offer_versions "
                     "SET created_at = created_at + interval '1 second' WHERE id = :id"
@@ -446,7 +456,8 @@ def test_published_offer_version_and_price_are_structurally_immutable(
                 {"id": version_id},
             )
         with pytest.raises(DBAPIError, match="valid withdrawal"):
-            conn.execute(
+            write_past_the_orm(
+                conn,
                 text(
                     "UPDATE mod_subscriptions.offer_versions "
                     "SET state = 'withdrawn' WHERE id = :id"
@@ -454,7 +465,8 @@ def test_published_offer_version_and_price_are_structurally_immutable(
                 {"id": version_id},
             )
         price_id = uuid.uuid4()
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.offer_version_prices "
                 "(id, tenant_id, offer_version_id, price_key, charge_model_code, "
@@ -465,7 +477,8 @@ def test_published_offer_version_and_price_are_structurally_immutable(
             {"id": price_id, "tenant": left, "version": version_id},
         )
         with pytest.raises(DBAPIError):
-            conn.execute(
+            write_past_the_orm(
+                conn,
                 text(
                     "UPDATE mod_subscriptions.offer_version_prices "
                     "SET amount = 101 WHERE id = :id"
@@ -984,7 +997,8 @@ def _seed_tenant_line(admin_url: str, tenant_id: uuid.UUID) -> dict[str, uuid.UU
     end = datetime(2026, 10, 1, tzinfo=UTC)
     engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
     with engine.connect() as conn:
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.offers "
                 "(id, tenant_id, code, name, status) "
@@ -996,7 +1010,8 @@ def _seed_tenant_line(admin_url: str, tenant_id: uuid.UUID) -> dict[str, uuid.UU
                 "code": f"o-{uuid.uuid4().hex[:8]}",
             },
         )
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.offer_versions "
                 "(id, tenant_id, offer_id, version, charge_model_code, pricing_mode, "
@@ -1014,7 +1029,8 @@ def _seed_tenant_line(admin_url: str, tenant_id: uuid.UUID) -> dict[str, uuid.UU
                 "digest": "b" * 64,
             },
         )
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "INSERT INTO mod_subscriptions.subscription_contracts "
                 "(id, tenant_id, source_code, source_id) "

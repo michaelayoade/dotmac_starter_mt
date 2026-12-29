@@ -25,11 +25,16 @@ where the work is tracked (`docs/superpowers/phase2-backlog.md`, the
 | User-enumeration resistance (timing) | **Met (login seam)** | Constant-work miss paths on tenant login AND platform login (dummy-hash verification, counter-asserted — `test_unknown_email_burns_a_dummy_verification`). Register still discloses duplicate email via 409 under an `open` policy — acceptable while the default policy is `closed`; revisit in 2c |
 | Self-registration policy | **Met** | `auth.registration_policy` (default `closed`); 403 canaries in `tests/test_tenant_provisioning.py`; registered users receive no roles |
 | Password complexity/length minimums | **Partial** | Length 8–256 enforced at the schema; no composition/breached-password checks — 2c-auth |
-| MFA | **Not met — deferred** | 2c-auth backlog |
-| Password reset / credential update flow | **Not met — deferred** | No reset path exists at all (deliberate: no half-secure email flow); 2c-auth |
-| Account lockout / throttling per account | **Partial** | Global per-IP/tenant/route rate limiting only (below); per-ACCOUNT lockout is 2c-auth |
+| MFA (second sign-in step) | **Met, where the role needs it** | Staff (with `dotmac-staff-workspace` composed): authenticator codes and recovery codes on the pages and the API; needed for any role that reaches a sensitive right unless the company's own rule for that role says otherwise, and for any role the company names; a password alone makes no session for such a person; enrolment needs a second proof; wrong codes lock for a time (`dotmac_kernel/second_factor.py`; `tests/scenarios/test_second_factor.py`). A person whose roles need none signs in by password. Operators of the control plane: always (`dotmac_kernel/platform_second_factor.py`) |
+| Password reset / credential update flow | **Met for staff** | "Forgot password" sends a link to the sign-in address: used once, 60 minutes by default (a setting), the same answer for an unknown address; a new password ends every session and remembered device, and the second step is still asked at the next sign-in (`signin/service.py` `request_password_reset`, `set_password`; `tests/scenarios/test_sign_in_help.py`). The mail needs a configured connection; without one the server command `signin.server_commands password-link` prints a link |
+| Account lockout / throttling per account | **Met for staff** | Attempts are counted per account, one count for the sign-in page and `POST /auth/login`, then a wait; no permanent lockout (`signin/limits.py`; `packages/dotmac-staff-workspace/tests/test_staff_auth_account_limit.py`). The global per-IP/tenant/route limit stands beside it (below) |
 | Session revocation | **Met** | Server-side session rows (`auth_sessions`, `platform_sessions`), logout revokes; `tests/test_web_auth_isolation.py`, `tests/test_platform_auth_denies.py::test_platform_logout_revokes_the_session` |
-| Session/token rotation, absolute + idle timeouts | **Partial** | Fixed TTL (`JWT_TTL_SECONDS`) with server-side expiry; no rotation or idle timeout — 2c-auth |
+| Session/token rotation, absolute + idle timeouts | **Met for sign-ins to a company** | Settings: no use 60 minutes, longest 12 hours, the old token still works 60 seconds after a renewal; a role may set shorter limits. Staff pages and the API renew; a replaced token used after those seconds ends the session (`dotmac_kernel/sessions.py`; `tests/unit/test_sessions_links_holds.py`). Operators of the control plane have their own idle end and renewal (`dotmac_kernel/platform_auth.py`) |
+| Secret of API keys | **Met** | Keys are stored as an HMAC under `MACHINE_CREDENTIAL_HMAC_KEY` (optional, at least 32 bytes, distinct from the other secrets), or, while it is not set, under a secret derived from `SESSION_HASH_SECRET` (`dotmac_kernel/machine_auth.py`). Changing the one in use ends every API key, connections between applications included; so does setting `MACHINE_CREDENTIAL_HMAC_KEY` after keys were made without it. The health page says which is in use |
+
+The second step, password reset and session time rows say what the code does; the tests they
+name were not all run when this was written (29 December 2026). Whether staff
+sign-in may serve real data is the owner's decision, taken after the M1 walks.
 
 ## V3/V13/V14 Web hardening
 
@@ -41,7 +46,7 @@ where the work is tracked (`docs/superpowers/phase2-backlog.md`, the
 | Rate limiting | **Met (single-process)** | Bounded LRU store, route-template keys, hash-bucketed unmatched paths (`tests/unit/test_security_baseline.py::TestBoundedRateLimitStore`). Multi-process deployments must swap the store (seam below) |
 | Output encoding / template escaping | **Met** | Jinja2 autoescape; `| safe` requires a nearby sanitize comment (`test_web_conventions.py`) and there are **zero** usages — tenant-supplied `custom_css` was retired 2026-08-13 (ADR-0006 D8), so no response carries tenant-authored CSS |
 | Runtime brand stylesheet | **Met** | Public pre-auth GET accepts a resolved tenant or the exact platform root (empty default CSS); unknown hosts fail closed; generated declarations only; `private, no-store` + `Vary: Host`; no brand inputs in logs; unit route/fallback proofs plus the Postgres two-tenant canary in `tests/test_branding_portal_e2e.py` |
-| Host-header integrity | **Met** | Tenant resolution is exact-host; `TrustedHostMiddleware` in prod (`TRUSTED_HOSTS` prod-required by `validate_settings`) |
+| Host-header integrity | **Met** | Tenant resolution is exact-host; `TrustedHostMiddleware` in prod (`TRUSTED_HOSTS` prod-required by `validate_settings`). An installation of one company also answers to the host name of `BRAND_APP_URL`, which must be in `TRUSTED_HOSTS` |
 | Secrets hygiene | **Met** | Dev-default secrets are prod-fatal (`validate_settings`); no secret values in repo |
 
 ## Content-Security-Policy rationale

@@ -16,6 +16,7 @@ import pytest
 from dotmac_accounting import models
 from dotmac_accounting.contracts import (
     AccountClass,
+    AccountingError,
     AccountKind,
     CreateAccount,
     CreateAccountCategory,
@@ -40,9 +41,12 @@ from dotmac_accounting.service import (
     reverse_journal,
     void_draft_journal,
 )
+from dotmac_kernel.audit import AuditEvent
+from dotmac_kernel.audit_record import set_audit_actor
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.models import Tenant
+from dotmac_kernel.settings_models import DomainSetting, DomainSettingHistory
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
@@ -58,10 +62,13 @@ def db() -> Iterator[Session]:
         execution_options={"schema_translate_map": {"mod_accounting": None}},
     )
     Tenant.__table__.create(engine)
+    # the ledger's records are audited: every change says who made it
+    AuditEvent.__table__.create(engine)
     IdempotencyRecord.__table__.create(engine)
     for table_name in models.TABLES:
         models.metadata_table(table_name).create(engine)
     with Session(engine) as session:
+        set_audit_actor(session, actor_type="user", actor_id=str(uuid.uuid4()))
         session.add(Tenant(id=TENANT, slug="alpha", name="Alpha"))
         session.flush()
         yield session
@@ -255,12 +262,37 @@ def test_draft_void_records_reason_actors_audit_and_replays(db: Session) -> None
     assert db.scalar(select(func.count()).select_from(models.PostedLedgerLine)) == 0
 
 
+def _second_person(db: Session, on: bool) -> None:
+    for model in (DomainSetting, DomainSettingHistory):
+        model.__table__.create(db.connection(), checkfirst=True)
+    db.add(
+        DomainSetting(
+            tenant_id=TENANT,
+            scope_kind="tenant",
+            domain="accounting.posting",
+            key="void_second_person",
+            value_type="boolean",
+            value_text="true" if on else "false",
+        )
+    )
+    db.flush()
+
+
+def test_d308_one_person_may_void_a_draft_unless_the_setting_says(db: Session) -> None:
+    scope, cash, capital = _setup(db)
+    draft = _draft(db, scope, cash, capital)
+    _second_person(db, False)
+    voided = _void(db, scope, draft.id, approved_by="user:requester")
+    assert voided.status.value == "VOID"
+
+
 def test_void_refuses_same_actor_blank_reason_and_a_second_new_key(db: Session) -> None:
     scope, cash, capital = _setup(db)
     draft = _draft(db, scope, cash, capital)
-    with pytest.raises(InvalidTransition, match="differ"):
+    _second_person(db, True)
+    with pytest.raises(InvalidTransition, match="somebody else"):
         _void(db, scope, draft.id, approved_by="USER:Requester")
-    with pytest.raises(Exception, match="void reason"):
+    with pytest.raises(AccountingError, match="void reason"):
         _void(db, scope, draft.id, reason="  ")
     _void(db, scope, draft.id)
     with pytest.raises(InvalidTransition):

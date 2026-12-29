@@ -163,7 +163,13 @@ def test_create_grant_then_revoke_in_the_governed_order(
             grants = ia.lock_grants(db, tenant_id=tid, party_ids=(person.id,))
             assert grants == (grant,)
             assert (
-                ia.remove_grants(db, tenant_id=tid, party_id=person.id, expected=grants)
+                ia.remove_grants(
+                    db,
+                    tenant_id=tid,
+                    party_id=person.id,
+                    expected=grants,
+                    job="test",
+                )
                 == grants
             )
             revoked = ia.revoke_party_sessions(
@@ -545,3 +551,32 @@ def test_runtime_proof_skips_partial_upgrades_and_refuses_at_heads(
             conn.rollback()
     finally:
         engine.dispose()
+
+
+def test_super_administrator_is_given_by_one_of_them_only(
+    admin_session: Session, tenant_a
+) -> None:
+    tid = tenant_a.id
+    role_id = uuid.uuid4()
+    admin_session.execute(
+        text(
+            "INSERT INTO roles (id, tenant_id, slug, name) "
+            "VALUES (:i, :t, 'super_administrator', 'Super administrator')"
+        ),
+        {"i": role_id, "t": tid},
+    )
+    admin_session.commit()
+    with _app_user(tid) as db:
+        with conflict_savepoint(db):
+            person = ia.create_person(
+                db, values=_values(tid, "top@tenant-a.example.com")
+            )
+            for actor in (None, person.id):
+                with pytest.raises(ia.IdentityAdminRefusal, match="only a Super"):
+                    ia.ensure_grant(
+                        db,
+                        tenant_id=tid,
+                        party_id=person.id,
+                        role_id=role_id,
+                        super_actor_id=actor,
+                    )

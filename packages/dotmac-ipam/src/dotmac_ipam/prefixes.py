@@ -27,6 +27,7 @@ from dotmac_ipam.contracts import (
     ReleaseDelegatedPrefix,
     RetireRoutedPrefix,
     RoutedPrefixSnapshot,
+    SetAsideDelegatedPrefix,
     UpsertRoutedPrefix,
 )
 from dotmac_ipam.errors import IpamConflict, IpamError, IpamNotFound, PoolExhausted
@@ -44,6 +45,7 @@ DEFAULT_DELEGATION_PREFIX_LENGTH = 64
 MATERIALIZE_SCAN_CAP = 8192
 #: Namespace for the per-pool advisory lock (key1); key2 is hashtext(pool_id).
 PD_LOCK_NAMESPACE = 778_010
+ROUTED_LOCK_NAMESPACE = 778_011
 
 
 def delegation_length(pool: IpPool) -> int:
@@ -192,6 +194,42 @@ def allocate_delegated_prefix(
 
 
 @command
+def set_aside_delegated_prefix(
+    db: Session, *, tenant_id: UUID, command: SetAsideDelegatedPrefix
+) -> int:
+    """Put the ranges a subject leaves under a second one until a moment, so
+    nobody else is given them yet. Whoever asked frees them after it."""
+    if command.subscription_id == command.holder_id:
+        raise IpamError("the two subjects are one")
+    rows = db.scalars(
+        select(Ipv6DelegatedPrefix)
+        .where(
+            Ipv6DelegatedPrefix.tenant_id == tenant_id,
+            Ipv6DelegatedPrefix.subscription_id == command.subscription_id,
+            Ipv6DelegatedPrefix.state == PrefixState.ASSIGNED.value,
+        )
+        .with_for_update()
+    ).all()
+    for row in rows:
+        row.subscription_id = command.holder_id
+        row.subscriber_id = None
+        row.held_until = command.until
+        c.event(
+            db,
+            tenant_id=tenant_id,
+            aggregate_ref=f"prefix:{row.id}",
+            event_type=EVENT_PREFIX_DELEGATED,
+            payload={
+                "prefix": f"{row.prefix}/{row.prefix_length}",
+                "state": row.state,
+                "subscription_id": str(command.holder_id),
+            },
+        )
+    db.flush()
+    return len(rows)
+
+
+@command
 def release_delegated_prefix(
     db: Session, *, tenant_id: UUID, command: ReleaseDelegatedPrefix
 ) -> int:
@@ -222,6 +260,7 @@ def release_delegated_prefix(
         row.state = PrefixState.AVAILABLE.value
         row.subscriber_id = None
         row.subscription_id = None
+        row.held_until = None
         c.event(
             db,
             tenant_id=tenant_id,
@@ -284,12 +323,60 @@ def _routed_cidr(value: str) -> ipaddress.IPv4Network:
     return net
 
 
+def _check_routed(
+    db: Session,
+    tenant_id: UUID,
+    command: UpsertRoutedPrefix,
+    net: ipaddress.IPv4Network,
+    cidr: str,
+) -> None:
+    """Only a block out of a range of ours, that no other active block touches."""
+    ranges = db.scalars(
+        select(IpPool.cidr).where(
+            IpPool.tenant_id == tenant_id,
+            IpPool.ip_version == "ipv4",
+            IpPool.is_active.is_(True),
+        )
+    )
+    if not any(
+        net.subnet_of(ipaddress.IPv4Network(held, strict=False)) for held in ranges
+    ):
+        raise IpamConflict(
+            "routed prefix is not inside one of our ranges",
+            code="ipam.routed_prefix_not_ours",
+        )
+    for row in db.scalars(
+        select(SubscriberAdditionalRoute).where(
+            SubscriberAdditionalRoute.tenant_id == tenant_id,
+            SubscriberAdditionalRoute.is_active.is_(True),
+        )
+    ):
+        if not net.overlaps(ipaddress.IPv4Network(row.cidr, strict=False)):
+            continue
+        same = row.cidr == cidr and row.subscriber_id == command.subscriber_id
+        if not same or row.subscription_id not in (None, command.subscription_id):
+            raise IpamConflict(
+                "routed prefix is already routed", code="ipam.routed_prefix_taken"
+            )
+
+
 @command
 def upsert_routed_prefix(
     db: Session, *, tenant_id: UUID, command: UpsertRoutedPrefix
 ) -> RoutedPrefixSnapshot:
     net = _routed_cidr(command.cidr)
     cidr = str(net)
+    # one at a time: two asks would otherwise each find the block free
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        db.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    ROUTED_LOCK_NAMESPACE, func.hashtext(str(tenant_id))
+                )
+            )
+        )
+    _check_routed(db, tenant_id, command, net, cidr)
     # A routed block must not swallow an address another service holds as a host.
     held = db.execute(
         select(IPv4Address.address)

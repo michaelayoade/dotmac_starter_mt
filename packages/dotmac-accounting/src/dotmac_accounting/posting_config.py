@@ -37,7 +37,7 @@ from dotmac_kernel.settings_resolver import (
     resolve_strict,
     upsert_by_key,
 )
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from dotmac_accounting.contracts import (
@@ -255,21 +255,6 @@ def _read_timing(db: Session, tenant_id: UUID) -> list[tuple[date, str]]:
     )
 
 
-def wake_waiting_rows(db: Session, tenant_id: UUID, owner: str | None = None) -> None:
-    """A rule or timing change re-evaluates waiting rows on the next retry pass
-    (design 2.2): clear their backoff. Writes only ``next_attempt_at``."""
-    stmt = (
-        update(PostingIntakeRow)
-        .where(
-            PostingIntakeRow.tenant_id == tenant_id, PostingIntakeRow.state == "waiting"
-        )
-        .values(next_attempt_at=None)
-    )
-    if owner is not None:
-        stmt = stmt.where(PostingIntakeRow.owner == owner)
-    db.execute(stmt)
-
-
 def _context(reason: str, actor: str, party: UUID | None) -> SettingChangeContext:
     return SettingChangeContext(
         actor_party_id=party, reason=f"{reason} [actor={actor}]"
@@ -334,7 +319,6 @@ def save_posting_rules(
                 str(payload["reason"]), str(payload["actor"]), command.actor_party_id
             ),
         )
-        wake_waiting_rows(session, tenant_id, owner)
         return {"reference": rules_approval_reference(owner, rules)}
 
     outcome = execute_once(
@@ -426,7 +410,6 @@ def _commit_timing(
         tenant_id=tenant_id,
         changed_by=context,
     )
-    wake_waiting_rows(session, tenant_id)
     return value
 
 
@@ -647,7 +630,6 @@ __all__ = [
     "schedule_output_tax_timing",
     "set_output_tax_timing_baseline",
     "timing_digest",
-    "wake_waiting_rows",
     "validate_rules",
     "withdraw_output_tax_timing",
 ]

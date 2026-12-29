@@ -136,6 +136,236 @@ execution_plan_v3.py  successor plan document; digest remains ExecutionPlanDiges
 authorization_v3.py  sole grant issuer from the fixed Control V2 pair provider
 ```
 
+## Files
+
+A dataset of `kind = "volume"` with a `[backup.datasets.files]` table (`volume`,
+`image`, `shrink_percent`, `storage_code`) is run, copied, cleaned up, rehearsed and watched
+like a database, with the same `backup-run`, `backup-rehearse` and
+`backup-health`. A run counts only when every file read from the volume is in
+the packed copy unchanged. `backup-restore-files --into NEW` fills a volume it
+makes and never writes into an existing one. A dataset of
+`kind = "object_store"` is refused. A deploy does not back up files: a migration
+changes none.
+
+A database run is always taken. It records, per storage code and counted after
+the dump, the files and bytes the files module holds, and `backup-run`,
+`backup-rehearse`, the deploy's backup step, `backup-health` and the restore's dry
+run say it in the same words. Files that no run of ours holds hold the run
+`files-outside:<n>`. No list of files is written and no command restores them:
+the restored rows are the list.
+
+To end that hold: declare the volume that holds the files (below) and give it a
+good run (`storage_code` is the files module's code whose bytes it holds, such as
+`local_disk`; the declaration belongs in the file the nightly run reads and in
+the descriptor a deploy reads, and the volume is run once before the next
+deploy. The volume dataset has the same code in both files. Without the line,
+`validate` and `app init` say so, and `backup-health` reports `files-not-named`
+once a run is held for files); or accept it, `backup-run --accept files-outside:<n>=reason`, which
+lasts until one file more is recorded; or, outside production only, set
+`outside_files_kept_by_provider = true` on the database dataset.
+
+## A new installation
+
+On an empty machine with a running PostgreSQL container and the environment's
+files:
+
+0. `sudo python3 engine.pyz app init --agent agent.pyz --engine engine.pyz
+   --unit dotmac-deploy-agent.service --signer-key cosign.pub --execute`
+   (Docker, cosign, the two programs and the agent's service);
+1. `dotmac-deploy app init` (database, the four roles, keys into the values
+   file; it names what only a person can give);
+2. `dotmac-deploy app prepare`, then `app deploy`;
+3. `dotmac-deploy app first-admin` (once: the organisation and its
+   administrator, with `--assembly` naming the app's own, as
+   `package.module:attr`; it prints the sign-in's one-time password link).
+
+Settings start at their declared defaults and are changed in the app. Commands
+are dry runs without `--execute`.
+
+## Encrypted copies
+
+The owner makes the keys and proves them. The app server holds public keys only.
+
+1. On your own computer, not a server, install `age` and run `age-keygen -o main.key` and `age-keygen -o spare.key`; keep the two apart and never on an app server.
+2. Each prints its public key (`age1...`); declare both: `offsite_recipients = ["age1...", "age1..."]`.
+3. On a restore machine with Docker and `age`, bring one key file, `chmod 600` it, and set `<offsite setting>_RESTORE` to the restore login.
+4. Run `dotmac-deploy -f backup.toml backup-rehearse --dataset <code> --environment <env> --from-offsite --identity-file <key> --execute --authorization order.json` (see Signed orders).
+5. `restorable` proves that key opens the copy; remove the key file; do the same with the other key now and again before the proof is `offsite_proof_max_age_days` old (default 90).
+
+Health asks for two proofs and neither covers the other: `local-proof`, a
+`backup-rehearse` of a local run, which needs no opening key
+(`restore_proof_max_age_days`, default 30; schedule it), and `offsite-proof`,
+the exercise above.
+
+**Copies are encrypted but not signed.** Someone with access to the second
+server could put another file there, encrypted to your public key. The local
+receipt (`<run>.offsite.json`) holds the checksum of every file that was sent,
+so comparing shows it, unless the app server is lost as well. Nothing compares
+them by itself, and a restore does not check them against the receipt.
+
+The nightly run does not fail on a mistyped key: the local backup is taken and
+only the copy is refused. `dotmac-deploy validate` refuses such a key in a full
+deployment descriptor. A file holding only `[backup]` has no `validate`; its
+`backup-run` without `--execute` reports the fault.
+
+## Signed orders
+
+`backup-run`, `backup-rehearse` and `backup-restore` execute only with
+`--authorization order.json`, a file the owner signed, its signature beside it
+as `order.json.sig`. A dry run needs none. This is not a Control Plane receipt.
+**It prevents mistakes; it does not stop someone with root on the server.**
+
+**Once, on your own computer:** `ssh-keygen -t ed25519 -f main` and the same
+for `spare`, with a passphrase each. **Once, on each server,** as root, in
+`/etc/dotmac/backup-order/` (folder and files owned by root, not writable by
+others, no links), from each public key take only the type and the key:
+
+```text
+# allowed_signers
+backup-order namespaces="dotmac-backup-order" ssh-ed25519 AAAA...main
+backup-order namespaces="dotmac-backup-order" ssh-ed25519 AAAA...spare
+```
+
+`revoked_keys` must exist; it is empty, or one public key per line, again only
+the type and the key: a line with anything more refuses every order. The server
+needs `ssh-keygen` (OpenSSH 8.2 or later).
+
+**Standing order,** for `backup-run` and `backup-rehearse`, until it runs out.
+It covers the product and environment, whatever `backup.toml` declares:
+
+```json
+{"schema": "dotmac.backup-order/1", "order_id": "shop-2027", "kind": "standing",
+ "product": "shop", "environment": "production",
+ "not_before": "2027-01-01T00:00:00Z", "not_after": "2028-01-01T00:00:00Z"}
+```
+
+**Restore order,** for one day at most, one database server and named runs.
+`backup-restore --list` (add `--from-offsite` when the source server is gone)
+prints the runs and each target's identifier, and needs no order:
+
+```json
+{"schema": "dotmac.backup-order/1", "order_id": "shop-restore-1", "kind": "restore",
+ "product": "shop", "environment": "production",
+ "not_before": "2027-03-01T08:00:00Z", "not_after": "2027-03-02T08:00:00Z",
+ "server": "7301234567890123456",
+ "runs": {"primary": "primary_20270301T010000Z"}}
+```
+
+**Sign:** `ssh-keygen -Y sign -f main -n dotmac-backup-order order.json`, then
+copy `order.json` and `order.json.sig` to the server.
+
+- A restore order is used up by one successful restore, also when only some of
+  its datasets were chosen with `--dataset`, and also when the stored secrets
+  could not be recovered. The record is in `/var/lib/dotmac/backup-order/spent/`,
+  so a restore runs as root.
+- A restore that stops halfway removes nothing. Remove by hand the databases it
+  made (they are the ones that were not there before; a half-loaded MongoDB
+  needs a new server), use a new `--secrets-dir` if passwords had been written,
+  and run again within the day.
+- A rebuilt server has a new identifier and needs a new order. Servers cloned
+  from one image share an identifier, so an order for one fits the other.
+- The server a backup came from is always refused.
+- Health reports `dotmac_backup_order_days_left` and alarms from 30 days. A
+  missing or forged order shows as a late backup. Update the receiver on the
+  second server too, or the days are not passed on and its `prune` removes as
+  before.
+- A standing order names no server: it holds on any server of the product and
+  environment. After a server is replaced, the clean-up is held back only where
+  earlier runs of the old one are there to compare with (`server-changed`).
+- Space: `backup-health` warns while `--warn-nights` (default 7) good nights are
+  left, counting every dataset as sharing the disk and the second place's room.
+  Each problem is its own figure, `dotmac_backup_problem{problem="..."}`, with
+  its own alarm. A run dated after an order's end counts as the end passed, also
+  when the clock was turned back since.
+- A run dated far ahead therefore stops every clean-up, here and at the second
+  place, for good. Health names it: `run-dated-ahead:<run>`. Check it: compare
+  `created_at_epoch` in `<run>.dmbackup.json` with the server's clock, the
+  file times and `<run>.log`, and with the runs before and after. What to do:
+  first set the clock right (a clock turned back makes good runs look ahead: then
+  nothing is moved). If the run's date is wrong, the owner decides; by hand, move
+  every file whose name starts with that run's name out of the dataset's folder,
+  here and at the second place, and keep them. Nothing is removed automatically.
+- When a standing order that is otherwise good has run out, the nightly
+  `backup-run` still captures and copies, and nothing old is removed on either
+  side. Health reports `order-ended` until a new order is signed, and the
+  clean-up then goes on by itself. Practice runs and restores refuse, and so
+  does everything when the order is missing, forged, revoked or unreadable.
+- A restore that could not say whether all its data went in (it was killed in
+  the last load, or the record could not be written) leaves the order in doubt,
+  and it is not used again.
+
+### Restoring on a new machine
+
+Bring all of these; a signing key alone is not enough:
+
+1. the order and its signature, `allowed_signers` and `revoked_keys`;
+2. one `age` key file (`chmod 600`);
+3. the restore login, in `<offsite setting>_RESTORE`;
+4. `backup.toml`;
+5. the app key files (`--key-dir`) and the app image (`--app-image`), where the
+   app encrypts with keys of its own. With `dotmac-app-key` that is at least
+   `worker/worker.keys`. Without the key files the restore refuses
+   before any change and the order is kept. To take the data alone, knowingly,
+   add `--data-only`: stored passwords and keys cannot be recovered, the command
+   ends with an error that says so, the order is used up and the record says
+   `data_only`;
+6. Docker with the new, empty database server, `ssh-keygen`, `age` and the SSH
+   client.
+
+#### The rehearsal on an empty machine, by hand
+
+A Lima virtual machine on the owner's Mac, once before this version goes live,
+with PostgreSQL and the second place. Replace the words in capitals. **Not yet
+followed: correct this list while doing it.**
+
+On the Mac:
+
+```bash
+brew install lima
+limactl start --name=restore --tty=false template://ubuntu-24.04
+limactl copy dotmac_deployment_foundation-VERSION-py3-none-any.whl \
+  backup.toml main.key RESTORE_SSH_KEY restore:/tmp/
+ssh-keygen -y -f main | cut -d' ' -f1,2    # and the same for spare
+limactl shell restore
+```
+
+In the machine, as root (`sudo -i`):
+
+```bash
+apt-get update && apt-get install -y docker.io age openssh-client python3-venv
+python3 -m venv /opt/deploy
+/opt/deploy/bin/pip install /tmp/dotmac_deployment_foundation-*.whl
+mkdir -p /root/restore /etc/dotmac/backup-order
+cp /tmp/backup.toml /tmp/main.key /tmp/RESTORE_SSH_KEY /root/restore/
+chmod 600 /root/restore/main.key /root/restore/RESTORE_SSH_KEY
+cd /root/restore
+printf 'backup-order namespaces="dotmac-backup-order" %s\n' \
+  "MAIN_PUBLIC_KEY" "SPARE_PUBLIC_KEY" > /etc/dotmac/backup-order/allowed_signers
+touch /etc/dotmac/backup-order/revoked_keys
+chmod 755 /etc/dotmac/backup-order && chmod 644 /etc/dotmac/backup-order/*
+export OFFSITE_SETTING_RESTORE="/usr/bin/ssh -i /root/restore/RESTORE_SSH_KEY USER@SECOND_SERVER"
+ssh -i /root/restore/RESTORE_SSH_KEY USER@SECOND_SERVER true  # accept its host key once
+docker run -d --name CONTAINER -e POSTGRES_PASSWORD="$(head -c 24 /dev/urandom | base64)" postgres:MAJOR
+/opt/deploy/bin/dotmac-deploy -f backup.toml backup-restore --environment ENVIRONMENT \
+  --list --from-offsite --secrets-dir /root/restore/secrets
+```
+
+`CONTAINER` is the `container` of the dataset in `backup.toml`, `MAJOR` the
+PostgreSQL version of the source. `--list` prints the runs and the new server's
+identifier. On the Mac, write `order.json` with them (above), sign it, and
+`limactl copy order.json order.json.sig restore:/tmp/`. In the machine:
+
+```bash
+cp /tmp/order.json /tmp/order.json.sig /root/restore/
+/opt/deploy/bin/dotmac-deploy -f backup.toml backup-restore --environment ENVIRONMENT \
+  --from-offsite --identity-file /root/restore/main.key \
+  --secrets-dir /root/restore/secrets --authorization order.json --execute
+```
+
+Where the app has keys of its own, add `--app-image IMAGE --key-dir FOLDER`
+with the key files copied in. Check the data, then destroy the machine, which
+holds a key and restored data: `limactl delete --force restore` (on the Mac).
+
 ## Status
 
 Built and validated in this repository. **Not published, not installed from an

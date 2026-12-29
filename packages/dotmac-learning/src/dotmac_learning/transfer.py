@@ -3,8 +3,9 @@
 The caller supplies a PostgreSQL Connection with whole-catalog visibility and
 owns transaction cleanup, writer fencing, reference closure and authorization.
 This participant never opens a connection or starts, commits, or rolls back a
-transaction. Export reads the complete CURRENT declared extent, including
-updates and deletions; it is not a timestamp delta or a recovery/cutover proof.
+transaction (a failed flush of a recorded row rolls the caller's back). Export
+reads the complete CURRENT declared extent, including updates and deletions; it
+is not a timestamp delta or a recovery/cutover proof.
 """
 
 from __future__ import annotations
@@ -12,13 +13,16 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, fields
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import Final, cast
 from uuid import UUID
 
+from dotmac_kernel.audit_columns import declaration_of
+from dotmac_kernel.audit_record import set_audit_actor
 from dotmac_kernel.namespaces import module_schema
 from sqlalchemy import Text, bindparam, func, select, text
 from sqlalchemy import cast as sql_cast
 from sqlalchemy import column as sql_column
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import table as sql_table
 from sqlalchemy.dialects.postgresql import DOUBLE_PRECISION, JSONB
 from sqlalchemy.engine import (
@@ -27,10 +31,15 @@ from sqlalchemy.engine import (
     NestedTransaction,
     RootTransaction,
 )
+from sqlalchemy.orm import Session
 from sqlalchemy.sql import Executable
 from sqlalchemy.sql.elements import BindParameter, ColumnElement
 from sqlalchemy.sql.selectable import TableClause
 
+from .curriculum_models import CURRICULUM_MODELS
+from .delivery_models import DELIVERY_MODELS
+from .models import TENANT_MODELS
+from .participation_models import PARTICIPATION_MODELS
 from .transfer_contracts import (
     ActivityRowV1,
     CertificateRowV1,
@@ -57,6 +66,20 @@ from .transfer_contracts import (
 )
 
 _SCHEMA = module_schema("learning")
+
+#: Who the history says wrote a transferred row of a recorded table.
+TRANSFER_ACTOR: Final = "brought in by the transfer"
+
+#: By table name; which of these are recorded is what each one declares.
+_MODELS = {
+    model.__table__.name: model
+    for model in (
+        *TENANT_MODELS,
+        *CURRICULUM_MODELS,
+        *PARTICIPATION_MODELS,
+        *DELIVERY_MODELS,
+    )
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +269,24 @@ _A3_BANK_COLUMNS: dict[str, dict[str, tuple[str, bool]]] = {
     "activity_attempts": {"bank_version_id": ("uuid", True)},
     "course_prerequisites": {"origin": ("character varying(16)", False)},
 }
-_A3_COLUMN_GROUPS = (_A3_S1_COLUMNS, _A3_S2_COLUMNS, _A3_BANK_COLUMNS)
+_RETIRE_COLUMNS: dict[str, dict[str, tuple[str, bool]]] = {
+    "activities": {"retired_on": ("date", True)},
+}
+# lr_0018. No snapshot says "deleted": the curriculum transfer refuses while a
+# lesson of the extent is in the recycle bin.
+_LESSON_BIN_COLUMNS: dict[str, dict[str, tuple[str, bool]]] = {
+    "chapters": {
+        "deleted_at": ("timestamp with time zone", True),
+        "bin_entry_id": ("uuid", True),
+    },
+}
+_A3_COLUMN_GROUPS = (
+    _A3_S1_COLUMNS,
+    _A3_S2_COLUMNS,
+    _A3_BANK_COLUMNS,
+    _RETIRE_COLUMNS,
+    _LESSON_BIN_COLUMNS,
+)
 _A3_REFUSAL_MESSAGE = (
     "non-default prerequisite policy data is not carried by this "
     "snapshot version; transfer refused (RD-1)"
@@ -402,6 +442,25 @@ def _non_default_exists(
     )
 
 
+def _refuse_retired_activities(scope: _Scope, tenant_ids: tuple[UUID, ...]) -> None:
+    """No snapshot version carries ``activities.retired_on`` (lr_0016)."""
+    if not _a3_group_present(scope, "activities", _RETIRE_COLUMNS):
+        return
+    relation = sql_table(
+        "activities",
+        sql_column("tenant_id"),
+        sql_column("retired_on"),
+        schema=_SCHEMA,
+    )
+    if _non_default_exists(
+        scope, tenant_ids, relation, relation.c.retired_on.is_not(None)
+    ):
+        raise SnapshotValidationError(
+            "retired activities are not carried by this snapshot version; "
+            "transfer refused"
+        )
+
+
 def _refuse_non_default_prerequisite_policy(
     scope: _Scope,
     tenant_ids: tuple[UUID, ...],
@@ -434,6 +493,7 @@ def _refuse_non_default_prerequisite_policy(
     silently rewritten to ``ui`` by a frozen round trip, so it is
     genuinely non-default data for these snapshot versions.
     """
+    _refuse_retired_activities(scope, tenant_ids)
     checks: list[bool] = []
     if _a3_group_present(scope, "courses", _A3_S1_COLUMNS):
         checks.append(
@@ -649,6 +709,40 @@ class _Scope:
         self, statement: Executable, tenant_ids: tuple[UUID, ...]
     ) -> CursorResult[tuple[object, ...]]:
         return self.execute(statement, {"tenant_ids": tenant_ids})
+
+
+def _insert(
+    scope: _Scope,
+    name: str,
+    statement: Executable,
+    parameters: dict[str, object],
+) -> None:
+    """Write one row. A recorded table is written through the model, so that its
+    history says the transfer brought the row in; a statement past the model is
+    refused there. Other tables take the statement.
+
+    The session only joins the caller's transaction: it begins and commits
+    nothing. A failed write leaves that transaction for the caller to roll
+    back."""
+    model = _MODELS.get(name)
+    declared = None if model is None else declaration_of(model.__table__)
+    if model is None or declared is None or not declared.record:
+        scope.execute(statement, parameters)
+        return
+    scope.check()
+    mapper = sa_inspect(model)
+    values = {
+        mapper.get_property_by_column(model.__table__.c[column]).key: value
+        for column, value in parameters.items()
+    }
+    session = Session(bind=scope.connection, join_transaction_mode="rollback_only")
+    try:
+        set_audit_actor(session, actor_type="system", actor_label=TRANSFER_ACTOR)
+        session.add(model(**values))
+        session.flush()
+    finally:
+        session.close()
+    scope.check()
 
 
 def _qualify(scope: _Scope, tenant_ids: tuple[UUID, ...]) -> None:
@@ -1037,7 +1131,7 @@ def import_snapshot(
                     if isinstance(value, JsonbText)
                     else value
                 )
-            scope.execute(statement, parameters)
+            _insert(scope, table.name, statement, parameters)
         counts.append(RowCountObservation(table.name, len(rows)))
     verification = _verify(scope, snapshot, entire_store=True)
     scope.check()

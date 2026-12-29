@@ -9,6 +9,11 @@ wiring (`harness`), deterministic fakes for the kernel's provider seams
 
 from __future__ import annotations
 
+from dotmac_kernel.request_session_checks import (
+    SaveTimingProbeError,
+    run_probe_blocking,
+    run_save_timing_probe,
+)
 from dotmac_kernel.testing.fakes import (
     FakeClock,
     FakeSeeder,
@@ -30,6 +35,10 @@ from dotmac_kernel.testing.provisioning import (
 )
 
 __all__ = [
+    # request-session commit-before-answer probe (for an adopter's CI)
+    "SaveTimingProbeError",
+    "run_probe_blocking",
+    "run_save_timing_probe",
     # harness
     "create_test_engine",
     "isolated_session",

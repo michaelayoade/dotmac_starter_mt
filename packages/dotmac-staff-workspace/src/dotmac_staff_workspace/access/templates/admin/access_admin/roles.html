@@ -1,0 +1,68 @@
+{# Roles. Code roles are assembly-declared and read-only. #}
+{% extends surface.shell or "layouts/admin.html" %}
+
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, form_actions %}
+
+{% block admin_content %}
+<h1 class="dmui-page-frame__title">Roles</h1>
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% call(r) data_table(
+  [{"key": "slug", "label": "Slug"}, {"key": "name", "label": "Name", "priority": 2}, {"key": "kind", "label": "Kind", "priority": 3}, {"key": "holders", "label": "Holders", "priority": 2}, {"key": "rights", "label": "Permissions", "priority": 3}],
+  roles, label="Roles", empty_title="No roles") %}
+{% call data_cell("title") %}{{ r.slug }}{% endcall %}
+{% call data_cell() %}{{ r.name }}{% endcall %}
+{% call data_cell() %}{% if r.kind == "every" %}Every right{% elif r.read_only %}Declared in code (read-only){% else %}Tenant{% endif %}{% endcall %}
+{% call data_cell("end") %}{{ r.holders }}{% endcall %}
+{% call data_cell() %}{% if r.kind == "every" %}Every right{% else %}{{ r.permission_codes | join(', ') }}{% endif %}{% endcall %}
+{% endcall %}
+
+{% if retiring %}
+<h2>Retire {{ retiring[1] }}</h2>
+<p>They keep this role and its rights. It is given to nobody new.</p>
+<ul>{% for name in retiring[2] %}<li>{{ name }}</li>{% else %}<li>Nobody has it</li>{% endfor %}</ul>
+<form method="post" action="{{ surface_url('role_retire') }}" class="dmui-form-actions">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="role_id" value="{{ retiring[0] }}">
+  <input type="hidden" name="to" value="retired">
+  <input type="hidden" name="sure" value="1">
+  <button class="dmui-button" type="submit">Retire</button>
+</form>
+{% endif %}
+{% for r in roles %}{% if r.id and (not r.read_only or r.retired) %}
+<form method="post" action="{{ surface_url('role_retire') }}" class="dmui-form-actions">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="role_id" value="{{ r.id }}">
+  <input type="hidden" name="slug" value="{{ r.slug }}">
+  <input type="hidden" name="to" value="{{ 'in_use' if r.retired else 'retired' }}">
+  <span>{{ r.slug }}{% if r.retired %} (retired){% endif %}</span>
+  {% if r.retired %}<label>Your authenticator code <input name="own_code" required maxlength="16" autocomplete="one-time-code" inputmode="numeric"></label>{% endif %}
+  <button class="dmui-button" type="submit">{{ "Use again" if r.retired else "Retire" }}</button>
+</form>
+{% endif %}{% endfor %}
+<h2>Session limits</h2>
+{% for r in roles %}
+{% set own = limits.get(r.slug) %}
+<form method="post" action="{{ surface_url('role_limits') }}" class="dmui-form-actions">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="slug" value="{{ r.slug }}">
+  <span>{{ r.slug }}</span>
+  <label>Idle minutes <input type="number" name="idle_minutes" min="5" max="1440" value="{{ own.idle_minutes if own and own.idle_minutes else '' }}"></label>
+  <label>Longest minutes <input type="number" name="longest_minutes" min="5" max="43200" value="{{ own.longest_minutes if own and own.longest_minutes else '' }}"></label>
+  <button class="dmui-button" type="submit">Save</button>
+</form>
+{% endfor %}
+
+<h2>New tenant role</h2>
+<form method="post" action="{{ surface_url('role_create') }}">
+  {{ csrf_field(csrf_token) }}
+  {{ text_field("slug", "Slug", form.get('slug', '')) }}
+  {{ text_field("name", "Name", form.get('name', '')) }}
+  {{ text_field("own_code", "Your authenticator code", required=true, autocomplete="one-time-code") }}
+  {{ form_actions("Create") }}
+</form>
+<p><a href="{{ surface_url('role_rights') }}">Rights of roles</a></p>
+<p><a href="{{ surface_url('role_pack') }}">Rights pack</a></p>
+<p><a href="{{ surface_url('without_staff') }}">Sign-ins without Staff</a></p>
+<p><a href="{{ surface_url('list') }}">Back to users</a></p>
+{% endblock %}

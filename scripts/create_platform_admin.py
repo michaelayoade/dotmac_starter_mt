@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 # Allow running as a plain script from the repo root.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from dotmac_kernel.logging import setup_logging
 from dotmac_kernel.models_platform import PlatformAdmin
 from dotmac_kernel.security import hash_password
 
@@ -62,6 +63,7 @@ def upsert_admin(
 
 
 def main() -> int:
+    setup_logging()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("email", help="Admin email (unique, case-insensitive)")
     parser.add_argument(

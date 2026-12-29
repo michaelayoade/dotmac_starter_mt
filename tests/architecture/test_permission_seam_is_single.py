@@ -28,7 +28,8 @@ import dotmac_kernel.deps
 DEPS_PATH = Path(dotmac_kernel.deps.__file__)
 
 # The one function permitted to bind a permission code to its roles.
-SEAM = "authorize_party"
+# `authorize_party` asks it with one code.
+SEAM = "authorized_codes"
 
 # The catalogue lookup that IS the binding. `_holds_any_role` is deliberately
 # not guarded here: it is the raw membership query and `require_role` calls it
@@ -68,6 +69,10 @@ def test_only_one_function_binds_a_permission_code_to_roles() -> None:
         "the old behaviour after a security fix. Route the new caller through "
         f"{SEAM} (or `permission_guard`, which wraps it) instead."
     )
+
+
+def test_one_code_is_decided_by_the_same_function_as_many() -> None:
+    assert "authorize_party" in functions_calling(DEPS_PATH.read_text(), SEAM)
 
 
 def test_the_bearer_guard_holds_no_decision_of_its_own() -> None:

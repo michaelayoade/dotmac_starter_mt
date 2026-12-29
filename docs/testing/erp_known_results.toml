@@ -1,0 +1,383 @@
+# ERP's written list, from the full runs of 25 December (f57b5ac8 and 52588c29).
+# Goes to tests/known_results.toml of the ERP branch. A cause holds the wheel
+# build, so a new package set makes the release entries stale on purpose.
+
+[[failure]]
+test = "tests.architecture.test_accounting_composition::test_composition_reports_the_installed_version_and_is_still_not_ready"
+cause = "AssertionError: assert '0.1.0a5+gc2492f1bd' == '0.1.0a1' | - 0.1.0a1 | + 0.1.0a5+gc2492f1bd | at assert state[\"installed_version\"] == accounting_adoption.EXPECTED_VERSION"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/accounting_adoption.py (EXPECTED_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_accounting_composition::test_the_declared_module_code_and_version_match_the_manifest"
+cause = "AssertionError: assert '0.1.0a5' == '0.1.0a1' | - 0.1.0a1 | + 0.1.0a5 | at assert module.version == accounting_adoption.EXPECTED_VERSION"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/accounting_adoption.py (EXPECTED_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_accounting_composition::test_the_distribution_is_pinned_exactly_from_the_private_source"
+cause = "KeyError: 'source' | at assert declared[\"source\"] == \"forgejo\""
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/accounting_adoption.py (EXPECTED_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_accounting_composition::test_the_installed_version_is_the_pinned_version"
+cause = "AssertionError: assert '0.1.0a5+gc2492f1bd' == '0.1.0a1' | - 0.1.0a1 | + 0.1.0a5+gc2492f1bd | at assert version(accounting_adoption.DISTRIBUTION) == ("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/accounting_adoption.py (EXPECTED_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_bill_of_materials::test_composed_modules_are_exactly_the_pinned_modules"
+cause = "AssertionError: pinned but not recorded as composed: []; recorded as composed but not pinned: ['dotmac-accounting', 'dotmac-files', 'dotmac-imports', 'dotmac-kernel', 'dotmac-numbering', 'dotmac-people', 'dotmac-tax', 'dotmac-ui'] | at assert set(pins) == bom.COMPOSED_DISTRIBUTIONS, ("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/bill_of_materials.py (COMPOSED_DISTRIBUTIONS, kernel floors)."
+
+[[failure]]
+test = "tests.architecture.test_bill_of_materials::test_the_kernel_floor_detector_is_sensitive"
+cause = "KeyError: 'dotmac-kernel' | at pinned = _module_pins(_pyproject())[\"dotmac-kernel\"]"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/bill_of_materials.py (COMPOSED_DISTRIBUTIONS, kernel floors)."
+
+[[failure]]
+test = "tests.architecture.test_bill_of_materials::test_the_kernel_pin_satisfies_every_selected_module_floor"
+cause = "KeyError: 'dotmac-kernel' | at pinned = _module_pins(_pyproject())[\"dotmac-kernel\"]"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/bill_of_materials.py (COMPOSED_DISTRIBUTIONS, kernel floors)."
+
+[[failure]]
+test = "tests.architecture.test_dependency_bundle::test_extraction_against_the_real_repository_succeeds"
+cause = "ManifestError: main.dotmac-kernel: off-index dependency form (path) is not permitted; resolving it would read or execute something the index does not name, and this name is not on the policy's off-index allowlist | at surface = db.extract_dependency_surface(ROOT, _real_permitted_off_index()) / return _build_dependency_surface( / classified = _classify_dependency( / return _classify_off_index_spec( / raise ManifestError("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in no version file: it reads pyproject.toml and poetry.lock."
+
+[[failure]]
+test = "tests.architecture.test_deployment_descriptor::test_published_foundation_is_exact_pinned_at_both_install_seams"
+cause = "AssertionError: assert {'path': '../...none-any.whl'} == {'source': 'f...n': '0.2.0a2'} | {'path': '../local-wheels/starter-20261225-<id>/dotmac_deployment_foundation-0.4.0a2+gc2492f1bd-py3-none-any.whl'} | {'source': 'forgejo', 'version': '0.2.0a2'} | at assert dependency == {\"version\": FOUNDATION_VERSION, \"source\": \"forgejo\"}"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_deployment_descriptor.py (FOUNDATION_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_deployment_release_prerequisites::test_committed_product_manifest_is_canonical_and_digest_bound"
+cause = "AssertionError: assert b'{\"modules\":...nifest.v1\"}\\n' == b'{\"modules\":...nifest.v1\"}\\n' | At index 167 diff: b'1' != b'5' | at assert MANIFEST_PATH.read_bytes() == canonical_product_manifest_bytes()"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in deploy/product-manifest.json (recorded manifest and digest), tests/architecture/test_deployment_release_prerequisites.py."
+
+[[failure]]
+test = "tests.architecture.test_deployment_release_prerequisites::test_manifest_cli_is_root_aware_in_package_mode_false_project"
+cause = "AssertionError: Traceback (most recent call last): | File \"<frozen runpy>\", line 198, in _run_module_as_main | File \"product_manifest.py\", line 167, in <module> | File \"product_manifest.py\", line 161, in main | File \"product_manifest.py\", line 141, in check_product_manifest | at assert completed.returncode == 0, completed.stderr"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in deploy/product-manifest.json (recorded manifest and digest), tests/architecture/test_deployment_release_prerequisites.py."
+
+[[failure]]
+test = "tests.architecture.test_deployment_release_prerequisites::test_manifest_versions_are_the_exact_distribution_pins"
+cause = "AssertionError: assert {'path': '../...none-any.whl'} == {'source': 'f...n': '0.1.0a5'} | {'path': '../local-wheels/starter-20261225-<id>/dotmac_accounting-0.1.0a5+gc2492f1bd-py3-none-any.whl'} | {'source': 'forgejo', 'version': '0.1.0a5'} | at assert dependencies[distribution] == {"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in deploy/product-manifest.json (recorded manifest and digest), tests/architecture/test_deployment_release_prerequisites.py."
+
+[[failure]]
+test = "tests.architecture.test_dotmac_ui_adoption::test_installed_ui_release_and_component_contract_are_exact"
+cause = "AssertionError: assert '0.1.0a10+gc2492f1bd' == '0.1.0a9' | - 0.1.0a9 | + 0.1.0a10+gc2492f1bd | at assert importlib.metadata.version(UI_DIST) == UI_PIN"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_dotmac_ui_adoption.py (UI_PIN)."
+
+[[failure]]
+test = "tests.architecture.test_dotmac_ui_adoption::test_ui_is_pinned_to_one_private_release"
+cause = "AssertionError: assert '' == '0.1.0a9' | - 0.1.0a9 | at assert bare == UI_PIN"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_dotmac_ui_adoption.py (UI_PIN)."
+
+[[failure]]
+test = "tests.architecture.test_erp_lock_workflow::test_set_versions_adds_payroll_to_the_real_manifest"
+cause = "AssertionError: assert 1 == 0 | at assert code == 0"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in scripts/erp_lock.py (IMMUTABLE_PINS), tests/architecture/test_erp_lock_workflow.py (*_FROZEN_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_erp_lock_workflow::test_set_versions_refuses_a_redispatch_and_leaves_the_file_alone"
+cause = "Refusal: expected exactly one frozen dotmac-tax declaration to anchor the dotmac-payroll addition, matched 0 | at original = add_declarations(original) / raise Refusal("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in scripts/erp_lock.py (IMMUTABLE_PINS), tests/architecture/test_erp_lock_workflow.py (*_FROZEN_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_erp_lock_workflow::test_the_edit_adds_exactly_the_fixed_declaration_to_the_real_manifest"
+cause = "Refusal: expected exactly one frozen dotmac-tax declaration to anchor the dotmac-payroll addition, matched 0 | at manifest = tomllib.loads(_edited_real_manifest()) / return add_declarations(text) / raise Refusal("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in scripts/erp_lock.py (IMMUTABLE_PINS), tests/architecture/test_erp_lock_workflow.py (*_FROZEN_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_erp_lock_workflow::test_the_edit_leaves_every_other_line_untouched"
+cause = "Refusal: expected exactly one frozen dotmac-tax declaration to anchor the dotmac-payroll addition, matched 0 | at edited = add_declarations(original) / raise Refusal("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in scripts/erp_lock.py (IMMUTABLE_PINS), tests/architecture/test_erp_lock_workflow.py (*_FROZEN_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_erp_lock_workflow::test_the_repositorys_own_manifest_passes_the_guard_after_the_edit"
+cause = "Refusal: expected exactly one frozen dotmac-tax declaration to anchor the dotmac-payroll addition, matched 0 | at manifest = tomllib.loads(_edited_real_manifest()) / return add_declarations(text) / raise Refusal("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in scripts/erp_lock.py (IMMUTABLE_PINS), tests/architecture/test_erp_lock_workflow.py (*_FROZEN_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_erp_lock_workflow::test_the_repositorys_own_manifest_pins_the_frozen_set"
+cause = "AssertionError: assert [\"dotmac-file...ed '0.1.0a4'\"] == [] | Left contains 5 more items, first extra item: \"dotmac-files: declared None at tool.poetry.dependencies.dotmac-files, expected '0.1.0a7'\" | at assert movement_problems(manifest, IMMUTABLE_PINS) == []"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in scripts/erp_lock.py (IMMUTABLE_PINS), tests/architecture/test_erp_lock_workflow.py (*_FROZEN_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_erp_lock_workflow::test_the_repositorys_real_tree_classifies_for_the_closed_addition"
+cause = "ManifestError: main.dotmac-kernel: off-index dependency form (path) is not permitted; resolving it would read or execute something the index does not name, and this name is not on the policy's off-index allowlist | at surface = db.extract_dependency_surface( / return _build_dependency_surface( / classified = _classify_dependency( / return _classify_off_index_spec( / raise ManifestError("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in scripts/erp_lock.py (IMMUTABLE_PINS), tests/architecture/test_erp_lock_workflow.py (*_FROZEN_VERSION)."
+
+[[failure]]
+test = "tests.architecture.test_files_composition::test_files_is_pinned_exactly_like_every_other_dotmac_distribution"
+cause = "KeyError: 'source' | at assert declared[\"source\"] == \"forgejo\""
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_files_composition.py."
+
+[[failure]]
+test = "tests.architecture.test_idempotency_ledger_composition::test_kernel_pin_contains_the_published_prerequisite_contract"
+cause = "AssertionError: assert {'path': '../...none-any.whl'} == {'source': 'f...: '0.1.0a112'} | {'path': '../local-wheels/starter-20261225-<id>/dotmac_kernel-0.1.0a113+dev.gc2492f1bd-py3-none-any.whl'} | {'source': 'forgejo', 'version': '0.1.0a112'} | at assert dependency == {\"version\": \"0.1.0a112\", \"source\": \"forgejo\"}"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_idempotency_ledger_composition.py (kernel version)."
+
+[[failure]]
+test = "tests.architecture.test_imports_adoption::test_imports_is_an_exact_forgejo_pin"
+cause = "AssertionError: assert [{'markers': ...0_arm64.whl'}] == {'source': 'f...n': '0.2.0a1'} | at assert dependency == {\"version\": \"0.2.0a1\", \"source\": \"forgejo\"}"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_imports_adoption.py (imports version)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_compatibility::test_import_dotmac_kernel_needs_no_database_url"
+cause = "AssertionError: assert '0.1.0a113+dev' == '0.1.0a112' | - 0.1.0a112 | + 0.1.0a113+dev | at assert result.stdout.strip() == KERNEL_PIN"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_kernel_compatibility.py (KERNEL_PIN)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_compatibility::test_installed_distribution_is_the_pin_and_ships_py_typed"
+cause = "AssertionError: assert '0.1.0a113+dev.gc2492f1bd' == '0.1.0a112' | - 0.1.0a112 | + 0.1.0a113+dev.gc2492f1bd | at assert importlib.metadata.version(KERNEL_DIST) == KERNEL_PIN"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_kernel_compatibility.py (KERNEL_PIN)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_compatibility::test_kernel_is_pinned_to_one_exact_version"
+cause = "KeyError: 'version' | at version = str(_kernel_dependency()[\"version\"])"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_kernel_compatibility.py (KERNEL_PIN)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_compatibility::test_kernel_resolves_from_the_named_private_index"
+cause = "AssertionError: dotmac-kernel must name source 'forgejo' so it can never resolve from public PyPI; got None | + where None = <built-in method get of dict object at <addr>>('source') | + where <built-in method get of dict object at <addr>> = {'path': '../local-wheels/starter-20261225-<id>/dotmac_kernel-0.1.0a113+dev.gc2492f1bd-py3-none-any.whl'}.get | at assert dep.get(\"source\") == FORGEJO_SOURCE, ("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_kernel_compatibility.py (KERNEL_PIN)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_runtime_composition::test_dependency_manifest_evidence_uses_git_bytes_not_checkout_line_endings"
+cause = "AssertionError: assert '<id>...<id>' == '<id>...<id>' | - <id> | + <id> | at assert observation[\"source_blob_sha256\"] == digest"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in docs/kernel-runtime-composition.json (recorded digests of pyproject.toml and poetry.lock)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_runtime_readiness::test_a_false_requirement_is_rejected[sync-runtime-composed-at-one-site]"
+cause = "AssertionError: sensitivity proof is broken: the flipped value coincidentally matches the tree, so this plant proves nothing | at assert actual != flipped[\"satisfied\"], ("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in docs/kernel-runtime-readiness.json, tests/architecture/test_kernel_runtime_readiness.py (kernel version)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_runtime_readiness::test_a_legitimate_record_is_accepted"
+cause = "AssertionError: assert False == True | + where False = <function check_sync_runtime_composed_at_one_site at <addr>>(PosixPath('/w')) | at assert REQUIREMENT_CHECKS[req[\"id\"]](PROJECT_ROOT) == req[\"satisfied\"]"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in docs/kernel-runtime-readiness.json, tests/architecture/test_kernel_runtime_readiness.py (kernel version)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_runtime_readiness::test_every_composition_declaration_matches_the_tree"
+cause = "AssertionError: composition declaration not supported by the tree: 'dotmac-kernel is pinned at the exact version 0.1.0a112 from the forgejo private index (no range operator).' | + where False = <function check_kernel_pin_is_exact at <addr>>(PosixPath('/w')) | at assert checker(PROJECT_ROOT), ("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in docs/kernel-runtime-readiness.json, tests/architecture/test_kernel_runtime_readiness.py (kernel version)."
+
+[[failure]]
+test = "tests.architecture.test_kernel_runtime_readiness::test_every_requirement_satisfied_value_matches_the_tree"
+cause = "AssertionError: requirement 'sync-runtime-composed-at-one-site' declares satisfied=True but the tree shows False | at assert actual == req[\"satisfied\"], ("
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in docs/kernel-runtime-readiness.json, tests/architecture/test_kernel_runtime_readiness.py (kernel version)."
+
+[[failure]]
+test = "tests.architecture.test_lock_release_digests::test_locked_digests_are_the_released_ones"
+cause = "AssertionError: assert '0.1.0a113+dev.gc2492f1bd' == '0.1.0a112' | - 0.1.0a112 | + 0.1.0a113+dev.gc2492f1bd | at assert entry[\"version\"] == version"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_lock_release_digests.py (versions and released digests)."
+
+[[failure]]
+test = "tests.architecture.test_numbering_composition::test_the_distribution_is_pinned_exactly_from_the_private_source"
+cause = "AssertionError: assert {'path': '../...none-any.whl'} == {'source': 'f...n': '0.1.0a2'} | {'path': '../local-wheels/starter-20261225-<id>/dotmac_numbering-0.1.0a8+gc2492f1bd-py3-none-any.whl'} | {'source': 'forgejo', 'version': '0.1.0a2'} | at assert declared == {\"version\": EXPECTED_VERSION, \"source\": \"forgejo\"}"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_numbering_composition.py (EXPECTED_VERSION, release files)."
+
+[[failure]]
+test = "tests.architecture.test_numbering_composition::test_the_environment_resolves_the_reviewed_artifact"
+cause = "AssertionError: assert '0.1.0a8+gc2492f1bd' == '0.1.0a2' | - 0.1.0a2 | + 0.1.0a8+gc2492f1bd | at assert version(DISTRIBUTION) == EXPECTED_VERSION"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_numbering_composition.py (EXPECTED_VERSION, release files)."
+
+[[failure]]
+test = "tests.architecture.test_numbering_composition::test_the_lock_resolves_the_reviewed_artifact"
+cause = "AssertionError: assert '0.1.0a8+gc2492f1bd' == '0.1.0a2' | - 0.1.0a2 | + 0.1.0a8+gc2492f1bd | at assert locked[0][\"version\"] == EXPECTED_VERSION"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_numbering_composition.py (EXPECTED_VERSION, release files)."
+
+[[failure]]
+test = "tests.architecture.test_people_composition::test_the_distribution_is_pinned_exactly_from_the_private_source"
+cause = "AssertionError: assert {'path': '../...none-any.whl'} == {'source': 'f...n': '0.1.0a2'} | {'path': '../local-wheels/starter-20261225-<id>/dotmac_people-0.1.0a2+gc2492f1bd-py3-none-any.whl'} | {'source': 'forgejo', 'version': '0.1.0a2'} | at assert dependencies[DISTRIBUTION] == {"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_people_composition.py (EXPECTED_VERSION, EXPECTED_RELEASE_FILES)."
+
+[[failure]]
+test = "tests.architecture.test_people_composition::test_the_environment_resolves_the_reviewed_artifact"
+cause = "FileNotFoundError: [Errno 2] No such file or directory: 'MANIFEST.json' | at manifest = json.loads((wheel.parent / \"MANIFEST.json\").read_text(encoding=\"utf-8\"))"
+reason = "OPEN: needs MANIFEST.json of the local wheels, which is not beside the wheel here. Publishing the packages does not solve it."
+
+[[failure]]
+test = "tests.architecture.test_people_composition::test_the_lock_resolves_the_reviewed_artifact"
+cause = "AssertionError: assert '0.1.0a2+gc2492f1bd' == '0.1.0a2' | - 0.1.0a2 | + 0.1.0a2+gc2492f1bd | at assert locked[0][\"version\"] == EXPECTED_VERSION"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/architecture/test_people_composition.py (EXPECTED_VERSION, EXPECTED_RELEASE_FILES)."
+
+[[failure]]
+test = "tests.architecture.test_tax_composition::test_composition_is_installed_but_authority_stays_disabled"
+cause = "AssertionError: assert {'contract_ve...<id>', ...} == {'contract_ve...0.1.0a4', ...} | {'installed_version': '0.1.0a7+gc2492f1bd'} != {'installed_version': '0.1.0a4'} | at assert state == {"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/services/finance/tax/adoption/composition.py (CONTRACT_VERSION), tests/architecture/test_tax_composition.py."
+
+[[failure]]
+test = "tests.architecture.test_tax_composition::test_the_installed_manifest_is_the_reviewed_tenant_module"
+cause = "AssertionError: assert '0.1.0a7' == '0.1.0a4' | - 0.1.0a4 | + 0.1.0a7 | at assert module.version == composition.CONTRACT_VERSION"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/services/finance/tax/adoption/composition.py (CONTRACT_VERSION), tests/architecture/test_tax_composition.py."
+
+[[failure]]
+test = "tests.architecture.test_tax_composition::test_the_released_distribution_is_pinned_and_locked_exactly"
+cause = "AssertionError: assert {'path': '../...none-any.whl'} == {'source': 'f...n': '0.1.0a4'} | {'path': '../local-wheels/starter-20261225-<id>/dotmac_tax-0.1.0a7+gc2492f1bd-py3-none-any.whl'} | {'source': 'forgejo', 'version': '0.1.0a4'} | at assert declared == {\"version\": composition.CONTRACT_VERSION, \"source\": \"forgejo\"}"
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in app/services/finance/tax/adoption/composition.py (CONTRACT_VERSION), tests/architecture/test_tax_composition.py."
+
+[[failure]]
+test = "tests.ifrs.import_export.test_native_customer_import::test_customer_source_preparation_uses_installed_native_decoder"
+cause = "AssertionError: assert '0.2.0a2+gc2492f1bd' == '0.2.0a1' | - 0.2.0a1 | + 0.2.0a2+gc2492f1bd | at assert installed.version == \"0.2.0a1\""
+reason = "Release check: green after publishing AND after ERP's expected versions and recorded digest are updated, in tests/ifrs/import_export/test_native_customer_import.py (imports version)."
+
+[[failure]]
+test = "tests.services.test_webhook_call_site::test_the_reader_scan_would_notice_a_reader_outside_app"
+cause = "OSError: [Errno 30] Read-only file system: '_ceiling_scan_probe.py' | at probe.write_text(f'SETTING = \"{key}\"\\n', encoding=\"utf-8\")"
+reason = "The run mounts the tree read only; the test writes a probe file into app/."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_someone_who_reads_everything_may_act_on_any_record[POST-/expenses/advances/{id}/approve-expense:advances:approve:tier1]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_someone_who_reads_everything_may_act_on_any_record[POST-/expenses/advances/{id}/reject-expense:advances:approve:tier1]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_someone_who_reads_everything_may_act_on_any_record[POST-/expenses/claims/{id}/approve-expense:claims:approve:tier1]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_someone_who_reads_everything_may_act_on_any_record[POST-/expenses/claims/{id}/reject-expense:claims:reject]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_the_callers_own_record_passes_the_check[POST-/expenses/advances/{id}/approve-expense:advances:approve:tier1]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_the_callers_own_record_passes_the_check[POST-/expenses/advances/{id}/reject-expense:advances:approve:tier1]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_the_callers_own_record_passes_the_check[POST-/expenses/claims/{id}/approve-expense:claims:approve:tier1]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.api.test_expense_own_records::test_the_callers_own_record_passes_the_check[POST-/expenses/claims/{id}/reject-expense:claims:reject]"
+cause = "approval is checked in its own test"
+reason = "These roads have no own-record rule here; approval has its own test."
+
+[[skip]]
+test = "tests.db.test_org_listener.TestGetFiltering::test_get_returns_none_when_pk_belongs_to_other_org"
+cause = "Integration test requires seeded cross-org Invoice fixture; covered by Phase-2 conftest hook with real fixtures."
+reason = "OPEN: the fixture is not written; this case is not covered."
+
+[[skip]]
+test = "tests.ifrs.platform.test_approval_workflow_service.TestApprovalWorkflowService::test_check_workflow_required_falls_back_to_default"
+cause = "Complex FXService mocking requires integration testing - tested via integration tests"
+reason = "Left to the integration tests by the test's author. Coverage not verified."
+
+[[skip]]
+test = "tests.ifrs.platform.test_approval_workflow_service.TestApprovalWorkflowService::test_check_workflow_required_selects_threshold_workflow"
+cause = "Complex FXService mocking requires integration testing - tested via integration tests"
+reason = "Left to the integration tests by the test's author. Coverage not verified."
+
+[[skip]]
+test = "tests.ifrs.platform.test_authorization_service.TestAuthorizationService::test_check_permission_returns_true_when_granted"
+cause = "Complex mock chain for in_() + and_() - functionality tested via integration tests"
+reason = "Left to the integration tests by the test's author. Coverage not verified."
+
+[[skip]]
+test = "tests.ifrs.platform.test_outbox_publisher.TestOutboxPublisher::test_get_pending_events_includes_failed_status"
+cause = "Complex SQLAlchemy expression mocking with | operator - tested via integration"
+reason = "Left to the integration tests by the test's author. Coverage not verified."
+
+[[skip]]
+test = "tests.ifrs.platform.test_outbox_publisher.TestOutboxPublisher::test_get_pending_events_returns_ready_events"
+cause = "Complex SQLAlchemy expression mocking with | operator - tested via integration"
+reason = "Left to the integration tests by the test's author. Coverage not verified."
+
+[[skip]]
+test = "tests.integration.ifrs.test_ap_inventory_integration.TestSupplierInvoiceCostUpdates::test_posting_invoice_updates_last_purchase_cost"
+cause = "GL setup incomplete: 400: Invoice AP control account is invalid. Select a valid default payable account on the supplier, then recreate or update this draft invoice before posting."
+reason = "OPEN FAULT: the fixture turns a failed setup into a skip; this money test does not run."
+
+[[skip]]
+test = "tests.integration.ifrs.test_ap_inventory_integration.TestSupplierInvoiceCostUpdates::test_weighted_average_cost_recalculation"
+cause = "GL setup incomplete: 400: Invoice AP control account is invalid. Select a valid default payable account on the supplier, then recreate or update this draft invoice before posting."
+reason = "OPEN FAULT: the fixture turns a failed setup into a skip; this money test does not run."
+
+[[skip]]
+test = "tests.integration.test_rls_coverage::test_an_unscoped_table_with_rls_still_reaches_organization_scope"
+cause = "80 table(s) have RLS but no policy mentioning organization_id: erp.idempotency_records, erp.outbox_events, erp.parties, erp.party_persons, mod_accounting.account_categories, mod_accounting.account_changes, mod_accounting.accounting_dimension_values, mod_accounting.accounting_dimensions, mod_accounting.accounts, mod_accounting.fiscal_periods, mod_accounting.fiscal_years, mod_accounting.journal_entries, mod_accounting.journal_line_dimensions, mod_accounting.journal_lines, mod_accounting.period_events, mod_accounting.posted_ledger_dimensions, mod_accounting.posted_ledger_lines, mod_accounting.posting_intake_conflicts, mod_accounting.posting_intake_rows, mod_accounting.posting_intake_windows, mod_accounting.posting_opening_seals, mod_files.file_holds, mod_files.file_links, mod_files.stored_files, mod_imports.import_cancel_requests, mod_imports.import_partitions, mod_imports.import_run_rows, mod_imports.import_runs, mod_numbering.allocation_receipts, mod_numbering.number_claims, mod_numbering.number_domains, mod_numbering.number_series, mod_numbering.series_counters, mod_numbering.series_formats, mod_numbering.series_repairs, mod_people.departments, mod_people.designations, mod_people.employees, mod_people.employment_types, mod_people.position_assignments, mod_people.positions, mod_tax.statutory_report_boxes, mod_tax.statutory_report_definitions, mod_tax.statutory_report_values, mod_tax.statutory_reports, mod_tax.tax_authorities, mod_tax.tax_codes, mod_tax.tax_determination_dependencies, mod_tax.tax_determination_lines, mod_tax.tax_determination_prior_sets, mod_tax.tax_determination_sets, mod_tax.tax_determinations, mod_tax.tax_filing_obligations, mod_tax.tax_jurisdictions, mod_tax.tax_return_events, mod_tax.tax_returns, mod_tax.tax_rule_bands, mod_tax.tax_rule_dependency_codes, mod_tax.tax_rule_supersessions, mod_tax.tax_rules, mod_tax.tax_subject_classifications, public.audit_events, public.auth_sessions, public.communication_deliveries, public.communication_dispatches, public.communication_suppressions, public.domain_setting_history, public.domain_settings, public.external_identity_bindings, public.feature_flag_overrides, public.idempotency_records, public.machine_credentials, public.outbox_events, public.parties, public.party_organizations, public.party_persons, public.party_role_grants, public.roles, public.tenant_entitlement_grants, public.user_credentials. Classify each before the baseline ratchet is turned on."
+reason = "Known step of the row-security programme, not done yet."
+
+[[skip]]
+test = "tests.integration.test_tenant_table_inventory::test_no_policy_depends_on_a_user_settable_guc"
+cause = "Step 3 of the programme: 103 migrated tables still have policies that consult the settable `app.bypass_rls`. strict=True so this FAILS the moment the repair lands, forcing the marker off rather than letting a fixed defect keep an xfail forever."
+reason = "Known step of the row-security programme, not done yet."
+
+[[skip]]
+test = "tests.native.test_erp_credential_proof_projection.NativeCredentialProofProjection::test_actual_docker_projection"
+cause = "native Docker lane requires explicit --image"
+reason = "Runs in its own CI job, which passes the image."
+
+[[skip]]
+test = "tests.services.test_pdf_amount_layouts::test_letter_tables_stay_on_the_page[discipline/decision_letter.html]"
+cause = "no amount on this letter"
+reason = "This letter kind prints no amount, so there is no amount table to check."
+
+[[skip]]
+test = "tests.services.test_pdf_amount_layouts::test_letter_tables_stay_on_the_page[discipline/query_letter.html]"
+cause = "no amount on this letter"
+reason = "This letter kind prints no amount, so there is no amount table to check."
+
+[[skip]]
+test = "tests.services.test_pdf_amount_layouts::test_letter_tables_stay_on_the_page[experience_letter.html]"
+cause = "no amount on this letter"
+reason = "This letter kind prints no amount, so there is no amount table to check."
+
+[[skip]]
+test = "tests.services.test_pdf_amount_layouts::test_letter_tables_stay_on_the_page[warning_letter.html]"
+cause = "no amount on this letter"
+reason = "This letter kind prints no amount, so there is no amount table to check."
+
+[[skip]]
+test = "tests.services.test_staff_sync::test_invalid_account_ids_never_reach_mapping_or_followup_mutations[None0]"
+cause = "NULL is an allowed unmapped employee, not an invalid stored ID"
+reason = "This parameter is a permitted value, so the case does not apply."
+
+[[skip]]
+test = "tests.test_core_services_extra::test_recent_activity_uses_audit_event_actor_fallback"
+cause = "AuditLog uses ARRAY/JSONB/audit schema — requires PostgreSQL"
+reason = "Needs PostgreSQL; the unit run uses an imitation database. Coverage not verified."
+
+[[skip]]
+test = "tests.test_date_picker::test_calendar_uses_organization_display_and_iso_form_value"
+cause = "No installed Chromium browser"
+reason = "OPEN: runs nowhere. No job installs a browser."
+
+[[not_run]]
+test = "tests/e2e/"
+cause = "OPEN: runs nowhere"
+reason = "Browser tests; no CI job runs them."
+
+[[not_run]]
+test = "tests/test_date_picker.py"
+cause = "OPEN: runs nowhere"
+reason = "Needs a browser; no job installs one."
+
+[[not_run]]
+test = "tests/native/test_erp_credential_proof_projection.py"
+cause = "own job"
+reason = "CI job with a built image."
+
+[[not_run]]
+test = "tests/integration/test_migration_authentication_proof.py"
+cause = "own job"
+reason = "CI job with a password-authenticating database."
+
+# OPEN, no entry and so no excuse: tests/migrations/test_open_setting_domain_migration.py
+# is marked integration and lies outside tests/integration/. In the runs of 25
+# December the unit part deselected it and no database part named tests/migrations,
+# so it ran in no part. It stays a finding until a run includes it.

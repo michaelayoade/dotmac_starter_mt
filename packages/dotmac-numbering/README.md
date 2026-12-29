@@ -73,6 +73,128 @@ operational cutover seal. Products derive domain/partition identity from trusted
 business policy, never a client-selected namespace. No example or source
 change authorizes production enrollment, counter repair or a writer switch.
 
+## Numbers already on documents
+
+Imported or hand-typed documents can carry numbers the counter has not reached.
+Do not allocate and retry in the app; give `allocate` the question:
+
+```python
+allocate(
+    db,
+    scope=scope,
+    series_code="invoice",
+    reference_date=day,
+    idempotency_key=key,
+    is_used=lambda number: invoice_number_exists(db, number),
+    highest_used=lambda period_key: highest_invoice_value(db, period_key),
+)
+```
+
+`is_used` runs in the caller's transaction with the series locked, so two
+callers cannot both take the same free number. `highest_used` is optional (an
+int, or a lookup asked only after a used number is found) and crosses a large
+gap in one step; without it, more than `max_skips` used numbers in a row raise
+`numbering.too_many_used_numbers` and nothing changes. Skipped numbers are
+recorded in the series repairs with a reason.
+
+## One declaration for stored numbers
+
+```python
+projects = DocumentNumbers(
+    "project",
+    used_values=used_project_values,  # (db, scope, UsedQuery) -> sorted ints
+    numbers=project_numbers,          # (db, scope, head) -> every number
+    default=SeriesConfiguration("project", prefix="PROJ", min_digits=4),
+)
+
+allocate(db, scope=scope, series_code="project", reference_date=day,
+         idempotency_key=key, documents=projects)
+preview(db, scope=scope, series_code="project", reference_date=day,
+        documents=projects)
+numbering_findings(db, scope=scope, documents=[projects])
+```
+
+The module builds the pattern, so the application parses nothing; `UsedQuery`
+shows the PostgreSQL statement. Answer with **distinct** values in ascending
+order, from `start`, at most `limit`: any other answer is refused
+(`numbering.unusable_document_answer`).
+
+With `is_used` as well, `is_used` is asked first and `documents` only once it
+finds the number taken. Give both for a long series that never restarts: the
+documents search reads every number of the series, with the series locked.
+
+Give `taken` too and most formats no longer need that search. It gets exact
+number texts, `(db, scope, texts)`, and answers those on a document:
+
+```sql
+SELECT project_code FROM projects WHERE project_code = ANY(:texts)
+```
+
+The module writes each value in every width from `min_digits` up to 12 digits
+and asks round by round until one value is free. It does this only when every
+year and month shown in the number also restarts the counter; otherwise, and
+for `preview` alike, `used_values` is asked. Return each text as it was given:
+any other answer is refused.
+
+### Before the first number
+
+Carry the old counter over first, with `advance_to_at_least`. A new counter
+starts at 1 and fills old gaps, so the number of a deleted document would be
+given out a second time. A series that had no counter (the app used highest + 1
+or count + 1) starts after its highest regular number.
+
+## Another format for a used series
+
+```python
+change_format(
+    db,
+    scope=scope,
+    configuration=SeriesConfiguration("invoice", prefix="FV", min_digits=5),
+    on=today,
+    effective_from=date(2027, 1, 1),  # leave out: from the next number
+    changed_by=str(person.id),
+    changed_by_name=person.display_name,
+)
+```
+
+The app keeps its series code and calls `allocate` as before. Numbers given out
+keep their text and the counter goes on; only another restart rule starts
+another counter. With a date, documents dated before it keep the old format,
+whenever they are numbered. One change can wait for its day at a time, and
+`withdraw_format` takes it back until then.
+
+No number comes twice, also when an old format returns: once a series has had
+two formats, `allocate` and `preview` pass over every text the series gave out
+before. `documents` and `is_used` see to numbers that only documents carry.
+
+`format_on` says how a date's numbers look. The series row keeps the format it
+began with, so do not read `NumberSeries.prefix` for that. A strict series has
+one format for good; replacement domains, not later formats, are its way.
+
+## The series pages
+
+A composed staff console gets Document numbering (`/numbering`) from the manifest:
+the list of every series, and one series in the side panel or on a page of its own
+(`/numbering/series?code=…&open=format`), with its format, its counter and its
+whole history. Where the page sits in the menu is the app's to say.
+Changing the format and moving the next number each need their own permission
+beside the one to read; moving the next number is never part of "everything".
+
+Say once, while the app starts, which series it has:
+
+```python
+declare_series(lambda db, scope: [
+    DeclaredSeries("Invoices", default=SeriesConfiguration("invoice", prefix="INV"),
+                   documents=invoice_numbers, is_used=...),
+])
+```
+
+They then show under their names before their first number, and the next number
+shown is found with the same search as `allocate(..., **series.search())`.
+
+The page takes the date from the kernel (`web_deps.page_date`): the module reads
+no clock. Platform-plane series have no page yet.
+
 ## What it owns
 
 Given a `TenantScope` or `PlatformScope`, an open registered `series_code`, an

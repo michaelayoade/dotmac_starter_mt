@@ -1,0 +1,174 @@
+"""Run today's Sub escalation code over made-up cases and save what it did.
+
+Read-only use from the Sub checkout:
+  PYTHONPATH=<sub checkout> DATABASE_URL=postgresql+psycopg://u:p@localhost:59999/x \
+  OE_CASES_OUT=<file> python <this file>
+Three tables; only matching_policies / policy_matches_event / record_event_once /
+cancel_entity_events run; they need those tables, created in memory on SQLite.
+Nothing connects to a real database. All names and ids are made up.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import types
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.types import UserDefinedType
+
+stub = types.ModuleType("geoalchemy2")
+
+
+class Geometry(UserDefinedType):
+    cache_ok = True
+
+    def __init__(self, *a, **k):
+        pass
+
+    def get_col_spec(self, **k):
+        return "geometry"
+
+
+stub.Geometry = Geometry
+sys.modules["geoalchemy2"] = stub
+# Sub reports timings through prometheus; not installed here, nothing to measure.
+from unittest.mock import MagicMock  # noqa: E402
+
+sys.modules["app.metrics"] = MagicMock()
+
+from app.models.operational_escalation import (  # noqa: E402
+    OperationalEscalationDelivery,
+    OperationalEscalationEvent,
+    OperationalEscalationPolicy,
+)
+from app.services import operational_escalation as oe  # noqa: E402
+
+T0 = datetime(2030, 1, 10, 9, 0, tzinfo=UTC)
+engine = create_engine("sqlite://")
+for model in (OperationalEscalationPolicy, OperationalEscalationEvent, OperationalEscalationDelivery):
+    model.__table__.create(engine)
+
+P = lambda **kw: kw  # noqa: E731
+E = lambda **kw: kw  # noqa: E731
+
+CASES = [
+    P(name="ticket late: a matching policy raises once and a repeat reuses it",
+      policies=[P(name="late", entity_type="ticket", trigger="ticket.late", level=1)],
+      steps=[E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.late", at=0),
+             E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.late", at=5)]),
+    P(name="a policy for another entity type or trigger does not match",
+      policies=[P(name="late", entity_type="ticket", trigger="ticket.late", level=1)],
+      steps=[E(op="emit", entity_type="project", entity="p-1", trigger="ticket.late", at=0),
+             E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.reopened", at=0)]),
+    P(name="severity minimum with synonyms, unknown ranks as lowest",
+      policies=[P(name="sev", entity_type="outage", trigger="outage.opened", min_severity="high", level=2)],
+      steps=[E(op="emit", entity_type="outage", entity=f"o-{i}", trigger="outage.opened", severity=s, at=0)
+             for i, s in enumerate(["info", "low", "minor", "warning", "medium", "high", "major", "critical", "HIGH", " high ", "mystery", None])]),
+    P(name="unknown minimum severity: anything known passes, unknown too",
+      policies=[P(name="odd", entity_type="outage", trigger="outage.opened", min_severity="mystery", level=1)],
+      steps=[E(op="emit", entity_type="outage", entity="o-1", trigger="outage.opened", severity="info", at=0),
+             E(op="emit", entity_type="outage", entity="o-2", trigger="outage.opened", severity="other", at=0),
+             E(op="emit", entity_type="outage", entity="o-3", trigger="outage.opened", at=0)]),
+    P(name="affected customers minimum",
+      policies=[P(name="many", entity_type="outage", trigger="outage.opened", min_affected_customers=10, level=1)],
+      steps=[E(op="emit", entity_type="outage", entity=f"o-{n}", trigger="outage.opened", affected=n, at=0) for n in (None, 0, 9, 10, 11)]),
+    P(name="a policy without a trigger matches any trigger; without an entity type, any entity",
+      policies=[P(name="any", entity_type=None, trigger=None, level=1),
+                P(name="anytrigger", entity_type="ticket", trigger=None, level=2)],
+      steps=[E(op="emit", entity_type="payment_proof", entity="pp-1", trigger="payment_proof.review_requested", at=0),
+             E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.late", at=0)]),
+    P(name="several policies each raise their own event, ordered by level (one policy per entity type, trigger and level)",
+      policies=[P(name="b", entity_type="project", trigger="project.stalled", level=3),
+                P(name="a", entity_type="project", trigger="project.stalled", level=1),
+                P(name="c", entity_type="project", trigger="project.stalled", level=2)],
+      steps=[E(op="emit", entity_type="project", entity="p-1", trigger="project.stalled", at=0)]),
+    P(name="an inactive policy never matches",
+      policies=[P(name="off", entity_type="ticket", trigger="ticket.late", level=1, is_active=False)],
+      steps=[E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.late", at=0)]),
+    P(name="payment proof review: raise, acknowledge, the live event is reused, then settle and raise again",
+      policies=[P(name="pay", entity_type="payment_proof", trigger="payment_proof.review_requested", level=1)],
+      steps=[E(op="emit", entity_type="payment_proof", entity="pp-1", trigger="payment_proof.review_requested", at=0),
+             E(op="ack", entity_type="payment_proof", entity="pp-1", trigger="payment_proof.review_requested", at=1),
+             E(op="emit", entity_type="payment_proof", entity="pp-1", trigger="payment_proof.review_requested", at=2),
+             E(op="resolve", entity_type="payment_proof", entity="pp-1", trigger="payment_proof.review_requested", at=3),
+             E(op="emit", entity_type="payment_proof", entity="pp-1", trigger="payment_proof.review_requested", at=4)]),
+    P(name="cancelling a subject cancels its open events only, an acknowledged one stays",
+      policies=[P(name="late", entity_type="ticket", trigger="ticket.late", level=1),
+                P(name="re", entity_type="ticket", trigger="ticket.reopened", level=1)],
+      steps=[E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.late", at=0),
+             E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.reopened", at=0),
+             E(op="ack", entity_type="ticket", entity="t-1", trigger="ticket.reopened", at=1),
+             E(op="cancel", entity_type="ticket", entity="t-1", at=2)]),
+    P(name="cancelling with a trigger leaves the others",
+      policies=[P(name="late", entity_type="ticket", trigger="ticket.late", level=1),
+                P(name="re", entity_type="ticket", trigger="ticket.reopened", level=1)],
+      steps=[E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.late", at=0),
+             E(op="emit", entity_type="ticket", entity="t-1", trigger="ticket.reopened", at=0),
+             E(op="cancel", entity_type="ticket", entity="t-1", trigger="ticket.late", at=2)]),
+]
+
+
+def at(minutes):
+    return T0 + timedelta(minutes=minutes)
+
+
+def run(case):
+    with Session(engine) as db:
+        db.query(OperationalEscalationEvent).delete()
+        db.query(OperationalEscalationPolicy).delete()
+        pols = {}
+        for i, p in enumerate(case["policies"]):
+            row = OperationalEscalationPolicy(
+                name=p["name"], entity_type=p.get("entity_type"), trigger=p.get("trigger"),
+                level=p.get("level", 1), min_severity=p.get("min_severity"),
+                min_affected_customers=p.get("min_affected_customers"),
+                is_active=p.get("is_active", True), cooldown_seconds=0,
+                created_at=at(-100 + i),
+            )
+            db.add(row)
+            db.flush()
+            pols[row.id] = p["name"]
+        out = []
+        for step in case["steps"]:
+            op = step["op"]
+            if op == "emit":
+                before = {e.id for e in db.query(OperationalEscalationEvent).all()}
+                matched = oe.matching_policies(
+                    db, entity_type=step["entity_type"], trigger=step["trigger"],
+                    severity=step.get("severity"), affected_customer_count=step.get("affected"))
+                events = []
+                for pol in matched:
+                    ev = oe.record_event_once(
+                        db, entity_type=step["entity_type"], entity_id=step["entity"],
+                        trigger=step["trigger"], policy=pol, severity=step.get("severity"),
+                        affected_customer_count=step.get("affected"), triggered_at=at(step["at"]))
+                    events.append({"policy": pols[pol.id], "level": ev.level, "new": ev.id not in before})
+                db.flush()
+                out.append({"matched": [pols[p.id] for p in matched], "events": events})
+            elif op in ("ack", "resolve"):
+                rows = (db.query(OperationalEscalationEvent)
+                        .filter_by(entity_type=step["entity_type"], entity_id=step["entity"], trigger=step["trigger"]).all())
+                for ev in rows:
+                    ev.status = "acknowledged" if op == "ack" else "resolved"
+                db.flush()
+                out.append({"changed": len(rows)})
+            elif op == "cancel":
+                done = oe.cancel_entity_events(
+                    db, entity_type=step["entity_type"], entity_id=step["entity"],
+                    trigger=step.get("trigger"), reason="x", canceled_at=at(step["at"]))
+                out.append({"cancelled": sorted(pols[e.policy_id] for e in done)})
+        db.rollback()
+    return out
+
+
+result = [{**case, "today": run(case)} for case in CASES]
+doc = {
+    "origin": "made-up cases (made-up ids, no personal data) run through today's Sub escalation code (matching_policies, policy_matches_event, record_event_once, cancel_entity_events); 'today' is what that code produced",
+    "cases": result,
+}
+with open(os.environ["OE_CASES_OUT"], "w") as handle:
+    json.dump(doc, handle, indent=1, sort_keys=True)
+print(len(result), "cases saved")

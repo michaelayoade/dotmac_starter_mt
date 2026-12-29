@@ -19,6 +19,7 @@ transport failures are therefore reconciled rather than blindly retried.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from xml.sax.saxutils import escape, quoteattr  # nosec B406 - output escaping only
 
@@ -49,14 +50,29 @@ _EPP = "urn:ietf:params:xml:ns:epp-1.0"
 _PROLOG = '<?xml version="1.0" encoding="UTF-8" standalone="no"?>'
 
 
+#: What XML 1.0 cannot carry at all: no escaping makes these well formed.
+_UNSENDABLE = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+class FrameValueError(ValueError):
+    """A value no EPP message can carry. The message never repeats the value."""
+
+
+def _sendable(value: str) -> str:
+    if _UNSENDABLE.search(value):
+        raise FrameValueError("value_not_sendable")
+    return value
+
+
 def _e(value: str) -> str:
     """Escape a value for XML text content."""
-    return escape(value)
+    return escape(_sendable(value))
 
 
 def _a(value: str) -> str:
     """Quote and escape one complete XML attribute value."""
-    return quoteattr(value)
+    # Always double-quoted, so a quote in the value is always written &quot;.
+    return quoteattr(_sendable(value), {'"': "&quot;"})
 
 
 def _envelope(inner: str, cltrid: str) -> str:

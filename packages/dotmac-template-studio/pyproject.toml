@@ -32,7 +32,8 @@ python = ">=3.11,<3.14"
 # Contract-v2 surfaces and namespaced templates first required a97.
 # a106 additionally supplies the tenant-audit prerequisite consumed by this release;
 # it is published, independently registry-verified and tagged.
-dotmac-kernel = ">=0.1.0a106"
+# a113 first carries `TENANT_SETTINGS_V1`, which the manifest and ts_0005 import.
+dotmac-kernel = ">=0.1.0a113"
 fastapi = ">=0.111,<0.116"
 sqlalchemy = "^2.0"
 pydantic = ">=2.7.4,<3.0"
@@ -42,11 +43,10 @@ pydantic = ">=2.7.4,<3.0"
 # stripped, and a sanitizer that moves under the allowlist must be re-proven.
 nh3 = ">=0.3.7,<0.4"
 
-# Note the absence of `dotmac-ui`. The admin screens author against
-# `var(--dmui-*)` tokens, but they consume them as CSS custom properties the
-# ASSEMBLY has already loaded (ADR-0006 D3's compiled-asset boundary) — a
-# stylesheet link, not a Python import. Declaring the dependency would buy
-# nothing and would couple a data-plane module to a presentation release.
+# Note the absence of `dotmac-ui`. The admin screens draw with its shared
+# component templates and compiled stylesheet, which the ASSEMBLY composes
+# (`packaged_template_dirs`, `packaged_static_dirs`). Nothing here imports the
+# package, so a data-plane install is not coupled to a presentation release.
 
 [build-system]
 requires = ["poetry-core"]

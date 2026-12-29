@@ -5,6 +5,11 @@ All notable changes to the `dotmac-licensing` distribution. This package follows
 surface is still settling — a `0.MINOR` bump may carry breaking changes, each
 called out here.
 
+## Licence pages and signer (unreleased, not tested)
+
+- The operator asks on the Licences page; `signer` checks the approver again and
+  issues or withdraws with a key the web app cannot open. Migration `li_0002`.
+
 ## 0.1.0a2 — 2026-09-19 — prepared, unreleased (no tag, not on the index)
 
 **Database catalogue contribution.** The manifest now declares

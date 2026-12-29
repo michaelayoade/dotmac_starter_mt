@@ -31,7 +31,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "dotmac_connector_smtp"
 
 def test_manifest_identity_mode_and_spi_floor() -> None:
     assert MANIFEST.connector_key == CONNECTOR_KEY == "smtp"
-    assert MANIFEST.version == __version__ == "0.1.0a1"
+    assert MANIFEST.version == __version__ == "0.1.0a2"
     assert MANIFEST.spi_range.minimum == SpiVersion(1, 7)
     assert [(c.capability_id, c.modes) for c in MANIFEST.capabilities] == [
         (SEND_CAPABILITY, frozenset({ConnectorMode.DELIVERY}))

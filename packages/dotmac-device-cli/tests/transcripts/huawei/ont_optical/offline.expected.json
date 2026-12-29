@@ -1,0 +1,15 @@
+{
+  "result": {
+    "status": "unreadable",
+    "reason": "unrecognized_response",
+    "detail": "Failure: The ONT is not online"
+  },
+  "sent": [
+    "config\n",
+    "interface gpon 0/2\n",
+    "{command}\n",
+    "quit\n",
+    "quit\n"
+  ],
+  "final_state": "privileged"
+}

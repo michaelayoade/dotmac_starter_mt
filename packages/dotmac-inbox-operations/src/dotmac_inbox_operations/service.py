@@ -502,7 +502,7 @@ def _promote_optional(
             InboxQueueEntry.queue_id == queue.id,
             InboxQueueEntry.status == QueueEntryStatus.QUEUED,
         )
-        .order_by(InboxQueueEntry.queue_position)
+        .order_by(InboxQueueEntry.entered_at, InboxQueueEntry.queue_position)
         .limit(1)
         .with_for_update(skip_locked=True)
     )

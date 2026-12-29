@@ -16,6 +16,9 @@ venv/
 # by `git add -A`.
 .venv
 venv
+
+# Uploaded files of a local run
+/var/
 .env
 
 # Tooling caches
@@ -45,3 +48,5 @@ htmlcov/
 node_modules/
 packages/dotmac-kernel/src/dotmac_kernel/static/css/main.css
 .claude/worktrees/
+/identity-reference-catalog.json
+/identity-membership-cleanup.json

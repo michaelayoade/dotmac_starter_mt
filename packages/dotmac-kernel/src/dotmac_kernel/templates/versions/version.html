@@ -1,0 +1,42 @@
+{# One version: edit its draft, preview, compare with the one in force. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts, record_actions %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+{% from "dotmac_ui/components/preformatted_text.html" import preformatted_text %}
+
+{% block admin_content %}
+{% call page_frame(heading.name ~ " · v" ~ version.number, back_href=surface_url('detail', **key), back_label=heading.name, badges=([{"label": "published", "tone": "positive"}] if version.current else [])) %}
+{% if error %}<p class="dmui-notice" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p class="dmui-notice" role="status">{{ notice }}</p>{% endif %}
+{% set facts = [] %}{% for label, text in heading.facts %}{% set _ = facts.append({"label": label, "text": text}) %}{% endfor %}
+{{ record_facts(facts) }}
+
+{% if not version.published %}
+{% call record_panel("Edit draft") %}
+{% set action, submit = surface_url('update_version', version=version.number, **key), "Save draft" %}
+{% include "versions/_form.html" %}
+{% endcall %}
+{% endif %}
+
+{% call record_panel("Preview") %}
+{% include "versions/_drawn.html" %}
+{% for extra in extras %}
+<form method="post" action="{{ surface_url(extra.route_name, version=version.number, **key) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit" class="dmui-button">{{ extra.label }}</button>
+</form>
+{% endfor %}
+{% endcall %}
+
+{% call record_panel("Diff against published v" ~ live.number if live else "Diff (no published version)") %}
+{% for d in diffs %}
+{{ record_facts([{"label": d.part, "text": "changed" if d.changed else "unchanged"}]) }}
+{% if d.changed %}{{ preformatted_text(d.part, lines=d.lines) }}{% endif %}
+{% endfor %}
+{% if not version.current %}
+{% call record_actions() %}{{ record_link(surface_url('confirm_version', version=version.number, **key), "Restore…" if version.published else "Publish…") }}{% endcall %}
+{% endif %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

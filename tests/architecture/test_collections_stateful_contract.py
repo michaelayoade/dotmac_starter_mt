@@ -18,6 +18,7 @@ from dotmac_kernel.namespaces import (
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 
 from app.migration_bindings import ASSEMBLY_PREREQUISITE_BINDINGS
+from scripts.module_edges import named_links
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = PROJECT_ROOT / "packages/dotmac-collections"
@@ -124,13 +125,41 @@ def test_every_supported_plane_selection_passes_the_composed_gate(
     assert report.ok, report.violations
 
 
+def _outside_its_links(
+    dependencies: Mapping[str, object],
+    extras: Mapping[str, list[str]],
+    links: set[str],
+) -> set[str]:
+    """Packages of ours, the kernel aside, that no link of this one accounts for:
+    required ones, and optional ones in no extra named after a link."""
+    for_links = {name for link in links for name in extras.get(link, ())}
+    return {
+        name
+        for name, value in dependencies.items()
+        if name.startswith("dotmac-")
+        and name != "dotmac-kernel"
+        and not (
+            name in for_links
+            and isinstance(value, dict)
+            and value.get("optional") is True
+        )
+    }
+
+
+def test_an_optional_package_in_an_extra_that_is_no_link_is_refused() -> None:
+    optional = {"version": "*", "optional": True}
+    dependencies = {"dotmac-kernel": "*", "dotmac-x": optional, "dotmac-y": "*"}
+    extras = {"a_link": ["dotmac-x", "dotmac-y"], "no_link": ["dotmac-x"]}
+    assert _outside_its_links(dependencies, extras, {"a_link"}) == {"dotmac-y"}
+    assert _outside_its_links(dependencies, extras, set()) == {"dotmac-x", "dotmac-y"}
+
+
 def test_package_has_no_sibling_module_dependency() -> None:
     package = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text("utf-8"))
     dependencies = package["tool"]["poetry"]["dependencies"]
     assert "dotmac-kernel" in dependencies
     assert "sqlalchemy" in dependencies
-    assert not {
-        name
-        for name in dependencies
-        if name.startswith("dotmac-") and name != "dotmac-kernel"
-    }
+    links = named_links(PACKAGE_ROOT / "src/dotmac_collections")
+    assert not _outside_its_links(
+        dependencies, package["tool"]["poetry"]["extras"], set().union(*links.values())
+    )

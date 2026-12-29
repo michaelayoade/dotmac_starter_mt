@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TypeVar
-from uuid import UUID
 
 from dotmac_assets.contracts import (
     AssetState,
     AssignmentStatus,
-    DisposalStatus,
     MaintenanceStatus,
 )
 
@@ -26,16 +24,17 @@ class InvalidTransition(AssetLifecycleError):
     """The requested lifecycle edge is not permitted."""
 
 
-class SeparationOfDutiesViolation(AssetLifecycleError):
-    """The disposal requester attempted to approve their own request."""
-
-
+#: What maintenance and a hand-out move by themselves; the actions of the
+#: definition (``models``) name the other moves.
 _ASSET_TRANSITIONS: Mapping[AssetState, frozenset[AssetState]] = {
     AssetState.REGISTERED: frozenset(
         {AssetState.IN_SERVICE, AssetState.OUT_OF_SERVICE, AssetState.RETIRED}
     ),
+    AssetState.IN_STORE: frozenset({AssetState.IN_SERVICE}),
     AssetState.IN_SERVICE: frozenset({AssetState.OUT_OF_SERVICE, AssetState.RETIRED}),
     AssetState.OUT_OF_SERVICE: frozenset({AssetState.IN_SERVICE, AssetState.RETIRED}),
+    AssetState.FAULTY: frozenset(),
+    AssetState.UNDER_REPAIR: frozenset(),
     AssetState.RETIRED: frozenset({AssetState.DISPOSED}),
     AssetState.DISPOSED: frozenset(),
 }
@@ -63,18 +62,6 @@ _MAINTENANCE_TRANSITIONS: Mapping[MaintenanceStatus, frozenset[MaintenanceStatus
     MaintenanceStatus.COMPLETED: frozenset(),
     MaintenanceStatus.CANCELLED: frozenset(),
 }
-
-_DISPOSAL_TRANSITIONS: Mapping[DisposalStatus, frozenset[DisposalStatus]] = {
-    DisposalStatus.REQUESTED: frozenset(
-        {DisposalStatus.APPROVED, DisposalStatus.CANCELLED}
-    ),
-    DisposalStatus.APPROVED: frozenset(
-        {DisposalStatus.COMPLETED, DisposalStatus.CANCELLED}
-    ),
-    DisposalStatus.COMPLETED: frozenset(),
-    DisposalStatus.CANCELLED: frozenset(),
-}
-
 
 StateT = TypeVar("StateT")
 
@@ -147,34 +134,11 @@ def transition_maintenance(
     )
 
 
-def transition_disposal(
-    current: DisposalStatus,
-    requested: DisposalStatus,
-    *,
-    expected: DisposalStatus,
-    requested_by_id: UUID,
-    actor_id: UUID,
-) -> DisposalStatus:
-    if requested is DisposalStatus.APPROVED and requested_by_id == actor_id:
-        raise SeparationOfDutiesViolation(
-            "a disposal requester cannot approve the same request"
-        )
-    return _transition(
-        current,
-        requested,
-        expected=expected,
-        allowed=_DISPOSAL_TRANSITIONS,
-        label="disposal state",
-    )
-
-
 __all__ = [
     "AssetLifecycleError",
     "InvalidTransition",
-    "SeparationOfDutiesViolation",
     "StaleState",
     "transition_asset",
     "transition_assignment",
-    "transition_disposal",
     "transition_maintenance",
 ]

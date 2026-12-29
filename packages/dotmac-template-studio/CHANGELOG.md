@@ -1,11 +1,137 @@
 # Changelog — dotmac-template-studio
 
+## Send again with the kind's module off (unreleased, not tested)
+
+- D-1861: it ended in an error. Narrowing: a kind nobody knows goes only to an
+  address a private word may go to. Widening: none.
+
+## A printed day is the company's (unreleased, not tested)
+
+- D-1880, D-1881: a day printed or taken from a stored moment is the company's
+  (was world time). Ahead of world time, from 23:00 to 00:00 world time, it now
+  says the next day. Files and records already made stay as they are.
+
+## The open days are the company's (unreleased, not tested)
+
+- D-1874: the blocked addresses a person may see are asked of the company's day
+  (the session is handed to the partner).
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: _heading. In a company
+  ahead of world time, between midnight and one o'clock: a date of today is
+  taken where it was refused as later than today (wider), and what ended
+  yesterday counts as ended (narrower). Stored moments and days already stored
+  stay as they are.
+
+## Asked without the table (unreleased, not tested)
+
+- `notice_told` and `ToldNotice`: who a dispatch told; ticketing no longer reads the message table.
+
+## Two more names at the front door (unreleased, not tested)
+
+- `render_starting_text`, `RenderedTemplate`.
+
+## More names at the front door (unreleased, not tested)
+
+- Publishing, rendering and address functions other modules use are given by `dotmac_template_studio` itself.
+
+## Blocked addresses by who may see the person (unreleased, not tested)
+
+- NARROWING (D-1796): without `party.see_all` the list of blocked addresses, its
+  file and "Write to it again" cover only customers (account not closed) and
+  their active contacts. Staff, suppliers, leads, sign-ups, unknown addresses,
+  former customers and ended contacts are no longer shown or lifted by them.
+  Where Party is not composed the list is empty.
+- New single point `template_studio.blocked_scope`; Party gives it.
+
+## Rights a page looks up (unreleased, not tested)
+
+- D-1457: the message list looks up the rights of private records.
+
 All notable changes to the `dotmac-template-studio` distribution. This package
 follows [Semantic Versioning](https://semver.org). Pre-1.0 (`0.x`, incl. this
 alpha) the surface is still settling — a `0.MINOR` bump may carry breaking
 changes, each called out here.
 
+## Our own fault isn't "nobody reached" (unreleased, not tested)
+
+- `message_unreached_since`: without a dispatch only no address, opted out or
+  nobody named count (S3).
+
+## Nobody could be reached (unreleased, not tested)
+
+Answers the kernel's `notice_unreached_since`. A message type switched off or
+without a channel is the company's choice and doesn't count.
+
+## Text that is read (unreleased, not tested)
+
+- A template can be written for "Document", as the terms of an order are (D-1449).
+
+## Blocked addresses (unreleased, not tested)
+
+One list of the addresses nothing is sent to after a bounce or a block set by
+hand: who, why, since when; "Write to it again" asks a reason and is written
+down. A complaint, an erasure and an unsubscribe are not lifted there.
+Advertising stays blocked.
+
+## A bounce is heard (unreleased, not tested)
+
+- `message_state` answers `bounced` (D-1473); a complaint counts as delivered.
+
+## A customer's own messages and choices (unreleased, not tested)
+
+Where the app composes dotmac-portal, a customer has "My messages" and "My
+notices": pages the portal draws (`portal.own_page`). The app composes nothing
+more; `manifest.with_portal` is gone. Only what was said to them as
+a customer, and only kinds that may be switched off (D-1391, D-1416).
+
+## Messages something waits for (unreleased, not tested)
+
+- A message that warns of a stop (`warns_of_stop`) can't be switched off
+  by the person (D-1417; not tested).
+
+## Private records on other roads (unreleased, not tested)
+
+The messages list leaves out messages about a private record the reader may not
+know. `NoticeType.about`.
+## Unreleased: the sign-in address of somebody switched off
+
+- Written to only where they confirmed it themselves (not tested).
+
 ## Unreleased
+
+- The same stopped notice on two records no longer blocks putting them together. (not tested)
+- `standing` counts only queued and sent messages (D-596; not tested).
+- `standing`: whether a message of a key still stands (not tested).
+
+- `message_reason`: why an occurrence reached nobody (not tested).
+- A module offering groups may list them to be picked (not tested).
+
+- Without a stored display setting, rendered documents write dates as Starter's declared default, now `02 Jan 2027`.
+
+### Notices
+
+- Modules declare `NoticeType` entries (`template_studio.notices`) and may add
+  `NoticeChannel`s (`template_studio.channels`; email is built in), then call
+  `raise_notice`. One occurrence key queues at most one message per person and
+  channel.
+- Administrators set channels, templates, recipients, quiet hours and opt-out per
+  type; people set preferences. New permissions
+  `template_studio.notices.manage` and `.preferences`.
+- Messages are kernel dispatches; delivery, receipts and attachment bytes are the
+  kernel relay's. `ts_0006` adds three tables and verifies `outbox_relay.v1`.
+
+### Typed variables and settings brand
+
+- `RenderContext(types=...)`: `integer`, `decimal`, `date`, `datetime` values are
+  written with the organisation's `display` settings; a wrong type is refused.
+  New setting `template_studio.group_thousands` (default on).
+- Declares `tenant_settings.v1` (verified by `ts_0005`); kernel floor a113. An
+  assembly must bind the prerequisite before upgrading.
+- `settings_brand()`: a brand source over the tenant's brand settings.
+- Every screen draws with `dotmac-ui`'s shared components; no inline styles and
+  no explanatory text. The assembly must compose `dotmac_ui.template_dir()`.
 
 ### Optional email layout and brand resolver (S4; TS-5)
 

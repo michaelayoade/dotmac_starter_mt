@@ -1,0 +1,37 @@
+{# File layouts. Context: words, rows, targets (code, label), new_url, back_url,
+   examples (code, label), copy_url, problem. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, select_field, text_field, form_actions %}
+{% from "dotmac_ui/components/notice_banner.html" import notice_banner %}
+
+{% block admin_content %}
+{% call page_frame(words.layouts, back_href=back_url, back_label=words.back) %}
+{% if problem %}<div role="alert">{{ notice_banner(title=problem) }}</div>{% endif %}
+{% call(row) data_table([{"key": "name", "label": words.layout_name}, {"key": "data", "label": words.layout_data}, {"key": "version", "label": words.version}, {"key": "by", "label": words.changed_by}, {"key": "at", "label": words.changed_at}, {"key": "history", "label": words.history}], rows, label=words.layouts, empty_title=words.no_layouts) %}
+{% call data_cell("title") %}{{ record_link(row.edit_url, row.name) }}{% endcall %}
+{% call data_cell(label=words.layout_data) %}{{ row.data }}{% endcall %}
+{% call data_cell(label=words.version) %}{{ row.version }}{% endcall %}
+{% call data_cell(label=words.changed_by) %}{{ row.by }}{% endcall %}
+{% call data_cell("nowrap", words.changed_at) %}{% if row.at %}{{ row.at | local_datetime }}{% endif %}{% endcall %}
+{% call data_cell() %}{{ record_link(row.history_url, words.history) }}{% endcall %}
+{% endcall %}
+{% if targets %}
+<form method="get" action="{{ new_url }}">
+{{ select_field("data", words.layout_data, targets) }}
+{{ form_actions(words.new_layout) }}
+</form>
+{% endif %}
+{% if examples %}
+<form class="dmui-form" method="post" action="{{ copy_url }}">
+{{ csrf_field(csrf_token) }}
+{{ select_field("example", words.layout_example, examples) }}
+{{ text_field("name", words.layout_name, required=true) }}
+{{ text_field("code", words.layout_code, required=true) }}
+{{ form_actions(words.copy_example) }}
+</form>
+{% endif %}
+{% endcall %}
+{% endblock %}

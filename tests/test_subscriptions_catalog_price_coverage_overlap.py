@@ -19,6 +19,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError
 
+from tests.past_the_orm import write_past_the_orm
 from tests.test_subscriptions_isolation import (  # noqa: F401  (fixture re-export)
     _CONTRACT_VERSION_INSERT,
     _NEXT_CONTRACT_VERSION_INSERT,
@@ -174,14 +175,16 @@ def _line(
 
 def _catalog_offer(conn: Connection, tenant: uuid.UUID) -> uuid.UUID:
     offer, version = uuid.uuid4(), uuid.uuid4()
-    conn.execute(
+    write_past_the_orm(
+        conn,
         text(
             "INSERT INTO mod_subscriptions.offers (id, tenant_id, code, name, status) "
             "VALUES (:id, :tenant, :code, 'Catalog', 'published')"
         ),
         {"id": offer, "tenant": tenant, "code": f"c-{uuid.uuid4().hex[:8]}"},
     )
-    conn.execute(
+    write_past_the_orm(
+        conn,
         text(
             "INSERT INTO mod_subscriptions.offer_versions "
             "(id, tenant_id, offer_id, version, charge_model_code, pricing_mode, "
@@ -198,7 +201,8 @@ def _catalog_offer(conn: Connection, tenant: uuid.UUID) -> uuid.UUID:
             "digest": "b" * 64,
         },
     )
-    conn.execute(
+    write_past_the_orm(
+        conn,
         text(
             "INSERT INTO mod_subscriptions.offer_version_prices "
             "(id, tenant_id, offer_version_id, price_key, charge_model_code, "

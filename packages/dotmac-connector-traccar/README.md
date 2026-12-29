@@ -10,6 +10,8 @@ The connector exposes four fixed capabilities:
 - `fleet.tracking.device.read.v1`
 - `fleet.tracking.position.latest.v1`
 - `fleet.tracking.position.history.v1`
+- `vehicle.tracking.positions.v1` (the history read, under Starter's own
+  contract: `dotmac_assets.tracking.positions_contract`; from 0.1.0a2)
 
 There is no arbitrary method, URL, path, query or raw-response operation. The
 only provider origin is `http://traccar:8082`; redirects are disabled. Position

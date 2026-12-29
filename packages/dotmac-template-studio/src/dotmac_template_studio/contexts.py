@@ -80,6 +80,7 @@ from dotmac_template_studio.rendering import (
     RenderRefusedError,
     check_url,
 )
+from dotmac_template_studio.typed import VARIABLE_TYPES
 
 
 class FrozenMap(Mapping):
@@ -149,6 +150,8 @@ class RenderContext:
     lists: Mapping[str, Collection[str]] = field(default_factory=dict)
     sample: Mapping[str, Any] = field(default_factory=dict)
     max_list_items: int | None = None
+    # Scalar or list-item name -> one of `typed.VARIABLE_TYPES`; unnamed is text.
+    types: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.name or not self.name.strip():
@@ -215,6 +218,24 @@ class RenderContext:
                 f"render context {self.name!r}: url variable(s) {sorted(stray)} "
                 "are neither a declared scalar nor a list item variable"
             )
+        types = dict(self.types)
+        for variable, kind in types.items():
+            if variable not in scalars | item_names:
+                raise ValueError(
+                    f"render context {self.name!r}: typed variable {variable!r} "
+                    "is not a declared scalar or list item variable"
+                )
+            if kind not in VARIABLE_TYPES:
+                raise ValueError(
+                    f"render context {self.name!r}: {variable!r} has unknown type "
+                    f"{kind!r}; use one of {VARIABLE_TYPES}"
+                )
+            if variable in url and kind != "text":
+                raise ValueError(
+                    f"render context {self.name!r}: url variable {variable!r} "
+                    "can only be text"
+                )
+        object.__setattr__(self, "types", FrozenMap(types))
         cap = self.max_list_items
         if cap is not None and (
             isinstance(cap, bool)

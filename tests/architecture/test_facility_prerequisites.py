@@ -36,6 +36,7 @@ from tests.architecture.kernel_facilities import (
     PACKAGES,
     REPO_ROOT,
     Facility,
+    _takes_a_session,
     derive_persistence_backed,
 )
 
@@ -84,7 +85,14 @@ def _kernel_facility_calls(path: Path) -> set[str]:
     how a guard earns a reputation for noise. Only `ast.Call` nodes count, so
     prose about a facility is not a call to it.
     """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return set(_calls_in(path.read_text(encoding="utf-8")))
+
+
+@cache
+def _calls_in(source: str) -> frozenset[str]:
+    """Parsed once per text and run: every case reads every package, and a file
+    that changed is another text."""
+    tree = ast.parse(source)
     root_exports = _kernel_root_reexports()
 
     # local name -> facility key, for `from ... import name [as alias]`
@@ -129,7 +137,7 @@ def _kernel_facility_calls(path: Path) -> set[str]:
                     called.add(f"{module}:{function.attr}")
                 elif function.attr in root_exports:
                     called.add(root_exports[function.attr])
-    return called
+    return frozenset(called)
 
 
 def _module_packages() -> list[Path]:
@@ -214,8 +222,17 @@ _CONSTANTS = {
     "OUTBOX_RELAY_V1": "outbox_relay.v1",
     "PLATFORM_AUDIT_LOG_V1": "platform_audit_log.v1",
     "TENANT_AUDIT_LOG_V1": "tenant_audit_log.v1",
+    "TENANT_SETTINGS_V1": "tenant_settings.v1",
+    "TENANT_SETTINGS_SECRET_ROWS_V1": "tenant_settings_secret_rows.v1",
+    "TENANT_FEATURE_FLAGS_V1": "tenant_feature_flags.v1",
     "IDENTITY_ADMIN_V1": "identity_admin.v1",
+    "ROLE_GRANT_HISTORY_V1": "role_grant_history.v1",
+    "ROLE_RIGHTS_V1": "role_rights.v1",
     "OUTBOX_TYPED_CLAIM_V1": "outbox_typed_claim.v1",
+    "APP_KEY_GUARD_V1": "app_key_guard.v1",
+    "APP_RESTORES_V1": "app_restores.v1",
+    "PLATFORM_OUTBOX_TYPED_CLAIM_V1": "platform_outbox_typed_claim.v1",
+    "OUTBOX_KEPT_FAMILIES_V1": "outbox_kept_families.v1",
     "TENANT_SCOPE_CATALOG_V1": "tenant_scope_catalog.v1",
     "MODULE_DATABASE_ROLES_V1": "module_database_roles.v1",
 }
@@ -659,3 +676,23 @@ def test_typed_worker_entry_points_are_visible_to_the_gate() -> None:
             if default is None
         }
         assert "event_types" in required
+
+
+@pytest.mark.parametrize(
+    ("signature", "takes_handle"),
+    [
+        ("def f(connection: HTTPConnection = None): ...", False),
+        ("def f(connection: starlette.requests.HTTPConnection): ...", False),
+        ("def f(connection: Connection): ...", True),
+        ("def f(db: Session): ...", True),
+        ("def f(db: sqlalchemy.engine.Connection): ...", True),
+        ("def f(a: HTTPConnection, db: Session): ...", True),
+        ("def f(c: AsyncConnection): ...", True),
+    ],
+)
+def test_only_the_exact_web_request_type_is_not_a_database_handle(
+    signature: str, takes_handle: bool
+) -> None:
+    node = ast.parse(signature).body[0]
+    assert isinstance(node, ast.FunctionDef)
+    assert _takes_a_session(node) is takes_handle

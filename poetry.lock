@@ -143,12 +143,70 @@ toml = ["tomli (>=1.1.0) ; python_version < \"3.11\""]
 yaml = ["PyYAML"]
 
 [[package]]
+name = "bcrypt"
+version = "5.1.0"
+description = "Modern password hashing for your software and your servers"
+optional = false
+python-versions = ">=3.9"
+groups = ["dev"]
+files = [
+    {file = "bcrypt-5.1.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:1257143a8f62de7662780e24ff4a982f21ac7eda32e55c534d18ceecb5054a7d"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b33999b312607c3f6a2c3bc0433627ee2cc344963ae7cebc44b498a635179c27"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:47ce523a558766795d047deae0f217264620bd2a2ea267fad4253821dbfaf698"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:088f061aa74280dae264c12aa4cc15fce2fd68cc5ffc140bc236cfbfbaf77951"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:236b3d3bfd6dba1ad0caacca18742db57b855a6c56c791c28ffe72f412b4fa2a"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-manylinux_2_31_armv7l.whl", hash = "sha256:a8f74ea738f1a972397f3a073f8036f5ea8b1dc10f60feb1b9798576256bf7ae"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-manylinux_2_34_aarch64.whl", hash = "sha256:683440259772001f822fb7fe43c9f22a4ef40f044a018923dcd40b36a782f3af"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-manylinux_2_34_x86_64.whl", hash = "sha256:ce574cba34282a0df81c6310dcbf9cc6fe161f8b5620f6166590b15471bda4e4"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:f01707635525780669cd74d9e2dd0e0cd1c31c35bcf0bd6792852aad0da86ae2"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:fc53cd712d3146ad91d9977e279fc9c953f728b7945416e33f76df8a94d54910"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-win32.whl", hash = "sha256:6af0425b0053453aa8adce6de4ececdb4f7fd42bbc0952c31ffed4267667f364"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-win_amd64.whl", hash = "sha256:05bc6d3286cead22e7d7dbeecf92b9ba083d491fb11da7ea65a3bab7ce6f76fa"},
+    {file = "bcrypt-5.1.0-cp314-cp314t-win_arm64.whl", hash = "sha256:f304b0d2fb3aa7db7ca10c8703197668e3686c51ddfd6df3a5bbe2072c3cebe4"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-macosx_11_0_arm64.whl", hash = "sha256:4f6ab4e0925b89f90e17a23ac0db458b878672b571de6f174a6071421a6907e5"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:b19ba89098191de247dba905857c4cf7f1cbac85fe830aeb47d910b49d44a1a6"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:3a6ec9d0f7252345a9eb48b6b635708171b26f20791d7ee7dc3ee958d3a3d3b0"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-manylinux_2_28_aarch64.whl", hash = "sha256:540cfbf562d7adfc01e4902994c253903d833bdad492e6e09994994f653019ed"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-manylinux_2_28_x86_64.whl", hash = "sha256:2cbd0443b01716ec6e4843a189cfad35de62d1085d199d34cc3b0edbe07a1fbb"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-manylinux_2_31_armv7l.whl", hash = "sha256:e81d3d5bf4609b108c6a47b4d0b673e009a3cb3d3262e2db3cf659ac26ed0fc5"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-manylinux_2_34_aarch64.whl", hash = "sha256:fb7b3401321344a9516bca01054cb21c053df695ddd1dfe966e77368cf758242"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-manylinux_2_34_x86_64.whl", hash = "sha256:fccf7eba8e03af36a77895b9e321aaadac745b5b265fd1a6c571ab1c584819fe"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-musllinux_1_2_aarch64.whl", hash = "sha256:94d3ea7f564708a9f8fe462efd4066c8373a111ee341f1a7ee292f37c7856fce"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-musllinux_1_2_x86_64.whl", hash = "sha256:d497c73675042f02e5efe964001a333f4a914a4dd5aede5917920d3bbfb9bfd9"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-win32.whl", hash = "sha256:ffa870f2f875386728501e8d3d3202c47bc99b8e6ce40f37adcb0e480db1cd37"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-win_amd64.whl", hash = "sha256:4342a19d6587c247ebb5a7f51d10aa55c0c629b8d7eb73cf818feb217c96d0ac"},
+    {file = "bcrypt-5.1.0-cp315-abi3.abi3t-win_arm64.whl", hash = "sha256:9bc45445e51acaf2805a2c71cc0ed49197f81ad7198a2313b41d097e0740613d"},
+    {file = "bcrypt-5.1.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:124a9bdaad305f845432112ed085e97ade92e37903b3e6e2ed5588290034eec9"},
+    {file = "bcrypt-5.1.0-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:43958e9c22d2a89d100aa9c9554e78976cea1e80fe6f08a6d14553523242e6d0"},
+    {file = "bcrypt-5.1.0-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ca3a9bbafb9481e6366c4e02f4614dfc9e2fc8fd05182c8f1c18fa0b7b54794a"},
+    {file = "bcrypt-5.1.0-cp39-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:6458880e768f574e4f19b54d45b748a2057060ec6133b2c766e01a1c0593a23c"},
+    {file = "bcrypt-5.1.0-cp39-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:516dda021fffcead050780c5cd1c80093b3ec8450f778bf897226238db444e97"},
+    {file = "bcrypt-5.1.0-cp39-abi3-manylinux_2_31_armv7l.whl", hash = "sha256:94536a823dcbd2656ff9f3b8453d4f393ac49e2634a4dade2c3e95e7bfc8cb79"},
+    {file = "bcrypt-5.1.0-cp39-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:14a693a7c6923afb74ace3a41e248bc4df472e89bd84008cd5e8f97f2bfd0138"},
+    {file = "bcrypt-5.1.0-cp39-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:af2ca94022c194383f2ce348b865b263d9da264e410333126cb3967698f2b638"},
+    {file = "bcrypt-5.1.0-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:dad6c598951f44e0810aea4e858e220271dd86eed85f1835a39c6ed7214daa37"},
+    {file = "bcrypt-5.1.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:e19a36196219cd287af428f8ad7491314c52fae576587a67a990d9127751bfbd"},
+    {file = "bcrypt-5.1.0-cp39-abi3-win32.whl", hash = "sha256:d7501b1b5b95860bd457a7ece3d6fc2b4350d14d62f12ff5f93d12dc9dafca86"},
+    {file = "bcrypt-5.1.0-cp39-abi3-win_amd64.whl", hash = "sha256:d9e79c79748f58817e1b74dcf9b6d838b6079e4b6a5065bb8a2dd8dcc4e62629"},
+    {file = "bcrypt-5.1.0-cp39-abi3-win_arm64.whl", hash = "sha256:2c192e4c1e740bd145e2bdec244ea1dfba243405c361abcfd7eaf15b2442f226"},
+    {file = "bcrypt-5.1.0-pp312-pypy312_pp80-manylinux_2_28_aarch64.whl", hash = "sha256:352350dfe9ac4923f45fadc50c5fe5563e000b3206bca722b7351fc97aaf472f"},
+    {file = "bcrypt-5.1.0-pp312-pypy312_pp80-manylinux_2_28_x86_64.whl", hash = "sha256:9cedd8db85d3d03ff0445798da4d29d31af67eb8ec993c378d43dcae994aff11"},
+    {file = "bcrypt-5.1.0-pp312-pypy312_pp80-manylinux_2_34_aarch64.whl", hash = "sha256:081f9caee97adbb235767434b2cb810538c15787eb787cca2b359e886f033491"},
+    {file = "bcrypt-5.1.0-pp312-pypy312_pp80-manylinux_2_34_x86_64.whl", hash = "sha256:b9c6d814b1996a97af85871c844cc09d9ad6263d4cb0dc0236689a0a5a8a981c"},
+    {file = "bcrypt-5.1.0.tar.gz", hash = "sha256:2af663381d5f8846b05b05b375ec6f86f6d483990f4b902e95cf287ed86a8e77"},
+]
+
+[package.extras]
+tests = ["pytest (>=3.2.1,!=3.3.0)"]
+typecheck = ["mypy"]
+
+[[package]]
 name = "certifi"
 version = "2026.6.17"
 description = "Python package for providing Mozilla's CA Bundle."
 optional = false
 python-versions = ">=3.7"
-groups = ["main", "dev"]
+groups = ["dev"]
 files = [
     {file = "certifi-2026.6.17-py3-none-any.whl", hash = "sha256:2227dcbaafe0d2f59279d1762ddddc37783ed4354594f194ffc31d20f41fc3db"},
     {file = "certifi-2026.6.17.tar.gz", hash = "sha256:024c88eeec92ca068db80f02b8b07c9cef7b9fe261d1d535abfd5abd6f6af432"},
@@ -505,28 +563,8 @@ trio = ["trio (>=0.30)"]
 wmi = ["wmi (>=1.5.1) ; platform_system == \"Windows\""]
 
 [[package]]
-name = "dotmac-access-admin"
-version = "0.1.0a1"
-description = "DotMac access administration: users, roles, grants and leaver revoke over the kernel identity tables (stateless; contract-2 surfaces)"
-optional = false
-python-versions = ">=3.11,<3.14"
-groups = ["main"]
-files = []
-develop = true
-
-[package.dependencies]
-dotmac-kernel = ">=0.1.0a111"
-fastapi = ">=0.111,<0.116"
-pydantic = ">=2.7.4,<3.0"
-sqlalchemy = "^2.0"
-
-[package.source]
-type = "directory"
-url = "packages/dotmac-access-admin"
-
-[[package]]
 name = "dotmac-accounting"
-version = "0.1.0a4"
+version = "0.1.0a5"
 description = "Tenant chart, fiscal-period and immutable balanced-ledger authority"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -535,8 +573,13 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a111"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
+
+[package.extras]
+accounting_approvals = ["dotmac-approvals (>=0.1.0a11)"]
+files = ["dotmac-files (>=0.1.0a8)"]
+totals = ["dotmac-durable-timers (>=0.1.0a6)", "dotmac-integration (>=0.1.0a23)", "dotmac-posting-contracts (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -544,7 +587,7 @@ url = "packages/dotmac-accounting"
 
 [[package]]
 name = "dotmac-ai-operations"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Provider-neutral tenant AI policy, execution evidence and advisory insights"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -553,7 +596,8 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a88"
+dotmac-durable-timers = ">=0.1.0a6"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -607,6 +651,7 @@ develop = true
 
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a56"
+fastapi = ">=0.111,<0.141"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -615,7 +660,7 @@ url = "packages/dotmac-application-directory"
 
 [[package]]
 name = "dotmac-approvals"
-version = "0.1.0a10"
+version = "0.1.0a11"
 description = "DotMac dual-plane approval policy revisions, content-bound requests and decisions"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -624,8 +669,12 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a100"
+dotmac-kernel = ">=0.1.0a115"
+fastapi = ">=0.111,<0.141"
 sqlalchemy = "^2.0"
+
+[package.extras]
+reminders = ["dotmac-template-studio (>=0.2.0a5)"]
 
 [package.source]
 type = "directory"
@@ -643,7 +692,15 @@ develop = true
 
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a83"
+dotmac-party = ">=0.1.0a2"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 sqlalchemy = "^2.0"
+
+[package.extras]
+assets-billing = ["dotmac-billing"]
+assets-escalations = ["dotmac-operational-escalations (>=0.1.0a2)"]
+assets-tracking = ["dotmac-integration (>=0.1.0a23)", "dotmac-positioning (>=0.2.0a2)"]
+reminders = ["dotmac-template-studio (>=0.2.0a5)"]
 
 [package.source]
 type = "directory"
@@ -660,7 +717,6 @@ files = []
 develop = true
 
 [package.dependencies]
-httpx = ">=0.27,<0.29"
 pyjwt = {version = ">=2.13,<3.0", extras = ["crypto"]}
 
 [package.source]
@@ -678,8 +734,14 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+
+[package.extras]
+banking-reporting = ["dotmac-reporting (>=0.1.0a1)"]
+feeds = ["dotmac-integration (>=0.1.0a23)"]
+imports = ["dotmac-imports (>=0.1.0a1)"]
+told = ["dotmac-durable-timers (>=0.1.0a6)"]
 
 [package.source]
 type = "directory"
@@ -699,7 +761,13 @@ develop = true
 alembic = ">=1.13"
 cryptography = ">=42"
 dotmac-kernel = ">=0.1.0a105"
+dotmac-posting-contracts = ">=0.1.0a1"
 sqlalchemy = "^2.0"
+
+[package.extras]
+billing-approvals = ["dotmac-approvals (>=0.1.0a11)"]
+billing-customers = ["dotmac-customers (>=0.1.0a5)"]
+papers = ["dotmac-customers (>=0.1.0a5)", "dotmac-document-rendering (>=0.1.0a2)", "dotmac-template-studio (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -716,7 +784,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a77"
+dotmac-kernel = ">=0.1.0a113"
 dotmac-ui = ">=0.1.0a7"
 sqlalchemy = "^2.0"
 
@@ -735,8 +803,17 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-durable-timers = ">=0.1.0a1"
 dotmac-kernel = ">=0.1.0a73"
+dotmac-party = ">=0.1.0a2"
+dotmac-template-studio = ">=0.2.0a5"
+dotmac-ui = ">=0.1.0a7"
 sqlalchemy = "^2.0"
+
+[package.extras]
+campaigns-approvals = ["dotmac-approvals (>=0.1.0a11)"]
+campaigns-customers = ["dotmac-customers (>=0.1.0a5)"]
+campaigns-forms = ["dotmac-forms (>=0.2.0a1)"]
 
 [package.source]
 type = "directory"
@@ -756,6 +833,12 @@ develop = true
 dotmac-kernel = ">=0.1.0a89"
 sqlalchemy = "^2.0"
 
+[package.extras]
+collections-billing = ["dotmac-billing (>=0.1.0a16)"]
+collections-billing-customers = ["dotmac-billing (>=0.1.0a16)"]
+collections-billing-portal = ["dotmac-billing (>=0.1.0a16)", "dotmac-money-flows (>=0.1.0a5)"]
+collections-payments = ["dotmac-payments (>=0.1.0a1)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-collections"
@@ -771,8 +854,13 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a100"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
+
+[package.extras]
+commercial-agreements-customers = ["dotmac-customers (>=0.1.0a5)", "dotmac-party (>=0.1.0a2)"]
+commercial-agreements-dates = ["dotmac-customers (>=0.1.0a5)", "dotmac-party (>=0.1.0a2)"]
+screens = ["dotmac-template-studio (>=0.2.0a6)"]
 
 [package.source]
 type = "directory"
@@ -790,7 +878,12 @@ develop = true
 
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a88"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 sqlalchemy = "^2.0"
+
+[package.extras]
+sending = ["dotmac-template-studio (>=0.2.0a5)"]
 
 [package.source]
 type = "directory"
@@ -815,6 +908,60 @@ type = "directory"
 url = "packages/dotmac-config-layers"
 
 [[package]]
+name = "dotmac-connector-app-feed"
+version = "0.1.0a2"
+description = "Dotmac Integrator connector that reads another Dotmac application's change list"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-app-feed"
+
+[[package]]
+name = "dotmac-connector-currency-api"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for daily exchange rates from currency-api"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-currency-api"
+
+[[package]]
+name = "dotmac-connector-fcm"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for push messages through Firebase"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+pyjwt = {version = ">=2.13,<3", extras = ["crypto"]}
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-fcm"
+
+[[package]]
 name = "dotmac-connector-flutterwave"
 version = "0.1.0a3"
 description = "Flutterwave API v4 settlement ingress and reconciliation connector"
@@ -834,7 +981,7 @@ url = "packages/dotmac-connector-flutterwave"
 
 [[package]]
 name = "dotmac-connector-freeradius"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "FreeRADIUS SQL projection, observation polling and CoA connector"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -852,8 +999,44 @@ type = "directory"
 url = "packages/dotmac-connector-freeradius"
 
 [[package]]
-name = "dotmac-connector-linkedin"
+name = "dotmac-connector-genieacs"
 version = "0.1.0a1"
+description = "Dotmac Integrator connector for a GenieACS TR-069 server"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a20"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-genieacs"
+
+[[package]]
+name = "dotmac-connector-google"
+version = "0.1.0a1"
+description = "Dotmac Integrator connectors for Google Ads and a Google Business profile"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-google"
+
+[[package]]
+name = "dotmac-connector-linkedin"
+version = "0.1.0a2"
 description = "Dotmac Integrator connector for LinkedIn webhook observations"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -862,15 +1045,52 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-integration = ">=0.1.0a11"
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
 
 [package.source]
 type = "directory"
 url = "packages/dotmac-connector-linkedin"
 
 [[package]]
+name = "dotmac-connector-mailcow"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for mailboxes on a Mailcow server"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-mailcow"
+
+[[package]]
+name = "dotmac-connector-map-tiles"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for map background tiles"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-map-tiles"
+
+[[package]]
 name = "dotmac-connector-meta-social"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Facebook and Instagram ingress and delivery connector for Dotmac Integrator"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -879,12 +1099,30 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-integration = ">=0.1.0a14"
+dotmac-integration = ">=0.1.0a23"
 httpx = ">=0.27,<1.0"
 
 [package.source]
 type = "directory"
 url = "packages/dotmac-connector-meta-social"
+
+[[package]]
+name = "dotmac-connector-model"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for a language model (chat completions)"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-model"
 
 [[package]]
 name = "dotmac-connector-mono"
@@ -922,8 +1160,45 @@ type = "directory"
 url = "packages/dotmac-connector-nira"
 
 [[package]]
+name = "dotmac-connector-oidc"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for outside sign-in (OpenID Connect)"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-oidc"
+
+[[package]]
+name = "dotmac-connector-olt-cli"
+version = "0.1.0a1"
+description = "DotMac OLT CLI connector for the integration plane: fixed reads over SSH"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-device-cli = ">=0.1.0a2"
+dotmac-integration = ">=0.1.0a23"
+paramiko = ">=3.4,<4"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-olt-cli"
+
+[[package]]
 name = "dotmac-connector-paystack"
-version = "0.1.0a3"
+version = "0.1.0a4"
 description = "Paystack settlement ingress and reconciliation connector"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -932,7 +1207,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-integration = ">=0.1.0a14"
+dotmac-integration = ">=0.1.0a23"
 httpx = ">=0.27,<1.0"
 
 [package.source]
@@ -958,8 +1233,64 @@ type = "directory"
 url = "packages/dotmac-connector-remita"
 
 [[package]]
-name = "dotmac-connector-smtp"
+name = "dotmac-connector-routeros"
 version = "0.1.0a1"
+description = "DotMac RouterOS connector for the integration plane: typed reads and owned rows"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a20"
+paramiko = ">=3.4,<4"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-routeros"
+
+[[package]]
+name = "dotmac-connector-s3"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for S3-compatible file storage"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+minio = ">=7.2,<8.0"
+urllib3 = ">=2.0,<3.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-s3"
+
+[[package]]
+name = "dotmac-connector-sentry"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for error reports (Sentry-compatible)"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+sentry-sdk = ">=2.0,<3.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-sentry"
+
+[[package]]
+name = "dotmac-connector-smtp"
+version = "0.1.0a2"
 description = "Dotmac Integrator delivery connector for SMTP submission: STARTTLS with hostname verification, operator-bound network target, classified outcomes"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -973,6 +1304,24 @@ dotmac-integration = ">=0.1.0a20"
 [package.source]
 type = "directory"
 url = "packages/dotmac-connector-smtp"
+
+[[package]]
+name = "dotmac-connector-snmp"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector that reads switches, radios and power units over SNMP"
+optional = false
+python-versions = ">=3.11.5,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+pysnmp = ">=7.1,<8"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-snmp"
 
 [[package]]
 name = "dotmac-connector-sub-accounting"
@@ -994,7 +1343,7 @@ url = "packages/dotmac-connector-sub-accounting"
 
 [[package]]
 name = "dotmac-connector-traccar"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Dotmac Integrator request connector for Traccar fleet telemetry"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1009,6 +1358,58 @@ httpx = ">=0.27,<1.0"
 [package.source]
 type = "directory"
 url = "packages/dotmac-connector-traccar"
+
+[[package]]
+name = "dotmac-connector-twilio"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for sending SMS through Twilio"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+httpx = ">=0.27,<1.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-twilio"
+
+[[package]]
+name = "dotmac-connector-webchat"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector for the website chat window"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-webchat"
+
+[[package]]
+name = "dotmac-connector-webhook"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector that tells an outside address about events"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["dev"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-integration = ">=0.1.0a23"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-connector-webhook"
 
 [[package]]
 name = "dotmac-connector-whatsapp"
@@ -1042,13 +1443,16 @@ develop = true
 dotmac-kernel = ">=0.1.0a81"
 sqlalchemy = "^2.0"
 
+[package.extras]
+content-approvals = ["dotmac-approvals (>=0.1.0a11)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-content"
 
 [[package]]
 name = "dotmac-customers"
-version = "0.1.0a3"
+version = "0.1.0a5"
 description = "Tenant customer accounts, profiles, and party references"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1057,8 +1461,15 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a98"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-party = ">=0.1.0a2"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141"
 sqlalchemy = "^2.0"
+
+[package.extras]
+customers-point-lookup = ["dotmac-integration (>=0.1.0a23)"]
+customers-visit-places = ["dotmac-work-orders (>=0.1.0a2)"]
 
 [package.source]
 type = "directory"
@@ -1085,7 +1496,7 @@ url = "packages/dotmac-delivery-resend"
 [[package]]
 name = "dotmac-deploy-agent"
 version = "0.1.0a1"
-description = "Product-neutral outbound deploy launcher: signed fetch, lease, governed image transfer, params and secret_id delivery, then launch Foundation and return an observation. Launch only; it decides nothing."
+description = "Product-neutral server agent: fetch signed orders, check them, run the deploy engine and report. It decides nothing."
 optional = false
 python-versions = ">=3.11,<3.14"
 groups = ["dev"]
@@ -1101,8 +1512,8 @@ url = "packages/dotmac-deploy-agent"
 
 [[package]]
 name = "dotmac-deployment-control"
-version = "0.1.0a2"
-description = "DotMac Deployment Control — desired deployment intent, immutable plans, approval-gated rollouts, authenticated target acknowledgements and drift reconciliation for licensed deployments (ADR-0057 § 3)"
+version = "0.1.0a17+dev"
+description = "DotMac Deployment Control — environments, servers, numbered deployments and their history (ADR-0057 § 3)"
 optional = false
 python-versions = ">=3.11,<3.14"
 groups = ["main"]
@@ -1110,7 +1521,8 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a77"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-ui = ">=0.1.0a9"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1133,11 +1545,11 @@ url = "packages/dotmac-deployment-foundation"
 
 [[package]]
 name = "dotmac-device-cli"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Stateless device CLI knowledge and dialogue logic (capability profiles, prompt/pager/confirmation state machine, response classification, parsers, limiter policy). No transport, credentials or I/O."
 optional = false
 python-versions = ">=3.11,<3.14"
-groups = ["main"]
+groups = ["main", "dev"]
 files = []
 develop = true
 
@@ -1156,8 +1568,15 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a103"
+dotmac-kernel = ">=0.1.0a113"
+pillow = ">=10"
 pypdf = ">=6.19.0,<7"
+sqlalchemy = "^2.0"
+
+[package.extras]
+document-rendering-files = ["dotmac-files (>=0.1.0a8)"]
+document-rendering-keeping = ["dotmac-files (>=0.1.0a8)", "dotmac-records (>=0.1.0a2)"]
+pdf = ["weasyprint (>=70,<71)"]
 
 [package.source]
 type = "directory"
@@ -1177,23 +1596,27 @@ develop = true
 dotmac-kernel = ">=0.1.0a85"
 sqlalchemy = "^2.0"
 
+[package.extras]
+letters = ["dotmac-template-studio (>=0.2.0a5)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-documents"
 
 [[package]]
 name = "dotmac-durable-timers"
-version = "0.1.0a5"
+version = "0.1.0a6"
 description = "DotMac dual-plane durable timer identity and generation lifecycle"
 optional = false
 python-versions = ">=3.11,<3.14"
-groups = ["main"]
+groups = ["main", "dev"]
 files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a111"
-fastapi = ">=0.111,<0.141"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1202,7 +1625,7 @@ url = "packages/dotmac-durable-timers"
 
 [[package]]
 name = "dotmac-entitlement-allocation"
-version = "0.1.0a7"
+version = "0.1.0a7+dev"
 description = "DotMac Entitlement Allocation — an immutable projection of what an activated contract entitles, validated against the product's manifest-declared capability catalogue (ADR-0006 M4)"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1211,8 +1634,11 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a100"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
+
+[package.extras]
+entitlement-allocation-customers-had = ["dotmac-customers (>=0.1.0a5)"]
 
 [package.source]
 type = "directory"
@@ -1229,8 +1655,21 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a103"
+dotmac-approvals = ">=0.1.0a11"
+dotmac-files = ">=0.1.0a8"
+dotmac-kernel = ">=0.1.0a106"
+dotmac-numbering = ">=0.1.0a8"
+dotmac-party = ">=0.1.0a2"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+python-multipart = ">=0.0.9"
 sqlalchemy = "^2.0"
+
+[package.extras]
+bank = ["dotmac-banking (>=0.1.0a1)"]
+notices = ["dotmac-template-studio"]
+statements = ["dotmac-imports (>=0.1.0a1)"]
+tax-register = ["dotmac-tax (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -1247,8 +1686,11 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a83"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+
+[package.extras]
+fiber-plant-approvals = ["dotmac-approvals (>=0.1.0a11)"]
 
 [package.source]
 type = "directory"
@@ -1265,30 +1707,18 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a98"
+dotmac-kernel = ">=0.1.0a115"
+fastapi = ">=0.111,<0.141"
+pillow = ">=10"
 sqlalchemy = "^2.0"
+
+[package.extras]
+files-bin = ["dotmac-records (>=0.1.0a2)"]
+files-connected = ["dotmac-integration (>=0.1.0a23)"]
 
 [package.source]
 type = "directory"
 url = "packages/dotmac-files"
-
-[[package]]
-name = "dotmac-finance"
-version = "0.2.0a1"
-description = "Tenant fixed-asset books, depreciation and immutable accounting consequences"
-optional = false
-python-versions = ">=3.11,<3.14"
-groups = ["main"]
-files = []
-develop = true
-
-[package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
-sqlalchemy = "^2.0"
-
-[package.source]
-type = "directory"
-url = "packages/dotmac-finance"
 
 [[package]]
 name = "dotmac-forms"
@@ -1302,6 +1732,9 @@ develop = true
 
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a88"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+python-multipart = ">=0.0.9"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1319,7 +1752,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a106"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1355,8 +1788,14 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a56"
+dotmac-files = ">=0.1.0a8"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a10"
 sqlalchemy = "^2.0"
+
+[package.extras]
+imports-standard-host = ["dotmac-durable-timers (>=0.1.0a6)"]
+xls = ["xlrd (>=2.0.1,<2.1)"]
 
 [package.source]
 type = "directory"
@@ -1373,8 +1812,17 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+
+[package.extras]
+channels = ["dotmac-integration (>=0.1.0a23)"]
+inbox-customers = ["dotmac-customers (>=0.1.0a5)"]
+inbox-escalations = ["dotmac-operational-escalations (>=0.1.0a2)"]
+inbox-portal = ["dotmac-files (>=0.1.0a8)", "dotmac-portal (>=0.1.0a1)"]
+inbox-tickets = ["dotmac-files (>=0.1.0a8)", "dotmac-ticketing (>=0.1.0a5)"]
+web-chat = ["dotmac-integration (>=0.1.0a23)"]
+web-chat-mail = ["dotmac-files (>=0.1.0a8)", "dotmac-party (>=0.1.0a2)", "dotmac-records (>=0.1.0a2)", "dotmac-template-studio (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -1391,8 +1839,14 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a91"
+dotmac-inbox = ">=0.1.0a1"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-template-studio = ">=0.1.0a1"
 sqlalchemy = "^2.0"
+
+[package.extras]
+inbox-operations-departments = ["dotmac-people (>=0.1.0a1)"]
+workforce-inbox = ["dotmac-workforce (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -1400,7 +1854,7 @@ url = "packages/dotmac-inbox-operations"
 
 [[package]]
 name = "dotmac-integration"
-version = "0.1.0a22"
+version = "0.1.0a23"
 description = "DotMac Integration — the external connector control plane: installations, immutable configuration revisions, capability bindings, secret references and a versioned connector SPI (ADR-0024)"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1409,9 +1863,16 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a98"
+dotmac-durable-timers = ">=0.1.0a6"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141"
 jsonschema = ">=4.23,<5.0"
 sqlalchemy = "^2.0"
+
+[package.extras]
+integration-publishing = ["dotmac-publishing (>=0.1.0a1)"]
+sign-in = ["dotmac-auth-oidc (>=0.1.0a2)"]
 
 [package.source]
 type = "directory"
@@ -1419,7 +1880,7 @@ url = "packages/dotmac-integration"
 
 [[package]]
 name = "dotmac-inventory"
-version = "0.2.0a1"
+version = "0.3.0a1"
 description = "Dotmac Inventory — tenant-local stock ledger, reservations, traceability, and valuation"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1428,8 +1889,11 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a83"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+
+[package.extras]
+notices = ["dotmac-template-studio (>=0.2.0a5)"]
 
 [package.source]
 type = "directory"
@@ -1449,13 +1913,16 @@ develop = true
 dotmac-kernel = ">=0.1.0a98"
 sqlalchemy = "^2.0"
 
+[package.extras]
+ipam-customer-search = ["dotmac-customers (>=0.1.0a5)", "dotmac-services (>=0.1.0a1)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-ipam"
 
 [[package]]
 name = "dotmac-kernel"
-version = "0.1.0a112"
+version = "0.1.0a115+dev"
 description = "DotMac platform kernel — multi-tenant FastAPI foundation (config, RLS db, identity/tenancy models, security, platform auth, middleware, settings, features registry, audit)"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1464,17 +1931,21 @@ files = []
 develop = true
 
 [package.dependencies]
+anyio = ">=4.0,<5.0"
 argon2-cffi = "^25.1.0"
-fastapi = ">=0.111,<0.141"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 jinja2 = "^3.1"
 pydantic = {version = ">=2.7.4,<3.0", extras = ["email"]}
 pydantic-settings = ">=2.2,<3.0"
 sqlalchemy = "^2.0"
 
 [package.extras]
+errors = ["sentry-sdk (>=2.0,<3.0)"]
 licensing = ["cryptography (>=42)"]
+metrics = ["prometheus-client (>=0.20)"]
 settings-crypto = ["cryptography (>=42)"]
 testing = ["httpx (>=0.27,<0.28)"]
+tracing = ["opentelemetry-exporter-otlp-proto-http (>=1.28,<2.0)", "opentelemetry-instrumentation-celery (>=0.49b0)", "opentelemetry-instrumentation-fastapi (>=0.49b0)", "opentelemetry-sdk (>=1.28,<2.0)"]
 
 [package.source]
 type = "directory"
@@ -1482,7 +1953,7 @@ url = "packages/dotmac-kernel"
 
 [[package]]
 name = "dotmac-learning"
-version = "0.1.0a6"
+version = "0.1.0a6+dev"
 description = "Reusable tenant learning results, progress, completion and certificates"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1491,7 +1962,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a106"
+dotmac-kernel = ">=0.1.0a113"
 pydantic = "^2.9"
 sqlalchemy = "^2.0"
 
@@ -1510,7 +1981,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a100"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1547,11 +2018,16 @@ develop = true
 
 [package.dependencies]
 dotmac-billing = ">=0.1.0a16"
-dotmac-collections = ">=0.1.0a3"
+dotmac-durable-timers = ">=0.1.0a6"
 dotmac-kernel = ">=0.1.0a110"
 dotmac-payments = ">=0.1.0a4"
-dotmac-service-access-policy = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+
+[package.extras]
+money-flows-banking = ["dotmac-banking (>=0.1.0a1)"]
+money-flows-customers = ["dotmac-customers (>=0.1.0a5)"]
+money-flows-tax = ["dotmac-tax (>=0.1.0a7)"]
+providers = ["dotmac-integration (>=0.1.0a23)"]
 
 [package.source]
 type = "directory"
@@ -1559,7 +2035,7 @@ url = "packages/dotmac-money-flows"
 
 [[package]]
 name = "dotmac-network-access"
-version = "0.1.0a1"
+version = "0.1.0a3"
 description = "Tenant provider-neutral access projection, authentication/accounting fact and session owner"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1571,13 +2047,16 @@ develop = true
 dotmac-kernel = ">=0.1.0a83"
 sqlalchemy = "^2.0"
 
+[package.extras]
+network-access-customer-search = ["dotmac-customers (>=0.1.0a5)", "dotmac-services (>=0.1.0a1)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-network-access"
 
 [[package]]
 name = "dotmac-network-assurance"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Tenant network incident, impact, maintenance and SLA-evidence owner"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1587,7 +2066,12 @@ develop = true
 
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a83"
+dotmac-template-studio = ">=0.2.0a5"
 sqlalchemy = "^2.0"
+
+[package.extras]
+network-assurance-tickets = ["dotmac-ticketing (>=0.1.0a5)"]
+network-assurance-visits = ["dotmac-work-orders (>=0.1.0a2)"]
 
 [package.source]
 type = "directory"
@@ -1606,6 +2090,9 @@ develop = true
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a83"
 sqlalchemy = "^2.0"
+
+[package.extras]
+network-control-sending = ["dotmac-integration (>=0.1.0a23)"]
 
 [package.source]
 type = "directory"
@@ -1643,6 +2130,9 @@ develop = true
 dotmac-kernel = ">=0.1.0a83"
 sqlalchemy = "^2.0"
 
+[package.extras]
+network-observability-telling = ["dotmac-operational-escalations (>=0.1.0a2)", "dotmac-template-studio (>=0.1.0a1)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-network-observability"
@@ -1658,7 +2148,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a83"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1667,7 +2157,7 @@ url = "packages/dotmac-network-topology"
 
 [[package]]
 name = "dotmac-numbering"
-version = "0.1.0a4"
+version = "0.1.0a8"
 description = "DotMac dual-plane document-series allocation with immutable receipts"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1676,7 +2166,10 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a98"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+python-multipart = ">=0.0.9"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1685,7 +2178,7 @@ url = "packages/dotmac-numbering"
 
 [[package]]
 name = "dotmac-operational-escalations"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Versioned operational escalation policy, instances and acknowledgement"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1694,7 +2187,11 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a91"
+dotmac-kernel = ">=0.1.0a98"
+dotmac-template-studio = ">=0.1.0a1"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+python-multipart = ">=0.0.9"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1703,7 +2200,7 @@ url = "packages/dotmac-operational-escalations"
 
 [[package]]
 name = "dotmac-party"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Tenant Party roles, relationships, memberships, and reachability evidence"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1715,13 +2212,16 @@ develop = true
 dotmac-kernel = ">=0.1.0a85"
 sqlalchemy = "^2.0"
 
+[package.extras]
+party-identity-check = ["dotmac-integration (>=0.1.0a23)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-party"
 
 [[package]]
 name = "dotmac-payables"
-version = "0.1.0a7"
+version = "0.2.0a1"
 description = "Tenant supplier-liability and payment-obligation authority"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1730,8 +2230,20 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-approvals = ">=0.1.0a11"
+dotmac-banking = ">=0.1.0a1"
 dotmac-kernel = ">=0.1.0a103"
+dotmac-party = ">=0.1.0a2"
+dotmac-tax = ">=0.1.0a1"
 sqlalchemy = "^2.0"
+
+[package.extras]
+notices = ["dotmac-template-studio (>=0.2.0a5)"]
+payables-contractor-answers = ["dotmac-integration (>=0.1.0a23)"]
+payables-contractor-work = ["dotmac-integration (>=0.1.0a23)"]
+payables-feed = ["dotmac-integration (>=0.1.0a23)"]
+payables-imports = ["dotmac-imports (>=0.1.0a1)"]
+payables-procurement = ["dotmac-procurement"]
 
 [package.source]
 type = "directory"
@@ -1751,13 +2263,16 @@ develop = true
 dotmac-kernel = ">=0.1.0a91"
 sqlalchemy = "^2.0"
 
+[package.extras]
+payments-integration = ["dotmac-integration (>=0.1.0a23)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-payments"
 
 [[package]]
 name = "dotmac-payroll"
-version = "0.1.0a7"
+version = "0.1.0a9"
 description = "Composable data-driven payroll-calculation and employee-liability owner"
 optional = false
 python-versions = ">=3.12,<3.14"
@@ -1766,8 +2281,14 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-durable-timers = ">=0.1.0a6"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+
+[package.extras]
+bank = ["dotmac-banking (>=0.1.0a1)", "dotmac-integration (>=0.1.0a23)"]
+documents = ["dotmac-document-rendering (>=0.1.0a2)"]
+staff = ["dotmac-party (>=0.1.0a2)", "dotmac-people (>=0.1.0a3)"]
 
 [package.source]
 type = "directory"
@@ -1775,7 +2296,7 @@ url = "packages/dotmac-payroll"
 
 [[package]]
 name = "dotmac-people"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Tenant employment directory, positions, and temporal reporting resolution"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1784,12 +2305,47 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a98"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a9"
+fastapi = ">=0.111"
 sqlalchemy = "^2.0"
+
+[package.extras]
+managers = ["dotmac-approvals (>=0.1.0a11)"]
+papers = ["dotmac-document-rendering (>=0.1.0a2)", "dotmac-template-studio (>=0.2.0a6)"]
+people-assets = ["dotmac-assets (>=0.1.0a1)"]
+people-duties = ["dotmac-compliance-reporting (>=0.1.0a1)"]
+people-learning = ["dotmac-learning (>=0.1.0a6)"]
+people-mailbox = ["dotmac-integration (>=0.1.0a23)", "dotmac-party (>=0.1.0a2)"]
+people-party-link = ["dotmac-party (>=0.1.0a2)"]
+people-ticketing = ["dotmac-ticketing (>=0.1.0a5)"]
+people-work-orders = ["dotmac-work-orders (>=0.1.0a2)"]
+people-workforce = ["dotmac-workforce (>=0.1.0a1)"]
+staff-people = ["dotmac-staff-workspace (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
 url = "packages/dotmac-people"
+
+[[package]]
+name = "dotmac-performance"
+version = "0.1.0a1"
+description = "Dotmac Performance — goals, appraisals, improvement plans, scorecards and weekly meeting reports for staff"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-kernel = ">=0.1.0a115"
+dotmac-party = ">=0.1.0a2"
+dotmac-people = ">=0.1.0a3"
+sqlalchemy = "^2.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-performance"
 
 [[package]]
 name = "dotmac-platform-health"
@@ -1820,12 +2376,34 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a83"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+
+[package.extras]
+pon-access-customer-search = ["dotmac-customers (>=0.1.0a5)", "dotmac-services (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
 url = "packages/dotmac-pon-access"
+
+[[package]]
+name = "dotmac-portal"
+version = "0.1.0a1"
+description = "One portal for audiences besides staff: menu, start page, own records and details"
+optional = false
+python-versions = ">=3.12,<3.14"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a9"
+sqlalchemy = "^2.0"
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-portal"
 
 [[package]]
 name = "dotmac-positioning"
@@ -1846,6 +2424,20 @@ type = "directory"
 url = "packages/dotmac-positioning"
 
 [[package]]
+name = "dotmac-posting-contracts"
+version = "0.1.0a1"
+description = "Posting role definitions and daily total words, as data two applications read the same way"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["main"]
+files = []
+develop = true
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-posting-contracts"
+
+[[package]]
 name = "dotmac-procurement"
 version = "0.1.0a1"
 description = "Tenant requisition, sourcing, award, and purchase-commitment decisions"
@@ -1856,8 +2448,13 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-party = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+
+[package.extras]
+papers = ["dotmac-document-rendering (>=0.1.0a2)", "dotmac-template-studio (>=0.2.0a5)"]
+procurement-approvals = ["dotmac-approvals (>=0.1.0a11)"]
 
 [package.source]
 type = "directory"
@@ -1865,7 +2462,7 @@ url = "packages/dotmac-procurement"
 
 [[package]]
 name = "dotmac-projects"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Dotmac Projects — tenant-scoped project, task, template, dependency, scheduling, and assignment ownership"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1874,8 +2471,17 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-party = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+
+[package.extras]
+files = ["dotmac-files (>=0.1.0a8)"]
+lists = ["dotmac-people (>=0.1.0a3)"]
+notices = ["dotmac-template-studio (>=0.2.0a5)"]
+projects-customers = ["dotmac-customers (>=0.1.0a5)"]
+projects-customers-had = ["dotmac-customers (>=0.1.0a5)"]
+projects-feed = ["dotmac-integration (>=0.1.0a23)"]
 
 [package.source]
 type = "directory"
@@ -1919,7 +2525,7 @@ url = "packages/dotmac-qualification"
 
 [[package]]
 name = "dotmac-records"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Declared-record retention, holds, preservation and disposition authority"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -1928,7 +2534,10 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+python-multipart = ">=0.0.9"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -1948,6 +2557,9 @@ develop = true
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a85"
 sqlalchemy = "^2.0"
+
+[package.extras]
+referrals-billing = ["dotmac-billing (>=0.1.0a19)", "dotmac-customers (>=0.1.0a5)", "dotmac-party (>=0.1.0a2)"]
 
 [package.source]
 type = "directory"
@@ -1982,12 +2594,37 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a88"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
 
 [package.source]
 type = "directory"
 url = "packages/dotmac-remote-access"
+
+[[package]]
+name = "dotmac-reporting"
+version = "0.1.0a1"
+description = "Tenant report definitions, stored periods and files, with optional classification and filing steps"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-durable-timers = ">=0.1.0a6"
+dotmac-files = ">=0.1.0a8"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a9"
+pydantic = ">=2.0"
+sqlalchemy = "^2.0"
+
+[package.extras]
+sending = ["dotmac-template-studio (>=0.2.0a5)"]
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-reporting"
 
 [[package]]
 name = "dotmac-reseller-management"
@@ -2000,8 +2637,15 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-customers = ">=0.1.0a5"
 dotmac-kernel = ">=0.1.0a85"
+dotmac-party = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+
+[package.extras]
+notices = ["dotmac-template-studio (>=0.1.0a1)"]
+reseller-month = ["dotmac-billing (>=0.1.0a1)", "dotmac-sales"]
+reseller-sales = ["dotmac-sales"]
 
 [package.source]
 type = "directory"
@@ -2009,7 +2653,7 @@ url = "packages/dotmac-reseller-management"
 
 [[package]]
 name = "dotmac-response-obligations"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Response-time targets, running clocks, paused time and breach observations"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2018,7 +2662,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a95"
+dotmac-kernel = ">=0.1.0a98"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -2067,8 +2711,23 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-customers = ">=0.1.0a5"
 dotmac-kernel = ">=0.1.0a88"
+dotmac-party = ">=0.1.0a2"
+dotmac-template-studio = ">=0.2.0a5"
+dotmac-ui = ">=0.1.0a7"
 sqlalchemy = "^2.0"
+
+[package.extras]
+follow-ups = ["dotmac-projects (>=0.1.0a1)"]
+papers = ["dotmac-document-rendering (>=0.1.0a2)"]
+people-sales = ["dotmac-people (>=0.1.0a3)"]
+projects-sale-customer = ["dotmac-projects (>=0.1.0a1)"]
+public-forms = ["dotmac-forms (>=0.1.0a1)"]
+sales-lead-forms = ["dotmac-integration (>=0.1.0a23)"]
+sales-pay-link = ["dotmac-billing (>=0.1.0a1)", "dotmac-money-flows (>=0.1.0a1)", "dotmac-payments (>=0.1.0a1)"]
+sales-signing = ["dotmac-commercial-agreements", "dotmac-document-rendering (>=0.1.0a2)"]
+work-orders-sale-customer = ["dotmac-work-orders (>=0.1.0a2)"]
 
 [package.source]
 type = "directory"
@@ -2076,7 +2735,7 @@ url = "packages/dotmac-sales"
 
 [[package]]
 name = "dotmac-service-access-policy"
-version = "0.1.0a2"
+version = "0.1.0a4"
 description = "Per-service desired network-access policy decisions"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2093,26 +2752,8 @@ type = "directory"
 url = "packages/dotmac-service-access-policy"
 
 [[package]]
-name = "dotmac-service-catalog"
-version = "0.1.0a1"
-description = "Technical service specifications, plan families, characteristics, and eligibility inputs"
-optional = false
-python-versions = ">=3.11,<3.14"
-groups = ["main"]
-files = []
-develop = true
-
-[package.dependencies]
-dotmac-kernel = ">=0.1.0a91"
-sqlalchemy = "^2.0"
-
-[package.source]
-type = "directory"
-url = "packages/dotmac-service-catalog"
-
-[[package]]
 name = "dotmac-service-changes"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Durable customer service-change requests and cross-domain checkpoints"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2121,8 +2762,14 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-customers = ">=0.1.0a5"
 dotmac-kernel = ">=0.1.0a91"
 sqlalchemy = "^2.0"
+
+[package.extras]
+fee = ["dotmac-money-flows (>=0.1.0a1)"]
+notices = ["dotmac-template-studio (>=0.2.0a5)"]
+service-changes-coverage = ["dotmac-sales (>=0.1.0a2)"]
 
 [package.source]
 type = "directory"
@@ -2142,13 +2789,16 @@ develop = true
 dotmac-kernel = ">=0.1.0a91"
 sqlalchemy = "^2.0"
 
+[package.extras]
+service-orders-customers-had = ["dotmac-customers (>=0.1.0a5)"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-service-orders"
 
 [[package]]
 name = "dotmac-services"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Authoritative tenant service-instance lifecycle"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2157,8 +2807,28 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-customers = ">=0.1.0a5"
 dotmac-kernel = ">=0.1.0a91"
 sqlalchemy = "^2.0"
+
+[package.extras]
+notices = ["dotmac-template-studio (>=0.1.0a1)"]
+services-addresses = ["dotmac-ipam (>=0.2.0a1)"]
+services-collection = ["dotmac-work-orders (>=0.1.0a2)"]
+services-devices = ["dotmac-pon-access (>=0.1.0a1)"]
+services-installed = ["dotmac-subscriptions (>=0.1.0a4)"]
+services-move-hold = ["dotmac-service-changes (>=0.1.0a2)"]
+services-network = ["dotmac-network-access (>=0.1.0a3)", "dotmac-network-control (>=0.1.0a1)"]
+services-network-alarms = ["dotmac-network-access (>=0.1.0a3)", "dotmac-network-control (>=0.1.0a1)"]
+services-payers = ["dotmac-billing (>=0.1.0a13)", "dotmac-subscriptions (>=0.1.0a4)", "dotmac-usage-rating (>=0.1.0a3)"]
+services-sales = ["dotmac-sales (>=0.1.0a2)", "dotmac-subscriptions (>=0.1.0a4)"]
+services-sessions = ["dotmac-network-access (>=0.1.0a3)", "dotmac-usage (>=0.1.0a3)"]
+services-sites = ["dotmac-network-inventory (>=0.1.0a1)"]
+services-speeds = ["dotmac-subscriptions (>=0.1.0a4)"]
+services-take-over = ["dotmac-subscriptions (>=0.1.0a4)"]
+services-unlinked = ["dotmac-network-access (>=0.1.0a3)"]
+services-use = ["dotmac-usage (>=0.1.0a3)", "dotmac-usage-rating (>=0.1.0a3)"]
+services-visits = ["dotmac-work-orders (>=0.1.0a2)"]
 
 [package.source]
 type = "directory"
@@ -2175,8 +2845,9 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a110"
-fastapi = ">=0.111,<0.116"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141"
 pydantic = ">=2.7.4,<3.0"
 sqlalchemy = "^2.0"
 
@@ -2203,6 +2874,30 @@ type = "directory"
 url = "packages/dotmac-sites"
 
 [[package]]
+name = "dotmac-staff-workspace"
+version = "0.1.0a1"
+description = "Staff side of an application: sign-in, users and roles, and the workspace shell, menu, search and Quick View over the kernel."
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141"
+pydantic = ">=2.7.4,<3.0"
+sqlalchemy = "^2.0"
+
+[package.extras]
+staff-workspace-feed = ["dotmac-integration (>=0.1.0a23)"]
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-staff-workspace"
+
+[[package]]
 name = "dotmac-subscriptions"
 version = "0.1.0a4"
 description = "DotMac dual-plane recurring commercial contracts and occurrences"
@@ -2213,8 +2908,18 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-customers = ">=0.1.0a5"
+dotmac-durable-timers = ">=0.1.0a6"
 dotmac-kernel = ">=0.1.0a94"
+dotmac-template-studio = ">=0.2.0a5"
 sqlalchemy = "^2.0"
+
+[package.extras]
+service-changes-add-ons = ["dotmac-service-changes (>=0.1.0a2)"]
+subscriptions-agreements = ["dotmac-commercial-agreements"]
+subscriptions-charging = ["dotmac-money-flows (>=0.1.0a5)"]
+subscriptions-dates = ["dotmac-party (>=0.1.0a2)"]
+subscriptions-handover-file = ["dotmac-imports"]
 
 [package.source]
 type = "directory"
@@ -2239,8 +2944,37 @@ type = "directory"
 url = "packages/dotmac-support-access"
 
 [[package]]
+name = "dotmac-support-flows"
+version = "0.1.0a1"
+description = "Composition of the support journey over ticketing, response obligations, escalations, surveys and workforce: no tables"
+optional = false
+python-versions = ">=3.11,<3.14"
+groups = ["main"]
+files = []
+develop = true
+
+[package.dependencies]
+dotmac-forms = ">=0.1.0a1"
+dotmac-kernel = ">=0.1.0a98"
+dotmac-operational-escalations = ">=0.1.0a2"
+dotmac-party = ">=0.1.0a2"
+dotmac-response-obligations = ">=0.1.0a2"
+dotmac-surveys = ">=0.2.0a2"
+dotmac-ticketing = ">=0.1.0a5"
+dotmac-ui = ">=0.1.0a7"
+dotmac-workforce = ">=0.1.0a1"
+sqlalchemy = "^2.0"
+
+[package.extras]
+support-flows-customers = ["dotmac-customers (>=0.1.0a5)"]
+
+[package.source]
+type = "directory"
+url = "packages/dotmac-support-flows"
+
+[[package]]
 name = "dotmac-surveys"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "Dotmac Surveys — tenant-scoped feedback definitions, invitations, responses, and aggregate evidence"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2249,8 +2983,16 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-forms = ">=0.1.0a1"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a10"
 sqlalchemy = "^2.0"
+
+[package.extras]
+surveys-groups = ["dotmac-template-studio (>=0.1.0a1)"]
+surveys-party = ["dotmac-party (>=0.1.0a2)"]
+surveys-tickets = ["dotmac-customers (>=0.1.0a5)", "dotmac-ticketing (>=0.1.0a5)"]
+surveys-visits = ["dotmac-work-orders (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -2267,8 +3009,12 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-durable-timers = ">=0.1.0a6"
 dotmac-kernel = ">=0.1.0a98"
 sqlalchemy = "^2.0"
+
+[package.extras]
+tax-customers-had = ["dotmac-customers (>=0.1.0a5)"]
 
 [package.source]
 type = "directory"
@@ -2285,7 +3031,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a106"
+dotmac-kernel = ">=0.1.0a113"
 fastapi = ">=0.111,<0.116"
 nh3 = ">=0.3.7,<0.4"
 pydantic = ">=2.7.4,<3.0"
@@ -2297,7 +3043,7 @@ url = "packages/dotmac-template-studio"
 
 [[package]]
 name = "dotmac-ticketing"
-version = "0.1.0a4"
+version = "0.1.0a5"
 description = "DotMac Ticketing — a product-neutral ticket lifecycle: closed standard status vocabulary, product-declared reasons, product-owned subject links (ADR-0006 M2)"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2307,8 +3053,19 @@ develop = true
 
 [package.dependencies]
 alembic = ">=1.13"
-dotmac-kernel = ">=0.1.0a61"
+dotmac-files = {version = ">=0.1.0a8", optional = true}
+dotmac-kernel = ">=0.1.0a113"
+dotmac-records = {version = ">=0.1.0a2", optional = true}
+dotmac-ui = {version = ">=0.1.0a10", optional = true}
+fastapi = ">=0.111,<0.141"
 sqlalchemy = "^2.0"
+
+[package.extras]
+notices = ["dotmac-customers (>=0.1.0a5)", "dotmac-template-studio (>=0.1.0a1)"]
+screens = ["dotmac-files (>=0.1.0a8)", "dotmac-records (>=0.1.0a2)", "dotmac-ui (>=0.1.0a10)"]
+ticketing-dates = ["dotmac-party (>=0.1.0a2)"]
+ticketing-portal = ["dotmac-customers (>=0.1.0a5)", "dotmac-files (>=0.1.0a8)", "dotmac-portal (>=0.1.0a1)", "dotmac-records (>=0.1.0a2)"]
+ticketing-workforce = ["dotmac-workforce (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -2316,11 +3073,11 @@ url = "packages/dotmac-ticketing"
 
 [[package]]
 name = "dotmac-ui"
-version = "0.1.0a9"
+version = "0.1.0a10"
 description = "DotMac shared UI design system — semantic design tokens and compiled, self-hosted, CSP-compatible assets (ADR-0006 U1)"
 optional = false
 python-versions = ">=3.11,<3.14"
-groups = ["main"]
+groups = ["main", "dev"]
 files = []
 develop = true
 
@@ -2330,7 +3087,7 @@ url = "packages/dotmac-ui"
 
 [[package]]
 name = "dotmac-usage"
-version = "0.1.0a1"
+version = "0.1.0a3"
 description = "Normalized usage observations, corrections, and projections"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2339,6 +3096,7 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-customers = ">=0.1.0a5"
 dotmac-kernel = ">=0.1.0a91"
 sqlalchemy = "^2.0"
 
@@ -2348,7 +3106,7 @@ url = "packages/dotmac-usage"
 
 [[package]]
 name = "dotmac-usage-rating"
-version = "0.1.0a1"
+version = "0.1.0a3"
 description = "Effective usage-rating rules and pre-tax obligations"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2357,7 +3115,10 @@ files = []
 develop = true
 
 [package.dependencies]
+dotmac-billing = ">=0.1.0a1"
+dotmac-customers = ">=0.1.0a5"
 dotmac-kernel = ">=0.1.0a91"
+dotmac-money-flows = ">=0.1.0a5"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -2375,7 +3136,7 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a86"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
 
 [package.source]
@@ -2384,7 +3145,7 @@ url = "packages/dotmac-web-analytics"
 
 [[package]]
 name = "dotmac-work-orders"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "DotMac Work Orders — tenant-scoped physical work execution, assignment, evidence and work logs"
 optional = false
 python-versions = ">=3.11,<3.14"
@@ -2393,9 +3154,17 @@ files = []
 develop = true
 
 [package.dependencies]
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-party = ">=0.1.0a2"
 pydantic = "^2.9"
 sqlalchemy = "^2.0"
+
+[package.extras]
+notices = ["dotmac-template-studio (>=0.2.0a5)"]
+work-orders-customers = ["dotmac-customers (>=0.1.0a5)"]
+work-orders-identity-papers = ["dotmac-files (>=0.1.0a8)"]
+work-orders-tickets = ["dotmac-customers (>=0.1.0a5)", "dotmac-ticketing (>=0.1.0a3)"]
+work-orders-workforce = ["dotmac-workforce (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -2415,6 +3184,9 @@ develop = true
 dotmac-kernel = ">=0.1.0a88"
 sqlalchemy = "^2.0"
 
+[package.extras]
+notices = ["dotmac-template-studio"]
+
 [package.source]
 type = "directory"
 url = "packages/dotmac-workflow-runtime"
@@ -2432,6 +3204,9 @@ develop = true
 [package.dependencies]
 dotmac-kernel = ">=0.1.0a91"
 sqlalchemy = "^2.0"
+
+[package.extras]
+workforce-notices = ["dotmac-template-studio (>=0.1.0a1)"]
 
 [package.source]
 type = "directory"
@@ -2452,6 +3227,33 @@ files = [
 [package.dependencies]
 dnspython = ">=2.0.0"
 idna = ">=2.0.0"
+
+[[package]]
+name = "et-xmlfile"
+version = "2.0.0"
+description = "An implementation of lxml.xmlfile for the standard library"
+optional = false
+python-versions = ">=3.8"
+groups = ["dev"]
+files = [
+    {file = "et_xmlfile-2.0.0-py3-none-any.whl", hash = "sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"},
+    {file = "et_xmlfile-2.0.0.tar.gz", hash = "sha256:dab3f4764309081ce75662649be815c4c9081e88f0837825f90fd28317d4da54"},
+]
+
+[[package]]
+name = "execnet"
+version = "2.1.2"
+description = "execnet: rapid multi-Python deployment"
+optional = false
+python-versions = ">=3.8"
+groups = ["dev"]
+files = [
+    {file = "execnet-2.1.2-py3-none-any.whl", hash = "sha256:67fba928dd5a544b783f6056f449e5e3931a5c378b128bc18501f7ea79e296ec"},
+    {file = "execnet-2.1.2.tar.gz", hash = "sha256:63d83bfdd9a23e35b9c6a3261412324f964c2ec8dcd8d3c6916ee9373e0befcd"},
+]
+
+[package.extras]
+testing = ["hatch", "pre-commit", "pytest", "tox"]
 
 [[package]]
 name = "fastapi"
@@ -2725,7 +3527,7 @@ version = "1.0.9"
 description = "A minimal low-level HTTP client."
 optional = false
 python-versions = ">=3.8"
-groups = ["main", "dev"]
+groups = ["dev"]
 files = [
     {file = "httpcore-1.0.9-py3-none-any.whl", hash = "sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55"},
     {file = "httpcore-1.0.9.tar.gz", hash = "sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8"},
@@ -2807,7 +3609,7 @@ version = "0.27.2"
 description = "The next generation HTTP client."
 optional = false
 python-versions = ">=3.8"
-groups = ["main", "dev"]
+groups = ["dev"]
 files = [
     {file = "httpx-0.27.2-py3-none-any.whl", hash = "sha256:7bb2708e112d8fdd7829cd4243970f0c223274051cb35ee80c03301ee29a3df0"},
     {file = "httpx-0.27.2.tar.gz", hash = "sha256:f7c2be1d2f3c3c3160d441802406b206c2b76f5947b11115e6df10c6c65e66c2"},
@@ -3204,6 +4006,25 @@ files = [
 ]
 
 [[package]]
+name = "minio"
+version = "7.2.20"
+description = "MinIO Python SDK for Amazon S3 Compatible Cloud Storage"
+optional = false
+python-versions = ">=3.9"
+groups = ["dev"]
+files = [
+    {file = "minio-7.2.20-py3-none-any.whl", hash = "sha256:eb33dd2fb80e04c3726a76b13241c6be3c4c46f8d81e1d58e757786f6501897e"},
+    {file = "minio-7.2.20.tar.gz", hash = "sha256:95898b7a023fbbfde375985aa77e2cd6a0762268db79cf886f002a9ea8e68598"},
+]
+
+[package.dependencies]
+argon2-cffi = "*"
+certifi = "*"
+pycryptodome = "*"
+typing-extensions = "*"
+urllib3 = "*"
+
+[[package]]
 name = "mypy"
 version = "1.20.2"
 description = "Optional static typing for Python"
@@ -3333,6 +4154,21 @@ files = [
 ]
 
 [[package]]
+name = "openpyxl"
+version = "3.1.5"
+description = "A Python library to read/write Excel 2010 xlsx/xlsm files"
+optional = false
+python-versions = ">=3.8"
+groups = ["dev"]
+files = [
+    {file = "openpyxl-3.1.5-py2.py3-none-any.whl", hash = "sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"},
+    {file = "openpyxl-3.1.5.tar.gz", hash = "sha256:cf0e3cf56142039133628b5acffe8ef0c12bc902d2aadd3e0fe5878dc08d1050"},
+]
+
+[package.dependencies]
+et-xmlfile = "*"
+
+[[package]]
 name = "packaging"
 version = "26.2"
 description = "Core utilities for Python packages"
@@ -3343,6 +4179,28 @@ files = [
     {file = "packaging-26.2-py3-none-any.whl", hash = "sha256:5fc45236b9446107ff2415ce77c807cee2862cb6fac22b8a73826d0693b0980e"},
     {file = "packaging-26.2.tar.gz", hash = "sha256:ff452ff5a3e828ce110190feff1178bb1f2ea2281fa2075aadb987c2fb221661"},
 ]
+
+[[package]]
+name = "paramiko"
+version = "3.5.1"
+description = "SSH2 protocol library"
+optional = false
+python-versions = ">=3.6"
+groups = ["dev"]
+files = [
+    {file = "paramiko-3.5.1-py3-none-any.whl", hash = "sha256:43b9a0501fc2b5e70680388d9346cf252cfb7d00b0667c39e80eb43a408b8f61"},
+    {file = "paramiko-3.5.1.tar.gz", hash = "sha256:b2c665bc45b2b215bd7d7f039901b14b067da00f3a11e6640995fd58f2664822"},
+]
+
+[package.dependencies]
+bcrypt = ">=3.2"
+cryptography = ">=3.3"
+pynacl = ">=1.5"
+
+[package.extras]
+all = ["gssapi (>=1.4.1) ; platform_system != \"Windows\"", "invoke (>=2.0)", "pyasn1 (>=0.1.7)", "pywin32 (>=2.1.8) ; platform_system == \"Windows\""]
+gssapi = ["gssapi (>=1.4.1) ; platform_system != \"Windows\"", "pyasn1 (>=0.1.7)", "pywin32 (>=2.1.8) ; platform_system == \"Windows\""]
+invoke = ["invoke (>=2.0)"]
 
 [[package]]
 name = "pathspec"
@@ -3360,6 +4218,107 @@ files = [
 hyperscan = ["hyperscan (>=0.7)"]
 optional = ["typing-extensions (>=4)"]
 re2 = ["google-re2 (>=1.1)"]
+
+[[package]]
+name = "pillow"
+version = "13.0.0"
+description = "Python Imaging Library (fork)"
+optional = false
+python-versions = ">=3.11"
+groups = ["main", "dev"]
+files = [
+    {file = "pillow-13.0.0-cp311-cp311-macosx_10_10_x86_64.whl", hash = "sha256:6f38f3f885a09cafc93fd667b1173a92f379e43785d635e7983c893f0da319fb"},
+    {file = "pillow-13.0.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:37290fbef0c73e2d51d594eb78fded7dc7170d1c3ad0a890269e6fd8c8c4e061"},
+    {file = "pillow-13.0.0-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:7c88c10dd432f3b39ccdafc9ed81d0c21b8fd634502574da76d1bfa4fe2c76d0"},
+    {file = "pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:a625df9a2a5597fa5e5266e01aefc82604bb85d291e3547981e863560d75da6c"},
+    {file = "pillow-13.0.0-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:10b5019883c98f1dd819ca48ffc6f33a91cee04948fe637c605f4345c7cafd6f"},
+    {file = "pillow-13.0.0-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:f391dc92a015c478745192fe4f2e120c2af2aba18d9fe0616341cbf537599806"},
+    {file = "pillow-13.0.0-cp311-cp311-win32.whl", hash = "sha256:6a0920cb55df5a4d3f6862964908078c0bd59332bdd1bcd20d14e8c70ef27cc5"},
+    {file = "pillow-13.0.0-cp311-cp311-win_amd64.whl", hash = "sha256:d7710eb676e9bb68965cb045be0d333b4c0d7f9dfbaa7fbf121385b1588683d3"},
+    {file = "pillow-13.0.0-cp311-cp311-win_arm64.whl", hash = "sha256:12fbb851cf323cc19aac3eea1df5ad17b57e91e9fe3cfd06100dba7bb8208c13"},
+    {file = "pillow-13.0.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:67c8d44ad89fa7eb88de5d6ef6199b1e03dd24974f85a67639fc8badb801fe79"},
+    {file = "pillow-13.0.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:fc481f742ccda20e9ed760b8f978dff50f2a4e9bc253ac167fb0a05b0783ef52"},
+    {file = "pillow-13.0.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d"},
+    {file = "pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca"},
+    {file = "pillow-13.0.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:4bd024d567eca931b668978d672dba914d4b8e2628e2c3073a2ad178de8a2620"},
+    {file = "pillow-13.0.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:23edf4ec4b6f4f240e8df6e4985e9ee2ced86474632433e55fb1e2548744bf40"},
+    {file = "pillow-13.0.0-cp312-cp312-win32.whl", hash = "sha256:02464da86f561f410e13b061ec37c3068a9cb557a095494157742d07b3c24a27"},
+    {file = "pillow-13.0.0-cp312-cp312-win_amd64.whl", hash = "sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b"},
+    {file = "pillow-13.0.0-cp312-cp312-win_arm64.whl", hash = "sha256:c3bc8ee0271387e0b1e3ad0ff893645990a656e79bf9c42f4f734a3642b11d51"},
+    {file = "pillow-13.0.0-cp313-cp313-ios_13_0_arm64_iphoneos.whl", hash = "sha256:e98b4f91f99b24b1da72e10621ba181f7281922384a7403094debb4199de6c00"},
+    {file = "pillow-13.0.0-cp313-cp313-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:34fb3db1149c879343861831728c243c432d4a5afc8f1878ca7612ef8de2a033"},
+    {file = "pillow-13.0.0-cp313-cp313-ios_13_0_x86_64_iphonesimulator.whl", hash = "sha256:2d50500a4a3bc6469adcdb319cf05d688b08ca3bf0f22a05339f3b25b433a599"},
+    {file = "pillow-13.0.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:ef5fe6b7db3f501c56000ba8fe7c7e1a35ca1d45824fbeb95a67daa85cff4dbe"},
+    {file = "pillow-13.0.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:f11a3c1358bb3c68012a7b1f41b223c3db9f7bfde90b481df028cfe1c3363313"},
+    {file = "pillow-13.0.0-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:19b66ca0a4d25cc0200b381ce824c7ea090db61427315e73cfb05dbf1b35c369"},
+    {file = "pillow-13.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582"},
+    {file = "pillow-13.0.0-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:a2a14cd73d5e6c927f644b0110ee81f59c4ef506259ec9183904747f2caacc81"},
+    {file = "pillow-13.0.0-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:08b826a9bf1265c76de04a42061d61ea6b109418b7826f28ff1ecdfaa26c5502"},
+    {file = "pillow-13.0.0-cp313-cp313-win32.whl", hash = "sha256:12b0fa15879fe5a9d9eebe66e4e2d74128a773b1a4448010c9c714f45e04b9d8"},
+    {file = "pillow-13.0.0-cp313-cp313-win_amd64.whl", hash = "sha256:9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42"},
+    {file = "pillow-13.0.0-cp313-cp313-win_arm64.whl", hash = "sha256:40a266371ece581e5de13b6635ef78d7487824af80561b6ca27694a88c19bc0f"},
+    {file = "pillow-13.0.0-cp314-cp314-ios_13_0_arm64_iphoneos.whl", hash = "sha256:44629d4498c9cb6b2051806155f22141df0d8a929c56134b166655232dfb2f8c"},
+    {file = "pillow-13.0.0-cp314-cp314-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:bf97ba1b5542050e9b0c74e632323b6d8136cc99d64e193abebee22fe6013c76"},
+    {file = "pillow-13.0.0-cp314-cp314-ios_13_0_x86_64_iphonesimulator.whl", hash = "sha256:aa694c49787040943570d61c9b8fc01271bd2a2cfdd55f0d896f8aecdce1a981"},
+    {file = "pillow-13.0.0-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:49c12af515073e9bf511e4ef736743bf70d531a643668722279314b937742ba4"},
+    {file = "pillow-13.0.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:d9b0a2bee3f3e03e9f29057aedb807dbf1e1d96ee1b9d0f422d9db6c8583271d"},
+    {file = "pillow-13.0.0-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:5933fcea5a5ba64c686f55c886a115cbfd92f2900460784a1e79909fdbafd7b6"},
+    {file = "pillow-13.0.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e91c2b1cbeae768c98752e67e717e283d68dae45717b41f2d91eaee648e37b7d"},
+    {file = "pillow-13.0.0-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:7f6299e494e46253d40c34653cac369412f44ca53b5f85d848d3f95b1ed0546c"},
+    {file = "pillow-13.0.0-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:f9bd7d260d986f3553518c5d723544346fa48031f8aef3265d786aeb59845bc0"},
+    {file = "pillow-13.0.0-cp314-cp314-win32.whl", hash = "sha256:2e31c4e68cffd7b1f116127626813b82fcba19edf6b940a7b0c266d6484d0055"},
+    {file = "pillow-13.0.0-cp314-cp314-win_amd64.whl", hash = "sha256:f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a"},
+    {file = "pillow-13.0.0-cp314-cp314-win_arm64.whl", hash = "sha256:a6aaa7871aebca081eb5c45f83e845bbd9712ae99fa9286dbfdcee835e63f4b4"},
+    {file = "pillow-13.0.0-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:7b999816b5850a35ada08443e6e03945f1f6488144a83afe2d37b240a552aafa"},
+    {file = "pillow-13.0.0-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:67871a13cf47275201553b536c025da777f997fa562a19eb798af4ad4b97c18f"},
+    {file = "pillow-13.0.0-cp314-cp314t-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e8ca8f69b7c77fa96dad99f8638c1fc4f1c0bed4acaa1baf7a3c31bdb80a0ab1"},
+    {file = "pillow-13.0.0-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:6bce6a29c3898191f4c9998e4d4e8f69790caeabde46e54da4bc235ce5bde683"},
+    {file = "pillow-13.0.0-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:816752a5ef76a80484c8c441c85593b7ea9304f6231fc5776ad1fbff7e773058"},
+    {file = "pillow-13.0.0-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:5bdb38ba220b61b4ec31dd1046dea6b016d3c6850a23f43ed8b58332b2fc668e"},
+    {file = "pillow-13.0.0-cp314-cp314t-win32.whl", hash = "sha256:06903aac074d00c988e77a1fc435286dc498506d4ca8d6f69df9babddf4ecc15"},
+    {file = "pillow-13.0.0-cp314-cp314t-win_amd64.whl", hash = "sha256:9a635068d9793c7f0d929f39f18b58f1bd86c236e8e7b64167b86af9232ebca0"},
+    {file = "pillow-13.0.0-cp314-cp314t-win_arm64.whl", hash = "sha256:0d1a9cf7bc6917538b20f8d06b9ab2147e542f68849e96fc58eb66bdf6acc692"},
+    {file = "pillow-13.0.0-cp315-cp315-ios_13_0_arm64_iphoneos.whl", hash = "sha256:7d5e097eabd5d4915c27ac9f6e9325bb1e01a7c94d7348b5c4451d3fc30e8521"},
+    {file = "pillow-13.0.0-cp315-cp315-ios_13_0_arm64_iphonesimulator.whl", hash = "sha256:51ebb529fc5e8abdd55302f6c3f8943037348ec2384329a3e55677f69ae2fdfc"},
+    {file = "pillow-13.0.0-cp315-cp315-ios_13_0_x86_64_iphonesimulator.whl", hash = "sha256:c87a04e7f152ee4db5dbe15f0bfa3fe628a1aeedbe66b81c43b87f52c813f9ac"},
+    {file = "pillow-13.0.0-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:20722cd5375533ad754053363a80b8fb30c79d37930a6f7228030e237ce3bd5d"},
+    {file = "pillow-13.0.0-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:04a63720f79e22fd54d897c233a68314c50ca0603360f54ce2bd5db8f0f43782"},
+    {file = "pillow-13.0.0-cp315-cp315-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4f8db54177035a2b5f717f94475b74907e12a96dc74f6d487f3966b0a4694071"},
+    {file = "pillow-13.0.0-cp315-cp315-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8f36aa77f74b14a2103622b196402c71330e4e7cf4122ee45c854e9a01e0eecf"},
+    {file = "pillow-13.0.0-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:149a1c323ba366f90b48e6f1a6db6582eb50512df374588de56fc909abc0f0f3"},
+    {file = "pillow-13.0.0-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:e892354a424b1e82a78ba16785822bdd40de06f19446a3d4a28047df1a4f8932"},
+    {file = "pillow-13.0.0-cp315-cp315-win32.whl", hash = "sha256:8e459b613cf31f8980f584387b4fe47bf08e076e288d61aa8eba1f7fd4ddbb81"},
+    {file = "pillow-13.0.0-cp315-cp315-win_amd64.whl", hash = "sha256:d4737f50d23ddd11d6685faacbb9252887dde0bc7997127757247983d74399d6"},
+    {file = "pillow-13.0.0-cp315-cp315-win_arm64.whl", hash = "sha256:2310e2adfc13c6d457d7d0f2ffdd5c56a74a317650cf765887df8d515a647ac0"},
+    {file = "pillow-13.0.0-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:21c32061a5512dc13f87cc7303e120e4d77c2f70df89a35af0e3ce246e5ac57f"},
+    {file = "pillow-13.0.0-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:1c774b9c0ba0d0b356f71530677b39028878a2cae5a93e0a13779cfd17120f88"},
+    {file = "pillow-13.0.0-cp315-cp315t-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:20822140c9a2ba9c5e42df342b0a892ab2e102fc0e3db967a133bb9ce3f898bb"},
+    {file = "pillow-13.0.0-cp315-cp315t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:ffea6b2986a797c84b6d1d27d4f43e0b83c73fc16281a930891cd237cf0d08fe"},
+    {file = "pillow-13.0.0-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:05cd2cd39055d0b9650060e4513ef4a9a0aea870083950bd046a0d6490f93a22"},
+    {file = "pillow-13.0.0-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:c6fd031333dedcad7ce3e03d244093f43504f209e86925ebdb2b868fa4037630"},
+    {file = "pillow-13.0.0-cp315-cp315t-win32.whl", hash = "sha256:c50c80e3591e5cf9a8dfa6007d4f10732f02e32263850999286e56ccd650cfb2"},
+    {file = "pillow-13.0.0-cp315-cp315t-win_amd64.whl", hash = "sha256:adb3c2124c68e480f4632d06cb7caa3b48a51678475f483b4edb1c6dee29ea43"},
+    {file = "pillow-13.0.0-cp315-cp315t-win_arm64.whl", hash = "sha256:4a25756244bdcce3b50580baadf320fa48297f0eeb8e114ba64139a40d4d0fc8"},
+    {file = "pillow-13.0.0-pp311-pypy311_pp80-macosx_10_15_x86_64.whl", hash = "sha256:405be6058e206a86fedce2f715ecc2343f94072d7925251632dffa2c05f70dca"},
+    {file = "pillow-13.0.0-pp311-pypy311_pp80-macosx_11_0_arm64.whl", hash = "sha256:b84be41387fc00db28c13c02e30d42b02d8d8f6a4a741a1aee6012ca7f1f6039"},
+    {file = "pillow-13.0.0-pp311-pypy311_pp80-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:a192360d512305fe92d3053e4f7627bbad1f7708f1f4ad38cccd9336acabe9ad"},
+    {file = "pillow-13.0.0-pp311-pypy311_pp80-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:83b37abd87b590acd8f47ca8a61f70893322b11834d36e07c2298dacad4d14d2"},
+    {file = "pillow-13.0.0-pp311-pypy311_pp80-win_amd64.whl", hash = "sha256:73ee25cf8cf8b75d5a5aeed7cb6588f5e5dbfbb0fde51707b630bbb23897645c"},
+    {file = "pillow-13.0.0-pp312-pypy312_pp80-macosx_10_15_x86_64.whl", hash = "sha256:8619685cad8efc4c38c66d3b36aad854523297c43d748b3b6f0cc03c90ba3463"},
+    {file = "pillow-13.0.0-pp312-pypy312_pp80-macosx_11_0_arm64.whl", hash = "sha256:7e91e97a929232cdb828889ee6ad0e48d7f40f4ec38818f4e4a8968b2b1af22e"},
+    {file = "pillow-13.0.0-pp312-pypy312_pp80-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:93ff9c9c3663ce23aaa5d0b6b6abac55359e2a0c06c7e30f3771829af816be63"},
+    {file = "pillow-13.0.0-pp312-pypy312_pp80-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e65dd6e75de67b2362a4fa3e16aa627595f65054dc4ec73d64680c84d592fa61"},
+    {file = "pillow-13.0.0-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:567f20f1c75897d7663830da6ea8af719e03d712b1d9ee7f813319f9ece42e5a"},
+    {file = "pillow-13.0.0.tar.gz", hash = "sha256:cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510"},
+]
+
+[package.extras]
+docs = ["furo", "olefile", "sphinx (>=8.2)", "sphinx-autobuild", "sphinx-copybutton", "sphinx-inline-tabs", "sphinxext-opengraph"]
+fpx = ["olefile"]
+mic = ["olefile"]
+test-arrow = ["arro3-compute", "arro3-core", "nanoarrow", "pyarrow"]
+tests = ["coverage (>=7.4.2)", "defusedxml", "markdown2", "olefile", "packaging", "psutil ; sys_platform == \"linux\" or sys_platform == \"darwin\"", "pytest", "pytest-cov", "pytest-timeout", "pytest-xdist", "setuptools", "trove-classifiers (>=2024.10.12)"]
+xmp = ["defusedxml"]
 
 [[package]]
 name = "platformdirs"
@@ -3407,6 +4366,23 @@ identify = ">=1.0.0"
 nodeenv = ">=0.11.1"
 pyyaml = ">=5.1"
 virtualenv = ">=20.10.0"
+
+[[package]]
+name = "prometheus-client"
+version = "0.27.0"
+description = "Python client for the Prometheus monitoring system."
+optional = false
+python-versions = ">=3.10"
+groups = ["dev"]
+files = [
+    {file = "prometheus_client-0.27.0-py3-none-any.whl", hash = "sha256:1698cdc725dec6256cc9e7080217907ac8dd6cc7fa580eefd11af72c9db10b78"},
+    {file = "prometheus_client-0.27.0.tar.gz", hash = "sha256:31d444c2b0ede36066a749b48b81cd7ef7f9243a0b3a8a13834f1dd51ffb78d0"},
+]
+
+[package.extras]
+aiohttp = ["aiohttp"]
+django = ["django"]
+twisted = ["twisted"]
 
 [[package]]
 name = "psycopg"
@@ -3500,6 +4476,18 @@ files = [
 ]
 
 [[package]]
+name = "pyasn1"
+version = "0.6.5"
+description = "Pure-Python implementation of ASN.1 types and DER/BER/CER codecs (X.208)"
+optional = false
+python-versions = ">=3.8"
+groups = ["dev"]
+files = [
+    {file = "pyasn1-0.6.5-py3-none-any.whl", hash = "sha256:4017b0fce125096b8573b39c989fdb1a4b19cf761e683398184550fea0e66587"},
+    {file = "pyasn1-0.6.5.tar.gz", hash = "sha256:6b11616a6bcf3a40e635f082bb232fa57b5e0dd7f517bd7ddd69ec3794508a47"},
+]
+
+[[package]]
 name = "pycparser"
 version = "3.0"
 description = "C parser in Python"
@@ -3511,6 +4499,50 @@ files = [
     {file = "pycparser-3.0-py3-none-any.whl", hash = "sha256:b727414169a36b7d524c1c3e31839a521725078d7b2ff038656844266160a992"},
     {file = "pycparser-3.0.tar.gz", hash = "sha256:600f49d217304a5902ac3c37e1281c9fe94e4d0489de643a9504c5cdfdfc6b29"},
 ]
+
+[[package]]
+name = "pycryptodome"
+version = "4.8.1"
+description = "Self-contained cryptographic library for Python, classical and post-quantum"
+optional = false
+python-versions = ">=3.9"
+groups = ["dev"]
+files = [
+    {file = "pycryptodome-4.8.1-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:6bc8e40465f93166b3fdfd515e35ed079f38fb6f8d940218da88a76f95dc171e"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:d953fb7a083ad8d38f44b5e522cedad5e1d78531a9776b3cc82abc114d863160"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:03818a794adf50d4590e167dafb55fc80d09f93826aa20a49088ab6457d55817"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:3aedb6fde447c1105ed693eed3a08d3db096d35961868ece50fb7270585339a9"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:a3648febe4720db52172e61362ba0a0d21e249f6b490ef55bd2494d7c0c1f1c1"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:c10cecf5eb8764a38bc9520949ff128e6c35178d3078845ed83bda753c2af51b"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-win32.whl", hash = "sha256:d97fc37106df3874ccbd6d4c5888a44be1d2af2f20120db70f4406de9efa791d"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-win_amd64.whl", hash = "sha256:db7456e5a62563625b621a9b18863d9c848735c2218b0304f2ff11916b915a6c"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-win_arm64.whl", hash = "sha256:83fd29a178024e246e3ebcde518da3f88de412131b9af92159f2afc8e2130140"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-macosx_10_9_universal2.whl", hash = "sha256:89c4b8b01b50f42c70a57ada39ebbb5538eb6d019676e5fa64d36a01509cac4a"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-macosx_10_9_x86_64.whl", hash = "sha256:11a2efbc1bf7b3d8ed32c3fc1b87ad885f7ddb431deecb4a3c4bcefe0c391ed8"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a5e2667bf8880b1acf92a762a5ce4ede5110ec49b0860f4e25e1fbbec2531030"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f71ef802f0a9bc3eecd5c0518b4794beb2e547aa5e4f674ba3c1bbb82c36d869"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a85cb34dbe5012677702928c3f46e5b05b9944200446ad8d9ae20ca288d62d5b"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:231c377d5c159d1a2f7727e22f034dabf63026f86aa541a1f9102e6d165b0c6f"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-win32.whl", hash = "sha256:1bd8a0cc943bb0a24c1b32ebc97fd68ebcfc4186f2ce8d77e026dc9a867f879c"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-win_amd64.whl", hash = "sha256:cdef5c786b1796b0d0be2e331dda2f2257f164643a708fe34235f9505d8c0e03"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-win_arm64.whl", hash = "sha256:e5ebeaac160c600567d072582f0d04de3ec2ab46909deb5ec32c1687d5d423d9"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-macosx_10_15_x86_64.whl", hash = "sha256:8a546c3de1c3ab7f4e4621139acb6680aa273a3c19b099d7d49b4dec20397d44"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:762dea822b3b2922038304a4ad7206fea86831c13bba23cca099550ece98e20c"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:33fa7d0fa5baefc56cb7e54cfdf3ab6f7a9394eb901d9fb97b0bc07f6913db52"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-win_amd64.whl", hash = "sha256:492b7839c9f5211e635ab7e80563fc0c4f181f362e1d371be5aed25a6d9ee4e9"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-macosx_10_15_x86_64.whl", hash = "sha256:4bd29a6bfdeac77566746a1aff1823bf6d11937b359c75abfed9d19dcefea2db"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:452fa450efcf29aadaa41ef0d1aca877c91716a6ffcba35b7d8c3776f36f066b"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4bd3f793c26f92e565e968e91e48c11c52f280a9ebf4821bdea2117272dd0c2b"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-win_amd64.whl", hash = "sha256:ed754bd7c93d08cb0cd2dcd0fd4429ff6f9933a82aa4a3a8c0da353f41d549bd"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-macosx_10_15_x86_64.whl", hash = "sha256:af31308c5e7c421759b953a81a8c0b5d65e4008737b37f77647ecd692ba2ae20"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b11b9aaa64280ad124367c5be2a34d0090b20524fddccc34f4fc6402716385a5"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fb442565c0c3e6b13e3af84fbdfa798e8beb66fde26db0952dea75a1aa6aa7a5"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:e06172d3c41e79c8ae8bfea4c008ad5dcd291dcba88ee72944561136be6fad62"},
+    {file = "pycryptodome-4.8.1.tar.gz", hash = "sha256:693d42605003de166ce91f4b0eaf1d952a20e32f0c1f723e73913cc9b9410d3d"},
+]
+
+[package.extras]
+test = ["pycryptodome-test-vectors", "pytest"]
 
 [[package]]
 name = "pydantic"
@@ -3713,7 +4745,7 @@ version = "2.13.0"
 description = "JSON Web Token implementation in Python"
 optional = false
 python-versions = ">=3.9"
-groups = ["main"]
+groups = ["main", "dev"]
 files = [
     {file = "pyjwt-2.13.0-py3-none-any.whl", hash = "sha256:66adcc2aff09b3f1bbd95fc1e1577df8ac8723c978552fd43304c8a290ac5728"},
     {file = "pyjwt-2.13.0.tar.gz", hash = "sha256:41571c89ca91598c79e8ef18a2d07367d4810fbbd6f637794879baf1b7703423"},
@@ -3724,6 +4756,48 @@ cryptography = {version = ">=3.4.0", optional = true, markers = "extra == \"cryp
 
 [package.extras]
 crypto = ["cryptography (>=3.4.0)"]
+
+[[package]]
+name = "pynacl"
+version = "1.6.2"
+description = "Python binding to the Networking and Cryptography (NaCl) library"
+optional = false
+python-versions = ">=3.8"
+groups = ["dev"]
+files = [
+    {file = "pynacl-1.6.2-cp314-cp314t-macosx_10_10_universal2.whl", hash = "sha256:622d7b07cc5c02c666795792931b50c91f3ce3c2649762efb1ef0d5684c81594"},
+    {file = "pynacl-1.6.2-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:d071c6a9a4c94d79eb665db4ce5cedc537faf74f2355e4d502591d850d3913c0"},
+    {file = "pynacl-1.6.2-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:fe9847ca47d287af41e82be1dd5e23023d3c31a951da134121ab02e42ac218c9"},
+    {file = "pynacl-1.6.2-cp314-cp314t-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:04316d1fc625d860b6c162fff704eb8426b1a8bcd3abacea11142cbd99a6b574"},
+    {file = "pynacl-1.6.2-cp314-cp314t-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:44081faff368d6c5553ccf55322ef2819abb40e25afaec7e740f159f74813634"},
+    {file = "pynacl-1.6.2-cp314-cp314t-manylinux_2_34_aarch64.whl", hash = "sha256:a9f9932d8d2811ce1a8ffa79dcbdf3970e7355b5c8eb0c1a881a57e7f7d96e88"},
+    {file = "pynacl-1.6.2-cp314-cp314t-manylinux_2_34_x86_64.whl", hash = "sha256:bc4a36b28dd72fb4845e5d8f9760610588a96d5a51f01d84d8c6ff9849968c14"},
+    {file = "pynacl-1.6.2-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:3bffb6d0f6becacb6526f8f42adfb5efb26337056ee0831fb9a7044d1a964444"},
+    {file = "pynacl-1.6.2-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:2fef529ef3ee487ad8113d287a593fa26f48ee3620d92ecc6f1d09ea38e0709b"},
+    {file = "pynacl-1.6.2-cp314-cp314t-win32.whl", hash = "sha256:a84bf1c20339d06dc0c85d9aea9637a24f718f375d861b2668b2f9f96fa51145"},
+    {file = "pynacl-1.6.2-cp314-cp314t-win_amd64.whl", hash = "sha256:320ef68a41c87547c91a8b58903c9caa641ab01e8512ce291085b5fe2fcb7590"},
+    {file = "pynacl-1.6.2-cp314-cp314t-win_arm64.whl", hash = "sha256:d29bfe37e20e015a7d8b23cfc8bd6aa7909c92a1b8f41ee416bbb3e79ef182b2"},
+    {file = "pynacl-1.6.2-cp38-abi3-macosx_10_10_universal2.whl", hash = "sha256:c949ea47e4206af7c8f604b8278093b674f7c79ed0d4719cc836902bf4517465"},
+    {file = "pynacl-1.6.2-cp38-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8845c0631c0be43abdd865511c41eab235e0be69c81dc66a50911594198679b0"},
+    {file = "pynacl-1.6.2-cp38-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:22de65bb9010a725b0dac248f353bb072969c94fa8d6b1f34b87d7953cf7bbe4"},
+    {file = "pynacl-1.6.2-cp38-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:46065496ab748469cdd999246d17e301b2c24ae2fdf739132e580a0e94c94a87"},
+    {file = "pynacl-1.6.2-cp38-abi3-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:8a66d6fb6ae7661c58995f9c6435bda2b1e68b54b598a6a10247bfcdadac996c"},
+    {file = "pynacl-1.6.2-cp38-abi3-manylinux_2_34_aarch64.whl", hash = "sha256:26bfcd00dcf2cf160f122186af731ae30ab120c18e8375684ec2670dccd28130"},
+    {file = "pynacl-1.6.2-cp38-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:c8a231e36ec2cab018c4ad4358c386e36eede0319a0c41fed24f840b1dac59f6"},
+    {file = "pynacl-1.6.2-cp38-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:68be3a09455743ff9505491220b64440ced8973fe930f270c8e07ccfa25b1f9e"},
+    {file = "pynacl-1.6.2-cp38-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:8b097553b380236d51ed11356c953bf8ce36a29a3e596e934ecabe76c985a577"},
+    {file = "pynacl-1.6.2-cp38-abi3-win32.whl", hash = "sha256:5811c72b473b2f38f7e2a3dc4f8642e3a3e9b5e7317266e4ced1fba85cae41aa"},
+    {file = "pynacl-1.6.2-cp38-abi3-win_amd64.whl", hash = "sha256:62985f233210dee6548c223301b6c25440852e13d59a8b81490203c3227c5ba0"},
+    {file = "pynacl-1.6.2-cp38-abi3-win_arm64.whl", hash = "sha256:834a43af110f743a754448463e8fd61259cd4ab5bbedcf70f9dabad1d28a394c"},
+    {file = "pynacl-1.6.2.tar.gz", hash = "sha256:018494d6d696ae03c7e656e5e74cdfd8ea1326962cc401bcf018f1ed8436811c"},
+]
+
+[package.dependencies]
+cffi = {version = ">=2.0.0", markers = "platform_python_implementation != \"PyPy\" and python_version >= \"3.9\""}
+
+[package.extras]
+docs = ["sphinx (<7)", "sphinx_rtd_theme"]
+tests = ["hypothesis (>=3.27.0)", "pytest (>=7.4.0)", "pytest-cov (>=2.10.1)", "pytest-xdist (>=3.5.0)"]
 
 [[package]]
 name = "pypdf"
@@ -3746,6 +4820,24 @@ fonts = ["fonttools"]
 full = ["Pillow (>=8.0.0)", "arabic-reshaper", "cryptography (>3.0)", "fonttools", "python-bidi"]
 image = ["Pillow (>=8.0.0)"]
 rtl-text = ["arabic-reshaper", "python-bidi"]
+
+[[package]]
+name = "pysnmp"
+version = "7.1.38"
+description = "A Python library for SNMP"
+optional = false
+python-versions = ">=3.11.5"
+groups = ["dev"]
+files = [
+    {file = "pysnmp-7.1.38-py3-none-any.whl", hash = "sha256:215a8351169ece2b45f26f9d46e6c91f54bcc3ff4b498e9e11c745d95e0b0d5e"},
+    {file = "pysnmp-7.1.38.tar.gz", hash = "sha256:ff70ec2f264bf267607cb041b548d1f9fa5f762a2192f73fa7dac00ddab9c081"},
+]
+
+[package.dependencies]
+pyasn1 = ">=0.6.4"
+
+[package.extras]
+dev = ["Sphinx (>=8.0.0,<9.0.0)", "bump2version (>=1.0.1)", "codecov (>=2.1.12)", "cryptography (>=50.0.1)", "doc8 (>=1.0.0)", "flake8 (>=7.0.0)", "furo (>=2023.1.1)", "jinja2 (>=3.1.6)", "pep8-naming (>=0.14.1)", "pre-commit (==2.21.0)", "pysmi (>=2.0.0)", "pytest (>=7.2.0)", "pytest-asyncio (>=0.21.1)", "pytest-codecov (>=0.4.0)", "pytest-cov (>=4.1.0)", "pytest-rerunfailures (>=12.0,<13.0)", "ruff (>=0.11.7)", "sphinx-copybutton (>=0.5.2)", "sphinx-notfound-page (>=1.0.0)", "sphinx-polyversion (>=1.0.0)", "sphinx-sitemap-lextudio (>=2.5.2)"]
 
 [[package]]
 name = "pytest"
@@ -3807,6 +4899,28 @@ pytest = ">=7"
 
 [package.extras]
 testing = ["process-tests", "pytest-xdist", "virtualenv"]
+
+[[package]]
+name = "pytest-xdist"
+version = "3.9.0"
+description = "pytest xdist plugin for distributed testing, most importantly across multiple CPUs"
+optional = false
+python-versions = ">=3.10"
+groups = ["dev"]
+files = [
+    {file = "pytest_xdist-3.9.0-py3-none-any.whl", hash = "sha256:e382b84c0dbd00d6183b03ca2e10a1f39778e0fadc9f36a50096417bbb577186"},
+    {file = "pytest_xdist-3.9.0.tar.gz", hash = "sha256:be6fc4abb8221993f209b7b10ff02a00c98c42b14cf891b917bd56910ac2d1c8"},
+]
+
+[package.dependencies]
+execnet = ">=2.1"
+pluggy = ">=1.2"
+pytest = ">=7.0.0"
+
+[package.extras]
+psutil = ["psutil (>=3.0)"]
+setproctitle = ["setproctitle"]
+testing = ["filelock"]
 
 [[package]]
 name = "python-discovery"
@@ -4129,12 +5243,76 @@ files = [
 ]
 
 [[package]]
+name = "sentry-sdk"
+version = "2.78.0"
+description = "Python client for Sentry (https://sentry.io)"
+optional = false
+python-versions = ">=3.6"
+groups = ["dev"]
+files = [
+    {file = "sentry_sdk-2.78.0-py3-none-any.whl", hash = "sha256:721a5163207c012748aae4f6fd6a176f52ac4d7aab049d34847722ee339b2a37"},
+    {file = "sentry_sdk-2.78.0.tar.gz", hash = "sha256:225c677475350236a42a8ba4207b9635728ced91030fb3becfdc111dfbd1db97"},
+]
+
+[package.dependencies]
+certifi = "*"
+urllib3 = ">=1.26.11"
+
+[package.extras]
+aiohttp = ["aiohttp (>=3.5)"]
+anthropic = ["anthropic (>=0.16)"]
+arq = ["arq (>=0.23)"]
+asyncio = ["httpcore[asyncio] (==1.*)"]
+asyncpg = ["asyncpg (>=0.23)"]
+beam = ["apache-beam (>=2.12)"]
+bottle = ["bottle (>=0.12.13)"]
+celery = ["celery (>=3)"]
+celery-redbeat = ["celery-redbeat (>=2)"]
+chalice = ["chalice (>=1.16.0)"]
+clickhouse-driver = ["clickhouse-driver (>=0.2.0)"]
+django = ["django (>=1.8)"]
+falcon = ["falcon (>=1.4)"]
+fastapi = ["fastapi (>=0.79.0)"]
+flask = ["blinker (>=1.1)", "flask (>=0.11)", "markupsafe"]
+google-genai = ["google-genai (>=1.29.0)"]
+grpcio = ["grpcio (>=1.21.1)", "protobuf (>=3.8.0)"]
+http2 = ["httpcore[http2] (==1.*)"]
+httpx = ["httpx (>=0.16.0)"]
+huey = ["huey (>=2)"]
+huggingface-hub = ["huggingface_hub (>=0.22)"]
+langchain = ["langchain (>=0.0.210)"]
+langgraph = ["langgraph (>=0.6.6)"]
+launchdarkly = ["launchdarkly-server-sdk (>=9.8.0)"]
+litellm = ["litellm (>=1.77.5,!=1.82.7,!=1.82.8,!=1.107.0)"]
+litestar = ["litestar (>=2.0.0)"]
+loguru = ["loguru (>=0.5)"]
+mcp = ["mcp (>=1.15.0)"]
+openai = ["openai (>=1.0.0)", "tiktoken (>=0.3.0)"]
+openfeature = ["openfeature-sdk (>=0.7.1)"]
+opentelemetry = ["opentelemetry-distro (>=0.35b0)"]
+opentelemetry-experimental = ["opentelemetry-distro"]
+opentelemetry-otlp = ["opentelemetry-distro[otlp] (>=0.35b0)"]
+pure-eval = ["asttokens", "executing", "pure_eval"]
+pydantic-ai = ["pydantic-ai (>=1.0.0)"]
+pymongo = ["pymongo (>=3.1)"]
+pyspark = ["pyspark (>=2.4.4)"]
+quart = ["blinker (>=1.1)", "quart (>=0.16.1)"]
+rq = ["rq (>=0.6)"]
+sanic = ["sanic (>=0.8)"]
+sqlalchemy = ["sqlalchemy (>=1.2)"]
+starlette = ["starlette (>=0.19.1)"]
+starlite = ["starlite (>=1.48)"]
+statsig = ["statsig (>=0.55.3)"]
+tornado = ["tornado (>=6)"]
+unleash = ["UnleashClient (>=6.0.1)"]
+
+[[package]]
 name = "sniffio"
 version = "1.3.1"
 description = "Sniff out which async library your code is running under"
 optional = false
 python-versions = ">=3.7"
-groups = ["main", "dev"]
+groups = ["dev"]
 files = [
     {file = "sniffio-1.3.1-py3-none-any.whl", hash = "sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2"},
     {file = "sniffio-1.3.1.tar.gz", hash = "sha256:f4324edc670a0f49750a81b895f35c3adb843cca46f0530f79fc1babb23789dc"},
@@ -4306,6 +5484,24 @@ files = [
     {file = "tzdata-2026.3-py2.py3-none-any.whl", hash = "sha256:dc096730c87af6cab1b171c9d532be840741ff5d459015e7f6947bd7d7e54931"},
     {file = "tzdata-2026.3.tar.gz", hash = "sha256:4a1518b8993086a7982523e071643f3c0e5f213e75b21318e78bcabfff9d1415"},
 ]
+
+[[package]]
+name = "urllib3"
+version = "2.8.1"
+description = "HTTP library with thread-safe connection pooling, file post, and more."
+optional = false
+python-versions = ">=3.10"
+groups = ["dev"]
+files = [
+    {file = "urllib3-2.8.1-py3-none-any.whl", hash = "sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435"},
+    {file = "urllib3-2.8.1.tar.gz", hash = "sha256:e7d3300530d62cdca7358781619e2d9ec169098e948ec0a2c5bef45b652f6b95"},
+]
+
+[package.extras]
+brotli = ["brotli (>=1.2.0) ; platform_python_implementation == \"CPython\"", "brotlicffi (>=1.2.1.0) ; platform_python_implementation != \"CPython\""]
+h2 = ["h2 (>=4,<5)"]
+socks = ["pysocks (>=1.5.6,!=1.5.7,<2.0)"]
+zstd = ["backports-zstd (>=1.0.0) ; python_version < \"3.14\""]
 
 [[package]]
 name = "uvicorn"
@@ -4655,7 +5851,36 @@ files = [
     {file = "websockets-16.1.tar.gz", hash = "sha256:299468cbe42e2b9981134c7c51d99387d8a7bf562b00183b3eec53f882846dad"},
 ]
 
+[[package]]
+name = "xlrd"
+version = "2.0.2"
+description = "Library for developers to extract data from Microsoft Excel (tm) .xls spreadsheet files"
+optional = false
+python-versions = "!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4.*,!=3.5.*,>=2.7"
+groups = ["dev"]
+files = [
+    {file = "xlrd-2.0.2-py2.py3-none-any.whl", hash = "sha256:ea762c3d29f4cca48d82df517b6d89fbce4db3107f9d78713e48cd321d5c9aa9"},
+    {file = "xlrd-2.0.2.tar.gz", hash = "sha256:08b5e25de58f21ce71dc7db3b3b8106c1fa776f3024c54e45b45b374e89234c9"},
+]
+
+[package.extras]
+build = ["twine", "wheel"]
+docs = ["sphinx"]
+test = ["pytest", "pytest-cov"]
+
+[[package]]
+name = "xlwt"
+version = "1.3.0"
+description = "Library to create spreadsheet files compatible with MS Excel 97/2000/XP/2003 XLS files, on any platform, with Python 2.6, 2.7, 3.3+"
+optional = false
+python-versions = "*"
+groups = ["dev"]
+files = [
+    {file = "xlwt-1.3.0-py2.py3-none-any.whl", hash = "sha256:a082260524678ba48a297d922cc385f58278b8aa68741596a87de01a9c628b2e"},
+    {file = "xlwt-1.3.0.tar.gz", hash = "sha256:c59912717a9b28f1a3c2a98fd60741014b06b043936dcecbc113eaaada156c88"},
+]
+
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.14"
-content-hash = "2886a3b2c794ed9b7f782b52936e71d791890797f689ef7737ce3b254c491f77"
+content-hash = "fba7e418a858b22e3aaa2e311dac0d7050770136b4feef8d287cfc53ce7da4a5"

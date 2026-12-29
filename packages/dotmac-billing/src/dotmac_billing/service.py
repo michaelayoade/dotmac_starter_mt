@@ -12,7 +12,9 @@ from typing import TYPE_CHECKING, Any, Literal, ParamSpec, TypeVar, cast
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from dotmac_kernel.app_keys import last_restore
 from dotmac_kernel.cache import PlatformScope, Scope, TenantScope
+from dotmac_kernel.command_guard import hold_under_root
 from dotmac_kernel.idempotency import (
     IdempotencyConflict,
     IdempotentOutcome,
@@ -23,6 +25,9 @@ from dotmac_kernel.idempotency import (
 )
 from dotmac_kernel.messaging import enqueue_event, enqueue_platform_event
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.setting_domains import SettingDomain
+from dotmac_kernel.settings_models import SettingValueType
+from dotmac_kernel.settings_resolver import SettingSpec, register_specs, resolve
 from dotmac_kernel.transactions import conflict_savepoint_requires_rollback
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import IntegrityError
@@ -31,7 +36,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 if TYPE_CHECKING:
     from dotmac_billing.opening_late_items import OpeningLatePosting
 
-from dotmac_billing import models
+from dotmac_billing import goodwill_holds, holds, models, passing
 from dotmac_billing._document_facts import _decode
 from dotmac_billing._opening_values import (
     cash_decimal_context,
@@ -40,6 +45,7 @@ from dotmac_billing._opening_values import (
     validation_memo,
 )
 from dotmac_billing._receivable_backing import resolve_receivable_backing
+from dotmac_billing.account_terms import contract_type_at
 from dotmac_billing.commands import (
     WITHHOLDING_FREEZE_PERMISSION,
     AcceptWithholdingDischarge,
@@ -81,7 +87,6 @@ from dotmac_billing.contracts import (
     AccountingFactV3,
     AppliedFxSnapshotV1,
     AppliedTaxSnapshotV1,
-    CollectionTiming,
     DiscountSnapshotV1,
     DueDateBasisStatus,
     DueDateBasisV1,
@@ -108,16 +113,22 @@ from dotmac_billing.contracts import (
     RepairDocumentArtifactV1,
     ServicePeriodEvidenceV1,
     ServicePeriodStatus,
+    SettlementFundingLane,
     WithholdingDischargeEffectV1,
     WithholdingTaxEvidenceV2,
+    WithholdingTaxLineV1,
     _non_cash_identity,
     _withholding_money,
+    checked_collection_timing,
 )
+from dotmac_billing.earmark_contracts import GetFundingAvailabilityV1
 from dotmac_billing.earmarks import (
     _check_permit,
     _EarmarkPermit,
     _touch_account,
     allocation_remaining,
+    claim_on,
+    get_funding_availability,
     guard_post_group,
     persist_capacity_plans,
     require_claim_correction,
@@ -126,6 +137,7 @@ from dotmac_billing.earmarks import (
 )
 from dotmac_billing.engine import Effect, EffectLane, PositionState, rebuild_position
 from dotmac_billing.errors import BillingConflict, BillingRuleViolation
+from dotmac_billing.money_due import money_due
 from dotmac_billing.opening_authority import (
     OpeningCashRefundCorrectionVerificationRequestV1,
     OpeningCashRefundCorrectionVerificationV1,
@@ -267,7 +279,11 @@ from dotmac_billing.opening_window_queries import (
     get_opening_window_admissions,
     get_opening_window_seal,
 )
-from dotmac_billing.posting_store import ProjectionHint, emit_posting_consequence
+from dotmac_billing.posting_store import (
+    PayBackLine,
+    ProjectionHint,
+    emit_posting_consequence,
+)
 from dotmac_billing.queries import (
     get_non_cash_credit_effect,
     get_non_cash_credit_grant,
@@ -312,6 +328,8 @@ _AccountingEffectKind = Literal[
     "deallocation",
     "reallocation",
     "refund",
+    "credit_paid_back",
+    "passed_on",
     "reversal",
 ]
 
@@ -388,7 +406,12 @@ class _AllocationInput:
     settlement_id: UUID
     document_id: UUID | None
     effect_kind: Literal[
-        "allocation", "deallocation", "reallocation", "refund", "reversal"
+        "allocation",
+        "deallocation",
+        "reallocation",
+        "refund",
+        "passed_on",
+        "reversal",
     ]
     amount_delta: Decimal
     offsets_allocation_id: UUID | None = None
@@ -618,6 +641,9 @@ def create_billing_account(
     external_account_ref: str,
     currency: str,
     minor_units: int,
+    customer_id: UUID | None = None,
+    holder_name: str | None = None,
+    holder_address: str | None = None,
 ) -> _AccountRow:
     _money(Decimal("0"), currency, minor_units)
     plane = _models(scope)
@@ -629,6 +655,14 @@ def create_billing_account(
         _where_scope(statement, scope, plane.account)
     ).scalar_one_or_none()
     if existing is not None:
+        # a reference is one holder's: never answered to another
+        if (customer_id is not None and existing.customer_id != customer_id) or (
+            holder_name is not None and existing.customer_id is not None
+        ):
+            raise BillingConflict(
+                "account_owner_conflict",
+                "this account reference is another holder's",
+            )
         if existing.minor_units != minor_units:
             raise BillingConflict(
                 "account_precision_conflict",
@@ -643,6 +677,12 @@ def create_billing_account(
                 "external_account_ref": external_account_ref,
                 "currency": currency,
                 "minor_units": minor_units,
+                **({} if customer_id is None else {"customer_id": customer_id}),
+                # a tenant's accounts only: the platform's carry neither
+                **({} if holder_name is None else {"holder_name": holder_name}),
+                **(
+                    {} if holder_address is None else {"holder_address": holder_address}
+                ),
             },
         )
     )
@@ -674,7 +714,7 @@ def _rated_fingerprint_payload(
     omitted so an a10 request (which had no such field) keeps its fingerprint and
     still replays; a non-empty tuple is always part of the identity.
     """
-    payload = cast(dict[str, object], asdict(command))
+    payload = _said(command)
     holders: list[dict[str, object]] = [payload]
     nested = payload.get("obligation")
     if isinstance(nested, dict):
@@ -682,6 +722,8 @@ def _rated_fingerprint_payload(
     for holder in holders:
         if "discounts" in holder and not holder["discounts"]:
             del holder["discounts"]
+        if "exempt" in holder and not holder["exempt"]:
+            del holder["exempt"]
     return payload
 
 
@@ -783,7 +825,8 @@ def _obligation_discounts(obligation: _ObligationRow) -> tuple[DiscountSnapshotV
 
 
 def _require_withholding_side(items: Iterable[Any]) -> None:
-    """Refuse expected-withholding evidence whose Tax side is not ``withholding``.
+    """Refuse expected-withholding evidence that is not tax kept from us
+    (``withheld_from_us``; ``withholding`` is what we keep and owe).
 
     Write paths only. The shared validators also decode stored rows, so they
     are deliberately not tightened.
@@ -792,11 +835,11 @@ def _require_withholding_side(items: Iterable[Any]) -> None:
     for item in items:
         if (
             getattr(item, "purpose", None) == "expected_withholding"
-            and item.determination.transaction_side != "withholding"
+            and item.determination.transaction_side != "withheld_from_us"
         ):
             raise BillingRuleViolation(
                 "withholding_transaction_side_invalid",
-                "expected-withholding evidence must carry the withholding "
+                "expected-withholding evidence must carry the withheld-from-us "
                 "transaction side",
             )
 
@@ -826,6 +869,43 @@ def _require_rated_tax_evidence(
         _require_withholding_side(command.tax_evidence)
 
 
+#: A charge says which VAT applies to it, an exempt or zero rate included.
+TAX_RATE_REQUIRED: SettingSpec[bool] = SettingSpec(
+    domain=SettingDomain("billing"),
+    key="tax_rate_required",
+    value_type=SettingValueType("boolean"),
+    default=True,
+    label="Refuse a charge that names no tax rate",
+    description="An exempt or zero-rated charge states that rate.",
+)
+register_specs([TAX_RATE_REQUIRED])
+
+#: A typed invoice may carry another date than the day it is issued.
+OTHER_DATE: SettingSpec[bool] = SettingSpec(
+    domain=SettingDomain("billing"),
+    key="invoice_other_date",
+    value_type=SettingValueType("boolean"),
+    default=False,
+    label="A typed invoice may be dated earlier than the day it is issued",
+    description="Off: it is dated the day it is issued.",
+)
+register_specs([OTHER_DATE])
+
+
+def _require_tax_rate(
+    db: Session, command: AcceptRatedObligationV1, *, scope: Scope
+) -> None:
+    if command.tax_snapshots or getattr(command, "tax_evidence", ()):
+        return
+    if command.exempt and not command.tax_amount.amount:
+        return  # it says which treatment applies
+    if isinstance(scope, TenantScope) and not resolve(
+        db, TAX_RATE_REQUIRED, tenant_id=scope.tenant_id
+    ):
+        return
+    raise BillingRuleViolation("tax_rate_missing", "the charge names no tax rate")
+
+
 def accept_rated_obligation(
     db: Session,
     *,
@@ -851,6 +931,7 @@ def accept_rated_obligation(
             "obligation_total_mismatch", "pre-tax plus tax must equal total"
         )
     _require_rated_tax_evidence(command, scope=scope)
+    _require_tax_rate(db, command, scope=scope)
     _require_rated_discounts(command)
     plane = _models(scope)
     account = _one(
@@ -903,6 +984,8 @@ def accept_rated_obligation(
                     "a documented obligation is corrected by credit note, "
                     "not re-acceptance",
                 )
+        if getattr(account, "closed_on", None) is not None:
+            raise BillingRuleViolation("account_closed", "the account is closed")
         obligation_id = uuid4()
         row = plane.obligation(
             **_values(
@@ -1758,7 +1841,7 @@ def _receivable_exposure(
             )
         subject_ref = obligation.subject_ref
         service_ref = obligation.service_ref
-        timing = obligation.collection_timing
+        timing = checked_collection_timing(obligation.collection_timing)
         service_period = ServicePeriodEvidenceV1(
             status=ServicePeriodStatus(obligation.service_period_status),
             starts_at=obligation.period_start,
@@ -1795,7 +1878,7 @@ def _receivable_exposure(
         billing_account_id=document.billing_account_id,
         subject_ref=subject_ref,
         service_ref=service_ref,
-        collection_timing=cast(CollectionTiming, timing),
+        collection_timing=timing,
         source_version=source_version,
         posting_group_watermark=posting_group_watermark,
         source_authority="internal",
@@ -2076,6 +2159,12 @@ def _document_financial_snapshots(
     )
 
 
+#: On the session while a billing command runs: what it posted, to be booked.
+POSTED = "billing_posted"
+#: The date given on the document the running command makes, if it gives one.
+DOCUMENT_DATE = "billing_document_date"
+
+
 @_exact_cash_operation
 def _post_group(
     db: Session,
@@ -2154,6 +2243,28 @@ def _post_group(
         )
     )
     db.add(group)
+    if projection_hint is not None and projection_hint.pay_back is not None:
+        line = projection_hint.pay_back
+        db.flush()
+        db.add(
+            models.PayBackPosting(
+                id=uuid4(),
+                tenant_id=cast(TenantScope, scope).tenant_id,
+                billing_account_id=account_id,
+                posting_group_id=group_id,
+                what=line.what,
+                amount=line.amount,
+                request_ref=line.request_ref,
+                settlement_id=line.settlement_id,
+                cash_ref=line.cash_ref or None,
+                asked_group_id=line.asked_group_id,
+                return_group_id=(
+                    (line.return_group_id or group_id)
+                    if line.what in ("owed", "loss")
+                    else None
+                ),
+            )
+        )
     # Posting models deliberately carry scalar foreign keys instead of ORM
     # relationships. Persist the parent before its effect/allocation children
     # so PostgreSQL never has to infer an insertion order it cannot see.
@@ -2666,6 +2777,7 @@ def _post_group(
                                 "deallocation",
                                 "reallocation",
                                 "refund",
+                                "passed_on",
                                 "reversal",
                             ],
                             row.effect_kind,
@@ -2766,6 +2878,8 @@ def _post_group(
                     "deallocation",
                     "reallocation",
                     "refund",
+                    "credit_paid_back",
+                    "passed_on",
                     "reversal",
                 ],
                 kind,
@@ -2792,6 +2906,7 @@ def _post_group(
                             "deallocation",
                             "reallocation",
                             "refund",
+                            "passed_on",
                             "reversal",
                         ],
                         row.effect_kind,
@@ -2891,6 +3006,8 @@ def _post_group(
         allocation_rows=allocation_rows,
         hint=projection_hint,
     )
+    if (posted := db.info.get(POSTED)) is not None:
+        posted.append((group, consequence))
     if consequence is not None:
         _emit(
             db,
@@ -2933,6 +3050,20 @@ def _post_group(
             event_type="billing.receivable.exposure.v2",
             payload=_jsonable(imported_exposure),
         )
+    # Last, when the posting and what it does to set-aside money are all
+    # written: a posting that lowers unused money leaves what is held covered.
+    if (
+        sum(
+            (
+                row.amount_delta
+                for row in effect_rows
+                if row.lane == EffectLane.AVAILABLE_CREDIT.value
+            ),
+            Decimal(0),
+        )
+        < 0
+    ):
+        holds.require_covered(db, scope, account_id)
     return cast(_PostingGroupRow, group)
 
 
@@ -3958,6 +4089,12 @@ def freeze_issued_invoice_withholding(
     )
 
 
+def withholding_waiting(db: Session, *, scope: Scope, document_id: UUID) -> Decimal:
+    """What the customer is expected to keep back of an invoice and nothing has
+    settled or released: open in the books, and never chased."""
+    return _undischarged_frozen_withholding(db, scope=scope, document_id=document_id)
+
+
 def _undischarged_frozen_withholding(
     db: Session, *, scope: Scope, document_id: UUID
 ) -> Decimal:
@@ -4080,6 +4217,121 @@ def _require_frozen_withholding(
         )
 
 
+def _is_prepaid(db: Session, *, scope: Scope, account_id: UUID, at: datetime) -> bool:
+    return contract_type_at(db, scope=scope, account_id=account_id, at=at) == "prepaid"
+
+
+def _require_stays_paid(
+    db: Session, *, scope: Scope, document_id: UUID, at: datetime
+) -> None:
+    """A prepaid customer never has a debt: nothing may leave an invoice of one
+    unless the same save credits it (``money_back``)."""
+    plane = _models(scope)
+    document = _one(db, scope=scope, model=plane.document, row_id=document_id)
+    if (
+        document.document_kind == "invoice"
+        and document.issued_at is not None
+        and _is_prepaid(db, scope=scope, account_id=document.billing_account_id, at=at)
+    ):
+        raise BillingRuleViolation(
+            "prepaid_invoice_would_open",
+            "credit the invoice in the same save: a prepaid customer owes nothing",
+        )
+
+
+def _expected_withholding(
+    db: Session, *, scope: Scope, plane: _PlaneModels, document: _DocumentRow
+) -> Decimal:
+    """The tax this customer elected to withhold on the invoice's charges."""
+    statement = select(plane.line).where(plane.line.document_id == document.id)
+    total = Decimal("0")
+    for line in db.execute(_where_scope(statement, scope, plane.line)).scalars():
+        if line.obligation_id is None:
+            continue
+        obligation = _one(
+            db, scope=scope, model=plane.obligation, row_id=line.obligation_id
+        )
+        if obligation.tax_evidence is None:
+            continue
+        evidence = _decode_tax_evidence(
+            obligation.tax_evidence,
+            scope=scope,
+            tax_amount=_money(
+                obligation.tax_amount, obligation.currency, obligation.minor_units
+            ),
+        )
+        for item in evidence:
+            if item.purpose != "expected_withholding":
+                continue
+            for component in item.determination.components:
+                if _is_elected_withholding(component):
+                    total += component.tax_amount.amount
+    return total
+
+
+def _require_prepaid_covered(
+    db: Session,
+    *,
+    scope: Scope,
+    plane: _PlaneModels,
+    document: _DocumentRow,
+    at: datetime,
+) -> None:
+    """A prepaid invoice is posted only when unused money, goodwill and the tax
+    the customer withholds cover it. The database also requires it to be paid by
+    the end of the save."""
+    if document.document_kind != "invoice" or not _is_prepaid(
+        db, scope=scope, account_id=document.billing_account_id, at=at
+    ):
+        return
+    covered = get_funding_availability(
+        db,
+        scope=scope,
+        request=GetFundingAvailabilityV1(scope, document.billing_account_id),
+    ).posted.amount
+    grants = select(plane.non_cash_grant).where(
+        plane.non_cash_grant.billing_account_id == document.billing_account_id
+    )
+    for grant in db.execute(
+        _where_scope(grants, scope, plane.non_cash_grant)
+    ).scalars():
+        if grant.restricted_document_id in (None, document.id):
+            covered += _non_cash_available(db, scope=scope, grant_id=grant.id)
+    # goodwill kept for another charge doesn't cover this invoice
+    covered -= goodwill_holds.goodwill_held(
+        db, scope, document.billing_account_id, for_invoice=document.id
+    )
+    covered += _expected_withholding(db, scope=scope, plane=plane, document=document)
+    if covered < document.grand_total:
+        raise BillingRuleViolation(
+            "prepaid_invoice_not_covered",
+            "a prepaid invoice waits as a draft until the money covers it",
+        )
+
+
+def _say_what_it_replaces(
+    db: Session, *, scope: TenantScope, plane: Any, document: Any
+) -> None:
+    """The invoices of the hours a restore lost aren't known here (D-1795): one
+    for something begun before the pause says it replaces any sent then."""
+    restore = last_restore(db)
+    if restore is None:
+        return
+    from dotmac_billing import money_back  # it imports this
+
+    obligation = _one(
+        db, scope=scope, model=plane.obligation, row_id=document.obligation_id
+    )
+    began = money_back.began(db, scope.tenant_id, obligation) or obligation.period_start
+    if began is None:
+        return
+    if began.tzinfo is None:
+        began = began.replace(tzinfo=UTC)
+    if began < restore.restored_until:
+        document.replaces_from = restore.restored_from
+        document.replaces_until = restore.restored_until
+
+
 def issue_document(
     db: Session,
     *,
@@ -4146,6 +4398,21 @@ def issue_document(
         _require_stored_withholding_sides(
             session, scope=scope, plane=plane, document=document
         )
+        issuing_at = (
+            command.due_date_basis.issued_at or command.due_date_basis.effective_at
+        )
+        if command.native and issuing_at is not None:
+            if command.due_at is not None:
+                zone = ZoneInfo(document.timezone)
+                due_day = command.due_at.astimezone(zone).date()
+                if due_day < issuing_at.astimezone(zone).date():
+                    raise BillingRuleViolation(
+                        "due_before_issue",
+                        "an invoice is never due before its own date",
+                    )
+            _require_prepaid_covered(
+                session, scope=scope, plane=plane, document=document, at=issuing_at
+            )
         number = numbering.allocate(
             session,
             scope=scope,
@@ -4166,6 +4433,13 @@ def issue_document(
             raise BillingRuleViolation(
                 "issued_at_missing", "issued document requires an evidence instant"
             )
+        if (
+            command.native
+            and isinstance(scope, TenantScope)
+            and document.document_kind == "invoice"
+            and document.obligation_id is not None
+        ):
+            _say_what_it_replaces(session, scope=scope, plane=plane, document=document)
         session.add(
             plane.event(
                 **_values(
@@ -4223,6 +4497,8 @@ def issue_document(
         _freeze_withholding_components(
             session, scope=scope, plane=plane, document=document
         )
+        if document.document_kind == "invoice":
+            money_due(session, scope, "issued", document.id, document.id)
         return {
             "document_id": str(document.id),
             "posting_group_id": str(group.id),
@@ -4246,6 +4522,30 @@ def issue_document(
             row_id=UUID(str(outcome.result["document_id"])),
         ),
     )
+
+
+def period_lines(db: Session, *, scope: Scope, document_id: UUID) -> list[Any]:
+    """``(line, charge)`` of each invoice line that bills a period."""
+    plane = _models(scope)
+    document = _one(db, scope=scope, model=plane.document, row_id=document_id)
+    if document.document_kind != "invoice":
+        return []
+    statement = (
+        select(plane.line)
+        .where(
+            plane.line.document_id == document_id,
+            plane.line.obligation_id.is_not(None),
+        )
+        .order_by(plane.line.line_number)
+    )
+    found = []
+    for line in db.execute(_where_scope(statement, scope, plane.line)).scalars():
+        charge = _one(
+            db, scope=scope, model=plane.obligation, row_id=line.obligation_id
+        )
+        if charge.period_start is not None:
+            found.append((line, charge))
+    return found
 
 
 def void_document(
@@ -4365,12 +4665,31 @@ def void_document(
             plane.artifact.superseded_at.is_(None),
             plane.artifact.withdrawn_at.is_(None),
         )
-        for artifact in session.execute(
-            _where_scope(artifacts_statement, scope, plane.artifact)
-        ).scalars():
+        artifacts = (
+            session.execute(
+                _where_scope(
+                    artifacts_statement, scope, plane.artifact
+                ).with_for_update()
+            )
+            .scalars()
+            .all()
+        )
+        hold_under_root(session, artifacts)
+        for artifact in artifacts:
             artifact.withdrawn_at = occurred_at
             artifact.withdrawal_reason = source_ref
         session.flush()
+        if isinstance(scope, TenantScope):
+            from dotmac_billing import tax_back
+
+            if document.document_kind == "invoice":
+                tax_back.invoice_voided(
+                    session, scope=scope, invoice=document, at=occurred_at
+                )
+            elif document.document_kind == "credit_note":
+                tax_back.credit_voided(
+                    session, scope=scope, note=document, at=occurred_at
+                )
         _document_fact(
             session,
             scope=scope,
@@ -4460,7 +4779,7 @@ def issue_credit_note(
         _one(db, scope=scope, model=plane.account, row_id=original.billing_account_id),
         command.total_amount,
     )
-    offered = fingerprint_of(asdict(command))
+    offered = fingerprint_of(_said(command))
 
     def operation(session: Session) -> dict[str, object]:
         # Exact replay precedes mutable admission: a full credit has already
@@ -4509,6 +4828,7 @@ def issue_credit_note(
                     "obligation_id": None,
                     "document_kind": "credit_note",
                     "credits_document_id": original.id,
+                    "ticket_id": command.ticket_id,
                     "lifecycle": "draft",
                     "series_code": command.series_code,
                     "document_number": None,
@@ -4542,6 +4862,7 @@ def issue_credit_note(
                         "document_id": document_id,
                         "billing_account_id": original.billing_account_id,
                         "obligation_id": None,
+                        "credits_line_id": command.credits_line_id,
                         "line_number": 1,
                         "description": command.reason,
                         "quantity": Decimal("1"),
@@ -4615,6 +4936,15 @@ def issue_credit_note(
                         },
                     )
                 )
+            )
+        if isinstance(scope, TenantScope):
+            from dotmac_billing import tax_back
+            from dotmac_billing.withholding_release import release_credited
+
+            session.flush()
+            release_credited(session, scope=scope, document=original, note=document)
+            tax_back.credit_issued(
+                session, scope=scope, invoice=original, note=document
             )
         original_identity_statement = select(plane.party_tax).where(
             plane.party_tax.document_id == original.id
@@ -4791,6 +5121,16 @@ def accept_settlement(
             "cash_destination_unsupported",
             "a cash destination is carried by the tenant plane only",
         )
+    payer, payer_name = command.paid_by.strip(), command.paid_by_name.strip()
+    if (payer or payer_name) and not (
+        (payer in ("reseller", "contact") and payer_name)
+        # a pay link: somebody else paid, and no name is kept
+        or (payer == "another" and not payer_name)
+    ):
+        raise BillingRuleViolation(
+            "payer_unclear",
+            "say whether a reseller or a contact paid, and their name",
+        )
     plane = _models(scope)
     account = _one(
         db,
@@ -4808,6 +5148,8 @@ def accept_settlement(
             "minor_units": command.amount.currency.minor_units,
             "occurred_at": command.occurred_at,
             "source_version": command.source_version,
+            # only where another than the customer paid
+            **({"paid_by": payer, "paid_by_name": payer_name} if payer else {}),
             # Present only for a V2 command carrying a destination, so the V1
             # fingerprint stays byte-identical.
             **(
@@ -4842,6 +5184,15 @@ def accept_settlement(
                 },
             )
         )
+        said = [command.another_payment.strip()]
+        if isinstance(command, AcceptSettlementV2):
+            said.append(command.other_money.strip())
+        if any(said) and isinstance(scope, TenantScope):
+            settlement.another_payment = "; ".join(filter(None, said))
+        if command.why_after_bounce.strip() and isinstance(scope, TenantScope):
+            settlement.why_after_bounce = command.why_after_bounce.strip()[:400]
+        if payer and isinstance(scope, TenantScope):
+            settlement.paid_by, settlement.paid_by_name = payer, payer_name
         session.add(settlement)
         session.flush()
         _claim_cash_source(session, scope=scope, settlement=settlement)
@@ -4871,6 +5222,15 @@ def accept_settlement(
             effects=((EffectLane(command.funding_lane.value), command.amount.amount),),
             projection_hint=ProjectionHint(settlement_id=settlement_id),
         )
+        # by hand, from a statement or a file; a provider's money is placed by
+        # its own settling, under its own rules
+        if (
+            command.funding_lane is SettlementFundingLane.AVAILABLE_CREDIT
+            and not command.source_system.startswith("payments:")
+        ):
+            money_due(
+                session, scope, "received", command.billing_account_id, settlement_id
+            )
         _emit(
             session,
             scope=scope,
@@ -5100,6 +5460,15 @@ def _require_credit_target(
         )
 
 
+def _awaiting_credit(db: Session, scope: Scope, document_id: UUID) -> Decimal:
+    """What a credit note still has to take off: no money goes on it meanwhile."""
+    if not isinstance(scope, TenantScope):
+        return Decimal(0)
+    from dotmac_billing import credit_waits
+
+    return credit_waits.waiting_amount(db, scope.tenant_id, document_id)
+
+
 def _require_withholding_command(
     *, scope: Scope, command: AcceptWithholdingDischarge
 ) -> None:
@@ -5110,10 +5479,10 @@ def _require_withholding_command(
     if isinstance(evidence, WithholdingTaxEvidenceV2):
         evidence.__post_init__()
     _require_scope_matches(routed=scope, declared=evidence.scope)
-    if evidence.transaction_side != "withholding":
+    if evidence.transaction_side != "withheld_from_us":
         raise BillingRuleViolation(
             "withholding_transaction_side_invalid",
-            "withholding Tax evidence must carry the withholding transaction side",
+            "withholding Tax evidence must carry the withheld-from-us side",
         )
     if (
         evidence.document_id != command.document_id
@@ -5350,6 +5719,11 @@ def _non_cash_effect(
     )
 
 
+def _applied_now(granted: Decimal, open_amount: Decimal) -> Decimal:
+    """How much of new non-cash credit goes on its invoice at once."""
+    return min(granted, open_amount)
+
+
 def grant_non_cash_credit(
     db: Session,
     *,
@@ -5504,7 +5878,7 @@ def grant_non_cash_credit(
                 _money(invoice.grand_total, invoice.currency, invoice.minor_units),
             )
             if command.apply_on_issue:
-                amount = min(
+                amount = _applied_now(
                     command.amount.amount,
                     _document_outstanding(session, scope=scope, document=invoice),
                 )
@@ -5565,6 +5939,43 @@ def grant_non_cash_credit(
     )
 
 
+def _not_kept(
+    db: Session,
+    scope: Scope,
+    grant: NonCashCreditGrantV1,
+    available: Decimal,
+    *,
+    for_invoice: UUID | None = None,
+) -> Decimal:
+    """What of a grant may be used or taken back: goodwill kept for paid charges
+    stays on the account, and only their own invoice takes it."""
+    if (
+        not isinstance(scope, TenantScope)
+        or grant.restricted_document_id is not None
+        or grant.classification.category == "write_off"
+    ):
+        return available
+    kept = goodwill_holds.goodwill_held(
+        db, scope, grant.billing_account_id, for_invoice=for_invoice
+    )
+    if not kept:
+        return available
+    model = models.NonCashCreditGrant
+    loose = db.scalars(
+        select(model.id).where(
+            model.tenant_id == scope.tenant_id,
+            model.billing_account_id == grant.billing_account_id,
+            model.restricted_document_id.is_(None),
+            model.category != "write_off",
+        )
+    )
+    unused = sum(
+        (_non_cash_available(db, scope=scope, grant_id=one) for one in loose),
+        Decimal(0),
+    )
+    return min(available, max(unused - kept, Decimal(0)))
+
+
 def _non_cash_change(
     db: Session,
     *,
@@ -5572,6 +5983,7 @@ def _non_cash_change(
     command: ApplyNonCashCredit
     | ReverseNonCashCreditApplication
     | ReduceNonCashCreditGrant,
+    closed_by_caller: bool = False,
 ) -> NonCashCreditEffectV1:
     _require_non_cash_command(scope, command)
     digest = _non_cash_digest(command)
@@ -5650,7 +6062,8 @@ def _non_cash_change(
                 _money(invoice.grand_total, invoice.currency, invoice.minor_units),
             )
             cap = min(
-                available, _document_outstanding(session, scope=scope, document=invoice)
+                _not_kept(session, scope, grant, available, for_invoice=document_id),
+                _document_outstanding(session, scope=scope, document=invoice),
             )
             effect_kind: Literal[
                 "grant", "application", "application_reversal", "unused_reduction"
@@ -5682,6 +6095,13 @@ def _non_cash_change(
                 row_id=document_id,
                 lock=True,
             )
+            if not closed_by_caller:
+                _require_stays_paid(
+                    session,
+                    scope=scope,
+                    document_id=document_id,
+                    at=command.occurred_at,
+                )
             restored = _verified_non_cash_sum(
                 session, scope=scope, application_id=original.effect_id
             )
@@ -5693,7 +6113,7 @@ def _non_cash_change(
             )
             original_application_id = original.effect_id
         else:
-            cap = available
+            cap = _not_kept(session, scope, grant, available)
             effect_kind, group_kind, sign = (
                 "unused_reduction",
                 "non_cash_credit_reduced",
@@ -5762,9 +6182,17 @@ def apply_non_cash_credit(
 
 
 def reverse_non_cash_credit_application(
-    db: Session, *, scope: Scope, command: ReverseNonCashCreditApplication
+    db: Session,
+    *,
+    scope: Scope,
+    command: ReverseNonCashCreditApplication,
+    _closed_by_caller: bool = False,
 ) -> NonCashCreditEffectV1:
-    return _non_cash_change(db, scope=scope, command=command)
+    """``_closed_by_caller``: the same save credits or voids the invoice, so a
+    prepaid one does not stay open (``money_back``)."""
+    return _non_cash_change(
+        db, scope=scope, command=command, closed_by_caller=_closed_by_caller
+    )
 
 
 def reduce_non_cash_credit_grant(
@@ -5939,6 +6367,7 @@ def accept_withholding_discharge(
             withholding=effect,
             withholding_source_owner=command.source_owner,
         )
+        money_due(session, scope, "withheld", invoice.id, effect.discharge_id)
         return {"discharge_id": str(effect.discharge_id)}
 
     outcome = _idempotent(
@@ -5958,6 +6387,192 @@ def accept_withholding_discharge(
             row_id=UUID(str(outcome.result["discharge_id"])),
         ),
     )
+
+
+def expected_withholding(command: IssueRatedInvoiceV1) -> Decimal:
+    """The tax the customer elects to withhold on the invoice of this command."""
+    withheld = Decimal(0)
+    for item in getattr(command.obligation, "tax_evidence", None) or ():
+        if getattr(item, "purpose", None) == "expected_withholding":
+            for component in item.determination.components:
+                if _is_elected_withholding(component):
+                    withheld += component.tax_amount.amount
+    return withheld
+
+
+def charge_is_covered(
+    db: Session,
+    *,
+    scope: Scope,
+    command: IssueRatedInvoiceV1,
+    own: Decimal = Decimal(0),
+) -> bool:
+    """Whether the invoice this command would issue is covered now: unused money
+    and goodwill on the account and the tax the customer withholds reach its
+    total. ``own`` is money set aside that this charge may take: its owner says
+    how much. Takes the account lock."""
+    obligation = command.obligation
+    withheld = expected_withholding(command)
+    funds = get_funding_availability(
+        db,
+        scope=scope,
+        request=GetFundingAvailabilityV1(scope, obligation.billing_account_id),
+    )
+    from dotmac_billing.by_hand import loose_goodwill  # it imports this file
+
+    free = funds.unrestricted.amount
+    goodwill = Decimal(0)
+    if isinstance(scope, TenantScope):  # the platform's plane holds nothing
+        # money held for another charge is not there for this one
+        free = holds.free_money(
+            db, scope=scope, account_id=obligation.billing_account_id
+        )
+        goodwill = sum(
+            (
+                one.available
+                for one in loose_goodwill(
+                    db,
+                    scope=scope,
+                    billing_account_id=obligation.billing_account_id,
+                    currency=obligation.total_amount.currency.code,
+                )
+            ),
+            Decimal(0),
+        )
+    return bool(free + own + goodwill + withheld >= obligation.total_amount.amount)
+
+
+def claim_expected_withholding(
+    db: Session,
+    *,
+    scope: TenantScope,
+    document_id: UUID,
+    actor_ref: str,
+    occurred_at: datetime,
+) -> tuple[models.WithholdingDischarge, ...]:
+    """Record the claim for each tax the customer elected to withhold on an
+    issued invoice and nothing has settled yet. No certificate: the claim waits
+    for it. The figures are the ones frozen at issue."""
+    from dotmac_billing.withholding_release import get_withholding_component_position
+
+    plane = _models(scope)
+    document = _one(db, scope=scope, model=plane.document, row_id=document_id)
+    evidence: list[tuple[Any, Any]] = []
+    lines = select(plane.line).where(plane.line.document_id == document.id)
+    for line in db.execute(_where_scope(lines, scope, plane.line)).scalars():
+        if line.obligation_id is None:
+            continue
+        obligation = _one(
+            db, scope=scope, model=plane.obligation, row_id=line.obligation_id
+        )
+        if obligation.tax_evidence is None:
+            continue
+        for item in _decode_tax_evidence(
+            obligation.tax_evidence,
+            scope=scope,
+            tax_amount=_money(
+                obligation.tax_amount, obligation.currency, obligation.minor_units
+            ),
+        ):
+            if item.purpose == "expected_withholding":
+                evidence.append((item.determination, item))
+    made: list[models.WithholdingDischarge] = []
+    for position in get_withholding_component_position(
+        db, scope=scope, document_id=document.id
+    ):
+        if not position.residual.is_positive:
+            continue
+        frozen = _one(
+            db, scope=scope, model=plane.wht_component, row_id=position.component_id
+        )
+        found = [
+            (result, item, component)
+            for result, item in evidence
+            if str(result.determination_set_id) == frozen.determination_ref
+            for component in result.components
+            if str(component.determination_id) == frozen.component_ref
+        ]
+        if len(found) != 1 or not isinstance(found[0][1], InvoiceTaxEvidenceV2):
+            raise BillingRuleViolation(
+                "withholding_claim_evidence_missing",
+                "the invoice does not carry what this claim needs; record it with "
+                "the tax evidence",
+            )
+        result, item, component = found[0]
+        ref = f"claim:{document.id}:{frozen.component_ref}"
+        # recorded again after a reversal is another claim, not the same ask
+        taken_back = _where_scope(
+            select(func.count())
+            .select_from(plane.withholding)
+            .where(
+                plane.withholding.document_id == document.id,
+                plane.withholding.component_ref == frozen.component_ref,
+                plane.withholding.reverses_discharge_id.is_not(None),
+            ),
+            scope,
+            plane.withholding,
+        )
+        if before := db.scalar(taken_back):
+            ref = f"{ref}:{before}"
+        taxed = WithholdingTaxEvidenceV2(
+            source_owner=frozen.tax_source_owner,
+            determination_ref=frozen.determination_ref,
+            source_version=result.source_version,
+            source_fingerprint=result.source_fingerprint,
+            result_fingerprint=result.result_fingerprint,
+            evidence_ref=result.evidence_ref,
+            source_ref=result.source_ref,
+            component_ref=frozen.component_ref,
+            rule_ref=str(component.rule_id),
+            rule_version=str(component.rule_version),
+            treatment_code=component.treatment_code,
+            calculation_base_code=component.calculation_base_code,
+            inclusive=component.inclusive,
+            taxable_basis=component.base_amount,
+            amount=component.tax_amount,
+            lines=tuple(
+                WithholdingTaxLineV1(
+                    line.sequence, line.taxable_amount, line.rate, line.tax_amount
+                )
+                for line in component.lines
+            ),
+            scope=scope,
+            billing_account_id=document.billing_account_id,
+            document_id=document.id,
+            recognition_basis_code=result.recognition_basis_code,
+            fact_kind=result.fact_kind,
+            transaction_side=result.transaction_side,
+            determined_at=result.determined_at,
+            determination=result,
+            prior_determinations=item.prior_determinations,
+        )
+        made.append(
+            cast(
+                models.WithholdingDischarge,
+                accept_withholding_discharge(
+                    db,
+                    scope=scope,
+                    command=AcceptWithholdingDischarge(
+                        scope=scope,
+                        billing_account_id=document.billing_account_id,
+                        document_id=document.id,
+                        idempotency_key=ref,
+                        source_owner="billing.claim",
+                        source_ref=ref,
+                        claim_ref=ref,
+                        claimed_amount=position.residual,
+                        accepted_amount=position.residual,
+                        tax_evidence=taxed,
+                        authorization_actor_ref=actor_ref,
+                        authorization_evidence_ref=(
+                            f"election:{frozen.party_classification_id}"
+                        ),
+                        occurred_at=occurred_at,
+                    ),
+                ),
+            )
+        )
+    return tuple(made)
 
 
 def reverse_withholding_discharge(
@@ -6018,6 +6633,12 @@ def reverse_withholding_discharge(
             row_id=original.document_id,
             lock=True,
         )
+        _require_stays_paid(
+            session,
+            scope=scope,
+            document_id=original.document_id,
+            at=command.occurred_at,
+        )
         frozen = get_withholding_discharge(
             session, scope=scope, discharge_id=original.id
         )
@@ -6069,7 +6690,11 @@ def reverse_withholding_discharge(
 
 @_exact_cash_operation
 def apply_available_credit(
-    db: Session, *, scope: Scope, command: ApplyAvailableCreditCommand
+    db: Session,
+    *,
+    scope: Scope,
+    command: ApplyAvailableCreditCommand,
+    _only: UUID | None = None,
 ) -> _PostingGroupRow:
     """Draw exact confirmed-cash room into one invoice, without creating cash.
 
@@ -6113,16 +6738,32 @@ def apply_available_credit(
             currency=account.currency,
             minor_units=account.minor_units,
         )
-        if command.amount.amount > position.available_credit:
+        if command.amount.amount > passing.drawable(
+            session, scope, account.id, position.available_credit, _only
+        ):
             raise BillingRuleViolation(
                 "credit_insufficient_backing",
                 "insufficient cash-backed available credit",
             )
-        credit_room = _document_outstanding(
-            session, scope=scope, document=document
-        ) - _undischarged_frozen_withholding(
+        open_now = _document_outstanding(session, scope=scope, document=document)
+        held = _undischarged_frozen_withholding(
             session, scope=scope, document_id=document.id
         )
+        # the code a walk over open invoices skips on, so the next one is paid
+        open_now -= _awaiting_credit(session, scope, document.id)
+        credit_room = open_now - held
+        if (
+            command.named_payment
+            and held > 0
+            and command.amount.amount == open_now > credit_room
+        ):
+            # a payment naming this invoice pays it whole: nothing is withheld
+            from dotmac_billing.withholding_release import release_paid_in_full
+
+            release_paid_in_full(
+                session, scope=scope, document=document, source_ref=command.source_ref
+            )
+            credit_room = open_now
         if command.amount.amount > max(credit_room, Decimal(0)):
             raise BillingRuleViolation(
                 "credit_exceeds_non_withholding_room",
@@ -6146,6 +6787,8 @@ def apply_available_credit(
             )
             .order_by(plane.settlement.occurred_at, plane.settlement.id)
         )
+        if _only is not None:  # this payment's money and no other
+            statement = statement.where(plane.settlement.id == _only)
         sources = session.execute(
             _where_scope(statement, scope, plane.settlement)
         ).scalars()
@@ -6156,6 +6799,8 @@ def apply_available_credit(
         opening: list[OpeningCashEffectV1] = []
         source_order: list[CashCreditSourceOrderV1] = []
         for settlement in sources:
+            if _only is None and passing.is_part(settlement):
+                continue  # passed on for one invoice: no other bill takes it
             if not _settlement_has_active_backing(
                 session, scope=scope, settlement=settlement
             ):
@@ -6191,6 +6836,10 @@ def apply_available_credit(
                 remaining -= amount
             if remaining == 0:
                 break
+        if remaining > 0 and _only is not None:
+            raise BillingRuleViolation(
+                "credit_insufficient_backing", "that payment has less unused"
+            )
         if remaining > 0:
             lot_ids = tuple(
                 session.execute(
@@ -6328,6 +6977,7 @@ def allocate_settlement(
             row_id=command.document_id,
             lock=True,
         )
+        passing.refuse_part(settlement)
         if not _settlement_has_active_backing(
             session, scope=scope, settlement=settlement
         ):
@@ -6350,6 +7000,7 @@ def allocate_settlement(
             session, scope=scope, settlement_id=settlement.id
         )
         outstanding = _document_outstanding(session, scope=scope, document=document)
+        outstanding -= _awaiting_credit(session, scope, document.id)
         if command.amount.amount <= 0 or command.amount.amount > available:
             raise BillingRuleViolation(
                 "allocation_exceeds_settlement",
@@ -6409,6 +7060,7 @@ def deallocate_settlement(
     scope: Scope,
     command: DeallocationCommand,
     _earmark_permit: _EarmarkPermit | None = None,
+    _closed_by_caller: bool = False,
 ) -> _PostingGroupRow:
     _check_permit(_earmark_permit, scope, command)
     plane = _models(scope)
@@ -6444,6 +7096,10 @@ def deallocate_settlement(
         raise BillingRuleViolation(
             "deallocation_exceeds_allocation",
             "deallocation exceeds the original allocation",
+        )
+    if not _closed_by_caller:
+        _require_stays_paid(
+            db, scope=scope, document_id=original.document_id, at=command.occurred_at
         )
     return _posting_command(
         db,
@@ -6505,6 +7161,7 @@ def reallocate_settlement(
     target = _one(
         db, scope=scope, model=plane.document, row_id=command.to_document_id, lock=True
     )
+    passing.refuse_part(settlement)
     _require_same_money(
         command.amount,
         _money(settlement.amount, settlement.currency, settlement.minor_units),
@@ -6517,6 +7174,7 @@ def reallocate_settlement(
         raise BillingRuleViolation(
             "reallocation_exceeds_source", "reallocation exceeds source coverage"
         )
+    _require_stays_paid(db, scope=scope, document_id=source.id, at=command.occurred_at)
     target_open = _document_outstanding(db, scope=scope, document=target)
     if command.amount.amount <= 0 or command.amount.amount > target_open:
         raise BillingRuleViolation(
@@ -6552,12 +7210,25 @@ def reallocate_settlement(
     )
 
 
+def gave_back_set_aside_payment(db: Session, scope: Scope, group_id: UUID) -> bool:
+    """Whether a posting gave back money of a payment that has money set aside."""
+    plane = _models(scope)
+    rows = select(plane.allocation.settlement_id).where(
+        plane.allocation.posting_group_id == group_id
+    )
+    return any(
+        claim_on(db, scope, settlement_id) is not None
+        for settlement_id in db.scalars(_where_scope(rows, scope, plane.allocation))
+    )
+
+
 def refund_settlement(
     db: Session,
     *,
     scope: Scope,
     command: RefundCommand,
     _earmark_permit: _EarmarkPermit | None = None,
+    _pay_back: PayBackLine | None = None,
 ) -> _PostingGroupRow:
     _check_permit(_earmark_permit, scope, command)
     plane = _models(scope)
@@ -6593,6 +7264,9 @@ def refund_settlement(
         fingerprint=fingerprint_of(asdict(command)),
         account_id=settlement.billing_account_id,
         _earmark_permit=_earmark_permit,
+        projection_hint=None
+        if _pay_back is None
+        else ProjectionHint(pay_back=_pay_back),
         kind="refund",
         money=command.amount,
         occurred_at=command.occurred_at,
@@ -6624,6 +7298,7 @@ def _posting_command(
     opening_allocation_group_id: UUID | None = None,
     opening_document_id: UUID | None = None,
     _earmark_permit: _EarmarkPermit | None = None,
+    projection_hint: ProjectionHint | None = None,
 ) -> _PostingGroupRow:
     plane = _models(scope)
 
@@ -6646,6 +7321,7 @@ def _posting_command(
             effects=effects,
             allocations=allocations,
             _earmark_permit=_earmark_permit,
+            projection_hint=projection_hint,
         )
         return {"posting_group_id": str(group.id)}
 
@@ -6706,6 +7382,14 @@ def _require_non_cash_reversal_owner(
                     "invoice_has_non_cash_credit",
                     "reverse credit applications before invoice issuance",
                 )
+
+
+def _group_lane(db: Session, *, scope: Scope, group_id: UUID, lane: str) -> Decimal:
+    effect = _models(scope).effect
+    statement = select(func.coalesce(func.sum(effect.amount_delta), 0)).where(
+        effect.posting_group_id == group_id, effect.lane == lane
+    )
+    return Decimal(db.execute(_where_scope(statement, scope, effect)).scalar_one())
 
 
 @_exact_cash_operation
@@ -6821,6 +7505,42 @@ def reverse_posting_group(
                 "invoice_correction_owner_required",
                 "use void_document or the invoice correction owner "
                 "for invoice issuance",
+            )
+        paid = select(plane.allocation.document_id).where(
+            plane.allocation.posting_group_id == original.id,
+            plane.allocation.document_id.is_not(None),
+            plane.allocation.amount_delta > 0,
+        )
+        for document_id in session.execute(
+            _where_scope(paid, scope, plane.allocation)
+        ).scalars():
+            _require_stays_paid(
+                session, scope=scope, document_id=document_id, at=command.occurred_at
+            )
+        if original.group_kind == "credit_note_issued":
+            note = _one(
+                session,
+                scope=scope,
+                model=plane.document,
+                row_id=UUID(original.source_ref.removeprefix("credit_note:")),
+            )
+            _require_stays_paid(
+                session,
+                scope=scope,
+                document_id=note.credits_document_id,
+                at=command.occurred_at,
+            )
+        if original.group_kind == "settlement_accepted":
+            holds.let_go_for_shortage(
+                session,
+                scope,
+                original.billing_account_id,
+                _group_lane(
+                    session,
+                    scope=scope,
+                    group_id=original.id,
+                    lane="available_credit",
+                ),
             )
         group = _reverse_group(
             session,
@@ -7598,6 +8318,16 @@ def _admit_opening_window(
             "opening_window_manifest", "opening window binds one complete manifest"
         )
     return window
+
+
+def _said(command: object) -> dict[str, object]:
+    """A command as its fingerprint reads it: a field added later, left empty,
+    changes nothing already kept."""
+    payload = cast(dict[str, object], asdict(cast(Any, command)))
+    for later in ("credits_line_id", "ticket_id"):
+        if payload.get(later, "") is None:
+            del payload[later]
+    return payload
 
 
 def _primitive_fingerprint(command: object) -> str:

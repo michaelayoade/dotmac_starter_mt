@@ -125,16 +125,25 @@ class TestBothPlanesAreDeclaredAndSelectable:
         from dotmac_brand_profiles.models import (
             SCHEMA,
             BrandProfile,
+            BrandProfileVersion,
             PlatformBrandHostBinding,
             PlatformBrandProfile,
         )
 
-        assert {BrandProfile.__tablename__} == set(module.tables)
+        assert {
+            BrandProfile.__tablename__,
+            BrandProfileVersion.__tablename__,
+        } == set(module.tables)
         assert {
             PlatformBrandProfile.__tablename__,
             PlatformBrandHostBinding.__tablename__,
         } == set(module.platform_tables)
-        for model in (BrandProfile, PlatformBrandProfile, PlatformBrandHostBinding):
+        for model in (
+            BrandProfile,
+            BrandProfileVersion,
+            PlatformBrandProfile,
+            PlatformBrandHostBinding,
+        ):
             assert model.__table__.schema == SCHEMA
 
     def test_the_tenant_table_has_a_tenant_column_and_the_platform_ones_do_not(
@@ -320,9 +329,12 @@ class TestItStoresNoBytesAndNoKeys:
         """ADR-0022: `dotmac-files` owns bytes. A binary column here would make
         this module a second store, and a profile must stay readable after a
         file is purged."""
-        from dotmac_brand_profiles.models import BrandProfile, PlatformBrandProfile
+        from dotmac_brand_profiles.models import (
+            BrandProfileVersion,
+            PlatformBrandProfile,
+        )
 
-        for model in (BrandProfile, PlatformBrandProfile):
+        for model in (BrandProfileVersion, PlatformBrandProfile):
             for name in ("logo_file_ref", "dark_logo_file_ref", "icon_file_ref"):
                 column = model.__table__.columns[name]
                 assert "VARCHAR" in str(column.type).upper(), (
@@ -334,11 +346,14 @@ class TestItStoresNoBytesAndNoKeys:
         """Native mobile brands are separate SIGNED BUILDS from shared source;
         `mobile_build_profile_ref` names a build profile and holds nothing that
         could sign one."""
-        from dotmac_brand_profiles.models import BrandProfile, PlatformBrandProfile
+        from dotmac_brand_profiles.models import (
+            BrandProfileVersion,
+            PlatformBrandProfile,
+        )
 
         banned = re.compile(r"private|secret|certificate|keystore|signing")
         offenders: list[str] = []
-        for model in (BrandProfile, PlatformBrandProfile):
+        for model in (BrandProfileVersion, PlatformBrandProfile):
             for column in model.__table__.columns:
                 if banned.search(column.name):
                     offenders.append(f"{model.__tablename__}.{column.name}")

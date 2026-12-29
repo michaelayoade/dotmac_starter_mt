@@ -266,3 +266,50 @@ def test_stylesheet_url_honours_a_non_default_mount() -> None:
     assert dotmac_ui.stylesheet_url("/assets/").startswith(
         f"/assets/{dotmac_ui.STYLESHEET_RELPATH}?v="
     )
+
+
+def test_every_published_file_matches_its_hash_in_the_manifest(tmp_path) -> None:
+    """A file and its hash in the manifest may never differ: the link's version
+    is the hash, so a stale one would let a browser keep an old script."""
+    from hashlib import sha256
+
+    manifest = dotmac_ui.asset_manifest()["assets"]
+    root = dotmac_ui.assets.manifest_path().parent.parent
+    for entry in manifest:
+        content = (root / entry["path"]).read_bytes()
+        assert len(content) == entry["bytes"], entry["path"]
+        assert sha256(content).hexdigest() == entry["sha256"], entry["path"]
+    # a planted difference is caught by the same comparison
+    copy = tmp_path / "actions.js"
+    copy.write_bytes(b"changed")
+    assert sha256(copy.read_bytes()).hexdigest() != manifest[1]["sha256"]
+
+
+def test_a_link_to_a_package_file_carries_the_hash_of_the_bytes_served(
+    monkeypatch,
+) -> None:
+    from dotmac_kernel import create_app
+    from dotmac_kernel.config import settings
+    from dotmac_kernel.templating import static_asset_url
+    from dotmac_ui.assets import manifest_path
+    from fastapi.testclient import TestClient
+
+    from app.assembly import assembly
+
+    # The app refuses to start unless it states it is not production (or declares
+    # its sign-in limits).
+    stated = settings.model_fields_set | {"environment"}
+    monkeypatch.setattr(settings, "__pydantic_fields_set__", stated)
+    monkeypatch.setattr(settings, "environment", "test")
+    # Composed here: the static layers are process-wide, so an app another test
+    # built earlier would otherwise answer for the link.
+    app = create_app(assembly)
+    entry = next(
+        a
+        for a in dotmac_ui.asset_manifest()["assets"]
+        if a["path"] == "dotmac-ui/js/actions.js"
+    )
+    url = static_asset_url("/static/dotmac-ui/js/actions.js")
+    assert url.endswith("?v=" + entry["sha256"][:12]), (url, manifest_path())
+    with TestClient(app) as client:
+        assert client.get("/static/dotmac-ui/js/actions.js").status_code == 200

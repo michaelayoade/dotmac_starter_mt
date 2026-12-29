@@ -3,7 +3,19 @@
 All notable changes to the `dotmac-brand-profiles` distribution. Pre-1.0 the
 surface is still settling — a `0.MINOR` bump may carry breaking changes.
 
+## The tax number's step takes the tables that are there (unreleased, not run)
+
+- D-2587: bp_0004 changed the platform's table also where an application has the
+  tenant plane alone, so app/staff and app/erp could not be installed. Corrected
+  in place: never released.
+
 ## Unreleased — successor not allocated
+
+B6 (local, unreleased): Organisation, Branding (with a checked preview), history
+and restore pages as a staff surface; the four public addresses (stylesheet,
+logo, dark logo, icon) served for the host's own tenant only, with fixed content
+types, no file number, no SVG and versioned links; page words declared in the
+manifest. The public router needs an app mount point (not part of this package).
 
 Source preparation only (`0.1.0a1+dev`); this is not a release or version
 allocation. The approved N4 tagline addition is optional, at most 255
@@ -11,6 +23,22 @@ characters, DISPLAY and LOCKABLE rather than IDENTITY. Existing `bp_0001`
 remains frozen. The additive `bp_0002_tagline` migration adds a nullable
 column only to selected profile planes, with no backfill. Publication,
 consumer adoption, deployment and the brand flip remain separately gated.
+
+### Brand versions (stage 1b, B2; local draft)
+
+Tenant brand values move into the append-only `mod_brand.brand_profile_versions`
+(one complete row per save, with version, start time, person and reason; the
+app roles may insert and read, never update or delete; tenant row rules forced).
+`bp_0003_brand_versions` copies each existing row in as version 1 and drops the
+old value columns in one step; it refuses, changing nothing, if a scope already
+holds two active profiles. Saves need the version that was opened
+(`StaleVersionError`); `resolve_for_tenant(..., as_of=...)` and
+`legal_values(...)` read what was in force then; restore makes a new version.
+Locks now bind from the broadest level down (`LockedFieldError` names the
+holder). One active profile per scope is enforced by PostgreSQL. Legal name and
+address are read by level, whole, never merged. `default_locale` and
+`default_timezone` are no longer accepted for tenant profiles. New `BrandFiles`
+interface for the logo store.
 
 ## 0.1.0a1 — 2026-08-19
 

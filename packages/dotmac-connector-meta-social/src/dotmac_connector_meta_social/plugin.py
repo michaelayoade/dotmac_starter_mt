@@ -22,27 +22,47 @@ import hmac
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Final
+from types import MappingProxyType
+from typing import ClassVar, Final
 
 import httpx
+from dotmac_integration.reads import LEADS_CONTRACT_DIGEST
 from dotmac_integration.retry import Outcome, OutcomeStatus
 from dotmac_integration.spi import (
+    ACCOUNT,
     Acknowledgement,
     CapabilityDeclaration,
+    Channel,
     ConnectorManifest,
     ConnectorMode,
     Diagnostic,
     DispatchRequest,
     EgressDeclaration,
+    FleetTargetDeclaration,
     InboundDisposition,
     InboundEvent,
     IngressHandler,
     IngressRequest,
+    Leads,
+    PollHandler,
+    RequestHandler,
     SecretBindingDeclaration,
     SpiRange,
     VerificationResult,
+)
+
+from dotmac_connector_meta_social.adverts import (
+    ADVERTS_CAPABILITY_ID,
+    MetaAdvertReads,
+)
+from dotmac_connector_meta_social.leads import LEADS_CAPABILITY_ID, MetaLeadReads
+from dotmac_connector_meta_social.media_fetch import (
+    MEDIA_FETCH_CAPABILITY_ID,
+    MEDIA_FETCH_CONFIG_SCHEMA,
+    MEDIA_HOST,
+    MetaSocialMediaFetchHandler,
 )
 
 CONNECTOR_KEY: Final = "meta_social"
@@ -53,6 +73,13 @@ CAPABILITY_ID: Final = "messaging.receive.v1"
 # connector already implements the same id in DELIVERY mode. A second name for
 # the same meaning would fork the capability registry rather than extend it.
 SEND_CAPABILITY_ID: Final = "messaging.send.v1"
+#: The published contract this connector claims to implement (ADR-0024 10).
+RECEIVE_CONTRACT: Final = (
+    "11198dbfeab5fc66b7656b195969053f9330c7fa06e245a744d0f4b7d3b31d6a"
+)
+SEND_CONTRACT: Final = (
+    "1002fc7c3bf3433ce0326e37154716122e2a3e517c6b26c45872fa5ffbbd2336"
+)
 PROVIDER: Final = "meta_cloud_api"
 # 0.1.0a2, not a1. a1 IS published (peeled tag
 # dotmac-connector-meta-social-v0.1.0a1 -> c1921f6c4b9360c8b0005bddbf85e04e86d29a73)
@@ -60,7 +87,10 @@ PROVIDER: Final = "meta_cloud_api"
 # messaging.send.v1 to the a1 manifest in place would make one version name two
 # contracts and leave every binding adopted against the a1 digest
 # unidentifiable. The exact a1 contract is preserved as INGRESS_MANIFEST below.
-VERSION: Final = "0.1.0a2"
+VERSION: Final = "0.1.0a3"
+#: a3 adds reading lead forms. a2 was never published: its value is only
+#: what a3 is built from, and no installation is offered it.
+SENDING_VERSION: Final = "0.1.0a2"
 PUBLISHED_INGRESS_VERSION: Final = "0.1.0a1"
 SIGNATURE_HEADER: Final = "x-hub-signature-256"
 WEBHOOK_SIGNING_SECRET: Final = "webhook_signing_secret"
@@ -87,6 +117,37 @@ COMMENT_CHANNELS: Final[frozenset[str]] = frozenset(
 )
 GRAPH_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"v[0-9]{1,2}\.[0-9]+")
 PROVIDER_ID_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_.:-]{1,120}")
+#: Instagram's limit is in bytes, not characters: checked when sent.
+INSTAGRAM_BYTES: Final = 1000
+#: Reply only, within 24 hours of the person's last message (Meta's standard
+#: messaging window). Only text is sent. Instagram allows 1,000 bytes; Meta's
+#: limit for Messenger was not found on its pages, so none is declared.
+CHANNELS: Final = (
+    Channel(
+        FACEBOOK_MESSENGER,
+        "Facebook Messenger",
+        ACCOUNT,
+        sends=False,
+        reply_window_hours=24,
+    ),
+    Channel(
+        INSTAGRAM_DM,
+        "Instagram messages",
+        ACCOUNT,
+        sends=False,
+        reply_window_hours=24,
+        max_length=INSTAGRAM_BYTES,
+    ),
+    Channel(FACEBOOK_COMMENT, "Facebook comments", ACCOUNT, sends=False),
+    Channel(INSTAGRAM_COMMENT, "Instagram comments", ACCOUNT, sends=False),
+    Channel(
+        "meta_lead_forms",
+        "Facebook and Instagram lead forms",
+        ACCOUNT,
+        sends=False,
+        leads=Leads(person=True, fields=("name", "email", "phone"), reference="advert"),
+    ),
+)
 ACKNOWLEDGEMENT: Final = Acknowledgement(
     body=b'{"status":"ok"}', media_type="application/json"
 )
@@ -116,23 +177,30 @@ SEND_CONFIG_SCHEMA: Final[dict[str, object]] = {
     "properties": DELIVERY_CONFIG_PROPERTIES,
 }
 
-MANIFEST: Final = ConnectorManifest(
+SENDING_MANIFEST: Final = ConnectorManifest(
     connector_key=CONNECTOR_KEY,
-    version=VERSION,
+    version=SENDING_VERSION,
     # SPI 1.4 is the floor the DELIVERY slice actually needs: only from 1.4
     # does `CapabilityDeclaration.modes` exist, and without it an engine would
     # ask this plugin for an INGRESS handler for the send capability.
-    spi_range=SpiRange.parse(">=1.4,<2.0"),
+    spi_range=SpiRange.parse(">=1.6,<2.0"),
     capabilities=(
         CapabilityDeclaration(
             capability_id=CAPABILITY_ID,
             config_schema=RECEIVE_CONFIG_SCHEMA,
             modes=frozenset({ConnectorMode.INGRESS}),
+            claims_contract_digest=RECEIVE_CONTRACT,
         ),
         CapabilityDeclaration(
             capability_id=SEND_CAPABILITY_ID,
             config_schema=SEND_CONFIG_SCHEMA,
+            claims_contract_digest=SEND_CONTRACT,
             modes=frozenset({ConnectorMode.DELIVERY}),
+        ),
+        CapabilityDeclaration(
+            capability_id=MEDIA_FETCH_CAPABILITY_ID,
+            config_schema=MEDIA_FETCH_CONFIG_SCHEMA,
+            modes=frozenset({ConnectorMode.REQUEST}),
         ),
     ),
     secret_bindings=(
@@ -174,7 +242,66 @@ MANIFEST: Final = ConnectorManifest(
             ),
         ),
     ),
-    egress=EgressDeclaration(hosts=(GRAPH_HOST, INSTAGRAM_GRAPH_HOST)),
+    egress=EgressDeclaration(hosts=(GRAPH_HOST, INSTAGRAM_GRAPH_HOST, MEDIA_HOST)),
+)
+
+#: Every schema of a3 knows the leads' setting: one connection, one config.
+_WITH_LEADS: Final[dict[str, object]] = {
+    **DELIVERY_CONFIG_PROPERTIES,
+    "lead_days_back": {"type": "integer", "minimum": 1, "maximum": 90},
+    "advert_days_back": {"type": "integer", "minimum": 1, "maximum": 90},
+    "ad_account_id": {"type": "string", "pattern": r"^[0-9]{1,32}$"},
+}
+
+
+_LEAD_SETTINGS: Final = ("lead_days_back", "advert_days_back", "ad_account_id")
+
+
+def _with_leads(declared: CapabilityDeclaration) -> CapabilityDeclaration:
+    """One connection holds one set of settings, so every capability takes the
+    lead and advert ones: fetching a picture keeps its own beside them."""
+    properties: object = _WITH_LEADS
+    if declared.capability_id == MEDIA_FETCH_CAPABILITY_ID:
+        own = declared.config_schema["properties"]
+        assert isinstance(own, Mapping)
+        properties = {**own, **{name: _WITH_LEADS[name] for name in _LEAD_SETTINGS}}
+    return replace(
+        declared,
+        config_schema={**declared.config_schema, "properties": properties},
+    )
+
+
+MANIFEST: Final = replace(
+    SENDING_MANIFEST,
+    version=VERSION,
+    # 1.8: one list per polling job.
+    spi_range=SpiRange.parse(">=1.8,<2.0"),
+    # no devices of the company's own are ever reached
+    fleet_targets=FleetTargetDeclaration(),
+    capabilities=(
+        *map(_with_leads, SENDING_MANIFEST.capabilities),
+        CapabilityDeclaration(
+            capability_id=LEADS_CAPABILITY_ID,
+            claims_contract_digest=LEADS_CONTRACT_DIGEST,
+            config_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["graph_api_version", "auth_mode", "timeout_seconds"],
+                "properties": _WITH_LEADS,
+            },
+            modes=frozenset({ConnectorMode.POLL}),
+        ),
+        CapabilityDeclaration(
+            capability_id=ADVERTS_CAPABILITY_ID,
+            config_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["graph_api_version", "timeout_seconds", "ad_account_id"],
+                "properties": _WITH_LEADS,
+            },
+            modes=frozenset({ConnectorMode.POLL}),
+        ),
+    ),
 )
 
 #: The manifest 0.1.0a1 PUBLISHED, byte-for-byte in the fields the digest is
@@ -398,6 +525,8 @@ def _message_event(
         "external_account_id": scope,
         "attachments": attachments,
     }
+    if advert := _advert(message):
+        normalized_message["advert_ref"] = advert
     if channel == "facebook_messenger":
         normalized_message["page_id"] = scope
     else:
@@ -418,6 +547,16 @@ def _message_event(
             ),
         },
     )
+
+
+def _advert(message: Mapping[str, object]) -> str:
+    """The id of the advert a chat was opened from, or "". Meta sends it on the
+    first message as ``referral`` (``source`` ``ADS``, ``ad_id``). Its title and
+    pictures are not taken."""
+    referral = message.get("referral")
+    if not isinstance(referral, Mapping) or referral.get("source") != "ADS":
+        return ""
+    return (_text(referral.get("ad_id")) or "")[:240]
 
 
 def _comment_author(value: Mapping[str, object]) -> tuple[str | None, str | None]:
@@ -837,6 +976,8 @@ def _direct_message_call(
     account = _require_bound_account(config, params, channel)
     recipient = _provider_id(params.get("recipient_id"), "recipient_required")
     body = _required_text(params.get("body"), "body_required")
+    if channel == INSTAGRAM_DM and len(body.encode()) > INSTAGRAM_BYTES:
+        raise DeliveryContractError("message_too_long")
     version = config.graph_api_version
     if channel == FACEBOOK_MESSENGER:
         return _GraphCall(
@@ -1144,11 +1285,78 @@ class MetaSocialDeliveryHandler:
         return _response_outcome(response)
 
 
+def _lead_access(
+    config: Mapping[str, object], secrets: Mapping[str, object]
+) -> tuple[str, str, str, float]:
+    """``(api version, page, token, timeout)`` for the page's lead forms."""
+    held = _delivery_config(config)
+    return (
+        held.graph_api_version,
+        _bound_account(held, FACEBOOK_MESSENGER),
+        _access_material(secrets, held, FACEBOOK_MESSENGER),
+        held.timeout_seconds,
+    )
+
+
+def _advert_access(
+    config: Mapping[str, object], secrets: Mapping[str, object]
+) -> tuple[str, str, str, float]:
+    """``(api version, ad account, token, timeout)``. The adverts need a
+    person's access with ``ads_read``; a page's token doesn't give it."""
+    version, account = config.get("graph_api_version"), config.get("ad_account_id")
+    token = _material(secrets, META_OAUTH_ACCESS_TOKEN)
+    if (
+        not isinstance(version, str)
+        or GRAPH_VERSION_RE.fullmatch(version) is None
+        or not isinstance(account, str)
+        or not account.isdigit()
+    ):
+        raise DeliveryContractError("advert_configuration_invalid")
+    if token is None:
+        raise DeliveryContractError("access_material_unavailable")
+    return version, account, token, float(str(config.get("timeout_seconds") or 30))
+
+
 @dataclass(frozen=True, slots=True)
 class MetaSocialConnector:
     """SPI plugin discovered from this distribution's entry point."""
 
+    #: Not settled by Meta's pages; the connection's page says so.
+    unconfirmed: ClassVar[tuple[str, ...]] = ("how a test lead is marked",)
+    #: Kept where the web process reads it too: it answers the question.
+    handshake_secrets = (WEBHOOK_VERIFY_TOKEN,)
+    # Comments are answered under the comment, not sent to an address, so they
+    # have a name here and no sending road of their own.
+    message_channels = MappingProxyType(
+        {FACEBOOK_MESSENGER: SEND_CAPABILITY_ID, INSTAGRAM_DM: SEND_CAPABILITY_ID}
+    )
+    channels = CHANNELS
+    lead_channels = MappingProxyType({"meta_lead_forms": LEADS_CAPABILITY_ID})
+
     transport: httpx.BaseTransport | None = field(default=None, repr=False)
+
+    def message_command_for(
+        self,
+        channel: str,
+        message: Mapping[str, object],
+        config: Mapping[str, object],
+    ) -> dict[str, object]:
+        """A reply to a person who wrote first, from the page or account this
+        connection is set up for."""
+        account = config.get(
+            "facebook_page_id"
+            if channel == FACEBOOK_MESSENGER
+            else "instagram_account_id"
+        )
+        return {
+            "action": "send_direct_message",
+            "params": {
+                "channel": channel,
+                "provider_account_id": account,
+                "recipient_id": message["address"],
+                "body": message["text"],
+            },
+        }
 
     @property
     def manifest(self) -> ConnectorManifest:
@@ -1160,7 +1368,22 @@ class MetaSocialConnector:
 
     @property
     def modes(self) -> frozenset[ConnectorMode]:
-        return frozenset({ConnectorMode.INGRESS, ConnectorMode.DELIVERY})
+        return frozenset(
+            {
+                ConnectorMode.INGRESS,
+                ConnectorMode.DELIVERY,
+                ConnectorMode.REQUEST,
+                ConnectorMode.POLL,
+            }
+        )
+
+    def poll_handler_for(self, capability_id: str) -> PollHandler:
+        MANIFEST.require_declares(capability_id)
+        if capability_id == ADVERTS_CAPABILITY_ID:
+            return MetaAdvertReads(GRAPH_HOST, _advert_access, self.transport)
+        if capability_id != LEADS_CAPABILITY_ID:
+            raise ValueError(f"{capability_id!r} is not a polling capability")
+        return MetaLeadReads(GRAPH_HOST, _lead_access, self.transport)
 
     def ingress_handler_for(self, capability_id: str) -> IngressHandler:
         MANIFEST.require_declares(capability_id)
@@ -1173,6 +1396,12 @@ class MetaSocialConnector:
         if capability_id != SEND_CAPABILITY_ID:
             raise ValueError(f"{capability_id!r} is not a delivery capability")
         return MetaSocialDeliveryHandler(self.transport)
+
+    def request_handler_for(self, capability_id: str) -> RequestHandler:
+        MANIFEST.require_declares(capability_id)
+        if capability_id != MEDIA_FETCH_CAPABILITY_ID:
+            raise ValueError(f"{capability_id!r} is not a request capability")
+        return MetaSocialMediaFetchHandler(self.transport)
 
     def validate_connection(
         self,

@@ -1,0 +1,15 @@
+{# Published versions of a layout. Context: words, rows, back_url. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+
+{% block admin_content %}
+{% call page_frame(words.history, back_href=back_url, back_label=words.back) %}
+{% call(row) data_table([{"key": "version", "label": words.version}, {"key": "by", "label": words.changed_by}, {"key": "at", "label": words.changed_at}, {"key": "changes", "label": words.changes}], rows, label=words.history, empty_title=words.not_published) %}
+{% call data_cell("title", words.version) %}{{ row.version }}{% endcall %}
+{% call data_cell(label=words.changed_by) %}{{ row.by }}{% endcall %}
+{% call data_cell("nowrap", words.changed_at) %}{{ row.at | local_datetime }}{% endcall %}
+{% call data_cell() %}<ul>{% for change in row.changes %}<li>{{ change }}</li>{% endfor %}</ul>{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

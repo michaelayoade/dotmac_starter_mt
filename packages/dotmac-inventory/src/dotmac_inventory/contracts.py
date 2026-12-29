@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
 if TYPE_CHECKING:
-    from dotmac_inventory.models import StockMovement
+    pass
 
 
 class CostingMethod(StrEnum):
@@ -28,12 +28,46 @@ class MovementKind(StrEnum):
     ADJUSTMENT = "adjustment"
 
 
+class ItemType(StrEnum):
+    STOCK = "stock"
+    NOT_STOCKED = "not_stocked"
+    SERVICE = "service"
+    SET = "set"
+
+
+#: The kinds of item that have stock.
+STOCKED = (ItemType.STOCK, ItemType.SET)
+
+
+class DocumentKind(StrEnum):
+    RECEIPT = "receipt"
+    ISSUE = "issue"
+    TRANSFER = "transfer"
+    COUNT = "count"
+    CORRECTION = "correction"
+    #: Value only: a bill priced goods otherwise than they came in. Server made.
+    PRICE = "price"
+
+
+class DocumentStatus(StrEnum):
+    DRAFT = "draft"
+    BOOKED = "booked"
+    CANCELLED = "cancelled"
+    REVERSED = "reversed"
+
+
 class ReservationStatus(StrEnum):
     RESERVED = "reserved"
     PARTIALLY_FULFILLED = "partially_fulfilled"
     FULFILLED = "fulfilled"
     CANCELLED = "cancelled"
     EXPIRED = "expired"
+    #: A count found less than was held; what is left is still held.
+    SHORT = "short"
+
+
+#: Why a short reservation let go of what it held.
+COUNTED_MISSING = "counted missing"
 
 
 class LotStatus(StrEnum):
@@ -42,111 +76,39 @@ class LotStatus(StrEnum):
     DEPLETED = "depleted"
 
 
+class TakenBackAt(StrEnum):
+    """What a returned piece is worth on the stock."""
+
+    COST = "cost"
+    NOTHING = "nothing"
+
+
+#: Receipts of what had gone out: a returned issue, or one piece by its number.
+RETURNED_ISSUE = "material_return"
+RETURNED_PIECE = "device_return"
+#: A broken piece, repaired and taken in at that moment.
+REPAIRED_PIECE = "repaired_piece"
+RETURN_CAUSES = (RETURNED_ISSUE, RETURNED_PIECE, REPAIRED_PIECE)
+
+
 class SerialStatus(StrEnum):
     AVAILABLE = "available"
     ISSUED = "issued"
     QUARANTINED = "quarantined"
+    #: Came back broken: known and placed, no quantity and no value.
+    BROKEN = "broken"
+    #: A broken one, thrown away.
+    SCRAPPED = "scrapped"
+    #: Out with somebody and not coming back.
+    LOST = "lost"
+    #: A broken one, sent back to the supplier it came from.
+    SENT_BACK = "sent_back"
+    #: Its receipt was reversed: it never came in.
+    REMOVED = "removed"
 
 
-@dataclass(frozen=True)
-class ItemCreate:
-    sku: str
-    name: str
-    base_uom: str
-    costing_method: CostingMethod = CostingMethod.WEIGHTED_AVERAGE
-    track_lots: bool = False
-    track_serials: bool = False
-    standard_cost: Decimal | None = None
-    currency_code: str = "NGN"
-
-
-@dataclass(frozen=True)
-class WarehouseCreate:
-    code: str
-    name: str
-    allows_receipts: bool = True
-    allows_issues: bool = True
-
-
-@dataclass(frozen=True)
-class LotReceipt:
-    code: str
-    manufacture_date: date | None = None
-    expiry_date: date | None = None
-    supplier_lot_ref: str | None = None
-
-
-@dataclass(frozen=True)
-class ReceiptCommand:
-    item_id: UUID
-    warehouse_id: UUID
-    quantity: Decimal
-    unit_cost: Decimal
-    currency_code: str
-    source_ref: str
-    actor_ref: str | None
-    occurred_at: datetime
-    lot: LotReceipt | None = None
-    serial_numbers: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class IssueCommand:
-    item_id: UUID
-    warehouse_id: UUID
-    quantity: Decimal
-    source_ref: str
-    actor_ref: str | None
-    occurred_at: datetime
-    lot_id: UUID | None = None
-    serial_numbers: tuple[str, ...] = ()
-    reservation_id: UUID | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class StockIssueEvidence:
-    movement_id: UUID
-    tenant_id: UUID
-    movement_group_id: UUID
-    item_id: UUID
-    warehouse_id: UUID
-    lot_id: UUID | None
-    quantity_issued: Decimal
-    unit_cost: Decimal
-    value_issued: Decimal
-    currency_code: str
-    source_ref: str
-    actor_ref: str | None
-    occurred_at: datetime
-    serial_numbers: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class AdjustmentCommand:
-    item_id: UUID
-    warehouse_id: UUID
-    quantity_delta: Decimal
-    source_ref: str
-    actor_ref: str | None
-    occurred_at: datetime
-    unit_cost: Decimal | None = None
-    currency_code: str | None = None
-    lot: LotReceipt | None = None
-    lot_id: UUID | None = None
-    serial_numbers: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class TransferCommand:
-    item_id: UUID
-    source_warehouse_id: UUID
-    destination_warehouse_id: UUID
-    quantity: Decimal
-    source_ref: str
-    actor_ref: str | None
-    occurred_at: datetime
-    lot_id: UUID | None = None
-    serial_numbers: tuple[str, ...] = ()
+#: What an issue names when it goes out because somebody bought the goods.
+SOLD_CAUSE: Final = "sales_order_line"
 
 
 @dataclass(frozen=True)
@@ -155,45 +117,34 @@ class ReservationCreate:
     warehouse_id: UUID
     quantity: Decimal
     reservation_ref: str
-    actor_ref: str | None
     lot_id: UUID | None = None
     expires_at: datetime | None = None
+    #: Whose line the reference is: this module's own, or the connection of
+    #: another app.
+    demand_source: str = "inventory"
 
 
 @dataclass(frozen=True)
-class ValuationSnapshotCreate:
-    item_id: UUID
-    warehouse_id: UUID
-    valuation_ref: str
-    as_of_date: date
-    currency_code: str
-    estimated_selling_price: Decimal | None = None
-    costs_to_complete: Decimal = Decimal("0")
-    selling_costs: Decimal = Decimal("0")
-    lot_id: UUID | None = None
+class ReservationCancel:
+    reservation_id: UUID
+    reason: str
 
 
 @dataclass(frozen=True)
-class TransferResult:
-    outbound: StockMovement
-    inbound: StockMovement
+class ReservationExpire:
+    reservation_id: UUID
 
 
 __all__ = [
-    "AdjustmentCommand",
     "CostingMethod",
-    "IssueCommand",
-    "ItemCreate",
-    "LotReceipt",
+    "DocumentKind",
+    "DocumentStatus",
+    "ItemType",
     "LotStatus",
     "MovementKind",
-    "ReceiptCommand",
+    "ReservationCancel",
     "ReservationCreate",
+    "ReservationExpire",
     "ReservationStatus",
     "SerialStatus",
-    "StockIssueEvidence",
-    "TransferCommand",
-    "TransferResult",
-    "ValuationSnapshotCreate",
-    "WarehouseCreate",
 ]

@@ -10,9 +10,13 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.audit_columns import audited
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base as KernelBase
 from dotmac_kernel.models import Party, PartyPerson, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import schema_table_args
+from dotmac_kernel.party_held import holds, ignored, moves, says
 from pydantic import JsonValue
 from sqlalchemy import (
     JSON,
@@ -28,7 +32,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from dotmac_learning.participation_models import Cohort
 
 from .models import SCHEMA
 
@@ -126,8 +132,8 @@ class ClassSession(KernelBase, TimestampMixin):
     cohort_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     # Optional link to a specific course run; NULL = a cohort-wide session
     # (orientation, review) not tied to one course.
-    offering_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=True
+    offering_id: Mapped[UUID | None] = reference(
+        "Offering", why="a course offering, kept as history"
     )
 
     session_type: Mapped[str] = mapped_column(
@@ -141,8 +147,8 @@ class ClassSession(KernelBase, TimestampMixin):
     )
 
     # The person teaching/running it (a role_in_cohort='instructor' enrollment).
-    instructor_person_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=True
+    instructor_person_id: Mapped[UUID | None] = reference(
+        "Instructor", why="a person in Party"
     )
     location: Mapped[str | None] = mapped_column(
         String(160), nullable=True
@@ -157,6 +163,9 @@ class ClassSession(KernelBase, TimestampMixin):
     )
 
 
+# Not in the record history: posting writes its own audit line, and the database
+# removes a class's or a person's announcements with them.
+@audited(record=False)
 class Announcement(KernelBase, TimestampMixin):
     __tablename__ = "announcements"
     __table_args__ = (
@@ -196,6 +205,8 @@ class Announcement(KernelBase, TimestampMixin):
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     body_md: Mapped[str] = mapped_column(Text, nullable=False)
     body_html: Mapped[str] = mapped_column(Text, nullable=False)
+    #: When it stopped being shown; what was said stays.
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SuccessQueueEntry(KernelBase, TimestampMixin):
@@ -239,7 +250,9 @@ class SuccessQueueEntry(KernelBase, TimestampMixin):
         nullable=False,
     )
     person_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-    cohort_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    cohort_id: Mapped[UUID | None] = reference(
+        "Cohort", why="a cohort, kept as history"
+    )
     reason_kind: Mapped[str] = mapped_column(String(30), nullable=False)
     supporting_facts: Mapped[JsonValue] = mapped_column(
         JSONB().with_variant(JSON(), "sqlite"),
@@ -255,9 +268,7 @@ class SuccessQueueEntry(KernelBase, TimestampMixin):
     detected_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
-    assigned_to: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=True
-    )
+    assigned_to: Mapped[UUID | None] = reference("Assigned to", why="a person in Party")
     recommended_action: Mapped[str] = mapped_column(
         Text, nullable=False, default="", server_default=""
     )
@@ -267,8 +278,8 @@ class SuccessQueueEntry(KernelBase, TimestampMixin):
     resolved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    resolved_by: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=True
+    resolved_by: Mapped[UUID | None] = reference(
+        "Resolved by", why="who did it, kept as history"
     )
     # Kept for ordering heuristics; not a decision input.
     score_hint: Mapped[float] = mapped_column(
@@ -276,10 +287,92 @@ class SuccessQueueEntry(KernelBase, TimestampMixin):
     )
 
 
+# The database removes these with a class; said here so that history sees it.
+Cohort.sessions = relationship(ClassSession, cascade="all, delete-orphan")
+
+
+# Not in the record history, like its announcement: the database removes it
+# with that one.
+@audited(record=False)
+class AnnouncementDepartment(KernelBase, TimestampMixin):
+    """A department an announcement is for. The department is its keeper's
+    (`departments`), so no link: a removed one is simply read by nobody."""
+
+    __tablename__ = "announcement_departments"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "announcement_id",
+            "department_id",
+            name="uq_announcement_departments_one",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "announcement_id"],
+            ["mod_learning.announcements.tenant_id", "mod_learning.announcements.id"],
+            ondelete="CASCADE",
+            name="fk_announcement_departments_announcement",
+        ),
+        Index("ix_announcement_departments_department", "tenant_id", "department_id"),
+        schema_table_args(SCHEMA),
+    )
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"),
+        nullable=False,
+    )
+    announcement_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True))
+    department_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True))
+
+
+# The announcements list names the departments each one is sent to.
+table_words.say(
+    AnnouncementDepartment,
+    read=("learning.announcement.read",),
+    written_by=(
+        "dotmac_learning.announcements:create",
+        "dotmac_learning.announcements:add_department",
+    ),
+    sees="who may change announcements, all; others those for them or posted by them",
+)
+
+
+ANNOUNCEMENT_TABLES = (AnnouncementDepartment.__tablename__,)
+
 DELIVERY_MODELS = (OfferingActivity, ClassSession, Announcement, SuccessQueueEntry)
 DELIVERY_TABLES = tuple(model.__tablename__ for model in DELIVERY_MODELS)
 
+
+# written by the two imports only: nothing here sets one
+table_words.say(
+    OfferingActivity,
+    written_by=(
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        AnnouncementDepartment,
+        "department_id",
+        reference(
+            "Department",
+            why=(
+                "A department the announcement is for, whose records another module"
+                " keeps."
+            ),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)
+
 __all__ = [
+    "ANNOUNCEMENT_TABLES",
+    "AnnouncementDepartment",
     "DELIVERY_MODELS",
     "DELIVERY_TABLES",
     "SESSION_TYPES",
@@ -298,3 +391,19 @@ __all__ = [
     "Announcement",
     "SuccessQueueEntry",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(Announcement.author_person_id, ignored("history, kept in the name it was made in"))
+says(
+    ClassSession.instructor_person_id,
+    holds("class session they teach", "status = 'scheduled'"),
+)
+says(SuccessQueueEntry.person_id, ignored("their learning as it happened"))
+
+# who these name when two are put together or one is retired (party_held)
+_UNRESOLVED = "status <> 'resolved'"
+says(
+    SuccessQueueEntry.assigned_to,
+    moves("student follow-up given to them", _UNRESOLVED, in_merge=_UNRESOLVED),
+)

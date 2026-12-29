@@ -1,19 +1,20 @@
-{# Declared feature flags and their defaults (read-only). #}
+{# Declared feature flags and their defaults (read-only). Context: workspace, rows. #}
 {% extends surface.shell or "layouts/admin.html" %}
-{% import "settings_admin/admin/settings_admin/_macros.html" as ui %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
 
 {% block admin_content %}
-<div style="max-width:56rem;">
-  {{ ui.heading("Feature flags") }}
-  <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
-    {% for r in rows %}
-    <tr style="border-bottom:1px solid var(--dmui-border-default);">
-      <td style="padding:var(--dmui-space-sm);"><code>{{ r.spec.code }}</code><br>
-        <span style="color:var(--dmui-text-muted);">{{ r.spec.description }}</span></td>
-      <td style="padding:var(--dmui-space-sm);">default: {{ r.spec.default }}</td>
-      <td style="padding:var(--dmui-space-sm);">{{ ui.badge(r.spec.owner) }}</td>
-    </tr>
-    {% endfor %}
-  </table>
-</div>
+{% set w = workspace.words %}
+{% call page_frame(w.tool_flags) %}
+{% call settings_frame(workspace.nav_groups, workspace.search_url, workspace.query, workspace.filters, w, workspace.current) %}
+{% call(row) data_table([{"key": "flag", "label": w.tool_flags}, {"key": "default", "label": w.source_default}], rows, label=w.tool_flags) %}
+<td class="dmui-table__cell">{{ row.spec.description }}</td>
+<td class="dmui-table__cell">{{ status_badge(w.on if row.spec.default else w.off, "info" if row.spec.default else "neutral") }}</td>
+{% endcall %}
+{% endcall %}
+{% endcall %}
 {% endblock %}
+
+{% block scripts %}<script src="{{ static_asset_url('/static/dotmac-ui/js/settings.js') }}" defer></script>{% endblock %}

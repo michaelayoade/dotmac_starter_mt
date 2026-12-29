@@ -1,0 +1,23 @@
+{# The content fields of a draft, with its preview while it is typed. Context: fields, key, action, submit. #}
+{% from "dotmac_ui/components/form_fields.html" import text_field, textarea_field, select_field, form_actions %}
+<form class="dmui-form" method="post" action="{{ action }}"{% if fields | selectattr("file") | list %} enctype="multipart/form-data"{% endif %}>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if opened %}<input type="hidden" name="seen" value="{{ opened }}">{% endif %}
+  <div hx-post="{{ surface_url('preview_version', **key) }}" hx-include="closest form" hx-trigger="input changed delay:500ms from:closest form" hx-target="#drawn" hx-swap="outerHTML"></div>
+  {% for field in fields %}
+  {% if field.file %}
+  <div class="dmui-field">
+    <label class="dmui-field__label" for="f-{{ field.name }}">{{ field.label }}</label>
+    <input class="dmui-field__control" id="f-{{ field.name }}" name="{{ field.name }}" type="file" accept="{{ field.file.accept }}">
+    {% if field.value %}<label class="dmui-field__check" for="f-{{ field.name }}__remove"><input class="dmui-field__box" id="f-{{ field.name }}__remove" name="{{ field.name }}__remove" type="checkbox" value="1"><span>Remove</span></label>{% endif %}
+  </div>
+  {% elif field.options is not none %}
+  {{ select_field(field.name, field.label, field.options, value=field.value, blank_label="None") }}
+  {% elif field.long %}
+  {{ textarea_field(field.name, field.label, value=field.value, rows=8) }}
+  {% else %}
+  {{ text_field(field.name, field.label, value=field.value) }}
+  {% endif %}
+  {% endfor %}
+  {{ form_actions(submit) }}
+</form>

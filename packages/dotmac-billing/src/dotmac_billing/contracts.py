@@ -41,7 +41,21 @@ FinancialState = Literal["open", "partially_resolved", "resolved", "cancelled"]
 PositionCompleteness = Literal["complete", "partial", "unknown"]
 PositionProjectionMode = Literal["authoritative", "shadow"]
 ReceivableSourceAuthority = Literal["internal", "provider_owned", "external_finance"]
+#: Who pays ahead: a prepaid customer's charge is "advance", a postpaid one's
+#: always "arrears", whether it is invoiced at the start or the end of the period.
 CollectionTiming = Literal["advance", "arrears"]
+
+
+def checked_collection_timing(said: str) -> CollectionTiming:
+    """A stored word as the type; any other word is refused."""
+    if said == "advance":
+        return "advance"
+    if said == "arrears":
+        return "arrears"
+    raise BillingRuleViolation(
+        "collection_timing_unknown",
+        f"a charge is paid ahead (advance) or after use (arrears), not {said!r}",
+    )
 
 
 class ServicePeriodStatus(str, Enum):
@@ -257,6 +271,9 @@ class AcceptRatedObligationV1:
     tax_snapshots: tuple[AppliedTaxSnapshotV1, ...] = ()
     fx_snapshot: AppliedFxSnapshotV1 | None = None
     supersedes_obligation_id: UUID | None = None
+    #: The charge says it is exempt: no tax is due on it. A charge that says
+    #: nothing and names no tax rate is not the same.
+    exempt: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,6 +376,16 @@ class AcceptSettlementV1:
     observed_at: datetime
     confirmation_evidence: str
     funding_lane: SettlementFundingLane
+    #: Said by a person when the same money seems to be in already: why this is
+    #: another payment.
+    another_payment: str = field(default="", kw_only=True)
+    #: Why a payment typed by hand or from a file, after one that never came in,
+    #: counts without its bank line.
+    why_after_bounce: str = field(default="", kw_only=True)
+    #: Said only where another than the customer paid: "reseller" or
+    #: "contact", and their name. Money goes back to whoever paid.
+    paid_by: str = field(default="", kw_only=True)
+    paid_by_name: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,6 +400,10 @@ class AcceptSettlementV2(AcceptSettlementV1):
     """
 
     cash_destination_ref: str | None = None
+    #: Why this is other money than a bank line of the amount already booked to
+    #: that bank. A question of its own: a reason given because an equal payment
+    #: stands does not answer it (D-1081).
+    other_money: str = field(default="", kw_only=True)
 
     def __post_init__(self) -> None:
         ref = self.cash_destination_ref
@@ -915,7 +946,12 @@ class AccountingAllocationEffectV1:
     settlement_id: UUID
     document_id: UUID | None
     effect_kind: Literal[
-        "allocation", "deallocation", "reallocation", "refund", "reversal"
+        "allocation",
+        "deallocation",
+        "reallocation",
+        "refund",
+        "passed_on",
+        "reversal",
     ]
     amount_delta: Money
     offsets_allocation_id: UUID | None = None
@@ -939,6 +975,8 @@ class AccountingFactV1:
         "deallocation",
         "reallocation",
         "refund",
+        "credit_paid_back",
+        "passed_on",
         "reversal",
     ]
     occurred_at: datetime
@@ -1544,6 +1582,7 @@ __all__ = [
     "ServicePeriodStatus",
     "SettlementFundingLane",
     "StoredInvoiceDocumentFactV1",
+    "checked_collection_timing",
 ]
 
 

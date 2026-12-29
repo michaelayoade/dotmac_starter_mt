@@ -1,0 +1,22 @@
+{# A person's own choices. Context: `rows`, `saved`. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+{% from "dotmac_ui/components/form_fields.html" import checkbox_field, form_actions %}
+
+{% block admin_content %}
+{% call page_frame("My notices") %}
+{% if saved %}<p class="dmui-notice" role="status">{{ saved }}</p>{% endif %}
+{% if rows %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_preferences') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for row in rows %}
+  {{ checkbox_field("on__" ~ row.code ~ "__" ~ row.channel, row.label, checked=row.on) }}
+  {% endfor %}
+  {{ form_actions("Save") }}
+</form>
+{% else %}
+{{ empty_state(title="Nothing to choose") }}
+{% endif %}
+{% endcall %}
+{% endblock %}

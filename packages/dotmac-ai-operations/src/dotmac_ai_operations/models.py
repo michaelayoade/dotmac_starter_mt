@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
     DateTime,
     Float,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     Text,
@@ -302,9 +306,58 @@ class AIInsight(Base, TimestampMixin):
     )
 
 
-TENANT_MODELS = (AIPolicy, AIPolicyVersion, AIOperation, AIExecutionAttempt, AIInsight)
+class AIQuestion(Base, TimestampMixin):
+    """One use of the assistant by one person, with everything that was sent out.
+
+    A question names who asked and, for a summary or a reply, one record of any
+    module, told apart by ``record_code``.
+    """
+
+    __tablename__ = "ai_questions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_ai_questions_tenant_id_id"),
+        Index("ix_ai_questions_person", "tenant_id", "person_id", "created_at"),
+        schema_table_args(SCHEMA),
+    )
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = tenant_id_column()
+    person_id: Mapped[UUID] = reference(
+        "Asked by", why="a party of the kernel, kept as history"
+    )
+    use: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    record_code: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    record_id: Mapped[UUID | None] = reference(
+        "About", why="a record of any kind, named by record_code"
+    )
+    question: Mapped[str] = mapped_column(Text, nullable=False)
+    connection: Mapped[str] = mapped_column(String(120), nullable=False)
+    #: The messages exactly as they are sent to the provider.
+    sent: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    #: Look-ups the model asked for and that wait for the person's page.
+    calls: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    proposals: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False)
+    #: Codes of the data looked at: the right to each is asked again on opening.
+    looked_at: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    answer: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    problem: Mapped[str] = mapped_column(String(60), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    rounds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+TENANT_MODELS = (
+    AIQuestion,
+    AIPolicy,
+    AIPolicyVersion,
+    AIOperation,
+    AIExecutionAttempt,
+    AIInsight,
+)
 TENANT_TABLES = tuple(model.__tablename__ for model in TENANT_MODELS)
 __all__ = [
+    "AIQuestion",
     "AIExecutionAttempt",
     "AIInsight",
     "AIOperation",
@@ -314,3 +367,7 @@ __all__ = [
     "TENANT_MODELS",
     "TENANT_TABLES",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(AIQuestion.person_id, ignored("history, kept in the name it was made in"))

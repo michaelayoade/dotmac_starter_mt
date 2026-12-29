@@ -10,6 +10,7 @@
 - **What it does:** Manages employee relationships, departments, positions and reporting lines.
 - **Use it when:** Building an employment directory.
 - **Keep in mind:** It does not own payroll calculation or workforce dispatch.
+- **Tells others:** `people.employee.hired.v1` when somebody joins or comes back (`employee_id`, `start_date`); `people.employee.left.v1` when their access here has ended, not when the end was ordered (`employee_id`, `last_day`). Both may come more than once; who hears one reads the staff record for anything else.
 - **Details:** [Package guide](../../packages/dotmac-people/README.md) · [Source and contract](../../packages/dotmac-people/EXTRACTION.toml).
 
 ## Workforce (`dotmac-workforce`)

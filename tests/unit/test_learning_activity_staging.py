@@ -159,13 +159,16 @@ def test_existing_create_update_and_patch_keep_returns_flushes_and_field_order(
         # The generic writers refuse pin movement outside the audited
         # repoint command, so update reads the current pin (unpinned).
         bank_version_id = None
+        # read by the marks guard; nobody has handed in
+        pass_threshold = values["pass_threshold"]
+        weight = values["weight"]
 
         def __setattr__(self, name, value):
             staged.append((name, value))
 
     row = AssignmentOnly()
     db = SimpleNamespace(
-        scalar=lambda stmt: row,
+        scalar=lambda stmt: None if "submissions" in str(stmt) else row,
         flush=lambda: events.append("flush"),
     )
 

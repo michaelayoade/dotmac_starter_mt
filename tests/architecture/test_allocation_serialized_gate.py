@@ -26,7 +26,12 @@ from dotmac_kernel.namespaces import (
     module_schema,
 )
 
-from scripts.check_allocation_serialized import GateError, run_gate
+from scripts.check_allocation_serialized import (
+    GateError,
+    declared_allocation,
+    declaring_file,
+    run_gate,
+)
 
 LEDGER = "packages/dotmac-kernel/src/dotmac_kernel/namespaces.py"
 
@@ -407,6 +412,57 @@ def test_a_non_literal_prefix_fails_rather_than_being_skipped(repository: Path) 
 
 
 # ── Deletion and rename ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "source, code",
+    [
+        ('module = module_manifest(THINGS, code="a")', "a"),
+        ('_CODE = "a"\nmodule = module_manifest(code=_CODE)', "a"),
+        ('module = ModuleManifest(code="a")', "a"),
+        ('D = {"code": "a"}\nmodule = module_manifest(THINGS, **D)', "a"),
+        ('D: dict = dict(code="a")\nD["x"] = 1\nmodule = module_manifest(**D)', "a"),
+    ],
+)
+def test_both_ways_of_declaring_a_module_are_read(source: str, code: str) -> None:
+    assert declared_allocation(source, "m")["code"] == code
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "module = something_else(code='a')",
+        "module_manifest(code='a')\nModuleManifest(code='b')",
+        "_CODE = 'a'\n_CODE = 'b'\nmodule = module_manifest(code=_CODE)",
+        "module = module_manifest(code=_CODE)",
+        "module = module_manifest(**DECLARED)",
+        "from x import D\nD = {'code': 'a'}\nmodule = module_manifest(**D)",
+        "D = made()\nmodule = module_manifest(**D)",
+        "D = {**BASE, 'code': 'a'}\nmodule = module_manifest(**D)",
+        "D = {'short_code': SHORT}\nmodule = module_manifest(**D)",
+        "from x import _CODE\n_CODE = 'a'\nmodule = module_manifest(code=_CODE)",
+    ],
+)
+def test_a_manifest_that_cannot_be_read_is_refused(source: str) -> None:
+    with pytest.raises(GateError):
+        declared_allocation(source, "m")
+
+
+def test_a_manifest_that_adds_to_the_declared_module_is_read_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    beside = "packages/p/src/dotmac_p/declared.py"
+    monkeypatch.setitem(
+        declaring_file.__globals__,
+        "read_blob",
+        lambda revision, path, repo=None: "DECLARED" if path == beside else None,
+    )
+    path = "packages/p/src/dotmac_p/manifest.py"
+    adds = "from dotmac_p.declared import base\nmodule = replace(base)"
+    assert declaring_file("HEAD", path, adds) == (beside, "DECLARED")
+    assert declaring_file("HEAD", path, "module = None") == (path, "module = None")
+    with pytest.raises(GateError, match="allocation field"):
+        declaring_file("HEAD", path, adds.replace("(base)", '(base, short_code="x")'))
 
 
 def test_deleting_a_module_passes_and_keeps_its_reservation(repository: Path) -> None:

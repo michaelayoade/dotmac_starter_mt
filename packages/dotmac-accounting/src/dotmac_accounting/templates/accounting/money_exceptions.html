@@ -1,0 +1,17 @@
+{# Context: lines (what, module, since, amount, solve, record, href), total,
+   hidden (module to number of lines the viewer may not see). #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+
+{% block admin_content %}
+{% call page_frame("Money exceptions") %}
+<table class="dmui-table">
+<thead><tr><th>What</th><th>Module</th><th>Since</th><th>Amount</th><th>Solved by</th><th>Record</th></tr></thead>
+<tbody>
+{% for line in lines %}<tr><td>{{ line.what }}</td><td>{{ line.module }}</td><td>{{ line.since or "" }}</td><td>{{ line.amount if line.amount is not none else "" }}</td><td>{{ line.solve }}</td><td>{% if line.href %}<a href="{{ line.href }}">{{ line.record }}</a>{% else %}{{ line.record }}{% endif %}</td></tr>{% endfor %}
+</tbody>
+</table>
+{% if total > lines | length %}<p>{{ total }} lines, the oldest {{ lines | length }} shown</p>{% endif %}
+{% for module, number in hidden.items() %}<p>{{ module }}: {{ number }} lines you may not see</p>{% endfor %}
+{% endcall %}
+{% endblock %}

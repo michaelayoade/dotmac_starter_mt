@@ -6,9 +6,9 @@ SPI >=1.7,<2.0:
 
 | capability | mode | what it does |
 |---|---|---|
-| `network.access_projection.v1` | PROVISION | renders one login's `radcheck`/`radreply`/`radusergroup` rows and applies them delete-and-insert in one target transaction, then verifies by read-back |
-| `network.access_observation.v1` | POLL | cursors `radpostauth` + `radacct` into provider-neutral authentication/accounting observations |
-| `network.session_disconnect.v1` | PROVISION | one RFC 5176 Disconnect-Request to one NAS endpoint inside the installation's bound fleet targets |
+| `network.access_projection.v2` | PROVISION | renders one login's `radcheck`/`radreply`/`radusergroup` rows and writes only logins marked as Starter's, in one target transaction, then verifies by read-back |
+| `network.access_observation.v2` | POLL | cursors `radpostauth` + `radacct` into provider-neutral authentication/accounting observations |
+| `network.session_disconnect.v2` | PROVISION | one RFC 5176 Disconnect-Request to one NAS endpoint inside the installation's bound fleet targets |
 
 It owns no database, no access decision and no credential. For an enabled
 login it fetches the secret exactly once per apply through the credential
@@ -35,3 +35,30 @@ single-use secret-fetch endpoint; the shipped default refuses. Live
 FreeRADIUS/NAS shadow parity, enumerating `TEST_RADIUS_*` logins for
 retirement at cutover, and the single-writer flip with incumbent retirement
 remain required inside the separately authorized `network-suite-v1` cutover.
+
+## The mark: whose a login is
+
+Made once on the sign-in server, by whoever sets it up:
+
+```sql
+CREATE TABLE dotmac_login_owner (
+    username varchar(253) PRIMARY KEY,
+    owner varchar(32) NOT NULL,
+    login_id varchar(80) NOT NULL,
+    row_mac varchar(64) NOT NULL
+);
+```
+
+No mark means another program's login: nothing is written. That program must
+leave marked logins alone at every place it writes or deletes, and takes the
+advisory lock 3281601275 for its own writes. Set `unmarked_logins` to `free`
+only where nothing else writes the server. Secrets: `freeradius_dsn` (a server
+on another machine only with `sslmode=verify-full` or `verify-ca`) and
+`row_key`, a long random value.
+
+## Other servers and giving back
+
+Where the other writer keeps more than one server, name the others in the secret
+`other_dsns` (one address a line, read only), or say `only_server` in the
+configuration where there is none. A login standing on another server is not
+taken over. `projection.give_back` removes the marks and writes no row.

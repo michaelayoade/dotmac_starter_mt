@@ -187,6 +187,7 @@ def test_each_known_kind_is_accepted_when_present() -> None:
     prefix = allocate_delegated_prefix(
         db, tenant_id=tenant, command=AllocateDelegatedPrefix(pd_pool, uuid4())
     )
+    seed_pool(db, tenant, cidr="198.51.100.0/24", name="routed")
     route = upsert_routed_prefix(
         db,
         tenant_id=tenant,

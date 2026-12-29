@@ -31,6 +31,7 @@
         </div>
         {% endif %}
         <form hx-post="/admin/parties/{{ party.id }}/edit" class="space-y-4">
+            <input type="hidden" name="seen" value="{{ seen }}">
             {% if party.party_type.value == "person" %}
             {{ text_input("first_name", "First name", value=form.get("first_name", party.person_profile.first_name), required=true) }}
             {% if errors.get("first_name") %}
@@ -54,6 +55,7 @@
             <p class="text-xs text-red-600 dark:text-red-400">{{ errors.get("email") }}</p>
             {% endif %}
             {% endif %}
+            {{ text_input("own_code", "Your authenticator code", help_text="Only to change the address somebody signs in with") }}
             {{ submit_button(label="Save Changes", cancel_url="/admin/parties/" ~ party.id) }}
         </form>
     </div>

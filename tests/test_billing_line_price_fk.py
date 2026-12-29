@@ -28,6 +28,7 @@ from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 
+from tests.past_the_orm import write_past_the_orm
 from tests.test_billing_isolation import (
     ASSEMBLY_VERSIONS,
     BILLING_VERSIONS,
@@ -348,7 +349,8 @@ def test_existing_violation_stays_not_valid_noted_and_unrepaired(plane):
             # Changing the document's kind afterwards cannot launder a line that
             # the guard would refuse (the history line has no obligation).
             with pytest.raises(IntegrityError, match="rated obligation"):
-                session.execute(
+                write_past_the_orm(
+                    session,
                     text(
                         f"UPDATE mod_billing.{prefix}documents "
                         "SET document_kind = 'receipt' WHERE id = :d"

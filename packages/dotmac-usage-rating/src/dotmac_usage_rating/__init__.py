@@ -11,7 +11,7 @@ from dotmac_usage_rating.migrations import versions_dir
 from dotmac_usage_rating.models import RatedUsageObligation, RatingRule
 from dotmac_usage_rating.service import create_rating_rule, rate_usage
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 __all__ = [
     "Conflict",
     "CreateRatingRule",

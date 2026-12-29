@@ -1,5 +1,10 @@
 # dotmac-sites changelog
 
+## Unreleased (28 December 2026)
+
+- Retired: out of the composition of every app; its rights are out of the
+  standard rights pack. Source, tables and upgrade steps stay.
+
 ## 0.1.0a1 — 2026-08-20
 
 Published, registry-verified and tagged from exact protected-main revision

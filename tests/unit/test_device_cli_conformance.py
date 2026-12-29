@@ -113,11 +113,9 @@ def test_a_transcript_tagging_an_unknown_capability_fails(tmp_path: Path) -> Non
 
 def test_a_claim_the_dialect_cannot_serve_fails() -> None:
     profile = PROFILES[0]
-    over = dataclasses.replace(
-        profile, operations={**profile.operations, "service_ports": True}
-    )
+    over = dataclasses.replace(profile, dialect="zte")
     problems = conformance_violations(over, CORPUS)
-    assert any("service_ports" in p for p in problems)
+    assert any("service_ports" in p and "cannot do it" in p for p in problems)
 
 
 def test_a_quirk_citing_a_missing_transcript_fails() -> None:

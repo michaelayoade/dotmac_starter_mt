@@ -17,8 +17,19 @@ explicit-null guard on the non-nullable subtype fields
 from __future__ import annotations
 
 import pytest
+from dotmac_kernel import account_notices, one_time_links
 from dotmac_kernel.exceptions import BadRequestError, ConflictError, NotFoundError
-from dotmac_kernel.models import Party, PartyType, Tenant
+from dotmac_kernel.lists import ActionRefused
+from dotmac_kernel.models import (
+    AuditEvent,
+    Party,
+    PartyRoleGrant,
+    PartyType,
+    Role,
+    Tenant,
+)
+from dotmac_kernel.permissions import SUPER_ROLE
+from dotmac_staff_workspace.access import own_code
 from sqlalchemy.orm import Session
 
 from app.features.parties import service as parties_service
@@ -28,6 +39,7 @@ from app.features.parties.schemas import (
     PersonPartyCreate,
     PersonPartyUpdate,
 )
+from tests.own_code_stand_in import stand_in
 
 
 def test_create_person_party_creates_party_and_subtype_row(
@@ -456,3 +468,201 @@ def test_update_organization_party_on_person_id_raises_not_found(
         parties_service.update_organization_party(
             db, person.id, OrganizationPartyUpdate(legal_name="New Name")
         )
+
+
+# ── Changing the address somebody signs in with is an act on their account ────
+
+
+def _person(db: Session, tenant: Tenant, email: str, role: str | None = None):
+    party = parties_service.create_person_party(
+        db,
+        tenant,
+        PersonPartyCreate(email=email, first_name="P", last_name="Q"),
+    )
+    if role is None:
+        return party
+    held = db.query(Role).filter_by(tenant_id=tenant.id, slug=role).one_or_none()
+    if held is None:
+        held = Role(tenant_id=tenant.id, slug=role, name=role)
+        db.add(held)
+        db.flush()
+    db.add(PartyRoleGrant(tenant_id=tenant.id, party_id=party.id, role_id=held.id))
+    db.flush()
+    return party
+
+
+def test_the_accounts_right_changes_somebody_elses_sign_in_address(
+    db: Session, tenant_row: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stand_in(monkeypatch)
+    admin = _person(db, tenant_row, "boss@example.com", "admin")
+    member = _person(db, tenant_row, "member@example.com", "staff")
+
+    updated = parties_service.update_person_party(
+        db,
+        member.id,
+        PersonPartyUpdate(email="new@example.com"),
+        actor_party_id=admin.id,
+        own_code="123456",
+    )
+
+    assert updated.email == "new@example.com"
+
+
+@pytest.mark.parametrize("asked_by", ["nobody", "without_the_right", "themselves"])
+def test_a_sign_in_address_is_not_changed_otherwise(
+    db: Session, tenant_row: Tenant, asked_by: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stand_in(monkeypatch)  # the refusal is not the empty box's
+    member = _person(db, tenant_row, "member@example.com", "admin")
+    actor_id = {
+        "nobody": None,
+        "without_the_right": _person(db, tenant_row, "s@example.com", "staff").id,
+        "themselves": member.id,
+    }[asked_by]
+
+    with pytest.raises(ConflictError):
+        parties_service.update_person_party(
+            db,
+            member.id,
+            PersonPartyUpdate(email="new@example.com"),
+            actor_party_id=actor_id,
+            own_code="123456",
+        )
+    assert member.email == "member@example.com"
+
+
+# ── The own code, and what a moved address takes with it (D-789) ─────────────
+
+
+def _asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The code is right only when it is 123456; what was tried is noted."""
+    tried: list[str] = []
+
+    def check(tenant_id: object, actor_id: object, code: str) -> None:
+        tried.append(code)
+        if code != "123456":
+            raise ActionRefused("own_code_wrong")
+
+    monkeypatch.setattr(own_code, "confirm_self", check)
+    return tried
+
+
+@pytest.mark.parametrize("code", ["", "000000"])
+def test_without_the_right_code_nothing_is_changed(
+    db: Session, tenant_row: Tenant, monkeypatch: pytest.MonkeyPatch, code: str
+) -> None:
+    tried = _asked(monkeypatch)
+    admin = _person(db, tenant_row, "boss@example.com", "admin")
+    member = _person(db, tenant_row, "member@example.com", "staff")
+
+    with pytest.raises(ConflictError):
+        parties_service.update_person_party(
+            db,
+            member.id,
+            PersonPartyUpdate(first_name="Other", email="new@example.com"),
+            actor_party_id=admin.id,
+            own_code=code,
+        )
+
+    assert tried == [code]
+    assert member.email == "member@example.com"
+    assert member.person_profile.first_name == "P"
+
+
+def test_a_moved_address_is_told_recorded_and_ends_the_old_link(
+    db: Session, tenant_row: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _asked(monkeypatch)
+    told: list[tuple[object, str]] = []
+    monkeypatch.setattr(
+        account_notices, "tell", lambda db, t, party, what: told.append((party, what))
+    )
+    admin = _person(db, tenant_row, "boss@example.com", "admin")
+    member = _person(db, tenant_row, "member@example.com", "staff")
+    link = one_time_links.issue(
+        db,
+        tenant_id=tenant_row.id,
+        party_id=member.id,
+        purpose=one_time_links.PASSWORD_RESET,
+    )
+
+    parties_service.update_person_party(
+        db,
+        member.id,
+        PersonPartyUpdate(email="new@example.com"),
+        actor_party_id=admin.id,
+        own_code="123456",
+    )
+
+    assert told == [(member.id, "address")]
+    assert one_time_links.redeem(db, tenant_id=tenant_row.id, token=link) is None
+    written = db.query(AuditEvent).filter_by(
+        action="access_admin.user.address_changed", entity_id=str(member.id)
+    )
+    assert written.count() == 1
+    assert "example.com" not in str(written.one().details)
+
+
+def test_a_contact_who_does_not_sign_in_asks_no_code(
+    db: Session, tenant_row: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tried = _asked(monkeypatch)
+    contact = _person(db, tenant_row, "contact@example.com")
+
+    parties_service.update_person_party(
+        db, contact.id, PersonPartyUpdate(email="new@example.com")
+    )
+
+    assert tried == []
+    assert contact.email == "new@example.com"
+
+
+def test_a_company_that_signs_in_asks_the_code_too(
+    db: Session, tenant_row: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _asked(monkeypatch)
+    admin = _person(db, tenant_row, "boss@example.com", "admin")
+    company = parties_service.create_organization_party(
+        db,
+        tenant_row,
+        OrganizationPartyCreate(legal_name="Acme", email="co@example.com"),
+    )
+    role = Role(tenant_id=tenant_row.id, slug="partner", name="Partner")
+    db.add(role)
+    db.flush()
+    db.add(
+        PartyRoleGrant(tenant_id=tenant_row.id, party_id=company.id, role_id=role.id)
+    )
+    db.flush()
+    moved = OrganizationPartyUpdate(email="new-co@example.com")
+
+    with pytest.raises(ConflictError):
+        parties_service.update_organization_party(
+            db, company.id, moved, actor_party_id=admin.id
+        )
+    assert company.email == "co@example.com"
+
+    parties_service.update_organization_party(
+        db, company.id, moved, actor_party_id=admin.id, own_code="123456"
+    )
+    assert company.email == "new-co@example.com"
+
+
+def test_a_super_administrator_moves_an_address_with_a_code(
+    db: Session, tenant_row: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _asked(monkeypatch)
+    boss = _person(db, tenant_row, "boss@example.com", SUPER_ROLE)
+    member = _person(db, tenant_row, "member@example.com", "admin")
+    moved = PersonPartyUpdate(email="new@example.com")
+
+    with pytest.raises(ConflictError):
+        parties_service.update_person_party(
+            db, member.id, moved, actor_party_id=boss.id
+        )
+    parties_service.update_person_party(
+        db, member.id, moved, actor_party_id=boss.id, own_code="123456"
+    )
+
+    assert member.email == "new@example.com"

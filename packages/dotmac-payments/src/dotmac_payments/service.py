@@ -68,12 +68,20 @@ from dotmac_payments.contracts import (
 from dotmac_payments.models import (
     MerchantContext,
     MerchantContextEnd,
+    PaymentChoice,
     PaymentConfirmation,
     PaymentIntent,
     PaymentTransferProof,
+    ProviderPaymentId,
 )
+from dotmac_payments.purposes import purpose_rule
 
 _OPEN = PaymentIntentStatus.PENDING
+
+
+def _purpose(stored: str) -> PaymentPurpose | str:
+    """A released word as its name; another module's as it is stored."""
+    return PaymentPurpose(stored) if stored in set(PaymentPurpose) else stored
 
 
 def _tenant(scope: TenantScope) -> UUID:
@@ -176,6 +184,12 @@ def open_payment_intent(
         command.target_reference is None or not command.target_reference.strip()
     ):
         raise Conflict("purchase funding requires a nonblank target reference")
+    # The four released words are always taken: money that arrived is never
+    # dropped because its owner is off. Any other word needs its owner.
+    if command.purpose not in set(PaymentPurpose) and (
+        purpose_rule(str(command.purpose)) is None
+    ):
+        raise Conflict("nobody takes this kind of payment")
     existing = db.scalar(
         select(PaymentIntent).where(
             PaymentIntent.tenant_id == tenant_id, PaymentIntent.reference == reference
@@ -302,10 +316,15 @@ def submit_transfer_proof(
         declared_amount=declared.amount,
         state=TransferProofState.SUBMITTED,
         declared_at=command.declared_at or datetime.now(UTC),
+        sent_on=command.sent_on,
+        sent_from=command.sent_from.strip()[:100] or None,
     )
     db.add(row)
     db.flush()
     return row
+
+
+SLIP_SPACE = "slip:"
 
 
 def review_transfer_proof(
@@ -358,7 +377,8 @@ def review_transfer_proof(
             command=RecordConfirmation(
                 intent_id=proof.intent_id,
                 source=ConfirmationSource.TRANSFER_PROOF,
-                external_reference=proof.submitted_reference,
+                # the payer typed it: its own space, never a provider's
+                external_reference=f"{SLIP_SPACE}{proof.submitted_reference}",
                 confirmed=_persisted_money(
                     Decimal(proof.declared_amount),
                     proof.currency_code,
@@ -383,6 +403,8 @@ def record_confirmation(
     """Correlate one external settlement fact to the intent it belongs to."""
     tenant_id = _tenant(scope)
     intent = _intent(db, tenant_id, command.intent_id)
+    # Two workers, or a provider that reports twice, take their turn here.
+    db.refresh(intent, with_for_update=True)
     external_reference = _required(command.external_reference, "external reference")
     confirmed = _positive(command.confirmed, "confirmed amount")
     _same_currency(intent, confirmed, "confirmed amount")
@@ -408,6 +430,14 @@ def record_confirmation(
             raise Conflict(
                 "external reference was reused for different confirmation evidence"
             )
+        said = command.provider_payment_id[:160]
+        if said and db.scalar(
+            select(ProviderPaymentId.provider_payment_id).where(
+                ProviderPaymentId.tenant_id == tenant_id,
+                ProviderPaymentId.confirmation_id == replay.id,
+            )
+        ) not in (None, said):
+            raise Conflict("external reference was reused for another provider payment")
         if command.observed_at is not None and _utc_moment(
             command.observed_at
         ) != _utc_moment(replay.observed_at):
@@ -416,11 +446,18 @@ def record_confirmation(
             )
         return replay
 
-    if intent.status is not _OPEN:
+    late = command.late and command.source in (
+        ConfirmationSource.PROVIDER_CALLBACK,
+        ConfirmationSource.PROVIDER_RECONCILIATION,
+    )
+    closed = (PaymentIntentStatus.EXPIRED, PaymentIntentStatus.CANCELLED)
+    if intent.status is not _OPEN and not (late and intent.status in closed):
         raise Conflict("only a pending payment intent can be confirmed")
     observed_at = command.observed_at or datetime.now(UTC)
-    if intent.expires_at is not None and _utc_moment(observed_at) > _utc_moment(
-        intent.expires_at
+    if (
+        not late
+        and intent.expires_at is not None
+        and _utc_moment(observed_at) > _utc_moment(intent.expires_at)
     ):
         raise Conflict("payment intent had already expired when this was observed")
 
@@ -440,6 +477,16 @@ def record_confirmation(
     intent.confirmed_amount = confirmed.amount
     intent.settled_at = observed_at
     db.flush()
+    if command.provider_payment_id:
+        db.add(
+            ProviderPaymentId(
+                tenant_id=tenant_id,
+                confirmation_id=row.id,
+                provider_type=row.provider_type,
+                provider_payment_id=command.provider_payment_id[:160],
+            )
+        )
+        db.flush()
     return row
 
 
@@ -465,6 +512,17 @@ def get_payment_intent_v1(
             .mappings()
             .one_or_none()
         )
+        chosen: tuple[UUID, ...] = ()
+        if row is not None and (row["target_reference"] or "").startswith("chosen:"):
+            held = PaymentChoice.__table__
+            chosen = tuple(
+                db.scalars(
+                    select(held.c.document_id).where(
+                        held.c.tenant_id == tenant_id,
+                        held.c.target_reference == row["target_reference"],
+                    )
+                )
+            )
     if row is None:
         return None
     requested = _persisted_money(
@@ -483,7 +541,7 @@ def get_payment_intent_v1(
         reference=row["reference"],
         payer_reference=row["payer_reference"],
         target_reference=row["target_reference"],
-        purpose=PaymentPurpose(row["purpose"]),
+        purpose=_purpose(row["purpose"]),
         requested=requested,
         confirmed=confirmed,
         provider_type=row["provider_type"],
@@ -496,6 +554,24 @@ def get_payment_intent_v1(
         settled_at=_utc_moment(row["settled_at"])
         if row["settled_at"] is not None
         else None,
+        chosen_document_ids=chosen,
+    )
+
+
+def accepted_slip_v1(
+    db: Session, *, scope: TenantScope, external_reference: str
+) -> UUID | None:
+    """The accepted transfer slip whose confirmation carries this reference:
+    one slip, however many an ask was paid by."""
+    if not external_reference.startswith(SLIP_SPACE):
+        return None
+    return db.scalar(
+        select(PaymentTransferProof.id).where(
+            PaymentTransferProof.tenant_id == _tenant(scope),
+            PaymentTransferProof.submitted_reference
+            == external_reference.removeprefix(SLIP_SPACE),
+            PaymentTransferProof.state == TransferProofState.ACCEPTED,
+        )
     )
 
 

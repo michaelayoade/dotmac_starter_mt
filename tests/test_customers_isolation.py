@@ -92,7 +92,7 @@ def test_customer_plane_is_forced_and_cross_tenant_reads_are_impossible(
                 text(
                     "INSERT INTO mod_customers.customer_accounts "
                     "(id, tenant_id, account_number, display_name, status) "
-                    "VALUES (:id, :tenant, :number, :name, 'ACTIVE')"
+                    "VALUES (:id, :tenant, :number, :name, 'active')"
                 ),
                 {"id": account, "tenant": tenant, "number": slug, "name": slug},
             )

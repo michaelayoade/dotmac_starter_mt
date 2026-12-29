@@ -1,0 +1,17 @@
+{# Layouts a person can make a file with. Context: words, rows, back_url. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+
+{% block admin_content %}
+{% call page_frame(words.make_file, back_href=back_url, back_label=words.back) %}
+{% call(row) data_table([{"key": "name", "label": words.layout}, {"key": "for", "label": words.layout_data}, {"key": "version", "label": words.version}, {"key": "at", "label": words.changed_at}, {"key": "history", "label": words.history}], rows, label=words.make_file, empty_title=words.no_layouts) %}
+{% call data_cell("title") %}{{ record_link(row.url, row.name) }}{% endcall %}
+{% call data_cell(label=words.layout_data) %}{{ row["for"] }}{% endcall %}
+{% call data_cell(label=words.version) %}{{ row.version }}{% endcall %}
+{% call data_cell("nowrap", words.changed_at) %}{{ row.at | local_datetime }}{% endcall %}
+{% call data_cell() %}{{ record_link(row.history_url, words.history) }}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

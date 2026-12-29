@@ -11,13 +11,19 @@ import re
 from dataclasses import replace
 
 from dotmac_device_cli.core.dialect import (
+    DeviceProfileRow,
+    NewOnt,
+    OntDetail,
     OntRef,
     OntRow,
+    OpticalLevels,
     ParsedTable,
+    ParseFailure,
     RefError,
+    ServicePort,
     register_dialect,
 )
-from dotmac_device_cli.core.profile import Profile, placeholders, render
+from dotmac_device_cli.core.profile import Profile, Template, placeholders, render
 
 NAME = "huawei"
 
@@ -53,6 +59,12 @@ _TEMPLATE_FOR = {
     "version": "version",
     "list_onts": "ont_info_all",
     "ont_detail": "ont_detail",
+    "ont_optical": "ont_optical",
+    "service_ports": "service_ports",
+    "line_profiles": "line_profiles",
+    "service_profiles": "service_profiles",
+    "list_new_onts": "new_onts",
+    "config_export": "config_export",
 }
 
 
@@ -66,6 +78,206 @@ def normalize(output: str) -> str:
     text = _ANSI.sub("", output).replace("\r", "")
     text = _PAGER.sub("\n", text)
     return _SPACED_FSP.sub(lambda m: f"{m.group(1)}/{m.group(2)}/{m.group(3)}", text)
+
+
+# ── the other reads ─────────────────────────────────────────────────────────
+#
+# Each one names what proves the reply is whole: a closing rule, or the device's
+# own count. Without that proof the reply is a failure, never a shorter list.
+
+_KV = re.compile(r"^\s*([^:]+?)\s*:\s?(.*?)\s*$")
+_PORT_ROW = re.compile(
+    r"^\s*(\d+)\s+(\d+)\s+\S+\s+gpon\s+(\d+)\s*/\s*(\d+)\s*/\s*(\d+)\s+(\d+)\s+"
+    r"(\d+)\s+\S+\s+\S+\s+\S+\s+\S+\s+(up|down)(?:\s+\S+)?\s*$",
+    re.IGNORECASE,
+)
+_PORT_HINT = re.compile(r"^\s*\d+\s+\d+\s+\S+\s+gpon\b", re.IGNORECASE)
+_PORT_HEADER = re.compile(r"^\s*Index\s+Vlan", re.IGNORECASE)
+_PORT_TOTAL = re.compile(r"^\s*Total\s*:\s*(\d+)", re.IGNORECASE)
+_PROFILE_HEADER = re.compile(r"^\s*Profile-ID\s+Profile-name\b", re.IGNORECASE)
+_PROFILE_ROW = re.compile(r"^\s*(\d+)\s+(\S+)(?:\s+(\d+))?\s*$")
+_FOUND_TOTAL = re.compile(
+    r"(?:number of GPON autofind ONT is|ONTs that are found:)\s*(\d+)", re.IGNORECASE
+)
+_LAST_FIELD = re.compile(r"^\s*Last dying gasp time\s*:", re.IGNORECASE)
+_HEX_SERIAL = re.compile(r"^([0-9A-Fa-f]{16})(?:\s*\(.*\))?$")
+
+
+def _lines(text: str) -> list[str]:
+    return [ln.rstrip() for ln in normalize(text).split("\n") if ln.strip()]
+
+
+def _closed(lines: list[str]) -> bool:
+    return bool(lines) and bool(_RULE.match(lines[-1]))
+
+
+def _fields(lines: list[str]) -> dict[str, str]:
+    """``Key : value`` pairs; the first occurrence of a key wins, because later
+    sections of a detail reply reuse names."""
+    out: dict[str, str] = {}
+    for line in lines:
+        m = _KV.match(line)
+        if m:
+            out.setdefault(" ".join(m.group(1).lower().split()), m.group(2))
+    return out
+
+
+def _number(value: str | None) -> float | None:
+    m = re.match(r"\s*(-?\d+(?:\.\d+)?)", value or "")
+    return float(m.group(1)) if m else None
+
+
+def _given(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return None if text in {"", "-"} else text
+
+
+def _wrong_ont(fields: dict[str, str], ref: OntRef, *, required: bool) -> bool:
+    fsp, ont = fields.get("f/s/p"), fields.get("ont-id")
+    if fsp is None or ont is None:
+        return required
+    return fsp.replace(" ", "") != f"{ref.shelf}/{ref.slot}/{ref.port}" or ont != str(
+        ref.ont_id
+    )
+
+
+def _detail(text: str, ref: OntRef) -> object:
+    lines = _lines(text)
+    fields = _fields(lines)
+    needed = ("f/s/p", "ont-id", "control flag", "run state", "config state",
+              "match state")  # fmt: skip
+    # The whole reply ends at a rule, or (older firmware) at the last time field.
+    whole = _closed(lines) or bool(lines and _LAST_FIELD.match(lines[-1]))
+    if any(k not in fields for k in needed) or not whole:
+        return ParseFailure(True, "the ONT detail is not complete")
+    if _wrong_ont(fields, ref, required=True):
+        return ParseFailure(False, "the reply is about another ONT")
+    serial = _HEX_SERIAL.match(fields.get("sn", ""))
+    if serial is None:
+        return ParseFailure(False, "no serial number in the ONT detail")
+    distance = _number(fields.get("ont distance(m)"))
+    return OntDetail(
+        ref=ref,
+        serial=serial.group(1).upper(),
+        control_flag=fields["control flag"].lower(),
+        run_state=fields["run state"].lower(),
+        config_state=fields["config state"].lower(),
+        match_state=fields["match state"].lower(),
+        description=fields.get("description", ""),
+        last_down_cause=_given(fields.get("last down cause")),
+        distance_m=None if distance is None else int(distance),
+    )
+
+
+def _optical(text: str, ref: OntRef) -> object:
+    lines = _lines(text)
+    fields = _fields(lines)
+    rx_key, tx_key = "rx optical power(dbm)", "tx optical power(dbm)"
+    if rx_key not in fields or tx_key not in fields or not _closed(lines):
+        return ParseFailure(True, "the optical reading is not complete")
+    if _wrong_ont(fields, ref, required=False):
+        return ParseFailure(False, "the reply is about another ONT")
+    rx, tx = _number(fields[rx_key]), _number(fields[tx_key])
+    if rx is None and tx is None:
+        return ParseFailure(False, "the reply holds no power value")
+    return OpticalLevels(
+        ref=ref,
+        rx_dbm=rx,
+        tx_dbm=tx,
+        olt_rx_dbm=_number(fields.get("olt rx ont optical power(dbm)")),
+        temperature_c=_number(fields.get("temperature(c)")),
+    )
+
+
+def _service_ports(text: str, ref: OntRef) -> object:
+    lines = _lines(text)
+    total: int | None = None
+    rows: list[ServicePort] = []
+    hints = 0
+    for line in lines:
+        if found := _PORT_TOTAL.match(line):
+            total = int(found.group(1))
+        if not _PORT_HINT.match(line):
+            continue
+        hints += 1
+        if m := _PORT_ROW.match(line):
+            shelf, slot, port, ont = (int(m.group(i)) for i in (3, 4, 5, 6))
+            if (shelf, slot, port, ont) != (ref.shelf, ref.slot, ref.port, ref.ont_id):
+                return ParseFailure(False, "a listed service port is another ONT's")
+            rows.append(
+                ServicePort(
+                    index=int(m.group(1)),
+                    vlan=int(m.group(2)),
+                    ref=ref,
+                    gem=int(m.group(7)),
+                    state=m.group(8).lower(),
+                )
+            )
+    if not any(_PORT_HEADER.match(ln) for ln in lines) or total is None:
+        return ParseFailure(True, "no service port table with a total")
+    if hints != len(rows):
+        return ParseFailure(False, f"{hints} rows seen, {len(rows)} parsed")
+    if total != len(rows):
+        return ParseFailure(True, f"device declared {total}, {len(rows)} listed")
+    return tuple(rows)
+
+
+def _profiles(text: str) -> object:
+    lines = _lines(text)
+    start = next((i for i, ln in enumerate(lines) if _PROFILE_HEADER.match(ln)), None)
+    if start is None or not _closed(lines):
+        return ParseFailure(True, "no complete profile table")
+    rows: list[DeviceProfileRow] = []
+    rules = 0
+    for line in lines[start + 1 :]:
+        if _RULE.match(line):
+            rules += 1
+            continue
+        m = _PROFILE_ROW.match(line)
+        if m is None or rules != 1:
+            return ParseFailure(False, "a profile table line was not understood")
+        bindings = None if m.group(3) is None else int(m.group(3))
+        rows.append(DeviceProfileRow(int(m.group(1)), m.group(2), bindings))
+    if rules < 2 or not rows:
+        return ParseFailure(True, "profile table has no rows between its rules")
+    return tuple(rows)
+
+
+def _new_onts(text: str) -> object:
+    lines = _lines(text)
+    total = _FOUND_TOTAL.search("\n".join(lines))
+    blocks: list[list[str]] = []
+    for line in lines:
+        m = _KV.match(line)
+        if m and m.group(1).strip().lower() == "number":
+            blocks.append([])
+        if blocks:
+            blocks[-1].append(line)
+    if total is None or not blocks:
+        return ParseFailure(True, "no list of new ONTs with a count")
+    if int(total.group(1)) != len(blocks):
+        return ParseFailure(
+            True, f"device declared {total.group(1)}, {len(blocks)} listed"
+        )
+    found: list[NewOnt] = []
+    for block in blocks:
+        fields = _fields(block)
+        fsp = _REF.match(fields.get("f/s/p", ""))
+        serial = _HEX_SERIAL.match(fields.get("ont sn", ""))
+        # The autofind time is each record's last line.
+        if fsp is None or serial is None or "ont autofind time" not in fields:
+            return ParseFailure(True, "a new-ONT record is not complete")
+        shelf, slot, port = (int(fsp.group(i)) for i in (1, 2, 3))
+        found.append(
+            NewOnt(
+                port=OntRef(NAME, shelf, slot, port, None, f"{shelf}/{slot}/{port}"),
+                serial=serial.group(1).upper(),
+                vendor_id=fields.get("vendorid", ""),
+                equipment_id=fields.get("ont equipmentid", ""),
+                software_version=fields.get("ont softwareversion", ""),
+            )
+        )
+    return tuple(found)
 
 
 class HuaweiDialect:
@@ -85,7 +297,7 @@ class HuaweiDialect:
         return OntRef(NAME, shelf, slot, port, ont, self.format_ref(ref))
 
     def operations(self) -> frozenset[str]:
-        return frozenset({"version", "list_onts"})
+        return frozenset(_TEMPLATE_FOR)
 
     def compose(self, operation: str, profile: Profile, ref: OntRef | None) -> str:
         template = profile.read_templates[_TEMPLATE_FOR[operation]]
@@ -96,6 +308,33 @@ class HuaweiDialect:
             if ref.ont_id is not None:
                 available["ont_id"] = ref.ont_id
         return render(template, profile, **{k: available[k] for k in wanted})
+
+    def compose_context(
+        self, operation: str, profile: Profile, ref: OntRef | None
+    ) -> str | None:
+        template = profile.read_templates[_TEMPLATE_FOR[operation]]
+        if template.enter is None:
+            return None
+        available: dict[str, object] = {}
+        if ref is not None:
+            available = {"frame": ref.shelf, "slot": ref.slot, "port": ref.port}
+        line = Template(template.enter, template.max_seconds)
+        wanted = placeholders(template.enter)
+        return render(line, profile, **{k: available[k] for k in wanted})
+
+    def parse_reply(self, operation: str, text: str, ref: OntRef | None) -> object:
+        if operation == "list_new_onts":
+            return _new_onts(text)
+        if operation in {"line_profiles", "service_profiles"}:
+            return _profiles(text)
+        if ref is None:
+            return ParseFailure(False, "operation needs an ONT")
+        one = {
+            "ont_detail": _detail,
+            "ont_optical": _optical,
+            "service_ports": _service_ports,
+        }[operation]
+        return one(text, ref)
 
     def parse_ont_table(self, text: str) -> ParsedTable:
         clean = normalize(text)

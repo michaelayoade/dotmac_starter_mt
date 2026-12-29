@@ -101,6 +101,61 @@ quietly started constructing engines at import.
 So the two modules have deliberately opposite import contracts, and they are
 asserted together, as a pair, because neither statement means anything alone.
 
+#### Amendment 2026-12-19 (kernel a113, prepared, not released): a strict app may import the owner, and gets only `conflict_savepoint`
+
+**What changed.** After a strict `bind_database_runtime(required=True)`,
+`import dotmac_kernel.db` no longer raises. It builds no engine, claims nothing,
+needs no `DATABASE_URL`, and serves ONLY `conflict_savepoint` (the same object as
+`dotmac_kernel.transactions.conflict_savepoint`). Every other public name
+(`engine`, `runtime`, `get_db`, the sessions, `SessionLocal`, and the rest)
+raises the strict-binding `RuntimeError` when asked for, by attribute, `from`
+import or star import. Other names, and dunders, raise `AttributeError` as for
+any module. With no strict binding the module is unchanged: it claims the slot,
+builds the engines eagerly and still costs a DSN.
+
+**Why.** 104 sites in 31 Starter modules import `conflict_savepoint` from this
+module inside a function. A strictly bound app (ERP v2, thin Sub) refused that
+import, so those functions would fail the first time a screen called them. One
+kernel release repairs all 31 without a release per module.
+
+**What is weakened, stated plainly.** The bare import no longer raises, and
+that has two consequences a reader should not have to discover:
+
+1. *Some mistakes surface later.* `import dotmac_kernel.db as kdb` at the top of
+   a file, with `kdb.engine` used inside a function, used to fail when the file
+   was imported. It now fails when that function first runs. It still refuses;
+   it is found at first use, not at start-up.
+2. *The module being loaded proves nothing.* `"dotmac_kernel.db" in sys.modules`
+   used to be impossible in a strict app. It no longer is, so a product test
+   that uses it as evidence must check that the engines are unreachable instead
+   (asking for `engine` or `runtime` raises).
+
+What the strict binding exists to guarantee is untouched: a strict process can never build or
+obtain the kernel's own engines, and the decision is made once under the same
+lock the strict bind uses (`_claim_reference_runtime_import` now returns
+whether the reference form may build; exactly one of the import and the bind
+wins, in either order or racing). A strict bind after the reference form loaded
+still refuses; a module loaded in the strict form can never later hand out an
+engine, `importlib.reload` included: a reload of the strict form removes both
+the refused names and the names the reference branch imports (`settings`, which
+holds the database address, and `DatabaseRuntime`), so nothing an earlier
+reference-form execution bound stays reachable. A reload over a reference-form
+namespace under a strict binding cannot happen through the public API (a strict
+bind after the reference form is refused); the removal is defence in depth for
+code that resets private state.
+
+**What does not change.** The module is still not lazy (see "Alternatives
+rejected"). The two import guards run with no binding, so they need no change
+and still mean what they meant. Starter's own guard
+(`test_conflict_savepoint_engine_free_import.py`) is widened in the same change
+to flag ANY use of `dotmac_kernel.db` in package code, under a fixed ceiling
+that can only go down, because the module now serves less under a strict
+binding than the reference form does.
+
+**Authority.** Michael's go to PREPARE this change is recorded in the debt
+register (v3359, 2026-12-19). The merge and the a113 release each still need
+their own go; this amendment records neither.
+
 ### 3. `app.current_tenant` is a schema contract, not a deployment knob
 
 The canonical tenant setting name is NOT configurable on the runtime.
@@ -189,7 +244,8 @@ and its own decision — not a slot added in advance.
 **`create_app` is untouched.** Application construction, module registry order,
 startup checks and lifespan hooks are exactly as they were.
 
-**The public surface of `dotmac_kernel.db` is unchanged**, still module-level
+**The public surface of `dotmac_kernel.db` is unchanged** (with no strict
+binding; under one, see the 2026-12-19 amendment in § 2), still module-level
 and still bound once, so dependency identity and the existing monkeypatch seams
 in the unit tests hold. `tenant_session` and `tenant_session_by_slug` keep their
 observable contract; only the mechanic underneath them changed (§ 4).
@@ -284,3 +340,48 @@ matches nothing, reported as zero rows rather than as an error (§ 3).
 **Add a `database` field to `ProductAssemblySpec` now.** A declaration with no
 consumer is the shape this repository deletes, and the runtime needs no help
 from `create_app` to be constructed in a composition root.
+
+## Addendum: the request commit precedes the response
+
+On supported FastAPI versions, a kernel request session opened by a route dependency commits what was written before the response starts. Work done while a response body is being produced is committed at the end of the request and is not covered.
+
+**Decision.** `DatabaseRuntime.request_session` and `platform_request_session`
+keep their signatures and stay free of FastAPI. A per-session boundary records
+open, committing, committed, failed or aborted; it holds no reference to the
+session, and its entry is removed when the request ends. While a commit runs only
+its thread touches or closes the session. `dotmac_kernel.request_sessions` is the
+one web adapter: it stores the session in the request scope under (runtime, plane,
+tenant id) together with the routed call it belongs to, shares it only with other
+dependencies of that same call (a session opened outside a routed call is
+separate and not stored), and on FastAPI 0.121 and later registers the commit on
+`scope["fastapi_function_astack"]`, which closes after the endpoint returned and
+the response object was built, and before it is sent. On 0.111 to 0.117 the
+request-scoped stack already closes before the response is returned. FastAPI 0.118
+to 0.120 have neither and are refused, as is anything from 0.141.
+
+**What the commit does.** It commits the same root transaction exactly once, on a
+private one-slot limiter (the shared worker threads may all be waiting on the
+lock the commit releases), and runs no statement, begin, refresh or tenant
+re-priming first, because an application's own `before_commit` guard compares
+that transaction and may refuse. It does not expire loaded values. Later root
+transactions get the same tenant setting again while the request is open or
+committed, never after it ended, was cancelled or failed; savepoints are
+skipped. A cancel that arrives during the commit is raised after the commit ended.
+
+**Failure.** A failed commit raises out of the stack, so the built response
+(status, cookies, redirects) is never sent and the error handlers answer. The end
+of the request never commits a second time over a failed one.
+
+**Limits, stated.** The key is a private FastAPI name, so `create_app` runs an
+in-memory probe at start-up and refuses to start if the order is not kept. A
+discarded response is never sent and its body is never read, so a resource opened
+before the response was returned and closed only inside the response body must be
+owned by a request-scoped `yield` dependency. A kernel session declared with
+`scope="function"`, a `frontend(...)` route behind a kernel session, and a route
+that takes the runtime's own session method as a dependency are refused at
+start-up (a best-effort check). Work done by a generator endpoint or inside a
+streamed body runs after the response has started and carries no promise. A
+dependency entered before the session that swallows every exception can hide a
+failed commit on FastAPI 0.115. A tenant session and a platform session in one
+request are two commits, both before the answer.
+

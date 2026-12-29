@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.namespaces import module_schema
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -59,6 +62,13 @@ class Link(Base):
     kind: Mapped[str] = mapped_column(String(40), nullable=False)
     state: Mapped[str] = mapped_column(String(24), nullable=False)
     direction: Mapped[str] = mapped_column(String(24), nullable=False)
+    #: The port at each end, of the device inventory where that is composed.
+    left_port_id: Mapped[uuid.UUID | None] = mapped_column()
+    left_port_name: Mapped[str | None] = mapped_column(String(120))
+    right_port_id: Mapped[uuid.UUID | None] = mapped_column()
+    right_port_name: Mapped[str | None] = mapped_column(String(120))
+    #: Which end the devices say feeds the other; a person confirms it.
+    suggested_feeder: Mapped[str | None] = mapped_column(String(200))
     cost: Mapped[int] = mapped_column(Integer, nullable=False)
     source_ref: Mapped[str] = mapped_column(String(240), nullable=False)
     fingerprint: Mapped[str | None] = mapped_column(String(128))
@@ -67,6 +77,34 @@ class Link(Base):
         DateTime(timezone=True), nullable=False
     )
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReportedLink(Base):
+    """A link as a device itself reports it, as last read. It is beside the
+    recorded links and changes none of them."""
+
+    __tablename__ = "reported_links"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_nettop_reported_tenant_id_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "reporter_ref",
+            "other_ref",
+            "reporter_port",
+            name="uq_nettop_reported_link",
+        ),
+        {"schema": SCHEMA},
+    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    reporter_ref: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: The device it names: its reference where known here, else its own words.
+    other_ref: Mapped[str] = mapped_column(String(200), nullable=False)
+    reporter_port: Mapped[str] = mapped_column(String(120), nullable=False)
+    other_port: Mapped[str] = mapped_column(String(120), nullable=False)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class PathProjection(Base):
@@ -92,6 +130,7 @@ class PathProjection(Base):
     rebuilt_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    retired_on: Mapped[date | None] = mapped_column(Date)
 
 
 class ReachabilityProjection(Base):
@@ -166,19 +205,35 @@ class TopologyEvent(Base):
 
 ALL_MODELS = (
     Link,
+    ReportedLink,
     PathProjection,
     ReachabilityProjection,
     CoverageGapRow,
     TopologyEvent,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    ReachabilityProjection,
+    written_by=("dotmac_network_topology.service:rebuild_topology",),
+    shown=False,
+)
+
 __all__ = [
     "ALL_MODELS",
     "CoverageGapRow",
     "Link",
     "PathProjection",
+    "ReportedLink",
     "ReachabilityProjection",
     "SCHEMA",
     "TENANT_TABLES",
     "TopologyEvent",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(ReachabilityProjection.subject_ref, ignored("a service or a device, not a person"))

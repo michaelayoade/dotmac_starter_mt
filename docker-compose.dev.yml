@@ -40,10 +40,53 @@ services:
     image: ${IMAGE_NAME:-dotmac_starter_mt}:${IMAGE_TAG:-dev}
     volumes:
       - ./app:/srv/app/app
+      - dev-files:/srv/app/var/files
     environment:
       DATABASE_URL: ${DEV_DATABASE_URL:-postgresql+psycopg://app_user:app_user@postgres:5432/starter}
       PLATFORM_DATABASE_URL: ${DEV_PLATFORM_DATABASE_URL:-postgresql+psycopg://platform_api:platform_api@postgres:5432/starter}
       MIGRATION_DATABASE_URL: ${DEV_MIGRATION_DATABASE_URL:-postgresql+psycopg://app_admin:app_admin@postgres:5432/starter}
+    depends_on:
+      postgres:
+        condition: service_healthy
+  # The job runner: the second process from the same image. It runs the daily
+  # jobs (recycle-bin removal, deletion of released file bytes). Without it
+  # they silently never run. Each credential is handed over as a 0400 file.
+  jobs:
+    image: ${IMAGE_NAME:-dotmac_starter_mt}:${IMAGE_TAG:-dev}
+    command:
+      - sh
+      - -c
+      - >
+        umask 277;
+        printf %s "$$JOBS_DATABASE_URL" > /tmp/app.dsn;
+        printf %s "$$JOBS_DISPATCHER_URL" > /tmp/dispatcher.dsn;
+        exec python -m dotmac_durable_timers.run
+        --assembly app.assembly:assembly
+        --source-application dotmac_starter_mt
+        --database-dsn-file /tmp/app.dsn
+        --dispatcher-dsn-file /tmp/dispatcher.dsn
+    volumes:
+      - ./app:/srv/app/app
+      - dev-files:/srv/app/var/files
+    environment:
+      DATABASE_URL: ${DEV_DATABASE_URL:-postgresql+psycopg://app_user:app_user@postgres:5432/starter}
+      PLATFORM_DATABASE_URL: ${DEV_PLATFORM_DATABASE_URL:-postgresql+psycopg://platform_api:platform_api@postgres:5432/starter}
+      JOBS_DATABASE_URL: ${DEV_DATABASE_URL:-postgresql+psycopg://app_user:app_user@postgres:5432/starter}
+      JOBS_DISPATCHER_URL: ${DEV_DISPATCHER_DATABASE_URL:-postgresql+psycopg://outbox_dispatcher:outbox_dispatcher@postgres:5432/starter}
+    # Restarts until the database has been migrated.
+    depends_on:
+      postgres:
+        condition: service_healthy
+  # The relay worker: hands queued events and messages to their handlers.
+  relay:
+    image: ${IMAGE_NAME:-dotmac_starter_mt}:${IMAGE_TAG:-dev}
+    command: ["python", "-m", "app.relay"]
+    volumes:
+      - ./app:/srv/app/app
+    environment:
+      DATABASE_URL: ${DEV_DATABASE_URL:-postgresql+psycopg://app_user:app_user@postgres:5432/starter}
+      PLATFORM_DATABASE_URL: ${DEV_PLATFORM_DATABASE_URL:-postgresql+psycopg://platform_api:platform_api@postgres:5432/starter}
+      RELAY_DISPATCHER_DATABASE_URL: ${DEV_DISPATCHER_DATABASE_URL:-postgresql+psycopg://outbox_dispatcher:outbox_dispatcher@postgres:5432/starter}
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,6 +99,7 @@ services:
       DEV_APP_USER_PASSWORD: ${DEV_APP_USER_PASSWORD:-app_user}
       DEV_PLATFORM_API_PASSWORD: ${DEV_PLATFORM_API_PASSWORD:-platform_api}
       DEV_APP_ADMIN_PASSWORD: ${DEV_APP_ADMIN_PASSWORD:-app_admin}
+      DEV_DISPATCHER_PASSWORD: ${DEV_DISPATCHER_PASSWORD:-outbox_dispatcher}
     volumes:
       - ./scripts/dev-db-init.sh:/docker-entrypoint-initdb.d/10-dev-db-init.sh:ro
     ports:
@@ -65,3 +109,5 @@ services:
       interval: 2s
       timeout: 2s
       retries: 15
+volumes:
+  dev-files:

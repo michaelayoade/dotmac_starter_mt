@@ -1,0 +1,17 @@
+{# What a change will do, beside its form.
+   edit_beside(id, preview) with a {% call %} body: the fields, and next to them (below them where it is narrow) the
+     preview, drawn into #id. The host refills #id while the form is filled in.
+   change_preview(facts): mappings {label, text}; the one with new=true stands out. #}
+{% macro change_preview(facts) -%}
+<dl class="dmui-change-preview">
+{%- for fact in facts %}
+<div class="dmui-change-preview__row{% if fact.new is defined and fact.new %} dmui-change-preview__row--new{% endif %}"><dt class="dmui-change-preview__term">{{ fact.label }}</dt><dd class="dmui-change-preview__value">{{ fact.text or "—" }}</dd></div>
+{%- endfor %}
+</dl>
+{%- endmacro %}
+{% macro edit_beside(id, preview) -%}
+<div class="dmui-edit-beside"><div class="dmui-edit-beside__inner">
+<div class="dmui-edit-beside__fields">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+<div class="dmui-edit-beside__preview" id="{{ id }}" aria-live="polite">{{ preview }}</div>
+</div></div>
+{%- endmacro %}

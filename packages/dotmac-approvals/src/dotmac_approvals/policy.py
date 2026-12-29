@@ -33,6 +33,7 @@ from dotmac_approvals.contracts import (
     ApprovalState,
     ApproverKind,
     DecisionAction,
+    DelegationRefused,
     DuplicateDecision,
     Evaluation,
     MFARequired,
@@ -96,29 +97,72 @@ def check_eligibility(level: ApprovalLevel, actor: Actor) -> None:
         )
 
 
+def check_delegation(
+    level: ApprovalLevel,
+    *,
+    actor: Actor,
+    delegated_from: UUID | None,
+    requested_by: UUID,
+    delegation_recorded: bool,
+) -> Actor:
+    """Whose right is being exercised. Returns the principal.
+
+    Without `delegated_from` the actor votes in their own right. With it, the
+    level must allow delegation, a delegation from that person to this actor
+    must be recorded and active (`delegation_recorded`, read by the service),
+    and the caller must supply that person's roles on `actor.delegator`.
+    Nobody decides their own request with another person's right. The other
+    way round, a stand-in deciding the request of the person they stand in
+    for, is `check_self_approval`'s.
+    """
+    if delegated_from is None:
+        return actor
+    if not level.allow_delegation:
+        raise DelegationRefused(f"level {level.sequence} does not allow delegation")
+    principal = actor.delegator
+    if principal is None or principal.actor_id != delegated_from:
+        raise DelegationRefused("the delegator was not identified by the caller")
+    if delegated_from == actor.actor_id:
+        raise DelegationRefused("an actor cannot be their own delegate")
+    if not delegation_recorded:
+        raise DelegationRefused(
+            f"no active delegation from {delegated_from} to {actor.actor_id}"
+        )
+    if requested_by == actor.actor_id:
+        raise DelegationRefused("one's own request is not decided with another's right")
+    return principal
+
+
 def check_sod(
     level: ApprovalLevel,
     *,
     actor: Actor,
     requested_by: UUID,
     decisions: Sequence[RecordedDecision],
+    principal: Actor | None = None,
 ) -> None:
-    """Separation of duties, ported from ERP's `sod_rule` handling."""
+    """Separation of duties, ported from ERP's `sod_rule` handling.
+
+    Both the person voting and the person voted for are checked, so a delegated
+    vote can never put one person on two levels that need different people.
+    """
     if level.sod_rule is None:
         return
+    voting = {actor.actor_id, (principal or actor).actor_id}
     if level.sod_rule is SoDRule.CANNOT_BE_REQUESTER:
-        if actor.actor_id == requested_by:
+        if requested_by in voting:
             raise SoDViolation(
                 f"level {level.sequence} forbids the requester from approving"
             )
         return
     if level.sod_rule is SoDRule.CANNOT_BE_PREVIOUS_APPROVER:
         earlier = {
-            decision.actor_id
+            person
             for decision in decisions
             if decision.level != level.sequence
+            for person in (decision.actor_id, decision.delegated_from)
         }
-        if actor.actor_id in earlier:
+        if voting & earlier:
             raise SoDViolation(
                 f"level {level.sequence} forbids an actor who decided an earlier "
                 "level from deciding this one"
@@ -126,16 +170,20 @@ def check_sod(
 
 
 def check_self_approval(
-    policy: PolicyRevision, *, actor: Actor, requested_by: UUID
+    policy: PolicyRevision,
+    *,
+    actor: Actor,
+    requested_by: UUID,
+    principal: Actor | None = None,
 ) -> None:
     """The policy-wide self-approval switch (Vendor CP delta).
 
     Distinct from `CANNOT_BE_REQUESTER`, which is per level. This one is a
-    property of the whole revision, and it defaults to refusing — a policy that
-    silently allowed self-approval unless someone remembered to forbid it would
-    make the unsafe case the default.
+    property of the whole revision, and it allows by default: a second person
+    is never compulsory, and every own approval is recorded as one.
     """
-    if not policy.allow_self_approval and actor.actor_id == requested_by:
+    voting = (actor.actor_id, (principal or actor).actor_id)
+    if not policy.allow_self_approval and requested_by in voting:
         raise SelfApprovalRefused(
             f"policy {policy.policy_code} v{policy.version} does not permit the "
             "requester to approve their own request"
@@ -150,7 +198,11 @@ def check_mfa(level: ApprovalLevel, actor: Actor) -> None:
 
 
 def check_not_duplicate(
-    level: ApprovalLevel, *, actor: Actor, decisions: Sequence[RecordedDecision]
+    level: ApprovalLevel,
+    *,
+    actor: Actor,
+    decisions: Sequence[RecordedDecision],
+    delegated_from: UUID | None = None,
 ) -> None:
     """One actor, one vote per level.
 
@@ -158,8 +210,12 @@ def check_not_duplicate(
     on purpose: the constraint is what holds under concurrency, and this is what
     gives a caller a typed error instead of an integrity error.
     """
+    # A person counts once per level, whether they voted themselves or
+    # somebody voted for them.
+    people = {actor.actor_id, delegated_from} - {None}
     if any(
-        decision.actor_id == actor.actor_id and decision.level == level.sequence
+        decision.level == level.sequence
+        and people & {decision.actor_id, decision.delegated_from}
         for decision in decisions
     ):
         raise DuplicateDecision(
@@ -174,19 +230,34 @@ def authorise_approval(
     actor: Actor,
     requested_by: UUID,
     decisions: Sequence[RecordedDecision],
+    principal: Actor | None = None,
 ) -> ApprovalLevel:
     """Every check an APPROVE must pass, in the order the module docstring sets
     out. Returns the level the decision lands on."""
     level = policy.level(current_level)
-    check_not_duplicate(level, actor=actor, decisions=decisions)
+    principal = principal or actor
+    check_not_duplicate(
+        level,
+        actor=actor,
+        decisions=decisions,
+        delegated_from=principal.actor_id,
+    )
     if level_satisfied(level, decisions):
         raise DuplicateDecision(
             f"level {level.sequence} is already satisfied; a further approval "
             "cannot change its outcome"
         )
-    check_eligibility(level, actor)
-    check_self_approval(policy, actor=actor, requested_by=requested_by)
-    check_sod(level, actor=actor, requested_by=requested_by, decisions=decisions)
+    check_eligibility(level, principal)
+    check_self_approval(
+        policy, actor=actor, requested_by=requested_by, principal=principal
+    )
+    check_sod(
+        level,
+        actor=actor,
+        requested_by=requested_by,
+        decisions=decisions,
+        principal=principal,
+    )
     check_mfa(level, actor)
     return level
 
@@ -266,6 +337,7 @@ def _satisfied_count(
 __all__ = [
     "approvals_at",
     "authorise_approval",
+    "check_delegation",
     "check_eligibility",
     "check_mfa",
     "check_not_duplicate",
