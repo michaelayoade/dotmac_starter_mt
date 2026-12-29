@@ -22,14 +22,20 @@ byte-identical JSON envelope, unchanged from before this task.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 from urllib.parse import quote
+from uuid import uuid4
+from weakref import WeakKeyDictionary
 
+import anyio
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from dotmac_kernel.exceptions import (
@@ -38,9 +44,12 @@ from dotmac_kernel.exceptions import (
     DomainError,
     ForbiddenError,
     NotFoundError,
+    ReferencedError,
     UnauthorizedError,
 )
 from dotmac_kernel.logging import request_id_var
+from dotmac_kernel.open_pages import OPEN_PAGE
+from dotmac_kernel.signed_in import known_signed_out
 from dotmac_kernel.templating import render
 
 # NOTE: `WebAuthRedirect` is deliberately NOT imported here at module scope —
@@ -49,6 +58,8 @@ from dotmac_kernel.templating import render
 # time from whatever `DATABASE_URL` happens to be set).
 
 logger = logging.getLogger(__name__)
+
+_TO_A_STRANGER = "That could not be done."
 
 # Stable machine-readable slugs for bare HTTPExceptions (raised by FastAPI
 # internals, auth dependencies, and any leftover route-level raises).
@@ -77,6 +88,10 @@ _HTML_TEMPLATES = {
     422: "errors/422.html",
     500: "errors/500.html",
 }
+
+
+#: The envelope's ``code``, on every error answer.
+ERROR_CODE_HEADER = "X-Error-Code"
 
 
 def envelope(code: str, message: str, details: Any = None) -> dict[str, Any]:
@@ -128,6 +143,7 @@ def render_error(
             "code": env.get("code"),
             "message": env.get("message"),
             "request_id": env.get("request_id"),
+            "status_code": status_code,
         },
         status_code=status_code,
     )
@@ -147,6 +163,8 @@ def _negotiate(
     it never forks the envelope shape (see module docstring / SoT note in
     `dotmac_kernel.errors`'s docstring).
     """
+    # For a page's script, which must say why its request was refused.
+    headers = {**(headers or {}), ERROR_CODE_HEADER: str(env["code"])}
     if not _wants_html(request):
         return JSONResponse(status_code=status_code, content=env, headers=headers)
 
@@ -156,10 +174,39 @@ def _negotiate(
         logger.exception("Error-page render failed; falling back to JSON envelope")
         return JSONResponse(status_code=status_code, content=env, headers=headers)
 
-    if headers:
-        for key, value in headers.items():
-            response.headers[key] = value
+    for key, value in headers.items():
+        response.headers[key] = value
     return response
+
+
+#: Error pages drawn at one moment, per event loop.
+ERROR_PAGE_THREADS = 4
+_threads: WeakKeyDictionary[asyncio.AbstractEventLoop, anyio.CapacityLimiter] = (
+    WeakKeyDictionary()
+)
+
+
+def _own_threads() -> anyio.CapacityLimiter:
+    loop = asyncio.get_running_loop()
+    if loop not in _threads:
+        _threads[loop] = anyio.CapacityLimiter(ERROR_PAGE_THREADS)
+    return _threads[loop]
+
+
+async def _answer(
+    request: Request,
+    status_code: int,
+    env: dict[str, Any],
+    *,
+    headers: Mapping[str, str] | None = None,
+) -> Response:
+    """`_negotiate` for a handler. A page may read a menu from the database, so it
+    is drawn in a worker thread: drawn here, it would hold up every visitor. The
+    threads are its own: an app may have few, and its pages need those."""
+    if not _wants_html(request):
+        return _negotiate(request, status_code, env, headers=headers)
+    draw = partial(_negotiate, request, status_code, env, headers=headers)
+    return await anyio.to_thread.run_sync(draw, limiter=_own_threads())
 
 
 def register_error_handlers(app: FastAPI) -> None:
@@ -175,12 +222,28 @@ def register_error_handlers(app: FastAPI) -> None:
     from dotmac_kernel.middleware.csrf import CSRFValidationError
     from dotmac_kernel.web_deps import WebAuthRedirect
 
+    def signed_out() -> Response:
+        """For a page's script. htmx follows a redirect and would put the whole
+        sign-in page inside the open one; the page says it, and keeps what was
+        typed."""
+        return JSONResponse(
+            status_code=401,
+            content=_envelope("signed_out", "Signed out"),
+            headers={ERROR_CODE_HEADER: "signed_out", "Cache-Control": "no-store"},
+        )
+
     @app.exception_handler(CSRFValidationError)
     async def _csrf_failed(request: Request, exc: CSRFValidationError) -> Response:
-        return _negotiate(request, 403, _envelope("csrf_failed", "CSRF check failed"))
+        if "hx-request" in request.headers and known_signed_out(request):
+            return signed_out()
+        return await _answer(
+            request, 403, _envelope("csrf_failed", "CSRF check failed")
+        )
 
     @app.exception_handler(WebAuthRedirect)
     async def _web_auth_redirect(request: Request, exc: WebAuthRedirect) -> Response:
+        if "hx-request" in request.headers:
+            return signed_out()
         # Real 302 redirect to the login page — NOT routed through
         # `_negotiate` (that's for JSON-vs-HTML error *bodies*; a redirect
         # has no body to negotiate). `next_url` is quoted into the query
@@ -197,42 +260,78 @@ def register_error_handlers(app: FastAPI) -> None:
                 if len(parts) == 5 and registry is not None:
                     login_path = registry.login_path(request, parts[1])
         login_path = login_path or "/admin/login"
+        separator = "&" if "?" in login_path else "?"
         return RedirectResponse(
-            url=f"{login_path}?next={quote(exc.next_url, safe='')}",
+            url=f"{login_path}{separator}next={quote(exc.next_url, safe='')}",
             status_code=302,
         )
 
     @app.exception_handler(NotFoundError)
     async def _not_found(request: Request, exc: NotFoundError) -> Response:
-        return _negotiate(request, 404, _envelope("not_found", str(exc)))
+        return await _answer(request, 404, _envelope("not_found", str(exc)))
+
+    async def to_a_stranger(
+        request: Request, status: int, code: str, exc: Exception
+    ) -> Response:
+        """On a page open before sign-in nobody is told why: who works here,
+        what exists and which state it has isn't a stranger's to read. A page
+        says what was filled in wrongly itself; the rest goes to the log."""
+        logger.info("refused on an open page: %s", exc)
+        return await _answer(request, status, _envelope(code, _TO_A_STRANGER))
 
     @app.exception_handler(BadRequestError)
     async def _bad_request(request: Request, exc: BadRequestError) -> Response:
-        return _negotiate(request, 400, _envelope("bad_request", str(exc)))
+        if getattr(request.state, OPEN_PAGE, False):
+            return await to_a_stranger(request, 400, "bad_request", exc)
+        return await _answer(request, 400, _envelope("bad_request", str(exc)))
 
     @app.exception_handler(ConflictError)
     async def _conflict(request: Request, exc: ConflictError) -> Response:
-        return _negotiate(request, 409, _envelope("conflict", str(exc)))
+        if getattr(request.state, OPEN_PAGE, False):
+            return await to_a_stranger(request, 409, "conflict", exc)
+        return await _answer(request, 409, _envelope(exc.code, str(exc)))
+
+    @app.exception_handler(OperationalError)
+    async def _ended_for_another(request: Request, exc: OperationalError) -> Response:
+        # the database ended this save so that another could finish, or would
+        # not wait for its lock: nothing is half done, and it may be tried again
+        if getattr(exc.orig, "sqlstate", None) not in ("40P01", "55P03"):
+            raise exc
+        return await _answer(
+            request,
+            409,
+            _envelope("busy", "Someone else is changing this. Try again."),
+        )
 
     @app.exception_handler(UnauthorizedError)
     async def _unauthorized(request: Request, exc: UnauthorizedError) -> Response:
-        return _negotiate(request, 401, _envelope("unauthorized", str(exc)))
+        return await _answer(request, 401, _envelope("unauthorized", str(exc)))
 
     @app.exception_handler(ForbiddenError)
     async def _forbidden(request: Request, exc: ForbiddenError) -> Response:
-        return _negotiate(request, 403, _envelope("forbidden", str(exc)))
+        return await _answer(request, 403, _envelope("forbidden", str(exc)))
 
     @app.exception_handler(DomainError)
     async def _domain(request: Request, exc: DomainError) -> Response:
         logger.exception("Unhandled DomainError")
-        return _negotiate(request, 500, _envelope("internal_error", "Internal error"))
+        return await _answer(
+            request, 500, _envelope("internal_error", "Internal error")
+        )
+
+    # Its own handler, not the catch-all: that one runs outside the middleware
+    # that holds the request's number, so its page shows none.
+    @app.exception_handler(ReferencedError)
+    async def _referenced(request: Request, exc: ReferencedError) -> Response:
+        env = _envelope("internal_error", "Internal error")
+        env["request_id"] = exc.reference
+        return await _answer(request, 500, env)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_exception(
         request: Request, exc: StarletteHTTPException
     ) -> Response:
         code = _STATUS_SLUGS.get(exc.status_code, "http_error")
-        return _negotiate(
+        return await _answer(
             request,
             exc.status_code,
             envelope(code, str(exc.detail)),
@@ -245,14 +344,23 @@ def register_error_handlers(app: FastAPI) -> None:
             {"loc": [str(p) for p in e.get("loc", [])], "msg": str(e.get("msg", ""))}
             for e in exc.errors()
         ]
-        return _negotiate(
+        return await _answer(
             request, 422, _envelope("validation_error", "Validation failed", safe)
         )
 
     @app.exception_handler(Exception)
     async def _catch_all(request: Request, exc: Exception) -> Response:
-        logger.exception("Unhandled exception")
-        return _negotiate(request, 500, _envelope("internal_error", "Internal error"))
+        # this handler runs outside the request-id middleware, so the number it
+        # put on the request is bound again: log and page show the same one
+        reference = getattr(request.state, "request_id", None) or str(uuid4())
+        token = request_id_var.set(reference)
+        try:
+            logger.exception("Unhandled exception")
+            return await _answer(
+                request, 500, _envelope("internal_error", "Internal error")
+            )
+        finally:
+            request_id_var.reset(token)
 
 
 __all__ = [

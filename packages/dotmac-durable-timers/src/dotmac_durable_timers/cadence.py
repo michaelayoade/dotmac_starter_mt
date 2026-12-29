@@ -21,6 +21,7 @@ Cron semantics (five fields, evaluated on the tenant's wall clock):
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from dotmac_kernel.jobs import JobSpec, JobSpecError
@@ -73,6 +74,11 @@ class CronSchedule:
         self._dom_star = dom.startswith("*")
         self._dow_star = dow.startswith("*")
 
+    @property
+    def hours(self) -> tuple[int, ...]:
+        """The hours of the day it fires in."""
+        return tuple(self._hours)
+
     def _day_matches(self, day: date) -> bool:
         if day.month not in self._months:
             return False
@@ -81,6 +87,24 @@ class CronSchedule:
         if self._dom_star or self._dow_star:
             return dom_ok and dow_ok
         return dom_ok or dow_ok
+
+    def gap_bounds(self) -> tuple[int, int] | None:
+        """The shortest and longest time between two fires, in seconds of wall
+        time (a clock change moves one of them by an hour), over five years.
+        ``None`` when it fires on fewer than two days of them."""
+        times = sorted(h * 3600 + m * 60 for h in self._hours for m in self._minutes)
+        first = date(2026, 1, 1)
+        days = [
+            n
+            for n in range(5 * 365 + 1)
+            if self._day_matches(first + timedelta(days=n))
+        ]
+        if len(days) < 2 or not times:
+            return None
+        span = times[-1] - times[0]
+        gaps = {(b - a) * 86_400 - span for a, b in pairwise(days)}
+        gaps.update(b - a for a, b in pairwise(times))
+        return min(gaps), max(gaps)
 
     def next_after(self, after: datetime, tz: ZoneInfo) -> datetime:
         """The first matching instant strictly after ``after`` (UTC, aware)."""

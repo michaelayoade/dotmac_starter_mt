@@ -24,16 +24,41 @@ from typing import Final
 
 from dotmac_device_cli.core.channel import Clock, MonotonicClock, ShellChannel
 from dotmac_device_cli.core.classifier import OntInventory
-from dotmac_device_cli.core.dialect import Dialect, OntRef, OntRow, RefError
+from dotmac_device_cli.core.dialect import (
+    DeviceProfileRow,
+    Dialect,
+    NewOnt,
+    OntAbsent,
+    OntDetail,
+    OntRef,
+    OntRow,
+    OpticalLevels,
+    RefError,
+    ServicePort,
+    dialect_for,
+)
 from dotmac_device_cli.core.limiter import (
     DeviceBusy,
+    LimiterConfig,
     LockStore,
     Priority,
+    StoreFactory,
     acquire_slot,
     intent_key,
     slot_key,
 )
-from dotmac_device_cli.core.ops import list_onts, ont_detail, service_ports, version
+from dotmac_device_cli.core.ops import (
+    ConfigExport,
+    export_config,
+    line_profiles,
+    list_new_onts,
+    list_onts,
+    ont_detail,
+    ont_optical,
+    service_ports,
+    service_profiles,
+    version,
+)
 from dotmac_device_cli.core.profile import NoProfile, Profile, ProfileError
 from dotmac_device_cli.core.registry import (
     DetectOutcome,
@@ -53,7 +78,7 @@ from dotmac_device_cli.core.session import CliSession, LogoutResult, State
 # Not read from `importlib.metadata`: the package must import from a bare source
 # checkout, where installed metadata may be absent or stale. Kept in sync with
 # pyproject by `tests/architecture/test_device_cli_package.py`.
-__version__: Final[str] = "0.1.0a1"
+__version__: Final[str] = "0.1.0a2"
 
 # The exhaustive list of submodules a consumer may import from. A name is public
 # only if it is also in that module's own `__all__`.
@@ -89,4 +114,9 @@ __all__ = [
     "ProfileRegistry", "Reason", "RefError", "ShellChannel", "State", "Unreadable",
     "Unsupported", "__version__", "acquire_slot", "builtin_registry", "intent_key",
     "list_onts", "ont_detail", "service_ports", "slot_key", "version",
+    "DeviceProfileRow", "NewOnt", "OntAbsent", "OntDetail", "OpticalLevels",
+    "ServicePort", "line_profiles", "list_new_onts", "ont_optical",
+    "service_profiles",
+    "ConfigExport", "LimiterConfig", "StoreFactory", "dialect_for",
+    "export_config",
 ]  # fmt: skip

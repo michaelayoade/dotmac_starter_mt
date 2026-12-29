@@ -66,4 +66,6 @@ class PartyRead(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     legal_name: str | None = None
+    #: what a delete names as ``If-Match``
+    etag: str = ""
     model_config = {"from_attributes": True}

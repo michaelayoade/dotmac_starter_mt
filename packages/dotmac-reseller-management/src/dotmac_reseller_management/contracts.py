@@ -6,12 +6,18 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from dotmac_kernel.exceptions import BadRequestError
+
 _AUTHORITY_CODE = re.compile(r"^[a-z][a-z0-9_.:-]{0,119}$")
 ACCOUNT_STATUSES = frozenset({"active", "suspended", "retired"})
 
 
 class ContractError(ValueError):
     """A reseller command is malformed."""
+
+
+class RefusedInput(BadRequestError, ContractError):
+    """What was given can't be, in words for the person."""
 
 
 def required(name: str, value: str, limit: int = 255) -> str:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from dotmac_device_cli import (
     CliSession,
@@ -228,3 +230,20 @@ def test_mode_is_derived_from_the_prompt_line(
     from dotmac_device_cli.core.session import state_for_prompt_line
 
     assert state_for_prompt_line(PROFILE, line) is expected
+
+
+@pytest.mark.parametrize(
+    "context", ["reboot system", "interface gpon 0/2\nreboot", "interface gpon 0/x"]
+)
+def test_only_the_profiles_own_line_enters_a_context(context: str) -> None:
+    """A second guard: the connector builds the line, another caller might not."""
+    template_id, template = next(
+        (k, t) for k, t in PROFILE.read_templates.items() if t.enter is not None
+    )
+    command = re.sub(r"\{[a-z_]+\}", "1", template.command)
+    session, channel = _session()
+    session.state = State.PRIVILEGED
+    out = session.run_read(template_id, command, context=context)
+    assert isinstance(out, Unreadable)
+    assert out.detail == "could not enter the interface"
+    assert channel.sent == []

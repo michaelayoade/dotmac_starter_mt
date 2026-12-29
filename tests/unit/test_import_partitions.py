@@ -5,23 +5,25 @@ from __future__ import annotations
 import hashlib
 import io
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from dotmac_imports.contracts import (
     ColumnMapping,
-    FieldSet,
-    FieldSpec,
-    ImportIssue,
+    ImportMode,
     InvalidRunState,
-    RowApplier,
     RowSkipped,
     RunStatus,
     SourceDocument,
     SourceMismatch,
 )
-from dotmac_imports.models import ImportPartition, ImportRun, ImportRunRow
+from dotmac_imports.models import (
+    ImportCancelRequest,
+    ImportPartition,
+    ImportRun,
+    ImportRunRow,
+)
 from dotmac_imports.partitioning import (
     PartitionClaimLost,
     PartitionDescriptor,
@@ -34,8 +36,11 @@ from dotmac_imports.partitioning import (
     validate_claimed_partition,
 )
 from dotmac_imports.service import create_dry_run, promote, validate_next_chunk
+from dotmac_kernel.settings_models import DomainSetting
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
+
+from tests.imports_kit import RIGHT, People, amount_check, composed, make_kind
 
 TENANT = uuid.uuid4()
 DATA = b"Ref No,Amount Paid\nR-1,10\nR-2,20\nR-3,thirty\n"
@@ -48,35 +53,28 @@ def _source(data: bytes = DATA) -> SourceDocument:
     )
 
 
-def _fields() -> FieldSet:
-    return FieldSet(
-        (
-            FieldSpec("reference", required=True, aliases=frozenset({"Ref No"})),
-            FieldSpec("amount", required=True, aliases=frozenset({"Amount Paid"})),
-        )
-    )
+PEOPLE = People(TENANT)
+CALLER = PEOPLE.add(RIGHT)
 
 
-class Validator:
-    def validate(self, row: Mapping[str, str]) -> Sequence[ImportIssue]:
-        return (
-            ()
-            if row["amount"].isdigit()
-            else (ImportIssue("invalid_amount", "amount is not numeric"),)
-        )
-
-
-class Applier:
+class Writer:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def apply(self, row: Mapping[str, str]) -> Mapping[str, object]:
-        self.calls.append(row["reference"])
-        return {"reference": row["reference"]}
+    def __call__(self, context, record) -> Mapping[str, object]:  # type: ignore[no-untyped-def]
+        self.calls.append(record.first["reference"])
+        return {"reference": record.first["reference"]}
 
 
 @pytest.fixture
-def db() -> Iterator[Session]:
+def writer() -> Iterator[Writer]:
+    writer = Writer()
+    with composed(make_kind(write=writer)):
+        yield writer
+
+
+@pytest.fixture
+def db(writer: Writer) -> Iterator[Session]:
     engine = create_engine(
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_imports": None}},
@@ -93,6 +91,8 @@ def db() -> Iterator[Session]:
     ImportRun.__table__.create(engine)
     ImportRunRow.__table__.create(engine)
     ImportPartition.__table__.create(engine)
+    ImportCancelRequest.__table__.create(engine)
+    DomainSetting.__table__.create(engine)
     with Session(engine) as session:
         yield session
 
@@ -100,10 +100,11 @@ def db() -> Iterator[Session]:
 def _run(db: Session, source: SourceDocument) -> ImportRun:
     return create_dry_run(
         db,
-        tenant_id=TENANT,
-        kind="receipts",
+        CALLER,
+        kind="widgets.receipts",
         source=source,
         mapping=ColumnMapping((("amount", "Amount Paid"), ("reference", "Ref No"))),
+        mode=ImportMode.GOOD_ROWS,
     )
 
 
@@ -139,7 +140,7 @@ def _plan(
     run = _run(db, source)
     register_partition_plan(
         db,
-        tenant_id=TENANT,
+        CALLER,
         run_id=run.id,
         source=source,
         descriptors=descriptors,
@@ -179,6 +180,27 @@ def test_partitioning_refuses_source_bytes_that_do_not_match_the_file_record() -
         )
 
 
+@pytest.mark.parametrize(
+    "data", (b"a\n123456\nx\n", b"a\nx\n123456\ny\n", b"a\nx\n123456\n")
+)
+def test_a_record_over_the_byte_limit_is_refused_wherever_it_stands(
+    data: bytes,
+) -> None:
+    source = SourceDocument(
+        file_id=uuid.uuid4(), checksum_sha256=hashlib.sha256(data).hexdigest()
+    )
+
+    def cut(limit: int) -> list[bytes]:
+        parts = iter_csv_partitions(
+            source, open_source=lambda: io.BytesIO(data), max_partition_bytes=limit
+        )
+        return [part.data for part in parts]
+
+    with pytest.raises(PartitionPlanInvalid, match="one record exceeds"):
+        cut(8)
+    assert all(len(part) <= 9 for part in cut(9))
+
+
 def test_a_partition_plan_must_be_contiguous_and_is_immutable(db: Session) -> None:
     source = _source()
     run = _run(db, source)
@@ -186,7 +208,7 @@ def test_a_partition_plan_must_be_contiguous_and_is_immutable(db: Session) -> No
     with pytest.raises(PartitionPlanInvalid):
         register_partition_plan(
             db,
-            tenant_id=TENANT,
+            CALLER,
             run_id=run.id,
             source=source,
             descriptors=(descriptor,),
@@ -197,8 +219,8 @@ def test_workers_claim_distinct_bounded_partitions(db: Session) -> None:
     source = _source()
     run, _ = _plan(db, source)
 
-    first = claim_partition(db, tenant_id=TENANT, run_id=run.id)
-    second = claim_partition(db, tenant_id=TENANT, run_id=run.id)
+    first = claim_partition(db, CALLER, run_id=run.id)
+    second = claim_partition(db, CALLER, run_id=run.id)
 
     assert first is not None and second is not None
     assert (first.ordinal, second.ordinal) == (0, 1)
@@ -209,7 +231,7 @@ def test_workers_claim_distinct_bounded_partitions(db: Session) -> None:
 def test_checksum_is_verified_before_database_settlement(db: Session) -> None:
     source = _source()
     run, stored = _plan(db, source, partition_rows=3)
-    claim = claim_partition(db, tenant_id=TENANT, run_id=run.id)
+    claim = claim_partition(db, CALLER, run_id=run.id)
     assert claim is not None
     stored[claim.file_id] += b"tampered"
     with pytest.raises(SourceMismatch):
@@ -226,20 +248,14 @@ def test_validation_settles_each_partition_and_finalizes_the_run(db: Session) ->
     run, stored = _plan(db, source)
 
     results = []
-    while claim := claim_partition(db, tenant_id=TENANT, run_id=run.id):
+    while claim := claim_partition(db, CALLER, run_id=run.id):
         prepared = read_claimed_partition(
             claim,
             open_partition=lambda file_id: io.BytesIO(stored[file_id]),
         )
-        results.append(
-            validate_claimed_partition(
-                db,
-                prepared,
-                fields=_fields(),
-                validator=Validator(),
-            )
-        )
+        results.append(validate_claimed_partition(db, CALLER, prepared))
 
+    run = db.get(ImportRun, run.id)
     db.refresh(run)
     assert run.status == RunStatus.DRY_RUN_READY
     assert (run.total_rows, run.ok_rows, run.failed_rows) == (3, 2, 1)
@@ -256,41 +272,37 @@ def test_partition_settlement_counts_a_typed_skip_without_calling_the_applier(
     data = b"Ref No,Amount Paid\nR-1,10\nR-2,20\n"
     source = _source(data)
     run, stored = _plan(db, source, data=data, partition_rows=2)
-    claim = claim_partition(db, tenant_id=TENANT, run_id=run.id)
+    claim = claim_partition(db, CALLER, run_id=run.id)
     assert claim is not None
     prepared = read_claimed_partition(
         claim,
         open_partition=lambda file_id: io.BytesIO(stored[file_id]),
     )
 
-    class SkipsSecond(Validator):
-        def validate(self, row: Mapping[str, str]) -> Sequence[ImportIssue]:
-            if row["reference"] == "R-2":
-                raise RowSkipped(
-                    "duplicate_reference",
-                    "an existing domain record already owns this reference",
-                )
-            return super().validate(row)
+    def skips_second(context, record):  # type: ignore[no-untyped-def]
+        if record.first["reference"] == "R-2":
+            raise RowSkipped(
+                "duplicate_reference",
+                "an existing domain record already owns this reference",
+            )
+        return amount_check(context, record)
 
-    result = validate_claimed_partition(
-        db,
-        prepared,
-        fields=_fields(),
-        validator=SkipsSecond(),
-    )
+    with composed(make_kind(check=skips_second)):
+        result = validate_claimed_partition(db, CALLER, prepared)
 
+    run = db.get(ImportRun, run.id)
     db.refresh(run)
     assert result.skipped == 1
     assert (run.ok_rows, run.failed_rows, run.skipped_rows) == (1, 0, 1)
 
 
-def test_an_expired_or_replaced_claim_cannot_apply(db: Session) -> None:
+def test_an_expired_or_replaced_claim_cannot_apply(db: Session, writer: Writer) -> None:
     source = _source()
     run, stored = _plan(db, source, partition_rows=3)
     now = datetime(2026, 8, 21, tzinfo=UTC)
     stale = claim_partition(
         db,
-        tenant_id=TENANT,
+        CALLER,
         run_id=run.id,
         lease_seconds=1,
         now=now,
@@ -298,75 +310,50 @@ def test_an_expired_or_replaced_claim_cannot_apply(db: Session) -> None:
     assert stale is not None
     replacement = claim_partition(
         db,
-        tenant_id=TENANT,
+        CALLER,
         run_id=run.id,
         now=now + timedelta(seconds=2),
     )
     assert replacement is not None
-    applier = Applier()
     prepared = read_claimed_partition(
         stale,
         open_partition=lambda file_id: io.BytesIO(stored[file_id]),
     )
 
     with pytest.raises(PartitionClaimLost):
-        apply_claimed_partition(
-            db,
-            prepared,
-            fields=_fields(),
-            validator=Validator(),
-            applier=applier,
-            now=now + timedelta(seconds=2),
-        )
-    assert applier.calls == []
+        apply_claimed_partition(db, CALLER, prepared, now=now + timedelta(seconds=2))
+    assert writer.calls == []
 
 
-def test_promotion_clones_the_verified_plan_and_apply_uses_it(db: Session) -> None:
+def test_promotion_clones_the_verified_plan_and_apply_uses_it(
+    db: Session, writer: Writer
+) -> None:
     source = _source(b"Ref No,Amount Paid\nR-1,10\nR-2,20\n")
     data = b"Ref No,Amount Paid\nR-1,10\nR-2,20\n"
     run, stored = _plan(db, source, data=data, partition_rows=2)
-    claim = claim_partition(db, tenant_id=TENANT, run_id=run.id)
+    claim = claim_partition(db, CALLER, run_id=run.id)
     assert claim is not None
     prepared = read_claimed_partition(
         claim,
         open_partition=lambda file_id: io.BytesIO(stored[file_id]),
     )
-    validate_claimed_partition(
-        db,
-        prepared,
-        fields=_fields(),
-        validator=Validator(),
-    )
-    applied = promote(db, tenant_id=TENANT, run_id=run.id, source=source)
-    apply_claim = claim_partition(db, tenant_id=TENANT, run_id=applied.id)
+    validate_claimed_partition(db, CALLER, prepared)
+    applied = promote(db, CALLER, run_id=run.id, source=source).run
+    apply_claim = claim_partition(db, CALLER, run_id=applied.id)
     assert apply_claim is not None
-    applier: RowApplier = Applier()
     apply_prepared = read_claimed_partition(
         apply_claim,
         open_partition=lambda file_id: io.BytesIO(stored[file_id]),
     )
 
-    result = apply_claimed_partition(
-        db,
-        apply_prepared,
-        fields=_fields(),
-        validator=Validator(),
-        applier=applier,
-    )
+    result = apply_claimed_partition(db, CALLER, apply_prepared)
 
     assert result.run_complete
-    assert isinstance(applier, Applier) and applier.calls == ["R-1", "R-2"]
+    assert writer.calls == ["R-1", "R-2"]
 
 
 def test_the_legacy_whole_file_lane_refuses_a_partitioned_run(db: Session) -> None:
     source = _source()
     run, _ = _plan(db, source)
     with pytest.raises(InvalidRunState, match="partitioned runs"):
-        validate_next_chunk(
-            db,
-            tenant_id=TENANT,
-            run_id=run.id,
-            data=DATA,
-            fields=_fields(),
-            validator=Validator(),
-        )
+        validate_next_chunk(db, CALLER, run_id=run.id, data=DATA)

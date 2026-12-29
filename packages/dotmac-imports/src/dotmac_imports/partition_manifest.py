@@ -54,6 +54,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from dotmac_imports.access import ImportCaller
 from dotmac_imports.contracts import SourceDocument, SourceMismatch
 from dotmac_imports.models import ImportPartition
 from dotmac_imports.partitioning import (
@@ -337,8 +338,8 @@ def verify_manifest_partitions(
 
 def register_manifest_plan(
     db: Session,
+    caller: ImportCaller,
     *,
-    tenant_id: UUID,
     run_id: UUID,
     source: SourceDocument,
     manifest: PartitionManifest,
@@ -356,7 +357,7 @@ def register_manifest_plan(
         raise SourceMismatch("partition manifest belongs to another source")
     return register_partition_plan(
         db,
-        tenant_id=tenant_id,
+        caller,
         run_id=run_id,
         source=source,
         descriptors=manifest.partitions,

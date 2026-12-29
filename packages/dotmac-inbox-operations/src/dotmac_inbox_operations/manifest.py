@@ -21,14 +21,28 @@ starts with supervisors and admins, because widening a grant is a deliberate
 act and narrowing one after the fact is an incident.
 """
 
-from dotmac_kernel.modules import ModuleManifest
+from dotmac_kernel.modules import LinkRef, ModuleManifest
 from dotmac_kernel.permissions import PermissionSpec
 from dotmac_kernel.prerequisites import (
     MODULE_DATABASE_ROLES_V1,
     TENANT_SCOPE_CATALOG_V1,
 )
+from dotmac_kernel.wording import audit_words
 
+from dotmac_inbox_operations import record_kinds as _record_kinds  # noqa: F401
 from dotmac_inbox_operations.models import TENANT_TABLES
+
+#: What the change history calls this module's entries.
+_AUDIT_WORDS = audit_words(
+    {
+        "inbox_operations.presence.overridden": "Presence changed",
+        "inbox_operations.conversation.claimed": "Conversation taken",
+        "inbox_operations.conversation.transferred": "Conversation transferred",
+        "inbox_operations.conversation.requeued": "Conversation returned to the queue",
+        "inbox_operations.conversation.escalated": "Conversation escalated",
+        "inbox_operations.session.ended": "Session ended",
+    }
+)
 
 module = ModuleManifest(
     code="inbox_operations",
@@ -40,6 +54,13 @@ module = ModuleManifest(
     tables=TENANT_TABLES,
     platform_tables=(),
     requires=(TENANT_SCOPE_CATALOG_V1.name, MODULE_DATABASE_ROLES_V1.name),
+    works_with=("workforce",),
+    links=(
+        LinkRef(
+            "dotmac_inbox_operations.team_link:module",
+            ("inbox_operations", "workforce"),
+        ),
+    ),
     permissions=(
         PermissionSpec(
             code="inbox_operations.presence.self",
@@ -116,6 +137,7 @@ module = ModuleManifest(
         "inbox_operations.conversation_transferred.v1",
         "inbox_operations.escalation_requested.v1",
     ),
+    words=_AUDIT_WORDS,
     audit_actions=(
         "inbox_operations.presence.overridden",
         "inbox_operations.conversation.claimed",

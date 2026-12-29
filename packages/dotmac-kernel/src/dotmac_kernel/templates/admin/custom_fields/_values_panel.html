@@ -84,6 +84,7 @@
       hx-target="#custom-fields-panel"
       hx-swap="innerHTML"
       class="space-y-4">
+    <input type="hidden" name="seen" value="{{ seen }}">
     {% for defn in definitions_form %}
     <div>
         {% if defn.field_type.value == "BOOLEAN" %}

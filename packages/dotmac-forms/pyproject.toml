@@ -7,6 +7,8 @@ readme = "README.md"
 packages = [{ include = "dotmac_forms", from = "src" }]
 include = [
     { path = "src/dotmac_forms/py.typed", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_forms/static/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_forms/templates/**/*", format = ["sdist", "wheel"] },
     { path = "src/dotmac_forms/migrations/**/*", format = ["sdist", "wheel"] },
     { path = "src/dotmac_forms/_native*.so", format = "wheel" },
     { path = "src/dotmac_forms/_native*.pyd", format = "wheel" },
@@ -29,6 +31,9 @@ python-package = "dotmac_forms"
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a88"
 sqlalchemy = "^2.0"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+python-multipart = ">=0.0.9"
 
 [build-system]
 requires = ["poetry-core==2.2.1", "maturin==1.14.1"]

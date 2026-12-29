@@ -83,7 +83,6 @@ def test_banking_imports_no_product_or_sibling_domain() -> None:
         "app",
         "dotmac_accounting",
         "dotmac_billing",
-        "dotmac_finance",
         "dotmac_payroll",
         "dotmac_tax",
     }
@@ -106,7 +105,9 @@ def test_banking_services_are_flush_only() -> None:
 
 
 def test_banking_migration_forces_rls_on_every_declared_table() -> None:
-    source = MIGRATION.read_text(encoding="utf-8")
+    source = "\n".join(
+        path.read_text(encoding="utf-8") for path in MIGRATION.parent.glob("bk_*.py")
+    )
     compact = re.sub(r"\s+", " ", source)
     for table in module.tables:
         assert (

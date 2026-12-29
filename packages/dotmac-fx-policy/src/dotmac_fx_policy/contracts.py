@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -62,6 +62,15 @@ class DetermineRate:
     rate_type_code: str
     effective_at: datetime
     determined_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FoundRate:
+    """A rate that would be used; nothing is recorded by finding it."""
+
+    rate: Decimal
+    day: date
+    source_code: str
 
 
 @dataclass(frozen=True, slots=True)

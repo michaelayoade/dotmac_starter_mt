@@ -66,6 +66,7 @@ def test_valid_interval_and_cron_jobs() -> None:
         {"backoff_seconds": ()},
         {"backoff_seconds": (-1,)},
         {"concurrency": "many"},
+        {"switchable": False},  # always on, yet may wait 31 days
     ],
 )
 def test_malformed_spec_is_refused(overrides: dict[str, object]) -> None:

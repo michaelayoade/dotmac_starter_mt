@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Final
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.setting_scopes import SettingScope
+from dotmac_kernel.settings_resolver import resolve_strict
 from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
@@ -14,6 +17,7 @@ from dotmac_fx_policy.contracts import (
     Conflict,
     CreateRateType,
     DetermineRate,
+    FoundRate,
     RecordRateObservation,
     RegisterRateSource,
     SelectedRate,
@@ -26,6 +30,16 @@ from dotmac_fx_policy.models import (
     FXRateType,
     FXSelectionPolicy,
 )
+from dotmac_fx_policy.settings import MAX_RATE_AGE_DAYS
+
+#: A rate is kept at midnight world time of its day (`rates._day_start`): read
+#: back there.
+_RATE_ZONE: Final = UTC
+
+
+def _rate_day(at: datetime) -> date:
+    aware = at if at.tzinfo else at.replace(tzinfo=UTC)  # SQLite returns naive UTC
+    return aware.astimezone(_RATE_ZONE).date()
 
 
 def _tenant(scope: TenantScope) -> UUID:
@@ -74,6 +88,14 @@ def _source(db: Session, tenant_id: UUID, source_id: UUID) -> FXRateSource:
     return row
 
 
+def _in_use(db: Session, tenant_id: UUID, rate_type_id: UUID) -> FXRateType:
+    """For a new record under the type: a retired one takes none."""
+    row = _rate_type(db, tenant_id, rate_type_id)
+    if row.retired_on is not None:
+        raise Conflict("this rate type is retired")
+    return row
+
+
 def create_rate_type(
     db: Session, *, scope: TenantScope, command: CreateRateType
 ) -> FXRateType:
@@ -110,7 +132,7 @@ def set_selection_policy(
     db: Session, *, scope: TenantScope, command: SetSelectionPolicy
 ) -> FXSelectionPolicy:
     tenant_id = _tenant(scope)
-    rate_type = _rate_type(db, tenant_id, command.rate_type_id)
+    rate_type = _in_use(db, tenant_id, command.rate_type_id)
     base, quote = _currency(command.base_currency), _currency(command.quote_currency)
     if base == quote:
         raise Conflict("selection policy currency pair must differ")
@@ -141,7 +163,7 @@ def record_rate_observation(
     db: Session, *, scope: TenantScope, command: RecordRateObservation
 ) -> FXRateObservation:
     tenant_id = _tenant(scope)
-    rate_type = _rate_type(db, tenant_id, command.rate_type_id)
+    rate_type = _in_use(db, tenant_id, command.rate_type_id)
     source = _source(db, tenant_id, command.source_id)
     base, quote = _currency(command.base_currency), _currency(command.quote_currency)
     if base == quote:
@@ -166,7 +188,8 @@ def record_rate_observation(
     return row
 
 
-def _observation_query(
+def _newest(
+    db: Session,
     *,
     tenant_id: UUID,
     rate_type_id: UUID,
@@ -174,8 +197,9 @@ def _observation_query(
     quote: str,
     effective_at: datetime,
     preferred_source_id: UUID | None,
-) -> Select[tuple[FXRateObservation]]:
-    statement = (
+    source_code: str,
+) -> FXRateObservation | None:
+    statement: Select[tuple[FXRateObservation]] = (
         select(FXRateObservation)
         .join(
             FXRateSource,
@@ -191,15 +215,148 @@ def _observation_query(
             FXRateSource.active.is_(True),
         )
         .order_by(
-            FXRateSource.priority.asc(),
             FXRateObservation.effective_at.desc(),
+            FXRateSource.priority.asc(),
             FXRateObservation.observed_at.desc(),
         )
         .limit(1)
     )
     if preferred_source_id is not None:
         statement = statement.where(FXRateObservation.source_id == preferred_source_id)
-    return statement
+    if source_code:
+        statement = statement.where(FXRateSource.code == source_code)
+    return db.scalar(statement)
+
+
+def _select(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    rate_type_id: UUID,
+    base: str,
+    quote: str,
+    effective_at: datetime,
+    preferred_source_id: UUID | None,
+    allow_inverse: bool,
+    source_code: str = "",
+) -> tuple[FXRateObservation, bool]:
+    """The newest day wins; on the same day the direct rate before the reverse
+    one. One older than the greatest age is refused."""
+
+    def newest(one: str, other: str) -> FXRateObservation | None:
+        return _newest(
+            db,
+            tenant_id=tenant_id,
+            rate_type_id=rate_type_id,
+            base=one,
+            quote=other,
+            effective_at=effective_at,
+            preferred_source_id=preferred_source_id,
+            source_code=source_code,
+        )
+
+    observation = newest(base, quote)
+    inverted = False
+    reverse = newest(quote, base) if allow_inverse else None
+    if reverse is not None and (
+        observation is None
+        or _rate_day(reverse.effective_at) > _rate_day(observation.effective_at)
+    ):
+        observation, inverted = reverse, True
+    if observation is None:
+        raise Conflict(
+            f"No rate from {base} to {quote} is recorded. Enter one under "
+            "Exchange rates."
+        )
+    greatest = int(
+        resolve_strict(db, MAX_RATE_AGE_DAYS, scope=SettingScope.tenant(tenant_id))
+    )
+    if (_rate_day(effective_at) - _rate_day(observation.effective_at)).days > greatest:
+        observed = _rate_day(observation.effective_at)
+        raise Conflict(
+            f"No rate from {base} to {quote} can be used: the latest FX rate is of "
+            f"{observed.isoformat()}, older than {greatest} "
+            "days. Enter one under Exchange rates."
+        )
+    return observation, inverted
+
+
+def _rate_of(observation: FXRateObservation, inverted: bool) -> Decimal:
+    return Decimal(1) / observation.rate if inverted else observation.rate
+
+
+def _policy(
+    db: Session,
+    tenant_id: UUID,
+    rate_type_id: UUID,
+    base: str,
+    quote: str,
+    effective_at: datetime,
+) -> FXSelectionPolicy | None:
+    return db.scalar(
+        select(FXSelectionPolicy)
+        .where(
+            FXSelectionPolicy.tenant_id == tenant_id,
+            FXSelectionPolicy.rate_type_id == rate_type_id,
+            FXSelectionPolicy.base_currency == base,
+            FXSelectionPolicy.quote_currency == quote,
+            FXSelectionPolicy.active.is_(True),
+            FXSelectionPolicy.effective_from <= effective_at,
+            or_(
+                FXSelectionPolicy.effective_to.is_(None),
+                FXSelectionPolicy.effective_to > effective_at,
+            ),
+        )
+        .order_by(FXSelectionPolicy.effective_from.desc())
+        .limit(1)
+    )
+
+
+def find_rate(
+    db: Session,
+    *,
+    scope: TenantScope,
+    base: str,
+    quote: str,
+    effective_at: datetime,
+    source_code: str = "",
+) -> FoundRate:
+    """The spot rate that would be used, writing nothing. A pair's own policy
+    applies where it has one. ``source_code`` takes one source only."""
+    tenant_id = _tenant(scope)
+    base, quote = _currency(base), _currency(quote)
+    rate_type = db.scalar(
+        select(FXRateType)
+        .where(
+            FXRateType.tenant_id == tenant_id,
+            or_(FXRateType.is_default.is_(True), FXRateType.code == "SPOT"),
+            FXRateType.retired_on.is_(None),
+        )
+        .order_by(FXRateType.is_default.desc())
+        .limit(1)
+    )
+    if rate_type is None:
+        raise Conflict(
+            f"No rate from {base} to {quote} is recorded. Enter one under "
+            "Exchange rates."
+        )
+    policy = _policy(db, tenant_id, rate_type.id, base, quote, effective_at)
+    observation, inverted = _select(
+        db,
+        tenant_id=tenant_id,
+        rate_type_id=rate_type.id,
+        base=base,
+        quote=quote,
+        effective_at=effective_at,
+        preferred_source_id=None if policy is None else policy.preferred_source_id,
+        allow_inverse=True if policy is None else policy.allow_inverse,
+        source_code=source_code,
+    )
+    return FoundRate(
+        _rate_of(observation, inverted),
+        _rate_day(observation.effective_at),
+        _source(db, tenant_id, observation.source_id).code,
+    )
 
 
 def determine_rate(
@@ -228,52 +385,21 @@ def determine_rate(
     )
     if rate_type is None:
         raise Conflict("FX rate type was not found")
-    policy = db.scalar(
-        select(FXSelectionPolicy)
-        .where(
-            FXSelectionPolicy.tenant_id == tenant_id,
-            FXSelectionPolicy.rate_type_id == rate_type.id,
-            FXSelectionPolicy.base_currency == base,
-            FXSelectionPolicy.quote_currency == quote,
-            FXSelectionPolicy.active.is_(True),
-            FXSelectionPolicy.effective_from <= command.effective_at,
-            or_(
-                FXSelectionPolicy.effective_to.is_(None),
-                FXSelectionPolicy.effective_to > command.effective_at,
-            ),
-        )
-        .order_by(FXSelectionPolicy.effective_from.desc())
-        .limit(1)
-    )
+    policy = _policy(db, tenant_id, rate_type.id, base, quote, command.effective_at)
     if policy is None:
         raise Conflict("no effective FX source-selection policy was found")
-    observation = db.scalar(
-        _observation_query(
-            tenant_id=tenant_id,
-            rate_type_id=rate_type.id,
-            base=base,
-            quote=quote,
-            effective_at=command.effective_at,
-            preferred_source_id=policy.preferred_source_id,
-        )
+    observation, inverted = _select(
+        db,
+        tenant_id=tenant_id,
+        rate_type_id=rate_type.id,
+        base=base,
+        quote=quote,
+        effective_at=command.effective_at,
+        preferred_source_id=policy.preferred_source_id,
+        allow_inverse=policy.allow_inverse,
     )
-    inverted = False
-    if observation is None and policy.allow_inverse:
-        observation = db.scalar(
-            _observation_query(
-                tenant_id=tenant_id,
-                rate_type_id=rate_type.id,
-                base=quote,
-                quote=base,
-                effective_at=command.effective_at,
-                preferred_source_id=policy.preferred_source_id,
-            )
-        )
-        inverted = observation is not None
-    if observation is None:
-        raise Conflict("no admissible FX rate observation was found")
     source = _source(db, tenant_id, observation.source_id)
-    rate = Decimal(1) / observation.rate if inverted else observation.rate
+    rate = _rate_of(observation, inverted)
     determination = FXRateDetermination(
         tenant_id=tenant_id,
         request_reference=request_reference,
@@ -305,6 +431,7 @@ def determine_rate(
 __all__ = [
     "create_rate_type",
     "determine_rate",
+    "find_rate",
     "record_rate_observation",
     "register_rate_source",
     "set_selection_policy",

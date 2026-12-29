@@ -179,6 +179,30 @@ def _validate(snapshot: LearningSnapshotV2) -> None:
     snapshot.__post_init__()
 
 
+def _refuse_binned_lessons(
+    scope: _v1._Scope,
+    tenant_ids: tuple[UUID, ...],
+    actual: dict[str, tuple[str, bool]],
+) -> None:
+    """A snapshot would bring a deleted lesson back as a live one."""
+    if "deleted_at" not in actual:
+        return
+    held = table(
+        "chapters", column("tenant_id"), column("deleted_at"), schema=_v1._SCHEMA
+    )
+    if scope.execute(
+        select(
+            select(1)
+            .select_from(held)
+            .where(held.c.tenant_id.in_(tenant_ids), held.c.deleted_at.is_not(None))
+            .exists()
+        )
+    ).scalar_one():
+        raise TransferConnectionError(
+            "a lesson is in the recycle bin; restore it or remove it for good"
+        )
+
+
 def _qualify(scope: _v1._Scope, tenant_ids: tuple[UUID, ...]) -> None:
     _v1._qualify(scope, tenant_ids)
     for contract in _TABLES:
@@ -212,6 +236,8 @@ def _qualify(scope: _v1._Scope, tenant_ids: tuple[UUID, ...]) -> None:
                 f"canonical column contract mismatch: {contract.qualified}"
             )
         scope.execute(select(*contract.clause.c).limit(0))
+        if contract.name == "chapters":
+            _refuse_binned_lessons(scope, tenant_ids, actual)
     # V2's closure preflight additionally needs only the actual Kernel FK
     # columns. Effective column privileges admit either table or column grants;
     # no role or privilege is created, selected, or widened by this participant.
@@ -608,7 +634,7 @@ def import_snapshot_v2(
                 parameters[field.name] = (
                     str(value) if isinstance(value, JsonbText) else value
                 )
-            scope.execute(statement, parameters)
+            _v1._insert(scope, contract.name, statement, parameters)
         counts.append(RowCountObservation(contract.name, len(rows)))
     verification = _verify(scope, snapshot)
     scope.check()

@@ -1,0 +1,13 @@
+{
+  "result": {
+    "status": "ok",
+    "value": {
+      "kind": "OntAbsent",
+      "ref": "0/2/1 0"
+    }
+  },
+  "sent": [
+    "{command}\n"
+  ],
+  "final_state": "privileged"
+}

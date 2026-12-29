@@ -42,32 +42,25 @@ non-Starter API.
    Settled is bounded by three controls, none of them absolute:
    - The horizon is `clock_timestamp() - settle_horizon` computed in the
      database, never from the reader's clock (default 60 s, minimum 1 s).
-   - On PostgreSQL the horizon is also capped at the start of the oldest open
-     transaction in the database (`pg_stat_activity.xact_start`, excluding the
-     reader) and of any prepared transaction, so a transaction of any length is
-     held back until it ends. `pg_stat_activity` shows other roles' sessions
-     only as `<insufficient privilege>`; if such sessions exist the reader
-     cannot fence them, and the declaration chooses: `refuse` (default, fail
-     safe: the call errors rather than claim completeness) or `horizon_only` (an
-     explicit choice, reported in the page as `fence`). `pg_read_all_stats` is
-     neither required nor to be granted, and the reader must not be made a
-     member of the writer roles (that hands it their privileges). Making
-     sessions visible is a decision for Michael among: (a) reader and writers
-     are the same runtime role; (b) a narrow SECURITY DEFINER fence function
-     (client backends only, no query text); (c) `horizon_only` per resource.
-     The fence and the import lock require READ COMMITTED and refuse otherwise;
-     the session view is refreshed (`pg_stat_clear_snapshot`) on every call.
+   - On PostgreSQL the horizon is also capped at the start of the oldest
+     unfinished save of a stamped row, by any login (amended 2026-12-24). The
+     stamping trigger marks each save and
+     `public.dotmac_oldest_unfinished_save()` reads the marks, so no role needs
+     `pg_read_all_stats` or `SECURITY DEFINER`, and a transaction that only reads
+     holds nothing back. A complete list says `fence = complete`. The resource is
+     refused when that function gives no answer (as on a standby) or the table's
+     trigger does not mark. The fence and the import lock require READ COMMITTED
+     and refuse otherwise.
    - `updated_at` and `version` of a published resource are stamped by a
      database trigger (`stamping_trigger_ddl`), not by application code. The
      kernel `TimestampMixin` does not qualify: its `onupdate` uses the writer's
      application clock at flush time while inserts use the database `now()`, so
      it breaks the single-clock precondition. A declaration must attest
      `stamped_by_trigger=True`.
-   Residuals: a writer the reader cannot see (`horizon_only`) is covered only by
-   the hold-back, so a transaction longer than the horizon can still commit
-   behind a cursor; batch jobs must commit in batches shorter than the horizon;
-   a logical restore or a clock step can move stamps backwards; and an unrelated
-   long transaction delays the feed (latency, not loss). The feed is
+   Residuals: a save made with triggers switched off is neither stamped nor
+   fenced; batch jobs must commit in batches shorter than the horizon;
+   a logical restore or a clock step can move stamps backwards; and a long
+   unfinished save delays the feed (latency, not loss). The feed is
    at-least-once, and consumers de-duplicate on `(id, version)`. A commit-ordered
    xid watermark would be stronger but breaks on logical restore, so it is not
    the standard.

@@ -1,0 +1,333 @@
+{
+ "cases": [
+  {
+   "name": "setting the same owner twice leaves one active owner",
+   "steps": [
+    {
+     "op": "owner",
+     "person": 1
+    },
+    {
+     "op": "owner",
+     "person": 1
+    }
+   ],
+   "today": [
+    {
+     "owners": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000001"
+      ]
+     ],
+     "rooms": [],
+     "watchers": []
+    },
+    {
+     "owners": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000001"
+      ]
+     ],
+     "rooms": [],
+     "watchers": []
+    }
+   ]
+  },
+  {
+   "name": "a new owner replaces the old one",
+   "steps": [
+    {
+     "op": "owner",
+     "person": 1
+    },
+    {
+     "op": "owner",
+     "person": 2
+    }
+   ],
+   "today": [
+    {
+     "owners": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000001"
+      ]
+     ],
+     "rooms": [],
+     "watchers": []
+    },
+    {
+     "owners": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000002"
+      ]
+     ],
+     "rooms": [],
+     "watchers": []
+    }
+   ]
+  },
+  {
+   "name": "a team and a duty role can own",
+   "steps": [
+    {
+     "op": "owner",
+     "team": 7
+    },
+    {
+     "duty_role": "duty-a",
+     "op": "owner"
+    }
+   ],
+   "today": [
+    {
+     "owners": [
+      [
+       "team",
+       "a0000000-0000-4000-8000-000000000007"
+      ]
+     ],
+     "rooms": [],
+     "watchers": []
+    },
+    {
+     "owners": [
+      [
+       "duty_role",
+       "duty-a"
+      ]
+     ],
+     "rooms": [],
+     "watchers": []
+    }
+   ]
+  },
+  {
+   "name": "a watcher added twice is one",
+   "steps": [
+    {
+     "op": "watch",
+     "person": 3
+    },
+    {
+     "op": "watch",
+     "person": 3
+    }
+   ],
+   "today": [
+    {
+     "owners": [],
+     "rooms": [],
+     "watchers": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000003"
+      ]
+     ]
+    },
+    {
+     "owners": [],
+     "rooms": [],
+     "watchers": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000003"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "watchers of different kinds are separate",
+   "steps": [
+    {
+     "op": "watch",
+     "person": 3
+    },
+    {
+     "op": "watch",
+     "team": 7
+    },
+    {
+     "duty_role": "duty-a",
+     "op": "watch"
+    },
+    {
+     "op": "watch",
+     "subscriber": 9
+    }
+   ],
+   "today": [
+    {
+     "owners": [],
+     "rooms": [],
+     "watchers": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000003"
+      ]
+     ]
+    },
+    {
+     "owners": [],
+     "rooms": [],
+     "watchers": [
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000003"
+      ],
+      [
+       "team",
+       "a0000000-0000-4000-8000-000000000007"
+      ]
+     ]
+    },
+    {
+     "owners": [],
+     "rooms": [],
+     "watchers": [
+      [
+       "duty_role",
+       "duty-a"
+      ],
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000003"
+      ],
+      [
+       "team",
+       "a0000000-0000-4000-8000-000000000007"
+      ]
+     ]
+    },
+    {
+     "owners": [],
+     "rooms": [],
+     "watchers": [
+      [
+       "duty_role",
+       "duty-a"
+      ],
+      [
+       "person",
+       "a0000000-0000-4000-8000-000000000003"
+      ],
+      [
+       "subscriber",
+       "a0000000-0000-4000-8000-000000000009"
+      ],
+      [
+       "team",
+       "a0000000-0000-4000-8000-000000000007"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a room linked twice is one",
+   "steps": [
+    {
+     "op": "room",
+     "provider": "chat",
+     "room": "r1"
+    },
+    {
+     "op": "room",
+     "provider": "chat",
+     "room": "r1"
+    }
+   ],
+   "today": [
+    {
+     "owners": [],
+     "rooms": [
+      [
+       "chat",
+       "r1"
+      ]
+     ],
+     "watchers": []
+    },
+    {
+     "owners": [],
+     "rooms": [
+      [
+       "chat",
+       "r1"
+      ]
+     ],
+     "watchers": []
+    }
+   ]
+  },
+  {
+   "name": "rooms differ by provider and id",
+   "steps": [
+    {
+     "op": "room",
+     "provider": "chat",
+     "room": "r1"
+    },
+    {
+     "op": "room",
+     "provider": "chat",
+     "room": "r2"
+    },
+    {
+     "op": "room",
+     "provider": "mail",
+     "room": "r1"
+    }
+   ],
+   "today": [
+    {
+     "owners": [],
+     "rooms": [
+      [
+       "chat",
+       "r1"
+      ]
+     ],
+     "watchers": []
+    },
+    {
+     "owners": [],
+     "rooms": [
+      [
+       "chat",
+       "r1"
+      ],
+      [
+       "chat",
+       "r2"
+      ]
+     ],
+     "watchers": []
+    },
+    {
+     "owners": [],
+     "rooms": [
+      [
+       "chat",
+       "r1"
+      ],
+      [
+       "chat",
+       "r2"
+      ],
+      [
+       "mail",
+       "r1"
+      ]
+     ],
+     "watchers": []
+    }
+   ]
+  }
+ ],
+ "origin": "made-up steps run through today's Sub code (set_owner, add_watcher, link_room); 'today' is the active owners, watchers and rooms after each step"
+}

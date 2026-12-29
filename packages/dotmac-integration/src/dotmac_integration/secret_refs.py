@@ -38,11 +38,13 @@ boundary.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection, Mapping
 from typing import Final
 
 __all__ = [
     "SECRET_REFERENCE_SCHEMES",
     "SecretValueError",
+    "is_stored_name",
     "validate_config_revision",
     "validate_no_secret_material",
     "validate_secret_refs",
@@ -78,6 +80,24 @@ _SECRET_NAME_HINTS: Final[tuple[str, ...]] = (
     "private_key",
     "credential",
     "client_secret",
+    # Device settings that do not say "secret" or "password".
+    "passphrase",
+    "presharedkey",
+    "preshared-key",
+    "pre-shared-key",
+    "wepkey",
+    "sharedsecret",
+    "auth-key",
+    "authentication-key",
+    "md5-key",
+    "private-key",
+)
+
+# `{"secret": name}`, `{"secret_ref": name}`, `{"secret": name, "type": t}`.
+_REFERENCE_SHAPES: Final = (
+    frozenset({"secret"}),
+    frozenset({"secret_ref"}),
+    frozenset({"secret", "type"}),
 )
 
 
@@ -88,28 +108,46 @@ def _is_reference(value: object) -> bool:
     return match is not None and match.group(1) in SECRET_REFERENCE_SCHEMES
 
 
-def validate_secret_refs(secret_refs: dict[str, object]) -> None:
-    """Every value in `secret_refs` must be a recognised reference."""
-    for name, value in (secret_refs or {}).items():
-        if not _is_reference(value):
-            raise SecretValueError(
-                f"secret_refs[{name!r}] is not a reference. Expected "
-                f"'<scheme>://<id>' with scheme in "
-                f"{sorted(SECRET_REFERENCE_SCHEMES)}; a literal secret must "
-                "never be stored in a configuration revision"
-            )
+#: A name in the app's sealed store: no scheme, no separator, no file suffix.
+_STORED_NAME_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 
 
-def _walk(node: object, path: str = "") -> list[tuple[str, str]]:
+def is_stored_name(value: object) -> bool:
+    return isinstance(value, str) and _STORED_NAME_RE.fullmatch(value) is not None
+
+
+def validate_secret_refs(secret_refs: Mapping[str, object]) -> None:
+    """Every value in `secret_refs` must be a name in the app's sealed store.
+
+    Applies to rows written before this rule too: they are named, not used. The
+    message never carries the value.
+    """
+    refused = sorted(
+        name for name, value in (secret_refs or {}).items() if not is_stored_name(value)
+    )
+    if refused:
+        raise SecretValueError(
+            f"secret_refs {', '.join(map(repr, refused))}: not a name in this "
+            "app's sealed store. Store the value with `put_connector_secret` and "
+            "list its name"
+        )
+
+
+def _walk(
+    node: object, path: str = "", *, numbers: bool = False
+) -> list[tuple[str, object]]:
     """Every (dotted path, string value) pair in a nested config."""
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, object]] = []
     if isinstance(node, dict):
         for key, value in node.items():
-            found.extend(_walk(value, f"{path}.{key}" if path else str(key)))
+            child = f"{path}.{key}" if path else str(key)
+            found.extend(_walk(value, child, numbers=numbers))
     elif isinstance(node, list):
         for index, value in enumerate(node):
-            found.extend(_walk(value, f"{path}[{index}]"))
-    elif isinstance(node, str):
+            found.extend(_walk(value, f"{path}[{index}]", numbers=numbers))
+    elif isinstance(node, str) or (
+        numbers and isinstance(node, int | float) and not isinstance(node, bool)
+    ):  # a numeric PIN is material too
         found.append((path, node))
     return found
 
@@ -124,17 +162,18 @@ def validate_config_revision(
     the first level would pass the shape most connectors actually use.
     """
     validate_secret_refs(secret_refs)
-    for path, value in _walk(config_json or {}):
+    for path, _ in _walk(config_json or {}, numbers=True):
         leaf = path.rsplit(".", 1)[-1].split("[", 1)[0].lower()
-        if not any(hint in leaf for hint in _SECRET_NAME_HINTS):
-            continue
-        if _is_reference(value):
+        words = set(leaf.replace("_", "-").split("-"))
+        if not (
+            any(hint in leaf for hint in _SECRET_NAME_HINTS)
+            or (_SECRET_WORDS & words and not leaf.endswith(_IDENTIFIER_SUFFIXES))
+        ):
             continue
         raise SecretValueError(
-            f"config_json.{path} names secret material but holds a literal. "
-            "Put a '<scheme>://<id>' reference here, or move it to secret_refs "
-            "— a configuration revision is immutable and ends up in every "
-            "backup"
+            f"config_json.{path} names secret material. Store the value with "
+            "`put_connector_secret` and list its name in secret_refs — a "
+            "configuration revision is immutable and ends up in every backup"
         )
 
 
@@ -155,8 +194,57 @@ _IDENTIFIER_SUFFIXES: Final[tuple[str, ...]] = (
 )
 
 
+#: Short names that are secrets as a whole word only ("ping" is not a pin).
+_SECRET_WORDS: Final = frozenset({"psk", "pin", "community", "pwd"})
+
+
+def names_secret(name: str) -> bool:
+    """Whether a field of this name holds secret material."""
+    segment = name.lower()
+    if segment.endswith(_IDENTIFIER_SUFFIXES):
+        return False
+    dashed = segment.replace("_", "-")
+    return any(
+        hint in segment or hint in dashed for hint in _SECRET_NAME_HINTS
+    ) or bool(_SECRET_WORDS & set(dashed.split("-")))
+
+
+def _strip_references(
+    node: object, declared: Collection[str], what: str, path: str
+) -> object:
+    """The payload without its references to DECLARED secrets.
+
+    Only a declared name makes a reference: otherwise `{"secret": "<the value>"}`
+    would carry the value in under a reference's shape.
+    """
+    if isinstance(node, list | tuple):
+        return [
+            _strip_references(v, declared, what, f"{path}[{i}]")
+            for i, v in enumerate(node)
+        ]
+    if not isinstance(node, dict):
+        return node
+    if frozenset(node) in _REFERENCE_SHAPES:
+        name = node.get("secret", node.get("secret_ref"))
+        if isinstance(name, str) and name in declared:
+            return None
+    if "secret_ref" in node:
+        ref = node["secret_ref"]
+        if not (isinstance(ref, str) and ref in declared):
+            raise SecretValueError(
+                f"{what}{path}.secret_ref does not name a supplied or listed secret"
+            )
+    return {
+        key: _strip_references(value, declared, what, f"{path}.{key}")
+        for key, value in node.items()
+    }
+
+
 def validate_no_secret_material(
-    payload: dict[str, object], *, what: str = "payload"
+    payload: dict[str, object],
+    *,
+    what: str = "payload",
+    references: Collection[str] | None = None,
 ) -> None:
     """Refuse secret MATERIAL in a payload that may name secrets by identity.
 
@@ -166,21 +254,20 @@ def validate_no_secret_material(
     names — the credential's id, its secret version, its keyed fingerprint —
     cross freely, because naming a secret is not carrying one.
     """
-    for path, value in _walk(payload or {}):
+    stripped: object = payload or {}
+    if references is not None:  # None: the caller has no secrets to be named
+        stripped = _strip_references(stripped, references, what, "")
+    for path, value in _walk(stripped, numbers=True):
         segments = [
             segment.lower()
             for segment in re.split(r"[.\[\]]+", path)
             if segment and not segment.isdigit()
         ]
-        material = any(
-            any(hint in segment for hint in _SECRET_NAME_HINTS)
-            and not segment.endswith(_IDENTIFIER_SUFFIXES)
-            for segment in segments
-        )
+        material = any(names_secret(segment) for segment in segments)
         if not material:
             continue
-        if _is_reference(value):
-            continue
+        if references is None and _is_reference(value):
+            continue  # with named secrets, a caller never says where one is
         raise SecretValueError(
             f"{what}.{path} names secret material but holds a literal. "
             "Carry the credential's identifier and version instead — the "

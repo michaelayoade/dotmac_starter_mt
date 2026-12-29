@@ -1,4 +1,8 @@
-"""Architecture boundary for the stateless document-rendering module."""
+"""Architecture boundary for document rendering.
+
+Rendering keeps no state. The issued-document register is the only part with
+tables, in the named files below.
+"""
 
 from __future__ import annotations
 
@@ -7,13 +11,28 @@ import tomllib
 from dataclasses import fields
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = ROOT / "packages" / "dotmac-document-rendering"
 SOURCE_ROOT = PACKAGE_ROOT / "src" / "dotmac_document_rendering"
 
 
+# Persistence lives here and nowhere else in the package.
+_REGISTER_FILES = {"models.py", "register.py", "screens.py"}
+
+
 def _python_sources() -> list[Path]:
     return sorted(SOURCE_ROOT.rglob("*.py"))
+
+
+def _rendering_sources() -> list[Path]:
+    return [
+        path
+        for path in _python_sources()
+        if path.name not in _REGISTER_FILES
+        and "migrations" not in path.relative_to(SOURCE_ROOT).parts
+    ]
 
 
 def _forbidden_import_findings(source: str, *, label: str) -> list[str]:
@@ -53,52 +72,77 @@ def _forbidden_import_findings(source: str, *, label: str) -> list[str]:
     return findings
 
 
+# Reaching the network or another process is forbidden everywhere except in the
+# files and for the modules named here, by their path inside the package: the
+# parent that starts the render child, and the child that runs the engine.
+_ALLOWED: dict[str, frozenset[str]] = {
+    "render_process.py": frozenset({"subprocess", "os.environ"}),
+    "render_child.py": frozenset({"weasyprint.urls"}),
+}
+# A call that reads memory, not a file, though it is named like one.
+_ALLOWED_CALLS: dict[str, frozenset[str]] = {"content.py": frozenset({"Image.open"})}
+_FORBIDDEN_MODULES = (
+    "aiohttp",
+    "asyncio",
+    "ftplib",
+    "http.client",
+    "httpx",
+    "os",
+    "random",
+    "requests",
+    "secrets",
+    "smtplib",
+    "socket",
+    "ssl",
+    "subprocess",
+    "urllib.request",
+    "urllib3",
+    "weasyprint.urls",
+)
+_FORBIDDEN_CALLS = {
+    "now",
+    "today",
+    "utcnow",
+    "getenv",
+    "uuid4",
+    "open",
+    "urlopen",
+}
+
+
+def _imported(node: ast.AST) -> list[str]:
+    """Every full dotted name an import statement can bind."""
+    if isinstance(node, ast.Import):
+        return [alias.name for alias in node.names]
+    if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+        return [f"{node.module}.{alias.name}" for alias in node.names]
+    return []
+
+
+def _within(name: str, module: str) -> bool:
+    return name == module or name.startswith(module + ".")
+
+
 def _purity_findings(source: str, *, label: str) -> list[str]:
-    forbidden_imports = {
-        "httpx",
-        "requests",
-        "aiohttp",
-        "socket",
-        "os",
-        "random",
-        "secrets",
-        "subprocess",
-        "ftplib",
-        "urllib3",
-    }
-    forbidden_calls = {
-        "now",
-        "today",
-        "utcnow",
-        "getenv",
-        "environ",
-        "uuid4",
-        "open",
-        "urlopen",
-    }
+    allowed = _ALLOWED.get(label, frozenset())
     findings: list[str] = []
     tree = ast.parse(source, filename=label)
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if (
-                    alias.name.split(".", 1)[0] in forbidden_imports
-                    or alias.name == "urllib.request"
-                ):
-                    findings.append(f"{label}:{node.lineno}: import {alias.name}")
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            if (
-                node.module.split(".", 1)[0] in forbidden_imports
-                or node.module == "urllib.request"
-            ):
-                findings.append(f"{label}:{node.lineno}: from {node.module}")
-        elif isinstance(node, ast.Call):
+        for name in _imported(node):
+            forbidden = name == "urllib" or any(
+                _within(name, module) for module in _FORBIDDEN_MODULES
+            )
+            if forbidden and not any(_within(name, module) for module in allowed):
+                findings.append(f"{label}:{node.lineno}: import {name}")
+        if isinstance(node, ast.Call):
             name = (
                 node.func.attr
                 if isinstance(node.func, ast.Attribute)
                 else (node.func.id if isinstance(node.func, ast.Name) else "")
             )
-            if name in forbidden_calls:
+            if name in _FORBIDDEN_CALLS and ast.unparse(
+                node.func
+            ) not in _ALLOWED_CALLS.get(label, frozenset()):
                 findings.append(f"{label}:{node.lineno}: {name}()")
     return findings
 
@@ -139,7 +183,7 @@ def _public_operation_offenders(names: list[str]) -> list[str]:
     return sorted(name for name in names if name.lower().startswith(forbidden_prefixes))
 
 
-def test_distribution_is_a_stateless_optional_module_with_no_namespace() -> None:
+def test_distribution_is_an_optional_module_with_one_add_only_register() -> None:
     dossier = tomllib.loads((PACKAGE_ROOT / "EXTRACTION.toml").read_text())
     pyproject = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text())
     from dotmac_document_rendering import module
@@ -150,20 +194,18 @@ def test_distribution_is_a_stateless_optional_module_with_no_namespace() -> None
     assert dossier["contract_consumers"] == []
     assert pyproject["tool"]["poetry"]["name"] == dossier["package"]
     assert module.code == "document_rendering"
-    assert module.short_code is None
-    assert module.migration_prefix is None
-    assert module.db_schema is None
-    assert module.tables == ()
+    assert module.short_code == "docrender"
+    assert module.migration_prefix == "dr"
+    assert module.db_schema == "mod_docrender"
+    assert module.tables == ("issued_documents",)
     assert module.platform_tables == ()
-    assert not (SOURCE_ROOT / "models.py").exists()
-    assert not (SOURCE_ROOT / "migrations").exists()
 
 
 def test_document_rendering_imports_no_persistence_storage_billing_or_assembly() -> (
     None
 ):
     findings: list[str] = []
-    for path in _python_sources():
+    for path in _rendering_sources():
         findings.extend(
             _forbidden_import_findings(
                 path.read_text(encoding="utf-8"), label=path.name
@@ -192,9 +234,12 @@ def test_public_surface_contains_no_mutation_numbering_or_delivery_operation() -
 
 def test_rendering_has_no_clock_network_environment_or_random_source() -> None:
     findings: list[str] = []
-    for path in _python_sources():
+    for path in _rendering_sources():
         findings.extend(
-            _purity_findings(path.read_text(encoding="utf-8"), label=path.name)
+            _purity_findings(
+                path.read_text(encoding="utf-8"),
+                label=path.relative_to(SOURCE_ROOT).as_posix(),
+            )
         )
     assert not findings, "renderer purity violations:\n" + "\n".join(findings)
     assert _purity_findings(
@@ -203,9 +248,43 @@ def test_rendering_has_no_clock_network_environment_or_random_source() -> None:
     ), "sensitivity: the clock detector no longer bites"
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import socket\n",
+        "import ssl\n",
+        "import http.client\n",
+        "from http import client\n",
+        "from http.client import HTTPSConnection\n",
+        "import urllib\n",
+        "import urllib.request\n",
+        "from urllib import request\n",
+        "from urllib import request as fetcher\n",
+        "from urllib.request import urlopen\n",
+        "from weasyprint.urls import URLFetcher\n",
+        "from weasyprint import urls\n",
+        "import asyncio\n",
+        "import smtplib\n",
+    ],
+)
+def test_no_other_file_may_reach_the_network(source) -> None:
+    assert _purity_findings(source, label="assets.py")
+    # Allowances go by the whole path, not the file name.
+    assert _purity_findings(source, label="nested/address_transport.py")
+
+
+def test_each_allowance_is_only_what_that_file_needs() -> None:
+    assert _purity_findings("import socket\n", label="address_transport.py")
+    assert not _purity_findings("import subprocess\n", label="render_process.py")
+    assert _purity_findings("import httpx\n", label="address_transport.py")
+    assert _purity_findings("import socket\n", label="render_child.py")
+    assert _purity_findings("import socket\n", label="render_process.py")
+    assert not _purity_findings("from urllib.parse import urlsplit\n", label="a.py")
+
+
 def test_money_is_never_float_or_recomputed_in_rendering_code() -> None:
     findings: list[str] = []
-    for path in _python_sources():
+    for path in _rendering_sources():
         findings.extend(
             _money_findings(path.read_text(encoding="utf-8"), label=path.name)
         )

@@ -8,12 +8,23 @@ packages = [{ include = "dotmac_banking", from = "src" }]
 include = [
   { path = "src/dotmac_banking/py.typed", format = ["sdist", "wheel"] },
   { path = "src/dotmac_banking/migrations/**/*", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_banking/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.12,<3.14"
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-imports = { version = ">=0.1.0a1", optional = true }
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+dotmac-reporting = { version = ">=0.1.0a1", optional = true }
 sqlalchemy = "^2.0"
+dotmac-durable-timers = { version = ">=0.1.0a6", optional = true }
+
+[tool.poetry.extras]
+feeds = ["dotmac-integration"]
+imports = ["dotmac-imports"]
+banking_reporting = ["dotmac-reporting"]
+told = ["dotmac-durable-timers"]
 
 [build-system]
 requires = ["poetry-core>=2.0.0"]

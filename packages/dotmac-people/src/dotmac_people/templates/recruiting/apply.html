@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body>
+<main>
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, checkbox_field %}
+<h1>{{ title }}</h1>
+{% if state == "list" %}
+<ul>{% for one in openings %}<li><a href="/apply/{{ one.id }}">{{ one.title }}</a>{% if one.place %}, {{ one.place }}{% endif %}</li>{% endfor %}</ul>
+{% elif state == "asking" %}
+{% if why %}<p role="alert">Your file was not accepted: {{ why }} Nothing was sent.</p>
+{% elif refused %}<p role="alert">Write your name, your e-mail address and agree below.</p>{% endif %}
+{% if opening.place %}<p>{{ opening.place }}</p>{% endif %}
+{% if opening.body %}<p style="white-space:pre-wrap">{{ opening.body }}</p>{% endif %}
+<form class="dmui-form" method="post" action="/apply/{{ opening.id }}"{% if files %} enctype="multipart/form-data"{% endif %}>
+{{ csrf_field(csrf_token) }}
+<label for="name">Name</label><input id="name" name="name" maxlength="160" required value="{{ values.get('name', '') }}">
+<label for="email">E-mail</label><input id="email" name="email" type="email" maxlength="254" required value="{{ values.get('email', '') }}">
+<label for="phone">Phone</label><input id="phone" name="phone" maxlength="40" value="{{ values.get('phone', '') }}">
+<label for="letter">Letter</label><textarea id="letter" name="letter" maxlength="5000">{{ values.get('letter', '') }}</textarea>
+{% for asked in questions %}
+<label for="q{{ loop.index0 }}">{{ asked }}</label><textarea id="q{{ loop.index0 }}" name="q{{ loop.index0 }}" maxlength="2000">{{ values.get('q%d' % loop.index0, '') }}</textarea>
+{% endfor %}
+{% if files %}<label for="file">A file, such as your CV (PDF or picture, at most {{ most_mb }} MB)</label><input id="file" name="file" type="file">{% endif %}
+{{ checkbox_field("agree", words, checked=values.get("agree")) }}
+<button type="submit" class="dmui-button">Send</button>
+</form>
+{% else %}
+<p role="status">{{ message }}</p>
+{% endif %}
+</main>
+</body>
+</html>

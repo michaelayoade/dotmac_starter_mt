@@ -40,8 +40,21 @@ CONFIG_SCHEMA: dict[str, object] = {
         "from_address": {"type": "string", "minLength": 3, "maxLength": 320},
     },
 }
+#: The settings before `reference_header`; the schema below adds it.
+FIRST_CONFIG_SCHEMA: Final = dict(CONFIG_SCHEMA)
+CONFIG_SCHEMA = {
+    **CONFIG_SCHEMA,
+    "properties": {
+        **FIRST_CONFIG_SCHEMA["properties"],  # type: ignore[dict-item]
+        # The header under which the provider's reports name a message. Empty:
+        # none is written.
+        "reference_header": {"type": "string", "maxLength": 64},
+    },
+}
 
-_KEYS: Final = frozenset({"host", "address", "port", "username", "from_address"})
+_KEYS: Final = frozenset(
+    {"host", "address", "port", "username", "from_address", "reference_header"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +85,9 @@ def endpoint_config(config: Mapping[str, object]) -> Endpoint:
         raise SmtpConfigError("SMTP port is required")
     if not isinstance(username, str):
         raise SmtpConfigError("SMTP username must be text")
+    reference = config.get("reference_header", "")
+    if not isinstance(reference, str):
+        raise SmtpConfigError("SMTP reference header must be text")
     try:
         ipaddress.ip_address(address)
     except ValueError:
@@ -83,6 +99,7 @@ def endpoint_config(config: Mapping[str, object]) -> Endpoint:
         username=username,
         from_address=sender,
         production=True,
+        reference_header=reference,
     )
     smtp.validate()
     return Endpoint(config=smtp, address=address)

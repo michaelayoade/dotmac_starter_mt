@@ -25,6 +25,7 @@ from dotmac_deployment_foundation.rehearsal import (  # noqa: E402
     REQUIRED_ITEMS,
     RequirementStatus,
 )
+from lane3_session_channel import ChannelTimeout  # noqa: E402
 
 SOURCE = SCRIPTS / "lane3_target_session.py"
 
@@ -416,7 +417,8 @@ def test_the_window_is_not_opened_without_a_compensation(gate) -> None:
     live.ctx.exposure_calls.extend(records[:2])
     live._compensation_window(_start(role="negative"))
     assert live.ctx.notes == ["compensation-window-not-opened"]
-    with pytest.raises(Exception):  # noqa: B017 - nothing was sent
+    # nothing was sent
+    with pytest.raises(ChannelTimeout):
         launcher.receive("compensation_window_open", timeout=0.2)
 
 

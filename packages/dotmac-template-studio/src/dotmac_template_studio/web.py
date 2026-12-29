@@ -20,33 +20,44 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID
 
 from dotmac_kernel.audit import write_audit_event
-from dotmac_kernel.deps import get_db, require_capability, require_tenant
-from dotmac_kernel.exceptions import BadRequestError, ConflictError, NotFoundError
+from dotmac_kernel.deps import get_db, require_tenant
+from dotmac_kernel.display import company_day
+from dotmac_kernel.entitlements import is_entitled
+from dotmac_kernel.exceptions import BadRequestError, ConflictError
+from dotmac_kernel.lists import list_slot
 from dotmac_kernel.models import Party, Tenant
-from dotmac_kernel.templating import render
-from dotmac_kernel.web_deps import require_web_permission
-from dotmac_kernel.web_surfaces import surface_path
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy.orm import Session
-
-from dotmac_template_studio import delivery_seam, layout, service
-from dotmac_template_studio.contexts import registered_contexts
-from dotmac_template_studio.preview import IFRAME_SANDBOX, build_srcdoc
-from dotmac_template_studio.schemas import TemplateRead, VersionRead
-
-router = APIRouter(
-    prefix="/templates",
-    tags=["web"],
-    # Same capability as the JSON API — one feature, one entitlement
-    # decision, both surfaces.
-    dependencies=[Depends(require_capability("template_studio.use"))],
+from dotmac_kernel.record_versions import (
+    ContentField,
+    Drawn,
+    Extra,
+    Heading,
+    Version,
+    Versioned,
+    versions_page,
+    versions_router,
 )
+from dotmac_kernel.web_deps import require_web_permission
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse
+from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
+
+from dotmac_template_studio import (
+    channel_choice,
+    delivery_seam,
+    layout,
+    service,
+    template_list,
+)
+from dotmac_template_studio.preview import build_srcdoc
+from dotmac_template_studio.schemas import TemplateRead
+
+router = APIRouter(prefix="/templates", tags=["web"])
 
 _PKG_DIR = Path(__file__).resolve().parent
 
@@ -62,113 +73,19 @@ def _template_view(value: object) -> TemplateRead:
     return TemplateRead.model_validate(value)
 
 
-def _version_views(values: Sequence[object]) -> tuple[VersionRead, ...]:
-    """Templates consume typed values, never live ORM instances."""
-
-    return tuple(VersionRead.model_validate(value) for value in values)
-
-
-@router.get("", name="list")
-def templates_index(
-    request: Request,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.read")),
-) -> HTMLResponse:
-    template_views = tuple(
-        _template_view(value) for value in service.list_templates(db, tenant.id)
-    )
-    context: dict[str, object] = {"templates": template_views}
-    if request.headers.get("HX-Request"):
-        return render(
-            request,
-            "template_studio/admin/template_studio/_templates_table.html",
-            context,
-        )
-    context.update({"active_nav": "templates", "page_title": "Templates"})
-    return render(request, "template_studio/admin/template_studio/index.html", context)
+list_slot(
+    router,
+    template_list.CODE,
+    name="list",
+    path="",
+    permission=template_list.LIST.read,
+)
 
 
-@router.get("/create", name="create_form")
-def template_create_form(
-    request: Request,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.manage")),
-) -> HTMLResponse:
-    return _render_create_form(request)
-
-
-def _render_create_form(
-    request: Request,
-    *,
-    error: str | None = None,
-    form: dict[str, str] | None = None,
-    status_code: int = 200,
-) -> HTMLResponse:
-    return render(
-        request,
-        "template_studio/admin/template_studio/create.html",
-        {
-            "active_nav": "templates",
-            "page_title": "New Template",
-            # The product's registered vocabulary, not a constant of this
-            # module — the author picks a real send path and sees the exact
-            # variables it can supply.
-            # plus the reserved layout context (channel `email_layout`).
-            "contexts": (*registered_contexts(), layout.layout_context()),
-            "error": error,
-            "form": form or {},
-        },
-        status_code=status_code,
-    )
-
-
-@router.post("", response_model=None, name="create")
-async def template_create_submit(
-    request: Request,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.manage")),
-) -> HTMLResponse | RedirectResponse:
-    form_data = await request.form()
-    raw = {
-        "slug": str(form_data.get("slug", "")).strip(),
-        "channel": str(form_data.get("channel", "")).strip(),
-        "context": str(form_data.get("context", "")).strip(),
-        "name": str(form_data.get("name", "")).strip(),
-    }
-    try:
-        template = service.create_template(
-            db,
-            tenant.id,
-            slug=raw["slug"],
-            channel=raw["channel"],
-            context=raw["context"],
-            name=raw["name"],
-        )
-    except (BadRequestError, ConflictError) as exc:
-        return _render_create_form(request, error=str(exc), form=raw)
-    write_audit_event(
-        db,
-        tenant_id=tenant.id,
-        actor_party_id=party.id,
-        actor_type="user",
-        actor_id=str(party.id),
-        action="template_studio.template.create",
-        entity_type="template",
-        entity_id=str(template.id),
-        details={
-            "slug": template.slug,
-            "channel": template.channel,
-            "context": template.context,
-        },
-    )
-    response = HTMLResponse("")
-    response.headers["HX-Redirect"] = surface_path(
-        request, "detail", template_id=str(template.id)
-    )
-    return response
+async def _read_form(request: Request) -> FormData:
+    """Read the form in a dependency so the handler itself can be a plain `def`
+    (run in a worker thread) and never block the event loop on database work."""
+    return await request.form()
 
 
 def _context_variables(name: str) -> list[str]:
@@ -188,65 +105,6 @@ def _context_variables(name: str) -> list[str]:
 
 
 # ── Rendering helpers ───────────────────────────────────────────────────────
-
-_PANEL = "template_studio/admin/template_studio/_versions_panel.html"
-_DETAIL = "template_studio/admin/template_studio/detail.html"
-_WORKSPACE = "template_studio/admin/template_studio/version.html"
-_CONFIRM = "template_studio/admin/template_studio/confirm.html"
-
-
-def _detail_context(
-    db: Session,
-    tenant: Tenant,
-    template_id: UUID,
-    *,
-    error: str | None = None,
-    notice: str | None = None,
-    form: dict[str, str] | None = None,
-) -> dict[str, object]:
-    template_record = service.get_template(db, tenant.id, template_id)
-    template = _template_view(template_record)
-    return {
-        "active_nav": "templates",
-        "page_title": template.name,
-        "template": template,
-        "versions": _version_views(service.list_versions(db, tenant.id, template_id)),
-        "variables": _context_variables(template.context),
-        "layouts": _layout_options(db, tenant, template_record),
-        "error": error,
-        "notice": notice,
-        "form": form or {},
-    }
-
-
-def _respond(
-    request: Request,
-    db: Session,
-    tenant: Tenant,
-    template_id: UUID,
-    *,
-    error: str | None = None,
-    notice: str | None = None,
-    form: dict[str, str] | None = None,
-) -> HTMLResponse:
-    """Re-render at 200 after a mutation: the panel for htmx, the page for a
-    native form post."""
-    context = _detail_context(
-        db, tenant, template_id, error=error, notice=notice, form=form
-    )
-    name = _PANEL if request.headers.get("HX-Request") else _DETAIL
-    return render(request, name, context, status_code=200)
-
-
-@router.get("/{template_id}", name="detail")
-def template_detail(
-    request: Request,
-    template_id: UUID,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.read")),
-) -> HTMLResponse:
-    return render(request, _DETAIL, _detail_context(db, tenant, template_id))
 
 
 def _audit(
@@ -271,71 +129,7 @@ def _audit(
     )
 
 
-@router.post("/{template_id}/versions", response_model=None, name="create_version")
-async def version_create_submit(
-    request: Request,
-    template_id: UUID,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.manage")),
-) -> HTMLResponse:
-    form_data = await request.form()
-    body = str(form_data.get("body", "")).strip()
-    subject = str(form_data.get("subject", "")).strip() or None
-    html_body = str(form_data.get("html_body", "")).strip() or None
-    layout_slug = str(form_data.get("layout_slug", "")).strip() or None
-    error = None
-    notice = None
-    if not body:
-        error = "A version needs a body."
-    else:
-        try:
-            version = service.create_version(
-                db,
-                tenant.id,
-                template_id,
-                body=body,
-                subject=subject,
-                author_party_id=party.id,
-                html_body=html_body,
-                layout_slug=layout_slug,
-            )
-        except BadRequestError as exc:
-            # Save-time validation. Re-render at 200 with the message rather
-            # than redirecting or 500ing — an author needs to see WHICH problem.
-            error = str(exc)
-        else:
-            _audit(
-                db,
-                tenant,
-                party,
-                "template_studio.version.create",
-                "template_version",
-                str(version.id),
-                {"template_id": str(template_id), "version": version.version},
-            )
-            notice = f"Saved version {version.version} as a draft."
-    return _respond(
-        request,
-        db,
-        tenant,
-        template_id,
-        error=error,
-        notice=notice,
-        form=(
-            {
-                "subject": subject or "",
-                "body": body,
-                "html_body": html_body or "",
-                "layout_slug": layout_slug or "",
-            }
-            if error
-            else None
-        ),
-    )
-
-
-# ── Version workspace: edit, preview, diff, test send ───────────────────────
+# ── Send a test to oneself ──────────────────────────────────────────────────
 
 # In-process limiter for "send test to me": at most N per window per actor. It is
 # per worker process, so it bounds a runaway click, not a determined actor;
@@ -367,163 +161,9 @@ def _layout_options(db: Session, tenant: Tenant, template_record: object) -> tup
     )
 
 
-def _workspace_response(
-    request: Request,
-    db: Session,
-    tenant: Tenant,
-    template_id: UUID,
-    version: int,
-    *,
-    error: str | None = None,
-    notice: str | None = None,
-    form: dict[str, str] | None = None,
-) -> HTMLResponse:
-    template_record = service.get_template(db, tenant.id, template_id)
-    revision = VersionRead.model_validate(
-        service.get_version(db, tenant.id, template_id, version)
-    )
-    preview_error: str | None = None
-    preview_text: str | None = None
-    preview_subject: str | None = None
-    preview_srcdoc: str | None = None
-    try:
-        rendered = service.render_preview(db, tenant.id, template_id, version)
-    except BadRequestError as exc:
-        preview_error = str(exc)
-    else:
-        preview_subject = rendered.subject
-        preview_text = rendered.text
-        # Passed as an ordinary string: the template attribute-escapes it. The
-        # rendered html is never emitted into the page itself.
-        preview_srcdoc = build_srcdoc(rendered.html) if rendered.html else None
-    published_version, diffs = service.diff_against_published(
-        db, tenant.id, template_id, version
-    )
-    return render(
-        request,
-        _WORKSPACE,
-        {
-            "active_nav": "templates",
-            "page_title": f"{template_record.name} v{version}",
-            "template": _template_view(template_record),
-            "version": revision,
-            "is_draft": revision.published_at is None,
-            "is_published": template_record.published_version == version,
-            "variables": _context_variables(template_record.context),
-            "error": error,
-            "notice": notice,
-            "form": form
-            or {
-                "subject": revision.subject or "",
-                "body": revision.body,
-                "html_body": revision.html_body or "",
-                "layout_slug": revision.layout_slug or "",
-            },
-            "layouts": _layout_options(db, tenant, template_record),
-            "preview_error": preview_error,
-            "preview_subject": preview_subject,
-            "preview_text": preview_text,
-            "preview_srcdoc": preview_srcdoc,
-            "iframe_sandbox": IFRAME_SANDBOX,
-            "published_version": published_version,
-            "diffs": diffs,
-            "can_test_send": delivery_seam.can_test_send(template_record.channel),
-        },
-    )
-
-
-@router.get("/{template_id}/versions/{version}", name="version_workspace")
-def version_workspace(
-    request: Request,
-    template_id: UUID,
-    version: int,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.manage")),
-) -> HTMLResponse:
-    return _workspace_response(request, db, tenant, template_id, version)
-
-
-@router.post(
-    "/{template_id}/versions/{version}/edit",
-    response_model=None,
-    name="update_version",
-)
-async def version_update_submit(
-    request: Request,
-    template_id: UUID,
-    version: int,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.manage")),
-) -> HTMLResponse:
-    form_data = await request.form()
-    body = str(form_data.get("body", "")).strip()
-    subject = str(form_data.get("subject", "")).strip()
-    html_body = str(form_data.get("html_body", "")).strip() or None
-    layout_slug = str(form_data.get("layout_slug", "")).strip() or None
-    form = {
-        "subject": subject,
-        "body": body,
-        "html_body": html_body or "",
-        "layout_slug": layout_slug or "",
-    }
-    error = None
-    notice = None
-    if not body:
-        error = "A version needs a body."
-    else:
-        try:
-            # Same validation + sanitizer path as the API PATCH. An empty html
-            # field removes the html part; an empty subject clears the subject.
-            revision = service.update_version(
-                db,
-                tenant.id,
-                template_id,
-                version,
-                body=body,
-                subject=subject,
-                html_body=html_body,
-                layout_slug=layout_slug,
-            )
-        except (BadRequestError, ConflictError) as exc:
-            error = str(exc)
-        else:
-            _audit(
-                db,
-                tenant,
-                party,
-                "template_studio.version.update",
-                "template_version",
-                str(revision.id),
-                {"template_id": str(template_id), "version": version},
-            )
-            notice = "Draft saved."
-    return _workspace_response(
-        request,
-        db,
-        tenant,
-        template_id,
-        version,
-        error=error,
-        notice=notice,
-        form=form if error else None,
-    )
-
-
-@router.post(
-    "/{template_id}/versions/{version}/test-send",
-    response_model=None,
-    name="test_send_version",
-)
-def version_test_send(
-    request: Request,
-    template_id: UUID,
-    version: int,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.manage")),
-) -> HTMLResponse:
+def _test_send(
+    db: Session, tenant: Tenant, party: Party, template_id: UUID, version: int
+) -> tuple[str, str]:
     """Send the rendered sample to the ACTING USER's own address, nowhere else.
 
     There is no recipient field: the address is `party.email` from the
@@ -580,192 +220,31 @@ def version_test_send(
         f"{template_id}:{version}",
         details,
     )
-    return _workspace_response(
-        request, db, tenant, template_id, version, error=error, notice=notice
-    )
-
-
-# ── Publish / restore with an explicit confirmation step ────────────────────
-
-
-def _confirm_response(
-    request: Request,
-    db: Session,
-    tenant: Tenant,
-    template_id: UUID,
-    version: int,
-    *,
-    error: str | None = None,
-) -> HTMLResponse:
-    template_record = service.get_template(db, tenant.id, template_id)
-    revision = service.get_version(db, tenant.id, template_id, version)
-    published_version, diffs = service.diff_against_published(
-        db, tenant.id, template_id, version
-    )
-    was_published = revision.published_at is not None
-    return render(
-        request,
-        _CONFIRM,
-        {
-            "active_nav": "templates",
-            "page_title": f"Confirm v{version}",
-            "template": _template_view(template_record),
-            "version": version,
-            "action": "restore" if was_published else "publish",
-            "is_current": template_record.published_version == version,
-            "published_version": published_version,
-            "diffs": diffs,
-            "error": error,
-        },
-    )
-
-
-@router.get("/{template_id}/versions/{version}/confirm", name="confirm_version")
-def version_confirm(
-    request: Request,
-    template_id: UUID,
-    version: int,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.publish")),
-) -> HTMLResponse:
-    return _confirm_response(request, db, tenant, template_id, version)
-
-
-def _confirmed(form_data: object) -> bool:
-    getter = getattr(form_data, "get", None)
-    return getter is not None and str(getter("confirm", "")) == "yes"
-
-
-@router.post(
-    "/{template_id}/versions/{version}/publish",
-    response_model=None,
-    name="publish_version",
-)
-async def version_publish(
-    request: Request,
-    template_id: UUID,
-    version: int,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.publish")),
-) -> HTMLResponse:
-    if not _confirmed(await request.form()):
-        return _confirm_response(
-            request, db, tenant, template_id, version, error="Confirm to continue."
-        )
-    error = None
-    notice = None
-    try:
-        existing = service.get_version(db, tenant.id, template_id, version)
-        if existing.published_at is not None:
-            raise ConflictError(
-                f"version {version} was published before — restore it instead"
-            )
-        revision = service.publish_version(
-            db, tenant.id, template_id, version, actor_party_id=party.id
-        )
-    except service.PublishRefusedError as exc:
-        error = str(exc)
-        _audit(
-            db,
-            tenant,
-            party,
-            "template_studio.version.publish_refused",
-            "template_version",
-            f"{template_id}:{version}",
-            {
-                "template_id": str(template_id),
-                "version": version,
-            },
-        )
-    except (NotFoundError, ConflictError) as exc:
-        error = str(exc)
-    else:
-        _audit(
-            db,
-            tenant,
-            party,
-            "template_studio.version.publish",
-            "template_version",
-            str(revision.id),
-            {
-                "template_id": str(template_id),
-                "version": version,
-                "layout_dependents": service.layout_audit_users(
-                    db, tenant.id, template_id
-                ),
-            },
-        )
-        notice = f"Version {version} is now published."
-    return _respond(request, db, tenant, template_id, error=error, notice=notice)
-
-
-@router.post(
-    "/{template_id}/versions/{version}/restore",
-    response_model=None,
-    name="restore_version",
-)
-async def version_restore(
-    request: Request,
-    template_id: UUID,
-    version: int,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission("template_studio.templates.publish")),
-) -> HTMLResponse:
-    if not _confirmed(await request.form()):
-        return _confirm_response(
-            request, db, tenant, template_id, version, error="Confirm to continue."
-        )
-    error = None
-    notice = None
-    try:
-        revision, previous = service.restore_version(
-            db, tenant.id, template_id, version
-        )
-    except (NotFoundError, ConflictError) as exc:
-        error = str(exc)
-    else:
-        _audit(
-            db,
-            tenant,
-            party,
-            "template_studio.version.restore",
-            "template_version",
-            str(revision.id),
-            {
-                "template_id": str(template_id),
-                "version": version,
-                "previous_version": previous,
-                "layout_dependents": service.layout_audit_users(
-                    db, tenant.id, template_id
-                ),
-            },
-        )
-        notice = f"Restored version {version} as the published version."
-    return _respond(request, db, tenant, template_id, error=error, notice=notice)
+    return notice or "", error or ""
 
 
 # ── Archive / reactivate ────────────────────────────────────────────────────
 
 
 @router.post("/{template_id}/status", response_model=None, name="set_status")
-async def template_set_status(
+def template_set_status(
     request: Request,
     template_id: UUID,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission("template_studio.templates.manage")),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse:
     """Deactivate (archive) or reactivate. Content and versions are kept; an
     inactive template simply stops rendering."""
-    form_data = await request.form()
+    form_data = request_form
     active = str(form_data.get("active", "")) == "1"
     try:
         template = service.update_template(db, tenant.id, template_id, is_active=active)
     except ConflictError as exc:
-        return _respond(request, db, tenant, template_id, error=str(exc))
+        return versions_page(
+            VERSIONED, request, db, tenant.id, template_id, error=str(exc)
+        )
     _audit(
         db,
         tenant,
@@ -775,10 +254,213 @@ async def template_set_status(
         str(template.id),
         {"slug": template.slug, "is_active": active},
     )
-    return _respond(
+    return versions_page(
+        VERSIONED,
         request,
         db,
-        tenant,
+        tenant.id,
         template_id,
         notice="Template reactivated." if active else "Template deactivated.",
     )
+
+
+# ── Versions: drawn by the kernel's word; this module says what they are ────
+
+
+def _heading(db: Session, tenant_id: UUID, template_id: UUID) -> Heading:
+    template = service.get_template(db, tenant_id, template_id)
+    variables = _context_variables(template.context)
+    facts = [
+        ("Slug", template.slug),
+        ("Channel", template.channel),
+        ("Context", template.context),
+        ("Created", company_day(db, tenant_id, template.created_at).isoformat()),
+    ]
+    if variables:
+        facts.append(("Variables", "{" + "}, {".join(variables) + "}"))
+    return Heading(
+        template.name,
+        facts=tuple(facts),
+        badges=(
+            *(() if template.is_active else (("inactive", "neutral"),)),
+            *(
+                ()
+                if template.channel in channel_choice.offered(db, tenant_id)
+                else (("no connection", "warning"),)
+            ),
+        ),
+        buttons=(
+            (
+                "Deactivate" if template.is_active else "Reactivate",
+                "set_status",
+                {"active": "0" if template.is_active else "1"},
+            ),
+        ),
+        alert=""
+        if variables
+        else f"The {template.context} context is not registered in this deployment.",
+    )
+
+
+def _layout_choices(
+    db: Session, tenant_id: UUID, template_id: UUID
+) -> tuple[tuple[str, str], ...]:
+    """Layout slugs a draft of this template may opt in to (email only)."""
+    template = service.get_template(db, tenant_id, template_id)
+    if template.channel != layout.LAYOUT_TARGET_CHANNEL:
+        return ()
+    return tuple(
+        (value.slug, f"{value.name} ({value.slug})")
+        for value in service.list_layouts(db, tenant_id)
+    )
+
+
+def _versions(db: Session, tenant_id: UUID, template_id: UUID) -> list[Version]:
+    template = service.get_template(db, tenant_id, template_id)
+    return [
+        Version(
+            item.version,
+            {
+                "subject": item.subject or "",
+                "body": item.body,
+                "html_body": item.html_body or "",
+                "layout_slug": item.layout_slug or "",
+            },
+            published=item.published_at is not None,
+            current=template.published_version == item.version,
+            saved_at=item.created_at,
+            shown=(
+                ("Subject", item.subject or ""),
+                ("Content", item.body),
+                ("Variables", ", ".join(item.variables or ())),
+            ),
+        )
+        for item in service.list_versions(db, tenant_id, template_id)
+    ]
+
+
+def _save(
+    db: Session,
+    tenant_id: UUID,
+    template_id: UUID,
+    number: int | None,
+    values: Mapping[str, str],
+    person: UUID,
+) -> tuple[int, str]:
+    if not values["body"]:
+        raise BadRequestError("A version needs a body.")
+    if number is None:
+        # a new version is new use: it asks the licence, as the API does
+        if not is_entitled(
+            db, tenant_id=tenant_id, capability_code="template_studio.use"
+        ).allowed:
+            raise BadRequestError("The licence doesn't cover new versions.")
+        saved = service.create_version(
+            db,
+            tenant_id,
+            template_id,
+            body=values["body"],
+            subject=values["subject"] or None,
+            author_party_id=person,
+            html_body=values["html_body"] or None,
+            layout_slug=values["layout_slug"] or None,
+        )
+    else:
+        # Same validation and sanitizer path as the API PATCH. An empty html
+        # field removes the html part; an empty subject clears the subject.
+        saved = service.update_version(
+            db,
+            tenant_id,
+            template_id,
+            number,
+            body=values["body"],
+            subject=values["subject"],
+            html_body=values["html_body"] or None,
+            layout_slug=values["layout_slug"] or None,
+        )
+    return saved.version, str(saved.id)
+
+
+def _publish(
+    db: Session, tenant_id: UUID, template_id: UUID, number: int, person: UUID
+) -> tuple[str, dict[str, object]]:
+    revision = service.publish_version(
+        db, tenant_id, template_id, number, actor_party_id=person
+    )
+    used = service.layout_audit_users(db, tenant_id, template_id)
+    return str(revision.id), {"layout_dependents": used}
+
+
+def _restore(
+    db: Session, tenant_id: UUID, template_id: UUID, number: int, person: UUID
+) -> tuple[str, dict[str, object]]:
+    revision, previous = service.restore_version(db, tenant_id, template_id, number)
+    used = service.layout_audit_users(db, tenant_id, template_id)
+    return str(revision.id), {
+        "previous_version": previous,
+        "layout_dependents": used,
+    }
+
+
+def _draw(
+    db: Session, tenant_id: UUID, template_id: UUID, values: Mapping[str, str]
+) -> Drawn:
+    rendered = service.render_values(
+        db,
+        tenant_id,
+        template_id,
+        body=values["body"],
+        subject=values["subject"] or None,
+        html_body=values["html_body"] or None,
+        layout_slug=values["layout_slug"] or None,
+    )
+    parts = [("Subject", rendered.subject)] if rendered.subject else []
+    parts.append(("Text preview", rendered.text))
+    return Drawn(
+        parts=tuple(parts),
+        # Passed as an ordinary string: the frame attribute-escapes it.
+        html=build_srcdoc(rendered.html) if rendered.html else "",
+    )
+
+
+def _can_test_send(db: Session, tenant_id: UUID, template_id: UUID) -> bool:
+    template = service.get_template(db, tenant_id, template_id)
+    return delivery_seam.can_test_send(template.channel)
+
+
+VERSIONED = Versioned(
+    code="template_studio.version",
+    entity="template_version",
+    key="template_id",
+    nav="templates",
+    back=("list", "Templates"),
+    read="template_studio.templates.read",
+    change="template_studio.templates.manage",
+    publish="template_studio.templates.publish",
+    fields=(
+        ContentField("subject", "Subject"),
+        ContentField("body", "Text part", long=True),
+        ContentField("html_body", "HTML part", long=True),
+        ContentField("layout_slug", "Email layout", choices=_layout_choices),
+    ),
+    heading=_heading,
+    versions=_versions,
+    save=_save,
+    publish_it=_publish,
+    go_back=_restore,
+    hold=service.hold_template,
+    draw=_draw,
+    noted=(service.PublishRefusedError,),
+    extras=(
+        Extra(
+            "test-send",
+            "Send test to me",
+            "test_send_version",
+            _can_test_send,
+            _test_send,
+        ),
+    ),
+)
+
+# Last: "/{template_id}" must not take "/create" from the routes above.
+router.include_router(versions_router(VERSIONED))

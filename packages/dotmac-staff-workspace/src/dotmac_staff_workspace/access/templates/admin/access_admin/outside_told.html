@@ -1,0 +1,8 @@
+{# Why something about another provider was not done. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% block admin_content %}
+{% call page_frame("Outside sign-in", back_href=surface_url('account'), back_label="Back") %}
+<p class="dmui-field__error" role="alert">{{ message }}</p>
+{% endcall %}
+{% endblock %}

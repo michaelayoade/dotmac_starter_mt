@@ -67,7 +67,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
@@ -80,6 +80,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    Uuid,
+    func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -193,8 +195,9 @@ class Licence(Base, TimestampMixin):
         UniqueConstraint(
             "subject_ref",
             "product_code",
+            "installation_ref",
             "generation",
-            name="uq_licences_subject_product_generation",
+            name="uq_licences_subject_product_installation",
         ),
         CheckConstraint("generation >= 1", name="ck_licences_generation"),
         schema_table_args(SCHEMA),
@@ -205,6 +208,10 @@ class Licence(Base, TimestampMixin):
     #: dereferenced or joined here (ADR-0019 § 1, ruling A3).
     subject_ref: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     product_code: Mapped[str] = mapped_column(String(120), nullable=False)
+    #: The installation the licence is bound to; empty for one that isn't.
+    installation_ref: Mapped[str] = mapped_column(
+        String(200), nullable=False, default="", server_default=""
+    )
     #: See the module docstring: this is the revoked-lineage recovery path, not
     #: a version number.
     generation: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -387,3 +394,24 @@ __all__ = [
     "SigningKey",
     "SigningKeyStatus",
 ]
+
+
+class LicenceRequest(Base):
+    """One press of an operator, until the signer has dealt with it."""
+
+    __tablename__ = "licence_requests"
+    __table_args__ = (schema_table_args(SCHEMA),)
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    allocation_ref: Mapped[str | None] = mapped_column(String(200))
+    licence_id: Mapped[UUID | None] = mapped_column(Uuid())
+    terms: Mapped[dict[str, Any]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=False
+    )
+    requested_by: Mapped[str] = mapped_column(String(200), nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure: Mapped[str | None] = mapped_column(String(200))

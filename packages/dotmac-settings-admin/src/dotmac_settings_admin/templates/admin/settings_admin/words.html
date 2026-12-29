@@ -1,0 +1,47 @@
+{# Every module's words: the shipped word beside the company's own. Context: workspace, modules, module, q, groups [(module, rows)], version, can_save, notice, errors, form_action, words_href. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, form_actions %}
+
+{% block admin_content %}
+{% set w = workspace.words %}
+{% call page_frame(w.tool_words) %}
+{% call settings_frame(workspace.nav_groups, workspace.search_url, workspace.query, workspace.filters, w, workspace.current) %}
+{% if notice %}<p class="dmui-field__note" role="status">{{ notice }}{% if notice_href %} <a class="dmui-entity-link" href="{{ notice_href }}">{{ notice_label }}</a>{% endif %}</p>{% endif %}
+<form class="dmui-settings__search" role="search" method="get" action="{{ words_href }}">
+<input class="dmui-field__control" type="search" name="q" value="{{ q }}" maxlength="100" aria-label="{{ w.words_search }}" placeholder="{{ w.words_search }}">
+<button type="submit" class="dmui-button">{{ w.search_submit }}</button>
+</form>
+{% if not q %}
+<nav class="dmui-settings__filters" aria-label="{{ w.words_module }}">
+{% for m in modules %}<a class="dmui-settings__filter{% if m == module %} dmui-settings__filter--active{% endif %}" href="{{ words_href }}?module={{ m }}"{% if m == module %} aria-current="true"{% endif %}>{{ labels[m] }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% for m, rows in groups %}
+<form class="dmui-form" method="post" action="{{ form_action }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="module" value="{{ m }}">
+<input type="hidden" name="version" value="{{ version[m] }}">
+{% if errors.get(m) %}<p class="dmui-field__error" role="alert">{{ errors[m] }}</p>{% endif %}
+<h2 class="dmui-settings__current">{{ labels[m] }}</h2>
+{% for row in rows %}
+<div class="dmui-settings__item dmui-layout-grid dmui-layout-grid--form">
+<p class="dmui-field__label">{{ row.shipped }}</p>
+{% if can_save %}
+{{ text_field("w_" ~ row.token, w.words_own, row.own, errors.get("w_" ~ row.token), placeholder=row.shipped) }}
+{% if row.changed %}<div class="dmui-field-notes"><label class="dmui-field__check" for="f-d_{{ row.token }}"><input class="dmui-field__box" id="f-d_{{ row.token }}" name="d_{{ row.token }}" type="checkbox" value="1"><span>{{ w.use_default }}</span></label></div>{% endif %}
+{% elif row.changed %}<p>{{ row.own }}</p>{% endif %}
+</div>
+{% endfor %}
+{% if can_save %}
+{{ text_field("reason", w.reason, "") }}
+{{ form_actions(w.save, sticky=true) }}
+{% endif %}
+</form>
+{% else %}<p>{{ w.words_none }}</p>{% endfor %}
+{% endcall %}
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_asset_url('/static/dotmac-ui/js/settings.js') }}" defer></script>{% endblock %}

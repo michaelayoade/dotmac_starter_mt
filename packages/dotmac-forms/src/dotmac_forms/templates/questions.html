@@ -1,0 +1,17 @@
+{# The questions of a questionnaire, the one way they are drawn. #}
+{% from "dotmac_ui/components/form_fields.html" import text_field, textarea_field, select_field, checkbox_field %}
+{% macro questions(sections, values) %}
+{% for section in sections %}
+<fieldset><legend>{{ section.title }}</legend>
+{% for q in section.questions %}
+{% set kind = q.type.value %}
+{% if kind == "long_text" %}{{ textarea_field(q.key, q.label, value=values[q.key], required=q.required) }}
+{% elif kind in ("single_choice", "dropdown") %}{{ select_field(q.key, q.label, q.options, value=values[q.key], required=q.required, blank_label="") }}
+{% elif kind == "multi_choice" %}<fieldset><legend>{{ q.label }}</legend>{% for value, label in q.options %}{{ checkbox_field(q.key, label, checked=value in values[q.key], value=value) }}{% endfor %}</fieldset>
+{% elif kind in ("checkbox", "yes_no", "consent") %}{{ checkbox_field(q.key, q.label, checked=values[q.key] == "true") }}
+{% else %}{{ text_field(q.key, q.label, value=values[q.key], required=q.required, kind={"date": "date", "email": "email", "phone": "tel", "url": "url"}.get(kind, "text")) }}
+{% endif %}
+{% endfor %}
+</fieldset>
+{% endfor %}
+{% endmacro %}

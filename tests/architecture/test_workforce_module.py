@@ -12,6 +12,24 @@ from dotmac_workforce.manifest import module
 
 ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = ROOT / "migrations/versions/wf_0001_workforce.py"
+MIGRATION_2 = ROOT / "migrations/versions/wf_0002_assignment_rules.py"
+FIRST_TABLES = (
+    "workforce_teams",
+    "workforce_skills",
+    "team_memberships",
+    "worker_skills",
+    "workforce_shifts",
+    "workforce_availability",
+    "dispatch_decisions",
+)
+RULE_TABLES = (
+    "assignment_settings",
+    "assignment_rules",
+    "assignment_rule_people",
+    "assignment_rule_turns",
+    "assignment_decisions",
+    "assignment_outcomes",
+)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -23,15 +41,7 @@ def test_manifest_and_secure_plane_are_exact() -> None:
         module.migration_prefix,
         module.db_schema,
     ) == ("workforce", "workforce", "wf", "mod_workforce")
-    assert tuple(module.tables) == (
-        "workforce_teams",
-        "workforce_skills",
-        "team_memberships",
-        "worker_skills",
-        "workforce_shifts",
-        "workforce_availability",
-        "dispatch_decisions",
-    )
+    assert tuple(module.tables) == FIRST_TABLES + RULE_TABLES
     assert tuple(module.platform_tables) == ()
     for name in module.tables:
         table = models.metadata_table(name)
@@ -89,25 +99,41 @@ def test_service_is_flush_only_and_package_independent() -> None:
     assert not offenders
 
 
-def test_root_migration_declares_the_whole_forced_rls_plane() -> None:
-    source = MIGRATION.read_text(encoding="utf-8")
-    assigned = {
+def _assigned(path: Path) -> dict[str, ast.expr]:
+    return {
         target.id: node.value
-        for node in ast.parse(source).body
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
         if isinstance(node, ast.Assign)
         for target in node.targets
         if isinstance(target, ast.Name)
     }
-    assert ast.literal_eval(assigned["revision"]) == "wf_0001_workforce"
-    assert ast.literal_eval(assigned["down_revision"]) is None
-    assert ast.literal_eval(assigned["branch_labels"]) == ("workforce",)
-    assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires)
-    for table in module.tables:
+
+
+def _forced_rls(source: str, tables: tuple[str, ...]) -> None:
+    for table in tables:
         qualified = f"mod_workforce.{table}"
         assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source
         assert f"{qualified} FORCE ROW LEVEL SECURITY" in source
         assert f"CREATE POLICY {table}_tenant_isolation" in source
         assert f"ON {qualified} TO app_user" in source
+
+
+def test_root_migration_declares_the_whole_forced_rls_plane() -> None:
+    assigned = _assigned(MIGRATION)
+    assert ast.literal_eval(assigned["revision"]) == "wf_0001_workforce"
+    assert ast.literal_eval(assigned["down_revision"]) is None
+    assert ast.literal_eval(assigned["branch_labels"]) == ("workforce",)
+    assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires[:2])
+    _forced_rls(MIGRATION.read_text(encoding="utf-8"), FIRST_TABLES)
+
+
+def test_assignment_rules_migration_declares_its_forced_rls_plane() -> None:
+    assigned = _assigned(MIGRATION_2)
+    assert ast.literal_eval(assigned["revision"]) == "wf_0002_assignment_rules"
+    assert ast.literal_eval(assigned["down_revision"]) == "wf_0001_workforce"
+    assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires)
+    assert "idempotency_ledger.v1" in module.requires
+    _forced_rls(MIGRATION_2.read_text(encoding="utf-8"), RULE_TABLES)
 
 
 def test_lineage_passes_the_composed_migration_gate() -> None:

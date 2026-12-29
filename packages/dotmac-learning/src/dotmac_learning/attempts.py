@@ -25,7 +25,7 @@ from .bank_lifecycle_contracts import BankLifecycleConflict
 from .curriculum_models import QuestionBankVersion
 from .event_contracts import EventWrite
 from .models import Activity
-from .results import _transaction, _unchanged
+from .results import _refuse_newcomer, _transaction, _unchanged
 
 _IDS: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 
@@ -148,6 +148,7 @@ def open_or_create_attempt(db: Session, payload: OpenAttemptCommand) -> AttemptW
         result = AttemptWrite(_fact(existing))
         _unchanged(db, boundary)
         return result
+    _refuse_newcomer(db, payload.tenant_id, payload.activity_id, payload.person_id)
     k = min(payload.count, len(payload.all_ext_ids))
     if k <= 0:
         chosen: list[str] = []

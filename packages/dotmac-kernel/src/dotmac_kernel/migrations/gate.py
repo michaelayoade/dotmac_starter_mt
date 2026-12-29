@@ -56,10 +56,14 @@ from __future__ import annotations
 
 import ast
 import configparser
-from collections.abc import Iterable, Mapping, Sequence
+import re
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import product
 from pathlib import Path
+from string import Formatter
 
+from dotmac_kernel.command_guard import function_statements, road_table_statements
 from dotmac_kernel.modules import AnyManifest
 from dotmac_kernel.namespaces import (
     HOST_SCHEMA,
@@ -77,7 +81,13 @@ from dotmac_kernel.planes import (
     declared_planes,
     validate_module_plane_selections,
 )
-from dotmac_kernel.prerequisites import PrerequisiteBinding, installed_bindings
+from dotmac_kernel.prerequisites import (
+    PrerequisiteBinding,
+    UnknownPrerequisiteError,
+    installed_bindings,
+    prerequisite,
+)
+from dotmac_kernel.resource_api import drop_stamping_trigger_ddl, stamping_trigger_ddl
 
 # `op.*` calls that create or alter a table and therefore MUST name the schema
 # explicitly in a module lineage. Anything here without `schema=` resolves
@@ -117,6 +127,8 @@ class RevisionRecord:
     # is what makes an accidental unqualified module create visible as a
     # `public` table-ownership claim rather than as nothing at all.
     creates_tables: tuple[str, ...] = ()
+    # Qualified tables this revision's upgrade drops, by `op.drop_table` or SQL.
+    drops_tables: tuple[str, ...] = ()
     # `op.<name>` calls that omit `schema=`, and raw `op.execute("…")` string
     # literals — the two ways a migration can end up `search_path`-dependent.
     unqualified_ops: tuple[str, ...] = ()
@@ -172,6 +184,25 @@ class GateReport:
 
 
 _UNRESOLVED = object()
+#: More readings of one text than this are not told apart: it stays unread.
+_MOST_READINGS = 64
+#: Settings of the step's own transaction: they name no table.
+_FOR_THE_STEP = re.compile(r"(?:\s*SET\s+LOCAL\s+\w+\s*=\s*(?:'[^']*'|\w+)\s*;?)+\s*")
+_DROPPED = re.compile(
+    r"\bDROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\w+\.\w+(?:\s*,\s*\w+\.\w+)*)", re.I
+)
+_COMPREHENSIONS = ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+#: Kernel functions that only make statements, by their name there. Like
+#: `module_schema` and `qualified`, they are asked instead of guessed at.
+_KERNEL_MAKERS: Mapping[str, Callable[..., Iterable[str]]] = {
+    make.__name__: make
+    for make in (
+        stamping_trigger_ddl,
+        drop_stamping_trigger_ddl,
+        road_table_statements,
+        function_statements,
+    )
+}
 
 
 def _static_value(
@@ -245,10 +276,204 @@ def _literal(node: ast.AST, expressions: Mapping[str, ast.AST] | None = None) ->
     return None if value is _UNRESOLVED else value
 
 
+def _one_of(node: ast.AST, expressions: Mapping[str, ast.AST]) -> list[ast.expr] | None:
+    """The values of a list the step writes out, itself or as a constant, or
+    the statements a kernel function makes; ``None`` where they are made
+    elsewhere."""
+    if isinstance(node, ast.Call) and _kernel_maker(node, expressions):
+        return [node]
+    if isinstance(node, ast.Name):
+        node = expressions.get(node.id, node)
+    if not isinstance(node, ast.List | ast.Tuple | ast.Set) or not node.elts:
+        return None
+    if any(isinstance(item, ast.Starred) for item in node.elts):
+        return None
+    return list(node.elts)
+
+
+def _own_names(
+    function: ast.FunctionDef, expressions: Mapping[str, ast.AST]
+) -> dict[str, ast.AST]:
+    """What the names in ``function`` hold: the step's constants, and a local
+    name whose every setting is a plain assignment or a loop over a list the
+    step writes out (`_one_of`); set more than once, it is each of them. A
+    parameter, any other loop's name and a name changed in place are made at run
+    time: they hide a constant of that name and stay unread."""
+    arguments = function.args
+    given = {
+        argument.arg
+        for argument in (
+            *arguments.posonlyargs,
+            *arguments.args,
+            *arguments.kwonlyargs,
+            *filter(None, (arguments.vararg, arguments.kwarg)),
+        )
+    }
+    plain: dict[str, list[ast.expr]] = {}
+    set_here: list[str] = []
+    loops: list[ast.For] = []
+    waiting: list[ast.AST] = list(function.body)
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            given.add(node.name)
+            continue
+        if isinstance(node, ast.Lambda | _COMPREHENSIONS):
+            continue  # names of its own
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            if isinstance(node.targets[0], ast.Name):
+                plain.setdefault(node.targets[0].id, []).append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            if node.value is not None:
+                plain.setdefault(node.target.id, []).append(node.value)
+        elif isinstance(node, ast.For):
+            loops.append(node)
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            set_here.append(node.id)
+        waiting.extend(ast.iter_child_nodes(node))
+    names = {
+        name: value
+        for name, value in expressions.items()
+        if name not in given and name not in set_here
+    }
+    for loop in loops:
+        # a list held by a local name is that name's only setting
+        lists = names | {n: v[0] for n, v in plain.items() if set_here.count(n) == 1}
+        each = _one_of(loop.iter, lists)
+        if isinstance(loop.target, ast.Name) and each:
+            plain.setdefault(loop.target.id, []).extend(each)
+            set_here += [loop.target.id] * (len(each) - 1)
+    for name, values in plain.items():
+        if name not in given and len(values) == set_here.count(name):
+            names[name] = (
+                values[0]
+                if len(values) == 1
+                else ast.BoolOp(op=ast.Or(), values=values)
+            )
+    return names
+
+
+def _loops_around(function: ast.FunctionDef) -> dict[int, tuple[ast.For, ...]]:
+    """Each call in ``function`` to the loops it stands in, the nearest first."""
+    found: dict[int, tuple[ast.For, ...]] = {}
+    waiting: list[tuple[ast.AST, tuple[ast.For, ...]]] = [
+        (statement, ()) for statement in function.body
+    ]
+    while waiting:
+        node, around = waiting.pop()
+        if isinstance(node, ast.Call):
+            found[id(node)] = around
+        inner = (node, *around) if isinstance(node, ast.For) else around
+        waiting += [(child, inner) for child in ast.iter_child_nodes(node)]
+    return found
+
+
+def _names_at(
+    call: ast.Call, loops: tuple[ast.For, ...], names: Mapping[str, ast.AST]
+) -> Mapping[str, ast.AST]:
+    """``names`` as they stand at ``call``: what the nearest loop around it gives
+    a name, by its own turn or by a plain line of its body before the call, is
+    what that name holds there, whatever else the function uses it for."""
+    here = dict(names)
+    for loop in reversed(loops):
+        for name in {n.id for n in ast.walk(loop.target) if isinstance(n, ast.Name)}:
+            here.pop(name, None)  # its own turn: read below, or not at all
+        each = _one_of(loop.iter, here)
+        if isinstance(loop.target, ast.Name) and each:
+            here[loop.target.id] = ast.BoolOp(op=ast.Or(), values=each)
+        before = [line for line in loop.body if line.lineno < call.lineno]
+        for line in before:
+            plain = isinstance(line, ast.Assign) and len(line.targets) == 1
+            for node in ast.walk(line):
+                if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+                    here.pop(node.id, None)
+            if isinstance(line, ast.Assign) and plain:
+                target = line.targets[0]
+                if isinstance(target, ast.Name):
+                    here[target.id] = line.value
+    return here
+
+
+def _kernel_maker(
+    node: ast.Call, expressions: Mapping[str, ast.AST]
+) -> Callable[..., Iterable[str]] | None:
+    """The kernel's own function behind a call, one that only makes statements.
+    A name the step doesn't import from the kernel is not one."""
+    if not isinstance(node.func, ast.Name):
+        return None
+    taken = expressions.get(node.func.id)
+    if not isinstance(taken, ast.alias):
+        return None
+    return _KERNEL_MAKERS.get(taken.name)
+
+
+def _made_by_kernel(
+    node: ast.Call,
+    make: Callable[..., Iterable[str]],
+    read: Callable[[ast.AST], tuple[str, ...]],
+) -> tuple[str, ...]:
+    """The very statements the kernel's function makes of the step's constants."""
+    if any(isinstance(arg, ast.Starred) for arg in node.args):
+        return ()
+    words = {word.arg: word.value for word in node.keywords if word.arg is not None}
+    if len(words) != len(node.keywords):
+        return ()
+    flags: dict[str, object] = {}
+    texts: dict[str, tuple[str, ...]] = {}
+    for name, value in words.items():
+        if isinstance(value, ast.Constant) and not isinstance(value.value, str):
+            flags[name] = value.value
+        else:
+            texts[name] = read(value)
+    given = [read(arg) for arg in node.args]
+    made: list[str] = []
+    for values in product(*given, *texts.values()):
+        if any("<dynamic>" in value for value in values):
+            return ()
+        named = dict(zip(texts, values[len(given) :], strict=True))
+        try:
+            made += make(*values[: len(given)], **named, **flags)
+        except (TypeError, ValueError):  # refused there: nothing to vouch for
+            return ()
+        if len(made) > _MOST_READINGS:
+            return ()
+    return tuple(made)
+
+
+def _filled(node: ast.Call, template: str, expressions: Mapping[str, ast.AST]) -> str:
+    """``template.format(...)``, ``<dynamic>`` for a value that isn't a constant
+    and for a field that isn't a plain name or number."""
+    given: dict[str, ast.AST] = {str(at): arg for at, arg in enumerate(node.args)}
+    given |= {word.arg: word.value for word in node.keywords if word.arg is not None}
+    whole = all(word.arg is not None for word in node.keywords) and not any(
+        isinstance(arg, ast.Starred) for arg in node.args
+    )
+    parts: list[str] = []
+    place = 0
+    for text, name, how, _ in Formatter().parse(template):
+        parts.append(text)
+        if name is None:
+            continue
+        if not name:
+            name, place = str(place), place + 1
+        value: object = _UNRESOLVED
+        if whole and not how and name in given:
+            value = _static_value(given[name], expressions)
+        parts.append("<dynamic>" if value is _UNRESOLVED else str(value))
+    return "".join(parts)
+
+
+def _all_read(found: Iterable[tuple[str, ...]]) -> tuple[str, ...]:
+    """The readings of each alternative; none at all where one can't be read."""
+    each = list(found)
+    return tuple(dict.fromkeys(one for some in each for one in some)) * all(each)
+
+
 def _sql_templates(
     node: ast.AST,
     expressions: Mapping[str, ast.AST],
     functions: Mapping[str, ast.FunctionDef],
+    constants: Mapping[str, ast.AST],
     resolving: frozenset[str] = frozenset(),
 ) -> tuple[str, ...]:
     """Conservative SQL text shapes for an otherwise unresolved expression.
@@ -258,6 +483,9 @@ def _sql_templates(
     loop variable is not a module constant, while the security property this
     gate needs remains statically visible: every possible template hard-codes
     the owning schema.
+
+    ``expressions`` is what the names mean where ``node`` stands
+    (`_own_names`); ``constants`` the step's own, which a builder starts from.
 
     Unknown formatted values become a marker, never an assumed value.  Calls
     are followed only into LOCAL functions and every reachable return is kept;
@@ -269,40 +497,52 @@ def _sql_templates(
         return (resolved,)
 
     if isinstance(node, ast.JoinedStr):
-        parts: list[str] = []
+        texts: tuple[str, ...] = ("",)
         for value in node.values:
             if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                parts.append(value.value)
-                continue
-            if isinstance(value, ast.FormattedValue):
+                pieces: tuple[str, ...] = (value.value,)
+            elif isinstance(value, ast.FormattedValue):
                 formatted = _static_value(value.value, expressions)
-                parts.append(
-                    str(formatted) if formatted is not _UNRESOLVED else "<dynamic>"
+                pieces = (
+                    (str(formatted),)
+                    if formatted is not _UNRESOLVED
+                    # a local name for a text that says the schema itself
+                    else _sql_templates(
+                        value.value, expressions, functions, constants, resolving
+                    )
+                    or ("<dynamic>",)
                 )
-                continue
-            return ()
-        return ("".join(parts),)
+            else:
+                return ()
+            if len(texts) * len(pieces) > _MOST_READINGS:
+                pieces = ("<dynamic>",)
+            texts = tuple(dict.fromkeys(a + b for a in texts for b in pieces))
+        return texts
 
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left = _sql_templates(node.left, expressions, functions, resolving)
-        right = _sql_templates(node.right, expressions, functions, resolving)
+        left = _sql_templates(node.left, expressions, functions, constants, resolving)
+        right = _sql_templates(node.right, expressions, functions, constants, resolving)
+        if len(left) * len(right) > _MOST_READINGS:
+            return ()
         return tuple(a + b for a in left for b in right)
 
-    if isinstance(node, ast.IfExp):
-        return tuple(
-            dict.fromkeys(
-                (
-                    *_sql_templates(node.body, expressions, functions, resolving),
-                    *_sql_templates(node.orelse, expressions, functions, resolving),
-                )
-            )
+    if isinstance(node, ast.IfExp | ast.BoolOp):
+        either = (
+            node.values if isinstance(node, ast.BoolOp) else (node.body, node.orelse)
+        )
+        return _all_read(
+            _sql_templates(one, expressions, functions, constants, resolving)
+            for one in either
         )
 
     if isinstance(node, ast.Name):
         expression = expressions.get(node.id)
-        if expression is None:
+        held = f"name {node.id}"
+        if expression is None or held in resolving:
             return ()
-        return _sql_templates(expression, expressions, functions, resolving)
+        return _sql_templates(
+            expression, expressions, functions, constants, resolving | frozenset({held})
+        )
 
     if not isinstance(node, ast.Call):
         return ()
@@ -314,6 +554,40 @@ def _sql_templates(
         if isinstance(func, ast.Attribute)
         else None
     )
+    if isinstance(func, ast.Attribute) and func.attr == "format":
+        templates_of = _sql_templates(
+            func.value, expressions, functions, constants, resolving
+        )
+        try:
+            return tuple(_filled(node, one, expressions) for one in templates_of)
+        except ValueError:  # braces that are no fields
+            return ()
+    if isinstance(func, ast.Attribute) and func.attr == "join" and len(node.args) == 1:
+        listed = node.args[0]
+        between = _static_value(func.value, expressions)
+        if isinstance(listed, ast.GeneratorExp | ast.ListComp) and isinstance(
+            between, str
+        ):
+            # one of its items stands for the list: each is the same text
+            around = dict(expressions)
+            for loop in listed.generators:
+                each = _one_of(loop.iter, around)
+                for part in ast.walk(loop.target):
+                    if isinstance(part, ast.Name):
+                        around.pop(part.id, None)
+                if isinstance(loop.target, ast.Name) and each:
+                    around[loop.target.id] = ast.BoolOp(op=ast.Or(), values=each)
+            return _sql_templates(listed.elt, around, functions, constants, resolving)
+        return ()
+    make = _kernel_maker(node, expressions)
+    if make is not None:
+        return _made_by_kernel(
+            node,
+            make,
+            lambda one: _sql_templates(
+                one, expressions, functions, constants, resolving
+            ),
+        )
     # Only a bare name can identify the local builder collected above.  An
     # attribute call such as ``external.policy_sql()`` is runtime code even if
     # this migration happens to define a same-named local helper.
@@ -345,12 +619,11 @@ def _sql_templates(
     for statement in function.body:
         visitor.visit(statement)
     next_resolving = resolving | frozenset({name})
-    templates: list[str] = []
-    for return_value in visitor.values:
-        templates.extend(
-            _sql_templates(return_value, expressions, functions, next_resolving)
-        )
-    return tuple(dict.fromkeys(templates))
+    names = _own_names(function, constants)
+    return _all_read(
+        _sql_templates(value, names, functions, constants, next_resolving)
+        for value in visitor.values
+    )
 
 
 def _as_tuple(value: object) -> tuple[str, ...]:
@@ -364,9 +637,13 @@ def _as_tuple(value: object) -> tuple[str, ...]:
 
 
 def _inline_fk_references(
-    create_table: ast.Call, expressions: Mapping[str, ast.AST]
+    create_table: ast.Call,
+    expressions: Mapping[str, ast.AST],
+    functions: Mapping[str, ast.FunctionDef],
+    constants: Mapping[str, ast.AST],
 ) -> tuple[str | None, ...]:
-    """Resolve SQLAlchemy FK referents embedded in `op.create_table`."""
+    """Resolve SQLAlchemy FK referents embedded in `op.create_table`; ``None``
+    for one whose schema can't be read. Its table and column may vary."""
     references: list[str | None] = []
     for node in ast.walk(create_table):
         if not isinstance(node, ast.Call):
@@ -379,28 +656,32 @@ def _inline_fk_references(
             if isinstance(func, ast.Attribute)
             else None
         )
-        target: object = _UNRESOLVED
         if name == "ForeignKey" and node.args:
-            target = _static_value(node.args[0], expressions)
+            targets: list[ast.expr] = [node.args[0]]
         elif name == "ForeignKeyConstraint" and len(node.args) >= 2:
-            target = _static_value(node.args[1], expressions)
+            listed: ast.AST = node.args[1]
+            if isinstance(listed, ast.Name):
+                listed = expressions.get(listed.id, listed)
+            if not isinstance(listed, ast.List | ast.Tuple | ast.Set):
+                references.append(None)
+                continue
+            targets = listed.elts
         else:
             continue
-        if isinstance(target, str):
-            references.append(target)
-        elif isinstance(target, list | tuple | set | frozenset):
+        for target in targets:
+            found = _sql_templates(target, expressions, functions, constants)
             references.extend(
-                str(item) if isinstance(item, str) else None for item in target
+                None if "<dynamic>" in one.split(".")[0] else one for one in found
             )
-        else:
-            references.append(None)
+            if not found:
+                references.append(None)
     return tuple(references)
 
 
 def _scan_ddl(
     tree: ast.Module, expressions: Mapping[str, ast.AST]
-) -> tuple[list[str], list[str], list[tuple[str, str]], list[str]]:
-    """Created tables, unqualified ops, targeted ops and raw SQL.
+) -> tuple[list[str], list[str], list[str], list[tuple[str, str]], list[str]]:
+    """Created tables, dropped tables, unqualified ops, targeted ops and raw SQL.
 
     Starts at `upgrade()` and follows local helper calls recursively. Merely
     moving DDL into `_create_tables()` must not turn the gate blind. Downgrade
@@ -412,8 +693,9 @@ def _scan_ddl(
     }
     upgrade = functions.get("upgrade")
     if upgrade is None:
-        return [], [], [], []
+        return [], [], [], [], []
     creates: list[str] = []
+    dropped: list[str] = []
     unqualified: list[str] = []
     targeted: list[tuple[str, str]] = []
     raw_sql: list[str] = []
@@ -443,7 +725,10 @@ def _scan_ddl(
         visitor = Calls()
         for statement in function.body:
             visitor.visit(statement)
+        anywhere = _own_names(function, expressions)
+        loops = _loops_around(function)
         for node in visitor.nodes:
+            names = _names_at(node, loops.get(id(node), ()), anywhere)
             if isinstance(node.func, ast.Name) and node.func.id in functions:
                 pending.append(functions[node.func.id])
             func = node.func
@@ -455,17 +740,19 @@ def _scan_ddl(
             name = func.attr
             if name == "execute":
                 if node.args:
-                    literal = _static_value(node.args[0], expressions)
+                    literal = _static_value(node.args[0], names)
                     if isinstance(literal, str):
                         raw_sql.append(literal)
                     else:
-                        templates = _sql_templates(node.args[0], expressions, functions)
+                        templates = _sql_templates(
+                            node.args[0], names, functions, expressions
+                        )
                         raw_sql.extend(templates or ("<uninspectable dynamic SQL>",))
                 continue
             if name not in SCHEMA_QUALIFIED_OPS:
                 continue
             keywords = {
-                keyword.arg: _static_value(keyword.value, expressions)
+                keyword.arg: _static_value(keyword.value, names)
                 for keyword in node.keywords
                 if keyword.arg is not None
             }
@@ -485,7 +772,7 @@ def _scan_ddl(
                 schema = _UNRESOLVED
                 if node.args and isinstance(node.args[0], ast.Call):
                     table_keywords = {
-                        keyword.arg: _static_value(keyword.value, expressions)
+                        keyword.arg: _static_value(keyword.value, names)
                         for keyword in node.args[0].keywords
                         if keyword.arg is not None
                     }
@@ -500,8 +787,15 @@ def _scan_ddl(
                     unqualified.append(name)
                 elif name != "create_table":
                     targeted.append((name, schema))
+            if name == "drop_table" and node.args and isinstance(schema, str):
+                dropped.extend(
+                    qualified(schema, table)
+                    for table in _sql_templates(
+                        node.args[0], names, functions, expressions
+                    )
+                )
             if name == "create_table" and node.args:
-                table = _literal(node.args[0], expressions)
+                table = _literal(node.args[0], names)
                 if isinstance(table, str):
                     creates.append(
                         qualified(
@@ -509,10 +803,18 @@ def _scan_ddl(
                             table,
                         )
                     )
-                for reference in _inline_fk_references(node, expressions):
+                for reference in _inline_fk_references(
+                    node, names, functions, expressions
+                ):
                     if reference is None or len(reference.split(".")) < 3:
                         unqualified.append("ForeignKeyConstraint(referent)")
-    return creates, unqualified, targeted, raw_sql
+    return creates, dropped, unqualified, targeted, raw_sql
+
+
+def _dropped_in_sql(statements: Iterable[str]) -> Iterator[str]:
+    for statement in statements:
+        for found in _DROPPED.finditer(statement):
+            yield from (name.strip() for name in found[1].split(","))
 
 
 def _read_plane_selection_calls(
@@ -584,16 +886,26 @@ def scan_revision_file(path: Path, location: Path) -> RevisionRecord | None:
             for target in node.targets:
                 if isinstance(target, ast.Name):
                     expressions[target.id] = node.value
+                elif isinstance(target, ast.Tuple) and isinstance(
+                    node.value, ast.Tuple
+                ):
+                    for part, value in zip(target.elts, node.value.elts, strict=False):
+                        if isinstance(part, ast.Name):
+                            expressions[part.id] = value
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             if node.value is not None:
                 expressions[node.target.id] = node.value
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            if (node.module or "").split(".")[0] == "dotmac_kernel":
+                for taken in node.names:
+                    expressions[taken.asname or taken.name] = taken
     assigned: dict[str, object] = {}
     for name, expression in expressions.items():
         assigned[name] = _literal(expression, expressions)
     revision = assigned.get("revision")
     if not isinstance(revision, str) or not revision:
         return None
-    creates, unqualified, targeted, raw_sql = _scan_ddl(tree, expressions)
+    creates, dropped, unqualified, targeted, raw_sql = _scan_ddl(tree, expressions)
     resolves, declared = _read_prerequisite_call(expressions)
     selected_plane_modules = _read_plane_selection_calls(tree, expressions)
     return RevisionRecord(
@@ -604,6 +916,7 @@ def scan_revision_file(path: Path, location: Path) -> RevisionRecord | None:
         branch_labels=_as_tuple(assigned.get("branch_labels")),
         depends_on=_as_tuple(assigned.get("depends_on")),
         creates_tables=tuple(creates),
+        drops_tables=tuple(dict.fromkeys((*dropped, *_dropped_in_sql(raw_sql)))),
         unqualified_ops=tuple(unqualified),
         targeted_ops=tuple(targeted),
         raw_sql=tuple(raw_sql),
@@ -890,6 +1203,15 @@ def _check_lineage_edges(
                 )
 
 
+def _maker_of(name: str) -> str:
+    """The module that declares the effect as its own (`PrerequisiteSpec.owner`):
+    a module can't write that into the kernel's ledger."""
+    try:
+        return prerequisite(name).owner
+    except UnknownPrerequisiteError:
+        return ""
+
+
 def _check_prerequisites(
     manifests: Sequence[AnyManifest],
     records: Sequence[RevisionRecord],
@@ -1002,7 +1324,7 @@ def _check_prerequisites(
             elif binding.provider_owner in host_owners:
                 # Per-deployment by nature; proven by the live verifier, not here.
                 pass
-            elif name not in claimed:
+            elif name not in claimed and binding.provider_owner != _maker_of(name):
                 violations.append(
                     f"module {code!r} requires {name!r}, bound to revision "
                     f"{binding.provider_revision!r} of lineage "
@@ -1057,6 +1379,33 @@ def _check_prerequisites(
             )
 
 
+def _dropped_later(
+    record: RevisionRecord, table: str, records: Sequence[RevisionRecord]
+) -> bool:
+    """A later step of the same lineage drops ``table`` and none after it makes
+    it again: it is not there once all have run, so no manifest names it."""
+    later, reached = [record.revision], record
+    while True:
+        after = [
+            one
+            for one in records
+            if one.location == record.location and reached.revision in one.down_revision
+        ]
+        if len(after) != 1 or after[0].revision in later:
+            break
+        reached = after[0]
+        later.append(reached.revision)
+        if table in reached.drops_tables:
+            return not any(
+                table in one.creates_tables
+                for one in records
+                if one.location == record.location
+                and one.revision not in later
+                or one is reached
+            )
+    return False
+
+
 def _check_table_ownership(
     records: Sequence[RevisionRecord],
     owner_of_location: Mapping[Path, MigrationOwner],
@@ -1099,7 +1448,7 @@ def _check_table_ownership(
                 )
                 continue
             declared = registry.declared_tables(schema)
-            if bare not in declared:
+            if bare not in declared and not _dropped_later(record, table, records):
                 violations.append(
                     f"{record.revision} ({owner.owner}): creates {table}, "
                     "which its manifest's `tables` does not declare — the "
@@ -1133,7 +1482,9 @@ def _check_search_path_independence(
                 f"{owner.db_schema!r} — one schema has one writer"
             )
         for statement in record.raw_sql:
-            if owner.db_schema not in statement:
+            if owner.db_schema not in statement and not _FOR_THE_STEP.fullmatch(
+                statement
+            ):
                 excerpt = " ".join(statement.split())[:60]
                 violations.append(
                     f"{record.revision} ({owner.owner}): raw SQL never names "

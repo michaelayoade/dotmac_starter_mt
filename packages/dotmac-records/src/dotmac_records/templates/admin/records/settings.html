@@ -1,0 +1,29 @@
+{# Settings per record type. Context: types, max_days. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, checkbox_field, form_actions %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+
+{% block admin_content %}
+{% call page_frame("Recycle bin settings", back_href=surface_url('list')) %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_limit') }}" aria-label="Daily removal">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="seen" value="{{ limit_seen }}">
+  {{ text_field("removal_limit", "Records removed per run", value=removal_limit, kind="number", required=true) }}
+  {{ form_actions("Save") }}
+</form>
+{% for item in types %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_setting', code=item.spec.code) }}" aria-label="{{ item.spec.label }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="seen" value="{{ seen[item.spec.code] }}">
+  <h2>{{ item.spec.label }}</h2>
+  {{ checkbox_field("can_delete", "Can be deleted", checked=item.can_delete) }}
+  {{ text_field("days", "Days in the bin", value=item.days, kind="number", required=true) }}
+  {{ form_actions("Save") }}
+</form>
+{% else %}
+{{ empty_state(title="No record types") }}
+{% endfor %}
+{% endcall %}
+{% endblock %}

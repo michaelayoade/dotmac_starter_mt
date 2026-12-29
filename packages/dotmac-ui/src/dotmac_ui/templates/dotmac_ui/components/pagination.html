@@ -1,0 +1,46 @@
+{# pagination(meta, query, base_url, sizes=none, words=none): sizes (the rows-per-page choices, from the tenant's setting) adds a "Rows" group of links; meta is a PageMeta, query a ListQuery. Plain links; works without script.
+   Sizes and pages are left out when everything fits in the smallest size; the total stays. #}
+{% macro pagination(meta, query, base_url, sizes=none, words=none) -%}
+{%- set w = words or {} -%}
+<div class="dmui-pagination">
+<p class="dmui-pagination__summary" role="status">
+{%- if meta.total_items > 0 -%}
+{{ meta.start_item }}&ndash;{{ meta.end_item }} / {{ meta.total_items }}{% if not meta.total_is_exact %}+{% endif %}
+{%- else -%}
+0
+{%- endif -%}
+</p>
+{%- set smallest = sizes | min if sizes else query.per_page %}
+{%- if meta.has_previous or meta.has_next or not meta.total_is_exact or meta.total_items > smallest %}
+{%- if sizes %}
+<nav class="dmui-pagination__sizes" aria-label="{{ w.get('list.rows_per_page', 'Rows') }}"><span class="dmui-pagination__sizes-label">{{ w.get('list.rows_per_page', 'Rows') }}</span>
+{%- for size in sizes %}
+{%- if size == query.per_page %}<span class="dmui-pagination__page dmui-pagination__page--current" aria-current="true">{{ size }}</span>
+{%- else %}<a class="dmui-pagination__page" href="{{ query.url(base_url, per_page=size, page=1) }}">{{ size }}</a>{% endif %}
+{%- endfor %}
+</nav>
+{%- endif %}
+<nav class="dmui-pagination__pages" aria-label="{{ w.get('list.pages', 'Pages') }}">
+{%- if meta.has_previous %}
+<a class="dmui-pagination__page" href="{{ query.url(base_url, page=meta.page - 1) }}" aria-label="{{ w.get('list.previous', 'Previous page') }}">&lsaquo;</a>
+{%- else %}
+<span class="dmui-pagination__page dmui-pagination__page--disabled" aria-disabled="true">&lsaquo;</span>
+{%- endif %}
+{%- for number in meta.navigation %}
+{%- if number is none %}
+<span class="dmui-pagination__gap" aria-hidden="true">&hellip;</span>
+{%- elif number == meta.page %}
+<span class="dmui-pagination__page dmui-pagination__page--current" aria-current="page">{{ number }}</span>
+{%- else %}
+<a class="dmui-pagination__page" href="{{ query.url(base_url, page=number) }}" aria-label="{{ w.get('list.page', 'Page {count}') | replace('{count}', number) }}">{{ number }}</a>
+{%- endif %}
+{%- endfor %}
+{%- if meta.has_next %}
+<a class="dmui-pagination__page" href="{{ query.url(base_url, page=meta.page + 1) }}" aria-label="{{ w.get('list.next', 'Next page') }}">&rsaquo;</a>
+{%- else %}
+<span class="dmui-pagination__page dmui-pagination__page--disabled" aria-disabled="true">&rsaquo;</span>
+{%- endif %}
+</nav>
+{%- endif %}
+</div>
+{%- endmacro %}

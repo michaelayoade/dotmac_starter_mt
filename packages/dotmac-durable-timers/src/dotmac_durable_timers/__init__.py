@@ -1,7 +1,12 @@
 """Durable timer mechanics composed independently into each application."""
 
 from dotmac_durable_timers.health import JobDeadLetter, JobHealthSink, LoggingHealthSink
-from dotmac_durable_timers.jobs import JobOutcome, JobRunContext
+from dotmac_durable_timers.jobs import (
+    OUTCOME_OK,
+    JobOutcome,
+    JobRunContext,
+    get_state,
+)
 from dotmac_durable_timers.manifest import module
 from dotmac_durable_timers.migrations import versions_dir
 from dotmac_durable_timers.service import (
@@ -21,10 +26,23 @@ from dotmac_durable_timers.service import (
     purge_history,
     schedule_timer,
 )
+from dotmac_durable_timers.tasks import (
+    TaskError,
+    TaskRunView,
+    cancel_run,
+    enqueue_task,
+    get_run,
+    list_runs,
+    list_unknown_outcomes,
+    mark_outcome_checked,
+    task_event_type,
+)
 
-__version__ = "0.1.0a5"
+__version__ = "0.1.0a6"
 
 __all__ = [
+    "OUTCOME_OK",
+    "get_state",
     "AcceptanceOutcome",
     "AcceptanceResult",
     "CancelOutcome",
@@ -35,6 +53,8 @@ __all__ = [
     "JobRunContext",
     "LoggingHealthSink",
     "ScheduleResult",
+    "TaskError",
+    "TaskRunView",
     "TimerError",
     "TimerIdentity",
     "TimerOutput",
@@ -42,10 +62,17 @@ __all__ = [
     "TimerTrigger",
     "__version__",
     "accept_trigger",
+    "cancel_run",
     "cancel_timer",
     "current_timer",
+    "enqueue_task",
+    "get_run",
+    "list_runs",
+    "list_unknown_outcomes",
+    "mark_outcome_checked",
     "module",
     "purge_history",
     "schedule_timer",
+    "task_event_type",
     "versions_dir",
 ]

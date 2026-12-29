@@ -6,10 +6,12 @@ from dotmac_kernel.prerequisites import (
     TENANT_SCOPE_CATALOG_V1,
 )
 
+from dotmac_sites import record_kinds as _record_kinds
 from dotmac_sites.models import TENANT_TABLES
 
 module = ModuleManifest(
     code="sites",
+    permissions=_record_kinds.RIGHTS,
     version="0.1.0a1",
     core=False,
     short_code="sites",

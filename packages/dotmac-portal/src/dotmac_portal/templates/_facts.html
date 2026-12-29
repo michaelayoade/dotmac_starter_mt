@@ -1,0 +1,13 @@
+{% macro facts(items) -%}
+<dl>
+  {% for label, value in items %}
+  {% if value.href is defined %}
+  <div class="flex justify-between gap-4 py-1"><dt>{{ label }}</dt><dd class="text-right"><a class="underline" href="{{ value.href }}" data-place="{{ value }}">{{ value }}</a></dd></div>
+  {% elif value is string and (value|length > 120 or "\n" in value) %}
+  <div class="py-1"><dt>{{ label }}</dt><dd class="whitespace-pre-wrap">{{ value }}</dd></div>
+  {% else %}
+  <div class="flex justify-between gap-4 py-1"><dt>{{ label }}</dt><dd class="text-right">{{ value }}</dd></div>
+  {% endif %}
+  {% endfor %}
+</dl>
+{%- endmacro %}

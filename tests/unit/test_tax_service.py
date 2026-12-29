@@ -7,11 +7,13 @@ import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.settings_models import DomainSetting, DomainSettingHistory
 from dotmac_tax import (
     StatutoryReportBoxInput,
     TaxAuthorityInput,
@@ -31,7 +33,9 @@ from dotmac_tax import (
     TaxSubjectClassificationInput,
     TaxSubjectClassificationV1,
     accept_tax_return,
+    add_category_code,
     approve_tax_return,
+    correct_tax_return,
     create_filing_obligation,
     create_statutory_report_definition,
     create_tax_authority,
@@ -40,6 +44,7 @@ from dotmac_tax import (
     create_tax_return,
     determine_tax,
     determine_tax_set,
+    end_tax_code,
     ensure_tax_authority,
     ensure_tax_code,
     ensure_tax_jurisdiction,
@@ -52,9 +57,11 @@ from dotmac_tax import (
     get_tax_jurisdiction,
     get_tax_rule,
     get_tax_subject_classification,
+    list_withheld_from_us,
     prepare_tax_return,
     publish_tax_rule,
     publish_tax_subject_classification,
+    returns,
 )
 from dotmac_tax import service as tax_service
 from dotmac_tax.models import (
@@ -64,10 +71,12 @@ from dotmac_tax.models import (
     TaxDetermination,
     TaxDeterminationSet,
     TaxJurisdiction,
+    TaxReturn,
     TaxReturnEvent,
     TaxRule,
 )
-from sqlalchemy import create_engine, func, select
+from dotmac_tax.open_work import STILL_OPEN
+from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -1959,6 +1968,19 @@ def test_return_lifecycle_has_separation_and_an_append_only_timeline(
         prepared_at=NOW,
     )
 
+    for model in (DomainSetting, DomainSettingHistory):
+        model.__table__.create(db.connection())
+    db.add(
+        DomainSetting(
+            tenant_id=tenant.id,
+            scope_kind="tenant",
+            domain="tax",
+            key="return_second_person",
+            value_type="boolean",
+            value_text="true",
+        )
+    )
+    db.flush()
     with pytest.raises(TaxRuleViolation, match="preparer cannot approve"):
         approve_tax_return(
             db,
@@ -2005,3 +2027,415 @@ def test_return_lifecycle_has_separation_and_an_append_only_timeline(
         "filed",
         "accepted",
     ]
+
+
+def _rule(db: Session, tenant_id, code, *, side="output", until=None) -> None:
+    publish_tax_rule(
+        db,
+        tenant_id=tenant_id,
+        command=TaxRuleInput(
+            tax_code_id=code.id,
+            version=1,
+            effective_from=date(2026, 1, 1),
+            effective_to=until,
+            priority=10,
+            fact_kind="invoice-issued",
+            recognition_basis_code="accrual",
+            transaction_side=side,
+            calculation_method="percentage",
+            rate=Decimal("0.10"),
+            fixed_amount=None,
+            inclusive=False,
+            recoverable_rate=Decimal("0"),
+        ),
+    )
+
+
+def _fact(jurisdiction, *, side="output") -> TaxFact:
+    return TaxFact(
+        jurisdiction_id=jurisdiction.id,
+        occurred_on=date(2026, 7, 10),
+        fact_kind="invoice-issued",
+        recognition_basis_code="accrual",
+        transaction_side=side,
+        base_amount=Money.of("1000", NGN),
+        source_ref="invoice:1",
+        source_version="1",
+        evidence_ref="invoice:1",
+    )
+
+
+def test_an_ended_rate_is_not_left_out_beside_another_tax(db: Session) -> None:
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    other = create_tax_code(
+        db,
+        tenant_id=tenant.id,
+        jurisdiction_id=jurisdiction.id,
+        code="DUTY",
+        name="Configured duty",
+        tax_kind_code="tenant-defined-kind",
+    )
+    _rule(db, tenant.id, code, until=date(2026, 6, 30))
+    _rule(db, tenant.id, other)
+    with pytest.raises(TaxRuleViolation, match="has ended"):
+        determine_tax_set(
+            db, tenant_id=tenant.id, fact=_fact(jurisdiction), determined_at=NOW
+        )
+
+
+def test_d212_tax_withheld_from_us_is_listed_and_in_no_return(db: Session) -> None:
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    _rule(db, tenant.id, code, side="withheld_from_us")
+    determine_tax_set(
+        db,
+        tenant_id=tenant.id,
+        fact=_fact(jurisdiction, side="withheld_from_us"),
+        determined_at=NOW,
+    )
+    (item,) = list_withheld_from_us(
+        db,
+        tenant_id=tenant.id,
+        jurisdiction_id=jurisdiction.id,
+        period_start=date(2026, 7, 1),
+        period_end=date(2026, 7, 31),
+    )
+    assert item.tax_amount.amount == Decimal("100.00")
+
+
+def test_an_expected_deduction_does_not_change_the_return(db: Session) -> None:
+    """Made-up: 100,000 at 7.5% with 5% expected to be kept back."""
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    for version, side, rate in (
+        (1, "output", "0.075"),
+        (2, "withheld_from_us", "0.05"),
+    ):
+        publish_tax_rule(
+            db,
+            tenant_id=tenant.id,
+            command=TaxRuleInput(
+                tax_code_id=code.id,
+                version=version,
+                effective_from=date(2026, 1, 1),
+                effective_to=None,
+                priority=10,
+                fact_kind="invoice-issued",
+                recognition_basis_code="accrual",
+                transaction_side=side,
+                calculation_method="percentage",
+                rate=Decimal(rate),
+                fixed_amount=None,
+                inclusive=False,
+                recoverable_rate=Decimal("0"),
+            ),
+        )
+        determine_tax_set(
+            db,
+            tenant_id=tenant.id,
+            fact=replace(
+                _fact(jurisdiction, side=side),
+                base_amount=Money.of("100000", NGN),
+                source_ref=f"invoice:1:{side}",
+            ),
+            determined_at=NOW,
+        )
+    definition = _return_definition(db, tenant.id, jurisdiction, code)
+    obligation = create_filing_obligation(
+        db,
+        tenant_id=tenant.id,
+        definition_id=definition.id,
+        obligation_ref="RETURN-Z:2026-07",
+        period_start=date(2026, 7, 1),
+        period_end=date(2026, 7, 31),
+        due_on=date(2026, 8, 31),
+        taxpayer_ref="taxpayer:local",
+    )
+    report = generate_statutory_report(
+        db,
+        tenant_id=tenant.id,
+        obligation_id=obligation.id,
+        generated_by_id=uuid4(),
+        generated_at=NOW,
+    )
+    assert report.total_payable == Decimal("7500.00")
+
+
+def _return_definition(db: Session, tenant_id, jurisdiction, code):
+    return create_statutory_report_definition(
+        db,
+        tenant_id=tenant_id,
+        jurisdiction_id=jurisdiction.id,
+        code="RETURN-Z",
+        name="Return Z",
+        currency=NGN,
+        payable_box_code="PAYABLE",
+        boxes=(
+            StatutoryReportBoxInput(
+                box_code="PAYABLE",
+                label="Payable",
+                sequence=1,
+                tax_code_id=code.id,
+                value_source="tax_amount",
+                multiplier=Decimal("1"),
+            ),
+        ),
+    )
+
+
+def _filed_month(db: Session, tenant_id, definition, month: int, at: datetime):
+    obligation = create_filing_obligation(
+        db,
+        tenant_id=tenant_id,
+        definition_id=definition.id,
+        obligation_ref=f"RETURN-Z:2026-{month:02d}",
+        period_start=date(2026, month, 1),
+        period_end=date(2026, month, 28),
+        due_on=date(2026, 12, 31),
+        taxpayer_ref="taxpayer:local",
+    )
+    report = generate_statutory_report(
+        db,
+        tenant_id=tenant_id,
+        obligation_id=obligation.id,
+        generated_by_id=uuid4(),
+        generated_at=at,
+    )
+    who = uuid4()
+    tax_return = create_tax_return(
+        db,
+        tenant_id=tenant_id,
+        report_id=report.id,
+        adjustment=Money.of("0", NGN),
+        created_by_id=who,
+        created_at=at,
+    )
+    prepare_tax_return(
+        db,
+        tenant_id=tenant_id,
+        return_id=tax_return.id,
+        prepared_by_id=who,
+        prepared_at=at,
+    )
+    file_tax_return(
+        db,
+        tenant_id=tenant_id,
+        return_id=tax_return.id,
+        filed_by_id=who,
+        filed_at=at,
+        filing_reference=f"receipt:{month}",
+    )
+    return report
+
+
+def test_a_line_is_filed_once_and_a_late_one_goes_in_the_next_return(
+    db: Session,
+) -> None:
+    for model in (DomainSetting, DomainSettingHistory):
+        model.__table__.create(db.connection())
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    _rule(db, tenant.id, code)
+    determine_tax_set(
+        db, tenant_id=tenant.id, fact=_fact(jurisdiction), determined_at=NOW
+    )
+    definition = _return_definition(db, tenant.id, jurisdiction, code)
+    july = _filed_month(db, tenant.id, definition, 7, NOW)
+    late = replace(_fact(jurisdiction), source_ref="invoice:late")
+    determine_tax_set(
+        db, tenant_id=tenant.id, fact=late, determined_at=NOW + timedelta(days=1)
+    )
+    august = _filed_month(db, tenant.id, definition, 8, NOW + timedelta(days=2))
+    assert july.total_payable == Decimal("100.00")
+    assert august.total_payable == Decimal("100.00")
+
+
+def test_a_tax_with_a_last_day_still_taxes_an_earlier_document(db: Session) -> None:
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    other = create_tax_code(
+        db,
+        tenant_id=tenant.id,
+        jurisdiction_id=jurisdiction.id,
+        code="DUTY",
+        name="Configured duty",
+        tax_kind_code="tenant-defined-kind",
+    )
+    _rule(db, tenant.id, code, until=date(2026, 7, 31))
+    _rule(db, tenant.id, other)
+    end_tax_code(
+        db, tenant_id=tenant.id, tax_code_id=code.id, ends_on=date(2026, 7, 31)
+    )
+    before = determine_tax_set(
+        db, tenant_id=tenant.id, fact=_fact(jurisdiction), determined_at=NOW
+    )
+    later = replace(
+        _fact(jurisdiction), occurred_on=date(2026, 8, 10), source_ref="invoice:2"
+    )
+    after = determine_tax_set(db, tenant_id=tenant.id, fact=later, determined_at=NOW)
+    assert (len(before.components), len(after.components)) == (2, 1)
+
+
+def test_a_tax_a_category_carries_is_not_switched_off(db: Session) -> None:
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    add_category_code(
+        db,
+        tenant_id=tenant.id,
+        category="goods",
+        starts_on=date(2026, 1, 1),
+        tax_code_id=code.id,
+    )
+    with pytest.raises(TaxConflict, match="goods"):
+        end_tax_code(
+            db, tenant_id=tenant.id, tax_code_id=code.id, ends_on=date(2026, 7, 31)
+        )
+    other = create_tax_code(
+        db,
+        tenant_id=tenant.id,
+        jurisdiction_id=jurisdiction.id,
+        code="NEXT",
+        name="Configured next tax",
+        tax_kind_code="tenant-defined-kind",
+    )
+    add_category_code(
+        db,
+        tenant_id=tenant.id,
+        category="goods",
+        starts_on=date(2026, 8, 1),
+        tax_code_id=other.id,
+    )
+    end_tax_code(
+        db, tenant_id=tenant.id, tax_code_id=code.id, ends_on=date(2026, 7, 31)
+    )
+    assert code.ends_on == date(2026, 7, 31)
+
+
+def test_b5_a_correction_put_back_to_draft_is_made_anew(db: Session) -> None:
+    for model in (DomainSetting, DomainSettingHistory):
+        model.__table__.create(db.connection())
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    _rule(db, tenant.id, code)
+    definition = _return_definition(db, tenant.id, jurisdiction, code)
+    determine_tax_set(
+        db, tenant_id=tenant.id, fact=_fact(jurisdiction), determined_at=NOW
+    )
+    _filed_month(db, tenant.id, definition, 7, NOW)
+    original = db.scalars(select(TaxReturn)).one()
+    draft = correct_tax_return(
+        db,
+        tenant_id=tenant.id,
+        original_return_id=original.id,
+        reason="made-up",
+        created_by_id=uuid4(),
+        created_at=NOW,
+    )
+    before = draft.report_id
+    ctx = SimpleNamespace(db=db, tenant_id=tenant.id, actor_id=str(uuid4()), now=NOW)
+
+    returns.make_return(ctx, original.obligation_id, {})
+
+    assert draft.status == "draft" and draft.report_id != before
+
+
+def test_late_tax_is_still_open_until_a_return_holds_it(db: Session) -> None:
+    for model in (DomainSetting, DomainSettingHistory):
+        model.__table__.create(db.connection())
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    _rule(db, tenant.id, code)
+    definition = _return_definition(db, tenant.id, jurisdiction, code)
+    determine_tax_set(
+        db, tenant_id=tenant.id, fact=_fact(jurisdiction), determined_at=NOW
+    )
+    _filed_month(db, tenant.id, definition, 7, NOW)
+    row = next(r for r in STILL_OPEN if r.reason.startswith("tax of a filed period"))
+    # sqlite keeps the module's tables in no schema
+    count = text(
+        "SELECT count(*) FROM tax_determinations WHERE "  # noqa: S608
+        + row.where.replace("mod_tax.", "")
+    )
+    assert db.scalar(count) == 0
+
+    late = replace(_fact(jurisdiction), source_ref="invoice:late")
+    determine_tax_set(
+        db, tenant_id=tenant.id, fact=late, determined_at=NOW + timedelta(days=1)
+    )
+    assert db.scalar(count) == 1
+
+    _filed_month(db, tenant.id, definition, 8, NOW + timedelta(days=2))
+    assert db.scalar(count) == 0
+
+
+def test_b3_late_tax_of_a_retired_layout_goes_in_the_next_one(db: Session) -> None:
+    for model in (DomainSetting, DomainSettingHistory):
+        model.__table__.create(db.connection())
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    _rule(db, tenant.id, code)
+    old = _return_definition(db, tenant.id, jurisdiction, code)
+    determine_tax_set(
+        db, tenant_id=tenant.id, fact=_fact(jurisdiction), determined_at=NOW
+    )
+    _filed_month(db, tenant.id, old, 7, NOW)
+    old.status = "retired"
+    db.flush()
+    new = create_statutory_report_definition(
+        db,
+        tenant_id=tenant.id,
+        jurisdiction_id=jurisdiction.id,
+        code="RETURN-NEW",
+        name="Return new",
+        currency=NGN,
+        payable_box_code="PAYABLE",
+        boxes=(
+            StatutoryReportBoxInput(
+                box_code="PAYABLE",
+                label="Payable",
+                sequence=1,
+                tax_code_id=code.id,
+                value_source="tax_amount",
+                multiplier=Decimal("1"),
+            ),
+        ),
+    )
+    late = replace(_fact(jurisdiction), source_ref="invoice:late")
+    held = determine_tax_set(
+        db, tenant_id=tenant.id, fact=late, determined_at=NOW + timedelta(days=1)
+    )
+
+    found = tax_service._late_sets(
+        db, tenant_id=tenant.id, definition=new, before=date(2026, 8, 1)
+    )
+
+    assert found == frozenset({held.id})
+
+
+def test_t3_a_box_of_one_side_leaves_the_other_sides_late_tax_alone(
+    db: Session,
+) -> None:
+    for model in (DomainSetting, DomainSettingHistory):
+        model.__table__.create(db.connection())
+    tenant = _tenant(db)
+    _, jurisdiction, code = _masters(db, tenant.id)
+    _rule(db, tenant.id, code, side="input")
+    definition = _return_definition(db, tenant.id, jurisdiction, code)
+    definition.boxes[0].side = "output"
+    db.flush()
+    _filed_month(db, tenant.id, definition, 7, NOW)
+    determine_tax_set(
+        db,
+        tenant_id=tenant.id,
+        fact=_fact(jurisdiction, side="input"),
+        determined_at=NOW + timedelta(days=1),
+    )
+
+    row = next(r for r in STILL_OPEN if r.reason.startswith("tax of a filed period"))
+    count = text(
+        "SELECT count(*) FROM tax_determinations WHERE "  # noqa: S608
+        + row.where.replace("mod_tax.", "")
+    )
+
+    assert db.scalar(count) == 0

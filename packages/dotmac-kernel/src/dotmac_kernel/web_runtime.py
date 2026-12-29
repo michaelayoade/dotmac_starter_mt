@@ -28,12 +28,16 @@ from dotmac_kernel.facet_principal import (
 )
 from dotmac_kernel.middleware.csrf import require_csrf
 from dotmac_kernel.models import Party
+from dotmac_kernel.settings_resolver import resolve
+from dotmac_kernel.signed_in import SignedInPerson, person_source
 from dotmac_kernel.web_surfaces import (
     _BROWSER_DOCUMENT_CONTEXT,
+    SETTINGS_PAGE_READS,
     AuthenticationProfileBinding,
     BrowserSecurityPlane,
     RegisteredWebSurface,
     ResolvedWebNavItem,
+    ResolvedWebPage,
     SurfaceContext,
     WebFacetMount,
     WebSurfaceRegistry,
@@ -55,12 +59,26 @@ class _RequestScopedDepends(Protocol):
     ) -> DependencyDeclaration: ...
 
 
+def _expand_any(request: Request, codes: tuple[str, ...]) -> list[str]:
+    """The permission codes an any-of entry names, with ``SETTINGS_PAGE_READS``
+    replaced by the read permission of each declared settings page."""
+    out: list[str] = []
+    registry = getattr(request.app.state, "settings_page_registry", None)
+    for code in codes:
+        if code == SETTINGS_PAGE_READS:
+            if registry is not None:
+                out.extend(p.read for p in registry.pages() if p.read)
+        else:
+            out.append(code)
+    return out
+
+
 def _resolved_navigation(
     request: Request,
     *,
     registry: WebSurfaceRegistry,
     facet: WebFacetMount,
-    party: Party | None = None,
+    party: Party | SignedInPerson | None = None,
     db: Session | None = None,
 ) -> tuple[ResolvedWebNavItem, ...]:
     tenant = getattr(request.state, "tenant", None)
@@ -69,12 +87,25 @@ def _resolved_navigation(
         if surface.contribution.facet != facet.code:
             continue
         for item in surface.navigation:
+            # An app's own person carries the rights; only a kernel person's
+            # are read from the database.
+            unread = db is None and not isinstance(party, SignedInPerson)
+            session = cast(Session, db)
             if item.required_permissions:
-                if party is None or db is None or tenant is None:
+                if party is None or unread or tenant is None:
                     continue
                 if not all(
-                    authorize_party(db, tenant=tenant, party=party, code=code)
+                    authorize_party(session, tenant=tenant, party=party, code=code)
                     for code in item.required_permissions
+                ):
+                    continue
+            if item.required_any_permissions:
+                if party is None or unread or tenant is None:
+                    continue
+                codes = _expand_any(request, item.required_any_permissions)
+                if not any(
+                    authorize_party(session, tenant=tenant, party=party, code=code)
+                    for code in codes
                 ):
                     continue
             if item.required_capabilities:
@@ -84,6 +115,11 @@ def _resolved_navigation(
                     is_entitled(db, tenant_id=tenant.id, capability_code=code).allowed
                     for code in item.required_capabilities
                 ):
+                    continue
+            if item.shown_when is not None:
+                if db is None or tenant is None:
+                    continue
+                if resolve(db, item.shown_when, tenant_id=tenant.id) is not True:
                     continue
             href = item.legacy_path or str(request.url_for(item.route_name))
             result.append(
@@ -110,9 +146,14 @@ def _context(
     surface: RegisteredWebSurface,
     enabled_modules: frozenset[str],
     stylesheets: tuple[str, ...],
-    party: Party | None = None,
+    party: Party | SignedInPerson | None = None,
     db: Session | None = None,
 ) -> SurfaceContext:
+    # The route name is the qualified runtime name `mount_web_surfaces` gave the
+    # copied route; Starlette puts the matched route in the scope before any
+    # route dependency runs (also relied on by `current_session_policy`).
+    route_name = getattr(request.scope.get("route"), "name", "")
+    title = surface.pages.get(route_name) if isinstance(route_name, str) else None
     value = SurfaceContext(
         facet=facet.code,
         # Jinja template declaration, not subprocess shell execution.
@@ -129,6 +170,7 @@ def _context(
         landing_path=registry.route_path(request, facet.code, facet.landing_route),
         logout_path=registry.route_path(request, facet.code, facet.logout_route),
         url_prefix=facet.url_prefix,
+        page=ResolvedWebPage(title=title.default) if title is not None else None,
     )
     request.state.surface_context = value
     return value
@@ -174,9 +216,11 @@ def _tenant_context_dependency(
         principal: Any = Depends(authentication),
         db: Session = Depends(get_db),
     ) -> SurfaceContext:
-        if not isinstance(principal, Party):
+        expected = Party if person_source(request) is None else SignedInPerson
+        if not isinstance(principal, expected):
             raise TypeError(
-                f"tenant authentication profile {profile.code!r} did not return Party"
+                f"tenant authentication profile {profile.code!r} did not return "
+                f"{expected.__name__}"
             )
         tenant = require_tenant(request)
         # The facet has authenticated this actor. Publish it request-scoped
@@ -430,6 +474,11 @@ def mount_web_surfaces(
                     ),
                     dependencies=dependencies,
                 )
+
+    # After the modules' routes, so a module's own route is never shadowed.
+    from dotmac_kernel.map_files import mount_map_files
+
+    mount_map_files(app, registry)
 
 
 __all__ = ["mount_web_surfaces"]

@@ -7,8 +7,11 @@
 file's ``alive_at`` is recent and its pid still exists.  ``tick``
 (scheduler-tick) passes while reconcile passes keep finishing without a tenant
 failure (``tick_at`` recent) AND drain passes keep returning without raising
-(``drain_ok_at`` recent).  Exit 0 healthy, 1 unhealthy (the reason goes to
-stderr). The probe is
+(``drain_ok_at`` recent).  ``lanes`` warns when a lane's oldest due run has
+waited longer than its setting, when a lane with due work is not served by this
+runner, or when children cannot start; it is a warning for operators, not a
+reason to restart.  Exit 0 healthy, 1 unhealthy (the reason goes to stderr).
+The probe is
 the one module that reads the clock for this purpose.
 """
 
@@ -60,9 +63,36 @@ def check(command: str, path: str, max_age: float, *, now: float) -> str | None:
     return None
 
 
+def lane_warnings(path: str) -> list[str]:
+    """Due work that is not being served, and children that cannot start."""
+    try:
+        tasks = read_heartbeat(path).tasks
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return [f"no readable heartbeat at {path!r}: {type(exc).__name__}"]
+    warnings: list[str] = []
+    if tasks.get("platform_fault"):
+        warnings.append(f"platform work is failing: {tasks['platform_fault']}")
+    if tasks.get("child_failures"):
+        warnings.append("children cannot start")
+    if tasks.get("settings_refused"):
+        warnings.append(f"new settings refused: {tasks['settings_refused']}")
+    lanes = tasks.get("lanes")
+    for name, lane in sorted(lanes.items() if isinstance(lanes, dict) else []):
+        if not lane["waiting"]:
+            continue
+        waited = lane["oldest_due_seconds"]
+        if not lane["served"]:
+            warnings.append(
+                f"lane {name}: due work, waiting {waited}s, not served by this runner"
+            )
+        elif waited > lane["max_wait_seconds"]:
+            warnings.append(f"lane {name}: oldest due run has waited {waited}s")
+    return warnings
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m dotmac_durable_timers.probe")
-    parser.add_argument("command", choices=("ping", "tick"))
+    parser.add_argument("command", choices=("ping", "tick", "lanes"))
     parser.add_argument("--heartbeat-file", default=DEFAULT_PATH)
     parser.add_argument("--max-age", type=float, default=None)
     args = parser.parse_args(argv)
@@ -71,6 +101,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.max_age is not None
         else (45.0 if args.command == "ping" else 300.0)
     )
+    if args.command == "lanes":
+        warnings = lane_warnings(args.heartbeat_file)
+        for warning in warnings:
+            print(f"warning: {warning}", file=sys.stderr)
+        return EXIT_UNHEALTHY if warnings else 0
     reason = check(
         args.command,
         args.heartbeat_file,

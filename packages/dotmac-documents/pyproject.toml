@@ -14,6 +14,11 @@ include = [
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a85"
 sqlalchemy = "^2.0"
+# Only ``dotmac_documents.letters`` (a letter by the messages road) needs it.
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+
+[tool.poetry.extras]
+letters = ["dotmac-template-studio"]
 
 [build-system]
 requires = ["poetry-core"]

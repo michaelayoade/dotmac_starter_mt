@@ -329,7 +329,7 @@ import (e.g. `parties/web.py` importing `rbac.service`) is caught by
   mutate session/auth state — a bare `<a href="/admin/logout">` was exactly
   this mistake (F7): a CSRF-exempt safe method that a third-party page could
   trigger just by loading it (`<img src=...>`), forcing a victim's logout.
-  `POST /admin/logout` (`app.features.auth.web`) fixed it by putting logout
+  `POST /admin/logout` (`dotmac_staff_auth.web`) fixed it by putting logout
   back under the CSRF contract above, same as every other mutation —
   there is no separate "logout is special" exemption.
 - **Template escaping / `| safe` rule.** Jinja2 autoescapes by default;
@@ -434,7 +434,7 @@ point, never duplicate. If a rule here and `AGENTS.md` ever disagree,
     platform catalog tables get grants-not-RLS) — enforced on Postgres by
     `tests/test_rls_catalog.py` + the per-feature isolation canaries.
 12. Manifest declarations (`permissions`, `capabilities`, `audit_actions`,
-    `feature_flags`, `setting_domains`) have ONE owning module, are only
+    `feature_flags`, `setting_domains`, `status_vocabularies`) have ONE owning module, are only
     referenced when declared (`require_permission` fails the boot,
     `write_audit_event` fails the write), and every declared code has a real
     consumer (`test_manifest_declarations.py`). A new vocabulary is a

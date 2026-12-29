@@ -14,6 +14,19 @@ include = [
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a85"
 sqlalchemy = "^2.0"
+dotmac-party = ">=0.1.0a2"
+# Only its links need it.
+dotmac-billing = { version = ">=0.1.0a1", optional = true }
+# Only its links need it.
+dotmac-customers = ">=0.1.0a5"
+# Only its links need it.
+dotmac-sales = { version = "*", optional = true }
+dotmac-template-studio = { version = ">=0.1.0a1", optional = true }
+
+[tool.poetry.extras]
+reseller_month = ["dotmac-sales", "dotmac-billing"]
+reseller_sales = ["dotmac-sales"]
+notices = ["dotmac-template-studio"]
 
 [build-system]
 requires = ["poetry-core"]

@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 from dotmac_expenses import (
@@ -15,7 +16,6 @@ from dotmac_expenses import (
     CLAIM_INPUT_VAT_SETTING,
     AcceptClaimForReimbursement,
     AcceptedClaimLine,
-    ApplyDecision,
     ApprovedLineAmount,
     ClaimAccountingReceiptInput,
     ClaimInputVat,
@@ -25,7 +25,6 @@ from dotmac_expenses import (
     Conflict,
     CreateCategory,
     CreateClaim,
-    Decision,
     ExpensesError,
     HistoricalClaimLiabilityCommand,
     HistoricalClaimLiabilityEvidence,
@@ -34,12 +33,10 @@ from dotmac_expenses import (
     InvalidLifecycle,
     LiabilityOrigin,
     NotFound,
-    PolicyContext,
     RefusalCode,
     accept_claim_for_reimbursement,
     adjust_claim_liability,
     admit_historical_claim_liability,
-    apply_claim_decision,
     build_claim_liability_adjustment_consequence,
     build_claim_liability_consequence,
     build_claim_liability_reversal_consequence,
@@ -58,7 +55,6 @@ from dotmac_expenses import (
     record_claim_settlement,
     reverse_claim_acceptance,
     reverse_claim_settlement,
-    submit_claim,
     withdraw_claim_approval,
 )
 from dotmac_expenses.models import (
@@ -79,6 +75,17 @@ from dotmac_kernel.money import Currency, Money
 from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, scoped_session, sessionmaker
+
+from tests.expense_flow import (
+    APPROVAL_TABLES,
+    install_approvals,
+    install_expense_commands,
+    sign_in,
+    sqlite_savepoints,
+    submit,
+    without_row_locks,
+)
+from tests.expense_flow import decide as cast_vote
 
 NGN = Currency("NGN", 2)
 TENANT = uuid.uuid4()
@@ -115,11 +122,19 @@ def _later(minutes: int = 5) -> datetime:
 
 
 @pytest.fixture
-def db() -> Iterator[Session]:
+def db(monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    install_approvals(monkeypatch)
+    install_expense_commands(monkeypatch)
+    without_row_locks(monkeypatch)
     engine = create_engine(
         "sqlite:///:memory:",
-        execution_options={"schema_translate_map": {"mod_expenses": None}},
+        execution_options={
+            "schema_translate_map": {"mod_expenses": None, "mod_approvals": None}
+        },
     )
+    sqlite_savepoints(engine)
+    for table in APPROVAL_TABLES:
+        table.create(engine)
     Tenant.__table__.create(engine)
     Party.__table__.create(engine)
     PartyPerson.__table__.create(engine)
@@ -148,6 +163,7 @@ def db() -> Iterator[Session]:
             ]
         )
         session.flush()
+        sign_in(session, TENANT)
         yield session
     engine.dispose()
 
@@ -198,29 +214,17 @@ def _approved_claim(
         actor_reference="person:ada",
         recorded_at=NOW,
     )
-    submit_claim(
-        db,
-        scope=_scope(),
-        claim_id=claim.id,
-        context=PolicyContext(),
-        actor_reference="person:ada",
-        submitted_at=NOW,
-    )
+    submit(db, _scope(), claim, NOW)
     if decide:
-        apply_claim_decision(
+        cast_vote(
             db,
-            scope=_scope(),
-            claim_id=claim.id,
-            command=ApplyDecision(
-                decision=Decision.APPROVED,
-                decision_reference=f"approvals:{uuid.uuid4().hex[:6]}",
-                approved_lines=tuple(
-                    ApprovedLineAmount(line_id=line.id, amount=Decimal(a))
-                    for line, a in zip(claim.lines, approved, strict=True)
-                ),
+            _scope(),
+            claim,
+            NOW,
+            approved_lines=tuple(
+                ApprovedLineAmount(line_id=line.id, amount=Decimal(a))
+                for line, a in zip(claim.lines, approved, strict=True)
             ),
-            actor_reference="approvals",
-            decided_at=NOW,
         )
     return claim
 
@@ -1569,3 +1573,35 @@ def test_historical_liabilities_are_exempt_from_the_acceptance_receipt(
     receipt = _admit(db, claim)
     liability = db.get(ClaimLiability, receipt.liability_id)
     assert _settle(db, liability, "10.00")
+
+
+def test_a_liability_is_not_raised_above_what_was_approved(db) -> None:
+    _claim_, liability = _liability(db)
+    with pytest.raises(InvalidCommand, match="above what was approved"):
+        _adjust(db, liability, "0.01", ref="UP-1")
+    _adjust(db, liability, "-10.00", ref="DOWN-1")
+    _adjust(db, liability, "10.00", ref="UP-2")
+    with pytest.raises(InvalidCommand, match="above what was approved"):
+        _adjust(db, liability, "0.01", ref="UP-3")
+
+
+# --- the day of the cost (D-1395) --------------------------------------------
+
+
+def test_an_approval_just_after_midnight_is_the_new_months_cost(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dotmac_expenses import consequences
+
+    monkeypatch.setattr(
+        consequences,
+        "company_day",
+        lambda db, tenant, at: at.astimezone(ZoneInfo("Africa/Lagos")).date(),
+    )
+    claim = _approved_claim(db)
+    liability = _accept(db, claim)
+    liability.accepted_at = datetime(2026, 11, 30, 23, 30, tzinfo=UTC)
+    made = build_claim_liability_consequence(
+        db, tenant_id=TENANT, liability_id=liability.id
+    )
+    assert made.posting_date == date(2026, 12, 1)

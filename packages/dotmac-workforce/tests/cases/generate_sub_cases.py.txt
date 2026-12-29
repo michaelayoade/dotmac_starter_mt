@@ -1,0 +1,319 @@
+"""Run today's Sub assignment code over made-up cases and save what it chose.
+Run from the Sub checkout:  pytest -p tests.conftest <this file>   (read-only use)."""
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from app.models.project import Project, ProjectTask, ProjectTaskAssignee
+from app.models.service_team import ServiceTeam, ServiceTeamMember
+from app.models.support import Ticket, TicketAssignee, TicketStatus
+from app.models.ticket_workflow import TicketAssignmentCounter, TicketAssignmentRule
+from app.services.support import Tickets
+from app.services.ticket_assignment.engine import auto_assign_project
+from app.services.ticket_assignment.rules import build_context
+from tests.staff_identity_fixtures import add_bound_staff_user
+
+OUT = os.environ["W1_CASES_OUT"]
+
+
+def pid(n: int) -> str:
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+PEOPLE = {f"p{n}": pid(n) for n in range(1, 9)}
+TEAMS = {"alpha": ["p1", "p2", "p3"], "beta": ["p4", "p5"], "gamma": []}
+
+T = lambda **kw: dict(kw)  # noqa: E731
+
+TICKET_CASES = [
+    T(name="round robin walks the team in id order", rules=[T(name="ops", priority=100, strategy="round_robin", team="alpha", match_config={})],
+      tickets=[T(service_team="alpha")] * 4),
+    T(name="round robin continues after a stored last person", rules=[T(name="ops", priority=100, strategy="round_robin", team="alpha", match_config={}, last="p2")],
+      tickets=[T(service_team="alpha")] * 3),
+    T(name="round robin starts at the first when the last has left", rules=[T(name="ops", priority=100, strategy="round_robin", team="alpha", match_config={}, last="p7")],
+      tickets=[T(service_team="alpha")] * 2),
+    T(name="rule without team uses the ticket's team", rules=[T(name="any", priority=1, strategy="round_robin", team=None, match_config={})],
+      tickets=[T(service_team="beta")] * 3),
+    T(name="least loaded takes the fewest open", rules=[T(name="ll", priority=100, strategy="least_loaded", team="alpha", match_config={})],
+      loads={"p1": 3, "p2": 1, "p3": 2}, tickets=[T(service_team="alpha")] * 4),
+    T(name="least loaded tie goes to the lowest id", rules=[T(name="ll", priority=100, strategy="least_loaded", team="alpha", match_config={})],
+      loads={"p1": 1, "p2": 1, "p3": 1}, tickets=[T(service_team="alpha")]),
+    T(name="max open keeps people with at most that many", rules=[T(name="ll", priority=100, strategy="round_robin", team="alpha", match_config={})],
+      loads={"p1": 2, "p2": 3, "p3": 1}, max_open=2, tickets=[T(service_team="alpha")] * 2),
+    T(name="everybody over the limit: queue fallback team", rules=[T(name="ll", priority=100, strategy="round_robin", team="alpha", match_config={})],
+      loads={"p1": 5, "p2": 5, "p3": 5}, max_open=1, tickets=[T(service_team=None)]),
+    T(name="everybody over the limit but the ticket has a team", rules=[T(name="ll", priority=100, strategy="round_robin", team="alpha", match_config={})],
+      loads={"p1": 5, "p2": 5, "p3": 5}, max_open=1, tickets=[T(service_team="beta")]),
+    T(name="empty team: queue fallback", rules=[T(name="rr", priority=100, strategy="round_robin", team="gamma", match_config={})],
+      tickets=[T(service_team=None)]),
+    T(name="scoped rule gives the team only", rules=[T(name="north", priority=100, strategy="round_robin", team="alpha", match_config={"regions": ["north"]})],
+      tickets=[T(region="north", service_team=None), T(region="south")]),
+    T(name="scoped rule clears earlier people", rules=[T(name="north", priority=100, strategy="round_robin", team="beta", match_config={"regions": ["north"]})],
+      tickets=[T(region="north", service_team="alpha", assigned_to="p1", assignees=["p1", "p2"], manager="p3")]),
+    T(name="higher priority scoped rule beats a pooled rule", rules=[
+        T(name="pool", priority=10, strategy="round_robin", team="alpha", match_config={}),
+        T(name="scoped", priority=100, strategy="round_robin", team="beta", match_config={"ticket_types": ["repair"]})],
+      tickets=[T(ticket_type="repair"), T(ticket_type="install", service_team="alpha")]),
+    T(name="lower priority pooled rule when the scoped one is unmatched", rules=[
+        T(name="pool", priority=10, strategy="round_robin", team="alpha", match_config={}),
+        T(name="scoped", priority=100, strategy="round_robin", team="beta", match_config={"ticket_types": ["repair"]})],
+      tickets=[T(ticket_type="install", service_team="alpha")] * 2),
+    T(name="priority condition only (not a scope key) stays pooled", rules=[T(name="urgent", priority=100, strategy="round_robin", team="alpha", match_config={"priorities": ["urgent", "high"]})],
+      tickets=[T(priority="urgent", service_team="alpha"), T(priority="low", service_team="alpha"), T(priority="high", service_team="alpha")]),
+    T(name="source condition", rules=[T(name="phone", priority=100, strategy="round_robin", team="beta", match_config={"sources": ["phone"]})],
+      tickets=[T(channel="phone", service_team="beta"), T(channel="web", service_team="beta")]),
+    T(name="tags match on any", rules=[T(name="vip", priority=100, strategy="round_robin", team="beta", match_config={"tags_any": ["vip", "outage"]})],
+      tickets=[T(tags=["Outage", "x"]), T(tags=["x"]), T(tags=[])]),
+    T(name="service team condition", rules=[T(name="by team", priority=100, strategy="round_robin", team="alpha", match_config={"service_team_ids": ["@beta"]})],
+      tickets=[T(service_team="beta"), T(service_team="alpha")]),
+    T(name="a ticket without the fact does not match its condition", rules=[T(name="north", priority=100, strategy="round_robin", team="alpha", match_config={"regions": ["north"]})],
+      tickets=[T(region=None)]),
+    T(name="direct technician", rules=[T(name="direct", priority=100, strategy="round_robin", team=None, match_config={"regions": ["west"], "assignee_person_id": "@p6"})],
+      tickets=[T(region="west"), T(region="west", assigned_to="p6", assignees=["p6"]), T(region="west", assigned_to="p1", assignees=["p1"])]),
+    T(name="direct technical supervisor only when empty", rules=[T(name="sup", priority=100, strategy="round_robin", team=None, match_config={"regions": ["west"], "assignee_person_id": "@p6", "assignment_target": "technical_supervisor"})],
+      tickets=[T(region="west"), T(region="west", manager="p7")]),
+    T(name="direct site coordinator is unsupported today", rules=[T(name="sc", priority=100, strategy="round_robin", team=None, match_config={"regions": ["west"], "assignee_person_id": "@p6", "assignment_target": "site_coordinator"})],
+      tickets=[T(region="west")]),
+    T(name="a pooled rule does not pick when someone is assigned", rules=[T(name="rr", priority=100, strategy="round_robin", team="alpha", match_config={})],
+      tickets=[T(service_team="alpha", assigned_to="p3", assignees=["p3"])]),
+    T(name="no rule matches", rules=[T(name="north", priority=100, strategy="round_robin", team="alpha", match_config={"regions": ["north"]})],
+      tickets=[T(region="south")]),
+    T(name="priority order then oldest", rules=[
+        T(name="older", priority=50, strategy="round_robin", team="alpha", match_config={}),
+        T(name="newer same priority", priority=50, strategy="round_robin", team="beta", match_config={})],
+      tickets=[T(service_team="alpha")] * 3),
+]
+
+TICKET_CASES += [
+    T(name="region fallback when no rule matches", auto=True,
+      rules=[T(name="north", priority=100, strategy="round_robin", team="beta", match_config={"regions": ["north"]})],
+      region_rule={"manager": "p6", "technician": "p7", "team": "alpha", "assignees": ["p5"]},
+      tickets=[T(region="east")]),
+    T(name="region fallback after a matched rule found nobody", auto=True,
+      rules=[T(name="pool", priority=100, strategy="round_robin", team="alpha", match_config={})],
+      loads={"p1": 5, "p2": 5, "p3": 5}, max_open=1,
+      region_rule={"manager": "p6", "technician": "p7", "team": "alpha", "assignees": ["p5"]},
+      tickets=[T(region="east", service_team="alpha")]),
+    T(name="scoped rule without a team clears people and the team",
+      rules=[T(name="north no team", priority=100, strategy="round_robin", team=None, match_config={"regions": ["north"]})],
+      tickets=[T(region="north", service_team="alpha", assigned_to="p1", assignees=["p1"], manager="p2")]),
+]
+
+PROJECT_CASES = [
+    T(name="scoped project rule sets the team and clears managers", rules=[T(name="fiber", priority=1, team="alpha", match_config={"entity_types": ["project"], "project_types": ["fiber_optics_installation"]})],
+      projects=[T(managers={"manager": "p7", "project_manager": "p7"}, tasks=[[]])]),
+    T(name="project type mismatch", rules=[T(name="rerun", priority=1, team="alpha", match_config={"entity_types": ["project"], "project_types": ["cable_rerun"]})],
+      projects=[T(tasks=[[]])]),
+    T(name="ticket scoped rule does not touch projects", rules=[T(name="t", priority=1, team="alpha", match_config={"entity_types": ["ticket"], "ticket_types": ["repair"]})],
+      projects=[T(tasks=[[]])]),
+    T(name="direct technical supervisor sets both manager fields", rules=[T(name="sup", priority=1, team=None, match_config={"entity_types": ["project"], "assignee_person_id": "@p6", "assignment_target": "technical_supervisor"})],
+      projects=[T(tasks=[]), T(managers={"manager": "p7"}, tasks=[])]),
+    T(name="direct site coordinator", rules=[T(name="sc", priority=1, team=None, match_config={"entity_types": ["project"], "assignee_person_id": "@p6", "assignment_target": "site_coordinator"})],
+      projects=[T(tasks=[]), T(assistant="p7", tasks=[])]),
+    T(name="direct technician fans out to tasks", rules=[T(name="tech", priority=1, team=None, match_config={"entity_types": ["project"], "assignee_person_id": "@p6", "assignment_target": "technician"})],
+      projects=[T(tasks=[[], ["p7"], ["p6"]])]),
+    T(name="team rule then direct rules all apply, by priority", rules=[
+        T(name="team", priority=100, team="beta", match_config={"entity_types": ["project"], "regions": ["east"]}),
+        T(name="sup", priority=50, team=None, match_config={"entity_types": ["project"], "assignee_person_id": "@p6", "assignment_target": "technical_supervisor"}),
+        T(name="tech", priority=10, team=None, match_config={"entity_types": ["project"], "assignee_person_id": "@p5", "assignment_target": "technician"})],
+      projects=[T(region="east", managers={"manager": "p7", "assistant": "p7"}, tasks=[[], []])]),
+    T(name="direct rule first, team rule later clears it", rules=[
+        T(name="sup", priority=100, team=None, match_config={"entity_types": ["project"], "assignee_person_id": "@p6", "assignment_target": "technical_supervisor"}),
+        T(name="team", priority=50, team="beta", match_config={"entity_types": ["project"], "regions": ["east"]})],
+      projects=[T(region="east", tasks=[])]),
+    T(name="untyped direct rule serves projects", rules=[T(name="any", priority=1, team=None, match_config={"assignee_person_id": "@p6", "assignment_target": "technical_supervisor"})],
+      projects=[T(tasks=[])]),
+    T(name="pooled rule does nothing for a project", rules=[T(name="pool", priority=1, strategy="round_robin", team="alpha", match_config={})],
+      projects=[T(tasks=[[]])]),
+    T(name="no rule", rules=[], projects=[T(tasks=[])]),
+    T(name="technician added then a later team rule: tasks keep the technician", rules=[
+        T(name="tech", priority=100, team=None, match_config={"entity_types": ["project"], "assignee_person_id": "@p5", "assignment_target": "technician"}),
+        T(name="team", priority=50, team="beta", match_config={"entity_types": ["project"], "regions": ["east"]})],
+      projects=[T(region="east", tasks=[[], []])]),
+]
+
+
+def _label(mapping: dict[str, str]):
+    rev = {v: k for k, v in mapping.items()}
+    return lambda v: None if v is None else rev.get(str(v), "?")
+
+
+def _setup(db, case, kind):
+    teams, team_ids = {}, {}
+    for name, members in TEAMS.items():
+        team = ServiceTeam(name=f"{name}-{uuid.uuid4().hex[:6]}", team_type="support")
+        db.add(team); db.flush()
+        teams[name] = team; team_ids[name] = str(team.id)
+        for m in members:
+            user, party = add_bound_staff_user(db, system_user_id=uuid.UUID(PEOPLE[m]))
+            db.add(ServiceTeamMember(team_id=team.id, person_id=party.id, is_active=True))
+    db.flush()
+    # a person who left the team still exists as a user (the stored last person)
+    for lone in ("p7",):
+        add_bound_staff_user(db, system_user_id=uuid.UUID(PEOPLE[lone]))
+    base = datetime(2026, 1, 1, tzinfo=UTC)
+    for i, r in enumerate(case["rules"]):
+        mc = json.loads(json.dumps(r["match_config"]))
+        if mc.get("assignee_person_id", "").startswith("@"):
+            mc["assignee_person_id"] = PEOPLE[mc["assignee_person_id"][1:]]
+        if "service_team_ids" in mc:
+            mc["service_team_ids"] = [team_ids[v[1:]] for v in mc["service_team_ids"]]
+        row = TicketAssignmentRule(
+            name=r["name"], priority=r["priority"], is_active=True, match_config=mc,
+            strategy=r.get("strategy") or "round_robin",
+            team_id=teams[r["team"]].id if r.get("team") else None,
+            created_at=base + timedelta(seconds=i),
+        )
+        db.add(row); db.flush()
+        r["_id"] = row.id
+        if r.get("last"):
+            db.add(TicketAssignmentCounter(rule_id=row.id, last_assigned_person_id=uuid.UUID(PEOPLE[r["last"]])))
+    for person, n in (case.get("loads") or {}).items():
+        for _ in range(n):
+            db.add(Ticket(title="load", assigned_to_person_id=uuid.UUID(PEOPLE[person]), status=TicketStatus.open.value))
+    db.flush()
+    return teams, team_ids
+
+
+import pytest
+
+
+@pytest.mark.parametrize("index", range(len(TICKET_CASES)))
+def test_ticket(db_session, index):
+    db = db_session
+    out = {"ticket_cases": [], "project_cases": []}
+    for case in [TICKET_CASES[index]]:
+        c = json.loads(json.dumps(case, default=str))
+        c = {**c}
+        teams, team_ids = _setup(db, c, "ticket")
+        lab_person, lab_team = _label(PEOPLE), _label(team_ids)
+        steps = []
+        from app.services.support_ticket_settings import auto_assign_max_open_tickets
+        for spec in c["tickets"]:
+            t = Ticket(
+                title="t", region=spec.get("region"), priority=spec.get("priority", "normal"),
+                ticket_type=spec.get("ticket_type"), channel=spec.get("channel", "web"),
+                tags=spec.get("tags") or [],
+                service_team_id=teams[spec["service_team"]].id if spec.get("service_team") else None,
+                assigned_to_person_id=uuid.UUID(PEOPLE[spec["assigned_to"]]) if spec.get("assigned_to") else None,
+                ticket_manager_person_id=uuid.UUID(PEOPLE[spec["manager"]]) if spec.get("manager") else None,
+                status=TicketStatus.open.value,
+            )
+            db.add(t); db.flush()
+            for p in spec.get("assignees") or []:
+                db.add(TicketAssignee(ticket_id=t.id, person_id=uuid.UUID(PEOPLE[p])))
+            db.flush(); db.refresh(t)
+            ctx = build_context(t)
+            facts = {"priority": ctx.priority, "ticket_type": ctx.ticket_type, "region": ctx.region,
+                     "source": ctx.source, "service_team": lab_team(ctx.service_team_id), "tags": sorted(ctx.tags)}
+            from app.services.ticket_assignment import engine as eng
+            max_open = c.get("max_open")
+            if c.get("auto"):
+                from app.services import support as support_module
+                from app.services.support_ticket_settings import RegionAssignmentRule
+                import app.services.support_ticket_settings as sts
+                rr = c["region_rule"]
+                fake = RegionAssignmentRule(
+                    region="east", ticket_manager_person_id=uuid.UUID(PEOPLE[rr["manager"]]),
+                    technician_person_id=uuid.UUID(PEOPLE[rr["technician"]]),
+                    service_team_id=teams[rr["team"]].id,
+                    assignee_person_ids=tuple(uuid.UUID(PEOPLE[x]) for x in rr["assignees"]),
+                )
+                sts.resolve_region_assignment_rule = lambda _db, _region: fake
+                sts.auto_assign_max_open_tickets = lambda _db: max_open
+                today = Tickets._apply_auto_assignment(t, db)
+                db.flush(); db.refresh(t)
+                lab = lab_person
+                final = {
+                    "team": lab_team(t.service_team_id), "assigned_to": lab(t.assigned_to_person_id),
+                    "manager": lab(t.ticket_manager_person_id), "site_coordinator": lab(t.site_coordinator_person_id),
+                    "technician_field": lab(t.technician_person_id),
+                    "assignees": sorted(lab(a.person_id) for a in db.query(TicketAssignee).filter(TicketAssignee.ticket_id == t.id)),
+                }
+                steps.append({"input": spec, "facts": facts, "today": {"reason": str(today.get("reason") or ("region" if today.get("matched") else "none")), "assigned": bool(today.get("assigned") or today.get("matched")), "target": today.get("assignment_target"), "assignee": today.get("assignee_person_id") and lab(today.get("assignee_person_id")), "strategy": None}, "final": final})
+                continue
+            result = eng.auto_assign_ticket(db, str(t.id), max_open_tickets=max_open)
+            # apply the result exactly as Tickets._apply_rule_auto_assignment does
+            if result.reason != "no_matching_rule":
+                from app.services.common import coerce_uuid
+                assignee_id = coerce_uuid(result.assignee_person_id)
+                team_id = coerce_uuid(result.fallback_service_team_id)
+                if result.assignment_target in {"team", "rule_scope"}:
+                    t.service_team_id = team_id; t.assigned_to_person_id = None
+                    t.ticket_manager_person_id = None; t.site_coordinator_person_id = None
+                    db.query(TicketAssignee).filter(TicketAssignee.ticket_id == t.id).delete()
+                elif result.reason == "queue_fallback_team_assigned" and team_id:
+                    t.service_team_id = team_id
+                elif result.assignment_target == "technical_supervisor" and assignee_id:
+                    if not t.ticket_manager_person_id:
+                        t.ticket_manager_person_id = assignee_id
+                elif result.assignment_target == "technician" and assignee_id:
+                    if not t.assigned_to_person_id:
+                        t.assigned_to_person_id = assignee_id
+                    Tickets._ensure_assignee(db, t, assignee_id)
+            db.flush(); db.refresh(t)
+            final = {
+                "team": lab_team(t.service_team_id), "assigned_to": lab_person(t.assigned_to_person_id),
+                "manager": lab_person(t.ticket_manager_person_id), "site_coordinator": lab_person(t.site_coordinator_person_id),
+                "assignees": sorted(lab_person(a.person_id) for a in db.query(TicketAssignee).filter(TicketAssignee.ticket_id == t.id)),
+            }
+            steps.append({"input": spec, "facts": facts, "today": {"reason": result.reason, "assigned": result.assigned,
+                          "target": result.assignment_target, "assignee": lab_person(result.assignee_person_id), "strategy": result.strategy}, "final": final})
+        for r in c["rules"]:
+            r.pop("_id", None)
+        c["steps"] = steps
+        out["ticket_cases"].append(c)
+    json.dump(out, open(f"{OUT}/ticket_{index:02d}.json", "w"), indent=1, sort_keys=True, default=str)
+
+
+@pytest.mark.parametrize("index", range(len(PROJECT_CASES)))
+def test_project(db_session, index):
+    db = db_session
+    out = {"ticket_cases": [], "project_cases": []}
+    for case in [PROJECT_CASES[index]]:
+        c = json.loads(json.dumps(case, default=str))
+        teams, team_ids = _setup(db, c, "project")
+        lab_person, lab_team = _label(PEOPLE), _label(team_ids)
+        steps = []
+        for spec in c["projects"]:
+            m = spec.get("managers") or {}
+            p = Project(
+                name="p", project_type=spec.get("project_type", "fiber_optics_installation"), status="open",
+                region=spec.get("region"), priority="normal", tags=spec.get("tags") or [],
+                manager_person_id=uuid.UUID(PEOPLE[m["manager"]]) if m.get("manager") else None,
+                project_manager_person_id=uuid.UUID(PEOPLE[m["project_manager"]]) if m.get("project_manager") else None,
+                assistant_manager_person_id=uuid.UUID(PEOPLE[spec["assistant"]]) if spec.get("assistant") else (uuid.UUID(PEOPLE[m["assistant"]]) if m.get("assistant") else None),
+            )
+            db.add(p); db.flush()
+            tasks = []
+            for existing in spec.get("tasks") or []:
+                task = ProjectTask(project_id=p.id, title="x", status="todo")
+                db.add(task); db.flush()
+                if existing:
+                    task.assigned_to_person_id = uuid.UUID(PEOPLE[existing[0]])
+                    for e in existing:
+                        db.add(ProjectTaskAssignee(task_id=task.id, person_id=uuid.UUID(PEOPLE[e])))
+                tasks.append(task)
+            db.flush(); db.refresh(p)
+            from app.services.ticket_assignment.rules import build_project_context
+            ctx = build_project_context(p)
+            facts = {"priority": ctx.priority, "project_type": ctx.project_type, "region": ctx.region,
+                     "service_team": lab_team(ctx.service_team_id), "tags": sorted(ctx.tags)}
+            results = auto_assign_project(db, str(p.id))
+            db.flush(); db.refresh(p)
+            for tk in tasks:
+                db.refresh(tk)
+            final = {
+                "team": lab_team(p.service_team_id), "manager": lab_person(p.manager_person_id),
+                "project_manager": lab_person(p.project_manager_person_id), "assistant": lab_person(p.assistant_manager_person_id),
+                "tasks": [{"assigned_to": lab_person(tk.assigned_to_person_id), "assignees": sorted(lab_person(a.person_id) for a in tk.assignees)} for tk in tasks],
+            }
+            steps.append({"input": spec, "facts": facts, "today": [{"reason": r.reason, "assigned": r.assigned, "target": r.assignment_target, "assignee": lab_person(r.assignee_person_id)} for r in results], "final": final})
+        for r in c["rules"]:
+            r.pop("_id", None)
+        c["steps"] = steps
+        out["project_cases"].append(c)
+    json.dump(out, open(f"{OUT}/project_{index:02d}.json", "w"), indent=1, sort_keys=True, default=str)

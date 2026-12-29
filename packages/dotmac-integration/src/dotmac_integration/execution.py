@@ -49,10 +49,17 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import UUID
 
-from dotmac_integration.models import (
-    DeliveryAttempt,
-    InboxReceipt,
-    PollingCheckpoint,
+from dotmac_integration.planes import (
+    PLATFORM,
+    Checkpoint,
+    Delivery,
+    Receipt,
+    bindings,
+    checkpoints,
+    deliveries,
+    owner,
+    receipts,
+    scope_of,
 )
 from dotmac_integration.policy import DEFAULT_POLICY, ExecutionPolicy
 from dotmac_integration.retry import Outcome, next_state, retry_delay_seconds
@@ -157,6 +164,7 @@ def _prepared_config_digest(
     installation_id: UUID,
     config: dict[str, object],
     secret_refs: dict[str, str],
+    network_targets: object = None,
 ) -> str:
     """Validate the exact revision whose detached values will reach the handler.
 
@@ -169,13 +177,14 @@ def _prepared_config_digest(
         validate_config_revision(config, dict(secret_refs))
     except ValueError:
         raise ExecutionError("prepared configuration references are invalid") from None
-    actual = payload_digest(
-        {
-            "config": config,
-            "secret_refs": secret_refs,
-            "schema_version": revision.schema_version,
-        }
-    )
+    material = {
+        "config": config,
+        "secret_refs": secret_refs,
+        "schema_version": revision.schema_version,
+    }
+    if network_targets is not None:
+        material["network_targets"] = network_targets
+    actual = payload_digest(material)
     if revision.config_digest != actual:
         raise ExecutionError("prepared configuration digest disagrees with its values")
     return actual
@@ -207,19 +216,20 @@ def _require_prepared_config_snapshot(prepared: Any) -> None:
         validate_config_revision(prepared.config, prepared.secret_refs)
     except ValueError:
         raise ValueError("prepared configuration references are invalid") from None
-    actual = payload_digest(
-        {
-            "config": prepared.config,
-            "secret_refs": prepared.secret_refs,
-            "schema_version": prepared.config_schema_version,
-        }
-    )
+    captured = {
+        "config": prepared.config,
+        "secret_refs": prepared.secret_refs,
+        "schema_version": prepared.config_schema_version,
+    }
+    if (targets := getattr(prepared, "network_targets", None)) is not None:
+        captured["network_targets"] = targets
+    actual = payload_digest(captured)
     if actual != prepared.config_digest:
         raise ValueError("prepared configuration inputs changed after capture")
 
 
 def receipt_verification_origin(
-    receipt: InboxReceipt,
+    receipt: Receipt,
 ) -> ReceiptVerificationOrigin | None:
     """Internal typed read of recorded context; legacy unknown stays unknown.
 
@@ -301,6 +311,39 @@ def payload_digest(payload: Any) -> str:
 # ── Inbox ───────────────────────────────────────────────────────────────────
 
 
+def _same_polled_record(
+    stored: ReceiptVerificationOrigin | None,
+    given: ReceiptVerificationOrigin | None,
+) -> bool:
+    """Whether a record read again may be the one already received (D-1192).
+
+    A polled list is read again after the connection's settings or connector
+    have changed. With the same installation, binding, connector and content it
+    is the same record; the first context stays stored. Unknown context and a
+    callback need the original one.
+    """
+    if stored == given:
+        return True
+    if (
+        stored is None
+        or given is None
+        or stored.verification_mode != "poll"
+        or given.verification_mode != "poll"
+    ):
+        return False
+    if (
+        stored.installation_id != given.installation_id
+        or stored.capability_binding_id != given.capability_binding_id
+        or stored.connector_key != given.connector_key
+    ):
+        return False
+    # One revision cannot have had two contents.
+    return (
+        stored.config_revision_id != given.config_revision_id
+        or stored.config_digest == given.config_digest
+    )
+
+
 def receive_verified(
     db: Any,
     *,
@@ -311,7 +354,9 @@ def receive_verified(
     payload: Any,
     headers: dict[str, object] | None = None,
     verification_origin: ReceiptVerificationOrigin | None = None,
-) -> tuple[InboxReceipt, bool]:
+    tenant_id: UUID = PLATFORM,
+    digest_of: object = None,
+) -> tuple[Receipt, bool]:
     """Record a verified inbound event. Returns `(receipt, is_new)`.
 
     "Verified" is the caller's assertion that authenticity was already checked —
@@ -321,7 +366,8 @@ def receive_verified(
     The engine supplies ``verification_origin`` from its detached prepared
     context. Omission preserves the old trusted-receiver API as explicitly
     unrecorded provenance; it never resolves today's configuration. A replay
-    requires the same original context, including unknown versus recorded.
+    requires the same original context, including unknown versus recorded,
+    except a polled record read again (:func:`_same_polled_record`).
     """
     from sqlalchemy import select
 
@@ -342,26 +388,29 @@ def receive_verified(
     event_id = provider_event_id.strip()
     if not event_id:
         raise ExecutionError("provider_event_id is required to deduplicate")
-    digest = payload_digest(payload)
+    # ``digest_of``: what of the payload tells a repeat from another record,
+    # where a list leaves fields aside (``flows.Kept``)
+    digest = payload_digest(payload if digest_of is None else digest_of)
+    held = receipts(tenant_id)
 
     with db.no_autoflush:
         stored = db.execute(
             select(
-                InboxReceipt.id,
-                InboxReceipt.installation_id,
-                InboxReceipt.capability_binding_id,
-                InboxReceipt.payload_digest,
-                InboxReceipt.verification_connector_key,
-                InboxReceipt.verification_manifest_digest,
-                InboxReceipt.verification_config_revision_id,
-                InboxReceipt.verification_config_digest,
-                InboxReceipt.verification_mode,
+                held.id,
+                held.installation_id,
+                held.capability_binding_id,
+                held.payload_digest,
+                held.verification_connector_key,
+                held.verification_manifest_digest,
+                held.verification_config_revision_id,
+                held.verification_config_digest,
+                held.verification_mode,
             ).where(
-                InboxReceipt.capability_binding_id == capability_binding_id,
-                InboxReceipt.provider_event_id == event_id,
+                held.capability_binding_id == capability_binding_id,
+                held.provider_event_id == event_id,
             )
         ).one_or_none()
-        existing = db.get(InboxReceipt, stored.id) if stored is not None else None
+        existing = db.get(held, stored.id) if stored is not None else None
 
     if existing is not None:
         if stored.payload_digest != digest:
@@ -373,7 +422,7 @@ def receive_verified(
         stored_origin = receipt_verification_origin(stored)
         if (
             stored.installation_id != installation_id
-            or stored_origin != verification_origin
+            or not _same_polled_record(stored_origin, verification_origin)
             or existing.id != stored.id
             or existing.installation_id != stored.installation_id
             or existing.capability_binding_id != stored.capability_binding_id
@@ -385,7 +434,8 @@ def receive_verified(
             )
         return existing, False
 
-    receipt = InboxReceipt(
+    receipt = held(
+        **owner(tenant_id),
         installation_id=installation_id,
         capability_binding_id=capability_binding_id,
         provider_event_id=event_id,
@@ -416,7 +466,7 @@ def receive_verified(
     return receipt, True
 
 
-def claim_receipt(receipt: InboxReceipt) -> bool:
+def claim_receipt(receipt: Receipt) -> bool:
     """Take a receipt for processing. False when there is nothing to do.
 
     Note what is NOT here: Sub's generic claim path branched on
@@ -438,12 +488,12 @@ def claim_receipt(receipt: InboxReceipt) -> bool:
 
 
 def record_receipt_outcome(
-    receipt: InboxReceipt,
+    receipt: Receipt,
     outcome: Outcome,
     *,
     consequence: dict[str, object] | None = None,
     policy: ExecutionPolicy = DEFAULT_POLICY,
-) -> InboxReceipt:
+) -> Receipt:
     state = next_state(outcome, attempt_count=receipt.attempt_count, policy=policy)
     receipt.state = "processed" if state == "delivered" else state
     receipt.error_code = outcome.error_code
@@ -464,6 +514,7 @@ def _require_valid_command(
     capability_binding_id: UUID | None,
     payload: Any,
     registry: CapabilityRegistry | None,
+    tenant_id: UUID,
 ) -> None:
     """ADR-0024 § 10.4.1 — the command gate, BEFORE the row exists.
 
@@ -494,9 +545,8 @@ def _require_valid_command(
     if capability_binding_id is None:
         return
     from dotmac_integration.capability_registry import capability_registry
-    from dotmac_integration.models import CapabilityBinding
 
-    binding = db.get(CapabilityBinding, capability_binding_id)
+    binding = db.get(bindings(tenant_id), capability_binding_id)
     if binding is None:
         # Not this gate's refusal to make. The FK — or `dispatch.prepare` —
         # owns "that binding does not exist", and inventing a second answer
@@ -515,7 +565,9 @@ def enqueue_delivery(
     payload: Any,
     capability_binding_id: UUID | None = None,
     registry: CapabilityRegistry | None = None,
-) -> tuple[DeliveryAttempt, bool]:
+    tenant_id: UUID = PLATFORM,
+    command: Any = None,
+) -> tuple[Delivery, bool]:
     """Queue an outbound delivery. Returns `(delivery, is_new)`.
 
     Enqueue-time deduplication only. A replay must carry the same event,
@@ -527,6 +579,9 @@ def enqueue_delivery(
     is used, and a runtime that installed none refuses — `capability_registry()`
     already draws that line, and this is exactly the caller it drew it for: an
     assembly that dispatches without declaring what its payloads mean.
+
+    ``command``: what will be sent, when ``payload`` only refers to it (a
+    message's id); it is what the contract is checked against.
     """
     from sqlalchemy import select
 
@@ -536,12 +591,14 @@ def enqueue_delivery(
     _require_valid_command(
         db,
         capability_binding_id=capability_binding_id,
-        payload=payload,
+        payload=payload if command is None else command,
         registry=registry,
+        tenant_id=tenant_id,
     )
     digest = payload_digest(payload)
+    held = deliveries(tenant_id)
 
-    def replay(existing: DeliveryAttempt) -> tuple[DeliveryAttempt, bool]:
+    def replay(existing: Delivery) -> tuple[Delivery, bool]:
         if (
             existing.event_type != event_type
             or existing.payload_digest != digest
@@ -553,15 +610,16 @@ def enqueue_delivery(
         return existing, False
 
     existing = db.execute(
-        select(DeliveryAttempt).where(
-            DeliveryAttempt.installation_id == installation_id,
-            DeliveryAttempt.idempotency_key == key,
+        select(held).where(
+            held.installation_id == installation_id,
+            held.idempotency_key == key,
         )
     ).scalar_one_or_none()
     if existing is not None:
         return replay(existing)
 
-    delivery = DeliveryAttempt(
+    delivery = held(
+        **owner(tenant_id),
         installation_id=installation_id,
         capability_binding_id=capability_binding_id,
         event_type=event_type,
@@ -579,13 +637,22 @@ def enqueue_delivery(
             db.add(delivery)
             db.flush()
     except IntegrityError as exc:
-        constraint = "uq_delivery_attempts_installation_key"
+        if "fk_tenant_deliveries_binding" in str(getattr(exc, "orig", exc)):
+            # `from None`: the driver's text carries the payload.
+            raise ExecutionError(
+                "the capability binding is not one of this organisation's"
+            ) from None
+        constraint = (
+            "uq_delivery_attempts_installation_key"
+            if tenant_id == PLATFORM
+            else "uq_tenant_deliveries_installation_key"
+        )
         if constraint not in str(getattr(exc, "orig", exc)):
             raise
         winner = db.execute(
-            select(DeliveryAttempt).where(
-                DeliveryAttempt.installation_id == installation_id,
-                DeliveryAttempt.idempotency_key == key,
+            select(held).where(
+                held.installation_id == installation_id,
+                held.idempotency_key == key,
             )
         ).scalar_one_or_none()
         if winner is None:
@@ -614,6 +681,7 @@ def ambiguate_expired_delivery_leases(
     delivery_id: Any | None = None,
     via: str = "sweep",
     actor_admin_id: UUID | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> list[Any]:
     """Move expired `in_flight` DELIVERY rows to `reconciliation_required`.
 
@@ -631,24 +699,25 @@ def ambiguate_expired_delivery_leases(
     """
     from sqlalchemy import select, update
 
+    held = deliveries(tenant_id)
     expired = (
-        DeliveryAttempt.state == "in_flight",
-        DeliveryAttempt.leased_until.is_not(None),
-        DeliveryAttempt.leased_until < now,
+        held.state == "in_flight",
+        held.leased_until.is_not(None),
+        held.leased_until < now,
     )
-    query = select(DeliveryAttempt.id).where(*expired)
+    query = select(held.id).where(*expired)
     if delivery_id is not None:
-        query = query.where(DeliveryAttempt.id == delivery_id)
+        query = query.where(held.id == delivery_id)
     ids = list(
-        db.execute(query.order_by(DeliveryAttempt.id).with_for_update(skip_locked=True))
+        db.execute(query.order_by(held.id).with_for_update(skip_locked=True))
         .scalars()
         .all()
     )
     moved: list[Any] = []
     for row_id in ids:
         result = db.execute(
-            update(DeliveryAttempt)
-            .where(DeliveryAttempt.id == row_id, *expired)
+            update(held)
+            .where(held.id == row_id, *expired)
             .values(
                 state="reconciliation_required",
                 terminal_at=now,
@@ -665,7 +734,7 @@ def ambiguate_expired_delivery_leases(
         if result.rowcount == 1:
             moved.append(row_id)
             # The UPDATE bypasses the session; keep any loaded instance honest.
-            db.get(DeliveryAttempt, row_id, populate_existing=True)
+            db.get(held, row_id, populate_existing=True)
     if moved:
         # ONE audit event for every path that makes this transition (the sweep
         # and the claim), so the claim-path ambiguation is never silent.
@@ -682,13 +751,14 @@ def ambiguate_expired_delivery_leases(
                 "state": "reconciliation_required",
                 "via": via,
             },
+            tenant_id=tenant_id,
         )
     return moved
 
 
 def claim_delivery(
     db: Any,
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     *,
     policy: ExecutionPolicy = DEFAULT_POLICY,
     now: datetime | None = None,
@@ -711,44 +781,46 @@ def claim_delivery(
     from dotmac_integration.retention import REDACTION_MARKER
 
     moment = now or datetime.now(UTC)
+    tenant_id = scope_of(delivery)
+    held = deliveries(tenant_id)
     # An expired lease is an ambiguous outcome, handled BEFORE the claim so a
     # stranded row can never be taken as if it were fresh work.
     if ambiguate_expired_delivery_leases(
-        db, now=moment, delivery_id=delivery.id, via="claim"
+        db, now=moment, delivery_id=delivery.id, via="claim", tenant_id=tenant_id
     ):
         db.refresh(delivery)
         return False
 
     claimable = (
-        DeliveryAttempt.id == delivery.id,
-        DeliveryAttempt.state.in_(("pending", "retryable")),
-        DeliveryAttempt.leased_until.is_(None),
+        held.id == delivery.id,
+        held.state.in_(("pending", "retryable")),
+        held.leased_until.is_(None),
         # A retention tombstone is not a payload. Redaction now covers the
         # replayable terminal states, so a replay racing the purge could leave
         # a `pending` tombstone; the DATABASE refuses to dispatch it here.
-        DeliveryAttempt.payload_json[REDACTION_MARKER].as_string().is_(None),
+        held.payload_json[REDACTION_MARKER].as_string().is_(None),
         # BACKOFF. Without this the public dispatch seam claims a delivery
         # the engine deliberately scheduled for later, and a failing
         # provider is hammered instead of backed off — the retry curve
         # exists and nothing honours it.
         or_(
-            DeliveryAttempt.next_attempt_at.is_(None),
-            DeliveryAttempt.next_attempt_at <= moment,
+            held.next_attempt_at.is_(None),
+            held.next_attempt_at <= moment,
         ),
     )
     # Lock, then re-verify the state under the lock. SKIP LOCKED: a row another
     # transaction is already claiming is simply not ours.
     locked = db.execute(
-        select(DeliveryAttempt.id).where(*claimable).with_for_update(skip_locked=True)
+        select(held.id).where(*claimable).with_for_update(skip_locked=True)
     ).scalar_one_or_none()
     if locked is None:
         return False
     result = db.execute(
-        update(DeliveryAttempt)
+        update(held)
         .where(*claimable)
         .values(
             state="in_flight",
-            attempt_count=DeliveryAttempt.attempt_count + 1,
+            attempt_count=held.attempt_count + 1,
             leased_until=moment + timedelta(seconds=policy.lease_seconds),
         )
         # The DATABASE evaluates the predicate, not the session. Letting
@@ -764,12 +836,12 @@ def claim_delivery(
 
 
 def record_delivery_outcome(
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     outcome: Outcome,
     *,
     policy: ExecutionPolicy = DEFAULT_POLICY,
     now: datetime | None = None,
-) -> DeliveryAttempt:
+) -> Delivery:
     """Apply an attempt's result, releasing the lease either way."""
     moment = now or datetime.now(UTC)
     delivery.leased_until = None
@@ -804,11 +876,11 @@ def record_delivery_outcome(
 def advance_checkpoint(
     db: Any,
     *,
-    checkpoint: PollingCheckpoint,
+    checkpoint: Checkpoint,
     cursor: dict[str, object],
     expected_version: int,
     now: datetime | None = None,
-) -> PollingCheckpoint:
+) -> Checkpoint:
     """Move a polling cursor, refusing a stale write.
 
     A CONDITIONAL UPDATE on `version`, not a Python comparison. Comparing in
@@ -819,11 +891,12 @@ def advance_checkpoint(
     from sqlalchemy import update
 
     moment = now or datetime.now(UTC)
+    held = checkpoints(scope_of(checkpoint))
     result = db.execute(
-        update(PollingCheckpoint)
+        update(held)
         .where(
-            PollingCheckpoint.id == checkpoint.id,
-            PollingCheckpoint.version == expected_version,
+            held.id == checkpoint.id,
+            held.version == expected_version,
         )
         .values(cursor_json=cursor, version=expected_version + 1, advanced_at=moment)
     )

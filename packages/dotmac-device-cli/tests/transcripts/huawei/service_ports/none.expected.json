@@ -1,0 +1,10 @@
+{
+  "result": {
+    "status": "ok",
+    "rows": []
+  },
+  "sent": [
+    "{command}\n"
+  ],
+  "final_state": "privileged"
+}

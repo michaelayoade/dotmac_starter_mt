@@ -47,7 +47,7 @@ def _evidence(
     scope, *, purpose="invoice_tax", rates=(None,), taxes=("7.50",), side=None
 ):
     if side is None:
-        side = "withholding" if purpose == "expected_withholding" else "output"
+        side = "withheld_from_us" if purpose == "expected_withholding" else "output"
     set_id = uuid4()
     components = tuple(
         TaxDeterminationComponentEvidenceV1(

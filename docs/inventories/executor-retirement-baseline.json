@@ -136,8 +136,8 @@
         },
         "script": {
           "active_executor": 1,
-          "non_production_executor": 7,
-          "not_an_executor": 5
+          "non_production_executor": 8,
+          "not_an_executor": 6
         },
         "workflow": {
           "non_production_executor": 9,
@@ -163,7 +163,7 @@
         "workflow",
         "script"
       ],
-      "inventory_digest": "sha256:4125a03a508516733247f228a5c4b37e72fbeb64de66c74af1d4dd1cfd3eb677",
+      "inventory_digest": "sha256:8fde69c5d6538768dd6ae77f6515e3ff792a13077b4fbbb40fe7f505e50ab459",
       "measured_from": "working tree",
       "retired_total": 0,
       "revision": "4568b79048b266af370a84ca0da96fcd573a0ec0",

@@ -2958,3 +2958,62 @@ first slice that consumes it, and none exists yet:
   version.
 - It does not add ECharts to `dotmac-ui`; that arrives with the first chart
   slice and its first adopter.
+
+### Amendment 2026-12-19: who owns brand resolution (Sub v2 stage 1b)
+
+ADR-0006 gives brand resolution to the kernel; the 19 August boundary gives
+precedence to Brand Profiles. Both stand, split by what each owns:
+
+- **The kernel owns the contract and the per-request read.**
+  `dotmac_kernel.brand_identity` defines `BrandIdentity`, `LegalIdentity` and the
+  `BrandSource` interface; `create_app` reads `ProductAssemblySpec.branding`,
+  validates it and keeps it on `app.state.brand_source`. `get_request_branding`
+  keeps its name and keys and asks that source. The kernel imports no module.
+- **The module holding the values owns precedence, locks and history.** For
+  Dotmac's apps that is Brand Profiles. Other modules call the kernel, never
+  Brand Profiles, so modules stay independent of each other.
+- With **no source set** the kernel behaves exactly as before (`brand.json`,
+  `BRAND_*`, the stored `ui_branding` value). With one set, those three are
+  ignored and the names (never values) of any still present are logged once. The
+  no-source path is not a bridge: no app uses both, and it is deleted in the first
+  kernel release after the reference app and ERP v2 have switched.
+- "Reseller" in this contract is a level inside a tenant. It is not the reseller
+  that resells the software to tenants.
+- Related contracts delivered with it: `ModuleManifest.settings_pages`
+  (`dotmac_kernel.settings_pages`), and `ModuleManifest.words` /
+  `column_catalogues` with the kernel setting domain `wording`
+  (`dotmac_kernel.wording`).
+
+#### Stage 1b review notes (2026-12-19)
+
+- A brand scope is a level **and** which one (`BrandScope("reseller", id)`).
+  `BrandSource.resolve` takes scopes, and `legal_identity` takes one scope, so two
+  resellers inside one tenant cannot be mistaken for each other. A source's
+  `defaults()` must carry a display name; a nameless default stops the start.
+- The `person` setting scope is written only in the kernel domain `personal`, and
+  `personal` is written only at the person scope. Person rows leave no change
+  history, and the settings screens, the settings admin API and settings pages
+  never list or accept `personal`. Isolation of a person's row from other people
+  is by the session's own person id; the database rule (row-level security) is
+  tenant-wide only. **Sensitive personal data needs a database rule per person
+  first**; until then the area holds layout choices (columns, sort, page size)
+  and nothing else.
+- A tenant's renamed words keep the `{placeholders}` of the default, may not give
+  two values of one list the same word, and a retired word id drops only itself
+  (reported), never the tenant's other renames.
+
+### Amendment 2026-12-19: figures are optional (Sub v2 shared UI foundation)
+
+The 2026-12-16 rule that every summary figure states a period and a comparison
+basis stands for **figures over a period** (a total, a rate, a trend). It is
+relaxed for one kind and only that kind:
+
+- A **live count** (how many records match a list's filters right now, for
+  example open tickets) is a figure with neither a period nor a comparison. It is
+  declared as a `FigureSpec` of kind `count` and reads the list's own reader, so
+  its number always equals the list it links to.
+- A figure of kind `amount`, or any figure over a period, keeps the rule: period,
+  unit and comparison basis are stated, and a declaration without them fails at
+  declaration.
+- **Figures are optional.** A list, a module or the home page with none is
+  complete; nothing requires one, and a person may switch each off.

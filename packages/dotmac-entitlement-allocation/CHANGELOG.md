@@ -1,5 +1,10 @@
 # Changelog — dotmac-entitlement-allocation
 
+## Unreleased — source marker `0.1.0a7+dev`, no version allocated
+
+- Actions and records of the change history have names (manifest `words`); the
+  kernel floor is the release that introduces them (`0.1.0a113`).
+
 ## Release state — read this before pinning
 
 **Five versions have been released:** `0.1.0a1` through `0.1.0a4`, then

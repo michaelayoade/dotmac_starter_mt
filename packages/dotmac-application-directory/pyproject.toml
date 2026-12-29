@@ -31,12 +31,8 @@ python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a56"
 sqlalchemy = "^2.0"
 
-# No `fastapi` and no `pydantic`: this module ships no routers. ADR-0021 puts
-# the launcher in the `dotmac_workspace` assembly (the portal is an assembly's
-# UI facet, not a domain module), so the web dependency belongs there and never
-# arrives here. `alembic` is likewise absent — unlike `dotmac-ticketing`, this
-# module imports nothing from it at runtime; its migration is loaded by the
-# consuming assembly's Alembic, which already has it.
+# For `screens`, the pages an application may compose.
+fastapi = ">=0.111,<0.141"
 
 [build-system]
 requires = ["poetry-core"]

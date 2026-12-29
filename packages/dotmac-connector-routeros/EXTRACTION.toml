@@ -1,0 +1,52 @@
+schema_version = 1
+package = "dotmac-connector-routeros"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+owner = "RouterOS transport for fixed reads and owned rows: TLS with a verified or pinned certificate, one change sent once and read back, and refusal of any router outside the installation's bound network targets before any I/O"
+contract = "Implement dotmac-integration SPI >=1.7,<2.0 for connector key routeros. REQUEST capabilities for system, interfaces, rate, sessions, neighbours, rows, address search and the sealed configuration export; PROVISION capabilities router.block.change.v1, router.row.change.v1 and router.session.end.v1. A row without the configured owner mark is never changed. Own no table, queue, retry, device list or business decision, and expose no command text."
+source_repositories = ["dotmac_sub", "dotmac_erp", "dotmac_starter_mt"]
+source_revisions = [
+  "dotmac_sub:7bd1db385ffb7a1fc40be94cc8986f38dce5c079",
+  "dotmac_starter_mt:a1ff4c904b62714b0112e74b5d0a44f72b678855",
+  "dotmac_erp:ed49df940601f7a7fea56efa3c70e3be1496ab5f",
+]
+source_paths = [
+  "dotmac_sub:app/services/nas/_mikrotik.py",
+  "dotmac_sub:app/services/nas/_mikrotik_vlan.py",
+  "dotmac_sub:app/services/router_management/sot_policy.py",
+  "dotmac_sub:app/services/router_management/config_export.py",
+]
+preserved_tests = [
+  "dotmac_starter_mt:packages/dotmac-connector-routeros/tests/test_changes_and_reads.py",
+  "dotmac_starter_mt:packages/dotmac-connector-routeros/tests/test_certificates.py",
+  "dotmac_starter_mt:tests/architecture/test_device_connector_boundary.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_sub", "dotmac_integrator"]
+inventory_evidence = [
+  "docs/inventories/device-connector-sources.md",
+]
+first_cutover = "After the integration engine can run REQUEST reads, Sub moves its router reads. This dossier authorizes none of that."
+shadow_and_drift = "Proof is the CHR run, then a preview against one router. No side-by-side sending."
+local_copy_retirement = "Sub deletes its RouterOS clients in the change that moves each caller."
+next_action = "Record each router's certificate fingerprint; release stays disabled."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "7bd1db385ffb7a1fc40be94cc8986f38dce5c079"
+evidence_paths = [
+  "app/services/nas/_mikrotik.py",
+  "app/services/nas/_mikrotik_vlan.py",
+  "app/services/router_management/sot_policy.py",
+  "app/services/router_management/config_export.py",
+]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "ed49df940601f7a7fea56efa3c70e3be1496ab5f"
+evidence_paths = ["pyproject.toml"]

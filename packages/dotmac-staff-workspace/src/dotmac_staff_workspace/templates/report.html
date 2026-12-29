@@ -1,0 +1,33 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/metric_card.html" import metric_card %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, select_field, form_actions %}
+{% block admin_content %}
+{% call page_frame(title) %}
+<form class="dmui-form" method="get" action="{{ address }}">
+{% for c in controls %}{% if c.options %}{{ select_field(c.name, c.label, c.options, value=c.value, blank_label=words.all) }}{% else %}{{ text_field(c.name, c.label, value=c.value) }}{% endif %}{% endfor %}
+{% if dated %}{{ text_field("from", words.period_from, value=params.get("from", ""), kind="date") }}{{ text_field("to", words.period_to, value=params.get("to", ""), kind="date") }}{% endif %}
+{{ form_actions(words.show) }}
+</form>
+{% if error %}<p class="dmui-notice" role="alert">{{ error }}</p>{% endif %}
+{% if result %}
+<div class="dmui-dashboard-grid">
+{{ metric_card(words.records, count) }}
+{% for t in totals %}{{ metric_card(t.label, t.value) }}{% endfor %}
+</div>
+{% call(row) data_table(result.columns, result.rows, label=title, empty_title=words.none) %}
+{% for cell in row %}{% call data_cell("end" if result.columns[loop.index0].align == "end" else "", label=result.columns[loop.index0].label) %}{% if cell.href %}<a class="dmui-entity-link" href="{{ cell.href }}">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}{% endcall %}{% endfor %}
+{% endcall %}
+{% if more %}<a class="dmui-button" href="{{ more }}">{{ words.next }}</a>{% endif %}
+{% if exports %}
+<form class="dmui-form" method="post" action="{{ address }}">
+{{ csrf_field(csrf_token) }}
+{% for name, value in params.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{{ select_field("format", words.format, [("csv", "CSV"), ("xlsx", "XLSX")], value="csv") }}
+{{ form_actions(words.export) }}
+</form>
+{% endif %}
+{% endif %}
+{% endcall %}
+{% endblock %}

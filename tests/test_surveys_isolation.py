@@ -153,9 +153,9 @@ def test_a_cross_tenant_invitation_reference_is_impossible(
             connection.execute(
                 text(
                     "INSERT INTO mod_surveys.survey_invitations "
-                    "(id, tenant_id, survey_id, recipient_ref, token, source_owner, "
+                    "(id, tenant_id, survey_id, recipient_ref, source_owner, "
                     "source_event_id, status) VALUES "
-                    "(:id, :tenant, :survey, 'customer-2', 'token-2', "
+                    "(:id, :tenant, :survey, 'customer-2', "
                     "'support.ticket_lifecycle', 'event-2', 'pending')"
                 ),
                 {"id": uuid.uuid4(), "tenant": tenant_b, "survey": survey_a},

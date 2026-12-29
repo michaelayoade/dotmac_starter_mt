@@ -1,0 +1,26 @@
+"""An expense claim where the company has switched the secondary approver off:
+one approver decides. A file of its own, for its own database. Written new, not
+run.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+from dotmac_kernel.testing.kind_conformance import World
+
+from tests.scenarios.people import Cast
+from tests.scenarios.test_expense_claim import _walk
+
+
+@pytest.fixture
+def cast(world: World, database: dict[str, str]) -> Iterator[Cast]:
+    made = Cast(world, database)
+    yield made
+    made.close()
+
+
+@pytest.mark.journey("E66")
+def test_with_the_secondary_approver_off(cast: Cast) -> None:
+    _walk(cast, secondary=False)

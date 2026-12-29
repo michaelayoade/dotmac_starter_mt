@@ -191,6 +191,16 @@ names (`operations.METRIC_NAMES`); it does not export them. There is no metrics
 client in this package, deliberately: the exporter belongs to the assembly, the
 same way the HTTP surface does.
 
+## Holding incoming calls: known limit
+
+Before an app holds outside calls (`held_calls.hold_call`), the clearing
+function (`held_calls.process_held_calls`) must run every minute: it records or
+refuses what is held and removes calls that are too old. The module declares that
+as its platform job `held_call_clearing`; the app selects the platform plane of
+`durable-timers` and runs its job runner, and adds no schedule of its own. How
+long an unchecked call is kept is the platform setting
+`integration/held_call.keep_hours` (24 hours unless set).
+
 ## Certifying a connector
 
 ```python

@@ -1,0 +1,31 @@
+{# Recycle bin. Context: columns, rows, query, meta, error. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/pagination.html" import pagination %}
+{% from "dotmac_ui/components/notice_banner.html" import notice_banner %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+
+{% block admin_content %}
+{% call page_frame("Recycle bin", actions=[{"label": "Settings", "href": surface_url('settings')}]) %}
+{% if error %}<div role="alert">{{ notice_banner(title=error) }}</div>{% endif %}
+{% call(row) data_table(columns, rows, label="Recycle bin", empty_title="The bin is empty") %}
+  {% call data_cell("title") %}{{ row.type }}{% endcall %}
+  {% call data_cell() %}<code>{{ row.record }}</code>{% if row.held %} {{ status_badge("On hold", "warning") }}{% endif %}{% endcall %}
+  {% call data_cell("end") %}{{ row.count }}{% endcall %}
+  {% call data_cell() %}{{ row.by }}{% endcall %}
+  {% call data_cell("nowrap") %}{{ row.deleted_at | local_datetime }}{% endcall %}
+  {% call data_cell("nowrap") %}{{ row.remove_after | local_datetime }}{% endcall %}
+  {% call data_cell("nowrap") %}
+    {% if row.available %}
+    <form method="post" action="{{ surface_url('restore', entry_id=row.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="dmui-button">Restore</button>
+    </form>
+    {% if not row.held %}<a class="dmui-button dmui-action dmui-action--negative" href="{{ surface_url('remove_form', entry_id=row.id) }}">Remove now</a>{% endif %}
+    {% endif %}
+  {% endcall %}
+{% endcall %}
+{{ pagination(meta, query, surface_url('list')) }}
+{% endcall %}
+{% endblock %}

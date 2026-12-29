@@ -106,6 +106,7 @@ from __future__ import annotations
 
 import dataclasses
 import ipaddress
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar, Token
 from typing import Final
@@ -130,6 +131,7 @@ __all__ = [
     "bind_actor",
     "current_evidence",
     "parse_trusted_proxy_networks",
+    "valid_request_id",
 ]
 
 #: A network the policy holds. The PUBLIC union, deliberately: ERP annotated
@@ -160,6 +162,15 @@ EVIDENCE_ACTOR_KINDS: Final[frozenset[str]] = frozenset(ACTOR_TYPES | {ANONYMOUS
 _KINDS_REQUIRING_AN_ID: Final[frozenset[str]] = frozenset(
     kind for kind in ACTOR_TYPES if kind != "system"
 )
+
+
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+
+
+def valid_request_id(value: str | None) -> str | None:
+    """`value` when it is a short plain id, otherwise None. An id is written to
+    logs, headers and job messages, so its length and characters are limited."""
+    return value if value and _REQUEST_ID.fullmatch(value) else None
 
 
 class TrustedProxyConfigurationError(ValueError):
@@ -342,7 +353,29 @@ def parse_trusted_proxy_networks(declaration: str) -> tuple[ProxyNetwork, ...]:
                 f"or remove it — declaring no proxy at all is valid and trusts "
                 f"none."
             ) from exc
+    _refuse_every_address(networks)
     return tuple(networks)
+
+
+def _refuse_every_address(networks: Sequence[ProxyNetwork]) -> None:
+    """Refuse entries that together trust every address of a family.
+
+    `0.0.0.0/0`, `::/0`, and ranges that add up to them (two `/1`s, or any
+    finer split): trusting every peer is no trust at all.
+    """
+    four = [n for n in networks if isinstance(n, ipaddress.IPv4Network)]
+    six = [n for n in networks if isinstance(n, ipaddress.IPv6Network)]
+    for merged in (
+        ipaddress.collapse_addresses(four),
+        ipaddress.collapse_addresses(six),
+    ):
+        if any(network.prefixlen == 0 for network in merged):
+            raise TrustedProxyConfigurationError(
+                "the trusted proxy entries together cover every address, so any "
+                "caller could state its own client address, scheme and host. "
+                "Declare the proxy's real address or network; for local use, "
+                "declare the local proxy's address."
+            )
 
 
 def _first_header_value(value: str | None) -> str | None:
@@ -385,6 +418,9 @@ class TrustedProxyPolicy:
     """
 
     networks: tuple[ProxyNetwork, ...] = ()
+
+    def __post_init__(self) -> None:
+        _refuse_every_address(self.networks)
 
     @classmethod
     def from_declaration(cls, declaration: str) -> TrustedProxyPolicy:
@@ -570,7 +606,7 @@ class RequestEvidenceContextV1:
         # An inbound correlation id is believed only from a trusted peer.
         # Otherwise any caller could choose the identity its own request is
         # logged under, and collide it with somebody else's deliberately.
-        inbound = headers.get("x-request-id") if trusted else None
+        inbound = valid_request_id(headers.get("x-request-id")) if trusted else None
         return RequestEvidence(
             request_id=inbound or str(uuid4()),
             # EXPLICIT anonymity. Never `if actor:` — declining to write is the

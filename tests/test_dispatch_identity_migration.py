@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
 from tests.test_migration_split_rehearsals import (
+    KERNEL_HEAD,
     _both_locations,
     _downgrade,
     _table_exists,
@@ -25,7 +26,7 @@ from tests.test_migration_split_rehearsals import (
 REVISION = "0032_communication_dispatches"
 #: The kernel head above it (K-6). `alembic_version` holds heads, not ancestors,
 #: so while 0034 is the head the live row to look for is 0034.
-HEAD = "0037_definer_search_path_pg_temp"
+HEAD = KERNEL_HEAD
 PREVIOUS = "0031_rate_limit_buckets"
 TABLE = "communication_dispatches"
 
@@ -64,7 +65,7 @@ def test_down_refuses_a_non_empty_table(scratch_db: str) -> None:  # noqa: F811
             )
     finally:
         eng.dispose()
-    with pytest.raises(Exception, match="refusing to drop non-empty"):
+    with pytest.raises(RuntimeError, match="refusing to drop non-empty"):
         _downgrade(scratch_db, PREVIOUS, version_locations=_both_locations())
     assert _table_exists(scratch_db, TABLE)
     assert HEAD in _versions(scratch_db)  # the whole downgrade rolled back

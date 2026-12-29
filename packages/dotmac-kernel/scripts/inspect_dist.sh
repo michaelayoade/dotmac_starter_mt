@@ -5,19 +5,21 @@
 # Fails the release build unless the freshly built dist/ is correct:
 #   1. twine metadata renders + is valid.
 #   2. Distribution name/version are exactly dotmac-kernel / <pyproject version>.
-#   3. Runtime deps are EXACTLY the six kernel deps; httpx appears ONLY under the
+#   3. Runtime deps are EXACTLY the seven kernel deps; httpx appears ONLY under the
 #      `testing` extra — no stray runtime dep (uvicorn/psycopg/python-multipart).
 #   4. Package data ships: templates/, static/ (incl. static/fonts/ and the
 #      COMPILED static/css/main.css — REQUIRED for a published web kernel),
 #      migrations/. The post-build source static tree must equal the wheel and
 #      sdist byte-for-byte in both directions. check-wheel-contents flags
 #      empties/dupes.
-#   5. Every .py under src/dotmac_kernel/ is IN the wheel and the sdist, and
+#   5. Every .py under src/dotmac_kernel/, and the module beside it
+#      (dotmac_commit_mark.py), is IN the wheel and the sdist, and
 #      nothing extra is: the artifact's importable module set equals the
 #      source's. Metadata, dep and package-data checks all pass on a wheel
 #      missing a module, which is how a merged capability gets read as shipped.
 #   6. Neither the assembly (app/) nor any secret/env file leaked into the wheel
-#      or sdist; the only top-level import package is dotmac_kernel.
+#      or sdist; the top-level imports are exactly dotmac_kernel and
+#      dotmac_commit_mark (a pytest plugin that must not import the package).
 #
 # Usage: inspect_dist.sh <dist-dir>
 #
@@ -62,7 +64,7 @@ reqs = w.requires_dist or []
 # Runtime deps = entries WITHOUT an extra marker.
 runtime = [r for r in reqs if "extra ==" not in r]
 runtime_names = {r.split()[0].split("[")[0].split(";")[0].strip().lower() for r in runtime}
-expected = {"fastapi", "sqlalchemy", "pydantic", "pydantic-settings", "jinja2", "argon2-cffi"}
+expected = {"anyio", "fastapi", "sqlalchemy", "pydantic", "pydantic-settings", "jinja2", "argon2-cffi"}
 assert runtime_names == expected, f"runtime dep drift: {runtime_names ^ expected} (got {runtime_names})"
 
 # httpx must appear ONLY behind the testing extra, never as a bare runtime dep.
@@ -107,9 +109,12 @@ PY
 #   W004 — Alembic version files (dotmac_kernel/migrations/versions/2026….py)
 #          start with a date and are NOT importable module paths BY DESIGN
 #          (Alembic loads them by file path, not import). Always expected.
+# --toplevel declares the two top-level names; any other, or a missing one,
+# fails (W201/W202).
 # (W002 duplicate-files is NOT ignored: the vendored font weights are now the
 # real distinct weights — guarded by tests/architecture/test_vendored_fonts.py.)
-"$PY" -m check_wheel_contents --ignore W004 "$WHEEL"
+"$PY" -m check_wheel_contents --ignore W004 \
+  --toplevel dotmac_kernel,dotmac_commit_mark.py "$WHEEL"
 
 echo "==> [5/6] Every source module reached the wheel and the sdist"
 # WHY THIS EXISTS, and it is not hypothetical. `dotmac_kernel.request_evidence`
@@ -130,6 +135,16 @@ src = pathlib.Path(os.environ["KERNEL_SRC"]).resolve()
 source = {p.relative_to(src).as_posix() for p in src.rglob("*.py")}
 if not source:
     sys.exit("FAIL: no .py under the kernel source; this gate would prove nothing")
+
+beside = "dotmac_commit_mark.py"
+if not (src.parent / beside).is_file():
+    sys.exit(f"FAIL: {beside} is absent beside {src}")
+for label, names, wanted in (
+    ("wheel", zipfile.ZipFile(os.environ["WHEEL"]).namelist(), beside),
+    ("sdist", tarfile.open(os.environ["SDIST"]).getnames(), f"/src/{beside}"),
+):
+    if not any(n == wanted or (label == "sdist" and n.endswith(wanted)) for n in names):
+        sys.exit(f"FAIL: {label} is missing {beside}")
 
 wheel = {
     n[len("dotmac_kernel/"):]
@@ -170,10 +185,11 @@ bad = [x for x in n if x.startswith("app/") or x.split("/")[0] == "app"
        or "id_rsa" in x or x.endswith((".pem", ".key"))]
 if bad:
     sys.exit("FORBIDDEN in wheel: " + ", ".join(bad))
-tops = {x.split("/")[0] for x in n if not x.startswith("dotmac_kernel") and "dist-info" not in x}
-if tops:
-    sys.exit("Unexpected top-level entries: " + ", ".join(sorted(tops)))
-print("    wheel: no app/ , no secrets, only dotmac_kernel top-level")
+tops = {x.split("/")[0] for x in n if "dist-info" not in x.split("/")[0]}
+declared = {"dotmac_kernel", "dotmac_commit_mark.py"}
+if tops != declared:
+    sys.exit(f"Top-level entries differ from {sorted(declared)}: {sorted(tops)}")
+print("    wheel: no app/ , no secrets, the declared top-level names only")
 PY
 # Same rule as the wheel check above, deliberately: this used to match a bare
 # `secret` anywhere in a path, so any legitimately named module — say

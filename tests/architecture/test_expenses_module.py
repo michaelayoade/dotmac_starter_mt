@@ -39,7 +39,23 @@ A2_TABLES = (
     "historical_claim_receipts",
     "claim_accounting_receipts",
 )
-EXPECTED_TABLES = A1_TABLES + A2_TABLES
+MONEY_TABLES = (
+    "expense_cash_advances",
+    "expense_advance_uses",
+    "expense_payee_accounts",
+)
+#: ex_0009 took out what ex_0001 made for expense requests.
+DROPPED_TABLES = ("expense_requests", "expense_request_lines")
+EXPECTED_TABLES = (
+    tuple(t for t in A1_TABLES if t not in DROPPED_TABLES) + A2_TABLES + MONEY_TABLES
+)
+
+
+def test_dropping_the_request_tables_refuses_kept_rows() -> None:
+    source = (MIGRATION.parent / "ex_0009_no_requests.py").read_text(encoding="utf-8")
+    refusal = source.index("RAISE EXCEPTION")
+    assert refusal < source.index("DROP TABLE")
+    assert source.index("NO FORCE ROW LEVEL SECURITY") < refusal
 
 
 def test_manifest_allocates_one_tenant_only_lineage() -> None:
@@ -57,6 +73,8 @@ def test_manifest_allocates_one_tenant_only_lineage() -> None:
         "module_database_roles.v1",
         "party_person_catalog.v1",
         "idempotency_ledger.v1",
+        "tenant_settings.v1",
+        "tenant_audit_log.v1",
     )
 
 
@@ -134,7 +152,22 @@ def test_claim_liability_revision_is_additive_and_secured() -> None:
 
 
 @pytest.mark.parametrize(
-    "filename", ["service.py", "liability.py", "consequences.py", "settings.py"]
+    "filename",
+    [
+        "approval.py",
+        "service.py",
+        "liability.py",
+        "consequences.py",
+        "settings.py",
+        "money.py",
+        "money_settings.py",
+        "booking_claims.py",
+        "advance_approval.py",
+        "inbox.py",
+        "definitions.py",
+        "record_buttons.py",
+        "web.py",
+    ],
 )
 def test_owner_has_no_transaction_or_sibling_module_authority(filename: str) -> None:
     source = (SOURCE / filename).read_text(encoding="utf-8")
@@ -152,7 +185,15 @@ def test_owner_has_no_transaction_or_sibling_module_authority(filename: str) -> 
         name
         for name in imported_roots
         if name.startswith("dotmac_")
-        and name not in {"dotmac_kernel", "dotmac_expenses"}
+        # The named edges (ADR-0024 section 16).
+        and name
+        not in {
+            "dotmac_kernel",
+            "dotmac_expenses",
+            "dotmac_approvals",
+            "dotmac_files",
+            "dotmac_numbering",
+        }
     }
 
 

@@ -1,0 +1,63 @@
+{% extends "portal_signin/_document.html" %}
+{% block title %}My devices · {{ brand.name if brand and brand.name else "Portal" }}{% endblock %}
+{% block content %}
+{% macro post(action, label, extra="") %}
+<form class="dmui-login__form" method="post" action="{{ account_url }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="action" value="{{ action }}">
+{{ caller() if caller else "" }}
+<button class="dmui-login__button" type="submit">{{ label }}</button>
+</form>
+{% endmacro %}
+<p><a href="{{ home_url }}">Home</a></p>
+{% if error %}<p class="dmui-login__error" role="alert">{{ error }}</p>{% endif %}
+{% if codes %}
+<p class="dmui-login__label">Recovery codes, shown once</p>
+<ul>{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+{% endif %}
+<h2>Devices</h2>
+<ul>
+{% for device in devices %}
+<li>{{ device.user_agent or "Unknown browser" }} · {{ device.last_seen_at.strftime("%Y-%m-%d %H:%M") }}
+{% if device.id|string == here %}<span>This device</span>{% else %}
+{% call post("end", "Sign out") %}<input type="hidden" name="session" value="{{ device.id }}">{% endcall %}
+{% endif %}</li>
+{% endfor %}
+</ul>
+{{ post("end_others", "Sign out all other devices") }}
+<h2>Second sign-in step</h2>
+{% if secret %}
+<p><code>{{ secret }}</code></p>
+{% call post("confirm", "Turn on") %}<label class="dmui-login__label" for="code">Code</label>
+<input class="dmui-login__input" type="text" id="code" name="code" required autocomplete="one-time-code">
+<label class="dmui-login__label" for="enrolment_code">Code from your e-mail or from us</label>
+<input class="dmui-login__input" type="text" id="enrolment_code" name="enrolment_code" required autocomplete="off">{% endcall %}
+{% elif not enrolled %}
+{% call post("enrol", "Set up") %}<label class="dmui-login__label" for="password">Password</label>
+<input class="dmui-login__input" type="password" id="password" name="password" required autocomplete="current-password">{% endcall %}
+{% elif not compulsory %}
+{% call post("off", "Turn off") %}<label class="dmui-login__label" for="off-code">Code</label>
+<input class="dmui-login__input" type="text" id="off-code" name="code" required autocomplete="one-time-code">{% endcall %}
+{% else %}<p>On</p>{% endif %}
+{% if confirms %}
+<h2>Your e-mail and phone</h2>
+{% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+{% if sent %}
+{% call post("address_code", "Confirm") %}<input type="hidden" name="sent" value="{{ sent }}">
+<label class="dmui-login__label" for="address-code">Code</label>
+<input class="dmui-login__input" type="text" id="address-code" name="code" required autocomplete="one-time-code">{% endcall %}
+{% endif %}
+{% call post("address_send", "Send me a code") %}<label class="dmui-login__label" for="channel">Kind</label>
+<select class="dmui-login__input" id="channel" name="channel"><option value="email">E-mail</option><option value="phone">Phone</option></select>
+<label class="dmui-login__label" for="address">Address or number</label>
+<input class="dmui-login__input" type="text" id="address" name="address" required maxlength="320">
+<label class="dmui-login__label" for="address-password">Password</label>
+<input class="dmui-login__input" type="password" id="address-password" name="password" autocomplete="current-password">
+{% if enrolled %}<label class="dmui-login__label" for="address-step">Or a code of the second step</label>
+<input class="dmui-login__input" type="text" id="address-step" name="code" autocomplete="one-time-code">{% endif %}{% endcall %}
+{% endif %}
+<form class="dmui-login__form" method="post" action="{{ logout_url }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button class="dmui-login__button" type="submit">Sign out</button>
+</form>
+{% endblock %}

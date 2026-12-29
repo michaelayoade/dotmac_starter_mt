@@ -16,8 +16,10 @@ from pathlib import Path
 import pytest
 from dotmac_documents import CreateLibrary, create_library
 from dotmac_documents.manifest import module as documents_module
+from dotmac_files import versions_dir as files_versions
 from dotmac_kernel.migrations.catalog import audit_live_schemas
 from dotmac_kernel.namespaces import NamespaceRegistry
+from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from dotmac_records import (
     CutoffRule,
     DefineRetentionScheduleVersion,
@@ -81,7 +83,11 @@ def migrated_scratch(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, str
         cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
         cfg.set_main_option(
             "version_locations",
-            f"{KERNEL_VERSIONS} {DOCUMENTS_VERSIONS} {RECORDS_VERSIONS}",
+            f"{KERNEL_VERSIONS} {DOCUMENTS_VERSIONS} {RECORDS_VERSIONS} "
+            f"{files_versions()}",
+        )
+        cfg.attributes["module_plane_selections"] = (
+            ModulePlaneSelection(module="files", planes=(ModulePlane.TENANT,)),
         )
         monkeypatch.setenv("MIGRATION_DATABASE_URL", admin_url)
         command.upgrade(cfg, "heads")

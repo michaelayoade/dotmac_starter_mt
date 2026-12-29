@@ -208,3 +208,45 @@ the prohibition on references that the kernel resolves.
   (a2 transit identities section).
 - Gate 2 exit list: E8 (transit ceremony and identity pinning) and E13
   (issuance); this amendment merges before E13.
+
+## Amendment 2 — 2026-12-22 (one main key per application; the sealed form)
+
+**Status of this amendment:** Proposed in this change and accepted on merge.
+Agreed by the owner on 2026-12-22 for LOCAL versions. Live servers are unchanged
+until a tested move is approved; until then the text it amends still describes
+them.
+
+- **One main key per application**, kept outside the database. The settings key
+  and a sealing key pair are derived from it (HKDF-SHA256). Web and worker read
+  derived files only; the main key is mounted in no container.
+  `dotmac-app-key` creates, copies, replaces and checks it, and prints none.
+- **Start check.** A web or worker process with a missing or wrong key refuses
+  to start and names the key id (`app_keys.start_check`, kernel migration
+  `0042_app_key_check`, which stores no key material). There is no degraded
+  start.
+- **Sealed form.** Provider credentials are sealed with HPKE (RFC 9180) to the
+  public half, bound to organisation, connection, name, allowed hosts, port and
+  encryption mode, and authenticated under a key only the key files hold. A web
+  process can write one and cannot read it back. An unreadable one is an error,
+  never a default. The choice is written in `settings_crypto`.
+- **Secret settings** under the app key are authenticated encryption bound to
+  organisation, scope, domain and setting name. Stored text typed by a user is
+  refused.
+- **The key's life.** `rewrite` and `retire` need a copy that was written and
+  opened again. A retired key stays in every later copy until no kept backup's
+  manifest (`app_key_ids`) names it. Key files name their app and installation.
+  Rotation is done with web and workers stopped, and the database refuses a
+  write under a key that is not active. A key lost with no copy has one exit,
+  `reset-lost`: it empties what only that key could read, names each secret,
+  and is audited.
+- **Start-up keys** an application must keep (for example the keys that protect
+  stored customer passwords) are stored encrypted under the main key, opened
+  once at start and held in memory.
+- **"Held, not fetched" stands.** Nothing here reads a network store, and the
+  product seams (`SecretSource`, `KeyProvider`) remain. Keys supplied by them or
+  by the environment keep decrypting and are rewritten onto the app key.
+
+**Limits.** This does not protect against root on the server, changed code in
+the image, or a broken-into web process, which holds what it needs to write
+values. Values still under an environment key are not bound to their row until
+`rewrite`.

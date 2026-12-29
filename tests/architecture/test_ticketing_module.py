@@ -37,6 +37,12 @@ MIGRATION_SQL = (MIGRATIONS / "tk_0001_tickets.py").read_text(encoding="utf-8")
 #: PostgreSQL receives it rather than the way `ruff format` happened to wrap it.
 MIGRATION_STATEMENTS = re.sub(r"\s+", " ", re.sub(r'"\s*\n\s*"', "", MIGRATION_SQL))
 
+#: The ticket-core revision adds the history tables; its statements, same way.
+CORE_MIGRATION_SQL = (MIGRATIONS / "tk_0002_ticket_core.py").read_text(encoding="utf-8")
+CORE_STATEMENTS = re.sub(r"\s+", " ", re.sub(r'"\s*\n\s*"', "", CORE_MIGRATION_SQL))
+#: Tables the first revision creates; the history tables come from the second.
+_FIRST_REVISION_PLATFORM = ("platform_tickets", "platform_ticket_comments")
+
 _TENANT_MODELS = (models.TenantTicket, models.TenantTicketComment)
 _PLATFORM_MODELS = (models.PlatformTicket, models.PlatformTicketComment)
 
@@ -156,10 +162,27 @@ def test_the_manifest_declares_only_tables_this_module_creates() -> None:
     make the live-catalog gate assert ownership of a table this module never
     creates — wrong in the direction that hides a real problem.
     """
-    assert set(module.tables) == {"tickets", "ticket_comments"}
+    assert set(module.tables) == {
+        "tickets",
+        "ticket_comments",
+        "ticket_changes",
+        "ticket_categories",
+        "ticket_category_hours",
+        "ticket_complaint_classes",
+        "ticket_facts",
+        "ticket_category_links",
+        "ticket_reasons",
+        "ticket_settings",
+        "ticket_people",
+        "ticket_links",
+        "ticket_relations",
+        "ticket_mentions",
+        "ticket_confirmations",
+    }
     assert set(module.platform_tables) == {
         "platform_tickets",
         "platform_ticket_comments",
+        "platform_ticket_changes",
     }
 
 
@@ -308,23 +331,40 @@ def test_the_migration_grants_the_platform_plane_and_revokes_the_tenant_role() -
     RLS policy, and reads just as safe — so this is the platform-side equivalent
     of the FORCE-RLS assertion above, not a nice-to-have.
     """
+    assert set(_FIRST_REVISION_PLATFORM) | {"platform_ticket_changes"} == set(
+        models.PLATFORM_TABLES
+    )
     for table in models.PLATFORM_TABLES:
-        assert f"REVOKE ALL ON mod_tkt.{table} FROM app_user;" in MIGRATION_STATEMENTS
+        statements = (
+            MIGRATION_STATEMENTS
+            if table in _FIRST_REVISION_PLATFORM
+            else CORE_STATEMENTS
+        )
+        assert f"REVOKE ALL ON mod_tkt.{table} FROM app_user;" in statements
+    for table in _FIRST_REVISION_PLATFORM:
         for role in ("platform_api", "app_admin"):
             assert (
                 f"GRANT SELECT, INSERT, UPDATE, DELETE ON mod_tkt.{table} "
                 f"TO {role};" in MIGRATION_STATEMENTS
             ), f"{table} is not granted to {role}"
+    # The history is append-only: the platform role may read and insert only.
+    assert (
+        "GRANT SELECT, INSERT ON mod_tkt.platform_ticket_changes TO platform_api;"
+        in CORE_STATEMENTS
+    )
+    assert (
+        "REVOKE UPDATE, DELETE ON mod_tkt.platform_ticket_changes FROM platform_api;"
+        in CORE_STATEMENTS
+    )
 
 
 def test_the_migration_puts_no_rls_on_the_platform_plane() -> None:
     """A policy there could only deny everything or nothing — it has no tenant
     column to test — so its presence would mean the plane was misunderstood."""
     for table in models.PLATFORM_TABLES:
-        assert f"ALTER TABLE mod_tkt.{table} ENABLE ROW LEVEL SECURITY" not in (
-            MIGRATION_SQL
-        )
-        assert f"{table}_tenant_isolation" not in MIGRATION_SQL
+        for sql in (MIGRATION_SQL, CORE_MIGRATION_SQL):
+            assert f"ALTER TABLE mod_tkt.{table} ENABLE ROW LEVEL SECURITY" not in sql
+            assert f"{table}_tenant_isolation" not in sql
 
 
 # ── The migration ────────────────────────────────────────────────────────────
@@ -332,7 +372,33 @@ def test_the_migration_puts_no_rls_on_the_platform_plane() -> None:
 
 def test_the_lineage_has_exactly_one_root_and_it_is_ours() -> None:
     revisions = sorted(p.name for p in MIGRATIONS.glob("tk_*.py"))
-    assert revisions == ["tk_0001_tickets.py"]
+    assert revisions == [
+        "tk_0001_tickets.py",
+        "tk_0002_ticket_core.py",
+        "tk_0003_idempotency_ledger.py",
+        "tk_0006_categories.py",
+        "tk_0007_reasons_settings.py",
+        "tk_0008_people_links_relations.py",
+        "tk_0009_conversation.py",
+        "tk_0010_confirmations.py",
+        "tk_0011_close_count.py",
+        "tk_0012_quiet_numbers_settled.py",
+        "tk_0013_settled_never_deleted.py",
+        "tk_0014_priority_team_source.py",
+        "tk_0015_recycle_bin.py",
+        "tk_0016_record_removal.py",
+        "tk_0017_tenant_settings.py",
+        "tk_0018_customer_and_status.py",
+    ]
+    # tk_0004 (kernel audit table) and tk_0005 (outbox) were unpublished and are
+    # gone: the application's recorder port writes both in the caller's save.
+    # Their numbers are retired, not reused.
+    roots = [
+        name
+        for name in revisions
+        if "down_revision = None" in (MIGRATIONS / name).read_text(encoding="utf-8")
+    ]
+    assert roots == ["tk_0001_tickets.py"]
 
 
 def test_the_migration_orders_after_the_kernel_by_depends_on() -> None:
@@ -508,9 +574,9 @@ def test_dunder_version_matches_the_distribution_and_manifest() -> None:
         f"dotmac_ticketing.__version__ is {dotmac_ticketing.__version__!r} but "
         f"the distribution declares {declared!r}"
     )
-    assert (
-        module.version == declared
-    ), f"manifest version {module.version!r} != distribution {declared!r}"
+    assert module.version == declared, (
+        f"manifest version {module.version!r} != distribution {declared!r}"
+    )
 
 
 def test_the_lineage_builds_only_the_planes_the_assembly_selected() -> None:

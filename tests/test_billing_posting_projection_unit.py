@@ -14,7 +14,6 @@ from decimal import Decimal as D
 from uuid import UUID, uuid4
 
 import pytest
-from dotmac_billing import posting_catalogue as cat
 from dotmac_billing import posting_vat as vat
 from dotmac_billing import service
 from dotmac_billing.posting_contract import (
@@ -36,8 +35,10 @@ from dotmac_billing.posting_projection import (
     VarianceView,
     VatState,
     WithholdingView,
+    carried_before,
     project,
 )
+from dotmac_posting_contracts import billing as cat
 
 VAT = vat.TaxKey(cat.TREATMENT_CODE, "VAT7.5")
 ISSUED = date(2026, 12, 1)
@@ -55,6 +56,9 @@ class Fake:
 
     def vat_state(self, document_id, *, open_amount=None, settling=D(0)):
         return VatState(self.docs.get(document_id))
+
+    def passed_on(self, settlement_id):
+        return False
 
     def cash_key(self, settlement_id):
         return (cat.SOURCE, "paystack")
@@ -234,6 +238,44 @@ def test_credit_note_debits_unsettled_tax_and_closes_out():
     }  # the INVOICE's date
     assert _by_role(proj, "output_tax_unsettled") == [(keys, 750)]
     assert sum(ln.amount for ln in proj.lines) == 0
+
+
+def test_an_asset_sale_and_its_credit_note_are_never_revenue():
+    fake = Fake()
+    doc_id, credit_id = uuid4(), uuid4()
+    sold = ((cat.ASSET_SALE, D("90.00"), D("10.00")),)
+    fake.plans[doc_id] = DocPlan(
+        doc_id, "invoice", ISSUED, D("97.50"), None, sold, {VAT: (D("7.50"), None)}
+    )
+    proj = project(
+        _view(
+            "invoice_issued", effects=[("receivable", D("97.50"))], document_id=doc_id
+        ),
+        fake,
+    )
+    # the discount is off the one line: nothing on revenue or sales_discount
+    assert _by_role(proj, cat.ASSET_SALE) == [({}, -9000)]
+    assert not _by_role(proj, "revenue") and not _by_role(proj, "sales_discount")
+    _issue_state(fake, doc_id)
+    fake.plans[credit_id] = DocPlan(
+        credit_id,
+        "credit_note",
+        ISSUED,
+        D("97.50"),
+        doc_id,
+        (),
+        {VAT: (D("7.50"), None)},
+    )
+    proj = project(
+        _view(
+            "credit_note_issued",
+            effects=[("receivable", D("-97.50"))],
+            document_id=credit_id,
+        ),
+        fake,
+    )
+    assert _by_role(proj, cat.ASSET_SALE) == [({}, 9000)]
+    assert not _by_role(proj, "revenue")
 
 
 def test_credit_against_a_document_with_no_revenue_class_is_unclassified():
@@ -602,11 +644,10 @@ def test_catalogue_obeys_the_published_rules():
     wht = roles["withholding_receivable"]
     assert wht["allowed_classes"] == ["ASSET"] and not wht["wildcard_allowed"]
     assert wht["mapping_keys"] == ["tax_code_id"]
-    assert cat.catalogue_digest() == cat.catalogue_digest()
 
 
 def test_every_role_the_projection_emits_is_declared():
-    declared = cat.declared_roles()
+    declared = {role["role"] for role in cat.catalogue_data()["roles"]}
     fake = Fake()
     doc_id = _invoice(fake)
     emitted = set()
@@ -965,3 +1006,83 @@ def test_reverse_uncloseout_refuses_unproven_or_inconsistent_credit(damage):
     with pytest.raises(ProjectionRefused) as refused:
         project(_view("reversal", reverses_fact_id=fact_id), fake)
     assert refused.value.code == "vat_invariant"
+
+
+def _credited(fake, *, sold, total, **corrects):
+    """An invoice of ``sold`` (class, net, discount) and a credit note of
+    ``total`` against it, without tax; what the note books."""
+    invoice, note = uuid4(), uuid4()
+    owed = sum((net for _, net, _d in sold), D("0"))
+    fake.plans[invoice] = DocPlan(invoice, "invoice", ISSUED, owed, None, sold, {})
+    fake.plans[note] = DocPlan(
+        note, "credit_note", ISSUED, total, invoice, (), {}, **corrects
+    )
+    return project(
+        _view(
+            "credit_note_issued",
+            effects=[("receivable", -total)],
+            document_id=note,
+        ),
+        fake,
+    )
+
+
+def test_a_credit_of_one_line_books_to_that_lines_class_only():
+    sold = (("internet", D("100.00"), D("0")), (cat.ASSET_SALE, D("900.00"), D("0")))
+    proj = _credited(
+        Fake(),
+        sold=sold,
+        total=D("100.00"),
+        credits_line=True,
+        credited_class="internet",
+    )
+    # before: 10.00 off internet and 90.00 off the sale account
+    assert _by_role(proj, "revenue") == [({"revenue_class": "internet"}, 10000)]
+    assert not _by_role(proj, cat.ASSET_SALE)
+
+
+def test_a_whole_credit_of_a_discounted_line_is_weighed_by_net():
+    sold = (("internet", D("100.00"), D("0")), (cat.ASSET_SALE, D("90.00"), D("10")))
+    proj = _credited(Fake(), sold=sold, total=D("190.00"))
+    # before: 95.00 and 95.00
+    assert _by_role(proj, "revenue") == [({"revenue_class": "internet"}, 10000)]
+    assert _by_role(proj, cat.ASSET_SALE) == [({}, 9000)]
+
+
+def test_the_rest_after_a_line_credit_is_what_still_stands():
+    sold = (("internet", D("100.00"), D("0")), (cat.ASSET_SALE, D("90.00"), D("10")))
+    proj = _credited(
+        Fake(),
+        sold=sold,
+        total=D("90.00"),
+        carried=(("internet", D("0")), (cat.ASSET_SALE, D("90.00"))),
+    )
+    assert not _by_role(proj, "revenue")
+    assert _by_role(proj, cat.ASSET_SALE) == [({}, 9000)]
+
+
+def _held():
+    return {"internet": D("100.00"), cat.ASSET_SALE: D("900.00")}
+
+
+def test_a_line_credit_after_a_whole_one_takes_only_what_the_line_has() -> None:
+    held = carried_before(_held(), [("a", False, D("500.00"), set())], 2)
+    assert held == {"internet": D("50.00"), cat.ASSET_SALE: D("450.00")}
+    held = carried_before(held, [("b", False, D("100.00"), {"internet"})], 2)
+    assert held == {"internet": D("0.00"), cat.ASSET_SALE: D("400.00")}
+    held = carried_before(held, [("c", False, D("400.00"), set())], 2)
+    assert set(held.values()) == {D("0.00")}
+
+
+def test_a_voided_note_gives_back_what_it_took_when_it_was_made() -> None:
+    held = carried_before(
+        _held(),
+        [
+            ("a", False, D("100.00"), {"internet"}),
+            ("b", False, D("900.00"), set()),
+            ("a", True, D("100.00"), {"internet"}),
+            ("c", False, D("100.00"), set()),
+        ],
+        2,
+    )
+    assert set(held.values()) == {D("0.00")}

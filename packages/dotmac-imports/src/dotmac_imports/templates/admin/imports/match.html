@@ -1,0 +1,22 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/match_names.html" import match_names %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, select_field, text_field, form_actions, field_message %}
+{% block admin_content %}
+{% call page_frame(title, back_href=back, back_label="Back") %}
+{% if error %}{{ field_message("columns", error) }}{% endif %}
+<form class="dmui-form" method="post" action="{{ action }}">
+{{ csrf_field(csrf_token) }}
+{{ match_names("m", pairs, options, words) }}
+{% if ask %}{{ select_field("apostrophe", "Exported from this system?", [("yes", "Yes"), ("no", "No")], blank_label="Choose", required=true) }}{% endif %}
+{% if may_keep %}{{ text_field("keep_as", "Keep as a layout named") }}{% endif %}
+{{ form_actions("Check file", cancel_href=back) }}
+</form>
+{% set columns = [] %}
+{% for h in headings %}{% set _ = columns.append({"key": h, "label": h}) %}{% endfor %}
+{% call(row) data_table(columns, sample, label="First rows", empty_title="No rows") %}
+  {% for h in headings %}{% call data_cell("", h) %}{{ row.get(h, "") }}{% endcall %}{% endfor %}
+{% endcall %}
+{% endcall %}
+{% endblock %}
