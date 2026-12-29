@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
@@ -71,6 +71,9 @@ class SettlePolicyV1:
     version: str
     accepted_confirmation_sources: frozenset[str] = DEFAULT_ACCEPTED_SOURCES
     deposit_application: DepositApplication = DepositApplication.OLDEST_DUE_FIRST
+    #: False: money of another amount than the intent asked is taken in and
+    #: left unused; no invoice is paid with it by this step.
+    differing_amount_pays: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -412,6 +415,13 @@ class RatedChargeV1:
     due_at: datetime
     period_starts_at: datetime | None = None
     period_ends_at: datetime | None = None
+    #: Paid days after ``period_ends_at`` that the source moved on (a pause).
+    days_moved: int = 0
+    #: The period given is the period, however late it is paid, and ``total``
+    #: is owed whole: the service ran in it.
+    period_fixed: bool = False
+    #: The sold line this is the first bill of: it may take that order's money.
+    sale_line: UUID | None = None
 
 
 class RatedChargeSource(Protocol):
@@ -445,6 +455,16 @@ class RatedChargeSource(Protocol):
         key: RatedChargeKeyV1,
         issue_at: datetime,
     ) -> Any: ...
+
+
+@runtime_checkable
+class DatedChargeSource(Protocol):
+    """A charge source that also says a charge's dates and bare price, without
+    working out tax: ``total`` of what it gives is never an amount due."""
+
+    def dated(
+        self, db: Session, *, scope: TenantScope, key: RatedChargeKeyV1
+    ) -> RatedChargeV1 | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,16 +647,16 @@ class FundedChargeStepFailed(Exception):
 
 
 __all__ = [
-    "AccountCreditChangedV1",
-    "AccountTermsChangedV1",
     "DEFAULT_ACCEPTED_SOURCES",
     "FUNDED_CHARGE_DEFINITION_VERSION",
     "FUNDED_CHARGE_INSERT_STATES",
     "FUNDED_CHARGE_TRANSITIONS",
     "SETTLE_DEFINITION_VERSION",
-    "WITHHOLDING_SOURCE",
     "SETTLE_INSERT_STATES",
     "SETTLE_TRANSITIONS",
+    "WITHHOLDING_SOURCE",
+    "AccountCreditChangedV1",
+    "AccountTermsChangedV1",
     "CreditRecheckOutcomeV1",
     "DepositApplication",
     "FundedChargeCursorV1",
@@ -651,8 +671,6 @@ __all__ = [
     "RatedChargeKeyV1",
     "RatedChargeSource",
     "RatedChargeV1",
-    "SettledFundsV1",
-    "StartFundedChargeV1",
     "SettleAttentionCursorV1",
     "SettleConfirmationV1",
     "SettleInstanceV1",
@@ -663,8 +681,10 @@ __all__ = [
     "SettleRefused",
     "SettleState",
     "SettleWithholdingV1",
+    "SettledFundsV1",
     "SettlementTargetResolver",
     "SettlementTargetV1",
+    "StartFundedChargeV1",
     "funded_charge_transition_allowed",
     "settle_transition_allowed",
 ]

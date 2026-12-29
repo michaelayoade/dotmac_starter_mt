@@ -7,9 +7,11 @@ from dotmac_kernel.prerequisites import (
     TENANT_SCOPE_CATALOG_V1,
 )
 
+from dotmac_analytics import record_kinds as _record_kinds
 from dotmac_analytics.models import TENANT_TABLES
 
 module = ModuleManifest(
+    permissions=_record_kinds.RIGHTS,
     code="analytics",
     version="0.1.0a1",
     core=False,

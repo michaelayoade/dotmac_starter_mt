@@ -1,8 +1,8 @@
 """Series configuration, per-period counters, receipts and repair evidence.
 
-Eight tables, four per plane. Both planes are DECLARED (ADR-0023): a tenant
-allocates its own document series, and the control plane allocates vendor-side
-series no tenant may read.
+The later formats of a series, collision domains and claims have tables of their
+own. Both planes are DECLARED (ADR-0023): a tenant allocates its own document
+series, and the control plane allocates vendor-side series no tenant may read.
 
 ## Why the counter is per PERIOD, not per series
 
@@ -43,6 +43,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -74,17 +75,8 @@ RESET_POLICIES: tuple[str, ...] = ("never", "yearly", "monthly")
 NO_PERIOD: str = "*"
 
 
-class _SeriesColumns:
-    """Configuration. Supplied by the installing product, never resolved here.
-
-    Note what is absent: `next_value` and `current_period`. Counter state lives
-    on the per-period counter row, so reconfiguring a series cannot move a
-    counter and advancing a counter cannot reconfigure a series.
-    """
-
-    @declared_attr
-    def series_code(cls) -> Mapped[str]:
-        return mapped_column(String(80), nullable=False)
+class _LookColumns:
+    """How a number looks, when its counter restarts and where that begins."""
 
     @declared_attr
     def prefix(cls) -> Mapped[str]:
@@ -115,12 +107,30 @@ class _SeriesColumns:
         return mapped_column(Integer, nullable=False, default=0)
 
     @declared_attr
+    def join_year_month(cls) -> Mapped[int]:
+        """Year and month written together, ``202612``."""
+        return mapped_column(Integer, nullable=False, default=0, server_default="0")
+
+    @declared_attr
     def reset_policy(cls) -> Mapped[str]:
         return mapped_column(String(16), nullable=False, default="never")
 
     @declared_attr
     def start_value(cls) -> Mapped[int]:
         return mapped_column(BigInteger, nullable=False, default=1)
+
+
+class _SeriesColumns(_LookColumns):
+    """Configuration. Supplied by the installing product, never resolved here.
+
+    Note what is absent: `next_value` and `current_period`. Counter state lives
+    on the per-period counter row, so reconfiguring a series cannot move a
+    counter and advancing a counter cannot reconfigure a series.
+    """
+
+    @declared_attr
+    def series_code(cls) -> Mapped[str]:
+        return mapped_column(String(80), nullable=False)
 
     @declared_attr
     def strict_identity(cls) -> Mapped[bool]:
@@ -147,6 +157,11 @@ class _CounterColumns:
     @declared_attr
     def next_value(cls) -> Mapped[int]:
         return mapped_column(BigInteger, nullable=False)
+
+    #: The restore this counter has moved past (``restore.past_restore``).
+    @declared_attr
+    def restored_for(cls) -> Mapped[str | None]:
+        return mapped_column(String(64))
 
 
 class _ReceiptColumns:
@@ -233,9 +248,54 @@ class _RepairColumns:
     def repaired_by(cls) -> Mapped[str]:
         return mapped_column(String(255), nullable=False)
 
+    #: The person's name when they did it. Empty for the allocator's own moves.
+    @declared_attr
+    def repaired_by_name(cls) -> Mapped[str | None]:
+        return mapped_column(String(255))
+
     #: Server-populated, for the same reason as `allocated_at`.
     @declared_attr
     def repaired_at(cls) -> Mapped[datetime]:
+        return mapped_column(
+            DateTime(timezone=True), nullable=False, server_default=func.now()
+        )
+
+
+class _FormatColumns(_LookColumns):
+    """One later format of a series, or the withdrawal of one. Append-only.
+
+    The series row keeps the format it began with. For a document's date the
+    newest revision that has begun by then decides; without a date it begins
+    with the next number, whatever the document's date. The counter goes on.
+    """
+
+    @declared_attr
+    def series_code(cls) -> Mapped[str]:
+        return mapped_column(String(80), nullable=False)
+
+    @declared_attr
+    def revision(cls) -> Mapped[int]:
+        return mapped_column(Integer, nullable=False)
+
+    @declared_attr
+    def effective_from(cls) -> Mapped[date | None]:
+        return mapped_column(Date)
+
+    #: The planned revision this row takes back. Such a row is no format itself.
+    @declared_attr
+    def withdraws(cls) -> Mapped[int | None]:
+        return mapped_column(Integer)
+
+    @declared_attr
+    def changed_by(cls) -> Mapped[str]:
+        return mapped_column(String(255), nullable=False)
+
+    @declared_attr
+    def changed_by_name(cls) -> Mapped[str]:
+        return mapped_column(String(255), nullable=False)
+
+    @declared_attr
+    def changed_at(cls) -> Mapped[datetime]:
         return mapped_column(
             DateTime(timezone=True), nullable=False, server_default=func.now()
         )
@@ -326,6 +386,9 @@ class AllocationReceipt(Base, _ReceiptColumns):
             name="uq_allocation_receipts_rendered",
         ),
         Index("ix_allocation_receipts_tenant_series", "tenant_id", "series_code"),
+        Index(
+            "ix_allocation_receipts_last", "tenant_id", "series_code", "allocated_at"
+        ),
         schema_table_args(SCHEMA),
     )
 
@@ -341,6 +404,31 @@ class SeriesRepair(Base, _RepairColumns):
     __tablename__ = "series_repairs"
     __table_args__ = (
         Index("ix_series_repairs_tenant_series", "tenant_id", "series_code"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+
+
+class SeriesFormat(Base, _FormatColumns):
+    """A later format of one tenant series."""
+
+    __tablename__ = "series_formats"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "series_code", "revision", name="uq_series_formats_revision"
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "series_code"],
+            [
+                f"{SCHEMA}.number_series.tenant_id",
+                f"{SCHEMA}.number_series.series_code",
+            ],
+            name="fk_series_formats_series",
+        ),
         schema_table_args(SCHEMA),
     )
 
@@ -406,6 +494,7 @@ class PlatformAllocationReceipt(Base, _ReceiptColumns):
             name="uq_platform_allocation_receipts_rendered",
         ),
         Index("ix_platform_allocation_receipts_series", "series_code"),
+        Index("ix_platform_allocation_receipts_last", "series_code", "allocated_at"),
         schema_table_args(SCHEMA),
     )
 
@@ -418,6 +507,25 @@ class PlatformSeriesRepair(Base, _RepairColumns):
     __tablename__ = "platform_series_repairs"
     __table_args__ = (
         Index("ix_platform_series_repairs_series", "series_code"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+
+
+class PlatformSeriesFormat(Base, _FormatColumns):
+    """A later format of one control-plane series."""
+
+    __tablename__ = "platform_series_formats"
+    __table_args__ = (
+        UniqueConstraint(
+            "series_code", "revision", name="uq_platform_series_formats_revision"
+        ),
+        ForeignKeyConstraint(
+            ["series_code"],
+            [f"{SCHEMA}.platform_number_series.series_code"],
+            name="fk_platform_series_formats_series",
+        ),
         schema_table_args(SCHEMA),
     )
 
@@ -588,6 +696,7 @@ TENANT_TABLES: tuple[str, ...] = (
     "series_counters",
     "allocation_receipts",
     "series_repairs",
+    "series_formats",
 )
 PLATFORM_TABLES: tuple[str, ...] = (
     "platform_number_domains",
@@ -596,6 +705,7 @@ PLATFORM_TABLES: tuple[str, ...] = (
     "platform_series_counters",
     "platform_allocation_receipts",
     "platform_series_repairs",
+    "platform_series_formats",
 )
 
 #: The append-only tables. Named once so the migration, the service and the
@@ -609,6 +719,27 @@ IMMUTABLE_TABLES: tuple[str, ...] = (
     "series_repairs",
     "platform_allocation_receipts",
     "platform_series_repairs",
+    "series_formats",
+    "platform_series_formats",
+)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    NumberClaim,
+    written_by=(
+        "dotmac_numbering.replacement:_allocation_claim",
+        "dotmac_numbering.replacement:reserve_number",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    SeriesFormat,
+    read=("numbering.series.read",),
+    written_by=("dotmac_numbering.formats:_add",),
+    sees=table_words.STAFF,
 )
 
 __all__ = [
@@ -628,6 +759,8 @@ __all__ = [
     "PlatformNumberSeries",
     "PlatformSeriesCounter",
     "PlatformSeriesRepair",
+    "PlatformSeriesFormat",
     "SeriesCounter",
+    "SeriesFormat",
     "SeriesRepair",
 ]

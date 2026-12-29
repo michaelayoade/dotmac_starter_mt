@@ -1,6 +1,555 @@
 # Changelog — dotmac-billing
 
+## Five steps take the tables that are there (unreleased, not run)
+
+- D-2588: bi_0028, bi_0029, bi_0030, bi_0032 and bi_0033 changed tables of a plane
+  the application may not have. Corrected in place: never released.
+
+## A payout or a provider loss taken back while the books are away (unreleased, not tested)
+
+- D-2505: one taken back before it was in any total or book is given to books that
+  begin here with both its entries, and to nobody else.
+- One these books had booked, and that was taken back while Accounting was off, is
+  reversed by "Book what was kept"; its entry stood for ever. One reversed at once
+  is on no list any more.
+- What waits says the bank's own ledger account where the payout named it.
+
+## A kept booking says when it was entered (unreleased, not tested)
+
+- D-2506: postings, payouts, losses at a provider and namings of a bank, for books
+  that begin later.
+
+## An invoice beside ticketing without its pages (unreleased, not tested)
+
+- D-2498: the ticket of a credit note may be of a kind that only some compositions of
+  ticketing declare; the start refused the two together.
+
+## A transfer form sent again with other answers (unreleased, not tested)
+
+- The customer reads what to do, not the name of an internal key.
+
+## A payment file's amount is never rounded (unreleased, not tested)
+
+- D-2480: an amount with more decimals than its currency has is refused in the
+  preview, and again when the row is loaded. It was rounded.
+
+## The control figure's hand-over day for VAT is published (unreleased, not tested)
+
+- D-2477: with Tax, a control figure's checksum covered the day VAT is handed
+  over while the list left it out, so the books refused every one. Both now
+  come from one list of words, and a figure with another word isn't made.
+
+## A postpaid customer can be invoiced (unreleased, not tested)
+
+- D-2445: a charge of a postpaid customer always says "arrears", whether it is
+  invoiced at the start or the end of the period; before, issuing any such
+  invoice was refused. `collection_timing_of(terms)` is the one place that says
+  it. Prepaid is unchanged. A stored word that is neither is refused in words.
+
+## The posting definitions are a package of their own (unreleased, not tested)
+
+- D-2253: `posting_catalogue` moved to `dotmac_posting_contracts.billing`; no
+  copy and no second name. `ASSET_SALE_ACCOUNT_POINT` is in `asset_sales`. The
+  daily total's words are the contract's.
+
+## A reference stays used, and no name is kept (unreleased, not tested)
+
+- **Narrowing:** money paid back keeps its reference. Free again only where the
+  payment never came in: reversed as entered wrongly, or bounced with nothing of
+  it gone back any other way.
+- A payments file's stored refusal names amount and day, no customer; "Reference
+  already used" before saving names the account only with
+  `billing.account.read`.
+
+## Two customers, one reference, at once (unreleased, not tested)
+
+- The second of two typed at the same moment for two customers is told of the
+  first, not "This is not possible now". Nothing was booked twice before either.
+
+## Who sees: two staff pages added (unreleased, not tested)
+
+- D-2380: the pay-to details also say `billing.invoice_payment`, and the tax of
+  an amount `billing.invoice_draft`. Words only; no right changes.
+
+## A chosen account without Banking says what to do (unreleased, not tested)
+
+- D-2326: issuing is refused with words pointing to "Set bank details". A typed
+  account name has no road without Banking any more.
+
+## "Online" only where a payment can be made (unreleased, not tested)
+
+- D-2329: **Changed:** Payments being loaded is not enough. Without a usable
+  connection, or with paying online switched off, a postpaid invoice with no way
+  to pay is refused and a prepaid one says the balance.
+- `bind_pay_link` takes a third answer, `can_pay`.
+
+## One road changes where customers pay (unreleased, not tested)
+
+- **Changed:** the form makes a way to pay with its currency only and nothing
+  changes it. A named account (also the first), typed details and cash each need
+  `billing.invoice_bank_details.change`, a reason and the answer shown; every
+  change is in the history and told to everybody holding that right.
+- New action `choose_account`; left empty, no account is named.
+
+## The papers extra without Imports (unreleased, not tested)
+
+- The `papers` extra no longer installs `dotmac-imports`; a payments file needs
+  `billing_imports`.
+
+## A credit note is mailed only where sending is on (unreleased, not tested)
+
+- **Narrowing:** the Credit button makes the note's PDF, and mails it only with
+  `send_invoice_when_issued` on. A person can still send it.
+
+## VAT switched off (unreleased, not tested)
+
+- D-2325: switching Tax on in Modules puts "The company charges VAT" back to on.
+- D-2327: without a tax module no printed line says "with VAT".
+
+## One bank reference, typed and imported (unreleased, not tested)
+
+- **Narrowing:** a payment typed or loaded from a file whose reference stands on
+  another of the two in the same bank account is refused and that one named,
+  also with another amount or customer; a reason under "it is another payment"
+  lets it through. Spaces and capitals make no other reference.
+
+## Typed bank details can be saved (unreleased, not tested)
+
+- D-2332: the command confirms the answer it showed, after its row lock.
+
+## Who sees the accounts and the tax is said (unreleased, not tested)
+
+- `billing.payment_accounts` and `billing.tax` say who sees; `works_with` names money_flows. Words only; no right changes.
+
+## Invoicing is billing's (29 December, not tested)
+
+- Invoices, ways to pay, series, the VAT switch and "What invoices print" move
+  here from Money Flows (bi_0053; points are `billing.*`; the right is
+  `billing.invoice_setup.*`). Tax is the link billing+tax; the payment file is
+  the link billing+imports.
+- **Changed:** with no Tax and the VAT switch not answered an invoice is
+  refused, also for an exempt line, in words naming the setting. Without Tax an
+  invoice is refused until the company's country is set.
+- **Changed:** a way to pay with no account says "online" only where Payments
+  runs; else a prepaid invoice says the balance and a postpaid one is refused.
+- **New, widening:** where Banking does not run, a way to pay takes typed bank
+  details or cash (`set_bank_details`, `pay_in_cash`; right
+  `billing.invoice_bank_details.change`). Every change is recorded and told.
+
+## Provider money head 2, the one list (29 December, not tested)
+
+- `billing.refund.reverse` also undoes and records again the other returns of
+  the payment that owe or lost something, in one save. **Widening:** it asks
+  `billing.payout.unbook` where a loss is taken back and `billing.payout.book`
+  where one is booked again. `ON_WORKED_AGAIN` and `ON_RESTORED` say so.
+- A bounce is refused over a pay-back the bank has returned on which money was
+  taken (D-2210). The day book leaves out credit only asked back (D-2211).
+- One loss for one movement, both ways (`GiveMoneyBack.movement_id`), in the
+  one list; company currency only (D-2206).
+- Money taken out of a payment that is set aside for more than one thing is
+  refused (`set_aside_for_two`): no road sets one payment aside for two, and the
+  table that divided it is out of bi_0052 again (D-2224).
+- The day book has a loss booked by its own command, and its taking back, each
+  on its own day; a return's loss stays counted once (D-2217).
+- A loss in another currency is refused in words that say what to do, in the
+  bounce preview already (D-2225).
+- The bounce preview names the requests that stop and is bound to them.
+- A return's commands write its loss through `told`, so the kernel's guard takes
+  it (D-2220); "payment bounced" goes off a request when nothing is owed or lost
+  any more, though returns stand (D-2222).
+
+## Money taken back after it was paid back (28 December, not tested)
+
+- What was sent back or is with the bank is never undone, whether a payment
+  bounced whole or in part or a provider took money. An unsent request stops
+  only where the unused money is not enough.
+- Above the customer's part: our loss for a prepaid customer (the new tick
+  `our_loss`, else refused), the customer's debt on "to be paid back" for one
+  who pays after use (or our loss, ticked); more than the payment held is
+  always a loss by the tick. No VAT, no invoice. Booked by the return's own
+  command (roles `provider_loss`, `to_be_paid_back`).
+- **Widening:** a bounce or a return given by a person may book a loss; it asks
+  `billing.payout.book` as well. **Narrowing:** a pay-back that was taken back
+  too can't be cancelled.
+- `given_back_of`, `return_failed` (no button yet). The bounce preview is sealed
+  with the entries it lists. The bounce's "another one" box counted as ticked
+  also when empty: cured.
+- Step bi_0052 also adds `pay_back_postings.return_group_id`.
+
+## A provider's returns, cured (28 December, not tested)
+
+- A loss taken back asks its day and is refused to the same press afterwards; both loss commands say their lock.
+- `billing.payment.give_back` is for a person only and refuses money that did not come in (that is `billing.payment.bounce`).
+- An order is told what its set-aside money and invoices lost, one sum shared over its targets (D-2149, D-2158).
+- `ON_PUT_BACK` says which entry is undone, once, and no amounts (D-2148).
+
+## Money a provider gave back, in the books (unreleased, not tested)
+
+- MF02, MF03 (part of job P; no button yet). `payment.give_back` and
+  `payment.bounce` take `already_gone` and `beside`; `gone_back` lists what was
+  taken back of a payment. A bounce hangs on its entry, so a reversed one no
+  longer counts. A payout holds `brought_back`. New record: our own loss at a
+  provider (`billing.provider_loss.book` / `.take_back`, under the payout's
+  rights, by a person). Step bi_0052; role `provider_loss`.
+- **Narrowings:** "Payment bounced" is refused while an earlier entry took money
+  of the payment back and the person has not said it is another one; the refund
+  of a part is not reversed by itself.
+
+## An account given is taken back again (unreleased, not run)
+
+- D-2239: `take_back_customer` and `show_from_gift` lock the gift they change.
+
+## A credit note is voided, held money goes back, terms and references are whose they are (unreleased, not tested)
+
+- D-2186: a credit note's void asks its own sum; `give_part_back` roots on the
+  payer; a stored paper is locked before it is withdrawn.
+- An account reference is never answered to another holder; a second opening
+  keeps the first terms; default terms start when written (`from_now`).
+- Issue says the ledger's sentence.
+
+## Four commands under no account work again (unreleased, not tested)
+
+- D-2144, D-2145: opening an account, recording default terms, booking a payout
+  and taking its booking back stopped at every press. Each now says what it
+  locks (`Command.no_root`). Needs the kernel that has it.
+
+## The tax and approval points say what they do (unreleased, not tested)
+
+- `billing.line_tax`, `billing.sale_tax` and `billing.approvals` say what no
+  giver means and what each call does. No behaviour changes.
+
+## The list opens once a record exists (unreleased, not tested)
+
+- D-1954: the list, page and buttons of billing accounts failed as soon as one record
+  was there: a button's opening left questions out. No check, right or amount
+  changes.
+
+## Record buttons take the id they are handed (unreleased, not tested)
+
+- D-1907: these ended in an error at every press: the invoice draft's copy button. No check, right or amount changes.
+
+## What makes these records (unreleased, not tested)
+
+- The records nothing names a maker of say in words what makes them
+  (`made_note=`); none of them claims one the register could not check.
+  Declarations only: no right, road or write changes.
+
+## "Bill what is left" shows the amounts first (unreleased, not tested)
+
+- D-1921: the button shows each amount and what is not billed before the press,
+  with no addresses; a sum that changed since is shown again.
+
+## After a restore: records' and access' points (unreleased, not tested)
+
+- D-1795: the two calls a final bill and "in use from" make are said
+  (`still_waiting`, `began`).
+
+## After a restore: points of the review (unreleased, not tested)
+
+- "List what may have been billed" is now "Bill what is left, no statement" and works without a restore too (widening); the closing refusal names it.
+
+## No closing statement without its bill (unreleased, not tested)
+
+- D-1795: "Final bill and closing statement" is refused while any charge of the
+  account still waits for its invoice, and saves nothing. After a restore, "List
+  what may have been billed" bills what is left and keeps what may have been
+  billed, without a statement.
+
+## After a restore an invoice says what it replaces (unreleased, not tested)
+
+- D-1795: an invoice issued for something begun before the pause says it
+  replaces any earlier one sent between the backup and the pause (layout
+  variable `earlier_invoices`; a company's own layout has to place it). Step
+  `bi_0051`; requires `app_restores.v1`.
+
+## A printed day is the company's (unreleased, not tested)
+
+- D-1880, D-1881: a day printed or taken from a stored moment is the company's
+  (was world time). Ahead of world time, from 23:00 to 00:00 world time, it now
+  says the next day. Files and records already made stay as they are.
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: _check, _closing_send,
+  _payment_asked, _preview, _same_lines_on, _statement_copy, _statement_paper,
+  _statement_period, _used_by. In a company ahead of world time, between
+  midnight and one o'clock: a date of today is taken where it was refused as
+  later than today (wider), and what ended yesterday counts as ended
+  (narrower). Stored moments and days already stored stay as they are.
+- D-1875: a half is rounded up, by the kernel's one rule, in: _fmt,
+  act_content. Only new figures; none already agreed, stored or posted
+  changes.
+
+## Payment terms are recorded (unreleased, not tested)
+
+- D-1815: "billing.terms.record" and ".record_default" read an id the answer
+  does not have, so they failed and saved nothing.
+
+## Names at the front door (unreleased, not tested)
+
+- `obstacles`, `contract_type_at`, `record_account_terms`, `ReopenAccount`, `create_billing_account` are given by `dotmac_billing` itself.
+
+## An account's words at the front door (unreleased, not tested)
+
+- D-1759: `accounts_in_words` is exported; `holder=False` leaves out whose it is.
+
+## A box finds accounts by name (unreleased, not tested)
+
+D-1743: by the holder's name or the customer's number or name; a closed account
+is refused by its name.
+
+## Two accounts never read the same (unreleased, not tested)
+
+D-1743: a customer's accounts are numbered in the order they were opened; an
+account of no customer says the day it was opened, and four characters of its id
+where that is not enough.
+
+## An account is named in words (unreleased, not tested)
+
+D-1743: the customer's number and name and the currency (else the holder's name,
+else the reference; a further account says which it is) wherever an account is
+named, to staff and in the portal. The reference is for search and files only.
+Accounts are ordered by currency. No amount and no booking changes.
+
+## A job's step says where it is taken (unreleased, not tested)
+
+- A payout booking's Take back say so (`inside=`, D-1789). No right given, no road opened.
+
+## Customers asked at its front door (unreleased, not tested)
+
+- No behaviour change.
+
+## `invoices_seen` at the front door (unreleased, not tested)
+
+- Issued invoices with the terms of that moment, voided and withholding marks.
+
+## `billing_accounts_seen` at the front door (unreleased, not tested)
+
+- Accounts with their customer and closing day.
+
+## `settlements_seen` at the front door (unreleased, not tested)
+
+- Settlements by their source and key.
+
+## Customer accounts are asked of customers (unreleased, not tested)
+
+- Same rows as before; no table of customers is read here any more.
+
+## The file of daily work (unreleased, not tested)
+
+- Its load is `daily`: automations and outside addresses act as if typed.
+
+## Document rendering is used by its front door (unreleased, not tested)
+
+- What this module takes from document rendering comes from `dotmac_document_rendering` itself.
+
+## Template Studio is used by its front door (unreleased, not tested)
+
+- What this module takes from Template Studio comes from `dotmac_template_studio` itself.
+
+## A refused credit says why while the tax register is off (unreleased, not tested)
+
+Credit, and asking approval for one, showed "failed" with a reference where the
+tax register was not answering. They now show the sentence Void shows. Nothing
+booked changes.
+
+## Paying credit back says when the amount is unknown (unreleased, not tested)
+
+D-1615: one more reason in words, "It is not known yet what is still to pay".
+
+## Daily totals wait while tax is switched off (unreleased, not tested)
+
+D-1469: no daily total and no control figure is made while the tax module is
+switched off; once it is on again each day is sent once, with its VAT. The
+month-end list says why a day is not totalled.
+
+## A refused credit says why while the tax register is off (unreleased, not tested)
+
+Credit, and asking approval for one, showed "failed" with a reference where the
+tax register was not answering. They now show the sentence Void shows. Nothing
+booked changes.
+
+## A bounce while tax was off is booked later (unreleased, not tested)
+
+D-1465: a refused entry that names a tax by id is worded again when it is tried
+again. Needs the kernel with `booking.rewords`.
+
+## An answer shown first can be confirmed (unreleased, not tested)
+
+- D-1475: Sending a statement and copying a draft can be confirmed.
+
+## Completeness answers (unreleased, not tested)
+
+The entries of `billing.draft_by_document` are data read in the press; none is shown.
+
+## Where statements are loaded (unreleased, not tested)
+
+- Where no bank accounts are kept, "Paid into" says where bank statements are
+  loaded (setting `bank_statements_where`, a word the company types). Recording
+  a transfer is unchanged.
+
+## A document's own right may make its draft (unreleased, not tested)
+
+D-1346, D-1347: `billing.draft_by_document` and `new_draft(..., by=)`. Issuing, changing and withdrawing keep Billing's rights.
+
+## What must always arrive (unreleased, not tested)
+
+Billing papers, the pay link, pay-back, a bounced payment and a charge paid short: nobody can choose not to get it
+(`may_opt_out=False`, D-1391). An administrator can still switch the whole
+message off. A choice made before stops counting.
+
+## Old drafts are listed (unreleased, not tested)
+
+- A typed invoice left in draft past a setting's days (180) is listed by the money
+  checks, with who can solve it.
+
+## Provider comparison, in pieces (unreleased, not tested)
+
+- The comparison asks about payments 5,000 at a time (D-1189).
+
+## Money of a month, repairs (unreleased)
+
+- Publishes reads of the providers' money held here (settlements, booked payouts, the cash account), so that money flows names no Billing table (not tested).
+- The control figure says the VAT hand-over day; the payout booking names its real database rule (D-897, D-905; not tested).
+
 All notable changes follow Semantic Versioning.
+
+## Unreleased
+
+- A payment from before the account was given (also one paid earlier and recorded after): "Make receipt" names whoever held the account then and reaches nobody; send and copy stay refused (D-1059, D-1060, not tested).
+- No receipt is made or sent for a payment from before the billing account was given to its customer (D-1028; not tested).
+- Paying for others: what lies unused on a customer's part goes back to the payer by the task (`billing.payment.give_part_back`, held by nobody); a bounce takes back what still stands; a whole part is not taken back once anything was freed (off and refusing; not tested).
+- A withdrawn invoice draft: recorded time on its lines is billable again and a sold asset's invoice can be made anew (D-1122, not tested).
+- Two payments files over the same customers and banks wait for each other: accounts, then banks, are held in one order before the first row (D-1083; not tested).
+- Recording a payment (also a list's payment, the order deposit and the payments file) where a bank account of that currency can be chosen asks which one, or 'not known' (D-1082; not tested).
+- "Why it is another payment" no longer answers for a booked bank line: record a payment, the order deposit, a list's payment and the payments file ask why it is other money in a box of its own (D-1081; not tested).
+- The comparison with the statement asks for named, unmatched payments in one question and their notes in pieces (D-1019; not tested).
+- Taking a bank naming back takes the money off the account it was booked on, also where the bank's rule was changed since (D-1018; not tested).
+- Recording a payment into a bank (by hand, import, order deposit) and "Say which bank" are refused without a reason where a line of that amount near the day was already booked to that bank from the line itself; booking a line and recording a payment into one bank take their turn (D-1017; not tested).
+- A payment's page says which bank it is booked to ("a private account" to who may not see it; D-1020; not tested).
+- Every module of the package imports alone: it imports the modules that declare the kinds it links to; no load cycle between the invoice draft and its issuing (not tested).
+- "For invoice" on recording a payment, the payment import and a bank match:
+  that invoice is paid first in the same save, the rest stays unused (not
+  tested).
+- An invoice made by hand offers only money nothing holds (D-599 H3; not tested).
+- `charge_is_covered` leaves held money out (D-599; not tested).
+- A copied draft leaves a sold asset's line out; the lines report names a credit note line's credited charge (not tested).
+- The preview of Issue asks for the asset sale account as a page does; the posting's refusal is said in words (not tested).
+- A draft line may be a sold asset (`asset_sale`): posted to its own role, to the account the asset module names, never to revenue; with books and no account the issue is refused. `draft_with_line` makes a draft with its first line by the ordinary creates (bi_0046, not tested).
+- Goodwill given for one invoice comes back, when a credit or void takes it off, as goodwill for any invoice (D-822; not tested).
+- A copy of a draft leaves out lines another record made and asset sales, and shows which before it is made (bi_0050, D-821 with D-763; not tested).
+- A credit, or a void that is billed again, gives back what goodwill paid as goodwill, after the money (D-783; not tested).
+- Goodwill can be kept for a paid charge that has no invoice yet (step `bi_0049`); using it, taking it back and other charges leave it where it is (D-784; not tested).
+- Goodwill counts when a prepaid charge is checked, and the invoice paper can
+  state it apart from money (D-700; not tested).
+- A withdrawn draft is not copied, and withdrawing ends its request for approval (D-763, D-764; not tested).
+- The read right of the daily totals and control figures is declared, so a key
+  can be given it (not tested).
+- An invoice draft can be withdrawn with a reason (step `bi_0048`): final,
+  nothing booked, recorded time on its lines is free again (not tested).
+- A statement sent to the customer of a given account leaves the hidden invoices out of what is owed; the closing statement starts at the gift also on the same day (D-823, D-824; not tested).
+- A customer given an account without its earlier invoices sees the account and pays there; its closing statement starts at the gift; hiding it later ends old links; no gift while a document is prepared; staff see the debts from before as a money check (BA2 to BA6; not tested).
+- A billing account, invoice or payment named beside another record is followed
+  to its customer again (BA1; not tested).
+- An account given to a customer (step `bi_0047`): the customer sees only what
+  is added from then on unless the person chooses otherwise; while nothing was
+  added it can be taken off again; the database lets a customer be set or taken
+  off only with the record of the gift (not tested).
+- Public reads for matching a bank line (`bank_matching`) and `invoice_facts`
+  (not tested).
+- `billing.payout.book` / `unbook`: a provider's payout is booked (bank net, provider fee, the provider's account), sent with the daily total where there are no books; posting role `provider_fee`, catalogue version 2 (D-607; bi_0049; not tested).
+- A tax is named by its word in journal lines (D-692); daily totals carry the VAT of their days, each entry of the register once, and a day with only VAT still makes a total (D-606; not tested).
+- "Sold assets are booked in another system" counts only where neither assets nor books are composed (not tested).
+- A setting "Sold assets are booked in another system" offers the sold-asset line where no assets are kept (not tested).
+- A copied draft leaves a sold asset's line out; the lines report names a credit note line's credited charge (not tested).
+- The preview of Issue asks for the asset sale account as a page does; the posting's refusal is said in words (not tested).
+- A draft line may be a sold asset (`asset_sale`): posted to its own role, to the account the asset module names, never to revenue; with books and no account the issue is refused. `draft_with_line` makes a draft with its first line by the ordinary creates (bi_0046, not tested).
+- A credit note states the split's own taxable amount for each rate, and a line under two taxes is the whole basis of both (D-762; not tested).
+- A first credit note over taxed and untaxed lines states as taxable amount only
+  what comes from the taxed ones (not tested).
+- The list of certificates waited for holds only what is still open, at most that; 'The certificate doesn't come' needs its reason (D-766; not tested).
+- The tax a customer is expected to keep back is not overdue: the overdue list
+  leaves it out and the list by age shows it as "Awaiting certificate" (D-758;
+  not tested).
+- What a customer is asked for leaves out the tax they keep back; invoices waiting over the setting's days for a certificate are listed; "The certificate doesn't come" makes it owed again (D-676; not tested).
+- `withholding_waiting`: what a customer is still expected to keep back of an invoice (not tested).
+- Bookings already in this app's books are never put in a daily total (not tested).
+- What is still open also counts opening differences and bookings not sent. (not tested)
+- Says what of it is still open, so that it is never taken off with unpaid invoices or money held (not tested).
+- A sale dated into a closed month is booked on the first open day and keeps its date; the preview says so. (not tested)
+- The preview of Issue asks for the asset sale account as a page does; the posting's refusal is said in words (not tested).
+- A draft line may be a sold asset (`asset_sale`): posted to its own role, to the account the asset module names, never to revenue; with books and no account the issue is refused. `draft_with_line` makes a draft with its first line by the ordinary creates (bi_0042, not tested).
+- Portal: a single payment that paid no part of its invoice is said too
+  (`settlements_that_paid`, port `beside`; not tested).
+- Portal: a short payment for several invoices says what is left; a second payment
+  is said while any of it is unused, on the account page too; a withdrawn or
+  credited invoice is not listed as paid (not tested).
+- A short payment for several invoices says which are paid and what is left; a
+  second payment for a paid invoice says the money is unused; unused money is
+  refused for an invoice being paid (not tested).
+- Portal: unused money doesn't go on an invoice for which a payment was started
+  a moment ago; an invoice that less was received for says so while that money
+  is unused; the tickable invoices are read in one go, once per request
+- Records say how they end. An invoice draft's lines are typed, changed and removed on its form. (not tested)
+- The ageing of an invoice stops at nought, as its page does (not tested).
+- Records only its own commands write are now defined (no pages, forms, files or new rights; no change history) (not tested).
+- Money received settles what is still to pay, so it pays an invoice that partly waits to be credited (not tested).
+- A signed-in customer pays in the portal: one invoice or up to 50 ticked
+  together, online or by transfer with its proof, and adds money (top up); the
+  invoice and account pages show how to pay by transfer and when a payment is
+  being checked. Point `billing.portal_payments`; without its partner nothing is
+  offered (not tested).
+- A credit note that can't be written while tax is off can wait (`credit_waits.kept`, step `bi_0038`. No money is put on an invoice that waits for its note, so the oldest-first walk takes the next one. `still_to_pay` is what the invoice page, the ageing list and the pay link ask for; a voided invoice ends its wait without a note): the period counts as not paid, it shows on the exceptions page and a job writes it (not tested).
+- Daily totals leave out a taking back of what this app's own books hold; the checks see it, and a voided credit note credits nothing (not tested).
+- An invoice left open after a waiting credit note was written for less than was held out is shown on the exceptions page (not tested).
+- Month end lists no untotalled day where the app has its own books; what was taken back and no total can carry is listed by itself (not tested).
+- Bookings are unsent by their marks, not by the day accounting went off; no daily total where the app has its own books; a booking both in the books and in a total is reported (not tested).
+- A credit note that can't be written while tax is off can wait (`credit_waits.kept`, step `bi_0038`. No money is put on an invoice that waits for its note, so the oldest-first walk takes the next one): the period counts as not paid, it shows on the exceptions page and a job writes it (not tested).
+- A void or credit note of an invoice whose tax stands in the register is
+  refused when nothing keeps the register (not tested).
+- Issuing a draft points out a standing invoice of the same lines to the account
+  within a number of days (30, a setting); the dashboard's count says it holds
+  voided ones too (not tested).
+- An invoice draft is copied to a new one, without its dates and periods
+  (not tested).
+- Blocks for the finance dashboard, each shown to who may open its list
+  (not tested).
+- What customers owe: seen-from day, per currency, unused money in its own
+  column beside the ages; the check against billing's books goes account by
+  account and says how much is opening balances and how much is not explained
+  (not tested).
+- An invoice somebody types: the record `invoice_draft` with lines (step
+  `bi_0036`), with what each line comes to; point `billing.line_tax`. Drafts are
+  listed among the invoices not issued at month close. Not run.
+- "Issue" on a typed draft, postpaid: one charge for each line, the invoice,
+  its number and unused money put on it, in one save (`by_hand`). Who the
+  parties are and how it is paid come from point `billing.invoice_details`;
+  setting `billing.invoice_other_date`, off.
+- The same for prepaid: paid from unused money in the same save, or refused
+  with what is missing. Never a debt.
+- A backdated invoice for a customer who pays in advance today must be covered
+  too. Prices print as agreed, never rounded to two decimals (not tested).
+- `accounts_of_ref`: the accounts opened under an external reference.
+
+- `get_billed_charge`: what was billed for one charge identity.
+- A save never leaves a prepaid customer's invoice open (step `bi_0024`, new
+  column `documents.closing_rule`, nothing rewritten). Refused by the service:
+  posting an uncovered prepaid invoice, and taking a spread back, moving it, or
+  reversing withholding, goodwill, a payment spread or a credit note on one.
+  Refused by the database at commit for invoices made from this step on.
+- A prepaid refund reports the shorter period and the unpaid used days
+  (`money_back`, `waiting`); new settings for used days, goodwill, what is paid
+  first and deposits.
+- Fixed: a prepaid refund was not credited, the account's terms were compared
+  wrongly.
+- An invoice due before its own date is refused (`due_before_issue`).
+- A rated charge that names no VAT rate is refused (`tax_rate_missing`), an
+  exempt or zero rate being stated; setting `billing.tax_rate_required`, on.
+- `money_back.credit_invoice`: a credit note on a paid invoice frees what was
+  paid. `money_back.give_money_back`: a refund from unused money first; a
+  prepaid customer's invoices are credited by what leaves them.
+
+Nothing of this has been run.
 
 ## 0.1.0a19 — UNRELEASED
 

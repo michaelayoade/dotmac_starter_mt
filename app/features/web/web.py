@@ -1,7 +1,7 @@
 """Web-portal route: the admin dashboard shell.
 
 `GET/POST /admin/login` and `POST /admin/logout` are owned by the `auth`
-feature (`app.features.auth.web`) — moved there per Task 3 review's required
+feature (`dotmac_staff_workspace.signin.web`) — moved there per Task 3 review's required
 fix (see `.superpowers/sdd/task-3-report.md`'s fix note) so login/logout's
 call into `auth`'s own `login()` flow is a same-module call, not a
 cross-feature import. Those two routes stay mounted even when
@@ -19,7 +19,9 @@ that lives in `app.features.web.service`.
 
 from __future__ import annotations
 
-from dotmac_kernel.deps import get_db, require_tenant
+from dataclasses import replace
+
+from dotmac_kernel.deps import authorize_party, get_db, require_tenant
 from dotmac_kernel.models import Tenant
 from dotmac_kernel.templating import render
 from dotmac_kernel.web_deps import require_web_auth
@@ -40,6 +42,18 @@ def dashboard(
     auth: dict = Depends(require_web_auth),
 ) -> HTMLResponse:
     counts = web_service.get_dashboard_counts(db, tenant)
+
+    def shown(figure: int | None, code: str) -> int | None:
+        """The page is open to all staff; each figure asks its own data's right."""
+        holds = authorize_party(db, tenant=tenant, party=auth["party"], code=code)
+        return figure if holds else None
+
+    counts = replace(
+        counts,
+        parties=shown(counts.parties, "party.see_all"),
+        roles=shown(counts.roles, "access_admin.roles.read"),
+        active_sessions=shown(counts.active_sessions, "access_admin.users.read"),
+    )
     current_user = web_service.get_current_user_view(db, auth["party"])
     return render(
         request,

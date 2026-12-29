@@ -1,15 +1,27 @@
 {
   "internal_modules": [
+    "dotmac_kernel._hpke",
     "dotmac_kernel._identity_operation",
     "dotmac_kernel._identity_persistence",
+    "dotmac_kernel._in_use",
     "dotmac_kernel._transactions",
+    "dotmac_kernel.command_guard",
+    "dotmac_kernel.command_reading",
+    "dotmac_kernel.confirm_self",
+    "dotmac_kernel.connections",
     "dotmac_kernel.display",
     "dotmac_kernel.effective_routes",
     "dotmac_kernel.middleware",
+    "dotmac_kernel.route_guards",
     "dotmac_kernel.route_metadata",
     "dotmac_kernel.web_runtime"
   ],
   "modules": {
+    "dotmac_kernel._hpke": {
+      "classification": "internal",
+      "exports": null,
+      "status": "unavailable"
+    },
     "dotmac_kernel._identity_operation": {
       "classification": "internal",
       "exports": null,
@@ -20,10 +32,122 @@
       "exports": null,
       "status": "unavailable"
     },
+    "dotmac_kernel._in_use": {
+      "classification": "internal",
+      "exports": null,
+      "status": "unavailable"
+    },
     "dotmac_kernel._transactions": {
       "classification": "internal",
       "exports": null,
       "status": "unavailable"
+    },
+    "dotmac_kernel.access_holds": {
+      "classification": "supported",
+      "exports": [
+        "HoldRefused",
+        "current",
+        "lift",
+        "place"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.access_link_web": {
+      "classification": "supported",
+      "exports": [
+        "access_link_module",
+        "router"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.access_links": {
+      "classification": "supported",
+      "exports": [
+        "CODES_AN_HOUR",
+        "CODE_MINUTES",
+        "CODE_TRIES",
+        "GROUND",
+        "GROUND_PROOF",
+        "HeldAddress",
+        "LinkAct",
+        "LinkDone",
+        "LinkError",
+        "LinkPurpose",
+        "LinkRefused",
+        "Opened",
+        "PATH",
+        "SESSION_MINUTES",
+        "SETTINGS",
+        "Visit",
+        "WRONG_IN_ALL",
+        "act_on",
+        "check_link_purposes",
+        "document",
+        "end_links",
+        "labels_of",
+        "links_of",
+        "live_reference",
+        "make_link",
+        "open_link",
+        "purpose_of",
+        "reference_of",
+        "send_code",
+        "settings_of_uncomposed",
+        "take_back",
+        "take_code",
+        "visit"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.account_notices": {
+      "classification": "supported",
+      "exports": [
+        "HELP_CONTACT",
+        "NOTICE_DAYS",
+        "OLD_ADDRESS",
+        "SETTLE_HOURS",
+        "address_gone",
+        "changed_lately",
+        "help_contact",
+        "mail_on",
+        "sign_in_changed_at",
+        "tell"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.action_preview": {
+      "classification": "supported",
+      "exports": [
+        "CalculationWrote",
+        "Change",
+        "Preview",
+        "PreviewAsked",
+        "PreviewRefused",
+        "asking",
+        "calculated",
+        "confirm_worked",
+        "describe",
+        "run_shown",
+        "unaudited_previews",
+        "work_out",
+        "worked_seal"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.address_confirmation": {
+      "classification": "supported",
+      "exports": [
+        "AddressBook",
+        "AddressRefused",
+        "CHANNELS",
+        "Numbers",
+        "available",
+        "bind_address_book",
+        "book",
+        "send",
+        "take"
+      ],
+      "status": "declared"
     },
     "dotmac_kernel.api_documentation": {
       "classification": "supported",
@@ -61,7 +185,116 @@
       "classification": "supported",
       "exports": [
         "LayeredStaticFiles",
-        "create_app"
+        "create_app",
+        "prepare_command"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.app_health": {
+      "classification": "supported",
+      "exports": [
+        "BACKUP_STATUS_SCHEMA",
+        "DEPLOYMENT",
+        "HealthAction",
+        "HealthContext",
+        "HealthLine",
+        "HealthSection",
+        "KERNEL_SECTIONS",
+        "NOT_WORKING",
+        "OPERATOR",
+        "ORGANISATION",
+        "ReadSection",
+        "UNDECLARED",
+        "UNKNOWN",
+        "WORKING",
+        "aware",
+        "context_for",
+        "declared_tenancy",
+        "health_sections",
+        "read_deployment_sections",
+        "read_sections",
+        "waiting_after_restore",
+        "withheld"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.app_health_figures": {
+      "classification": "supported",
+      "exports": [
+        "EVERY_SECONDS",
+        "counts",
+        "install_health_figures"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.app_keys": {
+      "classification": "supported",
+      "exports": [
+        "AppKeyError",
+        "CLONE_NAME",
+        "CLONE_PREFIX",
+        "Confirmation",
+        "Detached",
+        "LastRestore",
+        "Lost",
+        "Pause",
+        "ROADS",
+        "Restore",
+        "RestoreNumbers",
+        "SealedStore",
+        "app_name",
+        "command_session",
+        "confirm_restore",
+        "create",
+        "database_mark",
+        "detach_copy",
+        "ensure",
+        "environment_key_set",
+        "export_copy",
+        "feed_state",
+        "file_mark",
+        "forget_keys",
+        "given_before_restore",
+        "import_copy",
+        "init_files",
+        "key_checks",
+        "key_dir",
+        "keys_expected",
+        "last_restore",
+        "main",
+        "other_application",
+        "outside_paused",
+        "pause",
+        "pause_of",
+        "platform_restore_numbers",
+        "publish",
+        "register_copy_eraser",
+        "register_detach_hook",
+        "register_link_end_hook",
+        "register_mark_hook",
+        "register_restore_hook",
+        "register_sealed_store",
+        "reset_lost",
+        "restore_numbers",
+        "restores",
+        "retire",
+        "rewrite",
+        "rotate",
+        "start_check",
+        "throwaway_name"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.asked_actions": {
+      "classification": "supported",
+      "exports": [
+        "CREATE",
+        "carry",
+        "check",
+        "check_all",
+        "rights",
+        "targets",
+        "unfilled"
       ],
       "status": "declared"
     },
@@ -77,6 +310,16 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.attach": {
+      "classification": "supported",
+      "exports": [
+        "DEFAULT_CSRF_COOKIE",
+        "DEFAULT_PREFIX",
+        "attach_modules",
+        "is_attached_path"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.audit": {
       "classification": "supported",
       "exports": [
@@ -89,6 +332,7 @@
         "PlatformAuditEvent",
         "UnattributedAuditEventError",
         "UnknownAuditActorTypeError",
+        "insert_platform_audit_event",
         "refuse_coordinate_details",
         "resolve_audit_actor",
         "resolve_event_attribution",
@@ -109,15 +353,170 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.audit_columns": {
+      "classification": "supported",
+      "exports": [
+        "AuditColumns",
+        "AuditColumnsError",
+        "audited",
+        "declaration_of",
+        "is_private",
+        "looks_private",
+        "looks_sensitive",
+        "undeclared_columns",
+        "withheld"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.audit_record": {
+      "classification": "supported",
+      "exports": [
+        "BULK_ROW_LIMIT",
+        "CHANGED_ACTION",
+        "CREATED_ACTION",
+        "DELETED_ACTION",
+        "MIGRATED_ACTION",
+        "RECORD_ACTIONS",
+        "StatusByAction",
+        "UnrecordedWriteError",
+        "acting",
+        "acting_for",
+        "as_one_line",
+        "audience_asking",
+        "claimed_job",
+        "claimed_run",
+        "install_celery_job_actor",
+        "job_actor",
+        "job_run",
+        "names_a_person",
+        "person_asking",
+        "record_type",
+        "refuse_unrecorded_cascades",
+        "run_requester",
+        "same_asker",
+        "set_audit_actor",
+        "set_audit_person",
+        "unrecorded_cascades",
+        "write_fields"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.automation_port": {
+      "classification": "supported",
+      "exports": [
+        "About",
+        "Effect",
+        "EffectField",
+        "READY_SETS_POINT",
+        "ReadySet",
+        "ReadyStep",
+        "RuleExample",
+        "ScheduledRule",
+        "effects",
+        "may_a_rule",
+        "offer_effect",
+        "offer_example",
+        "offer_scheduled_rules",
+        "rule_examples",
+        "scheduled_rules"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.booking": {
+      "classification": "supported",
+      "exports": [
+        "Booking",
+        "Compared",
+        "EndedList",
+        "Entry",
+        "KeptOrder",
+        "Ledger",
+        "LedgerBalance",
+        "LedgerRefusal",
+        "Line",
+        "MonthRefused",
+        "OrderKeeper",
+        "OrderList",
+        "Purpose",
+        "Reword",
+        "account_name",
+        "account_used",
+        "bank_ledger_account_refs",
+        "banks_not_cash",
+        "bind_ledger",
+        "booked_accounts",
+        "bound_ledger",
+        "card_ledger_accounts",
+        "clearing_refusal",
+        "command_running",
+        "declare_bank_ledger_accounts",
+        "declare_card_ledger_accounts",
+        "declare_unrevalued_accounts",
+        "ended_before_sent",
+        "has_books",
+        "keeps_own",
+        "kept_lines",
+        "kept_not_sent",
+        "ledger_account_for",
+        "ledger_balance",
+        "mark_sent",
+        "require_ledger",
+        "rewords",
+        "set_books_aside",
+        "settle_ledger",
+        "take_books_back",
+        "unrevalued_accounts",
+        "worded"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.brand_identity": {
+      "classification": "supported",
+      "exports": [
+        "BRAND_FIELDS",
+        "BrandIdentity",
+        "BrandIdentityError",
+        "BrandSource",
+        "ICON_PATH",
+        "LEVEL_KERNEL",
+        "LEVEL_PRODUCT",
+        "LEVEL_RESELLER",
+        "LEVEL_TENANT",
+        "LOGO_DARK_PATH",
+        "LOGO_PATH",
+        "LegalIdentity",
+        "THEME_PATH",
+        "asset_url",
+        "identity_as_brand",
+        "ignored_legacy_sources",
+        "log_ignored_legacy_sources",
+        "validate_brand_source"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.branding": {
       "classification": "supported",
       "exports": [
         "RETIRED_BRAND_KEYS",
+        "brand_source_of",
+        "default_brand_for",
         "get_brand",
         "get_request_branding",
+        "get_request_identity",
         "load_branding",
         "reject_retired_brand_keys",
         "reset_brand_cache"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.budgets": {
+      "classification": "supported",
+      "exports": [
+        "Asked",
+        "OverBudget",
+        "bind_budgets",
+        "budget_left",
+        "check_budget"
       ],
       "status": "declared"
     },
@@ -131,6 +530,14 @@
         "TenantScope",
         "cache_key",
         "scope_segment"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.calendar_web": {
+      "classification": "supported",
+      "exports": [
+        "calendar_module",
+        "minutes"
       ],
       "status": "declared"
     },
@@ -193,14 +600,172 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.channels": {
+      "classification": "supported",
+      "exports": [
+        "ACCOUNT",
+        "Channel",
+        "Connection",
+        "EMAIL",
+        "Held",
+        "Leads",
+        "OWN_MAIL",
+        "Outward",
+        "PHONE",
+        "PURPOSES",
+        "Reach",
+        "channel",
+        "chosen",
+        "connections",
+        "connections_known",
+        "declare",
+        "declared",
+        "find",
+        "fitted",
+        "install_channel_source",
+        "install_connections",
+        "install_outward",
+        "install_person_addresses",
+        "install_sender",
+        "install_text_place",
+        "known_emails",
+        "lead_connections",
+        "offered",
+        "outward",
+        "outward_reader",
+        "person_addresses",
+        "reaching",
+        "text_place",
+        "usable",
+        "would_send"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.child_process": {
+      "classification": "supported",
+      "exports": [
+        "Channel",
+        "ChildClosed",
+        "ChildError",
+        "ChildInterrupted",
+        "ChildProcess",
+        "ChildTimeout"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.choice_says": {
+      "classification": "supported",
+      "exports": [
+        "ChoiceSays",
+        "declared_for",
+        "sentences"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.chosen": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.command_guard": {
+      "classification": "internal",
+      "exports": [
+        "RuleWriteRefused",
+        "UnguardedWriteError",
+        "app_function",
+        "by_rule",
+        "close_to_rules",
+        "command_module",
+        "function_statements",
+        "guard",
+        "hold_under_root",
+        "refused_words",
+        "road_table_statements",
+        "rule_closed",
+        "starting_states",
+        "stray_functions",
+        "told",
+        "under_a_rule"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.command_reading": {
+      "classification": "internal",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.commands": {
+      "classification": "supported",
+      "exports": [
+        "ALREADY_DONE",
+        "Answer",
+        "Because",
+        "Call",
+        "Command",
+        "DONE",
+        "Effect",
+        "Equality",
+        "Ground",
+        "IDLE_SECONDS",
+        "Key",
+        "LOCK_WAIT_SECONDS",
+        "LockOrderError",
+        "Locked",
+        "Move",
+        "NoRoot",
+        "REPEAT",
+        "STATEMENT_SECONDS",
+        "grounded_commands",
+        "root_problems",
+        "run_command",
+        "run_together",
+        "why_not"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.conditions": {
+      "classification": "supported",
+      "exports": [
+        "OPERATORS",
+        "holds",
+        "leaves",
+        "met",
+        "text_of"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.config": {
       "classification": "supported",
       "exports": [
         "ANONYMOUS_RATE_LIMIT_STORES",
         "Settings",
         "anonymous_rate_limit_errors",
+        "in_production",
+        "keep_production",
+        "machine_key_errors",
+        "own_mail_reaches_nobody",
+        "parts_disagree",
+        "resolve_own_mail",
+        "resolve_production",
         "settings",
+        "validate_attached_settings",
         "validate_settings"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.confirm_self": {
+      "classification": "internal",
+      "exports": [
+        "Confirmed",
+        "confirm_self"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.connections": {
+      "classification": "internal",
+      "exports": [
+        "switching_off",
+        "switching_on"
       ],
       "status": "declared"
     },
@@ -239,6 +804,40 @@
         "SCOPE_MARKETING",
         "SUPPRESSION_REASONS",
         "SUPPRESSION_SCOPES"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.contributions": {
+      "classification": "supported",
+      "exports": [
+        "Absence",
+        "Ask",
+        "Check",
+        "Contribution",
+        "ContributionError",
+        "ContributionRegistry",
+        "EventHandlerSpec",
+        "ExtensionPoint",
+        "Follower",
+        "LetsSee",
+        "LoadedModules",
+        "NothingInstalled",
+        "Partner",
+        "SESSION_EVENTS",
+        "active_contributions",
+        "check_lets_see",
+        "followers",
+        "install_contributions",
+        "installed_datasets",
+        "installed_file_feeds",
+        "is_absent",
+        "lacks_module",
+        "link_on",
+        "loaded_modules",
+        "missing_parts",
+        "partner",
+        "read_data",
+        "switched_off_keys"
       ],
       "status": "declared"
     },
@@ -334,6 +933,139 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.database_errors": {
+      "classification": "supported",
+      "exports": [
+        "clean_database_error",
+        "install_database_error_cleaning"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.dataset_export": {
+      "classification": "supported",
+      "exports": [
+        "ExportLayout",
+        "ExportPart",
+        "ExportPlan",
+        "ExportSeen",
+        "LINE_VALUES",
+        "LayoutColumn",
+        "LayoutPreview",
+        "check_dataset_export",
+        "export_dataset",
+        "line_values",
+        "preview_layout",
+        "snapshot_refusal"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.dataset_query": {
+      "classification": "supported",
+      "exports": [
+        "AddedFields",
+        "ColumnProtection",
+        "Condition",
+        "ListReading",
+        "OrderBy",
+        "QueryComputed",
+        "QueryCount",
+        "QueryField",
+        "QueryFilter",
+        "QueryJoin",
+        "QueryRefused",
+        "ReaderNotConfigured",
+        "RelatedFilter",
+        "Step",
+        "THIS_ORGANISATION",
+        "add_fields",
+        "all_records",
+        "allow_row_function",
+        "among",
+        "among_mine",
+        "asc",
+        "asked_by",
+        "company_today",
+        "company_zone_name",
+        "computed",
+        "counted",
+        "desc",
+        "enum_choices",
+        "equals",
+        "field",
+        "for_company",
+        "given_only_while",
+        "install_this_organisation",
+        "join",
+        "one_of",
+        "protect",
+        "query_dataset",
+        "read_list",
+        "related",
+        "search",
+        "still_given",
+        "through"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.dataset_totals": {
+      "classification": "supported",
+      "exports": [
+        "Line",
+        "TooManyLines",
+        "report_totals"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.datasets": {
+      "classification": "supported",
+      "exports": [
+        "API",
+        "CHANGE",
+        "CREATE",
+        "ColumnType",
+        "Dataset",
+        "DatasetPage",
+        "DatasetQuery",
+        "DatasetReader",
+        "FILE",
+        "FILTER",
+        "FORM",
+        "FileFeed",
+        "FileKind",
+        "LIST",
+        "LOAD",
+        "LinesOf",
+        "MOST_IDS",
+        "NONE_VALUE",
+        "NOWHERE",
+        "ON_ROAD",
+        "PAGE",
+        "PICK",
+        "RelatedColumns",
+        "SEARCH",
+        "SORT",
+        "STAFF",
+        "ShownTo",
+        "SourceColumn",
+        "SourceFilter",
+        "TABS",
+        "Use",
+        "Viewer",
+        "accounts_of",
+        "asked_rights",
+        "dated_accounts",
+        "id_set_refusal",
+        "install_accounts",
+        "installed_record",
+        "integer_of",
+        "number_of",
+        "reached_data",
+        "refuse_reach_past_person_limits",
+        "shown_word",
+        "value_refusal"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.db": {
       "classification": "supported",
       "exports": [
@@ -351,6 +1083,26 @@
         "tenant_scope",
         "tenant_session",
         "tenant_session_by_slug"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.declared_names": {
+      "classification": "supported",
+      "exports": [
+        "COLUMN",
+        "DATA",
+        "ENTRY",
+        "EVENT",
+        "FILES",
+        "KINDS",
+        "Names",
+        "RECORD",
+        "RIGHT",
+        "SIGNAL",
+        "TABLE",
+        "install_names",
+        "is_kind",
+        "wrong_names"
       ],
       "status": "declared"
     },
@@ -378,12 +1130,18 @@
         "DispatchNotFound",
         "DispatchRedacted",
         "DispatchResult",
+        "DispatchWithdrawn",
         "LoadedDispatch",
+        "SendCheck",
         "create_dispatch",
+        "expire_secrets",
         "find_dispatch_by_key",
         "import_history_key",
         "import_pending",
         "load_dispatch",
+        "load_for_sending",
+        "redact_dispatches",
+        "register_send_check",
         "settle_dispatch"
       ],
       "status": "declared"
@@ -426,6 +1184,7 @@
         "MAX_PART_BYTES",
         "OutboundMessage",
         "ProviderResult",
+        "ProviderTemplate",
         "Sent",
         "Suppressed",
         "send"
@@ -464,7 +1223,9 @@
         "MAX_REASON_LENGTH",
         "RequeueRefused",
         "RequeueResult",
-        "requeue_dead_dispatch"
+        "outcome_is_unknown",
+        "requeue_dead_dispatch",
+        "requeued_at"
       ],
       "status": "declared"
     },
@@ -474,6 +1235,7 @@
         "Depends",
         "authenticate_request",
         "authorize_party",
+        "authorized_codes",
         "get_db",
         "get_platform_db",
         "idempotency_key",
@@ -490,9 +1252,192 @@
       "classification": "internal",
       "exports": [
         "DisplaySettings",
+        "DisplaySource",
         "default_display",
+        "falls_on",
         "get_request_display",
-        "load_display"
+        "install_display_source",
+        "load_display",
+        "said",
+        "settings_display",
+        "zone_named"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.doctype": {
+      "classification": "supported",
+      "exports": [
+        "Action",
+        "BIN",
+        "EVERYONE_WITH_THE_RIGHT",
+        "Extends",
+        "FileAnswer",
+        "Kept",
+        "Kind",
+        "KindError",
+        "Lifecycle",
+        "Must",
+        "NamedBy",
+        "OutsideLink",
+        "Record",
+        "RemovedOnly",
+        "Shown",
+        "THROUGH_PARENT",
+        "TODAY",
+        "TableRules",
+        "a_file",
+        "action",
+        "amount",
+        "check_kinds",
+        "checks_of",
+        "children_of",
+        "choice",
+        "choices_of",
+        "currency",
+        "day",
+        "described",
+        "email",
+        "existing",
+        "extends",
+        "field_of",
+        "flag",
+        "forget",
+        "helped",
+        "kept",
+        "kind",
+        "kind_named",
+        "kind_of",
+        "kind_permissions",
+        "lets_go",
+        "link",
+        "link_outside",
+        "map_area",
+        "moment",
+        "moved_by_facts",
+        "must",
+        "named_by",
+        "naming_table",
+        "none",
+        "optional_references",
+        "outside_links_of",
+        "outsider_action",
+        "percentage",
+        "phone",
+        "protection_sql",
+        "quantity",
+        "read_declarations",
+        "reference",
+        "references_of",
+        "referrers",
+        "removed_only",
+        "restricted",
+        "restricted_columns",
+        "reverse",
+        "role",
+        "rules_of",
+        "running",
+        "secret",
+        "seen_through",
+        "seen_through_named",
+        "shown_to",
+        "steps",
+        "takes_access",
+        "text",
+        "whole"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.doctype_map": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.doctype_resource": {
+      "classification": "supported",
+      "exports": [
+        "AskedForm",
+        "AskedOf",
+        "Block",
+        "FileRefusal",
+        "FileTaken",
+        "KeptFiles",
+        "LinkedActions",
+        "MapPlace",
+        "OutsideFigures",
+        "OwnDetail",
+        "OwnDo",
+        "OwnLink",
+        "OwnPick",
+        "OwnTable",
+        "Paper",
+        "Place",
+        "Resource",
+        "RowRefused",
+        "SHOW_REASON",
+        "SecretState",
+        "ShowGuard",
+        "ShowReasonNeeded",
+        "WholeFile",
+        "add_staff_file",
+        "answer_form",
+        "api_context",
+        "asked_about",
+        "asked_form",
+        "audience_rights",
+        "block",
+        "block_row",
+        "blocks_of",
+        "change_own",
+        "create_own",
+        "do_own",
+        "file_audiences",
+        "files_are_kept",
+        "for_own_record",
+        "import_rows",
+        "kept_references",
+        "line_rows",
+        "linked_actions",
+        "loaded_resources",
+        "mark_own_file",
+        "mark_staff_file",
+        "module_manifest",
+        "outside_figures",
+        "own_accounts",
+        "own_files_open",
+        "own_files_removable",
+        "own_mark_audiences",
+        "own_values",
+        "own_version",
+        "paper_of",
+        "papers_for",
+        "private_words",
+        "record_about",
+        "remove_own",
+        "remove_staff_file",
+        "replace_staff_file",
+        "resource",
+        "resource_named",
+        "resource_of",
+        "save",
+        "save_block",
+        "save_own_fields",
+        "save_parts",
+        "secret_fields",
+        "secret_states",
+        "send",
+        "show_reason_needed",
+        "show_secret",
+        "shown_resources",
+        "staff_context",
+        "staff_files_open",
+        "still_offered",
+        "tell_own_file",
+        "totals",
+        "typed_own",
+        "waiting_elsewhere",
+        "waits_elsewhere",
+        "with_resources",
+        "write_secret"
       ],
       "status": "declared"
     },
@@ -503,6 +1448,20 @@
         "includes_unflattened_router",
         "iter_effective_routes",
         "unflattened_router_prefixes"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.employment": {
+      "classification": "supported",
+      "exports": [
+        "EmploymentRoad",
+        "company_address",
+        "company_domains",
+        "employment_road",
+        "has_left",
+        "install_employment",
+        "no_own_address",
+        "staff_address"
       ],
       "status": "declared"
     },
@@ -531,6 +1490,9 @@
         "DomainError",
         "ForbiddenError",
         "NotFoundError",
+        "ReferencedError",
+        "SAID_TO_PEOPLE",
+        "StartRefused",
         "UnauthorizedError"
       ],
       "status": "declared"
@@ -546,6 +1508,11 @@
         "resolve_external_identity"
       ],
       "status": "declared"
+    },
+    "dotmac_kernel.external_sign_in": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
     },
     "dotmac_kernel.facet_principal": {
       "classification": "supported",
@@ -567,6 +1534,36 @@
         "NavItem",
         "load_manifests",
         "mount_features"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.field_cleaning": {
+      "classification": "supported",
+      "exports": [
+        "CLEANERS",
+        "clean_email",
+        "clean_phone"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.field_values": {
+      "classification": "supported",
+      "exports": [
+        "DATE_ORDERS",
+        "DECIMAL_SIGNS",
+        "Formats",
+        "VALUE_TYPES",
+        "ValueRefused",
+        "read_value"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.file_origin": {
+      "classification": "supported",
+      "exports": [
+        "from_a_file",
+        "loading_a_file",
+        "planned_for_later"
       ],
       "status": "declared"
     },
@@ -612,6 +1609,96 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.given_up": {
+      "classification": "supported",
+      "exports": [
+        "CLOSED",
+        "COMPLETION_RETENTION_DAYS",
+        "DISPATCH",
+        "GONE",
+        "GivenUp",
+        "NEW_LINK",
+        "NOBODY",
+        "NOT_QUEUED",
+        "NO_LISTENER",
+        "OWN_RECORD",
+        "Refused",
+        "TOO_OLD",
+        "UNKNOWN_OUTCOME",
+        "count",
+        "found",
+        "held",
+        "install_listeners",
+        "keep_removed_until",
+        "leave",
+        "new_link_by",
+        "oldest",
+        "open_condition",
+        "platform_count",
+        "platform_decide",
+        "platform_found",
+        "platform_why_not_again",
+        "removed_until",
+        "shown_fault",
+        "try_again",
+        "why_not_again"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.history_rights": {
+      "classification": "supported",
+      "exports": [
+        "HIDDEN",
+        "HistoryReader",
+        "TRAIL_RIGHT",
+        "ask_together",
+        "bind_record_trail",
+        "declared_as",
+        "history_changes",
+        "history_readable",
+        "history_shown",
+        "history_unnamed",
+        "history_word",
+        "may_read",
+        "record_trail",
+        "references"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.history_seals": {
+      "classification": "supported",
+      "exports": [
+        "Checked",
+        "check",
+        "record_lawful_removal",
+        "row_hash",
+        "seal_closed_hours",
+        "seal_every_company",
+        "seal_hash"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.hold_road": {
+      "classification": "supported",
+      "exports": [
+        "Take",
+        "Waiting",
+        "bind",
+        "take",
+        "waiting"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.host_app": {
+      "classification": "supported",
+      "exports": [
+        "HOST_SCOPE_KEY",
+        "MODULES_ATTR",
+        "host_request",
+        "module_links"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.idempotency": {
       "classification": "supported",
       "exports": [
@@ -641,6 +1728,7 @@
       "classification": "supported",
       "exports": [
         "normalize_email",
+        "normalize_serial",
         "person_display_name"
       ],
       "status": "declared"
@@ -695,6 +1783,7 @@
         "create_tenant",
         "credential_member_ids",
         "delete_person",
+        "end_grants",
         "ensure_grant",
         "find_party_exact_email",
         "find_party_normalized_email",
@@ -711,14 +1800,53 @@
     "dotmac_kernel.jobs": {
       "classification": "supported",
       "exports": [
+        "Backoff",
+        "DEFAULT_LANE",
         "JOB_CONCURRENCY_SINGLE",
+        "JobOutcome",
         "JobSpec",
         "JobSpecError",
         "MAX_ATTEMPTS_CEILING",
         "MIN_INTERVAL_SECONDS",
+        "RunFailed",
+        "TASK_CANCEL",
+        "TASK_MODES",
+        "TaskSpec",
+        "active_jobs",
         "handler_package",
+        "install_jobs",
+        "resolve_declared_handler",
         "resolve_job_handler",
-        "validate_cron"
+        "resolve_task_handler",
+        "validate_cron",
+        "validate_lane"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.keeping_times": {
+      "classification": "supported",
+      "exports": [
+        "COMMAND",
+        "Held",
+        "SET_RIGHT",
+        "hold_over",
+        "keeping_setting",
+        "kept_as",
+        "register_hold",
+        "register_same_person",
+        "removal_held",
+        "times_list"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.known_browser": {
+      "classification": "supported",
+      "exports": [
+        "account_name",
+        "admitted_over_the_wide_limit",
+        "cookie_name",
+        "recognised",
+        "remember"
       ],
       "status": "declared"
     },
@@ -781,9 +1909,188 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.list_action": {
+      "classification": "supported",
+      "exports": [
+        "ACTION_EVENT",
+        "ActionError",
+        "ActionFailed",
+        "ActionForbidden",
+        "ActionNotFound",
+        "ActionOutcome",
+        "ActionTarget",
+        "CHANGED",
+        "CommandSaved",
+        "CommandWrote",
+        "CountsChanged",
+        "DONE",
+        "DeclaredReason",
+        "REFUSED",
+        "list_target",
+        "referenced_errors",
+        "run_action",
+        "run_one",
+        "run_target"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.list_bulk": {
+      "classification": "supported",
+      "exports": [
+        "BulkError",
+        "BulkFieldsInvalid",
+        "BulkForbidden",
+        "BulkOutcome",
+        "BulkPreview",
+        "BulkResult",
+        "BulkSetChanged",
+        "BulkTokenInvalid",
+        "BulkTokenUsed",
+        "BulkTooLarge",
+        "CHANGED",
+        "DONE",
+        "FAULT",
+        "NOT_TRIED",
+        "REFUSED",
+        "SKIP_NOT_APPLICABLE",
+        "SKIP_NOT_FOUND",
+        "SKIP_NO_VERSION",
+        "SKIP_OWN_ACCOUNT",
+        "bulk_cap",
+        "over_many",
+        "preview_bulk",
+        "run_bulk",
+        "run_each",
+        "select_ids"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.list_export": {
+      "classification": "supported",
+      "exports": [
+        "EXPORT_ACTION",
+        "EXPORT_HEADERS",
+        "ExportAudit",
+        "ExportChanged",
+        "ExportForbidden",
+        "ExportJob",
+        "ExportLimitUnknown",
+        "ExportPdfTooLarge",
+        "ExportRefused",
+        "ExportResult",
+        "ExportTooLarge",
+        "ShortLine",
+        "export_csv_sections",
+        "export_fixed_file",
+        "export_fixed_workbook",
+        "export_limit",
+        "export_list",
+        "export_rendered_file",
+        "export_workbook",
+        "install_export_limit",
+        "is_plain_number",
+        "original_cell",
+        "record_export",
+        "safe_cell",
+        "settings_export_limit",
+        "status_code_of",
+        "write_csv"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.list_of": {
+      "classification": "supported",
+      "exports": [
+        "DeclaredList",
+        "dataset_for",
+        "list_of"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.lists": {
+      "classification": "supported",
+      "exports": [
+        "ACTION_PLACES",
+        "ACTION_REASON_REQUIRED",
+        "ACTION_WORDS",
+        "ActionCommand",
+        "ActionContext",
+        "ActionField",
+        "ActionKind",
+        "ActionRefused",
+        "ActionSpec",
+        "AppliesTo",
+        "BULK_BOOKING_CAP",
+        "BULK_CAP",
+        "BULK_EACH_CAP",
+        "BULK_TOKEN_TTL_SECONDS",
+        "DEFAULT_FIGURE_LEVELS",
+        "EXPORT_ROW_LIMIT",
+        "FIELD_ERROR_WORDS",
+        "FIELD_KINDS",
+        "FIGURE_KINDS",
+        "FILTER_KINDS",
+        "FieldError",
+        "FieldErrors",
+        "FigureLevel",
+        "FigureSpec",
+        "FilterRefused",
+        "FilterSpec",
+        "HELP_ACTION_LIMIT",
+        "InitialFn",
+        "KIND_RULES",
+        "KindRules",
+        "LISTS_DOMAIN",
+        "LIST_PAGE_HANDLER_ATTR",
+        "LIST_SLOT_ATTR",
+        "LineRow",
+        "ListContext",
+        "ListReader",
+        "ListRegistry",
+        "ListSpec",
+        "ListSpecError",
+        "OWN_CODE_FIELD",
+        "REASON_FIELD_NAME",
+        "REASON_MAX",
+        "REQUEST_KEY_HOURS",
+        "RecordChanged",
+        "RecordLookup",
+        "Rights",
+        "SORT_DIRECTIONS",
+        "STAFF",
+        "SaidRefusal",
+        "TabSpec",
+        "TotalsReader",
+        "Worked",
+        "action_field_options",
+        "action_initial",
+        "asked_fields",
+        "clean_action_values",
+        "counted_seal",
+        "derived_version",
+        "filter_options",
+        "list_slot",
+        "purpose_key",
+        "read_filters",
+        "rights_of",
+        "validate_list_slots",
+        "validate_lists"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.locked_reads": {
+      "classification": "supported",
+      "exports": [
+        "UnsavedLockedReadError",
+        "install_fresh_locked_reads",
+        "refuse_unsaved_locked_reads"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.logging": {
       "classification": "supported",
       "exports": [
+        "setup_attached_logging",
         "setup_logging"
       ],
       "status": "declared"
@@ -792,11 +2099,19 @@
       "classification": "supported",
       "exports": [
         "API_KEY_HEADER",
+        "CONNECTION_KEY_APPLICATION",
+        "KeyRight",
         "MACHINE_KEY_SECRET_NAME",
         "MachineKeyUnavailableError",
         "MachinePrincipal",
+        "PERSON_KEY_APPLICATION",
         "authenticate_machine",
         "hash_machine_key",
+        "hold_installation_secrets",
+        "install_key_rights",
+        "key_rights",
+        "machine_key_source",
+        "machine_keys_ready",
         "require_machine_scope"
       ],
       "status": "declared"
@@ -817,6 +2132,62 @@
         "complete_rotation",
         "issue_credential",
         "revoke_credential"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.map_files": {
+      "classification": "supported",
+      "exports": [
+        "MAX_AGE_SECONDS",
+        "find_map_file",
+        "map_file_response",
+        "map_files_url",
+        "mount_map_files"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.map_settings": {
+      "classification": "supported",
+      "exports": [
+        "BACKGROUND_ADDRESS",
+        "BACKGROUND_CREDIT",
+        "FILE_DIRECTORY",
+        "MAP_DOMAIN",
+        "TENANT_SPECS",
+        "stored_map_directory",
+        "stored_map_settings"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.measures": {
+      "classification": "supported",
+      "exports": [
+        "Behind",
+        "FEW_CASES_SETTING",
+        "MEASURES_POINT",
+        "Measure",
+        "MeasureRefused",
+        "OPERATIONS",
+        "Part",
+        "Reading",
+        "TEAM_FIGURES_RIGHT",
+        "UNITS",
+        "check_measure",
+        "figure",
+        "may_read",
+        "may_read_team",
+        "measures",
+        "period_of",
+        "read",
+        "read_team"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.message_texts": {
+      "classification": "supported",
+      "exports": [
+        "MESSAGE_TEXTS_POINT",
+        "MessageText"
       ],
       "status": "declared"
     },
@@ -860,6 +2231,24 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.messaging.handlers": {
+      "classification": "supported",
+      "exports": [
+        "EVENT_HANDLERS_PROVIDER_KEY",
+        "EventHandler",
+        "EventHandlerFunction",
+        "EventHandlerRegistrationError",
+        "EventHandlerRegistry",
+        "HandlerFailed",
+        "HandlerTransport",
+        "HeldBack",
+        "TaskRoad",
+        "held_back",
+        "install_task_road",
+        "queues"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.messaging.inbox": {
       "classification": "supported",
       "exports": [
@@ -899,6 +2288,7 @@
       "exports": [
         "ClaimedPlatformEvent",
         "claim_platform_batch",
+        "claim_platform_batch_by_type",
         "record_failure",
         "record_success"
       ],
@@ -911,7 +2301,8 @@
         "PlatformDeliveryTransport",
         "SessionFactory",
         "run_forever",
-        "run_once"
+        "run_once",
+        "run_once_by_type"
       ],
       "status": "declared"
     },
@@ -930,6 +2321,34 @@
         "record_deferral",
         "record_failure",
         "record_success"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.messaging.relay_process": {
+      "classification": "supported",
+      "exports": [
+        "EXIT_REFUSED",
+        "RelayStartupError",
+        "check_environment",
+        "check_settings",
+        "close_unheard",
+        "count_parked",
+        "handlers_of",
+        "load_assembly",
+        "main",
+        "open_runtime",
+        "policy_from",
+        "purge_completions",
+        "purge_list_keys",
+        "read_status",
+        "refuse_claimed_handler_types",
+        "report_backlog",
+        "run_relay",
+        "status_is_fresh",
+        "undeclared_handler_types",
+        "verify_database_roles",
+        "verify_tenant_list",
+        "write_status"
       ],
       "status": "declared"
     },
@@ -971,13 +2390,16 @@
       "classification": "supported",
       "exports": [
         "ObservabilityMiddleware",
-        "RequestEvidenceObserverMiddleware"
+        "RequestEvidenceObserverMiddleware",
+        "hide_path_below"
       ],
       "status": "declared"
     },
     "dotmac_kernel.middleware.rate_limit": {
       "classification": "supported",
       "exports": [
+        "AccountAttemptLimit",
+        "AccountAttemptUnavailable",
         "AnonymousRateLimitConfigurationError",
         "AnonymousRateLimitPolicy",
         "AnonymousRateLimitStoreError",
@@ -987,8 +2409,13 @@
         "PostgresRateLimitStore",
         "RateLimitMiddleware",
         "RateLimitStore",
+        "account_attempt_succeeded",
+        "account_attempt_wait",
+        "account_wide_over_limit",
         "anonymous_rate_limit_route_errors",
+        "browser_over_limit",
         "build_anonymous_rate_limit",
+        "shared_over_limit",
         "trusted_client_address"
       ],
       "status": "declared"
@@ -997,6 +2424,7 @@
       "classification": "supported",
       "exports": [
         "SecurityHeadersMiddleware",
+        "allow_own_location",
         "compose_content_security_policy"
       ],
       "status": "declared"
@@ -1034,11 +2462,55 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.migrations.choice_checks": {
+      "classification": "supported",
+      "exports": [
+        "check_new_rows",
+        "drop_check"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.claimed_families": {
+      "classification": "supported",
+      "exports": [
+        "keep_event_family",
+        "release_event_family"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.migrations.configuration": {
       "classification": "supported",
       "exports": [
         "select_migration_database_url",
         "set_alembic_database_url"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.difference": {
+      "classification": "supported",
+      "exports": [
+        "CLASSES",
+        "Line",
+        "compare_with_list",
+        "differences",
+        "unclassed"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.draft": {
+      "classification": "supported",
+      "exports": [
+        "DraftRefused",
+        "draft_review",
+        "review_draft"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.environment": {
+      "classification": "supported",
+      "exports": [
+        "changes_database",
+        "run_online_migrations"
       ],
       "status": "declared"
     },
@@ -1081,14 +2553,108 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.migrations.recorded": {
+      "classification": "supported",
+      "exports": [
+        "recording_migrations"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.recycle_bin": {
+      "classification": "supported",
+      "exports": [
+        "add_deletion_marks",
+        "add_follow_policy",
+        "remove_deletion_marks",
+        "remove_follow_policy"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.renamed_rights": {
+      "classification": "supported",
+      "exports": [
+        "KEPT",
+        "PLACES",
+        "carry_rights",
+        "carry_settings",
+        "statement"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.required": {
+      "classification": "supported",
+      "exports": [
+        "RequiredError",
+        "make_required",
+        "required_question"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.revisions": {
+      "classification": "supported",
+      "exports": [
+        "moved_dependencies",
+        "report_revisions",
+        "revision_dependencies"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.row_security": {
+      "classification": "supported",
+      "exports": [
+        "require_every_organisation",
+        "role_check"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.start_check": {
+      "classification": "supported",
+      "exports": [
+        "EXIT_WRONG_REVISIONS",
+        "run",
+        "start_refusal",
+        "starts_a_server"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.migrations.upgrade_check": {
+      "classification": "supported",
+      "exports": [
+        "Finding",
+        "Question",
+        "applied_revisions",
+        "autocommit_revisions",
+        "check",
+        "claim_upgrade",
+        "coverage_gaps",
+        "describe_error",
+        "failure",
+        "full_error",
+        "listing",
+        "lock_room",
+        "other_logins",
+        "recorded_revisions",
+        "refusal",
+        "refusal_marks",
+        "report",
+        "write_private"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.migrations.verify": {
       "classification": "supported",
       "exports": [
+        "AppendOnlyLoginError",
+        "DECLARED_REMOVAL_FUNCTIONS",
+        "DeclaredRemovalFunction",
         "PrerequisiteNotSatisfiedError",
         "PrerequisiteVerifierMissingError",
+        "REMOVE_BINNED_RECORD",
         "Verifier",
         "register_verifier",
         "registered_verifiers",
+        "require_append_only_login",
+        "require_append_only_login_or_exit",
         "require_prerequisites",
         "require_runtime_prerequisites",
         "require_runtime_prerequisites_at_heads",
@@ -1101,7 +2667,9 @@
         "verify_party_person_catalog",
         "verify_platform_audit_log",
         "verify_tenant_audit_log",
-        "verify_tenant_scope_catalog"
+        "verify_tenant_feature_flags",
+        "verify_tenant_scope_catalog",
+        "verify_tenant_settings"
       ],
       "status": "declared"
     },
@@ -1115,8 +2683,10 @@
         "PartyOrganization",
         "PartyPerson",
         "PartyRoleGrant",
+        "PartyRoleGrantHistory",
         "PartyType",
         "Role",
+        "RoleRight",
         "Tenant",
         "TenantDomain",
         "TimestampMixin",
@@ -1128,10 +2698,77 @@
     "dotmac_kernel.models_platform": {
       "classification": "supported",
       "exports": [
+        "AppKeyCheck",
+        "AppRestore",
+        "ClaimedEventPrefix",
+        "PLATFORM_CATALOGUE",
         "PlatformAdmin",
         "PlatformAuditEvent",
         "PlatformSession",
-        "RateLimitBucket"
+        "RateLimitBucket",
+        "RecordRemovalGuard",
+        "RecordRemovalTable"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.module_absence": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.module_choice": {
+      "classification": "supported",
+      "exports": [
+        "ChoiceUnreadable",
+        "ChoiceWaiting",
+        "DOMAIN",
+        "LICENCE_STOPS",
+        "LeftBehind",
+        "MODULES_ABSENCE",
+        "MODULES_FAILED",
+        "MODULES_LAST",
+        "MODULES_NUMBER",
+        "MODULES_OFF",
+        "MODULES_RAN",
+        "MODULES_TRYING",
+        "ModuleSwitchedOff",
+        "STOPS",
+        "allowed_in_recovery",
+        "applied_off",
+        "assume_released_when_unread",
+        "changed",
+        "chosen",
+        "compose",
+        "end_at_switching_off",
+        "end_at_switching_on",
+        "for_worker",
+        "held_events",
+        "holds_money",
+        "holds_nothing",
+        "left_behind",
+        "left_out_holding",
+        "missing_from_licence",
+        "names",
+        "needed_by",
+        "never_on",
+        "on_switching_off",
+        "on_switching_on",
+        "preview",
+        "running",
+        "saved_off",
+        "still_owed",
+        "switched_off",
+        "usable_off",
+        "was_on",
+        "watch"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.module_facts": {
+      "classification": "supported",
+      "exports": [
+        "clear",
+        "write"
       ],
       "status": "declared"
     },
@@ -1141,6 +2778,8 @@
         "AnyManifest",
         "DuplicateModuleError",
         "KERNEL_MODULE_CONTRACT_VERSION",
+        "LINK_EFFECTS",
+        "LinkRef",
         "MissingModuleDependencyError",
         "ModuleContractVersionError",
         "ModuleDependencyCycleError",
@@ -1148,6 +2787,7 @@
         "ModuleManifest",
         "ModuleRegistry",
         "ModuleRegistryError",
+        "OpenWork",
         "SUPPORTED_MODULE_CONTRACT_VERSIONS",
         "UNVERSIONED",
         "UnknownModuleError"
@@ -1164,7 +2804,252 @@
         "ExchangeRate",
         "Money",
         "MoneyError",
-        "currency"
+        "currency",
+        "exact_amount",
+        "registered_currency"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.money_checks": {
+      "classification": "supported",
+      "exports": [
+        "MoneyCheck",
+        "MoneyCheckError",
+        "MoneyRow",
+        "MoneyTotal",
+        "NotHere",
+        "money_checks",
+        "money_totals",
+        "refuse_unknown",
+        "register_money_checks",
+        "register_money_totals"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring": {
+      "classification": "supported",
+      "exports": [
+        "COMPONENTS",
+        "LogHandlerRefused",
+        "MonitoringSettings",
+        "closed_handler",
+        "register_check",
+        "setup_monitoring",
+        "unregister_check"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.context": {
+      "classification": "supported",
+      "exports": [
+        "bind_context",
+        "current_context"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.database": {
+      "classification": "supported",
+      "exports": [
+        "SPAN_BUCKETS",
+        "install_database_metrics",
+        "instrument_pool",
+        "uninstall_database_metrics"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.endpoint": {
+      "classification": "supported",
+      "exports": [
+        "AsyncProbeEndpoint",
+        "LIVE_PATH",
+        "METRICS_PATH",
+        "ProbeEndpoint",
+        "READY_PATH",
+        "ReadyEndpoint",
+        "install_routes",
+        "may_scrape",
+        "probe_of",
+        "warn_if_open"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.errors": {
+      "classification": "supported",
+      "exports": [
+        "SENDER_GROUP",
+        "install_error_reports",
+        "scrub_event",
+        "uninstall_error_reports"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.events": {
+      "classification": "supported",
+      "exports": [
+        "cycle_failed",
+        "dead_lettered",
+        "enable_relay_metrics",
+        "install_relay_metrics",
+        "oldest_pending",
+        "parked",
+        "polled",
+        "relay_metrics_enabled",
+        "relay_metrics_installed",
+        "relay_pass",
+        "uninstall_relay_metrics"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.health": {
+      "classification": "supported",
+      "exports": [
+        "CheckResult",
+        "FAILED",
+        "OK",
+        "database_check",
+        "register_check",
+        "run_check",
+        "run_checks",
+        "unregister_check"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.http": {
+      "classification": "supported",
+      "exports": [
+        "RequestMetricsMiddleware"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.logs": {
+      "classification": "supported",
+      "exports": [
+        "ALLOWED_FIELDS",
+        "LogHandlerRefused",
+        "RedactingFormatter",
+        "closed_handler",
+        "dropped_fields_total",
+        "dropped_lines_total",
+        "ensure_logging",
+        "failed_writes_total",
+        "install_attached_logging",
+        "install_logging",
+        "network_code",
+        "reinstall_logging",
+        "uninstall_logging"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.metrics": {
+      "classification": "supported",
+      "exports": [
+        "clear_stale_files",
+        "failed",
+        "failure_count",
+        "metric",
+        "prometheus",
+        "register_collector",
+        "register_sampler",
+        "render",
+        "sample",
+        "set_build_info",
+        "set_tenant_label_limit",
+        "tenant_label_names",
+        "tenant_label_values",
+        "unregister_collector"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.outbound": {
+      "classification": "supported",
+      "exports": [
+        "enable_outbound_metrics",
+        "outbound_call",
+        "record_outbound_call"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.redaction": {
+      "classification": "supported",
+      "exports": [
+        "DECLARED_CODES",
+        "HIDDEN",
+        "MAX_TEXT",
+        "REDACTED",
+        "RELEASE_VALUE",
+        "TEXT",
+        "check_field",
+        "declare_constants",
+        "fingerprint",
+        "is_actor_code",
+        "is_safe_value",
+        "is_sensitive_name",
+        "mentions_secret",
+        "scrub_text"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.schema": {
+      "classification": "supported",
+      "exports": [
+        "ComposedLines",
+        "SchemaCheck",
+        "SchemaState"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.screen": {
+      "classification": "supported",
+      "exports": [
+        "MonitoringValue",
+        "monitoring_checks",
+        "monitoring_values"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.scrub": {
+      "classification": "supported",
+      "exports": [
+        "install_redaction",
+        "scrub",
+        "scrub_event"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.settings": {
+      "classification": "supported",
+      "exports": [
+        "MonitoringSettings"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.tracing": {
+      "classification": "supported",
+      "exports": [
+        "flush",
+        "install_tracing",
+        "uninstall_tracing"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.workers": {
+      "classification": "supported",
+      "exports": [
+        "HEADER",
+        "install_worker_monitoring",
+        "serve_metrics",
+        "uninstall_worker_monitoring"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.monitoring.writer": {
+      "classification": "supported",
+      "exports": [
+        "DRAIN_SECONDS",
+        "WAIT_SECONDS",
+        "drain",
+        "reset",
+        "write_line"
       ],
       "status": "declared"
     },
@@ -1249,8 +3134,10 @@
         "SERVICE_CHANGES_MIGRATION_OWNER",
         "SERVICE_ORDERS_MIGRATION_OWNER",
         "STAFF_LOANS_MIGRATION_OWNER",
+        "STAFF_WORKSPACE_MIGRATION_OWNER",
         "SUBSCRIPTIONS_MIGRATION_OWNER",
         "SUPPORT_ACCESS_MIGRATION_OWNER",
+        "SUPPORT_FLOWS_MIGRATION_OWNER",
         "TICKETING_MIGRATION_OWNER",
         "USAGE_MIGRATION_OWNER",
         "USAGE_RATING_MIGRATION_OWNER",
@@ -1275,15 +3162,251 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.needed_ports": {
+      "classification": "supported",
+      "exports": [
+        "PortNotFilled",
+        "check_ports",
+        "needs_port"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.needs": {
+      "classification": "supported",
+      "exports": [
+        "Incomplete",
+        "Missing",
+        "Must",
+        "blank",
+        "file_fields",
+        "missing",
+        "must",
+        "together"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.needs_net": {
+      "classification": "supported",
+      "exports": [
+        "install_net"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.never_out": {
+      "classification": "supported",
+      "exports": [
+        "check_never_out",
+        "roads_out"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.notice_road": {
+      "classification": "supported",
+      "exports": [
+        "NOTICE_DECLARATIONS_POINT",
+        "NoticeDeclaration",
+        "Withdrawn",
+        "bind_notice_accepted_at",
+        "bind_notice_held_back",
+        "bind_notice_road",
+        "bind_notice_state",
+        "bind_notice_unreached_since",
+        "bind_notice_withdrawal",
+        "delivering",
+        "event_time",
+        "full_days_since",
+        "notice_accepted_at",
+        "notice_held_back",
+        "notice_state",
+        "notice_unreached_since",
+        "raise_notice",
+        "withdraw_notices"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.one_time_links": {
+      "classification": "supported",
+      "exports": [
+        "INVITATION",
+        "INVITATION_HOURS",
+        "PASSWORD_RESET",
+        "RESET_MINUTES",
+        "issue",
+        "lifetime",
+        "redeem",
+        "still_fits"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.open_pages": {
+      "classification": "supported",
+      "exports": [
+        "FORMS",
+        "OpenPage",
+        "OpenPageError",
+        "OpenPagesMiddleware",
+        "Table",
+        "check_open_pages",
+        "checks_visitor_key",
+        "counts_sign_in",
+        "refused"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.other_work": {
+      "classification": "supported",
+      "exports": [
+        "Asked",
+        "COLUMNS",
+        "CONFIRMED",
+        "FIND_RIGHT",
+        "Findable",
+        "Found",
+        "KINDS",
+        "LETTERS",
+        "MOST",
+        "NAME",
+        "NOT_CHECKED",
+        "OtherWorkChoices",
+        "OtherWorkState",
+        "Port",
+        "address",
+        "bind_other_work",
+        "boxed",
+        "can_be_found",
+        "findable",
+        "held_by",
+        "label",
+        "made_for",
+        "masked",
+        "may_find",
+        "seal",
+        "search",
+        "taken"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.outbox_event_types": {
       "classification": "supported",
       "exports": [
         "DuplicateOutboxEventTypeError",
+        "KERNEL_EVENT_TYPES",
         "OutboxEventTypeRegistry",
         "OutboxEventTypesNotInstalledError",
         "UndeclaredOutboxEventTypeError",
         "active_outbox_event_types",
-        "install_outbox_event_types"
+        "install_outbox_event_types",
+        "is_declared_outbox_event_type",
+        "unheard_event_types"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.outside_switches": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.own_pages": {
+      "classification": "supported",
+      "exports": [
+        "OWN_PAGE_POINT",
+        "OwnLine",
+        "OwnPage",
+        "OwnTick"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.page_addresses": {
+      "classification": "supported",
+      "exports": [
+        "ADDRESS_NOT_SET",
+        "NoticePage",
+        "STAFF_FACET",
+        "app_address",
+        "expect_page",
+        "notice_page",
+        "outside_address",
+        "page_of",
+        "reader_page",
+        "set_facet_prefix",
+        "set_kind_page",
+        "set_route_page",
+        "set_sign_in_pages",
+        "set_staff_prefix",
+        "sign_in_address",
+        "sign_in_pages",
+        "unanswered_pages",
+        "usable_address"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.page_drafts": {
+      "classification": "supported",
+      "exports": [
+        "Draft",
+        "discard",
+        "keep_until",
+        "kept",
+        "load",
+        "purge",
+        "save"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.page_lookups": {
+      "classification": "supported",
+      "exports": [
+        "record_choices",
+        "record_title",
+        "seen_records"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.page_types": {
+      "classification": "supported",
+      "exports": [
+        "Bars",
+        "Card",
+        "Dashboard",
+        "Latest",
+        "MEASURE_LINES",
+        "MapLayer",
+        "MapPage",
+        "Measured",
+        "Page",
+        "PageSpecError",
+        "Report",
+        "STEP_KINDS",
+        "Series",
+        "Step",
+        "Steps",
+        "StepsRefused",
+        "nav_item",
+        "page_slot",
+        "periods",
+        "planning_of",
+        "register_page_drawer"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.party_held": {
+      "classification": "supported",
+      "exports": [
+        "MOVES",
+        "OWN_RULE",
+        "STAYS",
+        "STOPS",
+        "Says",
+        "by_hook",
+        "foreseen",
+        "holding",
+        "holds",
+        "ignored",
+        "movable",
+        "moves",
+        "says",
+        "silent",
+        "tied"
       ],
       "status": "declared"
     },
@@ -1299,7 +3422,9 @@
         "PermissionState",
         "RoleDefinition",
         "RoleGrant",
-        "RoleGrantProfile"
+        "RoleGrantProfile",
+        "catalogue_of_assembly",
+        "start_grants"
       ],
       "status": "declared"
     },
@@ -1307,12 +3432,79 @@
       "classification": "supported",
       "exports": [
         "DuplicatePermissionError",
+        "OUTSIDER_AUDIENCES",
         "PERMISSION_CODE_ATTR",
         "PermissionCatalogue",
         "PermissionSpec",
+        "STAFF_ROLE",
+        "STAFF_ROLE_NAME",
+        "SUPER_ROLE",
+        "SUPER_ROLE_NAME",
         "UndeclaredPermissionError",
         "active_permissions",
         "install_permissions"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.person_now": {
+      "classification": "supported",
+      "exports": [
+        "SERVICE_REF",
+        "holders",
+        "install_person_source",
+        "install_service_actors",
+        "own_sign_in",
+        "person_now",
+        "service_actor_ids"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.person_picture": {
+      "classification": "supported",
+      "exports": [
+        "PersonPictureRoad",
+        "install_person_picture",
+        "is_staff_person",
+        "person_picture_road",
+        "pictures_of",
+        "staff_person"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.person_sealed": {
+      "classification": "supported",
+      "exports": [
+        "PersonSecretError",
+        "open_person_secret",
+        "reseal_person_secret",
+        "seal_person_secret"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.phone_numbers": {
+      "classification": "supported",
+      "exports": [
+        "COUNTRY_CODE",
+        "PHONE_DOMAIN",
+        "TRUNK_PREFIX",
+        "international",
+        "watch",
+        "with_country"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.places": {
+      "classification": "supported",
+      "exports": [
+        "Level",
+        "Place"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.places_web": {
+      "classification": "supported",
+      "exports": [
+        "places_modules"
       ],
       "status": "declared"
     },
@@ -1346,6 +3538,11 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.platform_second_factor": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
     "dotmac_kernel.platform_web": {
       "classification": "supported",
       "exports": [
@@ -1357,27 +3554,123 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.point_calls": {
+      "classification": "supported",
+      "exports": [
+        "COULD_NOT_CHECK",
+        "LEFT_OUT_ACTION",
+        "REFUSING",
+        "left_out_said",
+        "listed",
+        "said_during",
+        "say",
+        "say_missing",
+        "wrapped"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.portal_auth": {
+      "classification": "supported",
+      "exports": [
+        "InviteRefused",
+        "Invited",
+        "OtherAddress",
+        "PORTAL_AUDIENCES",
+        "PORTAL_SIGNIN_SURFACE",
+        "PortalSource",
+        "access_for",
+        "access_lacked",
+        "access_of_party",
+        "admission_right",
+        "check_password",
+        "cookie_name",
+        "end_sessions",
+        "give_access",
+        "invite",
+        "let_in_by",
+        "mark_second_step",
+        "merge_access",
+        "new_session",
+        "numbered_by",
+        "numbers_of",
+        "own_sessions",
+        "person_of",
+        "person_works",
+        "renew",
+        "rights_of",
+        "send_link",
+        "set_password",
+        "shown_only_when",
+        "sign_out",
+        "signin_choices",
+        "signs_in_with",
+        "who_stays",
+        "withdraw_access"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.portal_second_factor": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.portal_switch": {
+      "classification": "supported",
+      "exports": [
+        "portal_open",
+        "refuse_shut"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.portal_web": {
+      "classification": "supported",
+      "exports": [
+        "PREFIXES",
+        "account_path",
+        "portal_mount",
+        "portal_signin_module"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.prerequisites": {
       "classification": "supported",
       "exports": [
+        "APP_KEY_GUARD_V1",
+        "APP_RESTORES_V1",
         "BINDINGS_ENV_VAR",
+        "COMPANY_CALENDAR_V1",
         "DuplicateBindingError",
         "DuplicatePrerequisiteError",
         "IDEMPOTENCY_LEDGER_V1",
         "IDENTITY_ADMIN_V1",
         "InvalidPrerequisiteNameError",
         "InvalidRevisionReferenceError",
+        "KERNEL_LINEAGE_BINDINGS",
         "KERNEL_PREREQUISITES",
         "MODULE_DATABASE_ROLES_V1",
+        "OUTBOX_KEPT_FAMILIES_V1",
         "OUTBOX_RELAY_V1",
         "OUTBOX_TYPED_CLAIM_V1",
         "PARTY_PERSON_CATALOG_V1",
+        "PLACES_V1",
         "PLATFORM_AUDIT_LOG_V1",
+        "PLATFORM_OUTBOX_TYPED_CLAIM_V1",
         "PrerequisiteBinding",
         "PrerequisiteError",
         "PrerequisiteSpec",
+        "RECORD_FILE_IDS_FUNCTION",
+        "RECORD_REMOVAL_V1",
+        "REGIONS_V1",
+        "ROAD_ONLY_V1",
+        "ROLE_GRANT_HISTORY_V1",
+        "ROLE_RIGHTS_V1",
         "TENANT_AUDIT_LOG_V1",
+        "TENANT_FEATURE_FLAGS_V1",
+        "TENANT_RECORD_FILES_V1",
         "TENANT_SCOPE_CATALOG_V1",
+        "TENANT_SETTINGS_SECRET_ROWS_V1",
+        "TENANT_SETTINGS_V1",
+        "TREE_GUARD_V1",
         "UnboundPrerequisiteError",
         "UnknownPrerequisiteError",
         "all_bound",
@@ -1388,12 +3681,39 @@
         "installed_bindings",
         "is_bound",
         "prerequisite",
+        "refuse_no_bindings",
+        "refuse_unbound_partners",
         "register_prerequisites",
         "registered_prerequisites",
         "resolve_depends_on",
         "validate_prerequisite_name",
         "validate_prerequisites",
         "validate_revision_reference"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.preview_guard": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.private_reads": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.private_records": {
+      "classification": "supported",
+      "exports": [
+        "Keeper",
+        "file_known",
+        "keeps_files",
+        "named_in",
+        "names",
+        "of_unknown",
+        "private_kinds",
+        "private_rights",
+        "unknown_among"
       ],
       "status": "declared"
     },
@@ -1507,12 +3827,380 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.public_probes": {
+      "classification": "supported",
+      "exports": [
+        "PublicProbe",
+        "ReadinessCheck",
+        "columns_readable"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.public_routes": {
+      "classification": "supported",
+      "exports": [
+        "PUBLIC_METHODS",
+        "PublicRouteError",
+        "PublicRoutePlan",
+        "PublicRouter",
+        "PublicRoutesAddressMiddleware",
+        "PublicRoutesTenantMiddleware",
+        "RESERVED_ROOTS",
+        "mount_public_routes",
+        "new_limiter",
+        "plan_public_routes",
+        "verify_public_routes"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.push_addresses": {
+      "classification": "supported",
+      "exports": [
+        "addresses",
+        "forget",
+        "register"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.query": {
       "classification": "supported",
       "exports": [
         "apply_pagination",
         "escape_like",
         "pagination_context"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.rates": {
+      "classification": "supported",
+      "exports": [
+        "DayRate",
+        "RateBook",
+        "bind_rate_book",
+        "day_rate",
+        "document_rate"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.rating_road": {
+      "classification": "supported",
+      "exports": [
+        "Rated",
+        "bind",
+        "bind_scale",
+        "of",
+        "scale"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_actions": {
+      "classification": "supported",
+      "exports": [
+        "Act",
+        "Later",
+        "LaterFirst",
+        "Offer",
+        "OutsidePage",
+        "ShownOnce",
+        "Step",
+        "Writes",
+        "actions_of",
+        "after_action",
+        "asked_command",
+        "books",
+        "carried_by",
+        "carry_on_ground",
+        "carry_out",
+        "check_statuses",
+        "give_if_shown",
+        "install_outside_addresses",
+        "moves_value",
+        "names_of",
+        "offers",
+        "outside_page",
+        "previewable",
+        "take_first",
+        "wired_commands",
+        "without_its_module"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_as_it_stood": {
+      "classification": "supported",
+      "exports": [
+        "NotKept",
+        "as_it_stood"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_comments": {
+      "classification": "supported",
+      "exports": [
+        "Comment",
+        "CommentRefused",
+        "CommentsRoad",
+        "install_record_comments",
+        "record_comments_road"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_defaults": {
+      "classification": "supported",
+      "exports": [
+        "command_name",
+        "declare",
+        "default_names",
+        "owner_of"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_files": {
+      "classification": "supported",
+      "exports": [
+        "RecordFilesRoad",
+        "closes_marks",
+        "install_record_files",
+        "record_files_road",
+        "withdraw_marks"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_follow_ups": {
+      "classification": "supported",
+      "exports": [
+        "NOT_DONE",
+        "follow_up",
+        "followed_types",
+        "mark_done",
+        "outstanding"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_forms": {
+      "classification": "supported",
+      "exports": [
+        "FormQuestion",
+        "QuestionnaireChoices",
+        "RecordFormsRoad",
+        "chosen_questionnaire",
+        "install_record_forms",
+        "names_a_questionnaire",
+        "questionnaire_exists",
+        "record_forms_road"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_kind": {
+      "classification": "supported",
+      "exports": [
+        "Action",
+        "Form",
+        "RecordKind",
+        "action",
+        "form",
+        "record_kind"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_kinds": {
+      "classification": "supported",
+      "exports": null,
+      "status": "unavailable"
+    },
+    "dotmac_kernel.record_numbers": {
+      "classification": "supported",
+      "exports": [
+        "NumberRule",
+        "check_numbers",
+        "declared_rules",
+        "give_numbers",
+        "give_one",
+        "giver_module",
+        "giving_declared",
+        "install_giver",
+        "is_number",
+        "needs_numbers",
+        "number_columns",
+        "numbered",
+        "series_rule",
+        "takes_number",
+        "takes_numbers"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_own_fields": {
+      "classification": "supported",
+      "exports": [
+        "OWN_BLOCK",
+        "OwnField",
+        "OwnFieldsRoad",
+        "TYPES",
+        "changeable",
+        "install_own_fields",
+        "own_fields",
+        "own_fields_road",
+        "set_money_rows",
+        "takes_own_fields",
+        "with_own_fields"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_secrets": {
+      "classification": "supported",
+      "exports": [
+        "SUFFIX",
+        "Secret",
+        "SecretValue",
+        "count_secrets",
+        "empty_secrets",
+        "open_secret_of",
+        "put_secret",
+        "rewrite_secrets",
+        "seal_column",
+        "secret_columns",
+        "unseal_column"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.record_versions": {
+      "classification": "supported",
+      "exports": [
+        "ContentField",
+        "Drawn",
+        "Extra",
+        "FileInput",
+        "Heading",
+        "Version",
+        "Versioned",
+        "compared",
+        "comparison",
+        "drawn_reading_only",
+        "require_same",
+        "require_seen",
+        "row_version",
+        "seen",
+        "stamp",
+        "versions_page",
+        "versions_router"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.records": {
+      "classification": "supported",
+      "exports": [
+        "ANY_KIND",
+        "EVERY_RECORD_MODULES",
+        "EntriesLoader",
+        "EntriesSection",
+        "Entry",
+        "EntryLink",
+        "FactsLoader",
+        "FactsSection",
+        "LeftOut",
+        "RECORD_ID_MAX",
+        "RECORD_PAGE_HANDLER_ATTR",
+        "RECORD_SLOT_ATTR",
+        "RecordButton",
+        "RecordLoader",
+        "RecordRef",
+        "RecordRegistry",
+        "RecordSpec",
+        "RecordSpecError",
+        "RelationSpec",
+        "SearchFn",
+        "Section",
+        "install_record_register",
+        "installed_record_reads",
+        "installed_record_register",
+        "record_slot",
+        "relation_filters",
+        "validate_record_slots",
+        "validate_records"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.recycle_bin": {
+      "classification": "supported",
+      "exports": [
+        "BinMarked",
+        "ChildTable",
+        "DeletePreview",
+        "ExportRows",
+        "HIDDEN_REASON",
+        "HIDE_DELETED",
+        "PersonQuery",
+        "PreviewLine",
+        "RecordHandler",
+        "RecordHit",
+        "RecordTypeError",
+        "RecordTypeSpec",
+        "RemovalBlocked",
+        "RestoreConflict",
+        "SHOW_DELETED",
+        "any_row_including_deleted",
+        "awaits_removal",
+        "check_record_types",
+        "deleted_visible",
+        "follow_condition",
+        "follow_policy_name",
+        "live_unique_index",
+        "load",
+        "lock_live",
+        "mark_deleted",
+        "marked_rows",
+        "pointing_at",
+        "remove_record",
+        "require_hiding",
+        "restore_marked"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.regions": {
+      "classification": "supported",
+      "exports": [
+        "Colour",
+        "Region"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.relationships": {
+      "classification": "supported",
+      "exports": [
+        "EXTENSIONS",
+        "Relationship",
+        "TYPES",
+        "declared_kinds",
+        "fixed_kinds",
+        "relationships",
+        "silent_ids"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.removal": {
+      "classification": "supported",
+      "exports": [
+        "Found",
+        "ModuleState",
+        "Part",
+        "RemovalRefused",
+        "close",
+        "composition_refusal",
+        "install_sql",
+        "main",
+        "running_part",
+        "server_refusal",
+        "take_off",
+        "turn_on"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.report_declarations": {
+      "classification": "supported",
+      "exports": [
+        "REPORTS_POINT",
+        "ReportDefinition",
+        "ReportShape",
+        "Total"
       ],
       "status": "declared"
     },
@@ -1531,35 +4219,76 @@
         "UNSET_EVIDENCE",
         "bind_actor",
         "current_evidence",
-        "parse_trusted_proxy_networks"
+        "parse_trusted_proxy_networks",
+        "valid_request_id"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.request_session_checks": {
+      "classification": "supported",
+      "exports": [
+        "SaveTimingProbeError",
+        "check_fastapi_supported",
+        "check_route_sessions",
+        "run_probe_blocking",
+        "run_save_timing_probe"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.request_sessions": {
+      "classification": "supported",
+      "exports": [
+        "FASTAPI_INNER_STACK_FIRST_MINOR",
+        "FUNCTION_STACK_KEY",
+        "fastapi_minor",
+        "serve_platform_request_session",
+        "serve_request_session"
       ],
       "status": "declared"
     },
     "dotmac_kernel.resource_api": {
       "classification": "supported",
       "exports": [
+        "CHECKSUM_HEADER",
         "CURSOR_VERSION",
         "ChangeItem",
         "ChangesPage",
         "DEFAULT_MAX_SUMMARY_WINDOW",
         "DEFAULT_PAGE_SIZE",
         "DEFAULT_SETTLE_HORIZON",
+        "FEED_FORMAT",
+        "FIELDS_HEADER",
+        "FORMAT_HEADER",
+        "FileTooLargeError",
         "InvalidCursorError",
+        "KEY_HEADER",
         "MAX_PAGE_SIZE",
+        "MAX_SENT_FILE_BYTES",
         "MIN_SETTLE_HORIZON",
+        "RESOURCE_HEADER",
+        "RESTORE_HEADER",
         "ResourceDeclaration",
+        "ResourceGoneError",
         "ResourceScopes",
         "ResourceSummary",
         "ResourceUnavailableError",
+        "SOURCE_HEADER",
+        "SentFile",
         "SettleBound",
         "Tombstone",
         "UnseenSessionsPolicy",
+        "bind_feed_mark",
         "changes_page",
         "check_session_tenant",
         "decode_cursor",
         "digest_pairs",
         "drop_stamping_trigger_ddl",
         "encode_cursor",
+        "feed_path",
+        "file_path",
+        "open_fields",
+        "publish_router",
+        "read_sent_file",
         "require_read",
         "require_read_committed",
         "settle_bound",
@@ -1570,11 +4299,141 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.retiring": {
+      "classification": "supported",
+      "exports": [
+        "retiring"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.role_pack": {
+      "classification": "supported",
+      "exports": [
+        "PackRole",
+        "Placed",
+        "Preview",
+        "RoleChange",
+        "RolePack",
+        "RolePackError",
+        "apply",
+        "place",
+        "preview",
+        "read_pack",
+        "unpressable"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.role_rights": {
+      "classification": "supported",
+      "exports": [
+        "GIVE_ROLES",
+        "LastAdministratorRefusal",
+        "MANAGE_ROLES",
+        "RoleRightsRefusal",
+        "administrators",
+        "codes_of_roles",
+        "current_staff",
+        "employed_people",
+        "give_right",
+        "give_staff",
+        "has_super_role",
+        "held_codes",
+        "holds",
+        "is_super_administrator",
+        "keeping_an_administrator",
+        "lock_access",
+        "require_may_act_on_super",
+        "require_may_change_role",
+        "role_slugs",
+        "roles_with",
+        "sensitive_roles",
+        "super_administrators",
+        "super_role",
+        "take_right",
+        "take_staff"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.route_guards": {
+      "classification": "internal",
+      "exports": [
+        "OPERATOR_GUARDS",
+        "kernel_sign_in_on",
+        "may_answer_under",
+        "unguarded_routes"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.route_metadata": {
       "classification": "internal",
       "exports": [
         "CAPABILITY_CODE_ATTR",
         "PERMISSION_CODE_ATTR"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.runner_rights": {
+      "classification": "supported",
+      "exports": [
+        "DELETE",
+        "FORBIDDEN_TABLES",
+        "Fence",
+        "FunctionPin",
+        "FunctionRight",
+        "INSERT",
+        "RightsPart",
+        "RunnerRights",
+        "RunnerRightsError",
+        "SELECT",
+        "TableRight",
+        "UPDATE",
+        "check_runner_rights",
+        "columns_read",
+        "grant_runner_rights",
+        "grant_statements",
+        "kernel_part",
+        "other_databases",
+        "register_start_check",
+        "require_runner_rights",
+        "revoke_runner_rights",
+        "revoke_statements",
+        "run_start_checks"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.second_factor": {
+      "classification": "supported",
+      "exports": [
+        "ATTEMPTS",
+        "CODE_MINUTES",
+        "Check",
+        "DEVICE_DAYS",
+        "LOCK_MINUTES",
+        "PURPOSE",
+        "PersonSecretError",
+        "RECOVERY_CODE_COUNT",
+        "STEP_PAGES_ATTR",
+        "Ticket",
+        "check",
+        "code_hash",
+        "composed",
+        "confirm_enrolment",
+        "current_step",
+        "device_remembered",
+        "end_devices",
+        "enrolled",
+        "enrolment_secret",
+        "issue_ticket",
+        "matching_step",
+        "new_code",
+        "remember_device",
+        "required",
+        "reset",
+        "role_rules",
+        "set_role_rule",
+        "spend",
+        "ticket",
+        "totp_code"
       ],
       "status": "declared"
     },
@@ -1629,10 +4488,44 @@
         "CANONICAL_TENANT_SETTING",
         "DatabaseRuntime",
         "NoDatabaseRuntimeError",
+        "RequestCommitError",
         "RuntimeBindingError",
         "TenantLookup",
+        "abort_request_session",
         "bind_database_runtime",
+        "commit_request_session",
         "resolve_database_runtime"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.sessions": {
+      "classification": "supported",
+      "exports": [
+        "GRACE_SECONDS",
+        "IDLE_MINUTES",
+        "LONGEST_MINUTES",
+        "aware",
+        "end_sessions",
+        "find",
+        "is_current",
+        "longest",
+        "new_session",
+        "own_sessions",
+        "renew",
+        "role_limits",
+        "seconds_left",
+        "set_role_limits",
+        "still_live",
+        "touch"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.setting_default_changes": {
+      "classification": "supported",
+      "exports": [
+        "REASON",
+        "default_changed",
+        "stored_form"
       ],
       "status": "declared"
     },
@@ -1640,6 +4533,7 @@
       "classification": "supported",
       "exports": [
         "DuplicateSettingDomainError",
+        "KERNEL_OWNED_DOMAINS",
         "SettingDomainRegistry",
         "SettingDomainsNotInstalledError",
         "UndeclaredSettingDomainError",
@@ -1653,6 +4547,8 @@
       "exports": [
         "DuplicateScopeKindError",
         "KERNEL_SCOPE_KINDS",
+        "PERSON",
+        "PERSON_RANK",
         "PLATFORM",
         "PLATFORM_RANK",
         "ScopeError",
@@ -1687,6 +4583,7 @@
     "dotmac_kernel.settings_admin": {
       "classification": "supported",
       "exports": [
+        "PersonalSettingError",
         "all_specs",
         "ensure_by_key",
         "get_spec",
@@ -1713,6 +4610,7 @@
     "dotmac_kernel.settings_crypto": {
       "classification": "supported",
       "exports": [
+        "AppKey",
         "DEFAULT_KEY_ID",
         "ENCRYPTED_PREFIX",
         "EncryptionKey",
@@ -1724,17 +4622,27 @@
         "KeyStatus",
         "Keyring",
         "KeyringError",
+        "SEALED_PREFIX",
+        "SealContext",
+        "SealedValueError",
+        "SettingPlace",
         "SettingsEncryptionError",
+        "clear_app_keys",
         "clear_key_provider",
         "decrypt_value",
         "encrypt_value",
         "encrypted_key_id",
         "encryption_configured",
+        "install_app_keys",
         "install_key_provider",
         "is_encrypted",
         "keyring",
+        "looks_encrypted",
+        "open_secret",
         "reencrypt_secrets",
-        "refresh_keys"
+        "refresh_keys",
+        "seal_secret",
+        "sealed_key_id"
       ],
       "status": "declared"
     },
@@ -1744,9 +4652,35 @@
         "DomainSetting",
         "DomainSettingHistory",
         "KERNEL_SETTING_DOMAINS",
+        "PERSONAL_DOMAIN",
         "SettingChangeAction",
         "SettingDomain",
         "SettingValueType"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.settings_pages": {
+      "classification": "supported",
+      "exports": [
+        "Condition",
+        "EXEMPT_REASONS",
+        "FeatureOn",
+        "SECTION_MAX",
+        "SHOWN",
+        "SettingIs",
+        "SettingsExempt",
+        "SettingsField",
+        "SettingsGroup",
+        "SettingsOverviewRow",
+        "SettingsPageError",
+        "SettingsPageRegistry",
+        "SettingsPageSpec",
+        "SettingsSection",
+        "WIDGETS",
+        "field_token",
+        "merge_settings_groups",
+        "undeclared_settings",
+        "validate_settings_pages"
       ],
       "status": "declared"
     },
@@ -1763,9 +4697,9 @@
         "active_setting_defaults",
         "bootstrap_change_context",
         "clear_by_key",
+        "holds_since",
         "install_setting_defaults",
         "missing_required_settings",
-        "prune_setting_history",
         "register_specs",
         "resolve",
         "resolve_many",
@@ -1773,7 +4707,9 @@
         "resolve_value",
         "seed_settings_from_env",
         "stored_at",
-        "validate_required_settings"
+        "upsert_by_key",
+        "validate_required_settings",
+        "write_owned"
       ],
       "status": "declared"
     },
@@ -1791,6 +4727,44 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.signed_in": {
+      "classification": "supported",
+      "exports": [
+        "API_AUDIENCES_ATTR",
+        "FACET_AUDIENCES_ATTR",
+        "HEADER_AUTHENTICATED_ATTR",
+        "PersonSource",
+        "READ_METHODS",
+        "SIGNED_IN_GUARD_ATTR",
+        "SignedInPerson",
+        "ask_before_session",
+        "identify_person",
+        "person_source",
+        "sign_in_url"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.signin_limits": {
+      "classification": "supported",
+      "exports": [
+        "TRIES",
+        "WAIT_MINUTES",
+        "account_numbers"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.signing_key": {
+      "classification": "supported",
+      "exports": [
+        "PREFIX",
+        "SealedSigningKey",
+        "SigningKeyError",
+        "approver_problem",
+        "install",
+        "public_bytes"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.source_applications": {
       "classification": "supported",
       "exports": [
@@ -1803,6 +4777,8 @@
         "active_host_application",
         "active_source_applications",
         "clear_host_application",
+        "declare_application",
+        "declare_command_application",
         "host_application_or_none",
         "install_host_application",
         "install_source_applications",
@@ -1826,6 +4802,80 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.staff_sign_in": {
+      "classification": "supported",
+      "exports": [
+        "OUTSIDE",
+        "PASSWORD",
+        "RIGHT",
+        "Readiness",
+        "change_refusal",
+        "close_links",
+        "connection",
+        "links",
+        "links_ever",
+        "on_codes",
+        "readiness",
+        "stop",
+        "unlink",
+        "usable_link"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.standing": {
+      "classification": "supported",
+      "exports": [
+        "BLOCK",
+        "NOTHING",
+        "SHOWN",
+        "Standing",
+        "WARN",
+        "entries",
+        "standing",
+        "why_not"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.status_vocabulary": {
+      "classification": "supported",
+      "exports": [
+        "DuplicateStatusVocabularyError",
+        "STATUS_TONES",
+        "StatusPresentation",
+        "StatusState",
+        "StatusVocabulariesNotInstalledError",
+        "StatusVocabularyError",
+        "StatusVocabularyRegistry",
+        "StatusVocabularySpec",
+        "UNKNOWN",
+        "UNKNOWN_CODE",
+        "UndeclaredStatusError",
+        "UndeclaredStatusVocabularyError"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.still_missing": {
+      "classification": "supported",
+      "exports": [
+        "Lack",
+        "SCAN",
+        "judged",
+        "lacking_ids",
+        "lacks"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.suggestions": {
+      "classification": "supported",
+      "exports": [
+        "Suggested",
+        "SuggestedOptions",
+        "Suggestion",
+        "some_of",
+        "suggested"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.surface_selection": {
       "classification": "supported",
       "exports": [
@@ -1833,6 +4883,56 @@
         "SELECT_ALL",
         "SurfaceSelection",
         "SurfaceSelectionError"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.table_words": {
+      "classification": "supported",
+      "exports": [
+        "NOTHING",
+        "OF_THE_RECORD",
+        "STAFF",
+        "TableWords",
+        "by_link",
+        "entry_right",
+        "point_of",
+        "said",
+        "say"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.tabular": {
+      "classification": "supported",
+      "exports": [
+        "CellStyle",
+        "Check",
+        "CsvSection",
+        "Formula",
+        "INCOMPLETE_MARK",
+        "MAX_CELL",
+        "SEPARATORS",
+        "Sheet",
+        "TabularRefused",
+        "TemplateColumn",
+        "cell_text",
+        "check_separator",
+        "csv_bytes",
+        "csv_chunks",
+        "csv_sections",
+        "fixed_cell_value",
+        "fixed_xlsx",
+        "template_bytes",
+        "xlsx_bytes",
+        "xlsx_chunks"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.taken_back": {
+      "classification": "supported",
+      "exports": [
+        "TakenBack",
+        "ended_by_step",
+        "switched_off"
       ],
       "status": "declared"
     },
@@ -1852,8 +4952,12 @@
     "dotmac_kernel.tenancy": {
       "classification": "supported",
       "exports": [
+        "SingleTenant",
+        "SingleTenantError",
         "bind_single_tenant",
+        "bound_single_tenant",
         "clear_single_tenant_binding",
+        "resolve_single_tenant",
         "single_tenant_binding"
       ],
       "status": "declared"
@@ -1867,11 +4971,82 @@
         "FakeProvisioningProvider",
         "FakeSeeder",
         "InMemoryRateLimitStore",
+        "SaveTimingProbeError",
         "assembly_test_client",
         "check_provisioning_provider_contract",
         "create_test_engine",
         "fake_branding",
-        "isolated_session"
+        "isolated_session",
+        "run_probe_blocking",
+        "run_save_timing_probe"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.audit_words": {
+      "classification": "supported",
+      "exports": [
+        "unnamed_audit_actions"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.case_results": {
+      "classification": "supported",
+      "exports": [
+        "FAILED",
+        "NO_RECORD",
+        "OwnCase",
+        "PASSED",
+        "PATH_VARIABLE",
+        "RUN_VARIABLE",
+        "joined",
+        "load_own_cases",
+        "merged",
+        "own_case",
+        "own_cases",
+        "record_result",
+        "recorded",
+        "scenario_outcomes",
+        "skipped_tests",
+        "write"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.commands": {
+      "classification": "supported",
+      "exports": [
+        "Actor",
+        "Outcome",
+        "planted",
+        "tenant_session",
+        "together",
+        "unequal"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.compositions": {
+      "classification": "supported",
+      "exports": [
+        "ABSENT",
+        "AGAIN",
+        "ALL",
+        "ALONE",
+        "APPLICATION",
+        "CONFIGURATION",
+        "Composition",
+        "KERNEL",
+        "KINDS",
+        "OFF",
+        "PAIR",
+        "STAYS_ON",
+        "TRIPLE",
+        "Triple",
+        "base",
+        "closure",
+        "compositions",
+        "does_not_apply",
+        "pairs",
+        "switched_off",
+        "with_dependents"
       ],
       "status": "declared"
     },
@@ -1885,12 +5060,47 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.testing.file_answers": {
+      "classification": "supported",
+      "exports": [
+        "FileAnswer",
+        "FileAnswers"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.testing.harness": {
       "classification": "supported",
       "exports": [
         "assembly_test_client",
         "create_test_engine",
         "isolated_session"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.kind_conformance": {
+      "classification": "supported",
+      "exports": [
+        "Case",
+        "REFUSALS",
+        "Road",
+        "StatusRefused",
+        "Vote",
+        "World",
+        "add_road",
+        "answers",
+        "arranged",
+        "assert_case",
+        "caused",
+        "caused_cases",
+        "kind_cases",
+        "press",
+        "reach",
+        "records_of",
+        "rights_of_kind",
+        "roads_of",
+        "set_rule_runner",
+        "stepped_kinds",
+        "vote_case"
       ],
       "status": "declared"
     },
@@ -1902,6 +5112,35 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.testing.list_conformance": {
+      "classification": "supported",
+      "exports": [
+        "ContextFor",
+        "ListSample",
+        "assert_declared_list",
+        "sample_of"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.money_checks": {
+      "classification": "supported",
+      "exports": [
+        "ALSO_MODULES",
+        "ALSO_TABLES",
+        "ASKED_BY_HELPER",
+        "Cut",
+        "Result",
+        "TWELVE",
+        "assert_money_whole",
+        "assert_nothing_left",
+        "broken_between",
+        "check_money",
+        "company_rows",
+        "money_rows",
+        "money_schemas"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.testing.provisioning": {
       "classification": "supported",
       "exports": [
@@ -1910,10 +5149,84 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.testing.relationship_conformance": {
+      "classification": "supported",
+      "exports": [
+        "FROM_DEFINITION",
+        "PROVES",
+        "SHOWN",
+        "Scene",
+        "add_scene",
+        "assert_relationship_case",
+        "before_drop",
+        "cannot_start",
+        "cannot_start_from",
+        "declared_deletion",
+        "never_removed",
+        "proves",
+        "relationship_cases",
+        "removal_unjudged",
+        "run_before_drop",
+        "shape_of",
+        "use_owner",
+        "use_records"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.testing.route_inventory": {
       "classification": "supported",
       "exports": [
         "route_inventory"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.samples": {
+      "classification": "supported",
+      "exports": [
+        "CURRENCY",
+        "NoSample",
+        "NotOffered",
+        "OwnSample",
+        "around",
+        "born_apart",
+        "cannot_make",
+        "head_of",
+        "kit_sample",
+        "line_values",
+        "list_action_boxes",
+        "made_by_list",
+        "make_record",
+        "new_by",
+        "new_is",
+        "own_person",
+        "own_sample",
+        "press_new",
+        "pressed",
+        "record_action_boxes",
+        "resource_named",
+        "resource_of_kind",
+        "rights_of_kind",
+        "unsaved",
+        "values_for",
+        "way_of",
+        "without_saving"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.secret_conformance": {
+      "classification": "supported",
+      "exports": [
+        "column_faults_in",
+        "secret_faults",
+        "setting_faults_in"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.stand_ins": {
+      "classification": "supported",
+      "exports": [
+        "CalledWrongly",
+        "stand_in"
       ],
       "status": "declared"
     },
@@ -1925,6 +5238,20 @@
         "SurfaceConformanceError",
         "assert_surface_conformance",
         "check_surface_conformance"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.testing.template_database": {
+      "classification": "supported",
+      "exports": [
+        "CLONE_PREFIX",
+        "TEMPLATE_PREFIX",
+        "TemplateDatabases",
+        "TemplateRefused",
+        "TemplateSpec",
+        "content_key",
+        "drop_stale_databases",
+        "rights_snapshot"
       ],
       "status": "declared"
     },
@@ -1941,6 +5268,49 @@
       ],
       "status": "declared"
     },
+    "dotmac_kernel.viewer_rights": {
+      "classification": "supported",
+      "exports": [
+        "findings",
+        "looked_up",
+        "page_codes",
+        "rights_where_installed",
+        "unnamed_rights"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.waiting": {
+      "classification": "supported",
+      "exports": [
+        "FREE",
+        "LIMIT",
+        "MINE",
+        "MenuCount",
+        "MyTeam",
+        "ProcessRoad",
+        "TEAM",
+        "TEAM_POINT",
+        "WORK_POINT",
+        "WaitingKind",
+        "Work",
+        "WorkItem",
+        "WorkPress",
+        "WorkRows",
+        "WorkSource",
+        "WorkTeam",
+        "decides_now",
+        "install_menu_count",
+        "install_process_road",
+        "install_waiting_source",
+        "menu_count",
+        "my_team",
+        "rights_holder",
+        "waiting_kinds",
+        "work_items",
+        "work_seen"
+      ],
+      "status": "declared"
+    },
     "dotmac_kernel.web_deps": {
       "classification": "supported",
       "exports": [
@@ -1948,6 +5318,8 @@
         "TenantCookieAuthenticationProvider",
         "WebAuthRedirect",
         "is_secure_request",
+        "page_date",
+        "request_target",
         "require_web_auth",
         "require_web_party",
         "require_web_permission",
@@ -1984,7 +5356,9 @@
         "RegisteredWebNavItem",
         "RegisteredWebSurface",
         "ResolvedWebNavItem",
+        "ResolvedWebPage",
         "RouteCompositionError",
+        "SETTINGS_PAGE_READS",
         "StaticPackage",
         "SurfaceContext",
         "TemplatePackage",
@@ -1995,6 +5369,7 @@
         "UnknownFacetError",
         "WebFacetMount",
         "WebNavItem",
+        "WebPage",
         "WebRouteRef",
         "WebSurfaceContribution",
         "WebSurfaceError",
@@ -2003,6 +5378,71 @@
         "qualified_route_name",
         "surface_path",
         "surface_route_name"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.wording": {
+      "classification": "supported",
+      "exports": [
+        "AUDIT_WORD",
+        "COLUMN_KINDS",
+        "COLUMN_PRIORITIES",
+        "ColumnCatalogueSpec",
+        "ColumnSpec",
+        "EffectiveColumn",
+        "EffectiveColumns",
+        "EffectiveValue",
+        "MAX_WORD_LENGTH",
+        "WORDING_DOMAIN",
+        "WordingError",
+        "WordingRegistry",
+        "audit_words",
+        "columns_key",
+        "load_columns_choice",
+        "load_effective_columns",
+        "load_personal_columns_choice",
+        "load_values_choice",
+        "load_views",
+        "load_words",
+        "load_words_report",
+        "personal_columns_key",
+        "register_wording_specs",
+        "save_personal_columns",
+        "save_values",
+        "save_views",
+        "save_words",
+        "values_key",
+        "words_key"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.work_calendar": {
+      "classification": "supported",
+      "exports": [
+        "WorkCalendar",
+        "calendar_for",
+        "calendars",
+        "days_off",
+        "save_calendar",
+        "set_day_off",
+        "worked_hours"
+      ],
+      "status": "declared"
+    },
+    "dotmac_kernel.write_rules": {
+      "classification": "supported",
+      "exports": [
+        "AT_END",
+        "CHECKS",
+        "Listed",
+        "REFUSED",
+        "RecordClosed",
+        "Write",
+        "by_bin",
+        "keeping",
+        "listed",
+        "never_deleted",
+        "refusals"
       ],
       "status": "declared"
     }
@@ -2297,24 +5737,55 @@
   ],
   "schema": "dotmac.kernel-public-exports.v1",
   "supported_modules": [
+    "dotmac_kernel.access_holds",
+    "dotmac_kernel.access_link_web",
+    "dotmac_kernel.access_links",
+    "dotmac_kernel.account_notices",
+    "dotmac_kernel.action_preview",
+    "dotmac_kernel.address_confirmation",
     "dotmac_kernel.api_documentation",
     "dotmac_kernel.app_factory",
+    "dotmac_kernel.app_health",
+    "dotmac_kernel.app_health_figures",
+    "dotmac_kernel.app_keys",
+    "dotmac_kernel.asked_actions",
     "dotmac_kernel.assembly",
+    "dotmac_kernel.attach",
     "dotmac_kernel.audit",
     "dotmac_kernel.audit_actions",
+    "dotmac_kernel.audit_columns",
+    "dotmac_kernel.audit_record",
+    "dotmac_kernel.automation_port",
+    "dotmac_kernel.booking",
+    "dotmac_kernel.brand_identity",
     "dotmac_kernel.branding",
+    "dotmac_kernel.budgets",
     "dotmac_kernel.cache",
+    "dotmac_kernel.calendar_web",
     "dotmac_kernel.capabilities",
     "dotmac_kernel.capability_composition",
     "dotmac_kernel.capability_contract",
     "dotmac_kernel.channel_policy",
+    "dotmac_kernel.channels",
+    "dotmac_kernel.child_process",
+    "dotmac_kernel.choice_says",
+    "dotmac_kernel.chosen",
+    "dotmac_kernel.commands",
+    "dotmac_kernel.conditions",
     "dotmac_kernel.config",
     "dotmac_kernel.consent",
     "dotmac_kernel.consent_models",
+    "dotmac_kernel.contributions",
     "dotmac_kernel.credential_lifecycle",
     "dotmac_kernel.crud",
     "dotmac_kernel.database_catalog_comparator",
+    "dotmac_kernel.database_errors",
+    "dotmac_kernel.dataset_export",
+    "dotmac_kernel.dataset_query",
+    "dotmac_kernel.dataset_totals",
+    "dotmac_kernel.datasets",
     "dotmac_kernel.db",
+    "dotmac_kernel.declared_names",
     "dotmac_kernel.delivery",
     "dotmac_kernel.delivery_dispatch",
     "dotmac_kernel.delivery_models",
@@ -2322,15 +5793,28 @@
     "dotmac_kernel.delivery_relay",
     "dotmac_kernel.delivery_requeue",
     "dotmac_kernel.deps",
+    "dotmac_kernel.doctype",
+    "dotmac_kernel.doctype_map",
+    "dotmac_kernel.doctype_resource",
+    "dotmac_kernel.employment",
     "dotmac_kernel.entitlements",
     "dotmac_kernel.errors",
     "dotmac_kernel.exceptions",
     "dotmac_kernel.external_identity",
+    "dotmac_kernel.external_sign_in",
     "dotmac_kernel.facet_principal",
     "dotmac_kernel.features",
+    "dotmac_kernel.field_cleaning",
+    "dotmac_kernel.field_values",
+    "dotmac_kernel.file_origin",
     "dotmac_kernel.fingerprints",
     "dotmac_kernel.flag_models",
     "dotmac_kernel.flags",
+    "dotmac_kernel.given_up",
+    "dotmac_kernel.history_rights",
+    "dotmac_kernel.history_seals",
+    "dotmac_kernel.hold_road",
+    "dotmac_kernel.host_app",
     "dotmac_kernel.idempotency",
     "dotmac_kernel.idempotency_models",
     "dotmac_kernel.identity",
@@ -2338,13 +5822,26 @@
     "dotmac_kernel.identity_provisioning",
     "dotmac_kernel.identity_storage",
     "dotmac_kernel.jobs",
+    "dotmac_kernel.keeping_times",
+    "dotmac_kernel.known_browser",
     "dotmac_kernel.licensing",
+    "dotmac_kernel.list_action",
+    "dotmac_kernel.list_bulk",
+    "dotmac_kernel.list_export",
+    "dotmac_kernel.list_of",
+    "dotmac_kernel.lists",
+    "dotmac_kernel.locked_reads",
     "dotmac_kernel.logging",
     "dotmac_kernel.machine_auth",
     "dotmac_kernel.machine_models",
     "dotmac_kernel.machine_rotation",
+    "dotmac_kernel.map_files",
+    "dotmac_kernel.map_settings",
+    "dotmac_kernel.measures",
+    "dotmac_kernel.message_texts",
     "dotmac_kernel.messaging",
     "dotmac_kernel.messaging.envelope",
+    "dotmac_kernel.messaging.handlers",
     "dotmac_kernel.messaging.inbox",
     "dotmac_kernel.messaging.models",
     "dotmac_kernel.messaging.outbox",
@@ -2352,6 +5849,7 @@
     "dotmac_kernel.messaging.platform_relay",
     "dotmac_kernel.messaging.platform_worker",
     "dotmac_kernel.messaging.relay",
+    "dotmac_kernel.messaging.relay_process",
     "dotmac_kernel.messaging.worker",
     "dotmac_kernel.middleware.csrf",
     "dotmac_kernel.middleware.observability",
@@ -2360,35 +5858,134 @@
     "dotmac_kernel.middleware.tenant",
     "dotmac_kernel.migrations",
     "dotmac_kernel.migrations.catalog",
+    "dotmac_kernel.migrations.choice_checks",
+    "dotmac_kernel.migrations.claimed_families",
     "dotmac_kernel.migrations.configuration",
+    "dotmac_kernel.migrations.difference",
+    "dotmac_kernel.migrations.draft",
+    "dotmac_kernel.migrations.environment",
     "dotmac_kernel.migrations.gate",
     "dotmac_kernel.migrations.identity_history",
+    "dotmac_kernel.migrations.recorded",
+    "dotmac_kernel.migrations.recycle_bin",
+    "dotmac_kernel.migrations.renamed_rights",
+    "dotmac_kernel.migrations.required",
+    "dotmac_kernel.migrations.revisions",
+    "dotmac_kernel.migrations.row_security",
+    "dotmac_kernel.migrations.start_check",
+    "dotmac_kernel.migrations.upgrade_check",
     "dotmac_kernel.migrations.verify",
     "dotmac_kernel.models",
     "dotmac_kernel.models_platform",
+    "dotmac_kernel.module_absence",
+    "dotmac_kernel.module_choice",
+    "dotmac_kernel.module_facts",
     "dotmac_kernel.modules",
     "dotmac_kernel.money",
+    "dotmac_kernel.money_checks",
+    "dotmac_kernel.monitoring",
+    "dotmac_kernel.monitoring.context",
+    "dotmac_kernel.monitoring.database",
+    "dotmac_kernel.monitoring.endpoint",
+    "dotmac_kernel.monitoring.errors",
+    "dotmac_kernel.monitoring.events",
+    "dotmac_kernel.monitoring.health",
+    "dotmac_kernel.monitoring.http",
+    "dotmac_kernel.monitoring.logs",
+    "dotmac_kernel.monitoring.metrics",
+    "dotmac_kernel.monitoring.outbound",
+    "dotmac_kernel.monitoring.redaction",
+    "dotmac_kernel.monitoring.schema",
+    "dotmac_kernel.monitoring.screen",
+    "dotmac_kernel.monitoring.scrub",
+    "dotmac_kernel.monitoring.settings",
+    "dotmac_kernel.monitoring.tracing",
+    "dotmac_kernel.monitoring.workers",
+    "dotmac_kernel.monitoring.writer",
     "dotmac_kernel.namespaces",
+    "dotmac_kernel.needed_ports",
+    "dotmac_kernel.needs",
+    "dotmac_kernel.needs_net",
+    "dotmac_kernel.never_out",
+    "dotmac_kernel.notice_road",
+    "dotmac_kernel.one_time_links",
+    "dotmac_kernel.open_pages",
+    "dotmac_kernel.other_work",
     "dotmac_kernel.outbox_event_types",
+    "dotmac_kernel.outside_switches",
+    "dotmac_kernel.own_pages",
+    "dotmac_kernel.page_addresses",
+    "dotmac_kernel.page_drafts",
+    "dotmac_kernel.page_lookups",
+    "dotmac_kernel.page_types",
+    "dotmac_kernel.party_held",
     "dotmac_kernel.permission_provisioning",
     "dotmac_kernel.permissions",
+    "dotmac_kernel.person_now",
+    "dotmac_kernel.person_picture",
+    "dotmac_kernel.person_sealed",
+    "dotmac_kernel.phone_numbers",
+    "dotmac_kernel.places",
+    "dotmac_kernel.places_web",
     "dotmac_kernel.planes",
     "dotmac_kernel.platform_auth",
+    "dotmac_kernel.platform_second_factor",
     "dotmac_kernel.platform_web",
+    "dotmac_kernel.point_calls",
+    "dotmac_kernel.portal_auth",
+    "dotmac_kernel.portal_second_factor",
+    "dotmac_kernel.portal_switch",
+    "dotmac_kernel.portal_web",
     "dotmac_kernel.prerequisites",
+    "dotmac_kernel.preview_guard",
+    "dotmac_kernel.private_reads",
+    "dotmac_kernel.private_records",
     "dotmac_kernel.product_database_catalog",
     "dotmac_kernel.product_manifest",
     "dotmac_kernel.profiles",
     "dotmac_kernel.providers",
     "dotmac_kernel.providers.provisioning",
     "dotmac_kernel.public_exports",
+    "dotmac_kernel.public_probes",
+    "dotmac_kernel.public_routes",
+    "dotmac_kernel.push_addresses",
     "dotmac_kernel.query",
+    "dotmac_kernel.rates",
+    "dotmac_kernel.rating_road",
+    "dotmac_kernel.record_actions",
+    "dotmac_kernel.record_as_it_stood",
+    "dotmac_kernel.record_comments",
+    "dotmac_kernel.record_defaults",
+    "dotmac_kernel.record_files",
+    "dotmac_kernel.record_follow_ups",
+    "dotmac_kernel.record_forms",
+    "dotmac_kernel.record_kind",
+    "dotmac_kernel.record_kinds",
+    "dotmac_kernel.record_numbers",
+    "dotmac_kernel.record_own_fields",
+    "dotmac_kernel.record_secrets",
+    "dotmac_kernel.record_versions",
+    "dotmac_kernel.records",
+    "dotmac_kernel.recycle_bin",
+    "dotmac_kernel.regions",
+    "dotmac_kernel.relationships",
+    "dotmac_kernel.removal",
+    "dotmac_kernel.report_declarations",
     "dotmac_kernel.request_evidence",
+    "dotmac_kernel.request_session_checks",
+    "dotmac_kernel.request_sessions",
     "dotmac_kernel.resource_api",
+    "dotmac_kernel.retiring",
+    "dotmac_kernel.role_pack",
+    "dotmac_kernel.role_rights",
+    "dotmac_kernel.runner_rights",
+    "dotmac_kernel.second_factor",
     "dotmac_kernel.secret_sources",
     "dotmac_kernel.security",
     "dotmac_kernel.semantic_encoding",
     "dotmac_kernel.session_runtime",
+    "dotmac_kernel.sessions",
+    "dotmac_kernel.setting_default_changes",
     "dotmac_kernel.setting_domains",
     "dotmac_kernel.setting_scopes",
     "dotmac_kernel.setting_value_types",
@@ -2396,22 +5993,52 @@
     "dotmac_kernel.settings_cache",
     "dotmac_kernel.settings_crypto",
     "dotmac_kernel.settings_models",
+    "dotmac_kernel.settings_pages",
     "dotmac_kernel.settings_resolver",
     "dotmac_kernel.settings_shadow",
+    "dotmac_kernel.signed_in",
+    "dotmac_kernel.signin_limits",
+    "dotmac_kernel.signing_key",
     "dotmac_kernel.source_applications",
     "dotmac_kernel.source_import",
+    "dotmac_kernel.staff_sign_in",
+    "dotmac_kernel.standing",
+    "dotmac_kernel.status_vocabulary",
+    "dotmac_kernel.still_missing",
+    "dotmac_kernel.suggestions",
     "dotmac_kernel.surface_selection",
+    "dotmac_kernel.table_words",
+    "dotmac_kernel.tabular",
+    "dotmac_kernel.taken_back",
     "dotmac_kernel.templating",
     "dotmac_kernel.tenancy",
     "dotmac_kernel.testing",
+    "dotmac_kernel.testing.audit_words",
+    "dotmac_kernel.testing.case_results",
+    "dotmac_kernel.testing.commands",
+    "dotmac_kernel.testing.compositions",
     "dotmac_kernel.testing.fakes",
+    "dotmac_kernel.testing.file_answers",
     "dotmac_kernel.testing.harness",
+    "dotmac_kernel.testing.kind_conformance",
     "dotmac_kernel.testing.licensing",
+    "dotmac_kernel.testing.list_conformance",
+    "dotmac_kernel.testing.money_checks",
     "dotmac_kernel.testing.provisioning",
+    "dotmac_kernel.testing.relationship_conformance",
     "dotmac_kernel.testing.route_inventory",
+    "dotmac_kernel.testing.samples",
+    "dotmac_kernel.testing.secret_conformance",
+    "dotmac_kernel.testing.stand_ins",
     "dotmac_kernel.testing.surface_conformance",
+    "dotmac_kernel.testing.template_database",
     "dotmac_kernel.transactions",
+    "dotmac_kernel.viewer_rights",
+    "dotmac_kernel.waiting",
     "dotmac_kernel.web_deps",
-    "dotmac_kernel.web_surfaces"
+    "dotmac_kernel.web_surfaces",
+    "dotmac_kernel.wording",
+    "dotmac_kernel.work_calendar",
+    "dotmac_kernel.write_rules"
   ]
 }

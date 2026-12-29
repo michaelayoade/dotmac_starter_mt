@@ -53,15 +53,20 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from dotmac_kernel import channels as channel_list
 from dotmac_kernel._transactions import conflict_savepoint
 from dotmac_kernel.consent_models import (
+    REASON_BOUNCE,
+    REASON_COMPLAINT,
     REASON_ERASURE,
+    REASON_MANUAL,
     REASON_UNSUBSCRIBE,
     SCOPE_ALL,
     SCOPE_MARKETING,
@@ -69,6 +74,7 @@ from dotmac_kernel.consent_models import (
     SUPPRESSION_SCOPES,
     CommunicationSuppression,
 )
+from dotmac_kernel.display import company_day
 
 _DIGITS = re.compile(r"\D+")
 
@@ -76,7 +82,8 @@ _DIGITS = re.compile(r"\D+")
 #: An open set a product extends — the kernel ships the two it can reason about.
 _NUMERIC_CHANNELS: set[str] = {"sms", "whatsapp"}
 
-_MARKETING_CATEGORIES: set[str] = set()
+#: "marketing" is marketing in every product; a module adds its own words.
+_MARKETING_CATEGORIES: set[str] = {"marketing"}
 
 
 class ConsentError(ValueError):
@@ -152,7 +159,9 @@ def normalize_address(channel: str, address: str | None) -> str:
     value = (address or "").strip()
     if not value:
         return ""
-    if normalize_channel(channel) in _NUMERIC_CHANNELS:
+    code = normalize_channel(channel)
+    said = channel_list.find(code) if code else None
+    if code in _NUMERIC_CHANNELS or (said and said.address == channel_list.PHONE):
         return _DIGITS.sub("", value)
     return value.lower()
 
@@ -269,6 +278,20 @@ def filter_eligible(
 # ── Writing the ledger ──────────────────────────────────────────────────────
 
 
+#: Weakest first. A reason nobody knows counts as the weakest.
+_REASON_ORDER = (
+    REASON_UNSUBSCRIBE,
+    REASON_BOUNCE,
+    REASON_MANUAL,
+    REASON_COMPLAINT,
+    REASON_ERASURE,
+)
+
+
+def _strength(reason: str) -> int:
+    return _REASON_ORDER.index(reason) if reason in _REASON_ORDER else -1
+
+
 def suppress(
     db: Session,
     tenant_id: UUID,
@@ -285,7 +308,9 @@ def suppress(
 
     Re-suppressing ESCALATES scope (`marketing` → `all`) and never de-escalates:
     a hard bounce must not be downgraded to a marketing-only block by a later
-    unsubscribe click.
+    unsubscribe click. The reason only ever grows stronger, whatever the scope:
+    a complaint or an erasure that follows a bounce must not stay "bounce",
+    which a person may open again.
     """
     if scope not in SUPPRESSION_SCOPES:
         raise ConsentError(
@@ -314,10 +339,31 @@ def suppress(
         ).scalar_one_or_none()
 
     def escalate(existing: CommunicationSuppression) -> CommunicationSuppression:
-        if existing.scope == SCOPE_MARKETING and scope == SCOPE_ALL:
-            existing.scope = scope
-            existing.reason = reason
+        wider = existing.scope == SCOPE_MARKETING and scope == SCOPE_ALL
+        stronger = _strength(reason) > _strength(existing.reason)
+        if wider or stronger:
+            before, since = existing.reason, existing.created_at
+            if wider:
+                existing.scope = scope
+            if stronger:
+                existing.reason = reason
             existing.note = note or existing.note
+            by_hand = reason == REASON_MANUAL == existing.reason
+            if wider or by_hand:
+                # the block that now stands is this call's: the row says whose
+                # and when, not who once set a narrower one
+                existing.created_by = created_by
+                existing.created_at = datetime.now(UTC)
+            # a hand's block that had been lifted and is full again is this
+            # call's, so the row says what it is now, not "by hand"
+            after_hand = wider and existing.reason == REASON_MANUAL != reason
+            if after_hand:
+                existing.reason = reason
+            if by_hand or after_hand:
+                # either way what stood before stays in the row's words
+                day = company_day(db, tenant_id, since)
+                earlier = f"before: {before} since {day:%Y-%m-%d}"
+                existing.note = f"{note} ({earlier})" if note else earlier
             # Persist the escalation. Sub carries a scar here: without the
             # flush the mutation lived only in the Session, the row stayed
             # `marketing`, and invoices resumed to an address that hard-bounced.

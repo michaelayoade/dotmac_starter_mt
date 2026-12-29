@@ -24,23 +24,24 @@ ADR-0002's placement rule. Hashing stays in `dotmac_kernel.security`.
 
 from __future__ import annotations
 
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from dotmac_kernel.audit import write_audit_event
 from dotmac_kernel.capabilities import active_capabilities
 from dotmac_kernel.entitlements import grant_entitlement
 from dotmac_kernel.exceptions import ConflictError, NotFoundError
 from dotmac_kernel.identity import normalize_email, person_display_name
+from dotmac_kernel.identity_admin import NewPersonValues, create_person
 from dotmac_kernel.models import (
-    Party,
-    PartyPerson,
     PartyRoleGrant,
-    PartyType,
     Role,
     Tenant,
     UserCredential,
 )
+from dotmac_kernel.role_rights import give_staff, super_role
 from dotmac_kernel.security import hash_password
+from dotmac_kernel.tenancy import SecondOrganisation, refuse_second_organisation
 from dotmac_kernel.transactions import conflict_savepoint
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -88,6 +89,10 @@ def provision_tenant(
     atomically, as the platform actor identified by the immutable
     `actor_admin_id`. The mutable email is a display snapshot and remains in
     details during the expand-only phase."""
+    try:
+        refuse_second_organisation(db)
+    except SecondOrganisation as exc:
+        raise ConflictError(str(exc)) from exc
     tenant = Tenant(slug=payload.slug, name=payload.name)
     # `db.add` happens INSIDE the savepoint, not before it (see
     # `conflict_savepoint`'s docstring — begin_nested auto-flushes pending
@@ -108,22 +113,23 @@ def provision_tenant(
     ).scalar_one()
 
     email = normalize_email(str(payload.owner_email))
-    owner = Party(
-        tenant_id=tenant.id,
-        party_type=PartyType.person,
-        display_name=person_display_name(
-            payload.owner_first_name, payload.owner_last_name
-        ),
-        email=email,
-    )
-    db.add(owner)
-    db.flush()
-    db.add(
-        PartyPerson(
-            party_id=owner.id,
+    now = datetime.now(UTC)
+    owner = create_person(
+        db,
+        values=NewPersonValues(
+            id=uuid4(),
+            tenant_id=tenant.id,
+            email=email,
+            display_name=person_display_name(
+                payload.owner_first_name, payload.owner_last_name
+            ),
             first_name=payload.owner_first_name,
             last_name=payload.owner_last_name,
-        )
+            is_active=True,
+            custom_fields={},
+            created_at=now,
+            updated_at=now,
+        ),
     )
     db.add(
         UserCredential(
@@ -136,7 +142,11 @@ def provision_tenant(
     db.add(role)
     db.flush()
     db.add(PartyRoleGrant(tenant_id=tenant.id, party_id=owner.id, role_id=role.id))
+    # The owner is the organisation's first account, as at a new installation.
+    top = super_role(db, tenant.id)
+    db.add(PartyRoleGrant(tenant_id=tenant.id, party_id=owner.id, role_id=top.id))
     db.flush()
+    give_staff(db, tenant_id=tenant.id, party_id=owner.id, road="first_account")
 
     # Default entitlements, in the SAME transaction that creates the tenant
     # (module control-plane directive step 4). `require_capability` is

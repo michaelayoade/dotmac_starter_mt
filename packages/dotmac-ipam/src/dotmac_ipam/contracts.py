@@ -151,6 +151,18 @@ class ReleaseAssignment:
 
 
 @dataclass(frozen=True, slots=True)
+class HandOverSubject:
+    """Give what one subject holds (addresses and delegated ranges) to another,
+    the very same ones, in one step."""
+
+    from_subscription_id: UUID
+    to_subscription_id: UUID
+    subscriber_id: UUID | None
+    reason: str
+    now: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ReleaseForSubject:
     """Release every active service address of one subject (terminal release).
 
@@ -407,6 +419,15 @@ class ReleaseDelegatedPrefix:
     prefix_id: UUID | None = None
     subscription_id: UUID | None = None
     subscriber_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SetAsideDelegatedPrefix:
+    """A subject leaves its ranges; ``holder_id`` keeps them until ``until``."""
+
+    subscription_id: UUID
+    holder_id: UUID
+    until: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -762,6 +783,7 @@ __all__ = [
     "RecordUtilization",
     "ReleaseAssignment",
     "ReleaseDelegatedPrefix",
+    "SetAsideDelegatedPrefix",
     "ReleaseForSubject",
     "RepairDecision",
     "RepairFacts",

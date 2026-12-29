@@ -50,6 +50,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import Boolean, ForeignKey, Integer, String, UniqueConstraint
@@ -173,3 +174,20 @@ __all__ = [
     "AllocationEntry",
     "AllocationStatus",
 ]
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        Allocation,
+        "contract_ref",
+        reference(
+            "Contract",
+            why=(
+                "The contract that was activated; with the fingerprint of its terms "
+                "it is allocated once only."
+            ),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

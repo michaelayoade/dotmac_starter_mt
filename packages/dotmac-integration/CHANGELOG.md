@@ -1,5 +1,525 @@
 # Changelog — dotmac-integration
 
+## What an application asks of outside is installed by itself (unreleased, not tested)
+
+- D-2502: the point `integration.capability_contracts` installs what the
+  composed modules declare, in every program, a switched-off module's too. An
+  application no longer calls `install_capability_registry`; one that did for
+  its modules leaves that out. A process that has not said which application it
+  is refuses to install them. Needs the kernel that names itself first.
+
+## A restored sender's list says so (unreleased, not tested)
+
+- D-2508: `source_restored` (`SOURCE_RESTORED`) is one of the closed outcome codes, so
+  a list its connector holds after a restore of the sender offers "Confirm it is
+  right". Step `ig_0036` lets the database take the word.
+
+## The tellings of records are in the manifest (unreleased, not tested)
+
+- D-2497: `tenant_record_sends` is named among the module's tables. ig_0029 made it,
+  under row security, and nothing named it. Its key to the subscription is said in the
+  model as well, as the database has it, with who writes it and when its rows go.
+- ig_0024 gives the content rules their schema in the statement. The SQL is the same.
+
+## A refused record is seen at once (unreleased, not tested)
+
+- D-2492: "Failed messages" on a connection's page also shows what came in and is
+  tried again, from the first refusal and not after it is given up, with "Try again".
+- `RecordRefused(words)`: raised by a flow's `apply`, its owner's sentence is kept with
+  the delivery and shown. Of any other error only the type is kept, as before.
+- `FlowSpec.names` says what a record is called there, its name and number only; a list
+  without it is shown by its label. `refused_records` answers the module that waits.
+
+## The kernel's restore mark (unreleased, not tested)
+
+- D-2406: `copying.restore_state` takes the mark and the pause from the
+  kernel's `app_keys.feed_state` and adds the confirmed mark. So it is stopped
+  also where no mark can be read. Needs the kernel that has `feed_state`.
+
+## The words of two points (unreleased, not tested)
+
+- `integration.delivery_outcomes` and `integration.send_gates` say their calls.
+  An owner's unexpected fault on being told an outcome is now also a line in the
+  history (`kernel.ask.left_out`); the outcome is recorded as before.
+
+## Days read again are not the account (unreleased, not tested)
+
+- A connection's `read_again_days` can be changed without being taken for
+  another account, and the setting has its own words on the form.
+
+## Two reads for a module that judges after a restore (unreleased, not tested)
+
+- `present_mark` and `local.connections_of_application` (D-1806).
+
+## Unreleased (28 December 2026)
+
+- Removed: the records of a legal hold on a delivery and on a receipt, and their two
+  rights, are gone (left over). The hold calls stay (the operator's own rows
+  have no other hold), and a legal hold in Records stops all cleaning. The table, its rows and its upgrade steps stay.
+
+## A message that turns out not sent can be recorded (unreleased, not tested)
+
+- D-1973: declares `integration.delivery.not_sent`, written when the system
+  closes a delivery that never left. It was refused as undeclared.
+- The same for `integration.connection.retired`: retiring a connection was
+  refused.
+
+## A name that isn't found is not called refused (unreleased, not tested)
+
+- D-1911: a typed name that gives no address raises `AddressNotFound`; the
+  connection test, a mailbox step and an AI answer again say that the provider
+  was not reached. Refusals are unchanged; nothing more is let through.
+
+## What makes these records (unreleased, not tested)
+
+- Says by hand which function makes its records (`made_note=`).
+  Declarations only: no right, road or write changes.
+
+## A list says whether it was read to its end (unreleased, not tested)
+
+- D-1795: where the source says more is behind the page read, the list's place
+  keeps `more`, and `read_connections(..., to_the_end=True)` leaves it out.
+
+## Refused addresses, redirects and a settable wait (unreleased, not tested)
+
+- D-1908: the runtime policy says `typed_address` for a connector that reaches
+  what is typed.
+- `require_not_ours` also refuses an own service written inside an IPv6 form
+  (NAT64, 6to4, mapped, Teredo). Narrowing: that.
+- An address nobody can read is answered at its own box only, under any name.
+- `typed_connection`: `REFUSED` (`address_refused`), `AddressRefused`,
+  `was_refused`; a `pinned_pool` follows no redirect (narrowing).
+
+## Calls the type check could not follow, and presses (unreleased, not tested)
+
+- A mark on a route function is written into its `__dict__`; read as before. No change.
+- A connector that names a live capability without `live_client` is "not connected"; one that names report events without `delivery_report` is passed over (both ended in an error). Narrowing and widening: none for a connector that has the method.
+
+## Retiring a staff sign-in connection asks your own code (unreleased, not tested)
+
+- D-883: Retire and Take over the links ask, on a connection staff sign in with, the users right and your own code, as Save and Pause do. NARROWING: connection managers without the users right can't retire it.
+
+## The typed address is checked (unreleased, not tested)
+
+- D-1872: `spi.typed_address` and `typed_connection` (`http_transport`,
+  `pinned_pool`): a typed host is looked up once, refused if it is never an
+  endpoint, this computer or one of the app's own services, and connected to at
+  the address found. `EgressDeclaration.typed_address` says so in a manifest and
+  is in the digest only when true.
+- D-1882: a web address with no host, or a port that is no number, is refused at
+  its own box on every connector's form ("This is not an address: https://...").
+
+## Calls the type check could not follow, and presses (unreleased, not tested)
+
+- A mark on a route function is written into its `__dict__`; read as before. No change.
+- A connector that names a live capability without `live_client` is "not connected"; one that names report events without `delivery_report` is passed over (both ended in an error). Narrowing and widening: none for a connector that has the method.
+
+## FreeRADIUS can be set up (unreleased, not tested)
+
+- D-1864: a connector says which ports its range binds (`range_ports`), in its
+  own words (`range_words`), and which sealed lines say where it goes
+  (`secrets_that_say_where`): a new one asks the other passwords again.
+  Widening: a FreeRADIUS connection can be added, its range for udp 3799 and
+  1700 only, no ceiling wider. Narrowing: that asking.
+- D-1879: switching `tls` asks the stored password again. Narrowing: so does a
+  change of `from_address` (e-mail) or `people_address` (other application).
+
+## A stored password does not follow a new host key (unreleased, not tested)
+
+- D-1873: a new `host_key`, `ssh_host_key`, `certificate_fingerprint` or
+  `ssh_port` asks for the passwords again. Narrowing: that.
+
+## A stored password does not follow a sign-in or mailbox address (unreleased, not tested)
+
+- D-1871: a new `issuer`, `server`, `base_url` or `host` asks for the passwords
+  again, as a new address does. Narrowing: that. Widening: none.
+
+## Every connector is tried against the form (unreleased, not tested)
+
+- `scripts/connector_forms.py` (static, no database, no network): for every
+  connector of the tree a filled-in example of its settings must be savable, and
+  there must be something to test it by or a reason. Today: FreeRADIUS only
+  (D-1864, open).
+
+## Four connectors can be switched on (unreleased, not tested)
+
+- D-1867: a connector with no list here says how it is tested: a reading
+  question (`test_question`), one read of its list that keeps nothing
+  (`test_poll`), its own check asking the provider (`validate_asks`), or a
+  reason why nothing harmless can be asked (`untested_because`), which the page
+  shows. The page also says when nothing in the application uses a connection.
+  Widening: .ng registry, Remita, Sub accounting and ZeptoMail reports can be
+  switched on by a person, and the bank feed also without the banking module.
+
+## The AI model connection can be saved (unreleased, not tested)
+
+- D-1866: its monthly limit is now the setting `monthly_usage_limit`, and
+  FreeRADIUS's are `login_attribute` and `login_op`: names with "token" or
+  "password" are refused as secret material, and that rule is unchanged.
+  Widening: a model connection can be saved. Narrowing: the old names are
+  unknown settings (no connection holds them).
+
+## The bank feed can be set up (unreleased, not tested)
+
+- D-1865: a setting a capability requires is always on the form, the page size
+  too, filled with the connector's default. Widening: the bank feed (mono) can
+  be added. Narrowing: none.
+
+## Telling another system can be set up (unreleased, not tested)
+
+- D-1864 (the webhook part): the connector says which port the allowed address
+  range is for; webhook: the address's own port, else 443. A port outside the
+  declared ceiling is said on the range box; without a port nothing is allowed.
+  No ceiling is wider. Widening: a webhook connection can be added. FreeRADIUS
+  stays open: its range is for the disconnect requests, not its database.
+
+## Fixed settings are facts, not boxes (unreleased, not tested)
+
+- D-1863: a setting a connector fixes (`const`) is shown as a fact and takes its
+  value and type from the constant. Widening: e-mail sending and returned mail
+  can be added (their port was typed as words and refused). Narrowing: what is
+  typed for such a setting is ignored.
+
+## Files and offers of another application are applied again (unreleased, not tested)
+
+- D-1859: the module that takes a list's files was read as if wrapped, so every
+  supplier invoice offer and every waiting claim failed to apply. No amount,
+  posting or database change.
+
+## Connectors with no address range work again (unreleased, not tested)
+
+- D-1860: a connector whose manifest declares no fleet ceiling (payment
+  providers, file storage, staff sign-in, maps, rates, e-mail, text and WhatsApp
+  messages) can be added, changed, tested and called. It asks and stores no
+  address range. `ConnectorManifest.fleet_port_ranges` and `.secrets_asked`
+  answer empty where the manifest leaves them out. Widening: these connectors;
+  narrowing: none.
+
+## When a restore was last confirmed is asked at the front door (unreleased, not tested)
+
+- `confirmed_since` is a public name; accounting asks it for a daily total (D-1801).
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: _all, _start, _today.
+  In a company ahead of world time, between midnight and one o'clock: a date
+  of today is taken where it was refused as later than today (wider), and what
+  ended yesterday counts as ended (narrower). Stored moments and days already
+  stored stay as they are.
+
+## A loaded record is not told by itself (unreleased, not tested)
+
+- D-1669: an outside address is told of nothing a load from a file made or changed; a schedule passes over that change. Lists other applications read are as before.
+
+## A value check is queued (unreleased, not tested)
+
+- D-1802: asking a connected provider ended in an error before the question
+  was queued.
+
+## A connection can be said to be a test one (unreleased, not tested)
+
+- N2: outside production adding one asks "This connection reaches"; production
+  adds only production ones. A test one keeps its address, account and range.
+
+## Network orders after a restore or a copy (unreleased, not tested)
+
+- D-1555: unfinished provisioning operations and steps go to
+  reconciliation_required (a copy: cancelled). Waiting record sends stay.
+
+## Network connections count as reaching real people (unreleased, not tested)
+
+- D-1556 (N1): a capability that sends or changes something outside (delivery or
+  provisioning) counts, not message senders alone. Payments go by their mode.
+
+## A restored database can be confirmed (unreleased, not tested)
+
+- D-1555: `confirm-restore` puts unfinished deliveries to
+  reconciliation_required; `detach-copy` ends them and switches connections off.
+
+## Device connections with their ids (unreleased, not tested)
+
+`IntegratorCarrier.device_connection_ids`: the set-up connections by name, for a
+module that offers them as a choice.
+
+## Which connections reach real people (unreleased, not tested)
+
+`outward.live_outward(db, tenant_id)`.
+
+## A connection key names its application (unreleased, not tested)
+
+- A connection that names another application may be saved before that application's key is there: it says "Key missing", its test fails and it can't be turned on. Its address can still be corrected; a stored key still can't be emptied.
+
+- Gives the keys page the applications the connections read (`connections.applications`); a name at two addresses or over 64 characters is not offered. The job search declares its find rights as rights a key may carry.
+
+## Jobs of the other application (unreleased, not tested)
+
+- Answers the other application's search (`POST /api/integrations/work-search`, a key with find rights only) and sends a person from its link to the record's page (D-1361).
+
+## Jobs of the other application (unreleased, not tested)
+
+- Asks another application for a job while a person waits (`app.work.find.v1`): limits, pause after no answer, right `integration.other_work.find`; a live client is handed its connection's checked targets; `checked_ask` (D-1361).
+## The owner of a record ties it (unreleased, not tested)
+
+- D-1371, D-1402: `mapping.correct` also passes with the right the owner of that kind of record declares (`integration.mapping_owners`); `import_links` asks `integration.mapping.correct` alone (not tested).
+
+## Unreleased
+
+- `copying.agrees`: whether a list's last comparison says Same and was asked after
+  the last change received (not tested).
+- A list may need further capabilities of its connection and say how often it is read before anybody saved that (`FlowSpec.needs`, `first_interval`; a declared list a connection doesn't carry isn't read; not tested).
+
+- A polled list may say what of a record is stored (`FlowSpec.kept`): a field it names is left aside before the form check and the receipt, and is no part of what tells a repeat. A connection that read before such a change may refuse when it reads that record again (D-1547, not run).
+- A file that changes while its fetch still waits no longer refuses the record (not tested).
+- A file of a record another application publishes is fetched by a task, checked against the list's size and checksum, and handed to the module that keeps it; a file that is refused or never arrives is said on the record (`app.feed.file.v1`, `integration.file_takers`; not tested).
+- A connection can be retired while records of another application's change lists wait on it: the sender still has them (D-1154, not tested).
+- A save of offered data, kinds sent, templates or what a connection provides from an older page is refused and told (D-873, not tested).
+- A repeated statement is still known after its content is cleared: its
+  fingerprint stays (D-1075; not tested).
+- The content of finished events can be cleared on a schedule after
+  `content.clear_after_days` (0, the default, keeps it); held receipts and
+  copied lists stay (not tested).
+- Where the comparison of a copied list says "Differs", the other side's ids
+  and versions are read (`app.feed.keys.v1`, where the connection has it) and
+  the records held differently are listed one by one on "Differing records".
+  Nothing is changed on either side (not tested).
+- The comparison of a copied list counts the records that were taken in: it
+  asked for a receipt state that doesn't exist and said "Differs" for every list
+  with records (not tested).
+- `connections.reading_from`: the connections that read from an application. (not tested)
+- A list with no good read for the set hours (24) is said daily to super
+  administrators, whoever keeps connections and whoever gives roles, and waits
+  in the keepers' list (not tested).
+- A sign-in connection staff use is changed only with the right to manage users and one's own code; issuer and client id stay while links exist.
+- A key can be replaced while payments are open, on a person's word that it is
+  the same account, kept in the history (D-728). A paused connection says that
+  payment and delivery notices still come in (not tested).
+- A connection says which kinds of message have no template on it because the
+  template stayed with another (D-664, not tested).
+- A connection shows what still needs it, can be retired once nothing does, and
+  takes over another's record links on a person's press (D-656, D-657, not tested).
+- A connection a person paused still takes signed payment notices and delivery
+  reports; nothing is done with them until a person presses Apply. A call to a
+  retired connection is counted (D-655, not tested).
+- The account of a connection stays while something is open on it
+  (`integration.connection_uses`, D-653, not tested).
+- `read_connections`: the connections of a flow whose list was read lately, is
+  not stopped and has nothing waiting (not tested).
+- An application that moved keeps its connection: a polled record read again under other settings or a newer connector is the one already received; a change of address, port or server name starts every change list from the beginning and lifts a restore pause; refused while records of another or a restored application wait, and the application of a connection that has received records is not changed (D-1154, D-1192, not tested).
+- A second press of "Confirm it is right" is refused and drops nothing: a press takes only what the page showed, only where something waits; every list of that application on a connection that isn't retired starts again, and a read that began before the press pauses nothing (D-1153, not tested).
+- After a restore, "Confirm it is right" is offered only on the page of the connection that brought the new mark, one press reads every list of that application again, and a held connection keeps the stop (D-1086 to D-1088, not tested).
+- The restore mark is kept per sending application, not per connection: another
+  mark holds everything from that application until a person confirms; a list
+  may allow one connection per application (ig_0034, not tested).
+- A record of another application's list older than what was applied is skipped,
+  within the publisher's restore mark; every published list sends the mark
+  (ig_0033, not tested).
+- The device carrier names the connections set up for devices.
+- Whoever may tell outside is told that tellings stopped; the new address shows no
+  value that could be a key; "Not told" counts what was left out (ig_0032, not tested).
+- A changed address stops a connection's tellings until somebody who may tell
+  outside confirms it; what was not sent is not sent there (ig_0031, not tested).
+- An outside address can be told on a schedule: every so many hours what changed (ig_0030, not tested).
+- A send gate is asked while its module is off (not tested).
+- SPI 1.10: a read can answer that the device is busy (not tested).
+- SPI 1.9: query status `connector_unavailable`; a poll can name what it couldn't read (`JobPollResult.unread`); `require_not_ours` (not tested).
+
+- The worker and the web pages get the connectors from one place (`connector_source`), so an application that names its set is obeyed by both (not tested).
+
+- Handled leads and reviews can have their content erased after a chosen number of days (0, the start, keeps it); a connection's page shows a call refused for a wrong key and what a connector couldn't confirm (not tested).
+
+- A connection's live or demo is read from either of the form's fields (Remita and Flutterwave read as not said before); no reference is asked while it isn't said (not tested).
+
+- How long an unchecked incoming call is kept is on the settings page (not tested).
+
+- `payments.reference_connection`: which connection asks for payment references, live or demo (not tested).
+
+- Nothing is sent to equipment unless a send gate (`integration.send_gates`) says so: asked as a provision operation is queued and again before the connector is called; a capability with no gate is refused, and an application declaring one doesn't load.
+
+- An outside address can be told when a record is made, changed or moved (connector `webhook`, `records.tell.v1`, ig_0029). Off until a subscription is made, by a right nobody holds at the start; nothing of payroll and people; stopped after too many failures in a row.
+
+- One capability for what a payment reference has come to (`payments.reference.status.v1`): state, the money really paid, live or test, and the provider's day.
+
+- A list "What went wrong outside": refused sends and device changes, rejected calls and failed reads, counted per connection and reason, with Try again where nothing can arrive twice (ig_0028). A sudden rise raises an alarm where alarms are raised.
+
+- A faulty connector no longer refuses all the others: it is left out and listed on the Connections page with its reason.
+
+- A payment under way is passed on: notice kind `payment_pending`, and `payment_state` ("under_way", "paid", "failed"), one payment per connection and reference.
+
+- The connection page asks for a list one per line, names each password, and a connection shared by devices can be switched on (not tested).
+
+- `brought`: a connector's export is sealed with the app key, has an end date and a size limit, and is handed only to the module that asked (not tested).
+- `owner_secrets`: the application binds a secret's owner, a connector asks it in the same program (not tested).
+- `device_carrier`: queuing a device change passed its arguments wrongly and could never have queued one; it can withdraw a queued change and carry sealed values (not tested).
+- A contract may say `keep_rejected`: an observation that does not fit is recorded and set aside with its reason, shown at the connection, instead of refusing the batch.
+
+- A device list seam and `device_carrier`: a shared connection is called with one listed device's address (not tested).
+- The reading of another app's list is declared (`app.feed.changes.v1`); no app
+  declared it, so the first page was refused (D-1009, not tested).
+
+## 0.1.0a23 (not published)
+
+- Copying between apps: a module publishes a `copying.Published` list and the
+  fields that leave are chosen on the Offered data page (none by default); a
+  `FlowSpec` with no `source_application` takes the one the connection names;
+  Compare and Read all again on a connection's flow.
+- Copied lists are compared every night (settings) and "Records differ" shows
+  on the connections page. A publisher answers health, sends the restore mark
+  of its key folder and stops until a changed mark is confirmed; a reader stops
+  a list whose publisher's mark changed.
+- Devices: a connector states its sessions per device (`device_sessions`), held
+  across workers; OLT reads now have a lock store; device connections can be
+  tested; a form switch starts at the connector's default, so certificate
+  checking starts on.
+- `live.live_client`: a connector's client for calls made while a person waits
+  (sign-in, file storage); its `live_secrets` are readable by the web process.
+- A settings page (Integrations > Connections) for the module's settings.
+- `message.erase_after_days` (0, keep): the address and text of finished
+  messages older than this are erased by the organisation's job.
+- A connector with `report_list` has that list read while its connection is on,
+  and `reports_for` says whose messages its reports are about (later bounces of
+  mail).
+- A connection with `template_list_capability` reads the provider's approved
+  templates, and one is chosen per kind of message (`message.templates`);
+  without a choice the message is plain text.
+- A message is loaded for sending with the kernel's `load_for_sending`: one that
+  is too old or no longer true is not sent.
+- A person's consent (day and how) is kept with a check and required where the
+  connector says the capability is about a person
+  (`value_check.consent_required`, on). `CheckSource` at
+  `integration.check_sources` lets a scheduled run ask about every value not yet
+  checked (`value_check.check_all`, off). `outcome_of` and
+  `integration/check_outcome.html` show a check beside a field.
+- `payments.start_payment` / `payment_started`: a payment a payer is asked for,
+  through the connection chosen for it; it books nothing.
+- Checks of a value where it is entered (`checks`, table `tenant_value_checks`,
+  `ig_0026`): `ask` stores the question sealed, the worker asks the chosen
+  connection (`integration:value_check`) and keeps the answer. The number is
+  never stored in the clear. A limit per person per hour (default 30). The
+  connection page says which checks a connection answers. A connector states
+  `check_capabilities` and may name a `test_question`.
+- `prepare_query` takes `tenant_id`: an organisation's connections can be asked.
+- `payments.payment_notice` reads a received settlement or refund the same way
+  for every provider; `CallbackSpec(connector_key="")` takes a capability from
+  whichever provider is connected.
+- Messages: the module handles `delivery.dispatch.v1`. A queued message goes to
+  the connection set as sender of its channel and kind (`message.senders`, set
+  on the connection page); the delivery holds only the message's id. Receipts
+  and the message's state are saved with the outcome. Delivery reports arriving
+  as callbacks become receipts. At most two sends of one connection run at once,
+  and one connection's backlog does not fill a round. A connector states
+  `message_channels` and `message_command`; `DispatchRequest.attachments` is new.
+- `GET` on a callback address answers a provider's question before it calls:
+  only an echo of the request, or nothing. A connector names the value needed
+  (`handshake_secrets`); it is also kept as a secret setting the web process
+  reads, so enter it again for a connection saved earlier.
+- Providers call `POST /api/integrations/callbacks/{key}` (with `screens.module`):
+  the call is held sealed, answered 200 and checked by the worker
+  (`integration:receive`, or the minute job). A module says what an event causes
+  with `CallbackSpec` at `integration.callbacks`; a repeated event applies once.
+  A connector with a declared callback and no list passes its test on its own check.
+- The connection page makes or replaces the callback address (shown once) and
+  lists failed messages, which can be sent or tried again; one whose outcome is
+  unknown needs that said first.
+- One connection page for every kind of connection (`dotmac_integration.screens`):
+  address, password, test in the worker, pause, and each declared flow's
+  settings. Modules declare flows at `integration.flows`. New permissions
+  `integration.connections.read` and `.manage`.
+  A flow's settings are read once, at the start of each run, and govern it:
+  on, interval, records per run, longest wait and allowed lag (handed to the
+  connector as `_page_size` and `_max_lag_minutes`). `health_report` counts
+  `lists_behind`. A new password resumes the lists that waited for one.
+  A test holds only for the settings and password it was asked about; a
+  connection's state changes only as `lifecycle` allows; a stale or concurrent
+  save is refused; a new address needs the password again. A record is applied
+  only while its list's flow is on. A flow is one declaration with its handler:
+  `LocalFlow` and `integration.local_flow` are gone.
+  The app-feed connector has no `tls` setting: it uses https, and plain http
+  only to this computer when `ENVIRONMENT` states development.
+  A connector learns that from the engine (`_developer_mode`) and reads no app
+  settings. Entering a password clears every earlier test result of the
+  connection. A connection somebody holds is left out of applying, not waited
+  for. A read that fails after its flow was switched off counts nothing.
+- A failing record or send of an organisation is given up after a time
+  (`integration` setting `flow.give_up_hours`, default 72), not after a number
+  of attempts. `health_report` counts failing and given-up records, paused and
+  failing lists. Switching a connection off stops reading, applying and sending;
+  a page read with settings that changed meanwhile is not saved.
+- SPI 1.8 also declares what a failure means (`OUTCOME_CODES`,
+  `engine_outcome`) and `OutcomeFinder`.
+- The organisation's engine runs on the app's task runner
+  (`dotmac_integration.tasks`, `ig_0025`): tasks to poll, send and provision and
+  a job that queues what is due. A module's flow (`integration.flows`: the list
+  and its handler) applies what arrives in the save that moves the list. Stop and ask-a-person pause one list; longest
+  wait per flow, default 15 minutes. `dispatch.invoke` and `invoke_provision`
+  refuse an organisation's call outside a task. Needs `dotmac-durable-timers`.
+- `app_feed`: the reader of another application's change-list page, moved here
+  from `dotmac-app-sync` so that a connector imports the integration package
+  only. Standard library only.
+- `checked_connection.checked_get`: the one connection that goes to the address
+  `checked_address` returned, with the certificate checked against the name, no
+  redirect or proxy, one time limit over name lookup, connection, headers and
+  body, and a maximum size. Standard library only.
+- SPI 1.8: a poll handler may implement `JobPollHandler.poll_job`, which is told
+  its job key and says whether the source `has_more` (on `PollResult`). One
+  connection can then carry several lists, each with its own cursor.
+- `ig_0024`: an organisation's saved content can only be blanked (finished, over
+  1 day old, no hold), finished rows stay as they are, and a receipt is removed
+  only when blanked and over 30 days old. `RetentionPolicy` now refuses a replay
+  evidence period under 30 days, on both planes.
+- Which record here is which in the other app (`ig_0023`, after `ig_0024`):
+  `dotmac_integration.mapping` links, ends, finds, lists the unmapped and takes
+  in existing links after a preview. One live partner on each side, history
+  kept, a removed record takes no new link by itself, whether or not it had one. New permission
+  `integration.mapping.correct`. **New rights:** `app_user` adds links and ends
+  them; it changes nothing else and deletes none.
+- An organisation's receipts, outbox, polling cursors and once-only records
+  (`ig_0024`). `receive_verified`, `enqueue_delivery` and
+  `ambiguate_expired_delivery_leases` take `tenant_id`; `run_effect_once` too.
+  A function given a row takes the plane from the row.
+- Provisioning for an organisation: `submit_provision_operation` and
+  `due_provision_operations` take `tenant_id`; the other functions take the side
+  from the operation. Three tables; `app_user` changes only the claim and result
+  columns and removes only step secrets.
+- Retention for an organisation: the sweeps and the backlog take `tenant_id`,
+  holds and redaction take the side from the row; two hold tables under the same
+  two rules as the platform's. **New rights:** `app_user` rewrites the content
+  columns of receipts and deliveries and removes finished receipts (a held or
+  waiting one is refused by the database).
+- Operations for an organisation: `health_report`, `dispatch_metrics` and
+  `release_expired_leases` take `tenant_id`; a replay follows the row and is
+  noted in that organisation's trail.
+- Tighter organisation tables (`ig_0024`): `app_user` changes only the working
+  columns of receipts, deliveries and checkpoints; a delivery's binding and a
+  receipt's origin revision are keyed to the organisation. `checked_address`
+  judges the IPv4 address carried in an IPv6 one and refuses `0.0.0.0/8` and
+  `168.63.129.16`. `run_effect_once` refuses `None`. A batch address must say
+  its `tenant_id`.
+- Incoming calls for an organisation: `receive`, `answer_challenge`,
+  `hold_call`, `process_held_calls` and `prepare_ingress` take `tenant_id`, held
+  calls have their own table and a second job clears them. A connection with
+  bound address ranges can now receive. **New rights:** `app_user` adds and
+  removes rows of `tenant_held_calls` and changes none.
+- Dispatch for an organisation: `prepare` and `settle` work on the delivery's own
+  side, as do the concurrency ceiling and the provider cooldown
+  (`apply_provider_cooldown` takes `tenant_id`).
+- Polling for an organisation: the polling and poll-schedule functions take
+  `tenant_id`. A connection's bound address ranges now reach a poll handler (a
+  configuration with ranges could not be polled before), and
+  `spi.checked_address` gives a connector the one address inside them that it
+  may connect to.
+- An organisation's connections and their passwords (`ig_0022`): four `tenant_`
+  tables under forced row security beside the platform's, moved by the same
+  functions. `create_draft` takes `tenant_id`; a function given a row takes the
+  plane from the row. **New rights:** `app_user` reads, adds and changes rows
+  of these four tables (revisions: the validation columns only) and deletes
+  none. Needs `tenant_scope_catalog.v1` and `tenant_audit_log.v1`. Going back is
+  refused while an organisation's row exists.
+- The module declares the platform job `held_call_clearing`, every minute; an
+  app adds no schedule of its own. How long a held call is kept is the setting
+  `integration` `held_call.keep_hours` (default 24, 1 to 720); `HELD_FOR` is
+  removed. The module now declares `tenant_settings.v1`, verified by
+  `ig_0021_platform_settings`.
+
 ## 0.1.0a22 — unpublished allocation
 
 Three DELIVERY fixes plus a retention clock; one additive migration (`ig_0019_delivery_terminal_at`), no SPI change. Allocated as the successor of
@@ -220,6 +740,7 @@ cash-qualification claim. a19 remains unpublished and must not be exact-pinned.
 
 ## 0.1.0a19 — unreleased
 
+- Kernel floor `>=0.1.0a113`: the models declare their audit columns (`dotmac_kernel.audit_columns`).
 - Adds the shared held-key product-query authentication API described above; no consumer adoption is claimed.
 
 - Preserves receipt origin as unknown for legacy records; it does not backfill

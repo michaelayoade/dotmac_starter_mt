@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0a2 (unreleased, not tested)
+
+- `zeptomail_reports` says why it is not tested and can be switched on
+  (D-1867; not tested).
+- `reference_header` on an SMTP connection. 0.1.0a1 was never published, so it
+  is no longer offered as a historical manifest.
+- `zeptomail_reports`: the provider's calls about sent messages, signature checked.
+
 ## 0.1.0a1 (unreleased)
 
 Not published; no release run, no peeled tag. Held back in

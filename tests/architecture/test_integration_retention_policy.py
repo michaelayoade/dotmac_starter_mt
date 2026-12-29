@@ -89,6 +89,18 @@ def _values_keywords(source: str, *, model: str) -> set[str]:
     return found
 
 
+def _update_targets(source: str) -> set[str]:
+    """What every ``sa.update(...)`` in the source writes to."""
+    return {
+        ast.unparse(node.args[0])
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "update"
+        and ast.unparse(node.func.value) == "sa"
+    }
+
+
 def _persisted_status_columns(names: Iterable[str]) -> set[str]:
     """Column names that would make a derived verdict into a stored one.
 
@@ -176,9 +188,10 @@ def test_the_ready_made_detector_bites() -> None:
 
 
 def test_receipt_redaction_writes_only_the_three_content_columns() -> None:
-    written = _values_keywords(
-        RETENTION_SOURCE.read_text(encoding="utf-8"), model="InboxReceipt"
-    )
+    source = RETENTION_SOURCE.read_text(encoding="utf-8")
+    # `inbox` is the receipt table of either side, and nothing else.
+    assert "inbox = receipts(tenant_id)" in source
+    written = _values_keywords(source, model="inbox")
     assert written == set(REDACTABLE_COLUMNS), (
         f"retention's UPDATE writes {sorted(written)}. Everything outside "
         f"{sorted(REDACTABLE_COLUMNS)} is deduplication identity, ordering or "
@@ -189,10 +202,17 @@ def test_receipt_redaction_writes_only_the_three_content_columns() -> None:
 
 
 def test_delivery_redaction_writes_only_command_and_result_content() -> None:
-    written = _values_keywords(
-        RETENTION_SOURCE.read_text(encoding="utf-8"), model="DeliveryAttempt"
-    )
+    source = RETENTION_SOURCE.read_text(encoding="utf-8")
+    assert "outbox = deliveries(tenant_id)" in source
+    written = _values_keywords(source, model="outbox")
     assert written == {"payload_json", "result_json"}
+
+
+def test_retention_updates_nothing_but_the_two_content_tables() -> None:
+    source = RETENTION_SOURCE.read_text(encoding="utf-8")
+    assert _update_targets(source) == {"inbox", "outbox"}
+    widened = "sa.update(receipts(tenant_id)).values(payload_digest=None)"
+    assert _update_targets(widened) == {"receipts(tenant_id)"}
 
 
 def test_the_update_detector_bites() -> None:

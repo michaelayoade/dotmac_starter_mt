@@ -1,0 +1,35 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import select_field, form_actions %}
+{% block admin_content %}
+{% call page_frame("Imports", actions=[{"label": "New import", "href": surface_url("new"), "variant": "primary"}] if kinds else []) %}
+<form class="dmui-form" method="get" action="{{ here }}">
+{{ select_field("state", "State", states, value=state, blank_label="All") }}
+{% if kinds | length > 1 %}{{ select_field("kind", "Kind", kinds, value=kind, blank_label="All") }}{% endif %}
+{{ form_actions("Show") }}
+</form>
+{% set columns = [{"key": "file", "label": "File"}, {"key": "kind", "label": "Kind", "priority": 2}, {"key": "who", "label": "Who", "priority": 3}, {"key": "when", "label": "When", "priority": 2}, {"key": "state", "label": "State"}, {"key": "saved", "label": "Saved", "align": "end"}, {"key": "skipped", "label": "Skipped", "align": "end", "priority": 3}, {"key": "refused", "label": "Refused", "align": "end"}] %}
+{% call(row) data_table(columns, rows, label="Imports", empty_title="No imports", layout="cards") %}
+  {% call data_cell("title", "File") %}<a href="{{ row.href }}">{{ row.file }}</a>{% endcall %}
+  {% call data_cell("", "Kind") %}{{ row.kind }}{% endcall %}
+  {% call data_cell("", "Who") %}{{ row.who }}{% endcall %}
+  {% call data_cell("nowrap", "When") %}{{ row.at | local_datetime }}{% endcall %}
+  {% call data_cell("", "State") %}{{ status_badge(row.state.label, row.state.tone) }}{% endcall %}
+  {% call data_cell("end", "Saved") %}{{ row.saved }}{% endcall %}
+  {% call data_cell("end", "Skipped") %}{{ row.skipped }}{% endcall %}
+  {% call data_cell("end", "Refused") %}{{ row.refused }}{% endcall %}
+{% endcall %}
+{% if closed %}
+{% call(row) data_table([{"key": "kind", "label": "Kind"}, {"key": "why", "label": "Why"}], closed, label="Not from a file", layout="cards") %}
+  {% call data_cell("title", "Kind") %}{{ row.kind }}{% endcall %}
+  {% call data_cell("", "Why") %}{{ row.why }}{% endcall %}
+{% endcall %}
+{% endif %}
+{% if previous or next %}<div class="dmui-form-actions">
+{% if previous %}<a class="dmui-button" href="{{ previous }}">Previous</a>{% endif %}
+{% if next %}<a class="dmui-button" href="{{ next }}">Next</a>{% endif %}
+</div>{% endif %}
+{% endcall %}
+{% endblock %}

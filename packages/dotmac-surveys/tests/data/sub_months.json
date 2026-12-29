@@ -1,0 +1,107 @@
+{
+ "days": [
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "5.0",
+   "period": "2026-01-05",
+   "positive": 1
+  },
+  {
+   "answered": 0,
+   "asked": 1,
+   "average": null,
+   "period": "2026-01-12",
+   "positive": 0
+  },
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "4.0",
+   "period": "2026-01-20",
+   "positive": 1
+  },
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "2.0",
+   "period": "2026-01-31",
+   "positive": 0
+  },
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "3.0",
+   "period": "2026-02-02",
+   "positive": 0
+  },
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "5.0",
+   "period": "2026-02-10",
+   "positive": 1
+  },
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "1.0",
+   "period": "2026-02-11",
+   "positive": 0
+  },
+  {
+   "answered": 0,
+   "asked": 1,
+   "average": null,
+   "period": "2026-02-15",
+   "positive": 0
+  },
+  {
+   "answered": 0,
+   "asked": 1,
+   "average": null,
+   "period": "2026-03-01",
+   "positive": 0
+  },
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "4.0",
+   "period": "2026-03-10",
+   "positive": 1
+  },
+  {
+   "answered": 1,
+   "asked": 1,
+   "average": "1.0",
+   "period": "2026-03-20",
+   "positive": 0
+  }
+ ],
+ "months": {
+  "2026-01": {
+   "answered": 3,
+   "asked": 4,
+   "average": "3.6666666666666665",
+   "positive": 2,
+   "positive_percent": "66.66666666666666666666666667",
+   "response_rate": "75"
+  },
+  "2026-02": {
+   "answered": 3,
+   "asked": 4,
+   "average": "3.0",
+   "positive": 1,
+   "positive_percent": "33.33333333333333333333333333",
+   "response_rate": "75"
+  },
+  "2026-03": {
+   "answered": 2,
+   "asked": 3,
+   "average": "2.5",
+   "positive": 1,
+   "positive_percent": "50",
+   "response_rate": "66.66666666666666666666666667"
+  }
+ }
+}

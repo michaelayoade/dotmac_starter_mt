@@ -65,6 +65,8 @@ CONNECTOR_PACKAGES: Final[tuple[str, ...]] = (
 #: same way: the payload question is decided ONCE by the domain contract and
 #: each connector adapts internally.
 SHARED_UNGATED_CAPABILITIES: Final[dict[str, frozenset[str]]] = {
+    # One schema, published by dotmac_integration.media; neither claims it.
+    "messaging.media.fetch.v1": frozenset({"meta_social", "meta_whatsapp"}),
     "messaging.receive.v1": frozenset({"meta_social", "meta_whatsapp"}),
     "messaging.send.v1": frozenset({"meta_social", "meta_whatsapp"}),
     "payments.refund.v1": frozenset({"flutterwave", "paystack"}),

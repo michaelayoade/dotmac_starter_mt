@@ -39,9 +39,12 @@ import pytest
 # Installed MODULE web routers are swept too — the sweep enumerates from the
 # production app, so a module route omitted here would 404 on this minimal
 # app and read as a failure rather than as a missing mount.
-from dotmac_access_admin import module as access_admin_module
+from dotmac_brand_profiles import module as brand_profiles_module
+from dotmac_customers import module as customers_module
+from dotmac_durable_timers.manifest import module as durable_timers_module
 from dotmac_kernel.capabilities import CapabilityCatalogue, install_capabilities
 from dotmac_kernel.deps import get_db
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.errors import register_error_handlers
 from dotmac_kernel.middleware.csrf import CSRFMiddleware
 from dotmac_kernel.models import AuthSession, Party, PartyPerson, PartyType, Tenant
@@ -68,19 +71,21 @@ from dotmac_kernel.web_surfaces import (
 # Installed MODULE web routers are swept too — the sweep enumerates from the
 # production app, so a module route omitted here would 404 on this minimal
 # app and read as a failure rather than as a missing mount.
+from dotmac_records import module as records_module
 from dotmac_settings_admin import module as settings_admin_module
+from dotmac_staff_workspace import module as staff_workspace_module
 from dotmac_template_studio import module as template_studio_module
+from dotmac_ticketing.screens.manifest import module as ticketing_module
 from fastapi import FastAPI, Request
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.features.auth.web import router as auth_web_router
 from app.features.comms_operations.feature import feature as comms_feature
 from app.features.comms_operations.web import router as comms_web_router
+from app.features.custom_fields.web import person_router as custom_people_router
 from app.features.custom_fields.web import router as custom_fields_web_router
 from app.features.parties.web import router as parties_web_router
-from app.features.rbac.web import router as rbac_web_router
 from app.features.web.web import router as web_router
 from app.main import app as production_app
 
@@ -102,8 +107,8 @@ _PARAM_RE = re.compile(r"\{(\w+)\}")
 
 def _admin_mutating_routes() -> list[tuple[str, str]]:
     routes: set[tuple[str, str]] = set()
-    for route in production_app.routes:
-        if not isinstance(route, APIRoute):
+    for route in iter_effective_routes(production_app.routes):
+        if not isinstance(route.original, APIRoute):
             continue
         if not route.path.startswith("/admin"):
             continue
@@ -113,6 +118,7 @@ def _admin_mutating_routes() -> list[tuple[str, str]]:
             if (method, route.path) in _SKIP:
                 continue
             routes.add((method, route.path))
+    assert routes, "no admin mutating route was found: the sweep would test nothing"
     return sorted(routes)
 
 
@@ -208,11 +214,10 @@ def sweep_client(db: Session, tenant_row: Tenant) -> TestClient:
                 web_routers=(router,),
             )
             for code, router in (
-                ("auth", auth_web_router),
                 ("web", web_router),
                 ("parties", parties_web_router),
-                ("rbac", rbac_web_router),
                 ("custom_fields", custom_fields_web_router),
+                ("custom_fields_people", custom_people_router),
             )
         ),
         ModuleManifest(
@@ -223,8 +228,13 @@ def sweep_client(db: Session, tenant_row: Tenant) -> TestClient:
             permissions=comms_feature.permissions,
         ),
         template_studio_module,
-        access_admin_module,
+        records_module,
+        brand_profiles_module,
         settings_admin_module,
+        customers_module,
+        ticketing_module,
+        staff_workspace_module,
+        durable_timers_module,
     )
     install_permissions(PermissionCatalogue.from_manifests(manifests))
     install_capabilities(CapabilityCatalogue.from_manifests(manifests))
@@ -239,11 +249,11 @@ def sweep_client(db: Session, tenant_row: Tenant) -> TestClient:
                 admission_permission="web.portal.staff.access",
                 navigation_regions=(NavigationRegion("primary"),),
                 entry_routes=(
-                    WebRouteRef("auth", "legacy", "login_page"),
-                    WebRouteRef("auth", "legacy", "login_submit"),
-                    WebRouteRef("auth", "legacy", "logout"),
+                    WebRouteRef("staff_workspace", "signin", "login_page"),
+                    WebRouteRef("staff_workspace", "signin", "login_submit"),
+                    WebRouteRef("staff_workspace", "signin", "logout"),
                 ),
-                login_route=WebRouteRef("auth", "legacy", "login_page"),
+                login_route=WebRouteRef("staff_workspace", "signin", "login_page"),
             ),
         ),
         authentication_profiles=(
@@ -308,7 +318,6 @@ def test_sweep_covers_at_least_one_route_per_admin_feature() -> None:
         "/admin/settings",
         "/admin/custom-fields",
         "/admin/templates",
-        "/admin/comms",
     }
     seen = {
         prefix for prefix in prefixes for _, path in routes if path.startswith(prefix)

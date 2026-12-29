@@ -403,7 +403,7 @@ def test_no_connector_code_runs_after_the_batch_commits() -> None:
     """
     body = _code(_function("_accepted"))
 
-    for forbidden in ("registry", "_handler(", "resolve_secrets", "plugin"):
+    for forbidden in ("registry", "_handler(", "_materialize(", "plugin"):
         assert (
             forbidden not in body
         ), f"_accepted reaches {forbidden!r} — connector code after the commit"

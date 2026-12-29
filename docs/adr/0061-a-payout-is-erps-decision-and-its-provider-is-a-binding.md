@@ -830,3 +830,7 @@ Integrator on behalf of an owner ADR-0063 does not name and does not claim.
 
 *Corrects: nothing. It forecloses an inference A8 and ADR-0063 make available
 together. Related: ADR-0063 § 6, ADR-0047 Amendment A1, ADR-0042 § 3.*
+
+## Note — 2026-12-22
+
+**Note, 2026-12-22 (ADR-0024 § 17).** "The Integrator is the sole external connector control plane" reads "the integration module is": composed in the application or run separately, with the same engine. The text above is kept as written.

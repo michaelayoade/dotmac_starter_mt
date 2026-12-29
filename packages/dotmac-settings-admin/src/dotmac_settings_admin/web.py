@@ -19,13 +19,8 @@ the manifest's `TemplatePackage(namespace="settings_admin")`; render names begin
 
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
-from uuid import UUID
 
-from dotmac_kernel.branding import RETIRED_BRAND_KEYS, load_branding
 from dotmac_kernel.deps import get_db, require_tenant
 from dotmac_kernel.exceptions import (
     BadRequestError,
@@ -36,15 +31,27 @@ from dotmac_kernel.flags import active_flags
 from dotmac_kernel.models import Party, Tenant
 from dotmac_kernel.templating import render
 from dotmac_kernel.web_deps import require_web_permission
-from dotmac_kernel.web_surfaces import surface_path
+from dotmac_kernel.web_surfaces import qualified_route_name, surface_path
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
-from dotmac_settings_admin import service, transfer
+from dotmac_settings_admin import service, transfer, workspace
+from dotmac_settings_admin.access import access_from
 from dotmac_settings_admin.router import APPROVE, MANAGE, READ, actor_from, may_approve
+from dotmac_settings_admin.workspace_web import _proposals, frame_context, named_plan
 
-router = APIRouter(prefix="/settings", tags=["web"])
+
+async def _bind_pages(request: Request) -> None:
+    """Tell the write path which pages are declared for this request, so a
+    `system` or condition-off field is refused whatever road writes it."""
+    workspace.bind(getattr(request.app.state, "settings_page_registry", None))
+
+
+router = APIRouter(
+    prefix="/settings", tags=["web"], dependencies=[Depends(_bind_pages)]
+)
 
 _PKG_DIR = Path(__file__).resolve().parent
 _T = "settings_admin/admin/settings_admin/"
@@ -70,308 +77,78 @@ def _page(
     return render(request, _T + name, context, status_code=status)
 
 
-def _form_value(setting: service.SettingView, form_data: Mapping[str, Any]) -> object:
-    if setting.value_type == "boolean":
-        return "value" in form_data
-    raw = str(form_data.get("value", "")).strip()
-    if setting.value_type == "json":
-        try:
-            return json.loads(raw) if raw else {}
-        except json.JSONDecodeError:
-            raise BadRequestError("Must be valid JSON") from None
-    return raw
+async def _read_form(request: Request) -> FormData:
+    """Read the form in a dependency so the handler itself can be a plain `def`
+    (run in a worker thread) and never block the event loop on database work."""
+    return await request.form()
 
 
-# ── Index and domain pages ──────────────────────────────────────────────────
+# ── The old one-setting-at-a-time pages: one way to change a setting now ────
+# Every old address that was a GET answers with a redirect to the page that now
+# holds the setting; the old write routes are gone (the page saves).
 
 
-def _index(
-    request: Request,
-    db: Session,
-    tenant: Tenant,
-    party: Party,
-    *,
-    error: str | None = None,
-) -> HTMLResponse:
-    by_owner: dict[str, list[service.DomainSummary]] = {}
-    for summary in service.list_domains(db):
-        by_owner.setdefault(summary.owner or "unowned", []).append(summary)
-    return _page(
-        request,
-        "index.html",
-        {
-            "page_title": "Settings",
-            "by_owner": by_owner,
-            "proposals": service.list_proposals(db, tenant.id),
-            "maker_checker": service.maker_checker_enabled(db, tenant.id),
-            "can_approve": may_approve(db, tenant, party),
-            "organisation": service.organisation_profile(db, tenant.id),
-            "error": error,
-        },
-    )
+def _to_page(request: Request, area: str, key: str | None = None) -> RedirectResponse:
+    registry = getattr(request.app.state, "settings_page_registry", None)
+    if registry is not None:
+        for page in registry.pages():
+            for f in page.fields:
+                if f.area == area and (key is None or f.key == key):
+                    if key is None:
+                        return _redirect(request, "page", code=page.code)
+                    return _redirect(
+                        request,
+                        "field_history",
+                        code=page.code,
+                        index=workspace.field_token(f.area, f.key),
+                    )
+    return _redirect(request, "index")
 
 
-@router.get("", name="index")
-def index(
-    request: Request,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission(READ)),
-) -> HTMLResponse:
-    return _index(request, db, tenant, party)
-
-
-@router.get("/domains/{domain}", name="domain")
+@router.get("/domains/{domain}", response_model=None, name="domain")
 def domain_page(
     request: Request,
     domain: str,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission(READ)),
-) -> HTMLResponse:
-    return _page(
-        request,
-        "domain.html",
-        {
-            "page_title": f"Settings: {domain}",
-            "domain": domain,
-            "items": service.list_settings(db, tenant.id, domain),
-        },
-    )
+) -> RedirectResponse:
+    return _to_page(request, domain)
 
 
-# ── Edit, clear, history, restore ───────────────────────────────────────────
-
-
-def _edit(
-    request: Request,
-    setting: service.SettingView,
-    *,
-    error: str | None = None,
-    form: Mapping[str, object] | None = None,
-    status: int = 200,
-) -> HTMLResponse:
-    if form is None:
-        if setting.is_secret:
-            form = {"value": ""}  # write-only: never echoed, never masked-echoed
-        elif setting.value_type == "json":
-            form = {"value": json.dumps(setting.value, indent=2)}
-        else:
-            form = {"value": setting.value}
-    return _page(
-        request,
-        "edit.html",
-        {
-            "page_title": f"Edit {setting.label or setting.key}",
-            "setting": setting,
-            "error": error,
-            "form": form,
-        },
-        status,
-    )
-
-
-@router.get("/{domain}/{key}/edit", name="edit_form")
+@router.get("/{domain}/{key}/edit", response_model=None, name="edit_form")
 def edit_form(
     request: Request,
     domain: str,
     key: str,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission(MANAGE)),
-) -> HTMLResponse:
-    return _edit(request, service.get_setting(db, tenant.id, domain, key))
+    party: Party = Depends(require_web_permission(READ)),
+) -> RedirectResponse:
+    return _to_page(request, domain)
 
 
-@router.post("/{domain}/{key}/edit", response_model=None, name="edit_submit")
-async def edit_submit(
-    request: Request,
-    domain: str,
-    key: str,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission(MANAGE)),
-) -> HTMLResponse | RedirectResponse:
-    setting = service.get_setting(db, tenant.id, domain, key)
-    data = await request.form()
-    reason = str(data.get("reason", ""))
-    try:
-        if setting.is_secret and not str(data.get("value", "")).strip():
-            raise BadRequestError("Enter a new value; the current one is never shown.")
-        service.write_setting(
-            db,
-            tenant.id,
-            actor=actor_from(request, party),
-            domain=domain,
-            key=key,
-            value=_form_value(setting, data),
-            reason=reason,
-            may_approve=may_approve(db, tenant, party),
-        )
-    except _ERRORS as exc:
-        form = {
-            "value": "" if setting.is_secret else str(data.get("value", "")),
-            "reason": reason,
-        }
-        return _edit(request, setting, error=str(exc), form=form)
-    return _redirect(request, "domain", domain=domain)
-
-
-@router.post("/{domain}/{key}/clear", response_model=None, name="clear")
-async def clear(
-    request: Request,
-    domain: str,
-    key: str,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission(MANAGE)),
-) -> HTMLResponse | RedirectResponse:
-    setting = service.get_setting(db, tenant.id, domain, key)
-    data = await request.form()
-    try:
-        service.clear_setting(
-            db,
-            tenant.id,
-            actor=actor_from(request, party),
-            domain=domain,
-            key=key,
-            reason=str(data.get("reason", "")),
-            may_approve=may_approve(db, tenant, party),
-        )
-    except _ERRORS as exc:
-        return _edit(request, setting, error=str(exc))
-    return _redirect(request, "domain", domain=domain)
-
-
-@router.get("/{domain}/{key}/history", name="history")
+@router.get("/{domain}/{key}/history", response_model=None, name="history")
 def history(
     request: Request,
     domain: str,
     key: str,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission(READ)),
-) -> HTMLResponse:
-    return _history(request, db, tenant, domain, key)
+) -> RedirectResponse:
+    return _to_page(request, domain, key)
 
 
-def _history(
-    request: Request,
-    db: Session,
-    tenant: Tenant,
-    domain: str,
-    key: str,
-    *,
-    error: str | None = None,
-    status: int = 200,
-) -> HTMLResponse:
-    setting = service.get_setting(db, tenant.id, domain, key)
-    return _page(
-        request,
-        "history.html",
-        {
-            "page_title": f"History: {setting.label or setting.key}",
-            "setting": setting,
-            "entries": service.list_history(db, tenant.id, domain, key),
-            "error": error,
-        },
-        status,
-    )
-
-
-@router.post(
-    "/{domain}/{key}/history/{history_id}/restore", response_model=None, name="restore"
-)
-async def restore(
-    request: Request,
-    domain: str,
-    key: str,
-    history_id: UUID,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission(MANAGE)),
-) -> HTMLResponse | RedirectResponse:
-    data = await request.form()
-    try:
-        service.restore_setting(
-            db,
-            tenant.id,
-            actor=actor_from(request, party),
-            history_id=history_id,
-            reason=str(data.get("reason", "")),
-            may_approve=may_approve(db, tenant, party),
-        )
-    except _ERRORS as exc:
-        return _history(request, db, tenant, domain, key, error=str(exc))
-    return _redirect(request, "history", domain=domain, key=key)
-
-
-# ── Branding, flags ─────────────────────────────────────────────────────────
-
-_BRAND_FIELDS = ("name", "tagline", "logo_url", "primary_color", "accent_color")
-
-
-def _branding(
-    request: Request,
-    db: Session,
-    tenant: Tenant,
-    *,
-    error: str | None = None,
-    form: dict[str, str] | None = None,
-    status: int = 200,
-) -> HTMLResponse:
-    current = load_branding(db, tenant.id)
-    return _page(
-        request,
-        "branding.html",
-        {
-            "page_title": "Branding",
-            "brand": current,
-            "error": error,
-            "form": form or {f: str(current.get(f, "") or "") for f in _BRAND_FIELDS},
-        },
-        status,
-    )
-
-
-@router.get("/branding", name="branding_form")
+@router.get("/branding", response_model=None, name="branding_form")
 def branding_form(
     request: Request,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission(MANAGE)),
-) -> HTMLResponse:
-    return _branding(request, db, tenant)
-
-
-@router.post("/branding", response_model=None, name="branding_submit")
-async def branding_submit(
-    request: Request,
-    db: Session = Depends(get_db),
-    tenant: Tenant = Depends(require_tenant),
-    party: Party = Depends(require_web_permission(MANAGE)),
-) -> HTMLResponse | RedirectResponse:
-    data = await request.form()
-    raw = {f: str(data.get(f, "")).strip() for f in _BRAND_FIELDS}
-    # Retired input stays visible to the one write owner, which refuses it; this
-    # adapter is not a second enforcement point.
-    for retired in RETIRED_BRAND_KEYS:
-        if retired in data:
-            raw[retired] = str(data.get(retired, ""))
+    party: Party = Depends(require_web_permission(READ)),
+) -> RedirectResponse:
+    """The old Branding page: the Brand profile's Branding page replaces it. Its
+    stored values are not deleted."""
+    context = getattr(request.state, "surface_context", None)
+    name = qualified_route_name(
+        context.facet, "brand_profiles", context.surface, "branding"
+    )
     try:
-        service.write_setting(
-            db,
-            tenant.id,
-            actor=actor_from(request, party),
-            domain="branding",
-            key="ui_branding",
-            value=raw,
-            reason=str(data.get("reason", "")),
-            may_approve=may_approve(db, tenant, party),
-        )
-    except _ERRORS as exc:
-        return _branding(request, db, tenant, error=str(exc), form=raw)
-    return _redirect(request, "branding_form")
+        return RedirectResponse(str(request.url_for(name).path), status_code=303)
+    except Exception:
+        return _redirect(request, "index")
 
 
 @router.get("/flags", name="flags")
@@ -384,7 +161,11 @@ def flags(
     # Declared flags and their defaults only: evaluation against tenant overrides
     # goes through a frozen kernel facility this stateless module must not call.
     rows = [{"spec": spec} for spec in active_flags().specs()]
-    return _page(request, "flags.html", {"page_title": "Feature flags", "rows": rows})
+    return _page(
+        request,
+        "flags.html",
+        {"rows": rows, **frame_context(request, db, tenant, party, "flags")},
+    )
 
 
 # ── Export / import ─────────────────────────────────────────────────────────
@@ -392,12 +173,15 @@ def flags(
 
 @router.get("/export", name="export")
 def export(
+    request: Request,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission(READ)),
 ) -> JSONResponse:
     return JSONResponse(
-        transfer.export_settings(db, tenant.id),
+        transfer.export_settings(
+            db, tenant.id, access_from(request, db, tenant, party)
+        ),
         headers={"Content-Disposition": 'attachment; filename="settings-export.json"'},
     )
 
@@ -405,36 +189,46 @@ def export(
 @router.get("/import", name="import_form")
 def import_form(
     request: Request,
+    db: Session = Depends(get_db),
+    tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission(MANAGE)),
 ) -> HTMLResponse:
     return _page(
         request,
         "import.html",
-        {"page_title": "Import settings", "plan": None, "error": None, "form": {}},
+        {
+            "plan": None,
+            "error": None,
+            "form": {},
+            **frame_context(request, db, tenant, party, "import_form"),
+        },
     )
 
 
 @router.post("/import", response_model=None, name="import_submit")
-async def import_submit(
+def import_submit(
     request: Request,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission(MANAGE)),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse | RedirectResponse:
     """Preview when no digest is posted; apply when the digest is posted back."""
-    data = await request.form()
+    data = request_form
     document = str(data.get("document", ""))
     digest = str(data.get("digest", ""))
     reason = str(data.get("reason", ""))
     plan = None
     try:
         if not digest:
-            plan = transfer.plan_import(db, tenant.id, document)
+            plan = transfer.plan_import(
+                db, tenant.id, document, access_from(request, db, tenant, party)
+            )
         else:
             transfer.apply_import(
                 db,
                 tenant.id,
-                actor=actor_from(request, party),
+                actor=actor_from(request, party, db, tenant),
                 raw=document,
                 reason=reason,
                 expected_digest=digest,
@@ -446,20 +240,26 @@ async def import_submit(
             request,
             "import.html",
             {
-                "page_title": "Import settings",
                 "plan": None,
                 "error": str(exc),
-                "form": {"document": document, "reason": reason},
+                "form": {"document": "", "reason": reason},
+                **frame_context(request, db, tenant, party, "import_form"),
             },
         )
     return _page(
         request,
         "import.html",
         {
-            "page_title": "Import settings",
-            "plan": plan,
+            "plan": named_plan(request, db, tenant, party, plan),
             "error": None,
-            "form": {"document": document, "reason": reason},
+            "form": {
+                "document": transfer.canonical_document(plan)
+                if plan is not None and plan.ok
+                else "",
+                "reason": reason,
+                "keep": bool(plan is not None and plan.ok),
+            },
+            **frame_context(request, db, tenant, party, "import_form"),
         },
     )
 
@@ -468,16 +268,17 @@ async def import_submit(
 
 
 @router.post("/proposals/{proposal_id}/{decision}", response_model=None, name="decide")
-async def decide(
+def decide(
     request: Request,
     proposal_id: str,
     decision: str,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     party: Party = Depends(require_web_permission(APPROVE)),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse | RedirectResponse:
-    data = await request.form()
-    actor = actor_from(request, party)
+    data = request_form
+    actor = actor_from(request, party, db, tenant)
     reason = str(data.get("reason", ""))
     try:
         if decision == "approve":
@@ -491,5 +292,5 @@ async def decide(
         else:
             raise BadRequestError("Unknown decision.")
     except _ERRORS as exc:
-        return _index(request, db, tenant, party, error=str(exc))
+        return _proposals(request, db, tenant, party, notice=str(exc))
     return _redirect(request, "index")

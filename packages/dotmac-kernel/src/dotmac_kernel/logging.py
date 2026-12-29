@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextvars
 import json
 import logging
-import sys
 from datetime import UTC, datetime
 
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
@@ -41,37 +40,26 @@ class JsonLogFormatter(logging.Formatter):
         return json.dumps(payload, default=str)
 
 
-class _StderrStreamHandler(logging.StreamHandler):
-    """Resolve sys.stderr at emit time so pytest's stream teardown can't break us."""
-
-    def __init__(self) -> None:
-        super().__init__()
-
-    @property
-    def stream(self):
-        return sys.stderr
-
-    @stream.setter
-    def stream(self, value) -> None:
-        pass
-
-
-#: HTTP-client loggers that write each outbound request URL, query string
-#: included: `httpx` at INFO ("HTTP Request: GET <url>") and `httpcore` at
-#: DEBUG. A connector that carries a query parameter would otherwise log it.
-_HTTP_CLIENT_LOGGERS = ("httpx", "httpcore")
-
-
 def setup_logging(level: str = "INFO") -> None:
-    handler = _StderrStreamHandler()
-    handler.setFormatter(JsonLogFormatter())
-    root = logging.getLogger()
-    root.handlers = [handler]
-    root.setLevel(level.upper())
-    for name in _HTTP_CLIENT_LOGGERS:
-        logging.getLogger(name).setLevel(logging.WARNING)
+    """Install the closed-by-default log set-up (`dotmac_kernel.monitoring`), or
+    keep the one `setup_monitoring` already installed."""
+    from dotmac_kernel.monitoring.logs import ensure_logging
+
+    ensure_logging(level)
+
+
+def setup_attached_logging(service_name: str) -> None:
+    """For `attach_modules`: redact Starter's own lines only, and leave the log
+    set-up of the app around it alone."""
+    from dotmac_kernel.monitoring.logs import install_attached_logging
+    from dotmac_kernel.monitoring.settings import MonitoringSettings
+
+    install_attached_logging(
+        MonitoringSettings.load(defaults={"service_name": service_name}), "web"
+    )
 
 
 __all__ = [
+    "setup_attached_logging",
     "setup_logging",
 ]

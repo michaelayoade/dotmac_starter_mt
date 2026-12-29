@@ -600,7 +600,7 @@ def test_an_approval_with_no_duration_is_refused_at_construction() -> None:
     """A receipt expiring at or before its own approval would refuse every run,
     which reads as a broken deployment rather than as a malformed receipt."""
     spec, _plan, _effects = _fixture()
-    with pytest.raises(Exception, match="not after"):
+    with pytest.raises(SpecError, match="not after"):
         _receipt(spec, expires_at="2026-08-30T00:00:00Z")
 
 

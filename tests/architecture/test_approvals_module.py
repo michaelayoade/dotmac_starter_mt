@@ -15,6 +15,7 @@ import inspect
 import tomllib
 from pathlib import Path
 
+import pytest
 from dotmac_approvals import contracts, models, policy, service
 from dotmac_approvals.manifest import module
 from dotmac_kernel.namespaces import APPROVALS_MIGRATION_OWNER, MIGRATION_OWNER_LEDGER
@@ -74,6 +75,12 @@ def test_both_planes_are_declared_and_disjoint() -> None:
         "approval_requests",
         "approval_decisions",
         "approval_withdrawals",
+        "approval_delegations",
+        "process_settings",
+        "process_definitions",
+        "process_runs",
+        "process_run_steps",
+        "authority_limits",
     )
     assert tuple(module.platform_tables) == (
         "platform_approval_policies",
@@ -97,7 +104,7 @@ def test_withdrawal_evidence_is_append_only_on_both_planes() -> None:
     assert source.count("effective_at >= approved_at") == 2
     assert 'ondelete="CASCADE"' not in source
     assert module.database_catalog is not None
-    assert module.database_catalog.lineage_head == "ap_0004_definer_pg_temp"
+    assert module.database_catalog.lineage_head == "ap_0009_put_aside"
 
 
 def test_ap_0004_is_a_pin_only_revision_with_no_new_kernel_binding() -> None:
@@ -209,7 +216,18 @@ def test_the_migration_declares_the_same_prerequisites_as_the_manifest() -> None
     relay = RELAY_MIGRATION.read_text(encoding="utf-8")
     assert 'COMMON_REQUIRES = ("outbox_relay.v1",)' in relay
     assert set(module.requires) == {"module_database_roles.v1", "outbox_relay.v1"}
-    assert set(module.tenant_requires) == {"tenant_scope_catalog.v1"}
+    # `ap_0005` starts writing the tenant audit trail.
+    delegations = (
+        MODULE_ROOT / "migrations/versions/ap_0005_delegations.py"
+    ).read_text(encoding="utf-8")
+    assert (
+        'TENANT_REQUIRES = ("tenant_audit_log.v1", "tenant_settings.v1")' in delegations
+    )
+    assert set(module.tenant_requires) == {
+        "tenant_scope_catalog.v1",
+        "tenant_audit_log.v1",
+        "tenant_settings.v1",
+    }
     assert set(module.platform_requires) == set()
 
 
@@ -249,6 +267,11 @@ def test_no_foreign_key_crosses_the_planes_or_leaves_the_module() -> None:
         models.ApprovalPolicy.__table__,
         models.ApprovalRequest.__table__,
         models.ApprovalDecision.__table__,
+        models.ApprovalDelegation.__table__,
+        models.ProcessSetting.__table__,
+        models.ProcessDefinition.__table__,
+        models.ProcessRun.__table__,
+        models.ProcessRunStep.__table__,
     }
     platform_tables = {
         models.PlatformApprovalPolicy.__table__,
@@ -302,6 +325,11 @@ def test_every_tenant_table_has_a_not_null_tenant_and_composite_identity() -> No
         models.ApprovalPolicy,
         models.ApprovalRequest,
         models.ApprovalDecision,
+        models.ApprovalDelegation,
+        models.ProcessSetting,
+        models.ProcessDefinition,
+        models.ProcessRun,
+        models.ProcessRunStep,
     ):
         column = model.__table__.c["tenant_id"]
         assert not column.nullable, model.__tablename__
@@ -337,11 +365,12 @@ def test_services_never_commit_roll_back_or_build_a_session() -> None:
     """Hard rule 8, and a deliberate correction of the source: ERP's service
     called `db.commit()` in four places, which stops a caller composing an
     approval atomically with its own state change."""
-    called = _called_attributes(Path(inspect.getfile(service)))
-    assert "commit" not in called
-    assert "rollback" not in called
-    assert "close" not in called
-    assert "sessionmaker" not in called
+    for name in ("service.py", "processes.py", "delegations.py", "limits.py"):
+        called = _called_attributes(MODULE_ROOT / name)
+        assert "commit" not in called, name
+        assert "rollback" not in called, name
+        assert "close" not in called, name
+        assert "sessionmaker" not in called, name
 
 
 def test_the_module_imports_no_consuming_domain() -> None:
@@ -412,31 +441,100 @@ def test_importing_the_package_never_builds_a_database_engine() -> None:
 # ── The two review corrections, kept from regressing ────────────────────────
 
 
+#: The two files that may name the kernel's `Money`: a typed amount fact compared
+#: with a limit in the same currency (ADR-0081, amending ADR-0026 § 7a).
+_AMOUNT_FILES = {"conditions.py", "authority.py"}
+#: And the one that may add them: a period's authority limit is a total.
+_ADDING_FILE = "authority.py"
+
+
+def _money_violations(name: str, source: str) -> list[str]:
+    """What a module file names that routing by amount does not permit."""
+    tree = ast.parse(source)
+    amounts = name in _AMOUNT_FILES
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            symbols = {alias.name for alias in node.names}
+            if "money" in node.module.lower() and not (
+                amounts
+                and node.module == "dotmac_kernel.money"
+                # A listed currency by its code, so that nobody types its decimals
+                # (approved 26 December; to be reviewed in phase 13).
+                and symbols <= {"Money", "Currency", "registered_currency"}
+            ):
+                found.append(f"imports {sorted(symbols)} from {node.module}")
+        elif isinstance(node, ast.Import):
+            found += [
+                f"imports {alias.name}"
+                for alias in node.names
+                if "money" in alias.name.lower()
+            ]
+    identifiers = {
+        node.id.lower() for node in ast.walk(tree) if isinstance(node, ast.Name)
+    } | {
+        node.attr.lower() for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+    }
+    banned = {"money", "currency", "exchange_rate", "fx", "threshold_amount"}
+    if amounts:
+        banned -= {"money", "currency"}
+        # Comparing only: no conversion and no arithmetic on amounts.
+        banned |= {"convert", "multiply", "allocate", "add", "subtract", "sum"}
+        arithmetic: tuple[type[ast.AST], ...] = (
+            ast.Sub,
+            ast.Mult,
+            ast.Div,
+            ast.FloorDiv,
+            ast.Mod,
+            ast.Pow,
+        )
+        if name != _ADDING_FILE:
+            arithmetic = (ast.Add, *arithmetic)
+        found += [
+            f"does arithmetic on line {node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.BinOp | ast.AugAssign | ast.UnaryOp)
+            and isinstance(node.op, (*arithmetic, ast.USub))
+        ]
+    found += [f"names {token!r}" for token in sorted(banned & identifiers)]
+    if "decimal" in source.lower() and name != "__init__.py":
+        found.append("mentions decimal")
+    return found
+
+
 def test_the_module_holds_no_money_currency_or_fx_vocabulary() -> None:
-    """ADR-0026 § 7a. Threshold routing is the domain's: the caller arrives with
-    the policy revision already resolved.
+    """ADR-0026 § 7a, as amended by ADR-0081: a process may compare a
+    caller-supplied typed amount with a limit; conversion, rates, arithmetic and
+    ledger logic stay with the domain.
 
     This is a RATCHET, not decoration. The audit's first recommendation was to
-    port ERP's threshold selection "as optional typed policy predicates", which
-    would have required Money, an FX rate and a conversion date inside a
-    neutral-sounding module — one schema change from owning pricing.
+    port ERP's threshold selection with an FX rate and a conversion date inside
+    a neutral-sounding module — one schema change from owning pricing.
     """
-    banned = ("Money", "currency", "exchange_rate", "fx", "threshold_amount")
     for source in MODULE_ROOT.rglob("*.py"):
-        text = source.read_text(encoding="utf-8").lower()
-        # Comments are allowed to EXPLAIN the exclusion; code is not allowed to
-        # implement it, so only the import surface and identifiers are checked.
-        for name in _imported_names(source):
-            assert "money" not in name.lower(), f"{source.name} imports {name}"
-        tree = ast.parse(source.read_text(encoding="utf-8"))
-        identifiers = {
-            node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
-        } | {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
-        for token in banned:
-            assert not any(
-                token.lower() == identifier.lower() for identifier in identifiers
-            ), f"{source.name} names {token!r}; routing stays with the domain"
-        assert "decimal" not in text or source.name == "__init__.py", source.name
+        text = source.read_text(encoding="utf-8")
+        assert not _money_violations(source.name, text), source.name
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("processes.py", "from dotmac_kernel.money import Money\n"),
+        ("processes.py", "limit.currency\n"),
+        ("conditions.py", "from dotmac_kernel.money import ExchangeRate\n"),
+        ("conditions.py", "rate.convert(amount)\n"),
+        ("conditions.py", "fx = 1\n"),
+        ("conditions.py", "over = amount - limit\n"),
+        ("conditions.py", "total += amount\n"),
+        ("authority.py", "over = amount - limit\n"),
+        ("authority.py", "share = amount * rate\n"),
+        ("limits.py", "from dotmac_kernel.money import Money\n"),
+    ],
+)
+def test_the_amount_exemption_is_no_wider_than_the_typed_fact(
+    name: str, source: str
+) -> None:
+    assert _money_violations(name, source)
 
 
 def test_policy_codes_are_data_and_subject_types_are_opaque_strings() -> None:
@@ -558,7 +656,7 @@ def test_the_release_entry_matches_the_allocation_it_publishes() -> None:
     assert entry["db_schema"] == module.db_schema
     assert entry["import_name"] == "dotmac_approvals"
     assert entry["tag_prefix"] == "dotmac-approvals-v"
-    assert entry["kernel_floor"] == "0.1.0a100"
+    assert entry["kernel_floor"] == "0.1.0a113"
     # The lineage is a REQUIRED wheel content: this repository does not compose
     # the module, so a wheel that shipped the manifest and dropped the migration
     # would fail first in an adopter's deployment rather than here.
@@ -649,3 +747,65 @@ def test_the_hold_barrier_lock_modes_are_pinned() -> None:
     request_lock = withdraw[0]
     assert _keyword(request_lock, "read") in (None, False)
     assert _keyword(request_lock, "key_share") in (None, False)
+
+
+def _uses_approvals(tree: ast.Module) -> bool:
+    """Whether the file imports approvals, in any spelling (static or by name)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or ""]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names = [node.value]
+        else:
+            continue
+        if any(n.split(".")[0] == "dotmac_approvals" for n in names):
+            return True
+    return False
+
+
+def _made_up_shown(tree: ast.Module) -> list[int]:
+    """Lines that build approvals' ``Shown`` or read it off a run. Only a file
+    that imports approvals can hold its types; another module's field that
+    happens to be called ``shown`` is not this."""
+    if not _uses_approvals(tree):
+        return []
+    lines = []
+    for node in ast.walk(tree):
+        made = isinstance(node, ast.Call) and "Shown" in (
+            getattr(node.func, "id", ""),
+            getattr(node.func, "attr", ""),
+        )
+        read = isinstance(node, ast.Attribute) and node.attr == "shown"
+        if made or read:
+            lines.append(node.lineno)
+    return lines
+
+
+def test_no_module_makes_up_what_a_person_was_shown() -> None:
+    """A vote carries the run and content the person saw. A module that built one
+    itself, or read it off the current run, would approve unseen content."""
+    offenders: list[str] = []
+    for path in sorted((REPO_ROOT / "packages").glob("*/src/**/*.py")):
+        if path.is_relative_to(MODULE_ROOT):
+            continue
+        offenders += [f"{path.name}:{line}" for line in _made_up_shown(_tree(path))]
+    assert not offenders
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "from dotmac_approvals import Shown\nShown(run, 1, digest)\n",
+        "from dotmac_approvals import processes\nprocesses.vote(shown=run.shown)\n",
+        "import dotmac_approvals.process_contracts as c\nc.Shown(run, 1, digest)\n",
+    ],
+)
+def test_a_planted_made_up_shown_is_caught(planted: str) -> None:
+    assert _made_up_shown(ast.parse(planted))
+
+
+def test_another_modules_shown_field_is_not_approvals() -> None:
+    other = "from dotmac_kernel.settings_pages import SettingsField\nfield.shown\n"
+    assert not _made_up_shown(ast.parse(other))

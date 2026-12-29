@@ -1,0 +1,36 @@
+{# The second sign-in step: a code, an enrolment, or the recovery codes once. #}
+{% extends "staff_auth/_document.html" %}
+{% block title %}Sign in · {{ brand.name if brand and brand.name else "Staff" }}{% endblock %}
+{% block content %}
+<main class="dmui-login" id="login-card">
+<div class="dmui-login__card">
+<h1 class="dmui-login__title">{{ brand.name if brand and brand.name else "Staff" }}</h1>
+{% if error %}<p class="dmui-login__error" role="alert">{{ error }}</p>{% endif %}
+{% if codes %}
+<h2>Recovery codes</h2>
+<ul>{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+<a class="dmui-login__button" href="{{ next_url }}">Continue</a>
+{% elif step %}
+<form class="dmui-login__form" method="post" action="{{ surface.login_path }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="next" value="{{ next_url }}">
+<input type="hidden" name="step" value="1">
+{% if not step.code_only %}
+{% if secret %}
+<p><a href="{{ uri }}"><code>{{ secret }}</code></a></p>
+{% endif %}
+{% if step.wants_enrolment_code %}
+<label class="dmui-login__label" for="enrolment_code">{{ "Code from your e-mail or your administrator" if step.mailed else "Code from your administrator" }}</label>
+<input class="dmui-login__input" type="text" id="enrolment_code" name="enrolment_code" required autocomplete="off" maxlength="32" spellcheck="false">
+{% endif %}
+{% endif %}
+<label class="dmui-login__label" for="code">{{ "Authenticator or recovery code" if step.code_only else "Authenticator code" }}</label>
+<input class="dmui-login__input" type="text" id="code" name="code" required autofocus autocomplete="one-time-code" maxlength="32" spellcheck="false">
+<label class="dmui-login__label"><input type="checkbox" name="remember" value="1"> Remember this device</label>
+<button class="dmui-login__button" type="submit">Continue</button>
+</form>
+<a href="{{ surface.login_path }}?restart=1">Cancel</a>
+{% endif %}
+</div>
+</main>
+{% endblock %}

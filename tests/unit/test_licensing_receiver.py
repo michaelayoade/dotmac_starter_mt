@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 import pytest
 import sqlalchemy as sa
 from dotmac_kernel import CapabilityCatalogue, FeatureManifest, is_entitled
-from dotmac_kernel.entitlements import TenantEntitlementGrant
+from dotmac_kernel.entitlements import TenantEntitlementGrant, grant_entitlement
 from dotmac_kernel.licensing import KeyStatus, LicenceKeyRing
 from dotmac_kernel.models import Tenant
 from dotmac_kernel.testing import FakeLicenceSigner
@@ -251,3 +251,23 @@ def test_in_grace_licence_applies_with_explicit_validity(
     assert db.execute(sa.select(TenantAppliedLicence)).scalar_one().validity == (
         "in_grace"
     )
+
+
+def test_a_licence_only_adds_to_what_was_held(
+    db: Session, tenant_row: Tenant, signer: FakeLicenceSigner
+) -> None:
+    grant_entitlement(
+        db,
+        tenant_id=tenant_row.id,
+        capability_code="billing.use",
+        catalogue=_CATALOGUE,
+        source="default",
+    )
+    codes = [{"code": "billing.use"}, {"code": "inventory.use"}]
+    first = signer.envelope(licence_id="lic-1", licence_version=1, capabilities=codes)
+    _apply(db, tenant_row, signer, first)
+    without = signer.envelope(licence_id="lic-1", licence_version=2, capabilities=[])
+    assert _apply(db, tenant_row, signer, without).revoked_codes == ("inventory.use",)
+    assert is_entitled(
+        db, tenant_id=tenant_row.id, capability_code="billing.use"
+    ).allowed

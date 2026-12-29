@@ -2,27 +2,55 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator, Sequence
-from datetime import UTC, datetime
+from collections.abc import Callable, Generator, Iterable, Sequence
 from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi.requests import HTTPConnection
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from dotmac_kernel import access_holds, role_rights, second_factor, sessions
+from dotmac_kernel.audit_record import set_audit_person
 from dotmac_kernel.capabilities import CAPABILITY_CODE_ATTR, active_capabilities
 from dotmac_kernel.entitlements import EntitlementDecision, is_entitled
+from dotmac_kernel.exceptions import UnauthorizedError
+from dotmac_kernel.machine_auth import (
+    API_KEY_HEADER,
+    CONNECTION_KEY_APPLICATION,
+    MachineKeyUnavailableError,
+    authenticate_machine,
+)
+from dotmac_kernel.machine_models import MachineCredential
 from dotmac_kernel.models import (
-    AuthSession,
     Party,
     PartyRoleGrant,
     PartyType,
     Role,
     Tenant,
 )
-from dotmac_kernel.permissions import PERMISSION_CODE_ATTR, active_permissions
-from dotmac_kernel.security import decode_access_token, hash_token
+from dotmac_kernel.permissions import (
+    PERMISSION_CODE_ATTR,
+    SUPER_ROLE,
+    active_permissions,
+)
+from dotmac_kernel.request_sessions import (
+    serve_platform_request_session,
+    serve_request_session,
+)
+from dotmac_kernel.security import decode_access_token
 from dotmac_kernel.session_runtime import resolve_database_runtime
+from dotmac_kernel.signed_in import (
+    HEADER_AUTHENTICATED_ATTR,
+    READ_METHODS,
+    SIGNED_IN_GUARD_ATTR,
+    SignedInPerson,
+    accepted_audiences,
+    ask_before_session,
+    identify_person,
+    person_source,
+)
+from dotmac_kernel.web_surfaces import STAFF
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:
@@ -41,13 +69,18 @@ def get_db(request: Request) -> Generator[Session, None, None]:
     the same reason.
     """
     runtime = resolve_database_runtime()
+    ask_before_session(request)
     tenant = getattr(request.state, "tenant", None)
-    yield from runtime.request_session(None if tenant is None else tenant.id)
+    yield from serve_request_session(
+        request, runtime, None if tenant is None else tenant.id
+    )
 
 
-def get_platform_db() -> Generator[Session, None, None]:
+def get_platform_db(
+    connection: HTTPConnection = None,  # type: ignore[assignment]
+) -> Generator[Session, None, None]:
     """Thin FastAPI adapter over the platform database transaction owner."""
-    yield from resolve_database_runtime().platform_request_session()
+    yield from serve_platform_request_session(connection, resolve_database_runtime())
 
 
 def require_tenant(request: Request) -> Tenant:
@@ -58,13 +91,21 @@ def require_tenant(request: Request) -> Tenant:
     return tenant
 
 
+def _open_to_suspended(request: Request) -> bool:
+    """Whether the route says this one press stays open under a suspension. A
+    route that says nothing is shut."""
+    route = request.scope.get("route")
+    asks = getattr(getattr(route, "endpoint", None), "way_in", None)
+    return asks is not None and bool(asks(request.scope.get("path_params", {})))
+
+
 def authenticate_request(request: Request, db: Session, *, token: str) -> Party | None:
     """The ONE token+session+party validation path — SoT for both the bearer
     (API) and cookie (web) auth flows.
 
-    Pure predicate: returns the authenticated `Party` or `None` on ANY
-    failure — it never raises. Callers decide how a `None` becomes a
-    response: `require_user_auth` (below) turns it into a 401
+    Returns the authenticated `Party`, or `None` on any failure. It raises only
+    for a person on leave asking to change something (403). Callers decide how a
+    `None` becomes a response: `require_user_auth` (below) turns it into a 401
     `HTTPException`; `dotmac_kernel.web_deps.require_web_auth` turns it into a
     `WebAuthRedirect` 302. This function does NOT resolve/require a tenant
     itself — it reads whatever `request.state.tenant` already holds (set by
@@ -77,6 +118,11 @@ def authenticate_request(request: Request, db: Session, *, token: str) -> Party 
     session token, but the check is defense-in-depth against a stray/garbled
     token claiming an org party's id.
     """
+    # With an app's own sign-in bound there is no second way in: every kernel
+    # cookie and token is refused.
+    if person_source(request) is not None:
+        return None
+
     tenant = getattr(request.state, "tenant", None)
     if tenant is None:
         return None
@@ -90,13 +136,7 @@ def authenticate_request(request: Request, db: Session, *, token: str) -> Party 
     except (KeyError, ValueError):
         return None
 
-    session = db.scalars(
-        select(AuthSession)
-        .where(AuthSession.tenant_id == tenant.id)
-        .where(AuthSession.token_hash == hash_token(token))
-        .where(AuthSession.revoked_at.is_(None))
-        .where(AuthSession.expires_at > datetime.now(UTC))
-    ).first()
+    session = sessions.find(db, tenant_id=tenant.id, token=token)
     if session is None:
         return None
     if session.party_id != party_id or session.tenant_id != tenant.id:
@@ -112,6 +152,27 @@ def authenticate_request(request: Request, db: Session, *, token: str) -> Party 
     # failure — the caller cannot tell why.
     if not party.is_active:
         return None
+    hold = access_holds.current(db, tenant.id, party_id)
+    if hold is not None and not hold.read_only:
+        return None
+    # A session that did not prove the second step is no session for a person who
+    # needs it now, however it was made: they sign in again.
+    if (
+        session.second_step_at is None
+        and not session.second_step_device
+        and second_factor.composed(request)
+        and second_factor.required(db, tenant_id=tenant.id, party_id=party_id)
+    ):
+        return None
+    if (
+        hold is not None
+        and request.scope.get("method", "GET") not in READ_METHODS
+        and not (hold.own_only and _open_to_suspended(request))
+    ):
+        # On leave: signed in, and nothing is changed. The one refusal raised
+        # here, because a redirect to sign in would not help them.
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+    sessions.touch(db, session)
     return party
 
 
@@ -129,7 +190,33 @@ def require_user_auth(
     unmodified.
     """
     require_tenant(request)
+    key = request.headers.get(API_KEY_HEADER)
+    if key and _asks_a_right(request):
+        return _person_of_key(request, db, key)  # type: ignore[return-value]
     token = _bearer_token(authorization)
+    from dotmac_kernel.portal_switch import refuse_shut
+
+    refuse_shut(request, db, accepted_audiences(request))
+    source = person_source(request)
+    if source is not None:
+        # API routes carry no form token and answer scripts, so every call must
+        # present a header the browser cannot send by itself.
+        person = (
+            None if token is None else identify_person(request, source, surface="api")
+        )
+        if person is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+            )
+        refuse_shut(request, db, (person.audience or STAFF,))
+        set_audit_person(
+            db,
+            person_id=person.id,
+            name=person.display_name,
+            tenant_id=person.tenant_id,
+            signed_in=person,
+        )
+        return person  # type: ignore[return-value]  # the guards read the same
     if token is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
@@ -139,14 +226,96 @@ def require_user_auth(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
         )
+    # Who changes a recorded table in this request.
+    set_audit_person(
+        db,
+        person_id=party.id,
+        name=party.display_name,
+        tenant_id=party.tenant_id,
+        party_id=party.id,
+        signed_in=party,
+    )
     return party
+
+
+def _asks_a_right(request: Request) -> bool:
+    """Does the route being served declare a permission? An API key is read
+    nowhere else."""
+    pending = [getattr(request.scope.get("route"), "dependant", None)]
+    while pending:
+        dependant = pending.pop()
+        if dependant is None:
+            continue
+        if getattr(dependant.call, PERMISSION_CODE_ATTR, None):
+            return True
+        pending.extend(dependant.dependencies)
+    return False
+
+
+def _person_of_key(request: Request, db: Session, raw_key: str) -> SignedInPerson:
+    """An API key somebody made, as the person the route's guards see: only the
+    key's rights, and never more than its maker holds now. A sensitive right is
+    never among them, because a key passes no second step."""
+    tenant = require_tenant(request)
+    refused = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized"
+    )
+    try:
+        principal = authenticate_machine(db, raw_key)
+    except (UnauthorizedError, MachineKeyUnavailableError):
+        raise refused from None
+    credential = db.get(MachineCredential, principal.credential_id)
+    if credential and credential.source_application == CONNECTION_KEY_APPLICATION:
+        raise refused  # it may outlive its maker: a machine road only
+    made_by = credential.made_by_party_id if credential else None
+    maker = db.get(Party, made_by) if made_by else None
+    # A key no person made has nobody to bound it: it opens no route here.
+    if (
+        maker is None
+        or maker.tenant_id != tenant.id
+        or principal.tenant_id != tenant.id
+    ):
+        raise refused
+    hold = access_holds.current(db, tenant.id, maker.id)
+    if hold is not None and (
+        not hold.read_only or hold.own_only or request.method not in READ_METHODS
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+    catalogue = active_permissions()
+    rights = frozenset(
+        code
+        for code in principal.scopes
+        if (spec := catalogue.spec(code)) is not None
+        and not spec.sensitive
+        and authorize_party(db, tenant=tenant, party=maker, code=code)
+    )
+    person = SignedInPerson(
+        id=maker.id,
+        tenant_id=tenant.id,
+        display_name=f"{maker.display_name} (API key {principal.label})"[:200],
+        email=None,
+        audience=STAFF,
+        permissions=rights,
+        session_ref=f"api-key:{principal.credential_id}",
+    )
+    request.state.machine_principal = principal
+    request.state.source_application = principal.application
+    set_audit_person(
+        db,
+        person_id=maker.id,
+        name=person.display_name,
+        tenant_id=tenant.id,
+        party_id=maker.id,
+        signed_in=person,
+    )
+    return person
 
 
 def _holds_any_role(
     db: Session, *, tenant: Tenant, party: Party, role_slugs: Sequence[str]
 ) -> bool:
     """The ONE role-membership query — shared by `require_role` (one slug) and
-    `require_permission` (the declared permission's `default_roles`). One
+    nothing else: a RIGHT is answered by `role_rights`. One
     implementation on purpose: a fix to the tenant scoping or the join lands
     once and both guards get it, exactly as `authenticate_request` is the one
     token/session seam behind both the bearer and cookie flows.
@@ -155,6 +324,11 @@ def _holds_any_role(
     `Party.is_active` is joined and required, as defence in depth for
     `authorize_party` calls made outside a route (jobs, services) where
     `authenticate_request` never ran."""
+    if isinstance(party, SignedInPerson):
+        # An app's own person holds no kernel role: fail closed.
+        return False
+    if role_rights.reads_own_only(db, tenant.id, party.id):
+        return False
     return (
         db.scalars(
             select(PartyRoleGrant)
@@ -179,7 +353,9 @@ def _holds_any_role(
     )
 
 
-def authorize_party(db: Session, *, tenant: Tenant, party: Party, code: str) -> bool:
+def authorize_party(
+    db: Session, *, tenant: Tenant, party: Party | SignedInPerson, code: str
+) -> bool:
     """The ONE permission decision — SoT for every surface, however the party
     was authenticated.
 
@@ -188,7 +364,8 @@ def authorize_party(db: Session, *, tenant: Tenant, party: Party, code: str) -> 
     which transport carried the credential, and this one answers "may they?"
     without caring how they were identified. A bearer route, a cookie-rendered
     admin page and a separate assembly's portal reach the SAME arithmetic, so a
-    fix to the tenant scoping, the join, or the code→roles binding lands once.
+    fix to the tenant scoping, the join, or the answer (`role_rights`) lands
+    once.
 
     Authentication-neutral means the caller has ALREADY proved the party. This
     function never reads a header, a cookie or a session; it takes an
@@ -202,10 +379,40 @@ def authorize_party(db: Session, *, tenant: Tenant, party: Party, code: str) -> 
     needed OUTSIDE a route dependency — inside a service, or a template's
     optional slot.
     """
-    spec = active_permissions().require(code)
-    return _holds_any_role(
-        db, tenant=tenant, party=party, role_slugs=spec.default_roles
-    )
+    return code in authorized_codes(db, tenant=tenant, party=party, codes=(code,))
+
+
+def authorized_codes(
+    db: Session,
+    *,
+    tenant: Tenant,
+    party: Party | SignedInPerson,
+    codes: Iterable[str],
+) -> frozenset[str]:
+    """Of ``codes``, those this party holds: ``authorize_party``'s decision for
+    many, with the person's rights read once. Every code must be declared."""
+    catalogue = active_permissions()
+    specs = {code: catalogue.require(code) for code in codes}
+    if not specs or party.tenant_id != tenant.id:
+        return frozenset()
+    if not isinstance(party, SignedInPerson):
+        held = role_rights.held_codes(db, tenant.id, party.id)
+        return frozenset(specs) & held
+    # A key's rights open nothing sensitive, whatever opens what.
+    a_key = (party.session_ref or "").startswith("api-key:")
+
+    def may(code: str) -> bool:
+        sensitive = specs[code].sensitive
+        if sensitive and a_key:
+            return False
+        # A right that opens this one gives it, as it does for a role.
+        openers = catalogue.openers(code)
+        if code in party.permissions or any(o in party.permissions for o in openers):
+            return True
+        # A sensitive permission is never picked up by "everything".
+        return party.all_permissions and not sensitive
+
+    return frozenset(code for code in specs if may(code))
 
 
 def require_role(role_slug: str):
@@ -222,7 +429,10 @@ def require_role(role_slug: str):
         db: Session = Depends(get_db),
     ) -> Party:
         tenant = require_tenant(request)
-        if not _holds_any_role(db, tenant=tenant, party=party, role_slugs=(role_slug,)):
+        # A role asked for by name stands for rights the Super administrator has.
+        if not _holds_any_role(
+            db, tenant=tenant, party=party, role_slugs=(role_slug, SUPER_ROLE)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden"
             )
@@ -300,9 +510,9 @@ def require_permission(code: str):
     The declaration-driven guard, layered over `require_role`'s role check:
     `code` must be declared by an installed module's manifest
     (`permissions=(PermissionSpec(...),)`), and the actor satisfies it by
-    holding any of that spec's `default_roles`. The route therefore names the
-    DECISION, and the owning module — not the call site — decides which roles
-    satisfy it.
+    holding a role that has that right (`role_rights`). The route therefore
+    names the DECISION, and the company's roles — not the call site — decide
+    who satisfies it.
 
     Two independent failure modes, deliberately at different times:
 
@@ -312,7 +522,7 @@ def require_permission(code: str):
       the boot, not the first request that reaches the route.
     - **Actor lacks the permission → 403** at request time, the same response
       `require_role` gives, so migrating a route from one to the other changes
-      no observable behavior while the declared `default_roles` match.
+      no observable behavior while the roles hold the same.
 
     A code that is somehow undeclared at request time (no catalogue installed —
     see `dotmac_kernel.permissions`) raises `UndeclaredPermissionError` rather
@@ -423,6 +633,10 @@ def idempotency_key(
     return trimmed
 
 
+setattr(require_user_auth, HEADER_AUTHENTICATED_ATTR, True)
+setattr(require_user_auth, SIGNED_IN_GUARD_ATTR, True)
+
+
 def _bearer_token(authorization: str | None) -> str | None:
     if not authorization:
         return None
@@ -436,6 +650,7 @@ __all__ = [
     "Depends",
     "authenticate_request",
     "authorize_party",
+    "authorized_codes",
     "get_db",
     "get_platform_db",
     "idempotency_key",

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
 import sqlalchemy as sa
 from dotmac_connector_freeradius.plugin import FreeRadiusConnector
 from dotmac_connector_freeradius.ports import CoaOutcome
@@ -26,6 +27,7 @@ from dotmac_integration import (
     add_binding,
     create_draft,
     enable,
+    equipment,
     put_config_revision,
     set_binding_enabled,
 )
@@ -38,10 +40,16 @@ from dotmac_integration.provisioning import (
     settle_provision,
     submit_provision_operation,
 )
+from dotmac_integration.sealed_inputs import ProvisionStepSecret
+from dotmac_integration.sealed_store import ConnectorSecret
 from dotmac_integration.spi import ProvisionStep
 from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
 from dotmac_kernel.models_platform import PlatformAdmin, PlatformAuditEvent
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+
+invoke_provision = with_reader(invoke_provision)
 
 HELD = "held-test-material"
 GRACE = SchemaGrace(
@@ -64,6 +72,12 @@ STEP_INPUT = {
     "previous_username": None,
     "valid_until": None,
 }
+
+
+@pytest.fixture(autouse=True)
+def _may_send(monkeypatch):
+    """The send gate has its own tests; here the engine is what is tested."""
+    monkeypatch.setattr(equipment, "why_not", lambda *a: "")
 
 
 class _Fetch:
@@ -108,14 +122,17 @@ def test_engine_drives_connector_into_the_database(tmp_path) -> None:
             "(username TEXT, attribute TEXT, op TEXT, value TEXT)",
             "CREATE TABLE radusergroup "
             "(username TEXT, groupname TEXT, priority INTEGER)",
-            "CREATE TABLE radacct (radacctid INTEGER, username TEXT, "
-            "nasipaddress TEXT, acctsessionid TEXT, acctstatustype TEXT, "
+            "CREATE TABLE radacct (radacctid INTEGER PRIMARY KEY, "
+            "acctsessionid TEXT NOT NULL, acctuniqueid TEXT NOT NULL UNIQUE, "
+            "username TEXT, nasipaddress TEXT NOT NULL, acctstarttime TEXT, "
+            "acctupdatetime TEXT, acctstoptime TEXT, acctsessiontime INTEGER, "
             "acctinputoctets INTEGER, acctoutputoctets INTEGER, "
-            "acctsessiontime INTEGER, acctupdatetime TEXT, "
-            "acctstarttime TEXT, acctstoptime TEXT)",
+            "acctterminatecause TEXT)",
             "CREATE TABLE radpostauth (id INTEGER, username TEXT, "
             "reply TEXT, authdate TEXT, nasipaddress TEXT)",
             "CREATE TABLE nas (nasname TEXT, shortname TEXT, secret TEXT)",
+            "CREATE TABLE dotmac_login_owner (username TEXT PRIMARY KEY, "
+            "owner TEXT, login_id TEXT, row_mac TEXT)",
         ):
             connection.execute(sa.text(statement))
 
@@ -133,9 +150,9 @@ def test_engine_drives_connector_into_the_database(tmp_path) -> None:
                 observation_schema=_schema(),
             )
             for capability_id in (
-                "network.access_projection.v1",
-                "network.access_observation.v1",
-                "network.session_disconnect.v1",
+                "network.access_projection.v2",
+                "network.access_observation.v2",
+                "network.session_disconnect.v2",
             )
         )
     )
@@ -147,6 +164,8 @@ def test_engine_drives_connector_into_the_database(tmp_path) -> None:
     for model in (
         ConnectorInstallation,
         ConnectorConfigRevision,
+        ProvisionStepSecret,
+        ConnectorSecret,
         CapabilityBinding,
         ProvisionOperation,
         ProvisionStepAttempt,
@@ -164,14 +183,16 @@ def test_engine_drives_connector_into_the_database(tmp_path) -> None:
             db,
             installation,
             registry=registry,
-            capability_id="network.access_projection.v1",
+            capability_id="network.access_projection.v2",
         )
-        put_config_revision(db, installation, registry=registry, config={})
+        put_config_revision(
+            db, installation, registry=registry, config={"unmarked_logins": "free"}
+        )
         enable(
             db,
             installation,
             registry=registry,
-            secrets={"freeradius_dsn": dsn},
+            secrets={"freeradius_dsn": dsn, "row_key": "test-key"},
         )
         set_binding_enabled(db, installation, binding, registry=registry, enabled=True)
 
@@ -196,7 +217,10 @@ def test_engine_drives_connector_into_the_database(tmp_path) -> None:
             result = invoke_provision(
                 prepared,
                 registry=registry,
-                resolve_secrets=lambda refs: {"freeradius_dsn": dsn},
+                resolve_secrets=lambda refs: {
+                    "freeradius_dsn": dsn,
+                    "row_key": "test-key",
+                },
             )
             operation = settle_provision(db, prepared=prepared, result=result)
         assert operation.state == "succeeded"

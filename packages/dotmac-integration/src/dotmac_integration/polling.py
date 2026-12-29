@@ -24,11 +24,18 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final, cast
 from uuid import UUID
 
+import sqlalchemy as sa
+from dotmac_kernel.monitoring.outbound import outbound_call
+from dotmac_kernel.preview_guard import refuse_outside
+
+from dotmac_integration.admission import admit_outside
+from dotmac_integration.developer_mode import developer_mode
 from dotmac_integration.discovery import ConnectorRegistry
+from dotmac_integration.engine_context import require_task
 from dotmac_integration.execution import (
     ExecutionError,
     ReceiptVerificationOrigin,
@@ -36,24 +43,46 @@ from dotmac_integration.execution import (
     _require_prepared_config_snapshot,
     advance_checkpoint,
 )
-from dotmac_integration.ingress import record_batch
-from dotmac_integration.models import (
-    CapabilityBinding,
-    ConnectorConfigRevision,
-    ConnectorInstallation,
-    PollingCheckpoint,
+from dotmac_integration.ingress import EventVerificationOriginUnavailable, record_batch
+from dotmac_integration.outside import note
+from dotmac_integration.planes import (
+    PLATFORM,
+    Binding,
+    Checkpoint,
+    Installation,
+    bindings,
+    checkpoints,
+    installations,
+    owner,
+    receipts,
+    revisions,
 )
+from dotmac_integration.sealed_store import (
+    NOTHING_SEALED,
+    SealedSecrets,
+    SecretNotStored,
+    sealed_for,
+)
+from dotmac_integration.secret_refs import SecretValueError
 from dotmac_integration.selection import _usable
 from dotmac_integration.spi import (
+    DEVELOPER_CONFIG_KEY,
+    NETWORK_TARGETS_CONFIG_KEY,
+    READ_AS_CONFIG_KEY,
     ConnectorMode,
     InboundEvent,
+    JobPollHandler,
+    NetworkTargetError,
     PollHandler,
     PollPlugin,
     accepts_manifest_digest,
+    canonical_digest,
+    network_targets_from_json,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from dotmac_integration.capability_registry import CapabilityRegistry
+    from dotmac_integration.flows import Kept
 
 __all__ = [
     "CheckpointCreationRaced",
@@ -76,9 +105,9 @@ __all__ = [
     "poll_once",
     "prepare_poll",
     "record_poll_batch",
+    "still_current",
 ]
 
-SecretResolver = Callable[[Mapping[str, str]], Mapping[str, str]]
 UnitOfWork = Callable[[], AbstractContextManager[Any]]
 
 
@@ -137,9 +166,13 @@ class PollConnectorRaised(PollError):
     #: this class exists to keep out of a column.
     exception_type: str
 
-    def __init__(self, exception_type: str) -> None:
+    #: What the connector said the failure means, unjudged.
+    engine_outcome: object
+
+    def __init__(self, exception_type: str, engine_outcome: object = None) -> None:
         safe = exception_type if exception_type.isidentifier() else "Exception"
         self.exception_type = safe
+        self.engine_outcome = engine_outcome
         super().__init__(f"poll connector raised {safe}")
 
 
@@ -161,6 +194,12 @@ class PreparedPoll:
     manifest_digest: str = ""
     config_digest: str | None = None
     config_schema_version: str | None = None
+    sealed: SealedSecrets = NOTHING_SEALED
+    tenant_id: UUID = PLATFORM
+    #: The revision's bound address ranges, as stored; None when it binds none.
+    network_targets: list[dict[str, object]] | None = None
+    #: The engine's own settings for this run; never part of the revision.
+    run_config: dict[str, object] = field(default_factory=dict)
 
     @property
     def verification_origin(self) -> ReceiptVerificationOrigin:
@@ -182,6 +221,10 @@ class PollBatch:
 
     events: tuple[InboundEvent, ...]
     next_cursor: str | None
+    #: The source holds more behind this page (SPI 1.8); nothing acts on it yet.
+    has_more: bool = False
+    #: What the connector couldn't read this time (SPI 1.9), as codes.
+    unread: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +236,7 @@ class PollResult:
     receipt_ids: tuple[UUID, ...]
     recorded: int
     duplicates: int
+    has_more: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,7 +266,7 @@ class PollingJobRegistration:
 def _cursor(value: dict[str, object] | None) -> str | None:
     if value is None:
         return None
-    if set(value) != {"cursor"}:
+    if not {"cursor"} <= set(value) <= {"cursor", "more"}:
         raise CursorInvalid(
             "polling checkpoint is not the engine-owned opaque cursor envelope"
         )
@@ -232,7 +276,7 @@ def _cursor(value: dict[str, object] | None) -> str | None:
     return cursor
 
 
-def _checkpoint_ref(checkpoint: PollingCheckpoint) -> PollingJobRef:
+def _checkpoint_ref(checkpoint: Checkpoint) -> PollingJobRef:
     return PollingJobRef(
         id=checkpoint.id,
         capability_binding_id=checkpoint.capability_binding_id,
@@ -248,13 +292,14 @@ def _poll_binding(
     binding_id: UUID,
     registry: ConnectorRegistry,
     require_enabled: bool,
-) -> tuple[CapabilityBinding, ConnectorInstallation]:
+    tenant_id: UUID,
+) -> tuple[Binding, Installation]:
     """Resolve one POLL-capable binding without duplicating mode rules."""
 
-    binding = db.get(CapabilityBinding, binding_id)
+    binding = db.get(bindings(tenant_id), binding_id)
     if binding is None:
         raise CheckpointLifecycleError("polling capability binding does not exist")
-    installation = db.get(ConnectorInstallation, binding.installation_id)
+    installation = db.get(installations(tenant_id), binding.installation_id)
     if installation is None:
         raise CheckpointLifecycleError("polling binding has no connector installation")
     if require_enabled and not _usable(binding, installation):
@@ -297,6 +342,7 @@ def ensure_polling_checkpoint(
     initial_cursor: str | None | _InitialCursorUnspecified = (
         _INITIAL_CURSOR_UNSPECIFIED
     ),
+    tenant_id: UUID = PLATFORM,
 ) -> PollingJobRegistration:
     """Declare one polling job without offering a second selector or rewind.
 
@@ -340,20 +386,22 @@ def ensure_polling_checkpoint(
         binding_id=capability_binding_id,
         registry=registry,
         require_enabled=False,
+        tenant_id=tenant_id,
     )
+    held = checkpoints(tenant_id)
 
-    def existing_checkpoint() -> PollingCheckpoint | None:
+    def existing_checkpoint() -> Checkpoint | None:
         return cast(
-            PollingCheckpoint | None,
+            "Checkpoint | None",
             db.execute(
-                select(PollingCheckpoint).where(
-                    PollingCheckpoint.capability_binding_id == capability_binding_id,
-                    PollingCheckpoint.job_key == normalized_job_key,
+                select(held).where(
+                    held.capability_binding_id == capability_binding_id,
+                    held.job_key == normalized_job_key,
                 )
             ).scalar_one_or_none(),
         )
 
-    def replay(checkpoint: PollingCheckpoint) -> PollingJobRegistration:
+    def replay(checkpoint: Checkpoint) -> PollingJobRegistration:
         if checkpoint.version != 1 or checkpoint.advanced_at is not None:
             if initial_cursor_was_supplied:
                 raise CheckpointDefinitionConflict(
@@ -373,7 +421,8 @@ def ensure_polling_checkpoint(
     if existing is not None:
         return replay(existing)
 
-    checkpoint = PollingCheckpoint(
+    checkpoint = held(
+        **owner(tenant_id),
         capability_binding_id=capability_binding_id,
         job_key=normalized_job_key,
         version=1,
@@ -398,9 +447,13 @@ def prepare_poll(
     *,
     checkpoint_id: UUID,
     registry: ConnectorRegistry,
+    tenant_id: UUID = PLATFORM,
 ) -> PreparedPoll:
     """Resolve and pin a polling job. Database, short, writes nothing."""
-    checkpoint = db.get(PollingCheckpoint, checkpoint_id)
+    outside = admit_outside(db)  # a poll has no other admission
+    if not outside.admitted:
+        raise PollUnavailable(outside.detail)
+    checkpoint = db.get(checkpoints(tenant_id), checkpoint_id)
     if checkpoint is None:
         raise PollUnavailable("polling checkpoint does not exist")
     try:
@@ -409,12 +462,13 @@ def prepare_poll(
             binding_id=checkpoint.capability_binding_id,
             registry=registry,
             require_enabled=True,
+            tenant_id=tenant_id,
         )
     except CheckpointLifecycleError as exc:
         raise PollUnavailable(str(exc)) from None
 
     revision = (
-        db.get(ConnectorConfigRevision, installation.current_config_revision_id)
+        db.get(revisions(tenant_id), installation.current_config_revision_id)
         if installation.current_config_revision_id
         else None
     )
@@ -424,6 +478,13 @@ def prepare_poll(
     # not retain aliases to an ORM configuration changed after preparation.
     config = deepcopy(dict((revision.config_json if revision else {}) or {}))
     secret_refs = deepcopy(dict((revision.secret_refs if revision else {}) or {}))
+    # Engine-owned: a configuration never supplies its own targets.
+    config.pop(NETWORK_TARGETS_CONFIG_KEY, None)
+    targets = deepcopy(revision.network_targets_json) if revision else None
+    try:
+        network_targets_from_json(targets)
+    except NetworkTargetError:
+        raise PollUnavailable("bound network targets are malformed") from None
     try:
         config_digest = (
             _prepared_config_digest(
@@ -431,6 +492,7 @@ def prepare_poll(
                 installation_id=installation.id,
                 config=config,
                 secret_refs=secret_refs,
+                network_targets=targets,
             )
             if revision is not None
             else None
@@ -454,6 +516,9 @@ def prepare_poll(
         config_digest=config_digest,
         config_schema_version=revision.schema_version if revision else None,
         manifest_digest=installation.manifest_digest,
+        sealed=sealed_for(db, installation, revision),
+        tenant_id=tenant_id,
+        network_targets=targets,
     )
 
 
@@ -472,29 +537,77 @@ def _handler(prepared: PreparedPoll, registry: ConnectorRegistry) -> PollHandler
     return handler
 
 
+def read_as(prepared: PreparedPoll) -> str:
+    """One digest of all an event of this run is recorded as read with: the
+    fields of its verification origin."""
+    return canonical_digest(
+        {
+            name: str(getattr(prepared, name))
+            for name in (
+                "installation_id",
+                "binding_id",
+                "connector_key",
+                "manifest_digest",
+                "config_revision_id",
+                "config_digest",
+            )
+        }
+    )
+
+
 def invoke_poll(
     prepared: PreparedPoll,
     *,
     registry: ConnectorRegistry,
-    resolve_secrets: SecretResolver,
 ) -> PollBatch:
     """Call the connector. No session or transaction exists by signature."""
+    refuse_outside("a connector")
+    require_task(prepared.tenant_id)
     _require_prepared_config_snapshot(prepared)
     handler = _handler(prepared, registry)
     try:
-        secrets = dict(resolve_secrets(prepared.secret_refs))
+        secrets = prepared.sealed.open(prepared.secret_refs)
+    except (SecretValueError, SecretNotStored) as exc:  # names only
+        raise PollSecretsUnavailable(
+            f"poll secret material is unavailable: {exc}"
+        ) from None
     except Exception:
         raise PollSecretsUnavailable("poll secret material is unavailable") from None
     try:
         _require_prepared_config_snapshot(prepared)
+        config = {**prepared.config, **prepared.run_config}
+        if prepared.network_targets:
+            config = {**config, NETWORK_TARGETS_CONFIG_KEY: prepared.network_targets}
+        config.pop(READ_AS_CONFIG_KEY, None)  # the engine's alone to say
+        if getattr(handler, "takes_read_as", False):
+            config[READ_AS_CONFIG_KEY] = read_as(prepared)
+        config.pop(DEVELOPER_CONFIG_KEY, None)  # the engine's alone to say
+        if developer_mode():
+            config[DEVELOPER_CONFIG_KEY] = True
+        has_more = False
+        unread: tuple[str, ...] = ()
         try:
-            returned = handler.poll(
-                prepared.cursor,
-                config=prepared.config,
-                secrets=secrets,
-            )
+            with outbound_call(prepared.connector_key):
+                if isinstance(handler, JobPollHandler):
+                    page = handler.poll_job(
+                        prepared.job_key,
+                        prepared.cursor,
+                        config=config,
+                        secrets=secrets,
+                    )
+                    returned = (page.events, page.next_cursor)
+                    has_more = page.has_more is True
+                    unread = tuple(page.unread)
+                else:
+                    returned = handler.poll(
+                        prepared.cursor,
+                        config=config,
+                        secrets=secrets,
+                    )
         except Exception as exc:
-            raise PollConnectorRaised(type(exc).__name__) from None
+            raise PollConnectorRaised(
+                type(exc).__name__, getattr(exc, "engine_outcome", None)
+            ) from None
     finally:
         secrets = {}
 
@@ -508,7 +621,112 @@ def invoke_poll(
         raise PollContractError("poll handler events must be a tuple of InboundEvent")
     if next_cursor is not None and not isinstance(next_cursor, str):
         raise PollContractError("poll handler cursor must be a string or null")
-    return PollBatch(events=events, next_cursor=next_cursor)
+    return PollBatch(
+        events=events, next_cursor=next_cursor, has_more=has_more, unread=unread
+    )
+
+
+def still_current(db: Any, prepared: PreparedPoll) -> bool:
+    """Is the connection still on, with the settings this page was read with?
+
+    Locks the connection and the capability until the transaction ends, so
+    neither changes between this and the save.
+    """
+    held_binding = bindings(prepared.tenant_id)
+    held_installation = installations(prepared.tenant_id)
+    installation = db.get(
+        held_installation,
+        prepared.installation_id,
+        with_for_update={"read": True},
+        populate_existing=True,
+    )
+    binding = db.get(
+        held_binding,
+        prepared.binding_id,
+        with_for_update={"read": True},
+        populate_existing=True,
+    )
+    if installation is None or binding is None:
+        return False
+    if not _usable(binding, installation):
+        return False
+    if installation.current_config_revision_id != prepared.config_revision_id:
+        return False
+    revision = (
+        db.get(revisions(prepared.tenant_id), prepared.config_revision_id)
+        if prepared.config_revision_id
+        else None
+    )
+    # A password saved again changes no revision, only the sealed value.
+    return bool(sealed_for(db, installation, revision) == prepared.sealed)
+
+
+class RecordNotKept(PollError):
+    """What a list keeps of a record could not be worked out, so nothing of the
+    page is stored. It says no more: an error's text can carry the record."""
+
+    def __init__(self) -> None:
+        super().__init__("what is kept of a record could not be worked out")
+
+
+def _kept_of(
+    db: Any,
+    tenant_id: UUID,
+    prepared: PreparedPoll,
+    events: tuple[InboundEvent, ...],
+) -> tuple[tuple[InboundEvent, ...], dict[int, dict[str, object]]]:
+    """The page as it is stored, and by position what the digest is made of
+    where that is not the whole payload."""
+    if tenant_id == PLATFORM:
+        return events, {}
+    from dotmac_integration.flows import flows_of
+
+    kept = next(
+        (
+            flow.kept
+            for flow in flows_of(
+                prepared.connector_key, prepared.config, (prepared.capability_id,)
+            )
+            if (flow.resource, flow.capability_id)
+            == (prepared.job_key, prepared.capability_id)
+        ),
+        None,
+    )
+    if kept is None:
+        return events, {}
+    stored: list[InboundEvent] = []
+    digests: dict[int, dict[str, object]] = {}
+    for position, event in enumerate(events):
+        failed = False
+        said = None
+        try:
+            said = kept(db, tenant_id, dict(event.payload))
+            if said is not None and _changed_beside(event.payload, said):
+                failed = True
+        except Exception:
+            failed = True
+        # raised out here, so that no error carries the one it came from
+        if failed:
+            raise RecordNotKept()
+        if said is None:
+            stored.append(event)
+            continue
+        stored.append(replace(event, payload=dict(said.payload)))
+        digests[position] = {
+            name: value
+            for name, value in said.payload.items()
+            if name not in said.left_aside
+        }
+    return tuple(stored), digests
+
+
+def _changed_beside(came: Mapping[str, object], said: Kept) -> bool:
+    """A field not named as left aside is not what came."""
+    absent = object()
+    return any(
+        came.get(name, absent) != said.payload.get(name, absent)
+        for name in {*came, *said.payload} - set(said.left_aside)
+    )
 
 
 def record_poll_batch(
@@ -532,15 +750,33 @@ def record_poll_batch(
     advancing it past events that were refused would permanently skip provider
     facts nothing ever recorded.
     """
-    checkpoint = db.get(PollingCheckpoint, prepared.checkpoint_id)
+    tenant_id = getattr(prepared, "tenant_id", None)
+    if tenant_id is None:  # never guessed: an address says whose it is
+        raise EventVerificationOriginUnavailable()
+    checkpoint = db.get(checkpoints(tenant_id), prepared.checkpoint_id)
     if checkpoint is None:
         raise PollUnavailable("polling checkpoint disappeared before settlement")
 
-    recorded = record_batch(db, prepared, batch.events, registry=registry)
+    events, digests = _kept_of(db, tenant_id, prepared, batch.events)
+    recorded = record_batch(db, prepared, events, registry=registry, digest_of=digests)
+    new = [receipt_id for receipt_id, is_new in recorded if is_new]
+    if tenant_id != PLATFORM and new:
+        # Which list it came from: the flow that applies it is found by this.
+        held = receipts(tenant_id)
+        db.execute(
+            sa.update(held)
+            .where(held.tenant_id == tenant_id, held.id.in_(new))
+            .values(job_key=prepared.job_key)
+        )
     advance_checkpoint(
         db,
         checkpoint=checkpoint,
-        cursor={"cursor": batch.next_cursor},
+        # "more": the source holds more behind this page, so the list hasn't
+        # been read to its end (``local.read_connections``)
+        cursor={
+            "cursor": batch.next_cursor,
+            **({"more": True} if batch.has_more else {}),
+        },
         expected_version=prepared.expected_version,
     )
     # Deferred: `poll_schedule` imports the exception types defined above, so a
@@ -554,13 +790,24 @@ def record_poll_batch(
     # leave the backoff state exactly as it was: the loser of a cursor race did
     # not succeed, and clearing its `attempt_count` would tell the next
     # selection that a job which has never once settled is perfectly healthy.
-    record_poll_success(db, checkpoint_id=checkpoint.id)
+    record_poll_success(db, checkpoint_id=checkpoint.id, tenant_id=tenant_id)
+    if tenant_id != PLATFORM:
+        # the rest of the page is taken; what is missing shows on the connection
+        for code in batch.unread:
+            note(
+                db,
+                tenant_id=tenant_id,
+                binding_id=prepared.binding_id,
+                kind="read",
+                code=code,
+            )
     return PollResult(
         checkpoint_id=checkpoint.id,
         checkpoint_version=checkpoint.version,
         receipt_ids=tuple(receipt_id for receipt_id, _ in recorded),
         recorded=sum(1 for _, is_new in recorded if is_new),
         duplicates=sum(1 for _, is_new in recorded if not is_new),
+        has_more=batch.has_more,
     )
 
 
@@ -568,9 +815,9 @@ def poll_once(
     *,
     checkpoint_id: UUID,
     registry: ConnectorRegistry,
-    resolve_secrets: SecretResolver,
     unit_of_work: UnitOfWork,
     capabilities: CapabilityRegistry | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> PollResult:
     """Run the three phases with no transaction spanning provider I/O.
 
@@ -597,11 +844,15 @@ def poll_once(
     """
     try:
         with unit_of_work() as db:
-            prepared = prepare_poll(db, checkpoint_id=checkpoint_id, registry=registry)
+            prepared = prepare_poll(
+                db,
+                checkpoint_id=checkpoint_id,
+                registry=registry,
+                tenant_id=tenant_id,
+            )
         batch = invoke_poll(
             prepared,
             registry=registry,
-            resolve_secrets=resolve_secrets,
         )
         with unit_of_work() as db:
             return record_poll_batch(db, prepared, batch, registry=capabilities)
@@ -619,7 +870,9 @@ def poll_once(
         # `settlement_failed` rather than inventing a code, so an unfamiliar
         # error is recorded honestly instead of being dropped or mislabelled.
         # Nothing is swallowed: the original always propagates.
-        _record_failure(checkpoint_id, exc, unit_of_work=unit_of_work)
+        _record_failure(
+            checkpoint_id, exc, unit_of_work=unit_of_work, tenant_id=tenant_id
+        )
         raise
 
 
@@ -628,6 +881,7 @@ def _record_failure(
     error: BaseException,
     *,
     unit_of_work: UnitOfWork,
+    tenant_id: UUID,
 ) -> None:
     """Append failure evidence in a FRESH unit of work, then get out of the way.
 
@@ -652,7 +906,9 @@ def _record_failure(
 
     try:
         with unit_of_work() as db:
-            record_poll_failure(db, checkpoint_id=checkpoint_id, error=error)
+            record_poll_failure(
+                db, checkpoint_id=checkpoint_id, error=error, tenant_id=tenant_id
+            )
     except PollingJobUnknown:
         # The checkpoint is gone — retired binding, cascaded delete. There is
         # nothing to back off and nothing this could usefully say.

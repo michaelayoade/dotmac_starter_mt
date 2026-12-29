@@ -1,0 +1,29 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/step_list.html" import step_list %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, textarea_field, select_field, checkbox_field %}
+{% block admin_content %}
+{% call page_frame(title) %}
+{{ step_list(steps, words) }}
+{% if said %}<p class="dmui-notice" role="alert">{{ said }}</p>{% endif %}
+<form class="dmui-form" method="post" action="{{ address }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="step" value="{{ step }}">
+{% for f in fields %}
+{% if f.kind == "textarea" %}{{ textarea_field(f.name, f.label, value=f.value, error=f.error or none, required=f.required) }}
+{% elif f.kind == "record" %}
+<input type="search" name="q" form="f-{{ f.name }}-find" class="dmui-field__control" aria-label="{{ words.search }} {{ f.label }}" autocomplete="off" hx-get="{{ address }}?choose={{ f.name }}" hx-trigger="input changed delay:300ms, search" hx-target="#f-{{ f.name }}" hx-swap="innerHTML" hx-push-url="false" hx-sync="this:replace">
+{{ select_field(f.name, f.label, f.options, value=f.value, error=f.error or none, required=f.required, blank_label=words.choose) }}
+{% elif f.kind == "select" %}{{ select_field(f.name, f.label, f.options, value=f.value, error=f.error or none, required=f.required, blank_label=words.choose) }}
+{% elif f.kind == "checkbox" %}{{ checkbox_field(f.name, f.label, checked=(f.value == "1"), value="1", error=f.error or none) }}
+{% else %}{{ text_field(f.name, f.label, value=f.value, error=f.error or none, required=f.required, kind=f.kind) }}
+{% endif %}
+{% endfor %}
+<div class="dmui-form-actions">
+<button type="submit" class="dmui-button">{{ words.finish if last else words.next }}</button>
+{% if back %}<a class="dmui-button" href="{{ back }}">{{ words.back }}</a>{% endif %}
+{% if started %}<button type="submit" class="dmui-button" name="discard" value="1" formnovalidate>{{ words.discard }}</button>{% endif %}
+</div>
+</form>
+{% endcall %}
+{% endblock %}

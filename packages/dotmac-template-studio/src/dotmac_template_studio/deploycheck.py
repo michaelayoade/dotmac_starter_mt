@@ -164,9 +164,9 @@ def check_published_revisions(
     return report
 
 
-def _runtime_seams() -> (
-    tuple[Callable[[], Iterable[UUID]], Callable[[UUID], AbstractContextManager[Any]]]
-):
+def _runtime_seams() -> tuple[
+    Callable[[], Iterable[UUID]], Callable[[UUID], AbstractContextManager[Any]]
+]:
     from dotmac_kernel.models import Tenant
     from dotmac_kernel.session_runtime import resolve_database_runtime
     from sqlalchemy import select

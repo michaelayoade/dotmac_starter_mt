@@ -1,4 +1,4 @@
-"""`dotmac-access-admin` structural and pure-logic guarantees (module contract 2).
+"""`dotmac-staff-workspace` structural and pure-logic guarantees (module contract 2).
 
 No database: these run on the unit/architecture job. The hosted PostgreSQL
 acceptance tests live in `tests/test_access_admin_pg.py`.
@@ -10,23 +10,24 @@ import ast
 from pathlib import Path
 
 import pytest
-from dotmac_access_admin import manifest as manifest_module
-from dotmac_access_admin import roles as roles_module
-from dotmac_access_admin.schemas import (
+from dotmac_kernel.exceptions import BadRequestError
+from dotmac_kernel.permissions import PermissionCatalogue, PermissionSpec
+from dotmac_staff_workspace import manifest as manifest_module
+from dotmac_staff_workspace.access import roles as roles_module
+from dotmac_staff_workspace.access.schemas import (
     CompositionRequest,
     RoleCreate,
     UserCreate,
     UserCreated,
 )
-from dotmac_kernel.exceptions import BadRequestError
-from dotmac_kernel.permissions import PermissionCatalogue, PermissionSpec
 
 PACKAGE = (
     Path(__file__).resolve().parents[2]
     / "packages"
-    / "dotmac-access-admin"
+    / "dotmac-staff-workspace"
     / "src"
-    / "dotmac_access_admin"
+    / "dotmac_staff_workspace"
+    / "access"
 )
 module = manifest_module.module
 
@@ -40,7 +41,7 @@ def test_the_manifest_is_a_stateless_contract_2_module() -> None:
     assert module.web_surfaces and not module.web_routers and not module.nav
     assert module.short_code is None and module.migration_prefix is None
     assert not module.tables and not module.platform_tables
-    surface = module.web_surfaces[0]
+    (surface,) = (s for s in module.web_surfaces if s.code == "access")
     assert surface.facet == "staff_admin"
     # No htmx requirement: the surface works with native forms, so an assembly
     # without an htmx provision (ERP v2) can still select it.
@@ -48,7 +49,11 @@ def test_the_manifest_is_a_stateless_contract_2_module() -> None:
 
 
 def test_every_route_declares_a_permission_this_module_owns() -> None:
-    declared = {spec.code for spec in module.permissions}
+    declared = {
+        spec.code
+        for spec in module.permissions
+        if spec.code.startswith("access_admin.")
+    }
     source = "".join((PACKAGE / name).read_text() for name in ("router.py", "web.py"))
     tree = ast.parse(source)
     guarded = 0
@@ -81,7 +86,9 @@ def test_every_declared_audit_action_has_a_writer() -> None:
     text = "".join(
         p.read_text() for p in PACKAGE.glob("*.py") if p.name != "manifest.py"
     )
-    for action in module.audit_actions:
+    actions = [a for a in module.audit_actions if a.startswith("access_admin.")]
+    assert len(actions) == 9
+    for action in actions:
         if action == "access_admin.credential.provisioned":
             assert "PROVISIONED_AUDIT_ACTION" in text
         else:
@@ -112,11 +119,11 @@ def test_the_package_never_touches_the_frozen_identity_storage() -> None:
     for path in PACKAGE.glob("*.py"):
         text = path.read_text()
         assert "identity_storage" not in text, path.name
-    assert module.runtime_requires == (
+    assert {
         "identity_admin.v1",
         "tenant_audit_log.v1",
         "outbox_relay.v1",
-    )
+    } <= set(module.runtime_requires)
     assert not module.requires
 
 

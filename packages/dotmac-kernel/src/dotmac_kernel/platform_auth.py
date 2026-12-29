@@ -41,18 +41,27 @@ HTTP self-registration path for platform admins, ever.
 from __future__ import annotations
 
 import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from dotmac_kernel import known_browser, platform_second_factor, sessions
 from dotmac_kernel.config import settings
 from dotmac_kernel.deps import get_platform_db
 from dotmac_kernel.exceptions import UnauthorizedError
+from dotmac_kernel.middleware.rate_limit import (
+    AccountAttemptUnavailable,
+    account_attempt_succeeded,
+    account_attempt_wait,
+    account_wide_over_limit,
+)
 from dotmac_kernel.models_platform import PlatformAdmin, PlatformSession
 from dotmac_kernel.request_evidence import (
     UNSET_EVIDENCE,
@@ -67,7 +76,8 @@ from dotmac_kernel.security import (
     hash_token,
     verify_password,
 )
-from dotmac_kernel.web_deps import WebAuthRedirect
+from dotmac_kernel.settings_resolver import resolve
+from dotmac_kernel.web_deps import WebAuthRedirect, request_target
 from dotmac_kernel.web_surfaces import (
     BrowserCredentialTransport,
     BrowserSessionPolicy,
@@ -82,6 +92,9 @@ PLATFORM_LOGIN_PATH = "/platform/login"
 # Constant-work login: verified against when the email doesn't resolve to an
 # active admin, so the "no such admin" and "wrong password" paths both run
 # exactly one password verification.
+#: `sessions.longest` for the control plane: no company, the platform's setting.
+_NO_COMPANY = None
+
 _DUMMY_HASH = hash_password("platform-dummy-password-for-constant-work")
 
 
@@ -103,9 +116,17 @@ def require_platform_host(request: Request) -> None:
         raise HTTPException(status_code=404, detail="Not found")
 
 
-def issue_platform_token(admin_id: UUID) -> tuple[str, datetime]:
+def issue_platform_token(
+    admin_id: UUID, *, expires_at: datetime | None = None, db: Session | None = None
+) -> tuple[str, datetime]:
     """Signed platform-audience bearer token + its expiry."""
-    expires_at = datetime.now(UTC) + timedelta(seconds=settings.jwt_ttl_seconds)
+    if expires_at is None:
+        life = (
+            timedelta(seconds=settings.jwt_ttl_seconds)
+            if db is None
+            else sessions.longest(db, _NO_COMPANY)
+        )
+        expires_at = datetime.now(UTC) + life
     payload = {
         "sub": str(admin_id),
         "aud": PLATFORM_AUDIENCE,
@@ -115,13 +136,113 @@ def issue_platform_token(admin_id: UUID) -> tuple[str, datetime]:
     return encode_jwt(payload), expires_at
 
 
+def _idle_end(db: Session, now: datetime, end: datetime) -> datetime:
+    minutes = resolve(db, sessions.IDLE_MINUTES, tenant_id=None)
+    return min(now + timedelta(minutes=minutes), end)
+
+
+def _live(now: datetime) -> tuple:
+    """A working session: its second step proved, not ended, not idle too long."""
+    return (
+        PlatformSession.revoked_at.is_(None),
+        PlatformSession.expires_at > now,
+        PlatformSession.second_step_at.is_not(None),
+        or_(
+            PlatformSession.idle_expires_at.is_(None),
+            PlatformSession.idle_expires_at > now,
+        ),
+    )
+
+
+def _end_reused(session_id: UUID) -> None:
+    """In its own transaction: the refused request rolls its own one back."""
+    from dotmac_kernel.session_runtime import resolve_database_runtime
+
+    with resolve_database_runtime().platform_session() as db:
+        db.execute(
+            update(PlatformSession)
+            .where(PlatformSession.id == session_id)
+            .values(revoked_at=datetime.now(UTC))
+        )
+
+
+def _find(db: Session, token: str) -> PlatformSession | None:
+    now = datetime.now(UTC)
+    digest = hash_token(token)
+    session = db.scalars(
+        select(PlatformSession)
+        .where(
+            *_live(now),
+            or_(
+                PlatformSession.token_hash == digest,
+                PlatformSession.previous_token_hash == digest,
+            ),
+        )
+        .execution_options(populate_existing=True)
+    ).first()
+    if session is None or session.token_hash == digest:
+        return session
+    grace = timedelta(seconds=resolve(db, sessions.GRACE_SECONDS, tenant_id=None))
+    rotated = session.token_rotated_at
+    if rotated and sessions.aware(rotated) + grace > now:
+        return session
+    _end_reused(session.id)
+    return None
+
+
+def _touch(db: Session, session: PlatformSession) -> None:
+    """Move the idle end, at most once a minute and never waiting for a lock."""
+    now = datetime.now(UTC)
+    seen = session.last_seen_at
+    if seen is None or now - sessions.aware(seen) < timedelta(minutes=1):
+        return
+    free = (
+        select(PlatformSession.id)
+        .where(PlatformSession.id == session.id)
+        .with_for_update(skip_locked=True)
+    )
+    db.execute(
+        update(PlatformSession)
+        .where(PlatformSession.id.in_(free), PlatformSession.revoked_at.is_(None))
+        .values(
+            last_seen_at=now,
+            idle_expires_at=_idle_end(db, now, sessions.aware(session.expires_at)),
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+
+def renew(db: Session, *, token: str) -> tuple[str, datetime] | None:
+    """A new token for the same session and the same fixed end."""
+    now = datetime.now(UTC)
+    session = db.scalars(
+        select(PlatformSession)
+        .where(*_live(now), PlatformSession.token_hash == hash_token(token))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if session is None:
+        return None
+    new, end = issue_platform_token(
+        session.admin_id, expires_at=sessions.aware(session.expires_at)
+    )
+    session.previous_token_hash = session.token_hash
+    session.token_hash = hash_token(new)
+    session.token_rotated_at = now
+    session.last_seen_at = now
+    session.idle_expires_at = _idle_end(db, now, end)
+    db.flush()
+    return new, end
+
+
 def authenticate_platform_request(
     request: Request, db: Session, *, token: str
 ) -> PlatformAdmin | None:
     """Pure predicate mirror of `dotmac_kernel.deps.authenticate_request` for the
     platform surface: returns the authenticated `PlatformAdmin` or `None` on
     ANY failure — host mismatch, bad signature/expiry, wrong/missing `aud`,
-    no live `platform_sessions` row, or inactive admin. Never raises."""
+    no live `platform_sessions` row with its second step proved, or inactive
+    admin. Never raises."""
     if _request_host(request) != _platform_root():
         return None
 
@@ -134,18 +255,14 @@ def authenticate_platform_request(
     except (KeyError, ValueError):
         return None
 
-    session = db.scalars(
-        select(PlatformSession)
-        .where(PlatformSession.token_hash == hash_token(token))
-        .where(PlatformSession.revoked_at.is_(None))
-        .where(PlatformSession.expires_at > datetime.now(UTC))
-    ).first()
+    session = _find(db, token)
     if session is None or session.admin_id != admin_id:
         return None
 
     admin = db.get(PlatformAdmin, admin_id)
     if admin is None or not admin.is_active:
         return None
+    _touch(db, session)
     return admin
 
 
@@ -195,7 +312,7 @@ async def require_platform_web_auth(
         else PLATFORM_LOGIN_PATH
     )
     if not token:
-        raise WebAuthRedirect(next_url=request.url.path, login_path=login_path)
+        raise WebAuthRedirect(next_url=request_target(request), login_path=login_path)
     # Authenticate off the event loop as before, then bind on the ASGI task:
     # writes inside a synchronous dependency's threadpool context do not flow
     # back to domain consumers or request observation.
@@ -203,7 +320,7 @@ async def require_platform_web_auth(
         authenticate_platform_request, request, db, token=token
     )
     if admin is None:
-        raise WebAuthRedirect(next_url=request.url.path, login_path=login_path)
+        raise WebAuthRedirect(next_url=request_target(request), login_path=login_path)
     _bind_platform_actor(admin)
     return admin
 
@@ -244,29 +361,96 @@ def _bearer_token(authorization: str | None) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def login(db: Session, *, email: str, password: str) -> tuple[str, datetime]:
-    """Verify a platform admin's credentials and issue a session-backed
-    token. Constant-work on the miss paths (see `_DUMMY_HASH`)."""
+@dataclass(frozen=True, slots=True)
+class StepNeeded:
+    """The password was right; the second step is still owed."""
+
+    admin_id: UUID
+    enrolled: bool
+
+
+def issue_session(db: Session, *, admin_id: UUID) -> tuple[str, datetime]:
+    """A session for an operator whose second step is proved. Never call it
+    otherwise."""
+    now = datetime.now(UTC)
+    token, expires_at = issue_platform_token(admin_id, db=db)
+    db.add(
+        PlatformSession(
+            admin_id=admin_id,
+            token_hash=hash_token(token),
+            expires_at=expires_at,
+            last_seen_at=now,
+            idle_expires_at=_idle_end(db, now, expires_at),
+            second_step_at=now,
+        )
+    )
+    db.flush()
+    return token, expires_at
+
+
+def check_password(db: Session, *, email: str, password: str) -> PlatformAdmin:
+    """Constant-work on the miss paths (see `_DUMMY_HASH`)."""
     normalized = email.strip().lower()
     admin = db.scalars(
         select(PlatformAdmin).where(func.lower(PlatformAdmin.email) == normalized)
     ).first()
     if admin is None or not admin.is_active:
-        verify_password(password, _DUMMY_HASH)
+        refuse_unchecked(password)
         raise UnauthorizedError("Invalid credentials")
     if not verify_password(password, admin.password_hash):
         raise UnauthorizedError("Invalid credentials")
+    return admin
 
-    token, expires_at = issue_platform_token(admin.id)
-    db.add(
-        PlatformSession(
-            admin_id=admin.id,
-            token_hash=hash_token(token),
-            expires_at=expires_at,
-        )
-    )
-    db.flush()
-    return token, expires_at
+
+def login(
+    db: Session, *, email: str, password: str, code: str | None = None
+) -> tuple[str, datetime] | StepNeeded | None:
+    """Sign a program in: a session, `StepNeeded`, or None for a refused code
+    (the caller commits, so the try is counted). Never a session without the
+    second step; a recovery code is for the browser."""
+    admin = check_password(db, email=email, password=password)
+    ready = platform_second_factor.enrolled(db, admin.id)
+    if not ready or not code:
+        return StepNeeded(admin.id, ready)
+    if (
+        platform_second_factor.check(db, admin.id, code, recovery=False).result
+        != "totp"
+    ):
+        return None
+    return issue_session(db, admin_id=admin.id)
+
+
+def browser_stamp(db: Session, *, email: str) -> str | None:
+    """What a known-browser cookie of this operator is bound to: the operator and
+    their current password hash, never shown. A password change revokes the
+    cookies. `None` for an unknown or inactive operator."""
+    normalized = email.strip().lower()
+    admin = db.scalars(
+        select(PlatformAdmin).where(func.lower(PlatformAdmin.email) == normalized)
+    ).first()
+    if admin is None or not admin.is_active:
+        return None
+    return f"{admin.id}|{admin.password_hash}"
+
+
+def refuse_unchecked(password: str = "x") -> None:  # noqa: S107
+    """The one dummy verification a sign-in with no real credential costs: a miss
+    in `login`, and a sign-in refused without being checked (the account-wide
+    limit), so neither is cheaper than a wrong password."""
+    verify_password(password, _DUMMY_HASH)
+
+
+def _account_wait(request: Request, email: str) -> int:
+    """Seconds to wait for this account from this address (the per-account limit);
+    503 when the limiter cannot count."""
+    try:
+        return account_attempt_wait(request, email.strip().lower()[:320])
+    except AccountAttemptUnavailable as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Rate limiting is unavailable",
+            headers={"Retry-After": "5"},
+        ) from error
 
 
 def logout(db: Session, *, token: str | None) -> None:
@@ -293,6 +477,8 @@ def logout(db: Session, *, token: str | None) -> None:
 class PlatformLoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=256)
+    #: The authenticator code.
+    code: str | None = Field(default=None, max_length=16)
 
 
 class PlatformTokenResponse(BaseModel):
@@ -309,10 +495,65 @@ platform_auth_router = APIRouter(prefix="/platform/auth", tags=["platform"])
     dependencies=[Depends(require_platform_host)],
 )
 def platform_login(
-    payload: PlatformLoginRequest, db: Session = Depends(get_platform_db)
+    payload: PlatformLoginRequest,
+    request: Request,
+    db: Session = Depends(get_platform_db),
+) -> PlatformTokenResponse | JSONResponse:
+    wait = _account_wait(request, payload.email)
+    if wait:
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded",
+            headers={"Retry-After": str(wait)},
+        )
+    account = payload.email.strip().lower()[:320]
+    try:
+        over = account_wide_over_limit(
+            request, known_browser.account_name("platform", account)
+        )
+        if over and not known_browser.admitted_over_the_wide_limit(
+            request,
+            scope="platform",
+            account=account,
+            stamp=browser_stamp(db, email=payload.email),
+        ):
+            # A stranger over the account-wide budget: the ordinary refusal, with
+            # the work of one, so the limit is not visible.
+            refuse_unchecked(payload.password)
+            raise UnauthorizedError("Invalid credentials")
+    except AccountAttemptUnavailable as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Rate limiting is unavailable",
+            headers={"Retry-After": "5"},
+        ) from error
+    result = login(
+        db, email=payload.email, password=payload.password, code=payload.code
+    )
+    # Answered, not raised: a raised refusal rolls back the count of wrong codes.
+    if result is None:
+        return JSONResponse({"detail": "Invalid credentials"}, status_code=401)
+    account_attempt_succeeded(request, account)
+    if isinstance(result, StepNeeded):
+        detail = (
+            "second_step_required"
+            if result.enrolled
+            else "second_step_enrolment_required"
+        )
+        return JSONResponse({"detail": detail}, status_code=403)
+    return PlatformTokenResponse(access_token=result[0])
+
+
+@platform_auth_router.post("/renew", response_model=PlatformTokenResponse)
+def platform_renew(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_platform_db),
+    _admin: PlatformAdmin = Depends(require_platform_admin),
 ) -> PlatformTokenResponse:
-    token, _ = login(db, email=payload.email, password=payload.password)
-    return PlatformTokenResponse(access_token=token)
+    renewed = renew(db, token=_bearer_token(authorization) or "")
+    if renewed is None:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    return PlatformTokenResponse(access_token=renewed[0])
 
 
 @platform_auth_router.post("/logout", status_code=204)

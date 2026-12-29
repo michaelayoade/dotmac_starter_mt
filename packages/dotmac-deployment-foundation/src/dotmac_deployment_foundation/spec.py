@@ -48,11 +48,12 @@ import math
 import re
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar, Final
 
+from . import backup_age
 from . import ingress as ingress_contract
 from .database_catalog import (
     DatabaseCatalogCoordinateV1,
@@ -231,6 +232,16 @@ class _Table:
             raise SpecError(f"{name!r} must be {bound}", where=self._child_path(name))
         return raw
 
+    def opt_int(self, name: str, *, minimum: int, maximum: int) -> int | None:
+        if name not in self._data:
+            return None
+        return self.int_(name, minimum=minimum, maximum=maximum)
+
+    def opt_bool(self, name: str) -> bool | None:
+        if name not in self._data:
+            return None
+        return self.bool_(name, default=False)
+
     def bool_(self, name: str, *, default: bool) -> bool:
         raw = self._data.pop(name, default)
         if not isinstance(raw, bool):
@@ -294,6 +305,57 @@ class _Table:
                 "exactly like an enabled one",
                 where=self._path,
             )
+
+
+@dataclass(frozen=True, slots=True)
+class BackupDocument:
+    """The `[backup]` table of one file, and nothing else in it."""
+
+    product: str
+    environment: str
+    datasets: tuple[BackupDataset, ...]
+    source: str
+
+    def dataset(self, code: str) -> BackupDataset:
+        for dataset in self.datasets:
+            if dataset.code == code:
+                return dataset
+        raise SpecError(f"no backup dataset {code!r}", where=self.source)
+
+
+def load_backup(path: str | Path) -> BackupDocument:
+    """Read a file's `[backup]` table. The rest of the file is not judged, so a
+    mistake elsewhere in a product descriptor cannot stop its backup.
+
+    The same loader reads a `backup.toml` that holds only that table, which then
+    names itself with `[backup] name`.
+    """
+    source = str(path)
+    try:
+        document = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise SpecError(f"cannot be read: {type(exc).__name__}", where=source) from None
+    raw = document.get("backup")
+    if not isinstance(raw, Mapping):
+        raise SpecError("has no [backup] table", where=source)
+    require_no_secrets({"backup": raw}, source=source)
+    table = _Table(raw, "backup")
+    named = table.str_("name", default="")
+    product = document.get("product", named)
+    environment = document.get("environment", "")
+    if not isinstance(product, str) or not _CODE.match(product):
+        raise SpecError("needs a product or a [backup] name", where=source)
+    if not isinstance(environment, str) or (
+        environment and not _CODE.match(environment)
+    ):
+        raise SpecError("environment is not a plain name", where=source)
+    datasets = tuple(
+        BackupDataset.parse(item, strict_keys=False)
+        for item in table.tables("datasets")
+    )
+    table.done()
+    _unique([d.code for d in datasets], what="backup dataset code", where=source)
+    return BackupDocument(product, environment, datasets, source)
 
 
 def _unique(values: Sequence[str], *, what: str, where: str) -> None:
@@ -419,6 +481,8 @@ class Security:
     cap_drop: tuple[str, ...]
     tmpfs: tuple[str, ...]
     exceptions: tuple[SecurityException, ...]
+    #: Supplementary group ids: a key folder read by one program only.
+    groups: tuple[str, ...] = ()
 
     @classmethod
     def parse(cls, table: _Table | None, *, where: str) -> Security:
@@ -449,6 +513,9 @@ class Security:
         exceptions = tuple(
             SecurityException.parse(item) for item in table.tables("exceptions")
         )
+        groups = table.str_list("groups", default=())
+        if any(not re.fullmatch(r"[1-9][0-9]{0,9}", g) for g in groups):
+            raise SpecError("groups are numeric ids, never root's", where=where)
         table.done()
         # A relaxed default without a matching declared exception is refused:
         # the exception list is what a reviewer reads, so a relaxation that
@@ -478,6 +545,7 @@ class Security:
             cap_drop=cap_drop,
             tmpfs=tmpfs,
             exceptions=exceptions,
+            groups=groups,
         )
 
     @property
@@ -1230,8 +1298,8 @@ class StaticStrategy:
             raise SpecError(
                 "static='volume' is refused. Static assets belong to the image "
                 "digest; a volume makes them mutable state that a rollback "
-                "cannot restore and a bind mount is how ERP's production host "
-                "came to serve a different tree from its image",
+                "cannot restore, and a bind mount lets a host serve a different "
+                "tree from its image",
                 where=where,
             )
         return cls(
@@ -1412,6 +1480,7 @@ class Ingress:
 
 #: Stable identifiers for `[backup.datasets.capture]` refusals (assert these in
 #: tests; the prose may be improved).
+BACKUP_OFFSITE_RECIPIENTS: Final = "backup.offsite.recipients"
 BACKUP_CAPTURE_MODE: Final = "backup.capture.mode"
 BACKUP_CAPTURE_IMAGE: Final = "backup.capture.image"
 BACKUP_CAPTURE_KIND: Final = "backup.capture.kind"
@@ -1510,6 +1579,196 @@ def _parse_backup_capture(
     )
 
 
+_CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_PG_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+_PG_TABLE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
+_PG_COLUMN = re.compile(r"^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){2}$")
+_PG_SETTING = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
+_MONGO_COLLECTION = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+
+
+@dataclass(frozen=True, slots=True)
+class BackupServer:
+    """One database in a PostgreSQL container, reached over its local socket.
+
+    No password is declared and none is taken: the tools run inside the
+    container with `--no-password`. A server that refuses that fails the run.
+    """
+
+    container: str
+    database: str
+    user: str = "postgres"
+    os_user: str = "postgres"
+    #: Tables that must hold at least one row, at capture and after a restore.
+    not_empty: tuple[str, ...] = ()
+    #: Databases on this server that are left out on purpose: name to reason.
+    not_backed_up: Mapping[str, str] = field(default_factory=dict)
+    #: An app program that says whether the keys at hand open a restored copy.
+    key_check: tuple[str, ...] = ("dotmac-app-key", "check", "worker")
+    #: Login role to the file name its new password is written to on a restore.
+    role_secrets: Mapping[str, str] = field(default_factory=dict)
+    #: Custom (`area.name`) role or database settings that may be captured.
+    #: Any other custom setting may be a secret stored in clear, and refuses.
+    allowed_settings: tuple[str, ...] = ()
+    #: A database this much smaller than in the last good run holds back all
+    #: deletion until someone accepts the change.
+    shrink_percent: int = 50
+    #: `schema.table.column` for every column the app keeps encrypted values in.
+    #: A rehearsal reports any other column it finds one in.
+    encrypted_columns: tuple[str, ...] = ()
+    #: Databases a deploy engine's restore leaves here never stop a backup.
+    #: More of them, or older ones, than this is reported by the health check.
+    kept_max: int = 3
+    kept_days: int = 14
+
+    @classmethod
+    def parse(cls, table: _Table) -> BackupServer:
+        server = cls(
+            container=table.str_("container", pattern=_CONTAINER),
+            database=table.str_("database", pattern=_PG_NAME),
+            user=table.str_("user", default="postgres", pattern=_PG_NAME),
+            os_user=table.str_("os_user", default="postgres", pattern=_PG_NAME),
+            not_empty=table.str_list("not_empty", default=(), pattern=_PG_TABLE),
+            not_backed_up=_text_map(table, "not_backed_up", _PG_NAME),
+            key_check=table.str_list(
+                "key_check", default=("dotmac-app-key", "check", "worker")
+            ),
+            role_secrets=_text_map(table, "role_secrets", _PG_NAME),
+            allowed_settings=table.str_list(
+                "allowed_settings", default=(), pattern=_PG_SETTING
+            ),
+            shrink_percent=table.int_(
+                "shrink_percent", default=50, minimum=1, maximum=100
+            ),
+            kept_max=table.int_("kept_max", default=3, minimum=1, maximum=100),
+            kept_days=table.int_("kept_days", default=14, minimum=1, maximum=365),
+            encrypted_columns=table.str_list(
+                "encrypted_columns", default=(), pattern=_PG_COLUMN
+            ),
+        )
+        table.done()
+        if not server.not_empty:
+            raise SpecError(
+                "name at least one table in not_empty: an emptied database "
+                "otherwise passes",
+                where=table.path,
+            )
+        if any(Path(name).name != name for name in server.role_secrets.values()):
+            raise SpecError("role_secrets names files, not paths", where=table.path)
+        return server
+
+    @classmethod
+    def parse_mongo(cls, table: _Table) -> BackupServer:
+        """A MongoDB server. The whole of it is dumped; `database` names what it
+        is there for. The login is the container's own, read inside it."""
+        server = cls(
+            container=table.str_("container", pattern=_CONTAINER),
+            database=table.str_("database", pattern=_PG_NAME),
+            os_user=table.str_("os_user", default="mongodb", pattern=_PG_NAME),
+            not_empty=table.str_list(
+                "not_empty", default=(), pattern=_MONGO_COLLECTION
+            ),
+            shrink_percent=table.int_(
+                "shrink_percent", default=50, minimum=1, maximum=100
+            ),
+        )
+        table.done()
+        if not server.not_empty:
+            raise SpecError(
+                "name at least one collection in not_empty: an emptied database "
+                "otherwise passes",
+                where=table.path,
+            )
+        return server
+
+
+def _offsite_recipients(
+    table: _Table, offsite: str
+) -> tuple[tuple[str, ...] | None, str | None]:
+    """The declared public keys, or why they cannot be used. The value is never
+    quoted: a secret key pasted here must not reach a log."""
+    raw = table._data.pop("offsite_recipients", None)
+    if raw is None or raw == []:
+        return None, None
+    if not isinstance(raw, list) or not all(
+        isinstance(item, str) and backup_age.RECIPIENT.fullmatch(item) for item in raw
+    ):
+        return None, "offsite_recipients takes a list of age public keys (age1...)"
+    if not offsite or len(set(raw)) != len(raw):
+        return None, "offsite_recipients needs `offsite` and names each key once"
+    return tuple(raw), None
+
+
+def _text_map(table: _Table, name: str, key: re.Pattern[str]) -> dict[str, str]:
+    """An optional table of name to non-empty text."""
+    found = table.table(name, optional=True)
+    if found is None:
+        return {}
+    values: dict[str, str] = {}
+    for entry in list(found._data):
+        if not key.match(entry):
+            raise SpecError(f"{entry!r} is not a valid name", where=found.path)
+        values[entry] = found.str_(entry)
+        if not values[entry].strip():
+            raise SpecError(f"{entry!r} needs a value", where=found.path)
+    found.done()
+    return values
+
+
+def installed_volume(environment: str, code: str) -> str:
+    """The Docker volume that holds a role's volume ``code`` in one installation,
+    where its server names no other."""
+    return f"{environment}_{code}"
+
+
+@dataclass(frozen=True, slots=True)
+class VolumeSource:
+    """A Docker volume of files, read by a container of `image`: `volume` by its
+    own name, or `role_volume`, the code of a volume the roles mount, whose name
+    follows from the environment (`of`)."""
+
+    volume: str
+    image: str
+    #: Fewer files than this share of the last run holds back all deletion.
+    shrink_percent: int = 50
+    #: The files module's storage code whose bytes this volume holds. A database
+    #: run counts those files as backed up only while this dataset has a current
+    #: run without a hold.
+    storage_code: str | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    role_volume: str | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+
+    def of(self, environment: str) -> VolumeSource:
+        """The same in one installation, by its Docker name."""
+        if self.role_volume is None:
+            return self
+        name = installed_volume(environment, self.role_volume)
+        return replace(self, volume=name, role_volume=None)
+
+    @classmethod
+    def parse(cls, table: _Table) -> VolumeSource:
+        role_volume = table.str_("role_volume", default="", pattern=_CODE) or None
+        source = cls(
+            volume="" if role_volume else table.str_("volume", pattern=_CONTAINER),
+            role_volume=role_volume,
+            image=table.str_("image"),
+            shrink_percent=table.int_(
+                "shrink_percent", default=50, minimum=1, maximum=100
+            ),
+            storage_code=table.str_("storage_code", default="") or None,
+        )
+        if source_code := source.storage_code:
+            if not re.fullmatch(r"[a-z][a-z0-9_-]{1,31}", source_code):
+                raise SpecError("storage_code is not a storage code", where=table.path)
+        table.done()
+        if source.image.startswith("-"):
+            raise SpecError("image is not a reference", where=table.path)
+        return source
+
+
 @dataclass(frozen=True, slots=True)
 class BackupDataset:
     """One thing that is backed up, and the proof it can come back.
@@ -1557,8 +1816,49 @@ class BackupDataset:
     capture: BackupCapture | None = field(
         default=None, metadata={"canonical_omit_when_none": True}
     )
+    #: Where the foundation's own capture takes this dataset from.
+    server: BackupServer | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    #: Where the files of a `volume` dataset are.
+    volume: VolumeSource | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    #: `age` PUBLIC keys the copy at the second place is encrypted for. Without
+    #: one nothing is copied there.
+    offsite_recipients: tuple[str, ...] | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    #: Why the declared keys cannot be used; set only by the nightly reader.
+    offsite_recipients_fault: str | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    #: How old the last proof that the off-site copy OPENS may be. Unset is 90.
+    offsite_proof_max_age_days: int | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    #: Newest runs kept whatever their age. `retention_days` is the other
+    #: bound, and a run is removable only when it is beyond both.
+    keep_last: int | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    #: False leaves this dataset out of the deploy's backup step. Unset is True.
+    before_deploy: bool | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
+    #: True: files the database records in storage no run of ours holds are left
+    #: to their provider, and the run is not held for them. Unset is False. In a
+    #: production environment it lifts nothing.
+    outside_files_kept_by_provider: bool | None = field(
+        default=None, metadata={"canonical_omit_when_none": True}
+    )
 
-    KINDS: ClassVar[tuple[str, ...]] = ("postgres", "object_store", "volume")
+    KINDS: ClassVar[tuple[str, ...]] = (
+        "postgres",
+        "mongodb",
+        "object_store",
+        "volume",
+    )
     CHECKSUMS: ClassVar[tuple[str, ...]] = ("sha256", "sha512")
     ENCRYPTIONS: ClassVar[tuple[str, ...]] = ("age", "gpg", "none")
     #: The four privilege verifications are NOT new vocabulary. `recovery.py`
@@ -1596,17 +1896,44 @@ class BackupDataset:
             product=product, dataset=self.code, lineage=self.lineage
         )
 
+    @property
+    def offsite_proof_days(self) -> int:
+        return self.offsite_proof_max_age_days or 90
+
     @classmethod
-    def parse(cls, table: _Table) -> BackupDataset:
+    def parse(cls, table: _Table, *, strict_keys: bool = True) -> BackupDataset:
+        """`strict_keys` is validation at deploy: a bad recipient refuses the
+        file. The nightly reader passes False, so that only the copy stops."""
         code = table.str_("code", pattern=_CODE)
         kind = table.str_("kind")
         if kind not in cls.KINDS:
             raise SpecError(f"kind must be one of {cls.KINDS}", where=table.path)
-        material = table.str_("material", pattern=_MATERIAL_NAME)
+        server_table = table.table("server", optional=True)
+        files_table = table.table("files", optional=True)
+        # A declared server or volume takes no credential, so names no material.
+        material = table.str_(
+            "material",
+            default="" if server_table is not None or files_table is not None else None,
+            pattern=_MATERIAL_NAME,
+        )
+        keep_last = table.opt_int("keep_last", minimum=1, maximum=1000)
+        before_deploy = table.opt_bool("before_deploy")
+        kept_outside = table.opt_bool("outside_files_kept_by_provider")
+        if kept_outside is not None and kind != "postgres":
+            raise SpecError(
+                "outside_files_kept_by_provider is for a postgres dataset",
+                where=table.path,
+            )
         retention_days = table.int_("retention_days", minimum=1, maximum=3650)
         checksum = table.str_("checksum", default="sha256")
         encryption = table.str_("encryption", default="none")
         offsite = table.str_("offsite", default="")
+        recipients, fault = _offsite_recipients(table, offsite)
+        if fault and strict_keys:
+            raise SpecError(fault, where=table.path, code=BACKUP_OFFSITE_RECIPIENTS)
+        offsite_proof = table.opt_int(
+            "offsite_proof_max_age_days", minimum=1, maximum=365
+        )
         restore_proof = table.int_(
             "restore_proof_max_age_days", default=30, minimum=1, maximum=365
         )
@@ -1701,9 +2028,9 @@ class BackupDataset:
                     where=table.path,
                     code=UNPERFORMABLE_VERIFICATION,
                 )
-        if kind == "postgres" and "schema" not in verify:
+        if kind in ("postgres", "mongodb") and "schema" not in verify:
             raise SpecError(
-                "a postgres dataset must verify 'schema'; a restore that produces "
+                f"a {kind} dataset must verify 'schema'; a restore that produces "
                 "an empty database succeeds against every other check",
                 where=table.path,
             )
@@ -1716,14 +2043,59 @@ class BackupDataset:
                 offsite=offsite,
                 has_executor=executor is not None,
             )
+        volume = None
+        if files_table is not None:
+            if (
+                kind != "volume"
+                or executor is not None
+                or capture is not None
+                or server_table is not None
+                or encryption != "none"
+            ):
+                raise SpecError(
+                    "a [files] table is for a locally executed volume dataset "
+                    "with no [server] or [capture] table and encryption = 'none'",
+                    where=table.path,
+                )
+            volume = VolumeSource.parse(files_table)
+        server: BackupServer | None = None
+        if server_table is not None:
+            if (
+                kind not in ("postgres", "mongodb")
+                or executor is not None
+                or capture is not None
+                or encryption != "none"
+            ):
+                raise SpecError(
+                    "a [server] table is for a locally executed postgres or mongodb "
+                    "dataset with no [capture] table and encryption = 'none'",
+                    where=table.path,
+                )
+            server = (
+                BackupServer.parse_mongo(server_table)
+                if kind == "mongodb"
+                else BackupServer.parse(server_table)
+            )
+        elif kind == "mongodb" and executor is None:
+            raise SpecError(
+                "a mongodb dataset needs a [server] table", where=table.path
+            )
         return cls(
             code=code,
             kind=kind,
             material=material,
+            server=server,
+            volume=volume,
+            keep_last=keep_last,
+            before_deploy=before_deploy,
+            outside_files_kept_by_provider=kept_outside,
             retention_days=retention_days,
             checksum=checksum,
             encryption=encryption,
             offsite=offsite,
+            offsite_recipients=recipients,
+            offsite_recipients_fault=fault,
+            offsite_proof_max_age_days=offsite_proof,
             restore_proof_max_age_days=restore_proof,
             expected_backup_interval_seconds=interval,
             verify=verify,
@@ -3404,6 +3776,15 @@ class ProductDeploymentSpec:
                 BackupDataset.parse(item) for item in backup_table.tables("datasets")
             )
             backup_table.done()
+            mounted = {volume.name for role in roles for volume in role.volumes}
+            for dataset in backup_datasets:
+                held = dataset.volume.role_volume if dataset.volume else None
+                if held is not None and held not in mounted:
+                    raise SpecError(
+                        f"no role mounts the volume {held!r} of dataset "
+                        f"{dataset.code!r}",
+                        where=source,
+                    )
 
         database = DatabaseContract.parse(
             root.table("database", optional=True), descriptor_schema=str(declared)

@@ -169,7 +169,25 @@ def apply_licence(
 
     source = f"licence:{document.licence_id}"
     new_codes = {grant.code for grant in document.capabilities}
+    # A licence only adds: what is held by default or by an operator keeps its
+    # own source, so taking the licence back leaves it as it was.
+    # The licence's limits for such a code are therefore not kept; nothing
+    # reads a limit today.
+    held = set(
+        db.scalars(
+            sa.select(TenantEntitlementGrant.capability_code).where(
+                TenantEntitlementGrant.tenant_id == tenant_id,
+                TenantEntitlementGrant.granted.is_(True),
+                sa.or_(
+                    TenantEntitlementGrant.source.is_(None),
+                    TenantEntitlementGrant.source.not_like("licence:%"),
+                ),
+            )
+        )
+    )
     for grant in document.capabilities:
+        if grant.code in held:
+            continue
         grant_entitlement(
             db,
             tenant_id=tenant_id,

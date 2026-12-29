@@ -1,0 +1,8 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/actions.html" import confirm_dialog %}
+{% block admin_content %}
+{% call page_frame(page_title) %}
+{{ confirm_dialog(action, words, csrf_token, subject, count, count_text, record_ids, dialog_id, page=true, cancel_href=cancel_href, target_text=target_text) }}
+{% endcall %}
+{% endblock %}

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-surveys"
-version = "0.2.0a1"
+version = "0.2.0a2"
 description = "Dotmac Surveys — tenant-scoped feedback definitions, invitations, responses, and aggregate evidence"
 authors = ["DotMac"]
 readme = "README.md"
@@ -30,8 +30,21 @@ decimal-core = true
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+dotmac-forms = ">=0.1.0a1"
+dotmac-ui = ">=0.1.0a10"
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+dotmac-party = { version = ">=0.1.0a2", optional = true }
+dotmac-template-studio = { version = ">=0.1.0a1", optional = true }
+dotmac-ticketing = { version = ">=0.1.0a5", optional = true }
+dotmac-work-orders = { version = ">=0.1.0a1", optional = true }
+
+[tool.poetry.extras]
+surveys_tickets = ["dotmac-customers", "dotmac-ticketing"]
+surveys_party = ["dotmac-party"]
+surveys_groups = ["dotmac-template-studio"]
+surveys_visits = ["dotmac-work-orders"]
 
 [build-system]
 requires = ["poetry-core==2.2.1", "maturin==1.14.1"]

@@ -17,6 +17,10 @@ from dotmac_kernel.cache import MemoryCache
 from dotmac_kernel.setting_scopes import SettingScope
 from dotmac_kernel.settings_models import SettingDomain, SettingValueType
 
+from tests.ui_branding_spec import ui_branding_spec  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("ui_branding_spec")
+
 
 def _scope(tenant_id):
     """Scope for a tenant id, or the platform scope for None."""
@@ -80,13 +84,13 @@ def test_the_prefix_covers_every_scope_for_one_setting():
 
 
 def test_a_resolved_value_is_cached_and_served(db, _store):
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 30, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=None)
     assert (
-        sr.resolve_value(db, SettingDomain.audit, "retention_days", tenant_id=None)
+        sr.resolve_value(db, SettingDomain.audit, "bulk_row_limit", tenant_id=None)
         == 30
     )
     assert _store.get(
-        sc.setting_cache_key("audit", "retention_days", scope=SettingScope.platform())
+        sc.setting_cache_key("audit", "bulk_row_limit", scope=SettingScope.platform())
     ) == (
         30,
         "platform",
@@ -98,13 +102,13 @@ def test_a_cached_none_is_not_re_resolved_forever(db, _store):
     every such read hit the database on every request."""
     sc.store_resolved(
         "audit",
-        "retention_days",
+        "bulk_row_limit",
         scope=SettingScope.platform(),
         value=None,
         source="default",
         is_secret=False,
     )
-    assert sc.cached("audit", "retention_days", scope=SettingScope.platform()) == (
+    assert sc.cached("audit", "bulk_row_limit", scope=SettingScope.platform()) == (
         None,
         "default",
     )
@@ -170,7 +174,7 @@ def test_a_tenant_write_drops_only_that_tenants_entry(db, _store, tenant_row):
     other = uuid4()
     sc.store_resolved(
         "audit",
-        "retention_days",
+        "bulk_row_limit",
         scope=SettingScope.tenant(tenant_row.id),
         value=1,
         source="tenant",
@@ -178,7 +182,7 @@ def test_a_tenant_write_drops_only_that_tenants_entry(db, _store, tenant_row):
     )
     sc.store_resolved(
         "audit",
-        "retention_days",
+        "bulk_row_limit",
         scope=SettingScope.tenant(other),
         value=2,
         source="tenant",
@@ -186,7 +190,7 @@ def test_a_tenant_write_drops_only_that_tenants_entry(db, _store, tenant_row):
     )
     sc.store_resolved(
         "audit",
-        "retention_days",
+        "bulk_row_limit",
         scope=SettingScope.platform(),
         value=3,
         source="platform",
@@ -196,20 +200,20 @@ def test_a_tenant_write_drops_only_that_tenants_entry(db, _store, tenant_row):
     sr.upsert_by_key(
         db,
         SettingDomain.audit,
-        "retention_days",
+        "bulk_row_limit",
         99,
         scope=SettingScope.tenant(tenant_row.id),
     )
 
     assert (
-        sc.cached("audit", "retention_days", scope=SettingScope.tenant(tenant_row.id))
+        sc.cached("audit", "bulk_row_limit", scope=SettingScope.tenant(tenant_row.id))
         is sc.MISS
     )
-    assert sc.cached("audit", "retention_days", scope=SettingScope.tenant(other)) == (
+    assert sc.cached("audit", "bulk_row_limit", scope=SettingScope.tenant(other)) == (
         2,
         "tenant",
     )
-    assert sc.cached("audit", "retention_days", scope=SettingScope.platform()) == (
+    assert sc.cached("audit", "bulk_row_limit", scope=SettingScope.platform()) == (
         3,
         "platform",
     )
@@ -221,17 +225,17 @@ def test_a_platform_write_drops_every_tenants_entry(db, _store):
     for tenant_id, value in ((TENANT_A, 1), (TENANT_B, 2), (None, 3)):
         sc.store_resolved(
             "audit",
-            "retention_days",
+            "bulk_row_limit",
             scope=_scope(tenant_id),
             value=value,
             source="platform",
             is_secret=False,
         )
 
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 99, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 99, tenant_id=None)
 
     for tenant_id in (TENANT_A, TENANT_B, None):
-        assert sc.cached("audit", "retention_days", scope=_scope(tenant_id)) is sc.MISS
+        assert sc.cached("audit", "bulk_row_limit", scope=_scope(tenant_id)) is sc.MISS
 
 
 def test_invalidation_does_not_touch_a_different_setting(db, _store):
@@ -243,7 +247,7 @@ def test_invalidation_does_not_touch_a_different_setting(db, _store):
         source="platform",
         is_secret=False,
     )
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 99, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 99, tenant_id=None)
     assert sc.cached(
         "custom_fields", "max_per_entity", scope=SettingScope.platform()
     ) == (
@@ -254,14 +258,14 @@ def test_invalidation_does_not_touch_a_different_setting(db, _store):
 
 def test_a_write_makes_the_next_read_see_it(db, _store):
     """End to end: the read-through and the invalidation agree."""
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 30, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=None)
     assert (
-        sr.resolve_value(db, SettingDomain.audit, "retention_days", tenant_id=None)
+        sr.resolve_value(db, SettingDomain.audit, "bulk_row_limit", tenant_id=None)
         == 30
     )
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 90, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 90, tenant_id=None)
     assert (
-        sr.resolve_value(db, SettingDomain.audit, "retention_days", tenant_id=None)
+        sr.resolve_value(db, SettingDomain.audit, "bulk_row_limit", tenant_id=None)
         == 90
     )
 
@@ -272,12 +276,12 @@ def test_a_write_makes_the_next_read_see_it(db, _store):
 def test_no_store_means_no_caching(db):
     """A cache's absence must not change what anything resolves."""
     sc.install_settings_cache(None)
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 30, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=None)
     assert (
-        sc.cached("audit", "retention_days", scope=SettingScope.platform()) is sc.MISS
+        sc.cached("audit", "bulk_row_limit", scope=SettingScope.platform()) is sc.MISS
     )
     assert (
-        sr.resolve_value(db, SettingDomain.audit, "retention_days", tenant_id=None)
+        sr.resolve_value(db, SettingDomain.audit, "bulk_row_limit", tenant_id=None)
         == 30
     )
-    assert sc.invalidate("audit", "retention_days", scope=SettingScope.platform()) == 0
+    assert sc.invalidate("audit", "bulk_row_limit", scope=SettingScope.platform()) == 0

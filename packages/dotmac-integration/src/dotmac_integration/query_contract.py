@@ -17,9 +17,12 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
+
+from dotmac_kernel.monitoring.outbound import record_outbound_call
 
 from dotmac_integration.admission import (
     AdmissionDecision,
@@ -31,14 +34,25 @@ from dotmac_integration.capability_registry import (
     CapabilityRegistry,
     require_declared_for_binding,
 )
+from dotmac_integration.device_list import NotListed, require_listed
 from dotmac_integration.discovery import ConnectorRegistry
-from dotmac_integration.models import (
-    CapabilityBinding,
-    ConnectorConfigRevision,
-    ConnectorInstallation,
+from dotmac_integration.planes import (
+    PLATFORM,
+    bindings,
+    installations,
+    revisions,
+    scope_of,
 )
 from dotmac_integration.policy import DEFAULT_POLICY, ExecutionPolicy
+from dotmac_integration.sealed_store import (
+    NOTHING_SEALED,
+    SealedSecrets,
+    SecretNotStored,
+    sealed_for,
+)
+from dotmac_integration.secret_refs import SecretValueError
 from dotmac_integration.spi import (
+    NETWORK_TARGETS_CONFIG_KEY,
     ConnectorMode,
     ConnectorPlugin,
     QueryRequest,
@@ -140,6 +154,7 @@ class PreparedQuery:
     config: Mapping[str, object]
     secret_refs: Mapping[str, object]
     config_revision_id: UUID | None
+    sealed: SealedSecrets = NOTHING_SEALED
 
     def __post_init__(self) -> None:
         for name in ("payload", "config", "secret_refs"):
@@ -158,15 +173,19 @@ def prepare_query(
     registry: ConnectorRegistry,
     capability_registry: CapabilityRegistry,
     runtime_policy: ExecutionPolicy = DEFAULT_POLICY,
+    tenant_id: UUID = PLATFORM,
 ) -> PreparedQuery:
-    """Resolve and pin one enabled REQUEST binding without provider I/O."""
+    """Resolve and pin one enabled REQUEST binding without provider I/O.
+
+    ``tenant_id`` says whose connection: an organisation's, or the platform's.
+    """
 
     runtime_admission = admit_runtime(runtime_policy)
     if not runtime_admission.admitted:
         raise QueryNotAdmitted(runtime_admission)
 
-    binding = db.get(CapabilityBinding, capability_binding_id)
-    if binding is None:
+    binding = db.get(bindings(tenant_id), capability_binding_id)
+    if binding is None or scope_of(binding) != tenant_id:
         raise QueryPreparationError(
             f"capability binding {capability_binding_id} was not found"
         )
@@ -175,7 +194,7 @@ def prepare_query(
             f"binding {binding.id} is {binding.state!r}, not enabled"
         )
 
-    installation = db.get(ConnectorInstallation, binding.installation_id)
+    installation = db.get(installations(tenant_id), binding.installation_id)
     if installation is None:
         raise QueryPreparationError(f"binding {binding.id} has no installation")
     installation_admission = admit_installation(db, installation, policy=runtime_policy)
@@ -213,20 +232,31 @@ def prepare_query(
             f"{binding.capability_id!r}: {type(exc).__name__}"
         ) from None
 
+    try:
+        require_listed(db, tenant_id, installation.name, payload)
+    except NotListed as exc:
+        raise QueryPreparationError(str(exc)) from None
+
     revision = (
-        db.get(ConnectorConfigRevision, installation.current_config_revision_id)
+        db.get(revisions(tenant_id), installation.current_config_revision_id)
         if installation.current_config_revision_id
         else None
     )
+    config = dict((revision.config_json if revision else {}) or {})
+    # Engine-owned: a configuration never supplies its own targets.
+    config.pop(NETWORK_TARGETS_CONFIG_KEY, None)
+    if revision is not None and revision.network_targets_json:
+        config[NETWORK_TARGETS_CONFIG_KEY] = deepcopy(revision.network_targets_json)
     return PreparedQuery(
         installation_id=installation.id,
         binding_id=binding.id,
         connector_key=installation.connector_key,
         capability_id=binding.capability_id,
         payload=dict(payload),
-        config=dict((revision.config_json if revision else {}) or {}),
+        config=config,
         secret_refs=dict((revision.secret_refs if revision else {}) or {}),
         config_revision_id=revision.id if revision else None,
+        sealed=sealed_for(db, installation, revision),
     )
 
 
@@ -246,6 +276,18 @@ def _handler_for(plugin: ConnectorPlugin, capability_id: str) -> RequestHandler:
             "the request factory returned a handler of the wrong shape"
         )
     return handler
+
+
+def _declared_only(
+    plugin: object, capability_id: str, result: QueryResult
+) -> QueryResult:
+    """Keep only the answer fields a connector declares for this read. A read it
+    declares nothing for is kept as its contract validated it."""
+    declared = (getattr(plugin, "answer_fields", None) or {}).get(capability_id)
+    if declared is None:
+        return result
+    kept = {k: v for k, v in (result.observation or {}).items() if k in declared}
+    return QueryResult(result.status, kept)
 
 
 def execute_query(
@@ -273,10 +315,18 @@ def execute_query(
     handler = _handler_for(plugin, request.capability_id)
     retryable = frozenset({QueryStatus.PROVIDER_UNAVAILABLE, QueryStatus.TIMEOUT})
     for attempts_made in range(1, policy.max_attempts + 1):
+        started = time.perf_counter()
         try:
             result = handler.query(request)
+            answered = (
+                result.status.value if isinstance(result, QueryResult) else "invalid"
+            )
         except Exception:
             result = QueryResult(status=QueryStatus.PROVIDER_UNAVAILABLE)
+            answered = "raised"
+        record_outbound_call(
+            plugin.manifest.connector_key, answered, time.perf_counter() - started
+        )
 
         if not isinstance(result, QueryResult):
             return QueryResult(status=QueryStatus.MALFORMED_PROVIDER_RESPONSE)
@@ -285,7 +335,7 @@ def execute_query(
                 contract.require_observation(_plain_query_value(result.observation))
             except CapabilityPayloadRejected:
                 return QueryResult(status=QueryStatus.MALFORMED_PROVIDER_RESPONSE)
-            return result
+            return _declared_only(plugin, request.capability_id, result)
         if result.status not in retryable or attempts_made >= policy.max_attempts:
             return result
         sleeper(policy.retry_delay_seconds(attempts_made))
@@ -298,7 +348,6 @@ def execute_prepared_query(
     *,
     registry: ConnectorRegistry,
     capability_registry: CapabilityRegistry,
-    resolve_secrets: Callable[[Mapping[str, object]], Mapping[str, object]],
     policy: QueryExecutionPolicy = DEFAULT_QUERY_EXECUTION_POLICY,
     sleeper: Callable[[float], object] = time.sleep,
 ) -> QueryResult:
@@ -311,11 +360,12 @@ def execute_prepared_query(
         return QueryResult(status=QueryStatus.INVALID_QUERY)
 
     try:
-        secrets = resolve_secrets(prepared.secret_refs)
+        secrets = prepared.sealed.open(prepared.secret_refs)
+    except (SecretValueError, SecretNotStored) as exc:  # names only
+        raise QueryInvocationError(str(exc)) from None
     except Exception as exc:
         raise QueryInvocationError(
-            "the query secret resolver raised "
-            f"{type(exc).__name__}; deployment logs carry the detail"
+            f"the query secrets could not be opened: {type(exc).__name__}"
         ) from None
     request = QueryRequest(
         installation_id=prepared.installation_id,

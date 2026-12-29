@@ -1,0 +1,15 @@
+{# Past exports. Context: words, rows, everyones (None without the permission), back_url, refresh_url. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+
+{% block admin_content %}
+{% call page_frame(words.past_exports, back_href=back_url, back_label=words.back, actions=[{"label": words.refresh, "href": refresh_url, "variant": "secondary"}]) %}
+{% with shown=rows, label=words.past_exports, by=false %}{% include "reporting/admin/reporting/_export_table.html" %}{% endwith %}
+{% if everyones is not none %}
+{% call record_panel(words.all_exports) %}
+{% with shown=everyones, label=words.all_exports, by=true %}{% include "reporting/admin/reporting/_export_table.html" %}{% endwith %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endblock %}

@@ -448,6 +448,12 @@ def build_plan(
                     "signed RecoveryReceipt.v1 before any DDL."
                 )
                 continue
+            if dataset.before_deploy is False:
+                notes.append(
+                    f"Dataset {dataset.code!r} declares before_deploy = false, so "
+                    "this deployment takes no backup of it."
+                )
+                continue
             steps.append(
                 Step(
                     StepKind.BACKUP,

@@ -181,3 +181,22 @@ Three things were taken:
 matrix, each control observed failing; the role-DDL structural guard with its
 sensitivity proof *and* a proof that it does not read its own documentation.
 `AGENTS.md` rule 43.
+
+## Amendment (2026-12-22): a rehearsed backup set may be restorable
+
+**Status: accepted by the owner, 2026-12-22.** It widens the rule that only a
+thirteen-part recovery bundle may be `RESTORABLE` or `PROVED`.
+
+The foundation's own capture takes, per database: cluster globals without
+password material, a custom-format dump, a catalogue of roles and rights, and a
+manifest with their checksums. A rehearsal restores that set into a throwaway
+server without a network, stops on the first error, and compares the restored
+catalogue with the captured one.
+
+Decided:
+
+1. Such a set MAY reach `RESTORABLE`, only after a clean rehearsal of it.
+2. It NEVER reaches `PROVED`. That level stays with the recovery bundle.
+3. Retention always keeps the newest `RESTORABLE` set.
+4. A set whose stored secrets cannot be opened with a separately kept main key
+   does not become `RESTORABLE`.

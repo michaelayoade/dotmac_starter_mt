@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-service-changes"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Durable customer service-change requests and cross-domain checkpoints"
 authors = ["DotMac"]
 readme = "README.md"
@@ -12,7 +12,17 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a91"
+dotmac-customers = ">=0.1.0a5"
 sqlalchemy = "^2.0"
+dotmac-money-flows = { version = ">=0.1.0a1", optional = true }
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+dotmac-sales = { version = ">=0.1.0a2", optional = true }
+
+[tool.poetry.extras]
+fee = ["dotmac-money-flows"]
+notices = ["dotmac-template-studio"]
+service_changes_coverage = ["dotmac-sales"]
+
 [build-system]
 requires = ["poetry-core"]
 build-backend = "poetry.core.masonry.api"

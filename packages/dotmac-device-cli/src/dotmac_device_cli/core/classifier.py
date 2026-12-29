@@ -25,6 +25,7 @@ MARKER_PRIORITY = (
     "insufficient_privilege",
     "board_type_error",
     "ont_absent",
+    "list_empty",
     "parameter_error",
     "unknown_command",
     "unrecognized_response",
@@ -34,6 +35,7 @@ MARKER_PRIORITY = (
 class Kind(str, Enum):
     DATA = "data"
     ABSENT = "absent"
+    EMPTY = "empty"  # the device said, itself, that the list has nothing
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +54,11 @@ def clean_text(raw: str, profile: Profile) -> str:
     return text
 
 
+def echoes(line: str, command: str) -> bool:
+    """The device's echo of ``command``, which some print with the spaces gone."""
+    return command in line or command.replace(" ", "") in line.replace(" ", "")
+
+
 def _split(text: str, command: str) -> tuple[str, bool]:
     lines = text.split("\n")
     while lines and not lines[-1].strip():
@@ -60,7 +67,7 @@ def _split(text: str, command: str) -> tuple[str, bool]:
         lines.pop()
     first = next((i for i, ln in enumerate(lines) if ln.strip()), None)
     echo_ok = False
-    if first is not None and command and command in lines[first]:
+    if first is not None and command and echoes(lines[first], command):
         echo_ok = True
         lines.pop(first)
     return "\n".join(lines).strip("\n"), echo_ok
@@ -81,6 +88,8 @@ def classify_response(
             continue
         if marker_id == "ont_absent":
             return Ok(Classified(Kind.ABSENT, body, echo_ok), evidence)
+        if marker_id == "list_empty":
+            return Ok(Classified(Kind.EMPTY, body, echo_ok), evidence)
         line = match.group(0).strip().splitlines()[-1][:120]
         return Unreadable(Reason(marker_id), f"{line}{flag}", evidence)
     if flag:

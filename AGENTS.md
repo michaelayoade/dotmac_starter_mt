@@ -90,10 +90,10 @@ specifics) points here and must never fork these rules.
     dynamically by `tests/test_rls_catalog.py` plus the per-feature
     isolation canaries — Postgres only (`make test-db-up &&
     make test-integration`); SQLite cannot enforce RLS.
-12. **Manifest declarations are unique, referenced, and consumed.** NINE
+12. **Manifest declarations are unique, referenced, and consumed.** TEN
     vocabularies work this way — permissions, capabilities, audit actions,
     outbox event types, feature flags, setting domains, provisioning
-    participants, charge models and obligation sources — and every later
+    participants, charge models, obligation sources and status vocabularies — and every later
     vocabulary whose members belong to modules must be another declaration
     registry, never an enum or a fixed list. ADR-0008 is a FLEET-WIDE standard:
     it binds every Dotmac
@@ -109,7 +109,10 @@ specifics) points here and must never fork these rules.
     a CHECK constraint would re-close the list and cost a kernel migration
     per consuming product. Orphan allowlists are EMPTY and may only shrink.
     (`tests/architecture/test_manifest_declarations.py`;
-    `tests/unit/test_permissions.py`, `tests/unit/test_audit_actions.py`)
+    `tests/unit/test_permissions.py`, `tests/unit/test_audit_actions.py`;
+    status vocabularies also `tests/architecture/test_status_rendering.py` and
+    `tests/architecture/test_route_titles.py`, both disclosed heuristic
+    ratchets)
 13. **Migration discipline.** Migrations run as `app_admin`
     (`MIGRATION_DATABASE_URL`), never on container boot — the Dockerfile
     `CMD` only runs `uvicorn`; `scripts/deploy.sh` is the only place
@@ -454,24 +457,25 @@ specifics) points here and must never fork these rules.
     reads another app's database, tables, ORM models or filesystem. An
     installable module is also independent, but is composed LOCALLY: each app
     pins its own copy, runs its own lineage and owns its own rows; the module
-    imports neither its assembly nor a sibling module. Shared execution paths
+    never imports its assembly, and imports another module only DOWNWARD, only
+    as a NAMED edge and only through its public names (ADR-0024 § 16). Shared execution paths
     contain no product/provider branches or mode flags. Products declare only
     provider-neutral domain ports and capability versions; provider identity,
-    wire mappings, endpoints and secret references stay in Integrator connector
-    plugins. Outbound synchronization leaves through a durable outbox after the
+    wire mappings, endpoints and secret handling stay in connector plugins and
+    the integration module. Outbound synchronization leaves through a durable outbox after the
     local transaction. Configuration binds a transport capability, never the
-    business owner. The independently deployed Dotmac Integrator is the sole
-    EXTERNAL connector control plane, but deployment is not code location:
-    Starter's stateful `dotmac-integration` module owns the registry,
-    installations, bindings, secret references, inbox/outbox, retries,
-    checkpoints, health, repair and its `mod_*` lineage; the separate
-    `dotmac_integrator` repository is a thin assembly that pins kernel, that
-    module and connector distributions and runs them. It never implements a
-    second engine. Products do not each compose the module, and they carry no
-    provider clients,
-    provider credentials, provider webhook verification, connector schedules,
-    checkpoints or delivery retry engines. Products expose typed domain ports;
-    Integrator owns transport evidence and never writes product domain tables.
+    business owner. Starter's stateful `dotmac-integration` module is the sole
+    EXTERNAL connector control plane: it owns the registry, installations,
+    bindings, sealed secrets, inbox/outbox, retries, checkpoints, health, repair
+    and its `mod_*` lineage. An application composes it, with the connectors it
+    needs, as ordinary modules in its own database (ADR-0024 § 17); running it
+    as a separate program is a deployment choice with the same engine. External
+    calls run only in tasks on the application's one runner, never in a web
+    request. Products carry no provider clients, provider webhook verification,
+    connector schedules, checkpoints or delivery retry engines of their own.
+    Products expose typed domain ports; the module owns transport evidence and
+    never writes product domain tables. One provider account belongs to exactly
+    one application.
     External systems are independently released connector PLUGINS discovered
     from package metadata through one versioned SPI; the `dotmac-integration`
     module and thin assembly have no provider enum/import list/conditional.
@@ -506,7 +510,8 @@ specifics) points here and must never fork these rules.
     `tests/unit/test_integration_capability_contract_gate.py`,
     `tests/architecture/test_capability_contract_divergence.py`)
     (ADR-0024; import-linter contracts `Modules must not import the assembly`
-    and `Modules are independent of each other`; ADR-0010/0014)
+    `Modules are independent of each other` and `Modules import downward only`;
+    `tests/architecture/test_module_edges.py`; ADR-0010/0014)
 
     **Outbound clauses added 2026-08-24, corrected the same day, and extended
     the same day with *(i)*–*(k)* and then *(l)*–*(o)* — REVIEW DISCIPLINE, not

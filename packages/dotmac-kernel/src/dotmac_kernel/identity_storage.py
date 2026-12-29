@@ -11,11 +11,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import Table, delete, func, select
+from sqlalchemy import Table, delete, func, insert, or_, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -29,11 +29,16 @@ from dotmac_kernel.models import (
     Party,
     PartyPerson,
     PartyRoleGrant,
+    PartyRoleGrantHistory,
     PartyType,
     Role,
     Tenant,
     UserCredential,
 )
+from dotmac_kernel.tenancy import refuse_second_organisation
+from dotmac_kernel.write_rules import never_deleted
+
+never_deleted("party_role_grant_history", "who held a role is evidence")
 
 __all__ = (
     "NewTenantValues",
@@ -55,6 +60,7 @@ __all__ = (
     "provision_missing_roles",
     "ensure_grant",
     "delete_person",
+    "end_grants",
     "remove_grants",
     "revoke_party_sessions",
 )
@@ -351,14 +357,56 @@ def ensure_grant(
     return _grant(row)
 
 
+#: Entries about a person that are only their coming and going.
+_NOT_HISTORY = (".create", ".created", ".delete", ".deleted")
+
+
+def _refuse_a_person_with_a_past(db: Session, tenant_id: UUID, party_id: UUID) -> None:
+    """Only a record nothing points at and that has no history is deleted: the
+    person never acted, and nothing but their making is written about them."""
+    from dotmac_kernel._in_use import used_by
+    from dotmac_kernel.audit import AuditEvent
+    from dotmac_kernel.exceptions import ConflictError
+
+    table = cast(Table, Party.__table__)
+    past = bool(used_by(db, tenant_id, {table: [party_id]}))
+    if not past:
+        past = any(
+            acted or not action.endswith(_NOT_HISTORY)
+            for acted, action in db.execute(
+                select(
+                    or_(
+                        AuditEvent.actor_party_id == party_id,
+                        AuditEvent.actor_id == str(party_id),
+                    ),
+                    AuditEvent.action,
+                )
+                .where(
+                    AuditEvent.tenant_id == tenant_id,
+                    or_(
+                        AuditEvent.actor_party_id == party_id,
+                        AuditEvent.actor_id == str(party_id),
+                        AuditEvent.entity_id == str(party_id),
+                    ),
+                )
+                .distinct()
+            )
+        )
+    if past:
+        raise ConflictError(
+            "This person is in use or has history: close instead.", code="used"
+        )
+
+
 def delete_person(db: Session, *, tenant_id: UUID, party_id: UUID) -> None:
     """Delete the bound Party only; caller owns locks, audit, proof and rollback.
 
-    Incoming owner FKs perform their own retention/cascade policy. In particular
-    this primitive cannot qualify populated external-binding/session ordering.
+    Refused (`ConflictError`, "close instead") for a person anything points at or
+    with history; only their one-to-one parts go with them.
     """
     from sqlalchemy import delete
 
+    _refuse_a_person_with_a_past(db, tenant_id, party_id)
     result = None
     try:
         # A DELETE without RETURNING produces a zero-column CursorResult.
@@ -400,6 +448,7 @@ class TenantFact:
 
 def create_tenant(db: Session, *, values: NewTenantValues) -> TenantFact:
     """Canonical constructor only; caller owns actual offline bootstrap authority."""
+    refuse_second_organisation(db)
     row = Tenant(
         id=values.id,
         slug=values.slug,
@@ -413,12 +462,79 @@ def create_tenant(db: Session, *, values: NewTenantValues) -> TenantFact:
     return TenantFact(row.id, row.slug, row.name, row.is_active)
 
 
+def end_grants(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    grant_ids: tuple[UUID, ...],
+    ended_by: UUID | None,
+    job: str = "",
+) -> tuple[GrantFact, ...]:
+    """The one road that takes a grant away: it is removed from the live rights
+    and written into the history, from what the delete returned, in the same
+    save. ``ended_by`` is the person; only a job has none, and says what it is.
+    No rights check and no lock: the caller's road has both."""
+    if ended_by is None and not job.strip():
+        raise ValueError("say who takes the role away, or which job does")
+    table = cast(Table, PartyRoleGrant.__table__)
+    gone = db.execute(
+        delete(table)
+        .where(table.c.tenant_id == tenant_id, table.c.id.in_(grant_ids))
+        .returning(
+            table.c.id,
+            table.c.tenant_id,
+            table.c.party_id,
+            table.c.role_id,
+            table.c.created_at,
+        )
+    ).all()
+    if gone:
+        now = datetime.now(UTC)
+        roles = cast(Table, Role.__table__)
+        named = {
+            row.id: (row.slug, row.name)
+            for row in db.execute(
+                select(roles.c.id, roles.c.slug, roles.c.name).where(
+                    roles.c.tenant_id == tenant_id,
+                    roles.c.id.in_({row.role_id for row in gone}),
+                )
+            )
+        }
+        db.execute(
+            insert(cast(Table, PartyRoleGrantHistory.__table__)),
+            [
+                {
+                    "id": uuid4(),
+                    "tenant_id": row.tenant_id,
+                    "grant_id": row.id,
+                    "party_id": row.party_id,
+                    "role_id": row.role_id,
+                    "role_slug": named[row.role_id][0],
+                    "role_name": named[row.role_id][1],
+                    "given_at": row.created_at,
+                    "ended_at": now,
+                    "ended_by": ended_by,
+                    "job": job,
+                }
+                for row in gone
+            ],
+        )
+    return tuple(
+        sorted(
+            (GrantFact(r.id, r.tenant_id, r.party_id, r.role_id) for r in gone),
+            key=lambda fact: fact.id,
+        )
+    )
+
+
 def remove_grants(
     db: Session,
     *,
     tenant_id: UUID,
     party_id: UUID,
     expected: tuple[GrantFact, ...],
+    ended_by: UUID | None = None,
+    job: str = "",
 ) -> tuple[GrantFact, ...]:
     """Remove exactly fresh caller-inventoried grants; facts are not authority.
 
@@ -462,16 +578,8 @@ def remove_grants(
         _clean_boundary(db, root=root, savepoint=savepoint)
         if found != expected:
             raise ValueError("identity storage grant cohort differs")
-        removed = tuple(
-            sorted(
-                (
-                    GrantFact(*row)
-                    for row in db.execute(
-                        delete(table).where(*predicates).returning(*columns)
-                    )
-                ),
-                key=lambda fact: fact.id,
-            )
+        removed = end_grants(
+            db, tenant_id=tenant_id, grant_ids=ids, ended_by=ended_by, job=job
         )
         _clean_boundary(db, root=root, savepoint=savepoint)
         if removed != expected:

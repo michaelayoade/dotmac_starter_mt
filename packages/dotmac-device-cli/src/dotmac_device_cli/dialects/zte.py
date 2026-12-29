@@ -54,6 +54,14 @@ class ZteDialect:
     def compose(self, operation: str, profile: Profile, ref: OntRef | None) -> str:
         raise KeyError(operation)
 
+    def compose_context(
+        self, operation: str, profile: Profile, ref: OntRef | None
+    ) -> str | None:
+        raise KeyError(operation)
+
+    def parse_reply(self, operation: str, text: str, ref: OntRef | None) -> object:
+        raise NotImplementedError("the ZTE dialect declares no parsers")
+
     def parse_ont_table(self, text: str) -> ParsedTable:
         raise NotImplementedError("the ZTE dialect declares no parsers")
 

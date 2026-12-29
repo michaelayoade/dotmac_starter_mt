@@ -37,6 +37,8 @@ from dotmac_integration import (
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
 
 class _AuditSpy:
     """Stands in for the kernel's platform audit ledger.
@@ -77,6 +79,7 @@ def db() -> Session:
         PollingCheckpoint,
     ):
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 
@@ -451,12 +454,16 @@ def test_every_written_action_is_declared_on_the_manifest() -> None:
     writer.
     """
     from dotmac_integration import module
+    from dotmac_integration.connections import CONNECTION_AUDIT_ACTIONS
+    from dotmac_integration.held_calls import HELD_AUDIT_ACTIONS
     from dotmac_integration.lifecycle import (
         ENDPOINT_AUDIT_ACTIONS,
         QUARANTINE_AUDIT_ACTIONS,
     )
+    from dotmac_integration.mapping import MAPPING_AUDIT_ACTIONS
     from dotmac_integration.operations import AUDIT_ACTION_PREFIX
     from dotmac_integration.outbound_repair import REPAIR_AUDIT_ACTIONS
+    from dotmac_integration.poll_schedule import FLOW_AUDIT_ACTIONS
     from dotmac_integration.retention import RETENTION_AUDIT_ACTIONS
 
     declared = set(module.audit_actions)
@@ -464,18 +471,37 @@ def test_every_written_action_is_declared_on_the_manifest() -> None:
         f"{AUDIT_ACTION_PREFIX}.delivery.replayed",
         f"{AUDIT_ACTION_PREFIX}.receipt.replayed",
         f"{AUDIT_ACTION_PREFIX}.leases.released",
+        f"{AUDIT_ACTION_PREFIX}.connector_secret.set",
+        f"{AUDIT_ACTION_PREFIX}.delivery.not_sent",
     } | {
         f"{AUDIT_ACTION_PREFIX}.{action}"
         for action in (
             *ENDPOINT_AUDIT_ACTIONS,
+            *HELD_AUDIT_ACTIONS,
             *RETENTION_AUDIT_ACTIONS,
             *REPAIR_AUDIT_ACTIONS,
             *QUARANTINE_AUDIT_ACTIONS,
+            *CONNECTION_AUDIT_ACTIONS,
+            *MAPPING_AUDIT_ACTIONS,
+            *FLOW_AUDIT_ACTIONS,
             *RETENTION_AUDIT_ACTIONS,
         )
     }
     assert all(a.startswith(f"{AUDIT_ACTION_PREFIX}.") for a in declared)
     assert len(declared) == len(module.audit_actions), "a code is declared twice"
+
+
+def test_a_delivery_that_turns_out_not_sent_can_be_recorded() -> None:
+    """D-1973: an undeclared name makes the writer refuse the whole save."""
+    from dotmac_integration import module
+
+    assert "integration.delivery.not_sent" in module.audit_actions
+
+
+def test_a_connection_can_be_retired_in_the_history() -> None:
+    from dotmac_integration import module
+
+    assert "integration.connection.retired" in module.audit_actions
 
 
 def test_the_module_owns_no_second_audit_ledger() -> None:

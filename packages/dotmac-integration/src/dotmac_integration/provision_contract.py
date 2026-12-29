@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
+from dotmac_kernel.monitoring.outbound import outbound_call
+
 from dotmac_integration.spi import (
     ConnectorMode,
     ConnectorPlugin,
@@ -86,9 +88,12 @@ def _handler_for(plugin: ConnectorPlugin, capability_id: str) -> ProvisioningHan
     return handler
 
 
-def _invoke(operation: str, call: Callable[[], object]) -> object:
+def _invoke(
+    plugin: ConnectorPlugin, operation: str, call: Callable[[], object]
+) -> object:
     try:
-        return call()
+        with outbound_call(plugin.manifest.connector_key):
+            return call()
     except ProvisionInvocationError:
         raise
     except Exception as exc:
@@ -111,7 +116,7 @@ def plan_provisioning(
             "the supplied plan_hash does not identify the supplied ordered steps"
         )
     handler = _handler_for(plugin, request.capability_id)
-    result = _invoke("plan", lambda: handler.plan(request))
+    result = _invoke(plugin, "plan", lambda: handler.plan(request))
     if not isinstance(result, ProvisionPlanResult):
         raise ProvisionResultInvalid("provisioning plan returned the wrong type")
     if (
@@ -140,7 +145,9 @@ def apply_provisioning(
     plugin: ConnectorPlugin, request: ProvisionApplyRequest
 ) -> ProvisioningResult:
     handler = _handler_for(plugin, request.capability_id)
-    return _require_result("apply", _invoke("apply", lambda: handler.apply(request)))
+    return _require_result(
+        "apply", _invoke(plugin, "apply", lambda: handler.apply(request))
+    )
 
 
 def observe_provisioning(
@@ -148,7 +155,7 @@ def observe_provisioning(
 ) -> ProvisioningResult:
     handler = _handler_for(plugin, request.capability_id)
     return _require_result(
-        "observe", _invoke("observe", lambda: handler.observe(request))
+        "observe", _invoke(plugin, "observe", lambda: handler.observe(request))
     )
 
 
@@ -156,4 +163,6 @@ def cancel_provisioning(
     plugin: ConnectorPlugin, request: ProvisionCancelRequest
 ) -> ProvisioningResult:
     handler = _handler_for(plugin, request.capability_id)
-    return _require_result("cancel", _invoke("cancel", lambda: handler.cancel(request)))
+    return _require_result(
+        "cancel", _invoke(plugin, "cancel", lambda: handler.cancel(request))
+    )

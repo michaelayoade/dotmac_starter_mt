@@ -6,9 +6,14 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
+from dotmac_kernel.doctype import reference as no_link
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import holds, ignored, says
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     Date,
@@ -23,6 +28,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -130,7 +136,9 @@ class PayStructureRevision(Base):
     effective_from: Mapped[date] = mapped_column(Date, nullable=False)
     effective_to: Mapped[date | None] = mapped_column(Date)
     net_payable_account_ref: Mapped[str] = mapped_column(String(240), nullable=False)
-    published_by_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    published_by_id: Mapped[UUID] = reference(
+        "Published by", why="who did it, kept as history"
+    )
     published_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -330,17 +338,31 @@ class PayrollRun(Base):
     currency_code: Mapped[str] = mapped_column(String(3), nullable=False)
     minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False)
-    created_by_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    created_by_id: Mapped[UUID] = reference(
+        "Proposed by", why="who did it, kept as history"
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
-    approved_by_id: Mapped[UUID | None] = mapped_column(Uuid())
+    checked_by_id: Mapped[UUID | None] = reference(
+        "Checked by", why="who did it, kept as history"
+    )
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_by_id: Mapped[UUID | None] = reference(
+        "Approved by", why="who did it, kept as history"
+    )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    finalized_by_id: Mapped[UUID | None] = mapped_column(Uuid())
+    finalized_by_id: Mapped[UUID | None] = reference(
+        "Posted by", why="who did it, kept as history"
+    )
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    cancelled_by_id: Mapped[UUID | None] = mapped_column(Uuid())
+    cancelled_by_id: Mapped[UUID | None] = reference(
+        "Cancelled by", why="who did it, kept as history"
+    )
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str | None] = mapped_column(Text)
+    #: Whoever got no payslip, as ``[person, why]``.
+    left_out: Mapped[list[list[str]] | None] = mapped_column(JSON)
 
 
 class PayrollCalculation(Base):
@@ -408,6 +430,13 @@ class PayrollCalculation(Base):
     calculated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+    run: Mapped[PayrollRun] = relationship(viewonly=True)
+
+    @property
+    def currency_code(self) -> str:
+        """A calculation is in its run's currency."""
+        return self.run.currency_code
 
 
 class PayrollCalculationLine(Base):
@@ -569,6 +598,24 @@ class PayrollLiabilitySettlement(Base):
             name="fk_payroll_liability_settlements_liability",
         ),
         CheckConstraint("amount > 0", name="ck_payroll_liability_settlements_amount"),
+        ForeignKeyConstraint(
+            ["tenant_id", "payment_id"],
+            [
+                f"{SCHEMA}.payroll_payments.tenant_id",
+                f"{SCHEMA}.payroll_payments.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_payroll_liability_settlements_payment",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "used_by_id"],
+            [
+                f"{SCHEMA}.payroll_payments.tenant_id",
+                f"{SCHEMA}.payroll_payments.id",
+            ],
+            ondelete="RESTRICT",
+            name="fk_payroll_liability_settlements_used_by",
+        ),
         schema_table_args(SCHEMA),
     )
 
@@ -580,10 +627,16 @@ class PayrollLiabilitySettlement(Base):
     amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     settlement_ref: Mapped[str] = mapped_column(String(240), nullable=False)
     evidence_ref: Mapped[str] = mapped_column(String(240), nullable=False)
-    recorded_by_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    recorded_by_id: Mapped[UUID] = reference(
+        "Recorded by", why="who did it, kept as history"
+    )
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    #: Whose money paid it; empty for one noted before payments were records.
+    payment_id: Mapped[UUID | None] = mapped_column(Uuid())
+    #: The later payment that used another's unused money for it.
+    used_by_id: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 class PayrollSettlementReversal(Base):
@@ -634,7 +687,9 @@ class PayrollSettlementReversal(Base):
     amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
     return_ref: Mapped[str] = mapped_column(String(240), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
-    reversed_by_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    reversed_by_id: Mapped[UUID] = reference(
+        "Reversed by", why="who did it, kept as history"
+    )
     reversed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -681,10 +736,79 @@ class PayrollLiabilityAdjustment(Base):
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     evidence_ref: Mapped[str] = mapped_column(String(240), nullable=False)
     offset_account_ref: Mapped[str] = mapped_column(String(240), nullable=False)
-    adjusted_by_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    adjusted_by_id: Mapped[UUID] = reference(
+        "Adjusted by", why="who did it, kept as history"
+    )
     adjusted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+
+class PayrollPayment(Base):
+    """One press that paid salaries or one statutory account: what left the
+    bank, and its entry. Never a person's name."""
+
+    __tablename__ = "payroll_payments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_payroll_payments_tenant_id_id"),
+        CheckConstraint(
+            "kind IN ('salaries','statutory')", name="ck_payroll_payments_kind"
+        ),
+        CheckConstraint(
+            "status IN ('recorded','reversed')", name="ck_payroll_payments_status"
+        ),
+        CheckConstraint(
+            "amount >= 0 AND unused >= 0", name="ck_payroll_payments_amounts"
+        ),
+        # one standing payment per statutory account and reference
+        Index(
+            "uq_payroll_payments_live_ref",
+            "tenant_id",
+            "account_ref",
+            "beneficiary_ref",
+            "reference",
+            unique=True,
+            postgresql_where=text("status = 'recorded' AND kind = 'statutory'"),
+            sqlite_where=text("status = 'recorded' AND kind = 'statutory'"),
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    #: Statutory only; empty for salaries.
+    account_ref: Mapped[str] = mapped_column(String(240), nullable=False)
+    beneficiary_ref: Mapped[str] = mapped_column(String(240), nullable=False)
+    #: Both empty: paid by hand where no bank accounts are kept.
+    bank_account_id: Mapped[UUID | None] = no_link(
+        "Bank account", why="banking's record, as paid from"
+    )
+    cash_account_id: Mapped[UUID | None] = no_link(
+        "Ledger account", why="as it was booked, whatever the bank account names now"
+    )
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    paid_on: Mapped[date] = mapped_column(Date, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    #: Paid for a payslip that was reversed later; the next payment uses it.
+    unused: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+    reference: Mapped[str] = mapped_column(String(200), nullable=False)
+    request_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    recorded_by_id: Mapped[UUID] = no_link(
+        "Recorded by", why="who did it, kept as history"
+    )
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    reversed_on: Mapped[date | None] = mapped_column(Date)
+    reversed_by_id: Mapped[UUID | None] = no_link(
+        "Taken back by", why="who did it, kept as history"
+    )
+    reverse_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 TENANT_MODELS = (
@@ -701,8 +825,103 @@ TENANT_MODELS = (
     PayrollLiabilitySettlement,
     PayrollSettlementReversal,
     PayrollLiabilityAdjustment,
+    PayrollPayment,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in TENANT_MODELS)
+
+# Who writes and who sees what was worked out and what is owed and paid.
+_OWN_PAY = "a person their own payslip once posted"
+_SERVICE = "dotmac_payroll.service:"
+table_words.say(
+    PayrollCalculation,
+    read=(
+        "payroll.payslip.read",
+        "payroll.payslip.own",
+        "payroll.run.read",
+        "payroll.statutory.read",
+    ),
+    written_by=(_SERVICE + "calculate_employee_payroll",),
+    sees=_OWN_PAY,
+)
+table_words.say(
+    PayrollCalculationLine,
+    read=(
+        "payroll.payslip.read",
+        "payroll.payslip.own",
+        "payroll.run.read",
+        "payroll.statutory.read",
+    ),
+    written_by=(_SERVICE + "calculate_employee_payroll",),
+    sees=_OWN_PAY,
+)
+table_words.say(
+    PayrollLiability,
+    read=(
+        "payroll.payslip.read",
+        "payroll.payslip.own",
+        "payroll.run.pay",
+        "payroll.statutory.pay",
+    ),
+    written_by=(
+        "payroll.payment.record",
+        "payroll.payment.take_back",
+        "payroll.payment.part_back",
+        "payroll.payroll_run.post",
+        "payroll.payslip.reverse",
+        _SERVICE + "finalize_payroll_run",
+        _SERVICE + "record_liability_settlement",
+        _SERVICE + "reverse_liability_settlement",
+        _SERVICE + "adjust_liability",
+    ),
+    sees=_OWN_PAY,
+)
+# shown only as the sum paid on the person's own payslip
+table_words.say(
+    PayrollLiabilitySettlement,
+    # also read by the money check of payments, shown with the exceptions
+    read=("payroll.payslip.own", "accounting.exception.read"),
+    written_by=(
+        "payroll.payment.record",
+        _SERVICE + "record_liability_settlement",
+    ),
+    sees="a person what was paid of their own pay",
+)
+table_words.say(
+    PayrollSettlementReversal,
+    # also read by the money check of payments, shown with the exceptions
+    read=("payroll.payslip.own", "accounting.exception.read"),
+    written_by=(
+        "payroll.payment.take_back",
+        "payroll.payment.part_back",
+        "payroll.payslip.reverse",
+        _SERVICE + "reverse_liability_settlement",
+    ),
+    sees="a person what was paid of their own pay",
+)
+table_words.say(
+    PayStructureRule,
+    read=("payroll.pay_structure_version.read", "payroll.run.read"),
+    written_by=(
+        _SERVICE + "publish_pay_structure_revision",
+        _SERVICE + "replace_revision_rules",
+    ),
+    sees=table_words.STAFF,
+)
+table_words.say(
+    PayRuleBasis,
+    read=("payroll.pay_structure_version.read", "payroll.run.read"),
+    written_by=(
+        _SERVICE + "publish_pay_structure_revision",
+        _SERVICE + "replace_revision_rules",
+    ),
+    sees=table_words.STAFF,
+)
+# Only the booking of a payslip taken back reads it (consequences.py).
+table_words.say(
+    PayrollLiabilityAdjustment,
+    written_by=("payroll.payslip.reverse",),
+    shown=False,
+)
 
 __all__ = [
     "TENANT_MODELS",
@@ -718,6 +937,22 @@ __all__ = [
     "PayrollLiability",
     "PayrollLiabilityAdjustment",
     "PayrollLiabilitySettlement",
+    "PayrollPayment",
     "PayrollRun",
     "PayrollSettlementReversal",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(EmployeePayAssignment.employee_ref, holds("pay assignment", "status <> 'ended'"))
+says(PayrollCalculation.employee_ref, ignored("money, kept in the name it was made in"))
+
+# who these name when two are put together or one is retired (party_held)
+says(
+    PayrollLiability.beneficiary_ref,
+    holds(
+        "money owed from payroll",
+        "beneficiary_type = 'employee' AND status <> 'settled'",
+    ),
+)
+says(PayrollPayment.beneficiary_ref, ignored("money as it was paid"))

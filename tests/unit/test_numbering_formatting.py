@@ -7,6 +7,7 @@ arithmetic and the validation, where a defect is visible without a database.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 
 import pytest
@@ -17,6 +18,7 @@ from dotmac_numbering import (
     format_number,
     period_for,
 )
+from dotmac_numbering.documents import first_free, reading_pattern, used_query
 
 
 class _Series:
@@ -34,12 +36,65 @@ class _Series:
         self.include_year = kw.get("include_year", 0)
         self.year_digits = kw.get("year_digits", 4)
         self.include_month = kw.get("include_month", 0)
+        self.join_year_month = kw.get("join_year_month", 0)
 
 
 JAN = date(2026, 1, 15)
 
 
 # ── Period identity ─────────────────────────────────────────────────────────
+
+
+def test_year_and_month_can_be_written_together():
+    series = _Series(prefix="EXP", min_digits=4, include_year=1, include_month=1)
+    assert format_number(series, value=1, reference_date=JAN) == "EXP-2026-01-0001"
+    series.join_year_month = 1
+    assert format_number(series, value=1, reference_date=JAN) == "EXP-202601-0001"
+
+
+def test_the_question_and_the_formatter_agree():
+    for series in (
+        _Series(prefix="EXP", include_year=1, include_month=1, join_year_month=1),
+        _Series(
+            prefix="A.B", suffix="/x", separator=" ", year_digits=2, include_year=1
+        ),
+        _Series(prefix="", separator="", include_year=1, include_month=1),
+    ):
+        for reset in ("never", "yearly", "monthly"):
+            series.reset_policy = reset
+            number = format_number(series, value=42, reference_date=JAN)
+            query = used_query(
+                series, period_key="p", reference_date=JAN, start=1, limit=10
+            )
+            assert re.match(query.pattern, number)[1].lstrip("0") == "42"
+            assert number.startswith(query.head)
+            assert int(reading_pattern(series).fullmatch(number)["value"]) == 42
+
+
+@pytest.mark.parametrize(
+    ("used", "start", "free"),
+    [
+        (range(1, 1501), 1, 1501),
+        ([1, 2, 4, 900000], 1, 3),
+        ([5, 6], 1, 1),
+        ([], 7, 7),
+        (range(1, 2001), 1, 2001),
+    ],
+)
+def test_the_first_gap_is_found_portion_by_portion(used, start, free):
+    values = list(used)
+
+    def ask(value):
+        return [v for v in values if v >= value][:1000]
+
+    assert first_free(ask, start) == free
+
+
+@pytest.mark.parametrize("missing", ["include_year", "include_month"])
+def test_year_and_month_together_needs_both(missing):
+    parts = {"include_year": True, "include_month": True, missing: False}
+    with pytest.raises(NumberingError):
+        _config(join_year_month=True, **parts).validate()
 
 
 def test_a_non_resetting_series_has_a_total_period_key():

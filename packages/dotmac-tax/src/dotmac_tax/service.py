@@ -6,15 +6,20 @@ import hashlib
 import hmac
 import json
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import cast
 from uuid import UUID, uuid4
 
-from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.booking import has_books
+from dotmac_kernel.exceptions import ConflictError
+from dotmac_kernel.money import DEFAULT_ROUNDING, Currency, Money
+from dotmac_kernel.setting_scopes import SettingScope
+from dotmac_kernel.settings_resolver import resolve_strict
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from dotmac_tax._dependencies import (
     DEPENDENCY_BASE,
@@ -29,6 +34,7 @@ from dotmac_tax._dependencies import (
     rule_policy,
     select_dependency_components,
 )
+from dotmac_tax.charged_signs import RELEASED, taking_back
 from dotmac_tax.contracts import (
     StatutoryReportBoxInput,
     TaxAuthorityInput,
@@ -62,25 +68,31 @@ from dotmac_tax.contracts import (
     TaxSubjectClassificationV1,
 )
 from dotmac_tax.models import (
+    FROM_TREATMENT,
     StatutoryReport,
     StatutoryReportBox,
     StatutoryReportDefinition,
+    StatutoryReportLine,
     StatutoryReportValue,
     TaxAuthority,
+    TaxCategoryCode,
     TaxCode,
     TaxDetermination,
     TaxDeterminationLine,
+    TaxDeterminationSent,
     TaxDeterminationSet,
     TaxFilingObligation,
     TaxJurisdiction,
     TaxReturn,
     TaxReturnEvent,
+    TaxReturnLine,
     TaxRule,
     TaxRuleBand,
     TaxRuleDependencyCode,
     TaxRuleSupersession,
     TaxSubjectClassification,
 )
+from dotmac_tax.settings import RETURN_NEEDS_APPROVAL, RETURN_SECOND_PERSON
 
 
 class TaxNotFound(LookupError):
@@ -95,6 +107,18 @@ class TaxRuleViolation(ValueError):
     """A tax policy, determination or filing transition is invalid."""
 
 
+# The two classes above, bare, are a fault in the code or in what a caller built
+# (their message starts "fault: "). A sentence for the person is one of these.
+
+
+class Refused(ConflictError, TaxRuleViolation):
+    """A rule of tax, in words for the person who pressed."""
+
+
+class RefusedConflict(ConflictError, TaxConflict):
+    """What is already there, in words for the person who pressed."""
+
+
 @dataclass(frozen=True, slots=True)
 class _ApplicableTaxRule:
     rule: TaxRule
@@ -107,10 +131,16 @@ class _ApplicableTaxRule:
     tax_code: str
 
 
+#: ``withholding`` is what we keep from a supplier and owe;
+#: ``withheld_from_us`` what a customer keeps from us, a credit of its own.
+WITHHELD_FROM_US = "withheld_from_us"
+_SIDES = frozenset({"input", "output", "withholding", WITHHELD_FROM_US, "liability"})
+
+
 def _clean(value: str, label: str) -> str:
     cleaned = value.strip()
     if not cleaned:
-        raise TaxRuleViolation(f"{label} must not be blank")
+        raise Refused(f"{label} must not be blank")
     return cleaned
 
 
@@ -125,7 +155,7 @@ def _utc_datetime(value: datetime) -> datetime:
 def _country(value: str) -> str:
     code = value.strip().upper()
     if len(code) != 2 or not code.isalpha() or not code.isascii():
-        raise TaxRuleViolation("country code must be a two-letter code")
+        raise Refused("country code must be a two-letter code")
     return code
 
 
@@ -213,8 +243,8 @@ def _exact_policy_money(amount: Decimal, *, currency: Currency) -> Money:
     value = Money(amount=amount, currency=currency)
     if value.amount != amount:
         raise TaxConflict(
-            "persisted fixed tax amount exceeds the jurisdiction currency's "
-            "minor units"
+            "fault: persisted fixed tax amount exceeds the "
+            "jurisdiction currency's minor units"
         )
     return value
 
@@ -223,9 +253,9 @@ def _rule_contract(
     db: Session, *, tenant_id: UUID, row: TaxRule, _v2: bool = False
 ) -> TaxRuleV1:
     if not _v2 and row.dependency_selection is not None:
-        raise TaxConflict("dependency rule requires the V2 rule API")
+        raise TaxConflict("fault: dependency rule requires the V2 rule API")
     if row.is_published is False:
-        raise TaxConflict("tax rule version is not published")
+        raise TaxConflict("fault: tax rule version is not published")
     code = _code(db, tenant_id, row.tax_code_id)
     jurisdiction = _jurisdiction(db, tenant_id, code.jurisdiction_id)
     currency = Currency(jurisdiction.currency_code, jurisdiction.minor_units)
@@ -391,21 +421,21 @@ def _round(value: Decimal, minor_units: int) -> Decimal:
 
 def _require_aware_input(value: datetime) -> None:
     if not isinstance(value, datetime) or value.utcoffset() is None:
-        raise TaxRuleViolation("determined_at must be timezone-aware")
+        raise TaxRuleViolation("fault: determined_at must be timezone-aware")
 
 
 def _require_aware_persisted(value: datetime, label: str) -> datetime:
     if not isinstance(value, datetime) or value.utcoffset() is None:
-        raise TaxConflict(f"persisted {label} must be timezone-aware")
+        raise TaxConflict(f"fault: persisted {label} must be timezone-aware")
     return value
 
 
 def _fixed_decimal(value: Decimal, scale: int, label: str) -> str:
     if not isinstance(value, Decimal) or not value.is_finite():
-        raise TaxConflict(f"persisted {label} must be a finite Decimal")
-    normalized = value.quantize(Decimal(1).scaleb(-scale))
+        raise TaxConflict(f"fault: persisted {label} must be a finite Decimal")
+    normalized = value.quantize(Decimal(1).scaleb(-scale), rounding=DEFAULT_ROUNDING)
     if normalized != value:
-        raise TaxConflict(f"persisted {label} exceeds its storage scale")
+        raise TaxConflict(f"fault: persisted {label} exceeds its storage scale")
     return f"{normalized:.{scale}f}"
 
 
@@ -425,7 +455,7 @@ def _result_value(value: object, label: str) -> str | None:
         return str(value)
     if isinstance(value, str):
         return value
-    raise TaxConflict(f"persisted {label} has unsupported result content")
+    raise TaxConflict(f"fault: persisted {label} has unsupported result content")
 
 
 def _result_content_fingerprint(row: TaxDeterminationSet) -> str:
@@ -562,26 +592,28 @@ _COMPONENT_SET_FIELDS = (
 def _validate_persisted_result_structure(row: TaxDeterminationSet) -> None:
     _require_aware_persisted(row.determined_at, "determination set time")
     if not row.components:
-        raise TaxConflict("persisted determination set requires at least one component")
+        raise TaxConflict(
+            "fault: persisted determination set requires at least one component"
+        )
     sequences = [component.component_sequence for component in row.components]
     if any(
         not isinstance(sequence, int) or isinstance(sequence, bool)
         for sequence in sequences
     ):
         raise TaxConflict(
-            "persisted determination components must have strict unique ordering"
+            "fault: persisted determination components must have strict unique ordering"
         )
     component_sequences = cast(list[int], sequences)
     if component_sequences != sorted(component_sequences) or len(
         component_sequences
     ) != len(set(component_sequences)):
         raise TaxConflict(
-            "persisted determination components must have strict unique ordering"
+            "fault: persisted determination components must have strict unique ordering"
         )
     for component in row.components:
         if component.determination_set_id != row.id:
             raise TaxConflict(
-                "persisted determination component belongs to another set"
+                "fault: persisted determination component belongs to another set"
             )
         _require_aware_persisted(
             component.determined_at, "determination component time"
@@ -590,11 +622,12 @@ def _validate_persisted_result_structure(row: TaxDeterminationSet) -> None:
             if getattr(component, field) != getattr(row, field):
                 label = field.replace("_", " ")
                 raise TaxConflict(
-                    f"persisted determination component {label} differs from its set"
+                    "fault: persisted determination component "
+                    f"{label} differs from its set"
                 )
         if not component.lines:
             raise TaxConflict(
-                "persisted determination component requires at least one line"
+                "fault: persisted determination component requires at least one line"
             )
         line_sequences = [line.sequence for line in component.lines]
         if (
@@ -606,16 +639,16 @@ def _validate_persisted_result_structure(row: TaxDeterminationSet) -> None:
             or len(line_sequences) != len(set(line_sequences))
         ):
             raise TaxConflict(
-                "persisted determination lines must have strict unique ordering"
+                "fault: persisted determination lines must have strict unique ordering"
             )
         for line in component.lines:
             if line.tenant_id != row.tenant_id:
                 raise TaxConflict(
-                    "persisted determination line tenant differs from its set"
+                    "fault: persisted determination line tenant differs from its set"
                 )
             if line.determination_id != component.id:
                 raise TaxConflict(
-                    "persisted determination line belongs to another component"
+                    "fault: persisted determination line belongs to another component"
                 )
 
 
@@ -623,19 +656,23 @@ def _sealed_result_fingerprint(row: TaxDeterminationSet, *, _v2: bool = False) -
     if row.result_seal_state != "sealed":
         if row.result_seal_state is None:
             raise TaxConflict(
-                "persisted determination set predates the rv1 result-content "
+                "fault: persisted determination set predates the rv1 result-content "
                 "seal; submit a new source version rather than rewriting evidence"
             )
-        raise TaxConflict("persisted determination set is not sealed")
+        raise TaxConflict("fault: persisted determination set is not sealed")
     value = row.result_fingerprint
     if value is None:
-        raise TaxConflict("persisted sealed determination has no result fingerprint")
+        raise TaxConflict(
+            "fault: persisted sealed determination has no result fingerprint"
+        )
     if (
         len(value) != 68
         or not value.startswith("rv2:" if _v2 else "rv1:")
         or any(character not in "0123456789abcdef" for character in value[4:])
     ):
-        raise TaxConflict("persisted determination result fingerprint is invalid")
+        raise TaxConflict(
+            "fault: persisted determination result fingerprint is invalid"
+        )
     return value
 
 
@@ -648,7 +685,7 @@ def _exact_money(
     value = Money(amount=amount, currency=currency)
     if value.amount != amount:
         raise TaxConflict(
-            f"persisted {label} exceeds the determination currency's minor units"
+            f"fault: persisted {label} exceeds the determination currency's minor units"
         )
     return value
 
@@ -660,7 +697,7 @@ def _determination_set_contract(
 
     if (row.contract_version or 1) != (2 if _v2 else 1):
         raise TaxConflict(
-            "determination contract version requires its matching read API"
+            "fault: determination contract version requires its matching read API"
         )
     _validate_persisted_result_structure(row)
     sealed_fingerprint = _sealed_result_fingerprint(row, _v2=_v2)
@@ -673,26 +710,32 @@ def _determination_set_contract(
             or component.minor_units != currency.minor_units
         ):
             raise TaxConflict(
-                "persisted determination component currency differs from its set"
+                "fault: persisted determination component currency differs from its set"
             )
         if component.component_sequence is None:
-            raise TaxConflict("persisted determination component has no sequence")
+            raise TaxConflict(
+                "fault: persisted determination component has no sequence"
+            )
         if component.determination_set_id is None:
             raise TaxConflict(
-                "persisted determination component has no determination set"
+                "fault: persisted determination component has no determination set"
             )
         if component.determination_set_id != row.id:
             raise TaxConflict(
-                "persisted determination component belongs to another set"
+                "fault: persisted determination component belongs to another set"
             )
         if component.treatment_code is None:
-            raise TaxConflict("persisted determination component has no treatment")
+            raise TaxConflict(
+                "fault: persisted determination component has no treatment"
+            )
         if component.calculation_base_code is None:
             raise TaxConflict(
-                "persisted determination component has no calculation base"
+                "fault: persisted determination component has no calculation base"
             )
         if component.inclusive is None:
-            raise TaxConflict("persisted determination component has no inclusive flag")
+            raise TaxConflict(
+                "fault: persisted determination component has no inclusive flag"
+            )
         lines = tuple(
             TaxDeterminationLineV1(
                 sequence=line.sequence,
@@ -822,7 +865,9 @@ def _determination_set_contract(
         result_content_fingerprint_v2(row) if _v2 else _result_content_fingerprint(row)
     )
     if not hmac.compare_digest(sealed_fingerprint, expected_fingerprint):
-        raise TaxConflict("persisted determination result fingerprint does not match")
+        raise TaxConflict(
+            "fault: persisted determination result fingerprint does not match"
+        )
     return contract
 
 
@@ -904,6 +949,141 @@ def _classification_fingerprint(
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def codes_for_category(
+    db: Session, *, tenant_id: UUID, category: str, on: date
+) -> tuple[date | None, tuple[UUID, ...]]:
+    """The date the answer holds from and the taxes ``category`` carries on
+    ``on``; no date and nothing when nobody has said."""
+    rows = db.execute(
+        select(TaxCategoryCode.starts_on, TaxCategoryCode.tax_code_id).where(
+            TaxCategoryCode.tenant_id == tenant_id,
+            TaxCategoryCode.category == category,
+            TaxCategoryCode.starts_on <= on,
+        )
+    ).all()
+    if not rows:
+        return None, ()
+    latest = max(start for start, _ in rows)
+    return latest, tuple(sorted((c for start, c in rows if start == latest), key=str))
+
+
+def withheld_codes(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    jurisdiction_id: UUID,
+    fact_kind: str,
+    recognition_basis_code: str,
+    customer_ref: str,
+    on: date,
+) -> tuple[UUID, ...]:
+    """The taxes this customer keeps from what they pay us on ``on``: active,
+    with a published rate of that side, and the customer classified for them.
+    None means nothing is expected."""
+    classified = select(TaxSubjectClassification.tax_code_id).where(
+        TaxSubjectClassification.tenant_id == tenant_id,
+        TaxSubjectClassification.subject_kind == "party",
+        TaxSubjectClassification.subject_ref == customer_ref,
+        # one a treatment wrote counts only as long as the treatment does
+        ~TaxSubjectClassification.source_ref.startswith(FROM_TREATMENT),
+        TaxSubjectClassification.effective_from <= on,
+        (TaxSubjectClassification.effective_to.is_(None))
+        | (TaxSubjectClassification.effective_to >= on),
+    )
+    # what the customer's own tax treatment says they keep back
+    from dotmac_tax.treatments import kept_back_by
+
+    said = kept_back_by(db, tenant_id, customer_ref, on)
+    found = db.scalars(
+        select(TaxRule.tax_code_id)
+        .join(
+            TaxCode,
+            (TaxCode.tenant_id == TaxRule.tenant_id)
+            & (TaxCode.id == TaxRule.tax_code_id),
+        )
+        .where(
+            TaxRule.tenant_id == tenant_id,
+            TaxRule.is_published.is_(True),
+            TaxRule.transaction_side == WITHHELD_FROM_US,
+            TaxRule.fact_kind == fact_kind,
+            TaxRule.recognition_basis_code == recognition_basis_code,
+            TaxRule.effective_from <= on,
+            (TaxRule.effective_to.is_(None)) | (TaxRule.effective_to >= on),
+            TaxRule.tax_code_id.in_(classified) | TaxRule.tax_code_id.in_(said),
+            TaxCode.jurisdiction_id == jurisdiction_id,
+            TaxCode.status == "active",
+            (TaxCode.ends_on.is_(None)) | (TaxCode.ends_on >= on),
+        )
+        .distinct()
+    )
+    return tuple(sorted(found, key=str))
+
+
+def jurisdiction_of_codes(
+    db: Session, *, tenant_id: UUID, codes: tuple[UUID, ...]
+) -> tuple[UUID, str]:
+    """The one jurisdiction of ``codes`` and its country."""
+    found = db.execute(
+        select(TaxJurisdiction.id, TaxJurisdiction.country_code)
+        .join(
+            TaxCode,
+            (TaxCode.tenant_id == TaxJurisdiction.tenant_id)
+            & (TaxCode.jurisdiction_id == TaxJurisdiction.id),
+        )
+        .where(TaxCode.tenant_id == tenant_id, TaxCode.id.in_(codes))
+        .distinct()
+    ).all()
+    if len(found) != 1:
+        raise Refused("the taxes of a category belong to one jurisdiction")
+    return found[0][0], str(found[0][1] or "")
+
+
+def add_category_code(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    category: str,
+    starts_on: date,
+    tax_code_id: UUID,
+    record_id: UUID | None = None,
+) -> TaxCategoryCode:
+    code = db.get(TaxCode, tax_code_id)
+    if code is None or code.tenant_id != tenant_id or code.status != "active":
+        raise Refused("choose an active tax")
+    row = TaxCategoryCode(
+        tenant_id=tenant_id,
+        category=_clean(category, "category"),
+        starts_on=starts_on,
+        tax_code_id=tax_code_id,
+    )
+    together = {tax_code_id} | set(
+        db.scalars(
+            select(TaxCategoryCode.tax_code_id).where(
+                TaxCategoryCode.tenant_id == tenant_id,
+                TaxCategoryCode.category == row.category,
+                TaxCategoryCode.starts_on == starts_on,
+            )
+        )
+    )
+    if len(together) > 1 and db.scalar(
+        select(TaxRule.id)
+        .where(
+            TaxRule.tenant_id == tenant_id,
+            TaxRule.tax_code_id.in_(together),
+            TaxRule.is_published.is_(True),
+            TaxRule.inclusive.is_(True),
+            (TaxRule.effective_to.is_(None)) | (TaxRule.effective_to >= starts_on),
+        )
+        .limit(1)
+    ):
+        raise Refused("a tax included in the price can't stand beside another tax")
+    if record_id is not None:
+        row.id = record_id
+    db.add(row)
+    db.flush()
+    return row
+
+
 def create_tax_authority(
     db: Session, *, tenant_id: UUID, command: TaxAuthorityInput
 ) -> TaxAuthority:
@@ -914,7 +1094,7 @@ def create_tax_authority(
         )
     )
     if existing is not None:
-        raise TaxConflict(f"tax authority {code} already exists")
+        raise RefusedConflict(f"tax authority {code} already exists")
     row = TaxAuthority(
         tenant_id=tenant_id,
         code=code,
@@ -941,7 +1121,7 @@ def update_tax_authority(
 ) -> TaxAuthority:
     row = _authority(db, tenant_id, authority_id)
     if row.status != "active":
-        raise TaxConflict("retired tax authority cannot be changed")
+        raise RefusedConflict("retired tax authority cannot be changed")
     row.name = _clean(name, "tax authority name")
     row.authority_level_code = (
         authority_level_code.strip() if authority_level_code else None
@@ -955,7 +1135,7 @@ def create_tax_jurisdiction(
 ) -> TaxJurisdiction:
     authority = _authority(db, tenant_id, command.authority_id)
     if authority.status != "active":
-        raise TaxConflict("tax authority is retired")
+        raise RefusedConflict("tax authority is retired")
     row = TaxJurisdiction(
         tenant_id=tenant_id,
         authority_id=authority.id,
@@ -984,7 +1164,7 @@ def update_tax_jurisdiction(
 ) -> TaxJurisdiction:
     row = _jurisdiction(db, tenant_id, jurisdiction_id)
     if row.status != "active":
-        raise TaxConflict("retired tax jurisdiction cannot be changed")
+        raise RefusedConflict("retired tax jurisdiction cannot be changed")
     row.name = _clean(name, "jurisdiction name")
     row.subdivision_code = subdivision_code.strip() if subdivision_code else None
     db.flush()
@@ -1003,7 +1183,7 @@ def create_tax_code(
 ) -> TaxCode:
     jurisdiction = _jurisdiction(db, tenant_id, jurisdiction_id)
     if jurisdiction.status != "active":
-        raise TaxConflict("tax jurisdiction is retired")
+        raise RefusedConflict("tax jurisdiction is retired")
     row = TaxCode(
         tenant_id=tenant_id,
         jurisdiction_id=jurisdiction.id,
@@ -1028,11 +1208,57 @@ def update_tax_code(
 ) -> TaxCode:
     row = _code(db, tenant_id, tax_code_id)
     if row.status != "active":
-        raise TaxConflict("retired tax code cannot be changed")
+        raise RefusedConflict("retired tax code cannot be changed")
     row.name = _clean(name, "tax code name")
     row.description = description.strip() if description else None
     db.flush()
     return row
+
+
+def end_tax_code(
+    db: Session, *, tenant_id: UUID, tax_code_id: UUID, ends_on: date | None
+) -> TaxCode:
+    """Give a tax its last day (or take it away). It stays in use: a document
+    dated on or before it takes the rate of its own date."""
+    row = _code(db, tenant_id, tax_code_id)
+    if row.status != "active":
+        raise RefusedConflict("retired tax code cannot be changed")
+    if ends_on is not None and (
+        named := _categories_after(db, tenant_id, tax_code_id, ends_on)
+    ):
+        raise RefusedConflict(
+            f"{row.code} is still the tax of {', '.join(named)}: give each another "
+            "tax from a day first"
+        )
+    row.ends_on = ends_on
+    db.flush()
+    return row
+
+
+def _categories_after(
+    db: Session, tenant_id: UUID, tax_code_id: UUID, last_day: date
+) -> list[str]:
+    """The categories that would still carry this tax after ``last_day``: by the
+    set in force on the next day, or by a later one."""
+    rows = db.execute(
+        select(
+            TaxCategoryCode.category,
+            TaxCategoryCode.starts_on,
+            TaxCategoryCode.tax_code_id,
+        ).where(TaxCategoryCode.tenant_id == tenant_id)
+    ).all()
+    after = last_day + timedelta(days=1)
+    in_force: dict[str, date] = {}
+    for category, starts_on, _ in rows:
+        if starts_on <= after:
+            in_force[category] = max(starts_on, in_force.get(category, starts_on))
+    return sorted(
+        {
+            category
+            for category, starts_on, code_id in rows
+            if code_id == tax_code_id and starts_on >= in_force.get(category, after)
+        }
+    )
 
 
 def publish_tax_rule(
@@ -1047,56 +1273,58 @@ def publish_tax_rule(
         command.dependency_policy if isinstance(command, TaxRuleInputV2) else None
     )
     if not _v2 and dependency_policy is not None:
-        raise TaxRuleViolation("dependency policy requires V2 authoring")
+        raise TaxRuleViolation("fault: dependency policy requires V2 authoring")
     if (command.calculation_base_code == DEPENDENCY_BASE) != (
         dependency_policy is not None
     ):
-        raise TaxRuleViolation("dependency base requires exactly one dependency policy")
+        raise TaxRuleViolation(
+            "fault: dependency base requires exactly one dependency policy"
+        )
     code = _code(db, tenant_id, command.tax_code_id)
     jurisdiction = _jurisdiction(db, tenant_id, code.jurisdiction_id)
     if code.status != "active" or jurisdiction.status != "active":
-        raise TaxConflict("tax rule cannot be published for retired policy")
+        raise RefusedConflict("tax rule cannot be published for retired policy")
     if command.version <= 0:
-        raise TaxRuleViolation("tax rule version must be positive")
+        raise Refused("tax rule version must be positive")
     if (
         command.effective_to is not None
         and command.effective_to < command.effective_from
     ):
-        raise TaxRuleViolation("tax rule effective end precedes its start")
-    if command.transaction_side not in {"input", "output", "withholding", "liability"}:
-        raise TaxRuleViolation("unknown tax transaction side")
+        raise Refused("tax rule effective end precedes its start")
+    if command.transaction_side not in _SIDES:
+        raise TaxRuleViolation("fault: unknown tax transaction side")
     if command.calculation_method not in {"percentage", "fixed", "progressive"}:
-        raise TaxRuleViolation("unknown tax calculation method")
+        raise TaxRuleViolation("fault: unknown tax calculation method")
     if command.treatment_code not in {
         "standard_rated",
         "zero_rated",
         "exempt",
         "out_of_scope",
     }:
-        raise TaxRuleViolation("unknown tax treatment")
+        raise TaxRuleViolation("fault: unknown tax treatment")
     if command.calculation_sequence <= 0:
-        raise TaxRuleViolation("tax calculation sequence must be positive")
+        raise Refused("tax calculation sequence must be positive")
     if command.calculation_base_code not in {
         "source_amount",
         "source_plus_prior_tax",
         *({DEPENDENCY_BASE} if _v2 else set()),
     }:
-        raise TaxRuleViolation("unknown tax calculation base")
+        raise TaxRuleViolation("fault: unknown tax calculation base")
     if not 0 <= command.recoverable_rate <= 1:
-        raise TaxRuleViolation("recoverable rate must be between zero and one")
+        raise Refused("recoverable rate must be between zero and one")
     if command.calculation_method == "percentage":
         if command.rate is None or command.rate < 0 or command.fixed_amount is not None:
-            raise TaxRuleViolation("percentage rule requires only a non-negative rate")
+            raise Refused("percentage rule requires only a non-negative rate")
     elif command.calculation_method == "fixed":
         if command.fixed_amount is None or command.rate is not None:
-            raise TaxRuleViolation("fixed rule requires only a fixed amount")
+            raise Refused("fixed rule requires only a fixed amount")
         if not _currency_matches(
             command.fixed_amount.currency,
             jurisdiction.currency_code,
             jurisdiction.minor_units,
         ):
             raise TaxRuleViolation(
-                "fixed tax amount uses the wrong jurisdiction currency"
+                "fault: fixed tax amount uses the wrong jurisdiction currency"
             )
     else:
         if (
@@ -1104,38 +1332,34 @@ def publish_tax_rule(
             or command.fixed_amount is not None
             or not command.bands
         ):
-            raise TaxRuleViolation(
-                "progressive rule requires bands and no header amount"
-            )
+            raise Refused("progressive rule requires bands and no header amount")
     if command.calculation_method != "progressive" and command.bands:
-        raise TaxRuleViolation("only progressive rules may declare bands")
+        raise TaxRuleViolation("fault: only progressive rules may declare bands")
     if command.inclusive and (
         command.calculation_method != "percentage"
         or command.calculation_base_code != "source_amount"
     ):
-        raise TaxRuleViolation(
-            "inclusive tax must be percentage-based on the source amount"
-        )
+        raise Refused("inclusive tax must be percentage-based on the source amount")
     if command.treatment_code != "standard_rated" and (
         command.calculation_method != "percentage"
         or command.rate != 0
         or command.inclusive
         or command.recoverable_rate != 0
     ):
-        raise TaxRuleViolation(
+        raise Refused(
             "zero-rated, exempt and out-of-scope rules must explicitly calculate zero"
         )
     ordered = sorted(command.bands, key=lambda item: item.sequence)
     previous_upper: Decimal | None = None
     for expected, band in enumerate(ordered, start=1):
         if band.sequence != expected or band.lower_bound < 0 or not 0 <= band.rate <= 1:
-            raise TaxRuleViolation("progressive tax bands are invalid")
+            raise Refused("progressive tax bands are invalid")
         if previous_upper is not None and band.lower_bound != previous_upper:
-            raise TaxRuleViolation("progressive tax bands must be contiguous")
+            raise Refused("progressive tax bands must be contiguous")
         if band.upper_bound is not None and band.upper_bound <= band.lower_bound:
-            raise TaxRuleViolation("progressive tax band upper bound is invalid")
+            raise Refused("progressive tax band upper bound is invalid")
         if previous_upper is None and expected > 1:
-            raise TaxRuleViolation("an unbounded tax band must be last")
+            raise Refused("an unbounded tax band must be last")
         previous_upper = band.upper_bound
     existing = db.scalar(
         select(TaxRule).where(
@@ -1145,7 +1369,7 @@ def publish_tax_rule(
         )
     )
     if existing is not None:
-        raise TaxConflict("tax rule version already exists")
+        raise RefusedConflict("tax rule version already exists")
     row = TaxRule(
         is_published=False,
         tenant_id=tenant_id,
@@ -1181,7 +1405,9 @@ def publish_tax_rule(
             db, tenant_id, dependency_policy.prior_signature.jurisdiction_id
         )
         if prior_jurisdiction.authority_id != jurisdiction.authority_id:
-            raise TaxRuleViolation("dependency policy must use the same authority")
+            raise TaxRuleViolation(
+                "fault: dependency policy must use the same authority"
+            )
         row.dependency_jurisdiction_id = (
             dependency_policy.prior_signature.jurisdiction_id
         )
@@ -1200,7 +1426,7 @@ def publish_tax_rule(
                 != dependency_policy.prior_signature.jurisdiction_id
             ):
                 raise TaxRuleViolation(
-                    "selected dependency code uses a different jurisdiction"
+                    "fault: selected dependency code uses a different jurisdiction"
                 )
             row.dependency_codes.append(
                 TaxRuleDependencyCode(tenant_id=tenant_id, tax_code_id=code_id)
@@ -1231,19 +1457,25 @@ def publish_tax_subject_classification(
 ) -> TaxSubjectClassification:
     code = _code(db, tenant_id, command.tax_code_id)
     if code.status != "active":
-        raise TaxConflict("tax classification cannot be published for retired code")
+        raise RefusedConflict("tax classification cannot be published for retired code")
     if command.subject_kind not in {"party", "supply", "place"}:
-        raise TaxRuleViolation("unknown tax subject kind")
+        raise TaxRuleViolation("fault: unknown tax subject kind")
     if command.version <= 0:
-        raise TaxRuleViolation("tax subject classification version must be positive")
+        raise Refused("tax subject classification version must be positive")
     if (
         command.effective_to is not None
         and command.effective_to < command.effective_from
     ):
-        raise TaxRuleViolation(
-            "tax subject classification effective end precedes its start"
-        )
+        raise Refused("tax subject classification effective end precedes its start")
     subject_ref = _clean(command.subject_ref, "tax subject reference")
+    if command.subject_kind == "party":
+        # a customer's treatment is said in one place, whichever road says it
+        from dotmac_tax.treatments import held_by
+
+        if held_by(
+            db, tenant_id, subject_ref, command.effective_from, command.effective_to
+        ):
+            raise Refused("This customer holds a tax treatment: it is said there.")
     category_code = _clean(command.category_code, "tax subject category")
     basis_code = _clean(command.basis_code, "classification basis")
     evidence_ref = _clean(command.evidence_ref, "classification evidence reference")
@@ -1272,7 +1504,8 @@ def publish_tax_subject_classification(
     if existing is not None:
         if existing.source_fingerprint != fingerprint:
             raise TaxConflict(
-                "tax classification source version was reused with different facts"
+                "fault: tax classification source version was "
+                "reused with different facts"
             )
         return existing
     current_version = db.scalar(
@@ -1285,7 +1518,9 @@ def publish_tax_subject_classification(
     )
     expected_version = int(current_version or 0) + 1
     if command.version != expected_version:
-        raise TaxConflict(f"next tax classification version must be {expected_version}")
+        raise RefusedConflict(
+            f"next tax classification version must be {expected_version}"
+        )
     row = TaxSubjectClassification(
         tenant_id=tenant_id,
         tax_code_id=command.tax_code_id,
@@ -1496,7 +1731,7 @@ def ensure_tax_rule_in_transaction(
         if _rule_contract_content(result) != _rule_command_content(
             command
         ) or rule_policy(existing) != getattr(command, "dependency_policy", None):
-            raise TaxConflict("tax rule version has different content")
+            raise RefusedConflict("tax rule version has different content")
         return result
     return _exact_rule_replay(db, tenant_id=tenant_id, row=existing, command=command)
 
@@ -1540,7 +1775,7 @@ def ensure_tax_authority(
         if winner is None:
             if isinstance(exc, TaxConflict):
                 raise
-            raise TaxConflict(f"tax authority {code} identity conflicts") from exc
+            raise RefusedConflict(f"tax authority {code} identity conflicts") from exc
         try:
             return _exact_authority_replay(
                 winner,
@@ -1566,7 +1801,9 @@ def _exact_authority_replay(
         contract.authority_level_code,
         contract.status,
     ) != (name, authority_level_code, "active"):
-        raise TaxConflict(f"tax authority {code} exists with different current content")
+        raise RefusedConflict(
+            f"tax authority {code} exists with different current content"
+        )
     return contract
 
 
@@ -1610,7 +1847,9 @@ def ensure_tax_jurisdiction(
             )
         )
         if winner is None:
-            raise TaxConflict(f"tax jurisdiction {code} identity conflicts") from exc
+            raise RefusedConflict(
+                f"tax jurisdiction {code} identity conflicts"
+            ) from exc
         try:
             return _exact_jurisdiction_replay(
                 winner,
@@ -1650,7 +1889,7 @@ def _exact_jurisdiction_replay(
         command.currency,
         "active",
     ):
-        raise TaxConflict(
+        raise RefusedConflict(
             f"tax jurisdiction {code} exists with different current content"
         )
     return contract
@@ -1710,7 +1949,9 @@ def ensure_tax_code(
             )
         )
         if winner is None:
-            raise TaxConflict(f"tax code {normalized_code} identity conflicts") from exc
+            raise RefusedConflict(
+                f"tax code {normalized_code} identity conflicts"
+            ) from exc
         try:
             return _exact_code_replay(
                 winner,
@@ -1744,7 +1985,7 @@ def _exact_code_replay(
         normalized_description,
         "active",
     ):
-        raise TaxConflict(
+        raise RefusedConflict(
             f"tax code {normalized_code} exists with different current content"
         )
     return contract
@@ -1837,7 +2078,7 @@ def ensure_tax_rule(
         if winner is None:
             if isinstance(exc, TaxConflict):
                 raise
-            raise TaxConflict("tax rule version identity conflicts") from exc
+            raise RefusedConflict("tax rule version identity conflicts") from exc
         try:
             return _exact_rule_replay(
                 db,
@@ -1859,7 +2100,7 @@ def _exact_rule_replay(
 ) -> TaxRuleV1:
     contract = _rule_contract(db, tenant_id=tenant_id, row=row)
     if _rule_contract_content(contract) != _rule_command_content(command):
-        raise TaxConflict("tax rule version exists with different current content")
+        raise RefusedConflict("tax rule version exists with different current content")
     return contract
 
 
@@ -1872,7 +2113,7 @@ def _supersession_contract(
         )
     )
     if replacement is None:
-        raise TaxConflict("supersession replacement is missing")
+        raise TaxConflict("fault: supersession replacement is missing")
     contract_type: type[TaxRuleSupersessionV1] = (
         TaxRuleSupersessionV2 if _v2 else TaxRuleSupersessionV1
     )
@@ -1961,10 +2202,12 @@ def supersede_tax_rule(
             or getattr(contract.replacement, "dependency_policy", None)
             != getattr(command.replacement, "dependency_policy", None)
         ):
-            raise TaxConflict("supersession source identity has different content")
+            raise TaxConflict(
+                "fault: supersession source identity has different content"
+            )
         return contract
     if predecessor.version != command.predecessor_version:
-        raise TaxConflict("predecessor tax rule version is stale")
+        raise RefusedConflict("predecessor tax rule version is stale")
     if (
         db.scalar(
             select(TaxRuleSupersession.id).where(
@@ -1974,7 +2217,7 @@ def supersede_tax_rule(
         )
         is not None
     ):
-        raise TaxConflict("predecessor tax rule has already been superseded")
+        raise RefusedConflict("predecessor tax rule has already been superseded")
     replacement = command.replacement
     identity = (
         "tax_code_id",
@@ -1992,7 +2235,7 @@ def supersede_tax_rule(
         if isinstance(value, str):
             value = value.strip()
         if value != getattr(old, name):
-            raise TaxRuleViolation("supersession must preserve applicability identity")
+            raise Refused("supersession must preserve applicability identity")
     if (
         replacement.version <= predecessor.version
         or replacement.effective_from != command.effective_from
@@ -2003,9 +2246,7 @@ def supersede_tax_rule(
         )
         or replacement.effective_to != predecessor.effective_to
     ):
-        raise TaxRuleViolation(
-            "supersession must replace the remaining predecessor interval"
-        )
+        raise Refused("supersession must replace the remaining predecessor interval")
     when = published_at or datetime.now(UTC)
     _require_aware_input(when)
     successor = publish_tax_rule(
@@ -2089,7 +2330,7 @@ def _exact_classification_replay(
     contract = _classification_contract(row)
     if _classification_contract_content(contract) != expected:
         conflict_identity = "source identity" if identity == "source" else identity
-        raise TaxConflict(
+        raise RefusedConflict(
             f"tax classification {conflict_identity} exists with different "
             "current content"
         )
@@ -2198,12 +2439,12 @@ def ensure_tax_subject_classification(
         if isinstance(exc, TaxConflict):
             raise
         if source_winner is None or version_winner is None:
-            raise TaxConflict("tax classification identity conflicts") from exc
+            raise RefusedConflict("tax classification identity conflicts") from exc
         if source_winner.id != version_winner.id:
-            raise TaxConflict(
+            raise RefusedConflict(
                 "tax classification identities resolve to different records"
             ) from exc
-        raise TaxConflict(
+        raise RefusedConflict(
             "tax classification source and version identity exists with different "
             "current content"
         ) from exc
@@ -2244,14 +2485,50 @@ def _subject_classification(
         return direct_category, None
     selected = rows[0]
     if direct_category is not None and direct_category != selected.category_code:
-        raise TaxConflict(
+        raise RefusedConflict(
             f"{subject_kind} tax category conflicts with owned classification"
         )
     return selected.category_code, selected
 
 
+def _refuse_lapsed_rates(
+    db: Session, tenant_id: UUID, fact: TaxFact, applying: set[UUID]
+) -> None:
+    """A tax still in use whose rate ended, with none after it, is refused: it is
+    never left out silently beside another tax. A last day says it is over."""
+    lapsed = db.scalars(
+        select(TaxCode.code)
+        .join(
+            TaxRule,
+            (TaxRule.tenant_id == TaxCode.tenant_id)
+            & (TaxRule.tax_code_id == TaxCode.id),
+        )
+        .where(
+            TaxCode.tenant_id == tenant_id,
+            TaxCode.jurisdiction_id == fact.jurisdiction_id,
+            TaxCode.status == "active",
+            (TaxCode.ends_on.is_(None)) | (TaxCode.ends_on >= fact.occurred_on),
+            TaxCode.id.not_in(applying),
+            TaxRule.is_published.is_(True),
+            TaxRule.fact_kind == fact.fact_kind,
+            TaxRule.recognition_basis_code == fact.recognition_basis_code,
+            TaxRule.transaction_side == fact.transaction_side,
+            TaxRule.effective_to < fact.occurred_on,
+        )
+        .distinct()
+    ).all()
+    if lapsed:
+        raise Refused(
+            f"the rate of {', '.join(sorted(lapsed))} has ended: give it a new "
+            "rate, or the tax a last day"
+        )
+
+
 def _applicable_rules(
-    db: Session, tenant_id: UUID, fact: TaxFact
+    db: Session,
+    tenant_id: UUID,
+    fact: TaxFact,
+    only_codes: frozenset[UUID] | None = None,
 ) -> list[_ApplicableTaxRule]:
     rows = db.scalars(
         select(TaxRule)
@@ -2265,6 +2542,7 @@ def _applicable_rules(
             TaxRule.is_published.is_(True),
             TaxCode.jurisdiction_id == fact.jurisdiction_id,
             TaxCode.status == "active",
+            (TaxCode.ends_on.is_(None)) | (TaxCode.ends_on >= fact.occurred_on),
             TaxRule.fact_kind == fact.fact_kind,
             TaxRule.recognition_basis_code == fact.recognition_basis_code,
             TaxRule.transaction_side == fact.transaction_side,
@@ -2278,10 +2556,16 @@ def _applicable_rules(
             TaxRule.effective_from <= fact.occurred_on,
             (TaxRule.effective_to.is_(None))
             | (TaxRule.effective_to >= fact.occurred_on),
+            *(() if only_codes is None else (TaxRule.tax_code_id.in_(only_codes),)),
         )
     ).all()
+    if only_codes is not None and {row.tax_code_id for row in rows} != only_codes:
+        raise Refused("no applicable tax rule")
     if not rows:
-        raise TaxRuleViolation("no applicable tax rule")
+        raise Refused("no applicable tax rule")
+    # with named taxes each of them has a rate today, checked above
+    if only_codes is None:
+        _refuse_lapsed_rates(db, tenant_id, fact, {row.tax_code_id for row in rows})
 
     codes = {
         row.id: row.code
@@ -2345,11 +2629,11 @@ def _applicable_rules(
             and _optional_match(row.place_code, place_code)
         ]
         if not ranked:
-            raise TaxRuleViolation(f"no applicable tax rule for {codes[tax_code_id]}")
+            raise Refused(f"no applicable tax rule for {codes[tax_code_id]}")
         ranked.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
         top = ranked[0]
         if len(ranked) > 1 and ranked[1][:2] == top[:2]:
-            raise TaxRuleViolation(
+            raise Refused(
                 f"tax determination for {codes[tax_code_id]} is ambiguous at "
                 "the highest priority"
             )
@@ -2366,17 +2650,15 @@ def _applicable_rules(
             )
         )
     if not selected_rules:
-        raise TaxRuleViolation("no applicable tax rule")
+        raise Refused("no applicable tax rule")
     selected_rules.sort(
         key=lambda item: (item.rule.calculation_sequence, item.tax_code)
     )
     sequences = [item.rule.calculation_sequence for item in selected_rules]
     if len(sequences) != len(set(sequences)):
-        raise TaxRuleViolation("tax calculation sequence is ambiguous")
+        raise Refused("tax calculation sequence is ambiguous")
     if any(item.rule.inclusive for item in selected_rules) and len(selected_rules) > 1:
-        raise TaxRuleViolation(
-            "inclusive tax cannot be combined with another tax component"
-        )
+        raise Refused("inclusive tax cannot be combined with another tax component")
     return selected_rules
 
 
@@ -2390,7 +2672,7 @@ def _calculate_rule(
     line_values: list[tuple[Decimal, Decimal | None, Decimal]] = []
     if rule.calculation_method == "percentage":
         if rule.rate is None:
-            raise TaxRuleViolation("percentage tax rule has no rate")
+            raise TaxRuleViolation("fault: percentage tax rule has no rate")
         if rule.inclusive:
             taxable = base / (Decimal(1) + rule.rate)
             tax_amount = base - taxable
@@ -2402,14 +2684,14 @@ def _calculate_rule(
         line_values.append((base, rule.rate, tax_amount))
     elif rule.calculation_method == "fixed":
         if rule.fixed_amount is None:
-            raise TaxRuleViolation("fixed tax rule has no amount")
+            raise TaxRuleViolation("fault: fixed tax rule has no amount")
         tax_amount = _round(rule.fixed_amount, minor_units)
         base = _round(base, minor_units)
         line_values.append((base, None, tax_amount))
     else:
         tax_amount = Decimal(0)
         if not rule.bands:
-            raise TaxRuleViolation("progressive tax rule has no bands")
+            raise TaxRuleViolation("fault: progressive tax rule has no bands")
         for band in rule.bands:
             upper = base if band.upper_bound is None else min(base, band.upper_bound)
             taxable = max(Decimal(0), upper - band.lower_bound)
@@ -2430,9 +2712,9 @@ def _validate_tax_fact(
         jurisdiction.currency_code,
         jurisdiction.minor_units,
     ):
-        raise TaxRuleViolation("tax fact uses the wrong jurisdiction currency")
+        raise Refused("tax fact uses the wrong jurisdiction currency")
     if fact.base_amount.amount < 0:
-        raise TaxRuleViolation("tax fact base amount must be non-negative")
+        raise Refused("tax fact base amount must be non-negative")
     source_ref = _clean(fact.source_ref, "source reference")
     source_version = _clean(fact.source_version, "source version")
     fingerprint = _fact_fingerprint(
@@ -2468,7 +2750,9 @@ def _determine_tax_set_row(
         )
     )
     if legacy is not None and existing is not None:
-        raise TaxConflict("tax source version has conflicting determination owners")
+        raise TaxConflict(
+            "fault: tax source version has conflicting determination owners"
+        )
     if legacy is not None:
         a1_fingerprint = _a1_fact_fingerprint(
             fact, source_ref=source_ref, source_version=source_version
@@ -2478,17 +2762,21 @@ def _determine_tax_set_row(
             or fact.place_ref is not None
             or legacy.source_fingerprint != a1_fingerprint
         ):
-            raise TaxConflict("tax source version was reused with different facts")
+            raise TaxConflict(
+                "fault: tax source version was reused with different facts"
+            )
         raise TaxConflict(
-            "tax source version was already determined through the legacy "
+            "fault: tax source version was already determined through the legacy "
             "single-component API"
         )
     if existing is not None:
         if existing.source_fingerprint != fingerprint:
-            raise TaxConflict("tax source version was reused with different facts")
+            raise TaxConflict(
+                "fault: tax source version was reused with different facts"
+            )
         return existing
     if jurisdiction.status != "active":
-        raise TaxConflict("tax determination cannot use a retired jurisdiction")
+        raise RefusedConflict("tax determination cannot use a retired jurisdiction")
 
     row = _build_tax_policy_result(
         db,
@@ -2519,17 +2807,18 @@ def _build_tax_policy_result(
     source_version: str,
     fingerprint: str,
     dependency_fact: TaxFactV2 | None = None,
+    only_codes: frozenset[UUID] | None = None,
 ) -> TaxDeterminationSet:
     prior_results = (
         resolve_prior_results(db, tenant_id=tenant_id, command=dependency_fact)
         if dependency_fact is not None
         else ()
     )
-    selected_rules = _applicable_rules(db, tenant_id, fact)
+    selected_rules = _applicable_rules(db, tenant_id, fact, only_codes)
     if dependency_fact is None and any(
         item.rule.dependency_selection is not None for item in selected_rules
     ):
-        raise TaxRuleViolation("dependency rule requires determine_tax_set_v2")
+        raise TaxRuleViolation("fault: dependency rule requires determine_tax_set_v2")
     has_external = any(
         item.rule.calculation_base_code == DEPENDENCY_BASE for item in selected_rules
     )
@@ -2539,7 +2828,8 @@ def _build_tax_policy_result(
         for item in selected_rules
     ):
         raise TaxRuleViolation(
-            "external dependency cannot combine with local compound or inclusive bases"
+            "fault: external dependency cannot combine with "
+            "local compound or inclusive bases"
         )
     determination_set_id = uuid4()
     source_amount = _round(fact.base_amount.amount, jurisdiction.minor_units)
@@ -2555,14 +2845,14 @@ def _build_tax_policy_result(
         snapshots: tuple[TaxDependencyComponentV1, ...] = ()
         if rule.calculation_base_code == DEPENDENCY_BASE:
             if dependency_policy is None:
-                raise TaxRuleViolation("dependency rule has no policy")
+                raise TaxRuleViolation("fault: dependency rule has no policy")
             snapshots = select_dependency_components(dependency_policy, prior_results)
             calculation_base += sum(
                 (item.tax_amount.amount for item in snapshots), Decimal(0)
             )
         elif dependency_policy is not None:
             raise TaxRuleViolation(
-                "dependency policy has an incompatible calculation base"
+                "fault: dependency policy has an incompatible calculation base"
             )
         base, tax_amount, line_values = _calculate_rule(
             rule,
@@ -2681,7 +2971,12 @@ def _build_tax_policy_result(
 
 
 def preview_tax_policy(
-    db: Session, *, tenant_id: UUID, fact: TaxFact, determined_at: datetime
+    db: Session,
+    *,
+    tenant_id: UUID,
+    fact: TaxFact,
+    determined_at: datetime,
+    only_codes: frozenset[UUID] | None = None,
 ) -> TaxPolicyPreviewV1:
     """Read current persisted policy without writes or durable evidence IDs.
 
@@ -2694,7 +2989,7 @@ def preview_tax_policy(
             db, tenant_id=tenant_id, fact=fact
         )
         if jurisdiction.status != "active":
-            raise TaxConflict("tax preview cannot use a retired jurisdiction")
+            raise RefusedConflict("tax preview cannot use a retired jurisdiction")
         row = _build_tax_policy_result(
             db,
             tenant_id=tenant_id,
@@ -2704,6 +2999,7 @@ def preview_tax_policy(
             source_ref=source_ref,
             source_version=source_version,
             fingerprint=fingerprint,
+            only_codes=only_codes,
         )
         currency = Currency(row.currency_code, row.minor_units)
 
@@ -2766,7 +3062,9 @@ def determine_tax_set(
     except TaxConflict:
         raise
     except ValueError as exc:
-        raise TaxConflict(f"persisted determination set is invalid: {exc}") from exc
+        raise TaxConflict(
+            f"fault: persisted determination set is invalid: {exc}"
+        ) from exc
 
 
 def determine_tax(
@@ -2796,7 +3094,9 @@ def determine_tax(
         )
     )
     if legacy is not None and existing_set is not None:
-        raise TaxConflict("tax source version has conflicting determination owners")
+        raise TaxConflict(
+            "fault: tax source version has conflicting determination owners"
+        )
     if legacy is not None:
         a1_fingerprint = _a1_fact_fingerprint(
             fact, source_ref=source_ref, source_version=source_version
@@ -2806,23 +3106,27 @@ def determine_tax(
             or fact.place_ref is not None
             or legacy.source_fingerprint != a1_fingerprint
         ):
-            raise TaxConflict("tax source version was reused with different facts")
+            raise TaxConflict(
+                "fault: tax source version was reused with different facts"
+            )
         _require_aware_persisted(legacy.determined_at, "legacy determination time")
         return legacy
     if existing_set is not None:
         if existing_set.source_fingerprint != fingerprint:
-            raise TaxConflict("tax source version was reused with different facts")
+            raise TaxConflict(
+                "fault: tax source version was reused with different facts"
+            )
         _determination_set_contract(existing_set)
         if len(existing_set.components) != 1:
             raise TaxRuleViolation(
-                "multiple tax components require the determine_tax_set API"
+                "fault: multiple tax components require the determine_tax_set API"
             )
         return existing_set.components[0]
     if jurisdiction.status != "active":
-        raise TaxConflict("tax determination cannot use a retired jurisdiction")
+        raise RefusedConflict("tax determination cannot use a retired jurisdiction")
     if len(_applicable_rules(db, tenant_id, fact)) != 1:
         raise TaxRuleViolation(
-            "multiple tax components require the determine_tax_set API"
+            "fault: multiple tax components require the determine_tax_set API"
         )
     determination_set = _determine_tax_set_row(
         db,
@@ -2832,7 +3136,7 @@ def determine_tax(
     )
     if len(determination_set.components) != 1:
         raise TaxRuleViolation(
-            "multiple tax components require the determine_tax_set API"
+            "fault: multiple tax components require the determine_tax_set API"
         )
     _determination_set_contract(determination_set)
     return determination_set.components[0]
@@ -2853,28 +3157,26 @@ def create_statutory_report_definition(
     if not _currency_matches(
         currency, jurisdiction.currency_code, jurisdiction.minor_units
     ):
-        raise TaxRuleViolation("report definition uses the wrong jurisdiction currency")
+        raise Refused("report definition uses the wrong jurisdiction currency")
     if not boxes:
-        raise TaxRuleViolation("report definition requires at least one box")
+        raise Refused("report definition requires at least one box")
     box_codes = [_clean(item.box_code, "report box code") for item in boxes]
     if len(set(box_codes)) != len(box_codes):
-        raise TaxRuleViolation("report box codes must be unique")
+        raise Refused("report box codes must be unique")
     payable = _clean(payable_box_code, "payable box code")
     if payable not in box_codes:
-        raise TaxRuleViolation("payable box code is not declared")
+        raise Refused("payable box code is not declared")
     for item in boxes:
         tax_code = _code(db, tenant_id, item.tax_code_id)
         if tax_code.jurisdiction_id != jurisdiction.id:
-            raise TaxRuleViolation(
-                "report box tax code belongs to another jurisdiction"
-            )
+            raise Refused("report box tax code belongs to another jurisdiction")
         if item.value_source not in {
             "base_amount",
             "tax_amount",
             "recoverable_amount",
             "non_recoverable_amount",
         }:
-            raise TaxRuleViolation("unknown report-box value source")
+            raise TaxRuleViolation("fault: unknown report-box value source")
     row = StatutoryReportDefinition(
         tenant_id=tenant_id,
         jurisdiction_id=jurisdiction.id,
@@ -2921,8 +3223,10 @@ def create_filing_obligation(
     )
     if definition is None:
         raise TaxNotFound("statutory report definition not found")
+    if definition.status != "active":
+        raise RefusedConflict("a retired return layout opens no new period")
     if period_end < period_start:
-        raise TaxRuleViolation("filing period end precedes its start")
+        raise Refused("filing period end precedes its start")
     row = TaxFilingObligation(
         tenant_id=tenant_id,
         definition_id=definition.id,
@@ -2945,8 +3249,10 @@ def _verified_determination_contracts_for_period(
     jurisdiction_id: UUID,
     period_start: date,
     period_end: date,
+    also: frozenset[UUID] = frozenset(),
 ) -> tuple[TaxDeterminationSetV1, ...]:
-    """Return only sealed evidence for an authoritative report projection."""
+    """Return only sealed evidence for an authoritative report projection: the
+    period's sets, and ``also``."""
 
     legacy_id = db.scalar(
         select(TaxDetermination.id)
@@ -2961,7 +3267,7 @@ def _verified_determination_contracts_for_period(
     )
     if legacy_id is not None:
         raise TaxConflict(
-            "legacy unsealed determinations cannot feed an a3 statutory report; "
+            "fault: legacy unsealed determinations cannot feed an a3 statutory report; "
             "submit new source versions through determine_tax_set"
         )
     rows = db.scalars(
@@ -2969,8 +3275,11 @@ def _verified_determination_contracts_for_period(
         .where(
             TaxDeterminationSet.tenant_id == tenant_id,
             TaxDeterminationSet.jurisdiction_id == jurisdiction_id,
-            TaxDeterminationSet.occurred_on >= period_start,
-            TaxDeterminationSet.occurred_on <= period_end,
+            (
+                (TaxDeterminationSet.occurred_on >= period_start)
+                & (TaxDeterminationSet.occurred_on <= period_end)
+            )
+            | TaxDeterminationSet.id.in_(also),
         )
         .order_by(
             TaxDeterminationSet.occurred_on,
@@ -2981,6 +3290,122 @@ def _verified_determination_contracts_for_period(
     return tuple(
         _determination_set_contract(row, _v2=row.contract_version == 2) for row in rows
     )
+
+
+def _filed_lines(db: Session, tenant_id: UUID) -> set[tuple[UUID, UUID]]:
+    return {
+        (row.determination_set_id, row.tax_code_id)
+        for row in db.scalars(
+            select(TaxReturnLine).where(TaxReturnLine.tenant_id == tenant_id)
+        )
+    }
+
+
+def _claimed_by(
+    db: Session, tenant_id: UUID, obligation_id: UUID
+) -> set[tuple[UUID, UUID]]:
+    """The lines that filed returns of this period hold."""
+    return {
+        (row.determination_set_id, row.tax_code_id)
+        for row in db.scalars(
+            select(TaxReturnLine)
+            .join(TaxReturn, TaxReturn.id == TaxReturnLine.return_id)
+            .where(
+                TaxReturnLine.tenant_id == tenant_id,
+                TaxReturn.obligation_id == obligation_id,
+            )
+        )
+    }
+
+
+def _late_sets(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    definition: StatutoryReportDefinition,
+    before: date,
+) -> frozenset[UUID]:
+    """Determinations dated in a period already filed that no filed return
+    holds: they go in the next one, as the difference. A retired layout has no
+    next one, so the layout that holds the same tax takes its periods over."""
+    codes = {box.tax_code_id for box in definition.boxes}
+    held = {definition.id: codes}
+    for old in db.scalars(
+        select(StatutoryReportDefinition).where(
+            StatutoryReportDefinition.tenant_id == tenant_id,
+            StatutoryReportDefinition.jurisdiction_id == definition.jurisdiction_id,
+            StatutoryReportDefinition.status == "retired",
+            StatutoryReportDefinition.id != definition.id,
+        )
+    ):
+        held[old.id] = codes & {box.tax_code_id for box in old.boxes}
+    filed = _filed_lines(db, tenant_id)
+    late: set[UUID] = set()
+    returns = db.execute(
+        select(TaxFilingObligation, StatutoryReport)
+        .join(TaxReturn, TaxReturn.obligation_id == TaxFilingObligation.id)
+        .join(StatutoryReport, StatutoryReport.id == TaxReturn.report_id)
+        .where(
+            TaxFilingObligation.tenant_id == tenant_id,
+            TaxFilingObligation.definition_id.in_(held),
+            TaxFilingObligation.period_end < before,
+            TaxReturn.status.in_(("filed", "accepted")),
+        )
+    ).all()
+    for period, report in returns:
+        counted = db.scalar(
+            select(StatutoryReportLine.id)
+            .where(
+                StatutoryReportLine.tenant_id == tenant_id,
+                StatutoryReportLine.report_id == report.id,
+            )
+            .limit(1)
+        )
+        found = (
+            select(TaxDeterminationSet.id, TaxDetermination.tax_code_id)
+            .join(
+                TaxDetermination,
+                TaxDetermination.determination_set_id == TaxDeterminationSet.id,
+            )
+            .where(
+                TaxDeterminationSet.tenant_id == tenant_id,
+                TaxDeterminationSet.jurisdiction_id == definition.jurisdiction_id,
+                TaxDeterminationSet.occurred_on >= period.period_start,
+                TaxDeterminationSet.occurred_on <= period.period_end,
+                TaxDeterminationSet.transaction_side != WITHHELD_FROM_US,
+            )
+        )
+        if counted is None:
+            # A return filed before lines were recorded holds what there was
+            # when its report was made.
+            found = found.where(TaxDeterminationSet.determined_at > report.generated_at)
+        late.update(
+            set_id
+            for set_id, code_id in db.execute(found).all()
+            if code_id in held[period.definition_id] and (set_id, code_id) not in filed
+        )
+    from dotmac_tax.sent import handed_over_on
+
+    day = handed_over_on(db, tenant_id) if has_books() else None
+    if day is not None and before >= day:
+        # filed by the sending application: what it typed after that comes late
+        for set_id, code_id in db.execute(
+            select(TaxDeterminationSet.id, TaxDetermination.tax_code_id)
+            .join(
+                TaxDetermination,
+                TaxDetermination.determination_set_id == TaxDeterminationSet.id,
+            )
+            .where(
+                TaxDeterminationSet.tenant_id == tenant_id,
+                TaxDeterminationSet.jurisdiction_id == definition.jurisdiction_id,
+                TaxDeterminationSet.source_ref.startswith("total:"),
+                TaxDeterminationSet.occurred_on < day,
+                TaxDeterminationSet.transaction_side != WITHHELD_FROM_US,
+            )
+        ):
+            if (set_id, code_id) not in filed:
+                late.add(set_id)
+    return frozenset(late)
 
 
 def generate_statutory_report(
@@ -3014,28 +3439,65 @@ def generate_statutory_report(
         )
     )
     version = int(previous or 0) + 1
+    # a new version of a filed period counts again what that period holds
+    own = _claimed_by(db, tenant_id, obligation.id)
     determinations = _verified_determination_contracts_for_period(
         db,
         tenant_id=tenant_id,
         jurisdiction_id=definition.jurisdiction_id,
         period_start=obligation.period_start,
         period_end=obligation.period_end,
+        also=_late_sets(
+            db,
+            tenant_id=tenant_id,
+            definition=definition,
+            before=obligation.period_start,
+        )
+        | frozenset(set_id for set_id, _code in own),
     )
+    filed = _filed_lines(db, tenant_id) - own
+    elsewhere = _sent_sets(db, tenant_id)
+    counted: set[tuple[UUID, UUID]] = set()
     report_currency = Currency(definition.currency_code, definition.minor_units)
     amounts: dict[str, Decimal] = {}
-    for box in definition.boxes:
+    less = taking_back(db, tenant_id)
+    for box in sorted(definition.boxes, key=lambda item: item.sequence):
+        if box.tax_code_id is None:
+            adds, takes_off = (box.adds or "").split(), (box.takes_off or "").split()
+            if any(name not in amounts for name in (*adds, *takes_off)):
+                raise Refused(
+                    f"box {box.box_code} stands on a box that is not above it"
+                )
+            raw = sum((amounts[n] for n in adds), Decimal(0)) - sum(
+                (amounts[n] for n in takes_off), Decimal(0)
+            )
+            amounts[box.box_code] = _round(raw * box.multiplier, definition.minor_units)
+            continue
         raw = Decimal(0)
         for determination in determinations:
+            # what was withheld from us is a credit, never part of what we owe
+            if determination.transaction_side == WITHHELD_FROM_US:
+                continue
+            if box.side and determination.transaction_side != box.side:
+                continue
+            sign = -1 if determination.determination_set_id in less else 1
             for component in determination.components:
                 if component.tax_code_id != box.tax_code_id:
                     continue
+                line = (determination.determination_set_id, component.tax_code_id)
+                if line in filed or determination.determination_set_id in elsewhere:
+                    continue
+                counted.add(line)
                 value = getattr(component, box.value_source)
                 if not isinstance(value, Money) or value.currency != report_currency:
                     raise TaxConflict(
-                        "determination component currency differs from statutory report"
+                        "fault: determination component currency "
+                        "differs from statutory report"
                     )
-                raw += value.amount
+                raw += sign * value.amount
         amounts[box.box_code] = _round(raw * box.multiplier, definition.minor_units)
+    if definition.payable_box_code not in amounts:
+        raise Refused("the return layout has no box for what is paid")
     row = StatutoryReport(
         tenant_id=tenant_id,
         definition_id=definition.id,
@@ -3060,7 +3522,71 @@ def generate_statutory_report(
     )
     db.add(row)
     db.flush()
+    db.add_all(
+        StatutoryReportLine(
+            tenant_id=tenant_id,
+            report_id=row.id,
+            determination_set_id=set_id,
+            tax_code_id=code_id,
+        )
+        for set_id, code_id in sorted(counted)
+    )
+    db.flush()
     return row
+
+
+def _claim_lines(db: Session, tax_return: TaxReturn) -> None:
+    """Each line is filed in exactly one return."""
+    lines = db.scalars(
+        select(StatutoryReportLine).where(
+            StatutoryReportLine.tenant_id == tax_return.tenant_id,
+            StatutoryReportLine.report_id == tax_return.report_id,
+        )
+    ).all()
+    # what an earlier version of this period holds stays with that version
+    own = _claimed_by(db, tax_return.tenant_id, tax_return.obligation_id)
+    filed = _filed_lines(db, tax_return.tenant_id) - own
+    if any((line.determination_set_id, line.tax_code_id) in filed for line in lines):
+        raise RefusedConflict(
+            "a line of this report is in another filed return: make the report again"
+        )
+    if _sent_sets(db, tax_return.tenant_id) & {x.determination_set_id for x in lines}:
+        raise RefusedConflict(
+            "a line of this report has been sent to the accounting application: "
+            "make the report again"
+        )
+    db.add_all(
+        TaxReturnLine(
+            tenant_id=tax_return.tenant_id,
+            return_id=tax_return.id,
+            determination_set_id=line.determination_set_id,
+            tax_code_id=line.tax_code_id,
+        )
+        for line in lines
+        if (line.determination_set_id, line.tax_code_id) not in own
+    )
+
+
+def list_withheld_from_us(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    jurisdiction_id: UUID,
+    period_start: date,
+    period_end: date,
+) -> tuple[TaxDeterminationSetV1, ...]:
+    """Tax customers kept from us in the period: its own list, in no return."""
+    return tuple(
+        item
+        for item in _verified_determination_contracts_for_period(
+            db,
+            tenant_id=tenant_id,
+            jurisdiction_id=jurisdiction_id,
+            period_start=period_start,
+            period_end=period_end,
+        )
+        if item.transaction_side == WITHHELD_FROM_US
+    )
 
 
 def _event(
@@ -3115,7 +3641,7 @@ def create_tax_return(
     if not _currency_matches(
         adjustment.currency, report.currency_code, report.minor_units
     ):
-        raise TaxRuleViolation("return adjustment uses the wrong currency")
+        raise Refused("return adjustment uses the wrong currency")
     row = TaxReturn(
         tenant_id=tenant_id,
         report_id=report.id,
@@ -3155,6 +3681,95 @@ def _return(db: Session, tenant_id: UUID, return_id: UUID) -> TaxReturn:
     return row
 
 
+def _may_file(
+    db: Session, tenant_id: UUID, row: TaxReturn, *, blockers: bool = False
+) -> None:
+    """One application files each period; ``blockers``: also what the period
+    of this return still lacks."""
+    from dotmac_tax.sent import may_file
+
+    period = db.get(TaxFilingObligation, row.obligation_id)
+    may_file(db, tenant_id, period, blockers=blockers)
+
+
+def _sent_sets(db: Session, tenant_id: UUID) -> set[UUID]:
+    """Sent to the accounting application: its return holds them, none here."""
+    return set(
+        db.scalars(
+            select(TaxDeterminationSent.determination_set_id).where(
+                TaxDeterminationSent.tenant_id == tenant_id
+            )
+        )
+    )
+
+
+def _came_since(db: Session, tenant_id: UUID, row: TaxReturn) -> bool:
+    """VAT of this return's period that the report doesn't count: claimed when
+    its bill was paid and not among the report's lines, or sent by another
+    application after the report was made. A claim is compared with the lines
+    and not by its moment: a payment begun before the report and saved after it
+    is older than the report."""
+    report = db.get(StatutoryReport, row.report_id)
+    period = db.get(TaxFilingObligation, row.obligation_id)
+    if report is None or period is None:
+        return False
+    definition = db.get(StatutoryReportDefinition, period.definition_id)
+    if definition is None:
+        return False
+    found = TaxDeterminationSet
+    of_period = (
+        found.tenant_id == tenant_id,
+        found.jurisdiction_id == definition.jurisdiction_id,
+        found.occurred_on >= period.period_start,
+        found.occurred_on <= period.period_end,
+    )
+    if db.scalar(
+        select(found.id)
+        .where(
+            *of_period,
+            found.source_ref.startswith("total:"),
+            found.determined_at > report.generated_at,
+        )
+        .limit(1)
+    ):
+        return True
+    # the taxes a box of this return counts on the side that claims are on
+    codes = [
+        box.tax_code_id
+        for box in definition.boxes
+        if box.tax_code_id is not None and box.side in (None, "", "input")
+    ]
+    claimed = db.execute(
+        select(found.id, TaxDetermination.tax_code_id)
+        .join(
+            TaxDetermination,
+            (TaxDetermination.tenant_id == found.tenant_id)
+            & (TaxDetermination.determination_set_id == found.id),
+        )
+        .where(
+            *of_period,
+            found.source_ref.contains(RELEASED),
+            TaxDetermination.tax_code_id.in_(codes),
+        )
+    ).all()
+    if not claimed:
+        return False
+    counted = {
+        (line.determination_set_id, line.tax_code_id)
+        for line in db.scalars(
+            select(StatutoryReportLine).where(
+                StatutoryReportLine.tenant_id == tenant_id,
+                StatutoryReportLine.report_id == report.id,
+            )
+        )
+    }
+    elsewhere = _filed_lines(db, tenant_id)
+    return any(
+        (set_id, code) not in counted and (set_id, code) not in elsewhere
+        for set_id, code in claimed
+    )
+
+
 def prepare_tax_return(
     db: Session,
     *,
@@ -3164,8 +3779,9 @@ def prepare_tax_return(
     prepared_at: datetime,
 ) -> TaxReturn:
     row = _return(db, tenant_id, return_id)
+    _may_file(db, tenant_id, row)
     if row.status != "draft":
-        raise TaxConflict("only a draft return can be prepared")
+        raise RefusedConflict("only a draft return can be prepared")
     previous = row.status
     row.status = "prepared"
     row.prepared_by_id = prepared_by_id
@@ -3191,10 +3807,13 @@ def approve_tax_return(
     approved_at: datetime,
 ) -> TaxReturn:
     row = _return(db, tenant_id, return_id)
+    _may_file(db, tenant_id, row)
     if row.status != "prepared":
-        raise TaxConflict("only a prepared return can be approved")
-    if row.prepared_by_id == approved_by_id:
-        raise TaxRuleViolation("return preparer cannot approve")
+        raise RefusedConflict("only a prepared return can be approved")
+    if row.prepared_by_id == approved_by_id and resolve_strict(
+        db, RETURN_SECOND_PERSON, scope=SettingScope.tenant(tenant_id)
+    ):
+        raise Refused("return preparer cannot approve")
     previous = row.status
     row.status = "approved"
     row.approved_by_id = approved_by_id
@@ -3211,6 +3830,62 @@ def approve_tax_return(
     return row
 
 
+def withdraw_tax_approval(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    return_id: UUID,
+    withdrawn_by_id: UUID,
+    withdrawn_at: datetime,
+) -> TaxReturn:
+    """Until it is filed. The history keeps the approval and who took it back."""
+    row = _return(db, tenant_id, return_id)
+    if row.status != "approved":
+        raise RefusedConflict("only an approved return, not yet filed, is taken back")
+    previous = row.status
+    row.status = "prepared"
+    row.approved_by_id = None
+    row.approved_at = None
+    _event(
+        db,
+        tax_return=row,
+        from_status=previous,
+        to_status=row.status,
+        actor_id=withdrawn_by_id,
+        occurred_at=withdrawn_at,
+    )
+    db.flush()
+    return row
+
+
+def return_tax_return_to_draft(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    return_id: UUID,
+    returned_by_id: UUID,
+    returned_at: datetime,
+) -> TaxReturn:
+    """A prepared return that is wrong: a draft again, to be made anew."""
+    row = _return(db, tenant_id, return_id)
+    if row.status != "prepared":
+        raise RefusedConflict("only a prepared return goes back to draft")
+    previous = row.status
+    row.status = "draft"
+    row.prepared_by_id = None
+    row.prepared_at = None
+    _event(
+        db,
+        tax_return=row,
+        from_status=previous,
+        to_status=row.status,
+        actor_id=returned_by_id,
+        occurred_at=returned_at,
+    )
+    db.flush()
+    return row
+
+
 def file_tax_return(
     db: Session,
     *,
@@ -3221,22 +3896,53 @@ def file_tax_return(
     filing_reference: str,
 ) -> TaxReturn:
     row = _return(db, tenant_id, return_id)
+    _may_file(db, tenant_id, row, blockers=True)
+    # before what came since is read: a claim that holds the period is waited
+    # for, and then seen
+    db.execute(
+        select(TaxFilingObligation.id)
+        .where(
+            TaxFilingObligation.tenant_id == tenant_id,
+            TaxFilingObligation.id == row.obligation_id,
+        )
+        .with_for_update()
+    ).all()
+    if _came_since(db, tenant_id, row):
+        raise RefusedConflict(
+            "VAT of this period has arrived since the report was made: make the "
+            "report again"
+        )
     if row.status != "approved":
-        raise TaxConflict("only an approved return can be filed")
+        scope = SettingScope.tenant(tenant_id)
+        asked = row.status != "prepared" or any(
+            resolve_strict(db, spec, scope=scope)
+            for spec in (RETURN_NEEDS_APPROVAL, RETURN_SECOND_PERSON)
+        )
+        if asked:
+            raise RefusedConflict("only an approved return can be filed")
     previous = row.status
     row.status = "filed"
     row.filed_by_id = filed_by_id
     row.filed_at = filed_at
     row.filing_reference = _clean(filing_reference, "filing reference")
     obligation = db.scalar(
-        select(TaxFilingObligation).where(
+        select(TaxFilingObligation)
+        .where(
             TaxFilingObligation.tenant_id == tenant_id,
             TaxFilingObligation.id == row.obligation_id,
         )
+        # the row a sender of VAT waits on (``sent.take``)
+        .with_for_update()
     )
     if obligation is None:
         raise TaxNotFound("tax filing obligation not found")
     obligation.status = "filed"
+    # also for a new version of a filed return, where the word is the same: a
+    # sender that read before this filing must fail on the row (D-959)
+    flag_modified(obligation, "status")
+    # written before what was sent is read: a sender either saw it or is seen
+    db.flush()
+    _claim_lines(db, row)
     _event(
         db,
         tax_return=row,
@@ -3262,7 +3968,7 @@ def _authority_response(
 ) -> TaxReturn:
     row = _return(db, tenant_id, return_id)
     if row.status != "filed":
-        raise TaxConflict("only a filed return can receive an authority response")
+        raise RefusedConflict("only a filed return can receive an authority response")
     previous = row.status
     row.status = status
     row.authority_reference = _clean(authority_reference, "authority reference")
@@ -3318,6 +4024,14 @@ def reject_tax_return(
     recorded_at: datetime,
     authority_reference: str,
 ) -> TaxReturn:
+    # A rejected return holds nothing: its lines may be filed again.
+    for line in db.scalars(
+        select(TaxReturnLine).where(
+            TaxReturnLine.tenant_id == tenant_id,
+            TaxReturnLine.return_id == _return(db, tenant_id, return_id).id,
+        )
+    ):
+        db.delete(line)
     return _authority_response(
         db,
         tenant_id=tenant_id,
@@ -3340,8 +4054,12 @@ def amend_tax_return(
     created_at: datetime,
 ) -> TaxReturn:
     original = _return(db, tenant_id, original_return_id)
-    if original.status not in {"filed", "accepted", "rejected"}:
-        raise TaxConflict("only a filed or responded return can be amended")
+    _may_file(db, tenant_id, original)
+    if original.status != "rejected":
+        raise RefusedConflict(
+            "only a rejected return is made again; after filing, a difference "
+            "goes in the next return"
+        )
     report = generate_statutory_report(
         db,
         tenant_id=tenant_id,
@@ -3371,19 +4089,82 @@ def amend_tax_return(
     )
 
 
+def correct_tax_return(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    original_return_id: UUID,
+    reason: str,
+    created_by_id: UUID,
+    created_at: datetime,
+) -> TaxReturn:
+    """A new version of a filed return, as a draft. The filed one is not
+    touched; the new one is prepared and filed like any other."""
+    original = _return(db, tenant_id, original_return_id)
+    _may_file(db, tenant_id, original)
+    if original.status not in ("filed", "accepted"):
+        raise RefusedConflict("only a filed return is corrected by a new version")
+    why = _clean(reason, "amendment reason")
+    later = db.scalar(
+        select(TaxReturn.id)
+        .where(
+            TaxReturn.tenant_id == tenant_id,
+            TaxReturn.obligation_id == original.obligation_id,
+            TaxReturn.id != original.id,
+            TaxReturn.status.in_(("draft", "prepared", "approved"))
+            | (
+                TaxReturn.status.in_(("filed", "accepted"))
+                & (TaxReturn.filed_at > original.filed_at)
+            ),
+        )
+        .limit(1)
+    )
+    if later is not None:
+        raise RefusedConflict("a later version of this return is there already")
+    report = generate_statutory_report(
+        db,
+        tenant_id=tenant_id,
+        obligation_id=original.obligation_id,
+        generated_by_id=created_by_id,
+        generated_at=created_at,
+    )
+    return create_tax_return(
+        db,
+        tenant_id=tenant_id,
+        report_id=report.id,
+        adjustment=Money.of(
+            original.adjustment_amount,
+            Currency(original.currency_code, original.minor_units),
+        ),
+        created_by_id=created_by_id,
+        created_at=created_at,
+        original_return_id=original.id,
+        amendment_reason=why,
+    )
+
+
 __all__ = [
+    "Refused",
+    "RefusedConflict",
     "TaxConflict",
     "TaxNotFound",
     "TaxRuleViolation",
     "accept_tax_return",
     "amend_tax_return",
+    "correct_tax_return",
+    "withdraw_tax_approval",
+    "return_tax_return_to_draft",
     "approve_tax_return",
     "create_filing_obligation",
     "create_statutory_report_definition",
+    "add_category_code",
+    "codes_for_category",
+    "jurisdiction_of_codes",
     "create_tax_authority",
     "create_tax_code",
     "create_tax_jurisdiction",
     "create_tax_return",
+    "end_tax_code",
     "determine_tax",
     "determine_tax_set",
     "ensure_tax_authority",
@@ -3456,7 +4237,7 @@ def get_tax_determination_set_v2(
     """
     if not isinstance(tenant_id, UUID) or not isinstance(determination_set_id, UUID):
         raise TaxRuleViolation(
-            "tax result reads require UUID tenant and set identities"
+            "fault: tax result reads require UUID tenant and set identities"
         )
     with db.no_autoflush:
         row = db.scalar(
@@ -3476,12 +4257,19 @@ def get_tax_determination_set_v2(
                 character not in "0123456789abcdef" for character in source_fingerprint
             )
         ):
-            raise TaxConflict("persisted determination source fingerprint is invalid")
+            raise TaxConflict(
+                "fault: persisted determination source fingerprint is invalid"
+            )
         return cast(TaxDeterminationSetV2, _determination_set_contract(row, _v2=True))
 
 
 def determine_tax_set_v2(
-    db: Session, *, tenant_id: UUID, fact: TaxFactV2, determined_at: datetime
+    db: Session,
+    *,
+    tenant_id: UUID,
+    fact: TaxFactV2,
+    determined_at: datetime,
+    only_codes: frozenset[UUID] | None = None,
 ) -> TaxDeterminationSetV2:
     """Determine one purpose from original commercial facts and sealed references."""
     _require_aware_input(determined_at)
@@ -3503,7 +4291,9 @@ def determine_tax_set_v2(
     )
     if existing is not None:
         if existing.source_fingerprint != fingerprint:
-            raise TaxConflict("tax source version was reused with different facts")
+            raise TaxConflict(
+                "fault: tax source version was reused with different facts"
+            )
         return cast(
             TaxDeterminationSetV2, _determination_set_contract(existing, _v2=True)
         )
@@ -3517,11 +4307,11 @@ def determine_tax_set_v2(
     )
     if legacy is not None:
         raise TaxConflict(
-            "tax source version already has legacy determination evidence"
+            "fault: tax source version already has legacy determination evidence"
         )
     _validate_tax_fact(db, tenant_id=tenant_id, fact=fact.fact)
     if jurisdiction.status != "active":
-        raise TaxConflict("tax determination cannot use a retired jurisdiction")
+        raise RefusedConflict("tax determination cannot use a retired jurisdiction")
     row = _build_tax_policy_result(
         db,
         tenant_id=tenant_id,
@@ -3532,6 +4322,7 @@ def determine_tax_set_v2(
         source_version=source_version,
         fingerprint=fingerprint,
         dependency_fact=fact,
+        only_codes=only_codes,
     )
     db.add(row)
     db.flush()
@@ -3551,7 +4342,7 @@ def preview_tax_policy_v2(
             db, tenant_id=tenant_id, fact=fact.fact
         )
         if jurisdiction.status != "active":
-            raise TaxConflict("tax preview cannot use a retired jurisdiction")
+            raise RefusedConflict("tax preview cannot use a retired jurisdiction")
         row = _build_tax_policy_result(
             db,
             tenant_id=tenant_id,

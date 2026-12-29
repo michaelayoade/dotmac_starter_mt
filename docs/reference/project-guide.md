@@ -219,8 +219,8 @@ used for running the app.
   `POST /parties/people`, `POST /parties/organizations`.
 - Minimal JWT auth (`/auth/register`, `/auth/login`, `/auth/me`) with
   tenant-bound credentials and sessions.
-- Minimal RBAC (`/rbac/roles`, `/rbac/role-grants`) plus a tenant audit-event
-  log (`/rbac/audit-events`).
+- Minimal RBAC (`/rbac/roles`, `/rbac/role-grants`) plus the change history
+  (`/admin/history`).
 - **Settings-as-data**: a tenant admin API (`GET`/`PUT /settings/{domain}/{key}`)
   backed by a typed spec registry, tenant → platform-default → spec-default
   resolution, secret masking, and audit-on-write. See
@@ -478,7 +478,7 @@ entirely).
 | `POST/GET /platform/tenants`, `GET /platform/tenants/{id}` | `tenants` | Platform-root-domain only, `require_platform_admin` (see ADR-0004); `POST` provisions tenant + owner atomically. |
 | `POST /auth/register`, `POST /auth/login`, `GET /auth/me` | `auth` | Tenant-scoped JWT flows. |
 | `POST /parties/people`, `POST /parties/organizations`, `GET /parties`, `GET /parties/{id}`, `DELETE /parties/{id}` | `parties` | Identity CRUD for both party types. |
-| `POST/GET /rbac/roles`, `POST /rbac/role-grants`, `GET /rbac/audit-events` | `rbac` | Roles, grants, audit read — `require_role("admin")`. |
+| `POST/GET /rbac/roles`, `POST /rbac/role-grants` | `rbac` | Roles, grants — `require_role("admin")`. |
 | `GET /settings/{domain}`, `PUT /settings/{domain}/{key}` | `settings` | Tenant settings admin API — `require_role("admin")`. |
 | `POST/GET /custom-fields/definitions`, `GET/PATCH/DELETE /custom-fields/definitions/{id}`, `GET/PUT /custom-fields/{entity_type}/{entity_id}/values` | `custom_fields` | Field definitions CRUD + values — `require_role("admin")`. |
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
@@ -36,6 +38,19 @@ from dotmac_payroll.totals import (
     PayrollRunTotals,
     aggregate_payroll_run_totals,
 )
+
+#: ``(rule, ((earlier rule, amount), ...))`` -> the amount and where it is from.
+InputResolver = Callable[
+    [
+        PayStructureRule,
+        tuple[tuple[PayStructureRule, Decimal], ...],
+        #: The same values before proration, in the same order.
+        tuple[Decimal, ...],
+    ],
+    EmployeeComponentInput | None,
+]
+#: Every line as worked out -> what this calculation keeps of each.
+Settle = Callable[[tuple[tuple[PayStructureRule, Decimal], ...]], tuple[Decimal, ...]]
 
 
 class PayrollNotFound(LookupError):
@@ -190,26 +205,13 @@ def create_pay_structure(
     return row
 
 
-def publish_pay_structure_revision(
+def _checked_rules(
     db: Session,
-    *,
     tenant_id: UUID,
-    structure_id: UUID,
-    version: int,
-    effective_from: date,
-    effective_to: date | None,
-    net_payable_account_ref: str,
+    structure: PayStructure,
     rules: tuple[PayRuleInput, ...],
-    published_by_id: UUID,
-    published_at: datetime,
-) -> PayStructureRevision:
-    structure = _structure(db, tenant_id, structure_id)
-    if structure.status != "active":
-        raise PayrollConflict("pay structure is retired")
-    if version <= 0:
-        raise PayrollRuleViolation("pay structure version must be positive")
-    if effective_to is not None and effective_to < effective_from:
-        raise PayrollRuleViolation("pay structure effective end precedes its start")
+) -> dict[UUID, PayComponent]:
+    """Refuses rules that no version may hold; returns their components."""
     if not rules:
         raise PayrollRuleViolation("pay structure revision requires rules")
     sequences = [rule.sequence for rule in rules]
@@ -287,27 +289,15 @@ def publish_pay_structure_revision(
                 raise PayrollRuleViolation(
                     "percentage basis components must appear earlier in the revision"
                 )
-    existing = db.scalar(
-        select(PayStructureRevision).where(
-            PayStructureRevision.tenant_id == tenant_id,
-            PayStructureRevision.structure_id == structure.id,
-            PayStructureRevision.version == version,
-        )
-    )
-    if existing is not None:
-        raise PayrollConflict("pay structure revision already exists")
-    revision = PayStructureRevision(
-        tenant_id=tenant_id,
-        structure_id=structure.id,
-        version=version,
-        effective_from=effective_from,
-        effective_to=effective_to,
-        net_payable_account_ref=_clean(
-            net_payable_account_ref, "net payable account reference"
-        ),
-        published_by_id=published_by_id,
-        published_at=published_at,
-    )
+    return components
+
+
+def _rule_rows(
+    tenant_id: UUID,
+    components: dict[UUID, PayComponent],
+    rules: tuple[PayRuleInput, ...],
+) -> list[PayStructureRule]:
+    rows = []
     for command in sorted(rules, key=lambda item: item.sequence):
         component = components[command.component_id]
         stored_rule = PayStructureRule(
@@ -332,7 +322,72 @@ def publish_pay_structure_revision(
             PayRuleBasis(tenant_id=tenant_id, component_id=component_id)
             for component_id in command.basis_component_ids
         )
-        revision.rules.append(stored_rule)
+        rows.append(stored_rule)
+    return rows
+
+
+def replace_revision_rules(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    structure: PayStructure,
+    revision: PayStructureRevision,
+    rules: tuple[PayRuleInput, ...],
+) -> None:
+    """The rules of a version nobody was put on. The caller holds its lock and
+    has checked that."""
+    if structure.status != "active":
+        raise PayrollConflict("pay structure is retired")
+    components = _checked_rules(db, tenant_id, structure, rules)
+    revision.rules.clear()
+    db.flush()
+    revision.rules.extend(_rule_rows(tenant_id, components, rules))
+    db.flush()
+
+
+def publish_pay_structure_revision(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    structure_id: UUID,
+    version: int,
+    effective_from: date,
+    effective_to: date | None,
+    net_payable_account_ref: str,
+    rules: tuple[PayRuleInput, ...],
+    published_by_id: UUID,
+    published_at: datetime,
+) -> PayStructureRevision:
+    structure = _structure(db, tenant_id, structure_id)
+    if structure.status != "active":
+        raise PayrollConflict("pay structure is retired")
+    if version <= 0:
+        raise PayrollRuleViolation("pay structure version must be positive")
+    if effective_to is not None and effective_to < effective_from:
+        raise PayrollRuleViolation("pay structure effective end precedes its start")
+    components = _checked_rules(db, tenant_id, structure, rules)
+    existing = db.scalar(
+        select(PayStructureRevision).where(
+            PayStructureRevision.tenant_id == tenant_id,
+            PayStructureRevision.structure_id == structure.id,
+            PayStructureRevision.version == version,
+        )
+    )
+    if existing is not None:
+        raise PayrollConflict("pay structure revision already exists")
+    revision = PayStructureRevision(
+        tenant_id=tenant_id,
+        structure_id=structure.id,
+        version=version,
+        effective_from=effective_from,
+        effective_to=effective_to,
+        net_payable_account_ref=_clean(
+            net_payable_account_ref, "net payable account reference"
+        ),
+        published_by_id=published_by_id,
+        published_at=published_at,
+    )
+    revision.rules.extend(_rule_rows(tenant_id, components, rules))
     db.add(revision)
     db.flush()
     return revision
@@ -481,63 +536,40 @@ def _assignment_for_period(
     return _active_assignment(db, tenant_id, employee_ref, as_of), as_of
 
 
-def calculate_employee_payroll(
-    db: Session,
+@dataclass(frozen=True, slots=True)
+class WorkedOut:
+    """A payslip's lines and sums, not yet written anywhere."""
+
+    #: ``(rule, amount, evidence)`` in the structure's order.
+    lines: tuple[tuple[PayStructureRule, Decimal, str], ...]
+    gross: Decimal
+    deductions: Decimal
+    employer: Decimal
+
+
+def work_out_lines(
+    revision: PayStructureRevision,
     *,
-    tenant_id: UUID,
-    run_id: UUID,
-    employee_ref: str,
+    currency_code: str,
+    minor_units: int,
     proration_factor: Decimal,
-    inputs: tuple[EmployeeComponentInput, ...],
-    calculated_at: datetime,
-) -> PayrollCalculation:
-    run = _run(db, tenant_id, run_id)
-    if run.status != "draft":
-        raise PayrollConflict("only a draft payroll run can be calculated")
-    if not 0 <= proration_factor <= 1:
-        raise PayrollRuleViolation("proration factor must be between zero and one")
-    cleaned_employee = _clean(employee_ref, "employee reference")
-    existing = db.scalar(
-        select(PayrollCalculation).where(
-            PayrollCalculation.tenant_id == tenant_id,
-            PayrollCalculation.run_id == run.id,
-            PayrollCalculation.employee_ref == cleaned_employee,
-        )
-    )
-    if existing is not None:
-        raise PayrollConflict("employee already has a calculation in this run")
-    assignment, as_of = _assignment_for_period(db, tenant_id, cleaned_employee, run)
-    revision = db.scalar(
-        select(PayStructureRevision)
-        .options(
-            selectinload(PayStructureRevision.rules).selectinload(
-                PayStructureRule.bases
-            )
-        )
-        .where(
-            PayStructureRevision.tenant_id == tenant_id,
-            PayStructureRevision.id == assignment.revision_id,
-        )
-    )
-    if revision is None:
-        raise PayrollNotFound("assigned pay structure revision not found")
-    structure = _structure(db, tenant_id, revision.structure_id)
-    if (
-        structure.currency_code != run.currency_code
-        or structure.minor_units != run.minor_units
-    ):
-        raise PayrollRuleViolation("pay structure currency does not match payroll run")
-    if not revision.effective_from <= as_of or (
-        revision.effective_to is not None and revision.effective_to < as_of
-    ):
-        raise PayrollRuleViolation("assigned pay structure revision is not effective")
+    inputs: tuple[EmployeeComponentInput, ...] = (),
+    resolve_input: InputResolver | None = None,
+    settle: Settle | None = None,
+    after: Mapping[UUID, Decimal] | None = None,
+) -> WorkedOut:
+    """The one working-out of a structure's lines. Reads nothing but what it is
+    given (and what ``resolve_input`` reads) and writes nothing.
+
+    ``after``: added to a line after its part of the period, as a difference of
+    an earlier one; what stands later in the structure counts on it."""
     input_by_component: dict[UUID, EmployeeComponentInput] = {}
     for item in inputs:
         if item.component_id in input_by_component:
             raise PayrollRuleViolation("employee component inputs must be unique")
         if (
-            item.amount.currency.code != run.currency_code
-            or item.amount.currency.minor_units != run.minor_units
+            item.amount.currency.code != currency_code
+            or item.amount.currency.minor_units != minor_units
         ):
             raise PayrollRuleViolation(
                 "employee component input uses the wrong currency"
@@ -551,6 +583,12 @@ def calculate_employee_payroll(
     for rule in revision.rules:
         if rule.calculation_method == "input":
             supplied = input_by_component.get(rule.component_id)
+            if supplied is None and resolve_input is not None:
+                supplied = resolve_input(
+                    rule,
+                    tuple((done, value) for done, value, _ in line_values),
+                    tuple(raw_values[done.component_id] for done, _, _ in line_values),
+                )
             if supplied is None:
                 raise PayrollRuleViolation(
                     f"missing employee input for component {rule.component_code}"
@@ -576,9 +614,19 @@ def calculate_employee_payroll(
             raw = basis * rule.rate
             evidence_ref = f"pay-structure-revision:{revision.id}"
         amount = raw * proration_factor if rule.prorates else raw
-        raw_values[rule.component_id] = _round(raw, run.minor_units)
-        values[rule.component_id] = _round(amount, run.minor_units)
+        raw_values[rule.component_id] = _round(raw, minor_units)
+        values[rule.component_id] = _round(amount, minor_units) + (after or {}).get(
+            rule.component_id, Decimal(0)
+        )
+        if values[rule.component_id] < 0:
+            raise PayrollRuleViolation(f"{rule.component_code} comes to less than 0")
         line_values.append((rule, values[rule.component_id], evidence_ref))
+    if settle is not None:
+        kept = settle(tuple((rule, value) for rule, value, _ in line_values))
+        line_values = [
+            (rule, value, evidence)
+            for (rule, _, evidence), value in zip(line_values, kept, strict=True)
+        ]
     gross = sum(
         (amount for rule, amount, _ in line_values if rule.component_kind == "earning"),
         Decimal(0),
@@ -601,6 +649,83 @@ def calculate_employee_payroll(
     )
     if deductions > gross:
         raise PayrollRuleViolation("payroll deductions exceed gross pay")
+    return WorkedOut(tuple(line_values), gross, deductions, employer_liability)
+
+
+def revision_with_rules(
+    db: Session, tenant_id: UUID, revision_id: UUID
+) -> PayStructureRevision | None:
+    return db.scalar(
+        select(PayStructureRevision)
+        .options(
+            selectinload(PayStructureRevision.rules).selectinload(
+                PayStructureRule.bases
+            )
+        )
+        .where(
+            PayStructureRevision.tenant_id == tenant_id,
+            PayStructureRevision.id == revision_id,
+        )
+    )
+
+
+def calculate_employee_payroll(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    run_id: UUID,
+    employee_ref: str,
+    proration_factor: Decimal,
+    inputs: tuple[EmployeeComponentInput, ...],
+    calculated_at: datetime,
+    resolve_input: InputResolver | None = None,
+    settle: Settle | None = None,
+    work_out: Callable[[PayStructureRevision], WorkedOut] | None = None,
+) -> PayrollCalculation:
+    """``work_out``: the caller's own working-out of the revision, in place of
+    ``inputs``, ``resolve_input`` and ``settle``."""
+    run = _run(db, tenant_id, run_id)
+    if run.status != "draft":
+        raise PayrollConflict("only a draft payroll run can be calculated")
+    if not 0 <= proration_factor <= 1:
+        raise PayrollRuleViolation("proration factor must be between zero and one")
+    cleaned_employee = _clean(employee_ref, "employee reference")
+    existing = db.scalar(
+        select(PayrollCalculation).where(
+            PayrollCalculation.tenant_id == tenant_id,
+            PayrollCalculation.run_id == run.id,
+            PayrollCalculation.employee_ref == cleaned_employee,
+        )
+    )
+    if existing is not None:
+        raise PayrollConflict("employee already has a calculation in this run")
+    assignment, as_of = _assignment_for_period(db, tenant_id, cleaned_employee, run)
+    revision = revision_with_rules(db, tenant_id, assignment.revision_id)
+    if revision is None:
+        raise PayrollNotFound("assigned pay structure revision not found")
+    structure = _structure(db, tenant_id, revision.structure_id)
+    if (
+        structure.currency_code != run.currency_code
+        or structure.minor_units != run.minor_units
+    ):
+        raise PayrollRuleViolation("pay structure currency does not match payroll run")
+    if not revision.effective_from <= as_of or (
+        revision.effective_to is not None and revision.effective_to < as_of
+    ):
+        raise PayrollRuleViolation("assigned pay structure revision is not effective")
+    worked = (
+        work_out(revision)
+        if work_out is not None
+        else work_out_lines(
+            revision,
+            currency_code=run.currency_code,
+            minor_units=run.minor_units,
+            proration_factor=proration_factor,
+            inputs=inputs,
+            resolve_input=resolve_input,
+            settle=settle,
+        )
+    )
     calculation = PayrollCalculation(
         tenant_id=tenant_id,
         run_id=run.id,
@@ -609,15 +734,15 @@ def calculate_employee_payroll(
         revision_id=revision.id,
         revision_version=revision.version,
         proration_factor=proration_factor,
-        gross_amount=gross,
-        deduction_amount=deductions,
-        net_amount=gross - deductions,
-        employer_liability_amount=employer_liability,
+        gross_amount=worked.gross,
+        deduction_amount=worked.deductions,
+        net_amount=worked.gross - worked.deductions,
+        employer_liability_amount=worked.employer,
         calculated_at=calculated_at,
     )
     db.add(calculation)
     db.flush()
-    for rule, amount, evidence_ref in line_values:
+    for rule, amount, evidence_ref in worked.lines:
         db.add(
             PayrollCalculationLine(
                 tenant_id=tenant_id,
@@ -837,6 +962,11 @@ def finalize_payroll_run(
     run.finalized_by_id = finalized_by_id
     run.finalized_at = finalized_at
     db.flush()
+    # A final run is in the books in the same save, or is not final.
+    # Imported here: the entry is built from this module's own facts.
+    from dotmac_payroll import books
+
+    books.run_final(db, tenant_id, run.id, actor=finalized_by_id)
     return run
 
 
@@ -902,6 +1032,8 @@ def record_liability_settlement(
     evidence_ref: str,
     recorded_by_id: UUID,
     recorded_at: datetime,
+    payment_id: UUID | None = None,
+    used_by_id: UUID | None = None,
 ) -> PayrollLiabilitySettlement:
     liability = db.scalar(
         select(PayrollLiability)
@@ -910,6 +1042,7 @@ def record_liability_settlement(
             PayrollLiability.id == liability_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if liability is None:
         raise PayrollNotFound("payroll liability not found")
@@ -951,6 +1084,8 @@ def record_liability_settlement(
                 "settlement was reversed; record re-payment under a new reference"
             )
         return existing
+    if payment_id is None:
+        raise PayrollRuleViolation("a settlement names the payment it came from")
     if liability.amount_settled + amount.amount > effective_liability_amount(liability):
         raise PayrollRuleViolation("settlement exceeds the outstanding liability")
     row = PayrollLiabilitySettlement(
@@ -961,6 +1096,8 @@ def record_liability_settlement(
         evidence_ref=cleaned_evidence_ref,
         recorded_by_id=recorded_by_id,
         recorded_at=recorded_at,
+        payment_id=payment_id,
+        used_by_id=used_by_id,
     )
     liability.amount_settled += amount.amount
     liability.status = _liability_status(liability)
@@ -979,6 +1116,7 @@ def reverse_liability_settlement(
     reversed_by_id: UUID,
     reversed_at: datetime,
     separation_of_duties: bool = False,
+    one_part: bool = False,
 ) -> PayrollSettlementReversal:
     """Reverse one whole recorded settlement whose bank credit was returned.
 
@@ -1019,6 +1157,7 @@ def reverse_liability_settlement(
             PayrollLiability.id == settlement.liability_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if liability is None:
         raise PayrollNotFound("payroll liability not found")
@@ -1055,7 +1194,12 @@ def reverse_liability_settlement(
         raise PayrollRuleViolation(
             "settlement reversal requires a different person than the recorder"
         )
-    if (
+    if one_part:
+        # A salary paid in parts: one whole recorded part comes back and the
+        # others stand. Never more than is still recorded as paid.
+        if settlement.amount > liability.amount_settled:
+            raise PayrollRuleViolation("more than was paid cannot be taken back")
+    elif (
         settlement.amount != effective_liability_amount(liability)
         or liability.amount_settled != settlement.amount
         or liability.status != "settled"
@@ -1110,6 +1254,7 @@ def adjust_liability(
             PayrollLiability.id == liability_id,
         )
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if liability is None:
         raise PayrollNotFound("payroll liability not found")

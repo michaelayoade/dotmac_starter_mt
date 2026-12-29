@@ -46,6 +46,20 @@ new or changed file is caught without anyone remembering to update a list.
 backlog scan: it is the module that DEFINES the compatibility re-export
 (`from dotmac_kernel._transactions import conflict_savepoint`), not a caller
 reaching for it through `dotmac_kernel.db`.
+
+**Any use, not one spelling (kernel a113).** From a113 a strictly bound app can
+import `dotmac_kernel.db` and still get `conflict_savepoint`, but every other
+name there refuses, so a package that reaches for `get_db`, `engine` or the
+sessions through it breaks in exactly the apps this guard protects. The scan
+therefore flags ANY use of `dotmac_kernel.db` in code: `from dotmac_kernel.db
+import <anything>`, `import dotmac_kernel.db`, `from dotmac_kernel import db`,
+a `dotmac_kernel.db` attribute reference, and `import_module("dotmac_kernel.
+db")`/`__import__(...)` with that literal. The recorded total is held under a
+FIXED CEILING (`PACKAGE_USE_CEILING`) written in this file: the baseline can
+only be regenerated at or below it, so a rise needs a visible hand edit here,
+in review, and never a quiet regeneration. The ceiling only goes down.
+`session_runtime.resolve_database_runtime` keeps the one sanctioned kernel
+use (its unbound reference fallback), pinned at exactly one site.
 """
 
 from __future__ import annotations
@@ -81,31 +95,138 @@ DEFINING_MODULE = (
 )
 
 
-def find_forbidden_imports(root: Path) -> list[str]:
-    """Return `path:lineno` for every `from dotmac_kernel.db import
-    conflict_savepoint` reachable via a real AST `ImportFrom` node under
-    `root`. Deliberately AST-based, not a text/regex search, so a comment or
-    docstring that merely NAMES the forbidden spelling does not trip it.
+#: The kernel's own one use of the module: the unbound reference fallback in
+#: `resolve_database_runtime` (`from dotmac_kernel.db import runtime`, reached
+#: only when NO runtime is bound). It is the owner path, not a caller; pinned to
+#: exactly one site by `test_the_one_sanctioned_kernel_use_is_exactly_one_site`.
+SANCTIONED_KERNEL_USE = (
+    PROJECT_ROOT
+    / "packages"
+    / "dotmac-kernel"
+    / "src"
+    / "dotmac_kernel"
+    / "session_runtime.py"
+)
+
+#: Fixed ceiling on the number of `dotmac_kernel.db` use sites under
+#: `packages/`. It can only go DOWN: lower it in the same change that lowers
+#: the baseline. Raising it is the visible hand edit that review must see; the
+#: baseline generator refuses to write a total above it.
+PACKAGE_USE_CEILING = 81
+
+_DB_MODULE = "dotmac_kernel.db"
+
+
+def _is_db_module(name: str | None) -> bool:
+    return name is not None and (
+        name == _DB_MODULE or name.startswith(_DB_MODULE + ".")
+    )
+
+
+def _str_const(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _use_sites(tree: ast.AST) -> list[int]:
+    """Line numbers of every statically visible use of `dotmac_kernel.db`.
+
+    Source-derived, never text-derived: a comment or docstring naming the
+    module is not a use. Kinds: `from dotmac_kernel.db import X`,
+    `import dotmac_kernel.db`, `from dotmac_kernel import db`, a
+    `dotmac_kernel.db` attribute chain (also through `import dotmac_kernel as
+    k; k.db`), `import_module(...)`/`__import__(...)` called with that
+    literal (positionally or as `name=`, under any local alias of
+    `import_module`, and the relative form `import_module(".db",
+    "dotmac_kernel")`), and `sys.modules["dotmac_kernel.db"]`.
+
+    NOT seen, by construction: a module name assembled at run time. That is a
+    stated gap of an AST guard, not a claim of coverage.
+    """
+    package_aliases = {"dotmac_kernel"}
+    importers = {"import_module", "__import__"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "dotmac_kernel" and alias.asname:
+                    package_aliases.add(alias.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            for alias in node.names:
+                if alias.name == "import_module":
+                    importers.add(alias.asname or alias.name)
+
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if _is_db_module(node.module) or (
+                node.module == "dotmac_kernel"
+                and node.level == 0
+                and any(alias.name == "db" for alias in node.names)
+            ):
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Import):
+            if any(_is_db_module(alias.name) for alias in node.names):
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Attribute):
+            if (
+                node.attr == "db"
+                and isinstance(node.value, ast.Name)
+                and node.value.id in package_aliases
+            ):
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Subscript):
+            if _is_db_module(_str_const(node.slice)):
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            func = node.func
+            called = (
+                func.id
+                if isinstance(func, ast.Name)
+                else func.attr
+                if isinstance(func, ast.Attribute)
+                else None
+            )
+            if called not in importers:
+                continue
+            first = node.args[0] if node.args else None
+            for keyword in node.keywords:
+                if keyword.arg == "name":
+                    first = keyword.value
+            target = _str_const(first)
+            package = _str_const(node.args[1]) if len(node.args) > 1 else None
+            for keyword in node.keywords:
+                if keyword.arg == "package":
+                    package = _str_const(keyword.value)
+            if _is_db_module(target) or (
+                target == ".db" and package == "dotmac_kernel"
+            ):
+                lines.append(node.lineno)
+    return sorted(lines)
+
+
+def find_db_uses(root: Path, *, exempt_sanctioned: bool = True) -> list[str]:
+    """Return `path:lineno` for every use of `dotmac_kernel.db` under `root`.
+
+    Deliberately AST-based. The defining module (`db.py`) and, unless asked
+    otherwise, the kernel's one sanctioned owner use are skipped.
     """
     violations: list[str] = []
     for path in sorted(root.rglob("*.py")):
-        if path.resolve() == DEFINING_MODULE.resolve():
+        resolved = path.resolve()
+        if resolved == DEFINING_MODULE.resolve():
+            continue
+        if exempt_sanctioned and resolved == SANCTIONED_KERNEL_USE.resolve():
             continue
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         except SyntaxError:
             continue
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.ImportFrom):
-                continue
-            if node.module != "dotmac_kernel.db":
-                continue
-            if any(alias.name == "conflict_savepoint" for alias in node.names):
-                try:
-                    display = path.relative_to(PROJECT_ROOT)
-                except ValueError:
-                    display = path
-                violations.append(f"{display}:{node.lineno}")
+        try:
+            display = path.relative_to(PROJECT_ROOT)
+        except ValueError:
+            display = path
+        violations.extend(f"{display}:{lineno}" for lineno in _use_sites(tree))
     return violations
 
 
@@ -113,11 +234,13 @@ def test_no_conflict_savepoint_import_via_the_eager_db_module_in_app() -> None:
     """Strict, zero-tolerance: `app/` is the entire graph `app.assembly`'s
     module-level `load_manifests(FEATURE_MODULES)` actually reaches, so
     nothing here gets a backlog allowance."""
-    violations = find_forbidden_imports(PROJECT_ROOT / "app")
+    violations = find_db_uses(PROJECT_ROOT / "app")
     assert not violations, (
         "conflict_savepoint must be imported from dotmac_kernel.transactions "
-        "(the engine-free public owner), never from dotmac_kernel.db (which "
-        "builds engines eagerly at import) — app/ is on app.assembly's "
+        "(the engine-free public owner), and nothing else in app/ may use "
+        "dotmac_kernel.db at all (it builds engines eagerly at import, and in "
+        "a strictly bound app serves only conflict_savepoint) — app/ is on "
+        "app.assembly's "
         "module-level import graph, so there is no backlog allowance here:\n"
         + "\n".join(violations)
     )
@@ -143,7 +266,7 @@ def scan_package_backlog() -> dict[str, int]:
     filename.
     """
     counts: dict[str, int] = {}
-    for violation in find_forbidden_imports(PROJECT_ROOT / "packages"):
+    for violation in find_db_uses(PROJECT_ROOT / "packages"):
         path = violation.rsplit(":", 1)[0]
         counts[path] = counts.get(path, 0) + 1
     return counts
@@ -189,6 +312,59 @@ def test_package_backlog_matches_the_frozen_ratchet() -> None:
     )
 
 
+def test_package_use_ceiling_equals_the_recorded_total() -> None:
+    """The ceiling is a literal in THIS file and must EQUAL the recorded total.
+
+    Equality (not `<=`) is what makes it only go down: a change that lowers the
+    baseline (a module migrates its import) must lower this number in the same
+    diff, and one that raises the baseline cannot pass without a visible hand
+    edit here. A merge that lowers the baseline alone, or this constant alone,
+    fails until the other follows, so whichever lands later edits both."""
+    live_total = sum(scan_package_backlog().values())
+    recorded_total = load_package_backlog_baseline()["total"]
+    assert live_total <= PACKAGE_USE_CEILING, (
+        f"dotmac_kernel.db use sites under packages/ rose to {live_total}, "
+        f"above the fixed ceiling {PACKAGE_USE_CEILING}. A strictly bound app "
+        "serves only conflict_savepoint from that module; new code uses "
+        "dotmac_kernel.transactions or resolve_database_runtime(). The "
+        "ceiling only goes down."
+    )
+    assert recorded_total == PACKAGE_USE_CEILING, (
+        f"the recorded baseline total {recorded_total} differs from the fixed "
+        f"ceiling {PACKAGE_USE_CEILING}: lower PACKAGE_USE_CEILING together "
+        "with the baseline (never raise it to match a regenerated baseline)"
+    )
+
+
+def test_the_one_sanctioned_kernel_use_is_exactly_that_one_site() -> None:
+    """The kernel's own reference fallback is exempt from the sweep, so its
+    exemption is pinned to WHICH use it is: exactly one, `from dotmac_kernel.db
+    import runtime`, inside `resolve_database_runtime`. A second use, or a
+    different one, in that file would otherwise hide behind the exemption."""
+    tree = ast.parse(SANCTIONED_KERNEL_USE.read_text(encoding="utf-8"))
+    lines = _use_sites(tree)
+    assert len(lines) == 1, (
+        "session_runtime.py must hold exactly one use of dotmac_kernel.db "
+        f"(the unbound reference fallback in resolve_database_runtime); "
+        f"found lines {lines}"
+    )
+    owners = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "resolve_database_runtime"
+    ]
+    assert len(owners) == 1
+    inside = [
+        node
+        for node in ast.walk(owners[0])
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "dotmac_kernel.db"
+        and [alias.name for alias in node.names] == ["runtime"]
+        and node.lineno == lines[0]
+    ]
+    assert inside, "the sanctioned use is not `runtime` inside the resolver"
+
+
 def test_package_backlog_baseline_total_agrees_with_its_entries() -> None:
     baseline = load_package_backlog_baseline()
     recorded: dict[str, int] = baseline["files"]  # type: ignore[assignment]
@@ -212,7 +388,7 @@ def test_dotmac_files_carries_no_conflict_savepoint_backlog() -> None:
     simply never been touched. This test pins the actual, named outcome for
     `dotmac-files` regardless of what any other package's backlog looks like.
     """
-    live = find_forbidden_imports(PROJECT_ROOT / "packages" / "dotmac-files")
+    live = find_db_uses(PROJECT_ROOT / "packages" / "dotmac-files")
     assert not live, (
         "dotmac-files still imports conflict_savepoint from the eager "
         f"dotmac_kernel.db module: {live}"
@@ -249,6 +425,12 @@ def generate_package_backlog_baseline() -> None:
     this (e.g. from a `python -c` one-liner) after a package's imports
     genuinely change, then review the diff."""
     counts = scan_package_backlog()
+    if sum(counts.values()) > PACKAGE_USE_CEILING:
+        raise AssertionError(
+            f"refusing to record {sum(counts.values())} sites above the "
+            f"fixed ceiling {PACKAGE_USE_CEILING}; raising the ceiling is a "
+            "hand edit to PACKAGE_USE_CEILING in this file, made visibly"
+        )
     data = {
         "_comment": (
             "Frozen backlog of conflict_savepoint imports still reaching the "
@@ -282,7 +464,7 @@ def generate_package_backlog_baseline() -> None:
 
 # ---------------------------------------------------------------------------
 # Sensitivity proof, shared by both the strict app/ guard and the backlog
-# scanner — both are built on find_forbidden_imports.
+# scanner — both are built on find_db_uses.
 # ---------------------------------------------------------------------------
 
 
@@ -296,7 +478,7 @@ def test_guard_bites_a_planted_forbidden_import(tmp_path: Path) -> None:
         "        db.flush()\n",
         encoding="utf-8",
     )
-    violations = find_forbidden_imports(tmp_path)
+    violations = find_db_uses(tmp_path)
     assert violations == [f"{planted}:1"]
 
 
@@ -318,7 +500,7 @@ def test_guard_does_not_bite_a_near_miss_comment_or_correct_import(
         "        db.flush()\n",
         encoding="utf-8",
     )
-    assert find_forbidden_imports(tmp_path) == []
+    assert find_db_uses(tmp_path) == []
 
 
 def test_guard_exempts_only_the_defining_module() -> None:
@@ -363,3 +545,60 @@ def test_backlog_ratchet_near_miss_unchanged_counts_do_not_trip() -> None:
     live = {"packages/dotmac-example/src/dotmac_example/service.py": 5}
     recorded = dict(live)
     assert _describe_drift(live, recorded) == []
+
+
+_PLANTED_USES = {
+    "from-import of another name": "from dotmac_kernel.db import get_db\n",
+    "from-import of the runtime": "from dotmac_kernel.db import runtime as r\n",
+    "star import": "from dotmac_kernel.db import *\n",
+    "plain import": "import dotmac_kernel.db\n",
+    "aliased import": "import dotmac_kernel.db as kdb\n",
+    "package-level db import": "from dotmac_kernel import db\n",
+    "attribute chain": "import dotmac_kernel\nx = dotmac_kernel.db.engine\n",
+    "import_module literal": (
+        "import importlib\nm = importlib.import_module('dotmac_kernel.db')\n"
+    ),
+    "__import__ literal": "m = __import__('dotmac_kernel.db')\n",
+    "aliased package attribute": "import dotmac_kernel as k\nx = k.db.engine\n",
+    "renamed import_module": (
+        "from importlib import import_module as im\nm = im('dotmac_kernel.db')\n"
+    ),
+    "import_module name keyword": (
+        "import importlib\nm = importlib.import_module(name='dotmac_kernel.db')\n"
+    ),
+    "relative import_module": (
+        "import importlib\nm = importlib.import_module('.db', 'dotmac_kernel')\n"
+    ),
+    "sys.modules subscript": "import sys\nm = sys.modules['dotmac_kernel.db']\n",
+    "function-local import": (
+        "def f():\n    from dotmac_kernel.db import SessionLocal\n"
+    ),
+}
+
+
+def test_guard_bites_every_spelling_of_a_use(tmp_path: Path) -> None:
+    """Each planted spelling, one per file, is named — not only the
+    `conflict_savepoint` form the guard used to see."""
+    for index, (label, source) in enumerate(_PLANTED_USES.items()):
+        planted = tmp_path / f"planted_{index}.py"
+        planted.write_text(source, encoding="utf-8")
+        found = find_db_uses(tmp_path)
+        assert any(
+            item.startswith(str(planted) + ":") for item in found
+        ), f"the guard missed: {label}"
+
+
+def test_guard_does_not_bite_unrelated_dotmac_kernel_names(tmp_path: Path) -> None:
+    """Near misses: sibling modules, a string that is not an import call, a
+    local variable named `db`, and a comment."""
+    near_miss = tmp_path / "near_miss.py"
+    near_miss.write_text(
+        "# import dotmac_kernel.db\n"
+        "from dotmac_kernel import deps, transactions\n"
+        "from dotmac_kernel.session_runtime import resolve_database_runtime\n"
+        "import dotmac_kernel.dbx_helpers\n"
+        "SUPPORTED = ['dotmac_kernel.db']\n"
+        "def f(db):\n    return db\n",
+        encoding="utf-8",
+    )
+    assert find_db_uses(tmp_path) == []

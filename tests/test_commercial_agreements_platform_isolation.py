@@ -879,6 +879,7 @@ def test_the_declared_database_catalog_matches_the_live_migrated_schema(
     `tests/test_commercial_agreements_platform_isolation.py` in CI"."""
     import dotmac_commercial_agreements
     from dotmac_commercial_agreements.manifest import module
+    from dotmac_commercial_agreements.signature_models import TENANT_TABLES
     from dotmac_kernel import (
         ComposedDatabaseLineageHeadV1,
         DatabaseCatalogOwnerKind,
@@ -895,7 +896,7 @@ def test_the_declared_database_catalog_matches_the_live_migrated_schema(
         distribution_version=dotmac_commercial_agreements.__version__,
         composed_lineage_head=ComposedDatabaseLineageHeadV1(
             DatabaseCatalogOwnerV1(DatabaseCatalogOwnerKind.MODULE, module.code),
-            "cg_0002_approval_withdrawals",
+            "cg_0004_customer_contracts",
         ),
     )
     engine = create_engine(admin_url)
@@ -915,7 +916,7 @@ def test_the_declared_database_catalog_matches_the_live_migrated_schema(
     assert drifts == [], "\n".join(drifts)
     assert comparison.measurement_issues == ()
     declared_tables = {table.name for table in snapshot.tables}
-    assert declared_tables == set(TABLES)
+    assert declared_tables == set(TABLES) | set(TENANT_TABLES)
 
 
 # ── The lock race: a withdrawal and an approve on one agreement ─────────────

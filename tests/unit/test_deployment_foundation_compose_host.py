@@ -52,8 +52,11 @@ from dotmac_deployment_foundation.providers.compose_host import (
     NginxInstaller,
     _candidate_ports,
 )
+from dotmac_deployment_foundation.recovery import refuse_identity_stripping
 from dotmac_deployment_foundation.spec import ProductDeploymentSpec
 from dotmac_deployment_foundation.toolchain import DEFAULT_TOOLS
+
+from tests.unit.foundation_backup_fake_docker import PAYLOAD, FakeDocker
 
 #: argv[0] for every docker call. Read from `DEFAULT_TOOLS` rather than
 #: written out again, so that changing the shipped default cannot leave these
@@ -317,67 +320,54 @@ def test_a_value_containing_shell_metacharacters_reaches_the_child_as_one_argume
 
 # ── backup / verify_backup ──────────────────────────────────────────────────
 
-RAW_DUMP = b"COPY public.customers (id, name) FROM stdin;\n" * 4000
 
-
-def test_backup_computes_a_write_time_checksum_and_a_real_size(tmp_path: Path) -> None:
-    def popen_factory(argv, env):  # type: ignore[no-untyped-def]
-        return FakePopen(RAW_DUMP)
-
-    effects = make_effects(
-        tmp_path,
-        runner=ScriptedRunner(),
-        popen_factory=popen_factory,
-        backup_dir=tmp_path / "backups",
+def _capture_effects(tmp_path: Path, docker: FakeDocker) -> ComposeHostEffects:
+    runner = ScriptedRunner().when(
+        lambda argv: "ps" in argv,
+        CommandResult(0, stdout=json.dumps({"Name": "example-db-1"})),
     )
-    result = effects.backup("primary", timeout_seconds=30)
+    return make_effects(
+        tmp_path,
+        runner=runner,
+        backup_dir=tmp_path / "backups",
+        backup_docker=docker,
+        backup_reserve_bytes=1024,
+    )
+
+
+def test_backup_is_a_dataset_capture_with_a_write_time_checksum(
+    tmp_path: Path,
+) -> None:
+    docker = FakeDocker()
+    result = _capture_effects(tmp_path, docker).backup("primary", timeout_seconds=30)
 
     assert result.dataset == "primary"
-    assert result.size_bytes > 0
     on_disk = Path(result.path).read_bytes()
-    # The checksum characterises the exact bytes written to disk, not a
-    # re-read computed some other way.
+    assert on_disk == PAYLOAD
     assert hashlib.sha256(on_disk).hexdigest() == result.checksum
     assert len(on_disk) == result.size_bytes
-    # ...and those bytes decompress back to exactly what "pg_dump" produced.
-    import gzip
-
-    assert gzip.decompress(on_disk) == RAW_DUMP
-    # No leftover partial file.
-    assert not Path(result.path + ".part").exists()
+    assert Path(result.path).parent == tmp_path / "backups/test/example/primary"
+    assert not list(tmp_path.rglob("*.part"))
+    dump = next(argv for argv in docker.argvs if "pg_dump" in argv)
+    assert "example-db-1" in dump
+    # Ownership and grants survive: no identity-stripping flag exists any more.
+    refuse_identity_stripping(dump, where="deploy backup")
 
 
 def test_backup_raises_on_a_nonzero_exit_and_leaves_no_partial_file(
     tmp_path: Path,
 ) -> None:
-    def popen_factory(argv, env):  # type: ignore[no-untyped-def]
-        return FakePopen(
-            b"", stderr_bytes=b"pg_dump: error: connection refused", returncode=1
-        )
-
-    effects = make_effects(
-        tmp_path,
-        runner=ScriptedRunner(),
-        popen_factory=popen_factory,
-        backup_dir=tmp_path / "backups",
-    )
+    effects = _capture_effects(tmp_path, FakeDocker(fail="pg_dump"))
     with pytest.raises(StepFailed) as caught:
         effects.backup("primary", timeout_seconds=10)
-    assert "connection refused" in str(caught.value)
-    leftover = list(Path(tmp_path).rglob("*.part"))
-    assert leftover == [], leftover
+    # The tool's words stay in the log file, never in the error.
+    assert "connection refused" not in str(caught.value)
+    assert not list(tmp_path.rglob("*.dump*"))
+    assert not list(tmp_path.rglob("*.dmbackup.json*"))
 
 
 def _good_backup(tmp_path: Path) -> tuple[ComposeHostEffects, BackupResult]:
-    def popen_factory(argv, env):  # type: ignore[no-untyped-def]
-        return FakePopen(RAW_DUMP)
-
-    effects = make_effects(
-        tmp_path,
-        runner=ScriptedRunner(),
-        popen_factory=popen_factory,
-        backup_dir=tmp_path / "backups",
-    )
+    effects = _capture_effects(tmp_path, FakeDocker())
     result = effects.backup("primary", timeout_seconds=30)
     return effects, result
 

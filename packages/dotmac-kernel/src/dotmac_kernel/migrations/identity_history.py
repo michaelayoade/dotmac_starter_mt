@@ -28,11 +28,11 @@ from typing import Protocol, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from alembic.script import ScriptDirectory
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection
 from sqlalchemy.sql import quoted_name
 
-from alembic.script import ScriptDirectory
 from dotmac_kernel.audit import (
     AuditEvent,
     _current_audit_event_values,

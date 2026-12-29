@@ -1,38 +1,38 @@
-{#
-  Import with preview. Context: `plan` (ImportPlan or None), `error`, `form` (`document`, `reason`).
-  Step 1 posts the document (no digest) and renders the plan; step 2 posts it back with
-  the plan digest and a reason. Secrets are refused entries, never values.
-#}
+{# Import with preview. Context: workspace, plan (or none), error, form (document, reason).
+   Step 1 posts the document and shows the plan; step 2 posts it back with the plan digest and a reason. #}
 {% extends surface.shell or "layouts/admin.html" %}
-{% import "settings_admin/admin/settings_admin/_macros.html" as ui %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, textarea_field, form_actions %}
 
 {% block admin_content %}
-<div style="max-width:56rem;">
-  {{ ui.heading("Import settings") }}
-  {{ ui.error_box(error) }}
-  {% if plan %}
-  <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">
-    {% for e in plan.entries %}
-    <tr style="border-bottom:1px solid var(--dmui-border-default);">
-      <td style="padding:var(--dmui-space-sm);"><code>{{ e.domain }}/{{ e.key }}</code></td>
-      <td style="padding:var(--dmui-space-sm);">{{ ui.badge(e.status) }} {{ e.detail }}</td>
-      <td style="padding:var(--dmui-space-sm);"><code>{{ e.current | tojson }}</code> &rarr; <code>{{ e.new | tojson }}</code></td>
-    </tr>
-    {% endfor %}
-  </table>
-  {% endif %}
-  <form method="post" action="{{ surface_url('import_submit') }}"
-        style="display:flex; flex-direction:column; gap:var(--dmui-space-md); margin-top:var(--dmui-space-md);">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label style="display:flex; flex-direction:column;">Export document (JSON)
-      <textarea name="document" rows="10">{{ form.get("document", "") }}</textarea></label>
-    {% if plan and plan.ok %}
-    <input type="hidden" name="digest" value="{{ plan.digest }}">
-    {{ ui.reason_field(form.get("reason", "")) }}
-    {{ ui.button("Apply " ~ plan.changes | length ~ " change(s)") }}
-    {% else %}
-    {{ ui.button("Preview") }}
-    {% endif %}
-  </form>
-</div>
+{% set w = workspace.words %}
+{% call page_frame(w.tool_import) %}
+{% call settings_frame(workspace.nav_groups, workspace.search_url, workspace.query, workspace.filters, w, workspace.current) %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% if plan %}
+{% call(row) data_table([{"key": "line", "label": w.import_line}, {"key": "setting", "label": w.tool_import}, {"key": "state", "label": w.filters}], plan.entries, label=w.tool_import) %}
+<td class="dmui-table__cell">{{ row.line }}</td>
+<td class="dmui-table__cell">{{ row.label }}</td>
+<td class="dmui-table__cell">{% set shown = status_of("settings_admin.import_entry", row.status) %}{{ status_badge(shown.label, shown.tone) }} {{ row.detail }}</td>
+{% endcall %}
+{% endif %}
+<form class="dmui-form" method="post" action="{{ surface_url('import_submit') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+{% if plan and plan.ok %}
+<input type="hidden" name="document" value="{{ form.get("document", "") }}">
+<input type="hidden" name="digest" value="{{ plan.digest }}">
+{{ text_field("reason", w.reason, form.get("reason", "")) }}
+{{ form_actions(w.apply, sticky=true) }}
+{% else %}
+{{ textarea_field("document", w.import_document, "", rows=10) }}
+{{ form_actions(w.preview, sticky=true) }}
+{% endif %}
+</form>
+{% endcall %}
+{% endcall %}
 {% endblock %}
+
+{% block scripts %}<script src="{{ static_asset_url('/static/dotmac-ui/js/settings.js') }}" defer></script>{% endblock %}

@@ -1,14 +1,159 @@
 {
   "assets": [
     {
-      "bytes": 43446,
+      "bytes": 133798,
       "path": "dotmac-ui/dotmac-ui-1.css",
-      "sha256": "ab1bd7808d2aadc39b5bec1d5f629e68e0b226afda1b981fa587e1d1be291034"
+      "sha256": "c45d3b9ead86ff510e10aec81ed6f38345210c9b9840b5dcc12de2273a45e29a"
+    },
+    {
+      "bytes": 8269,
+      "path": "dotmac-ui/js/actions.js",
+      "sha256": "bb8ab62eb31bd1ae72b67fa4699a9620547fed7e0642c648e27eabd42cb13331"
+    },
+    {
+      "bytes": 791,
+      "path": "dotmac-ui/js/filter-form.js",
+      "sha256": "06d2a8231f954e8b277cb0b4f37961a1b2728586a50b94e9b2d6aa989e845edc"
+    },
+    {
+      "bytes": 9151,
+      "path": "dotmac-ui/js/form-parts.js",
+      "sha256": "d1278be03e560e854b0cb853662c13ad90d0ade833cfaaae0815f3dbe580327f"
+    },
+    {
+      "bytes": 14437,
+      "path": "dotmac-ui/js/list-refresh.js",
+      "sha256": "ff1fbca0dcd3200faa58d335fd852efdb8f9e3dae989c81999f095eccd3ef98b"
+    },
+    {
+      "bytes": 1640,
+      "path": "dotmac-ui/js/list-select.js",
+      "sha256": "35333d1eb5b066c5fce50c0896078157fcd66cf0f012e91b7a5bd5f1fc66baed"
+    },
+    {
+      "bytes": 6603,
+      "path": "dotmac-ui/js/map-playback.js",
+      "sha256": "77762dfc2e19dd258098f8de780f55d1e8ed7947be803c6eee4b5cec7eeccad2"
+    },
+    {
+      "bytes": 17713,
+      "path": "dotmac-ui/js/map-view.js",
+      "sha256": "d9dce8229040eaed19fdfc4f2fb414ea659bb9b9d080c07b84f2e053ef44b3e2"
+    },
+    {
+      "bytes": 7343,
+      "path": "dotmac-ui/js/messages.js",
+      "sha256": "9ebfb3b21b947b65266e58038a3bdd8e168dc49941796acb9bbd1ff0a74387e4"
+    },
+    {
+      "bytes": 5776,
+      "path": "dotmac-ui/js/nav-search.js",
+      "sha256": "15e35b46665d4a245d960b8ce96111c09a6b57cb364fc7292125da2a92bae55a"
+    },
+    {
+      "bytes": 2107,
+      "path": "dotmac-ui/js/panels.js",
+      "sha256": "d70f2c18319f16b50d3a5129d5f98f1a25914c2675288e889b72b240d31e6a37"
+    },
+    {
+      "bytes": 13198,
+      "path": "dotmac-ui/js/quick-view.js",
+      "sha256": "293112e4be7728fa96fa24a75ac596b57e300b02a0c9386a9190e5c656398768"
+    },
+    {
+      "bytes": 4384,
+      "path": "dotmac-ui/js/settings.js",
+      "sha256": "a1eb05fb33bbb2b69f2d111d943ce655908809080ae120f1f70be462ee11e699"
+    },
+    {
+      "bytes": 6952,
+      "path": "dotmac-ui/js/sign-in-renewal.js",
+      "sha256": "5975b8fe5bbe251a5fab335430b4bf61faafafd653583588a31de301a382d5c7"
+    },
+    {
+      "bytes": 2529,
+      "path": "dotmac-ui/js/table-fit.js",
+      "sha256": "741b20f26544cc44ee79a36e9bc700196e2d18c95a0e7dca147f0d04e3ca3831"
+    },
+    {
+      "bytes": 3397,
+      "path": "dotmac-ui/js/unsaved-guard.js",
+      "sha256": "3a63813ae413beca8fae65674e2d2591a3cfab4b8672929557e5514a46798666"
+    },
+    {
+      "bytes": 2478,
+      "path": "dotmac-ui/js/value-list.js",
+      "sha256": "6386414d0c02d8d9a1b80d95041be1cfc722ba7cb2ae5ea757287417b9ddd012"
+    },
+    {
+      "bytes": 6094,
+      "path": "dotmac-ui/js/workspace-menu.js",
+      "sha256": "335ec6714e011b6f8f021306aa2325b031386a76f308d460073b56c2ec0d196f"
+    },
+    {
+      "bytes": 1369,
+      "path": "dotmac-ui/vendor/leaflet/LICENSE",
+      "sha256": "bbc959aaef7488b38942e7f05cfd1244351f8bce54261951ea17dd7cf60f894b"
+    },
+    {
+      "bytes": 70,
+      "path": "dotmac-ui/vendor/leaflet/VERSION.txt",
+      "sha256": "fee197b4f86091b2bc2658f54df79469a04ce262bfb79a0b86e046b4672591ca"
+    },
+    {
+      "bytes": 1259,
+      "path": "dotmac-ui/vendor/leaflet/images/layers-2x.png",
+      "sha256": "066daca850d8ffbef007af00b06eac0015728dee279c51f3cb6c716df7c42edf"
+    },
+    {
+      "bytes": 696,
+      "path": "dotmac-ui/vendor/leaflet/images/layers.png",
+      "sha256": "1dbbe9d028e292f36fcba8f8b3a28d5e8932754fc2215b9ac69e4cdecf5107c6"
+    },
+    {
+      "bytes": 2464,
+      "path": "dotmac-ui/vendor/leaflet/images/marker-icon-2x.png",
+      "sha256": "00179c4c1ee830d3a108412ae0d294f55776cfeb085c60129a39aa6fc4ae2528"
+    },
+    {
+      "bytes": 1466,
+      "path": "dotmac-ui/vendor/leaflet/images/marker-icon.png",
+      "sha256": "574c3a5cca85f4114085b6841596d62f00d7c892c7b03f28cbfa301deb1dc437"
+    },
+    {
+      "bytes": 618,
+      "path": "dotmac-ui/vendor/leaflet/images/marker-shadow.png",
+      "sha256": "264f5c640339f042dd729062cfc04c17f8ea0f29882b538e3848ed8f10edb4da"
+    },
+    {
+      "bytes": 14806,
+      "path": "dotmac-ui/vendor/leaflet/leaflet.css",
+      "sha256": "a7837102824184820dfa198d1ebcd109ff6d0ff9a2672a074b9a1b4d147d04c6"
+    },
+    {
+      "bytes": 147552,
+      "path": "dotmac-ui/vendor/leaflet/leaflet.js",
+      "sha256": "db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a"
+    },
+    {
+      "bytes": 1462,
+      "path": "dotmac-ui/vendor/protomaps-leaflet/LICENSE",
+      "sha256": "a2ada548aa25012e833b71364a402d6924f2afcf5f8f146e2989a377290ab3ad"
+    },
+    {
+      "bytes": 283,
+      "path": "dotmac-ui/vendor/protomaps-leaflet/VERSION.txt",
+      "sha256": "938d99ec60ee4e4affc27c713836fb94feda72f7f9d854134b350050b89dd99a"
+    },
+    {
+      "bytes": 128171,
+      "path": "dotmac-ui/vendor/protomaps-leaflet/protomaps-leaflet.js",
+      "sha256": "26af014f7b1af308ec120b791cff76657bb9c3383633b52033e6edf9e5e4cdb5"
     }
   ],
   "name": "dotmac-ui",
-  "token_count": 192,
+  "token_count": 197,
   "token_prefix": "--dmui-",
   "ui_contract_version": 1,
-  "version": "0.1.0a9"
+  "version": "0.1.0a10"
 }

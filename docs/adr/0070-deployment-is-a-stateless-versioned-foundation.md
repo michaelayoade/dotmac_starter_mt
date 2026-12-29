@@ -13,6 +13,8 @@
   never dereferenced), ADR-0018 (a guard exemption states an enforceable
   premise), ADR-0023 (dual-plane modules), `packages/dotmac-deployment-control`
   (desired deployment state), `packages/dotmac-platform-health`
+- Amended: 2026-12-22 (the authorization, provenance, lease and ceremony
+  amendments are withdrawn; last section)
 - Amended: 2026-11-18 (Gate 2 a2 custody, lease and candidate-signing rulings;
   last section. ADR-0073 carries the Control side)
 
@@ -1296,3 +1298,38 @@ independent witness.
 Not widened: rollback is still refused (`image != spec.image`); a handwritten
 host Compose file (`manage_compose_file=False`) is still refused; supplied-asset
 checks, CP/D6 and every descriptor without the key are unchanged.
+
+## Amendment — 2026-12-22: the proof layer is withdrawn
+
+Approved by Michael, 22 December, for a local build. The base of this ADR stays:
+a stateless versioned foundation, a typed descriptor holding names and never
+secrets, build once and promote a digest.
+
+**Withdrawn:** the authorization, provenance, host admission, lease and ceremony
+amendments of September to November (grants, dispatch envelope and consumption,
+trusted host source, candidate provenance artifacts, lease custody, the
+ceremony-signed candidate attestation). Nothing replaces them.
+
+**In their place:**
+
+- an image is named by digest, carries the ordered commit in its revision label
+  and a build signature the server accepts;
+- the server's own files say which environments exist and which signer is
+  accepted; there is no switch that skips the check;
+- the compose file, descriptor and migration facts are read from inside the
+  image, and the order, not `product.toml`, names the image;
+- each migration states whether the previous version can run after it (missing
+  means no); that decides an open or a closed deploy;
+- prepare rehearses the backup, the migrations and both versions on a throwaway
+  copy with no route out; a failed deploy goes back by itself, except a closed
+  one that changed the database, where a person chooses try again or restore
+  into a new database with the names swapped;
+- every step is written to disk before and after it, and one lock per server.
+
+Implemented in `dotmac_deployment_foundation.app`. The withdrawn code is removed
+in a following change.
+
+A deployment is authorized by a signed order, approved by the person who presses
+Deploy. A second person remains an option, off by default. The second sign-in
+step does not exist in Starter yet, so no live deployment may use this path until
+it does.

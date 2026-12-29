@@ -119,7 +119,9 @@ def _after(cursor: str | None, context: str, order: str) -> UUID | int | None:
             raise ValueError("invalid identity cursor")
         return UUID(value)
     except (ValueError, TypeError, binascii.Error, UnicodeError) as exc:
-        raise TaxRuleViolation("invalid or mismatched tax policy cursor") from exc
+        raise TaxRuleViolation(
+            "fault: invalid or mismatched tax policy cursor"
+        ) from exc
 
 
 def _page(
@@ -132,7 +134,7 @@ def _page(
     order: str = "id",
 ) -> tuple[list[RowMapping], str | None]:
     if not isinstance(tenant_id, UUID):
-        raise TaxRuleViolation("tenant_id must be a UUID")
+        raise TaxRuleViolation("fault: tenant_id must be a UUID")
     context = _context(table, tenant_id, request, order)
     after = _after(request.cursor, context, order)
     statement = select(table).where(table.c.tenant_id == tenant_id, *predicates)
@@ -283,7 +285,7 @@ def _rule(
     _v2: bool = False,
 ) -> TaxRuleV1:
     if not _v2 and row["dependency_selection"] is not None:
-        raise TaxConflict("dependency rule requires V2 rule history")
+        raise TaxConflict("fault: dependency rule requires V2 rule history")
     bands = db.execute(
         select(TaxRuleBand.__table__)
         .where(
@@ -337,7 +339,7 @@ def _rule(
             )
         )
         if policy_row is None:
-            raise TaxConflict("tax rule history row disappeared")
+            raise TaxConflict("fault: tax rule history row disappeared")
         return TaxRuleV2(
             **{field.name: getattr(common, field.name) for field in fields(TaxRuleV1)},
             dependency_policy=rule_policy(policy_row),

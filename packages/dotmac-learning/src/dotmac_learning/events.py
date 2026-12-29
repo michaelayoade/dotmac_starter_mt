@@ -18,6 +18,7 @@ from datetime import (
 )
 from uuid import UUID
 
+from dotmac_kernel.display import company_day
 from dotmac_kernel.models import Party, PartyType
 from pydantic import JsonValue, TypeAdapter
 from sqlalchemy import func, select
@@ -227,9 +228,13 @@ def weekly_buckets(
     stamps = list(db.scalars(q).all())
     buckets: list[WeekBucket] = []
     for i in range(weeks):
-        w_start = (now - timedelta(weeks=weeks - i)).date()
-        w_end = (now - timedelta(weeks=weeks - i - 1)).date()
-        count = sum(1 for stamp in stamps if w_start <= stamp.date() < w_end)
+        w_start = company_day(db, tenant_id, now - timedelta(weeks=weeks - i))
+        w_end = company_day(db, tenant_id, now - timedelta(weeks=weeks - i - 1))
+        count = sum(
+            1
+            for stamp in stamps
+            if w_start <= company_day(db, tenant_id, stamp) < w_end
+        )
         buckets.append(WeekBucket(week_start=w_start, count=count))
     return buckets
 

@@ -37,6 +37,10 @@ def _make_app() -> FastAPI:
     def conflict():
         raise ConflictError("Duplicate slug")
 
+    @app.get("/coded-conflict")
+    def coded_conflict():
+        raise ConflictError("Already expired", code="wrong_state")
+
     @app.get("/unauthorized")
     def unauthorized():
         raise UnauthorizedError("Invalid credentials")
@@ -62,6 +66,11 @@ def test_conflict_envelope():
     resp = TestClient(_make_app()).get("/conflict")
     assert resp.status_code == 409
     assert resp.json()["code"] == "conflict"
+
+
+def test_a_conflict_says_which_one_it_is():
+    body = TestClient(_make_app()).get("/coded-conflict").json()
+    assert (body["code"], body["message"]) == ("wrong_state", "Already expired")
 
 
 def test_unhandled_exception_is_opaque():
@@ -185,6 +194,7 @@ def test_html_client_unmapped_status_falls_back_to_generic_template():
     resp = TestClient(_make_app()).get("/http-teapot", headers={"Accept": "text/html"})
     assert resp.status_code == 418
     assert resp.headers["content-type"].startswith("text/html")
+    assert "<small>418" in resp.text
 
 
 def test_html_client_401_preserves_www_authenticate_header():

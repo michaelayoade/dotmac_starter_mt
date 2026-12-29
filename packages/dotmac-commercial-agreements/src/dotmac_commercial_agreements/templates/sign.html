@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block title %}{{ order.label }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-2xl p-4">
+  <h1 class="mb-3 text-xl font-semibold">{{ order.label }}</h1>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <div class="whitespace-pre-wrap rounded border p-3">{{ text }}</div>
+  <form class="mt-4" method="post" action="{{ sign_url }}">
+    {{ csrf_field(csrf_token) }}
+    <input type="hidden" name="order" value="{{ order.order_ref }}">
+    <input type="hidden" name="fingerprint" value="{{ fingerprint }}">
+    <label class="block">{{ words.name }}<input class="block w-full rounded border p-2" name="name" required maxlength="200"></label>
+    <label class="block">{{ words.email }}<input class="block w-full rounded border p-2" type="email" name="email" required maxlength="320"></label>
+    <label class="mt-2 block"><input type="checkbox" name="agree" value="yes" required> {{ words.agree }}</label>
+    <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.sign }}</button>
+  </form>
+</div>
+{% endblock %}

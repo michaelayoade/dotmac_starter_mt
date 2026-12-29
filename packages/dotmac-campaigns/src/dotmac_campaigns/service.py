@@ -8,22 +8,34 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime, time, timedelta
 from typing import Final
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dotmac_kernel.consent import normalize_address, suppress, suppression_reason
+from dotmac_kernel import channels
+from dotmac_kernel.audit_record import acting
+from dotmac_kernel.consent import (
+    normalize_address,
+    register_marketing_categories,
+    suppress,
+    suppression_reason,
+)
+from dotmac_kernel.exceptions import BadRequestError, ConflictError
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
+from dotmac_kernel.keeping_times import removal_held
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.messaging.outbox import enqueue_event
+from dotmac_party import agreed_to_marketing
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from dotmac_campaigns.contracts import (
     AudienceBatch,
     AudienceIngestionResult,
+    CampaignKind,
     CampaignSnapshot,
     CampaignStatus,
     ConsentReceiptView,
@@ -56,6 +68,7 @@ from dotmac_campaigns.contracts import (
     UnsubscribeRequest,
     UnsubscribeResult,
     fingerprint,
+    taken_in,
 )
 from dotmac_campaigns.models import (
     Campaign,
@@ -74,6 +87,10 @@ from dotmac_campaigns.models import (
 )
 
 CAMPAIGN_CATEGORY: Final[str] = "campaign"
+# A stop must hold for campaigns, so the word is marketing from the start.
+register_marketing_categories(CAMPAIGN_CATEGORY)
+#: Not declared marketing, so only a "stop everything" blocks it.
+SERVICE_CATEGORY: Final = "service"
 DUE_EVENT_TYPE: Final[str] = "campaigns.recipient_step_due.v1"
 DELIVERY_EVENT_TYPE: Final[str] = "campaigns.delivery_intent.v1"
 RESPONSE_EVENT_TYPE: Final[str] = "campaigns.response.v1"
@@ -81,6 +98,10 @@ RESPONSE_EVENT_TYPE: Final[str] = "campaigns.response.v1"
 
 class CampaignError(ValueError):
     """Base for fail-closed campaign contract errors."""
+
+
+class Refused(BadRequestError, CampaignError):
+    """What was given can't be, in words for the person."""
 
 
 class CampaignNotFound(CampaignError):
@@ -91,8 +112,16 @@ class InvalidTransition(CampaignError):
     pass
 
 
+class RefusedTransition(ConflictError, InvalidTransition):
+    """The campaign's state doesn't allow it, in words for the person."""
+
+
 class SnapshotImmutable(CampaignError):
     pass
+
+
+class RefusedRevision(ConflictError, SnapshotImmutable):
+    """A campaign that is past drafting, in words for the person."""
 
 
 class SequenceBlocked(CampaignError):
@@ -107,9 +136,13 @@ class RepairNotPossible(CampaignError):
     pass
 
 
+class RefusedRepair(ConflictError, RepairNotPossible):
+    """A delivery that can't be repaired, in words for the person."""
+
+
 def _aware(name: str, value: datetime) -> None:
     if value.tzinfo is None or value.utcoffset() is None:
-        raise CampaignError(f"{name} must be timezone-aware")
+        raise CampaignError(f"fault: {name} must be timezone-aware")
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -154,7 +187,7 @@ def _revision(db: Session, tenant_id: UUID, campaign: Campaign) -> CampaignRevis
             .limit(1)
         )
     if revision is None:
-        raise CampaignError("campaign has no revision")
+        raise CampaignError("fault: campaign has no revision")
     return revision
 
 
@@ -298,7 +331,7 @@ def revise_campaign(
 ) -> CampaignRevision:
     campaign = _campaign(db, tenant_id, campaign_id, lock=True)
     if campaign.status != CampaignStatus.DRAFT.value:
-        raise SnapshotImmutable("a campaign can be revised only while draft")
+        raise RefusedRevision("a campaign can be revised only while draft")
     create = command.as_create(campaign.code)
 
     def operation(session: Session) -> Mapping[str, object]:
@@ -335,7 +368,7 @@ def revise_campaign(
     )
     revision = db.get(CampaignRevision, UUID(str(outcome.result["revision_id"])))
     if revision is None or revision.tenant_id != tenant_id:
-        raise CampaignError("idempotent revision result is missing")
+        raise CampaignError("fault: idempotent revision result is missing")
     return revision
 
 
@@ -354,14 +387,29 @@ def _consent_receipt(
         "dotmac_campaigns" if forced_reason is not None else "dotmac_kernel.consent"
     )
     reason = forced_reason
+    agreement_refused = False
+    kind = _revision(db, tenant_id, _campaign(db, tenant_id, campaign_id)).kind
+    service_message = kind == CampaignKind.SERVICE.value
     if reason is None and recipient.address is not None:
         reason = suppression_reason(
             db,
             tenant_id,
             channel=recipient.channel,
             address=recipient.address,
-            category=CAMPAIGN_CATEGORY,
+            category=SERVICE_CATEGORY if service_message else CAMPAIGN_CATEGORY,
         )
+        # Not on the list is not a yes: both are asked, at every phase. A service
+        # message asks only whether everything is stopped.
+        if (
+            reason is None
+            and not service_message
+            and not agreed_to_marketing(
+                db, tenant_id, recipient.channel, recipient.address
+            )
+        ):
+            reason, agreement_refused = "no_marketing_consent", True
+    if agreement_refused:
+        policy_owner = "dotmac_party"
     allowed = reason is None
     receipt_fingerprint = fingerprint(
         {
@@ -422,14 +470,12 @@ def ingest_audience(
     _aware("evaluated_at", evaluated_at)
     campaign = _campaign(db, tenant_id, campaign_id, lock=True)
     if campaign.status != CampaignStatus.DRAFT.value:
-        raise SnapshotImmutable(
-            "an audience can change only while the campaign is draft"
-        )
+        raise RefusedRevision("an audience can change only while the campaign is draft")
     revision = _revision(db, tenant_id, campaign)
     for candidate in batch.candidates:
         if candidate.channel != revision.channel:
             raise CampaignError(
-                f"candidate channel {candidate.channel!r} does not match "
+                f"fault: candidate channel {candidate.channel!r} does not match "
                 "campaign channel"
             )
     request_fingerprint = fingerprint(batch.fingerprint_payload())
@@ -534,6 +580,36 @@ def _latest_audience_receipt(
     )
 
 
+def schedule_dated(
+    db: Session, *, tenant_id: UUID, campaign_id: UUID, recorded_at: datetime
+) -> Campaign:
+    """A campaign on people's dates holds no people of its own: each day makes
+    a campaign for those due then."""
+    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    if campaign.status != CampaignStatus.DRAFT.value:
+        raise RefusedTransition(
+            f"cannot schedule a campaign that is "
+            f"{CampaignStatus(campaign.status).value}"
+        )
+    revision = _revision(db, tenant_id, campaign)
+    steps = _steps(db, tenant_id, revision.id)
+    if campaign.scheduled_at is None or any(not step.template_slug for step in steps):
+        raise RefusedTransition("planning needs a send time and a template")
+    revision.frozen_at = recorded_at
+    for row in db.scalars(
+        select(CampaignStep).where(
+            CampaignStep.tenant_id == tenant_id,
+            CampaignStep.revision_id == revision.id,
+        )
+    ):
+        row.frozen_at = recorded_at
+    campaign.active_revision_id = revision.id
+    campaign.status = CampaignStatus.SCHEDULED.value
+    campaign.updated_at = recorded_at
+    db.flush()
+    return campaign
+
+
 def schedule_campaign(
     db: Session,
     *,
@@ -549,14 +625,15 @@ def schedule_campaign(
     def operation(session: Session) -> Mapping[str, object]:
         campaign = _campaign(session, tenant_id, campaign_id, lock=True)
         if campaign.status != CampaignStatus.DRAFT.value:
-            raise InvalidTransition(
-                f"cannot schedule a campaign in {campaign.status!r} state"
+            raise RefusedTransition(
+                f"cannot schedule a campaign that is "
+                f"{CampaignStatus(campaign.status).value}"
             )
         revision = _revision(session, tenant_id, campaign)
         if revision.delivery_expires_at is not None and recorded_at >= _as_utc(
             revision.delivery_expires_at
         ):
-            raise InvalidTransition("campaign delivery deadline has passed")
+            raise RefusedTransition("campaign delivery deadline has passed")
         recipients = list(
             session.scalars(
                 select(CampaignRecipient).where(
@@ -566,8 +643,20 @@ def schedule_campaign(
             )
         )
         if not recipients:
-            raise InvalidTransition("a campaign needs an audience before scheduling")
-        first_step = _steps(session, tenant_id, revision.id)[0]
+            raise RefusedTransition("a campaign needs an audience before scheduling")
+        steps = _steps(session, tenant_id, revision.id)
+        missing = [
+            what
+            for what, empty in (
+                ("a send time", campaign.scheduled_at is None),
+                ("a sender", revision.sender_key is None),
+                ("a template", any(not item.template_slug for item in steps)),
+            )
+            if empty
+        ]
+        if missing:
+            raise RefusedTransition(f"planning needs {', '.join(missing)}")
+        first_step = steps[0]
         revision.frozen_at = recorded_at
         for row in session.scalars(
             select(CampaignStep).where(
@@ -646,9 +735,9 @@ def schedule_campaign(
 def next_send_at(
     candidate: datetime,
     *,
-    timezone: str,
-    window_start: time,
-    window_end: time,
+    timezone: str | None,
+    window_start: time | None,
+    window_end: time | None,
 ) -> datetime:
     """Return candidate when inside the window, otherwise its next opening.
 
@@ -656,10 +745,12 @@ def next_send_at(
     than the end is a window crossing midnight.
     """
     _aware("candidate", candidate)
+    if window_start is None or window_end is None or timezone is None:
+        return candidate
     try:
         zone = ZoneInfo(timezone)
     except ZoneInfoNotFoundError as exc:
-        raise CampaignError(f"unknown campaign timezone {timezone!r}") from exc
+        raise Refused(f"unknown campaign timezone {timezone}") from exc
     local = candidate.astimezone(zone)
     current = local.timetz().replace(tzinfo=None)
     if window_start == window_end:
@@ -747,6 +838,16 @@ def _delivery_payload(
     }
 
 
+def _follows(
+    db: Session, campaign: Campaign, step: str, cause: str
+) -> AbstractContextManager[None]:
+    """A status nobody presses: taken by its declared step."""
+    # imported here: the manifest stands on this file
+    from dotmac_campaigns.manifest import module
+
+    return acting(db, module, Campaign, step, cause=cause)
+
+
 def accept_due_work(
     db: Session,
     *,
@@ -774,14 +875,17 @@ def accept_due_work(
                 db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=accepted_at
             )
         return DueWorkResult(row.id, "campaign_recipient_stopped")
-    if campaign.status == CampaignStatus.PAUSED.value:
-        return DueWorkResult(row.id, "paused")
+    if campaign.status in {
+        CampaignStatus.PAUSED.value,
+        CampaignStatus.FAILED.value,
+    }:
+        return DueWorkResult(row.id, campaign.status)
     if campaign.status not in {
         CampaignStatus.SCHEDULED.value,
         CampaignStatus.SENDING.value,
     }:
         raise InvalidTransition(
-            f"campaign cannot accept due work while {campaign.status}"
+            f"fault: campaign cannot accept due work while {campaign.status}"
         )
     if row.position > 0:
         predecessor = _predecessor(db, tenant_id, row)
@@ -822,7 +926,7 @@ def accept_due_work(
             )
         )
         if recipient is None:
-            raise CampaignError("recipient-step snapshot is incomplete")
+            raise CampaignError("fault: recipient-step snapshot is incomplete")
         expired = accepted_at >= _as_utc(revision.delivery_expires_at)
         _consent_receipt(
             db,
@@ -881,9 +985,9 @@ def accept_due_work(
         )
     )
     if recipient is None or step is None:
-        raise CampaignError("recipient-step snapshot is incomplete")
-    if recipient.address is None:
-        raise RepairNotPossible("recipient PII was scrubbed before delivery")
+        raise CampaignError("fault: recipient-step snapshot is incomplete")
+    # the address was cleared while this step waited: it is not sent, with the
+    # reason, and the others still go (D-1563)
     consent = _consent_receipt(
         db,
         tenant_id=tenant_id,
@@ -892,6 +996,7 @@ def accept_due_work(
         recipient_step_id=row.id,
         phase="delayed_step",
         evaluated_at=accepted_at,
+        forced_reason="recipient_address_gone" if recipient.address is None else None,
     )
     if not consent.allowed:
         row.status = RecipientStepStatus.SUPPRESSED.value
@@ -982,7 +1087,8 @@ def accept_due_work(
         row.status = RecipientStepStatus.INTENT_PUBLISHED.value
         row.delivery_state = DeliveryState.INTENT_PUBLISHED.value
         row.updated_at = accepted_at
-        campaign.status = CampaignStatus.SENDING.value
+        with _follows(session, campaign, "begins", "first_message"):
+            campaign.status = CampaignStatus.SENDING.value
         campaign.started_at = campaign.started_at or accepted_at
         campaign.updated_at = accepted_at
         session.flush()
@@ -1172,6 +1278,7 @@ def delivery_intent(
 _DELIVERY_PRECEDENCE: Final[dict[str, int]] = {
     DeliveryState.PENDING.value: 0,
     DeliveryState.INTENT_PUBLISHED.value: 10,
+    DeliveryState.UNKNOWN.value: 15,
     DeliveryState.ACCEPTED.value: 20,
     DeliveryState.FAILED.value: 30,
     DeliveryState.REJECTED.value: 30,
@@ -1200,6 +1307,11 @@ def _materialize_successor(
     timers: TimerPort,
     occurred_at: datetime,
 ) -> None:
+    campaign = db.get(Campaign, current.campaign_id)
+    # an answer can come after the mailing was cancelled: it is kept, and it
+    # plans nothing further
+    if campaign is not None and campaign.status == CampaignStatus.CANCELLED.value:
+        return
     revision_id = db.scalar(
         select(CampaignStep.revision_id).where(
             CampaignStep.tenant_id == tenant_id, CampaignStep.id == current.step_id
@@ -1224,6 +1336,14 @@ def _materialize_successor(
         )
     )
     if existing is not None:
+        if (
+            existing.status == RecipientStepStatus.SKIPPED_PREDECESSOR.value
+            and current.resolved_at is not None
+            and current.delivery_state in next_step.advance_on
+            and db.get(CampaignRecipientStop, (tenant_id, current.recipient_id)) is None
+        ):
+            # the message before it was sent again and got through after all
+            _plan_again(db, existing, next_step, timers, occurred_at)
         return
     if current.resolved_at is None:
         raise SequenceBlocked(
@@ -1278,6 +1398,33 @@ def _materialize_successor(
     db.flush()
 
 
+def _plan_again(
+    db: Session,
+    row: CampaignRecipientStep,
+    step: CampaignStep,
+    timers: TimerPort,
+    at: datetime,
+) -> None:
+    campaign = _campaign(db, row.tenant_id, row.campaign_id)
+    due_at = at + timedelta(seconds=step.delay_seconds)
+    timer = timers.schedule(
+        db,
+        tenant_id=row.tenant_id,
+        identity=_step_identity(row),
+        due_at=due_at,
+        output=TimerOutput(DUE_EVENT_TYPE),
+        recorded_at=at,
+        expires_at=_as_utc(campaign.evidence_expires_at),
+    )
+    row.status = RecipientStepStatus.SCHEDULED.value
+    row.delivery_state = DeliveryState.PENDING.value
+    row.resolved_at = None
+    row.due_at = due_at
+    row.timer_generation = timer.generation
+    row.updated_at = at
+    db.flush()
+
+
 def _halt_remaining_steps(
     db: Session, *, tenant_id: UUID, row: CampaignRecipientStep, at: datetime
 ) -> None:
@@ -1306,7 +1453,12 @@ def record_observation(
     timers: TimerPort,
     idempotency_expires_at: datetime,
     recorded_at: datetime,
+    accepted_finishes: bool = False,
+    later: bool = False,
 ) -> ObservationResult:
+    """``accepted_finishes``: the channel tells no more than that the message was
+    taken, so the step is done with that. ``later``: said about a step already
+    done; it is recorded, and plans or sends nothing."""
     intent = db.scalar(
         select(CampaignDeliveryIntent).where(
             CampaignDeliveryIntent.tenant_id == tenant_id,
@@ -1350,14 +1502,16 @@ def record_observation(
         session.flush()
         if observation.kind == ObservationKind.DELIVERY:
             if observation.delivery_state is None:
-                raise CampaignError("delivery observation lost its typed state")
+                raise CampaignError("fault: delivery observation lost its typed state")
             candidate = observation.delivery_state.value
             if (
                 _DELIVERY_PRECEDENCE[candidate]
                 > _DELIVERY_PRECEDENCE[step.delivery_state]
             ):
                 step.delivery_state = candidate
-            if step.delivery_state in _RESOLVED_DELIVERY:
+            if step.delivery_state in _RESOLVED_DELIVERY or (
+                accepted_finishes and candidate == DeliveryState.ACCEPTED.value
+            ):
                 step.status = RecipientStepStatus.RESOLVED.value
                 step.resolved_at = step.resolved_at or observation.occurred_at
         elif observation.kind == ObservationKind.OPEN:
@@ -1412,7 +1566,7 @@ def record_observation(
             )
         step.updated_at = recorded_at
         session.flush()
-        if step.resolved_at is not None:
+        if step.resolved_at is not None and not later:
             _materialize_successor(
                 session,
                 tenant_id=tenant_id,
@@ -1462,12 +1616,86 @@ def pause_campaign(
         CampaignStatus.SCHEDULED.value,
         CampaignStatus.SENDING.value,
     }:
-        raise InvalidTransition(f"cannot pause a campaign in {campaign.status!r}")
+        raise RefusedTransition(
+            f"cannot pause a campaign that is {CampaignStatus(campaign.status).value}"
+        )
     campaign.status = CampaignStatus.PAUSED.value
     campaign.paused_at = paused_at
     campaign.updated_at = paused_at
     db.flush()
     return campaign
+
+
+def fail_campaign(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    reason: str,
+    failed_at: datetime,
+) -> Campaign:
+    """A fault while sending: nothing more goes out until "try again", which is
+    :func:`resume_campaign` and takes only the steps nobody has resolved."""
+    _aware("failed_at", failed_at)
+    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    if campaign.status not in {
+        CampaignStatus.SCHEDULED.value,
+        CampaignStatus.SENDING.value,
+    }:
+        raise RefusedTransition(
+            f"cannot fail a campaign that is {CampaignStatus(campaign.status).value}"
+        )
+    with _follows(db, campaign, "failed", "sending_failed"):
+        campaign.status = CampaignStatus.FAILED.value
+        campaign.failed_at = campaign.updated_at = failed_at
+        campaign.failure_reason = reason.strip()[:255] or "sending failed"
+    return campaign
+
+
+def leave_unknown(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    timers: TimerPort,
+    at: datetime,
+    only: Collection[UUID] | None = None,
+) -> int:
+    """A person, or after some days the job (``only`` its steps), decides not
+    to send again what may have arrived: those steps are finished as "unknown",
+    so the mailing can end. How many."""
+    old = () if only is None else (CampaignRecipientStep.id.in_(only),)
+    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    rows = db.scalars(
+        select(CampaignRecipientStep)
+        .where(
+            CampaignRecipientStep.tenant_id == tenant_id,
+            CampaignRecipientStep.campaign_id == campaign_id,
+            CampaignRecipientStep.status == RecipientStepStatus.INTENT_PUBLISHED.value,
+            CampaignRecipientStep.delivery_state == DeliveryState.UNKNOWN.value,
+            *old,
+        )
+        .with_for_update()
+    ).all()
+    for row in rows:
+        row.status = RecipientStepStatus.RESOLVED.value
+        row.resolved_at = row.updated_at = at
+        db.flush()
+        _materialize_successor(
+            db,
+            tenant_id=tenant_id,
+            current=row,
+            timers=timers,
+            occurred_at=at,
+        )
+    if rows:
+        rebuild_counters(
+            db, tenant_id=tenant_id, campaign_id=campaign.id, rebuilt_at=at
+        )
+        reconcile_campaign(
+            db, tenant_id=tenant_id, campaign_id=campaign.id, reconciled_at=at
+        )
+    return len(rows)
 
 
 def resume_campaign(
@@ -1480,19 +1708,24 @@ def resume_campaign(
 ) -> Campaign:
     _aware("resumed_at", resumed_at)
     campaign = _campaign(db, tenant_id, campaign_id, lock=True)
-    if campaign.status != CampaignStatus.PAUSED.value:
-        raise InvalidTransition("only a paused campaign can resume")
+    if campaign.status not in {
+        CampaignStatus.PAUSED.value,
+        CampaignStatus.FAILED.value,
+    }:
+        raise RefusedTransition("only a paused or failed campaign can go on")
     revision = _revision(db, tenant_id, campaign)
     if revision.delivery_expires_at is not None and resumed_at >= _as_utc(
         revision.delivery_expires_at
     ):
-        raise InvalidTransition("campaign delivery deadline has passed")
+        raise RefusedTransition("campaign delivery deadline has passed")
     campaign.status = (
         CampaignStatus.SENDING.value
         if campaign.started_at is not None
         else CampaignStatus.SCHEDULED.value
     )
     campaign.paused_at = None
+    campaign.failed_at = campaign.failure_reason = None
+    campaign.retried_at = resumed_at
     campaign.updated_at = resumed_at
     for row in db.scalars(
         select(CampaignRecipientStep).where(
@@ -1540,7 +1773,7 @@ def cancel_campaign(
     }:
         if campaign.status == CampaignStatus.CANCELLED.value:
             return campaign
-        raise InvalidTransition("a completed campaign cannot be cancelled")
+        raise RefusedTransition("a completed campaign cannot be cancelled")
     campaign.status = CampaignStatus.CANCELLED.value
     campaign.cancelled_at = cancelled_at
     campaign.cancellation_reason = reason.strip() or "cancelled"
@@ -1574,6 +1807,50 @@ def cancel_campaign(
     return campaign
 
 
+def drop_waiting(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    campaign_id: UUID,
+    timers: TimerPort,
+    dropped_at: datetime,
+) -> int:
+    """A person says what fell due while the campaign waited is not to be sent."""
+    _aware("dropped_at", dropped_at)
+    campaign = _campaign(db, tenant_id, campaign_id, lock=True)
+    if campaign.status != CampaignStatus.PAUSED.value:
+        raise RefusedTransition("only a paused campaign leaves out what waited")
+    rows = db.scalars(
+        select(CampaignRecipientStep).where(
+            CampaignRecipientStep.tenant_id == tenant_id,
+            CampaignRecipientStep.campaign_id == campaign_id,
+            CampaignRecipientStep.status.in_(
+                [
+                    RecipientStepStatus.SCHEDULED.value,
+                    RecipientStepStatus.DEFERRED.value,
+                ]
+            ),
+            CampaignRecipientStep.due_at <= dropped_at,
+        )
+    ).all()
+    for row in rows:
+        timers.cancel(
+            db,
+            tenant_id=tenant_id,
+            identity=_step_identity(row),
+            recorded_at=dropped_at,
+        )
+        row.status = RecipientStepStatus.CANCELLED.value
+        row.delivery_state = DeliveryState.CANCELLED.value
+        row.resolved_at = dropped_at
+        row.updated_at = dropped_at
+    db.flush()
+    rebuild_counters(
+        db, tenant_id=tenant_id, campaign_id=campaign_id, rebuilt_at=dropped_at
+    )
+    return len(rows)
+
+
 def reconcile_campaign(
     db: Session,
     *,
@@ -1586,6 +1863,7 @@ def reconcile_campaign(
         CampaignStatus.CANCELLED.value,
         CampaignStatus.COMPLETED.value,
         CampaignStatus.DRAFT.value,
+        CampaignStatus.FAILED.value,
     }:
         return campaign
     unresolved = db.scalar(
@@ -1631,10 +1909,10 @@ def reconcile_campaign(
         )
         suppressed_without_step = _audience_suppressed_count(db, tenant_id, campaign_id)
         if terminal_rows + suppressed_without_step >= recipients:
-            campaign.status = CampaignStatus.COMPLETED.value
-            campaign.completed_at = reconciled_at
-            campaign.updated_at = reconciled_at
-            db.flush()
+            with _follows(db, campaign, "finished", "nothing_left"):
+                campaign.status = CampaignStatus.COMPLETED.value
+                campaign.completed_at = reconciled_at
+                campaign.updated_at = reconciled_at
     return campaign
 
 
@@ -1652,7 +1930,7 @@ def complete_campaign(
         reconciled_at=completed_at,
     )
     if campaign.status != CampaignStatus.COMPLETED.value:
-        raise InvalidTransition("campaign still has unresolved recipient progression")
+        raise RefusedTransition("campaign still has unresolved recipient progression")
     return campaign
 
 
@@ -1707,7 +1985,7 @@ def request_unsubscribe(
     )
     row = db.get(CampaignUnsubscribeRequest, UUID(str(outcome.result["request_id"])))
     if row is None or row.tenant_id != tenant_id:
-        raise CampaignError("unsubscribe replay evidence is missing")
+        raise CampaignError("fault: unsubscribe replay evidence is missing")
     return UnsubscribeResult(request_id=row.id, replayed=outcome.replayed)
 
 
@@ -1918,7 +2196,7 @@ def repair_missing_publications(
         if intent is None:
             continue
         if intent.address is None or intent.rendered_body is None:
-            raise RepairNotPossible(
+            raise RefusedRepair(
                 f"delivery intent {intent.id} is past its PII repair window"
             )
         event = enqueue_event(
@@ -1942,8 +2220,10 @@ def purge_expired_pii(
     limit: int,
     scrubbed_at: datetime,
 ) -> int:
+    if removal_held(db, tenant_id):  # a legal hold
+        return 0
     if limit < 1:
-        raise CampaignError("privacy purge limit must be positive")
+        raise CampaignError("fault: privacy purge limit must be positive")
     recipients = list(
         db.scalars(
             select(CampaignRecipient)
@@ -1989,6 +2269,28 @@ def purge_expired_pii(
             intent.scrubbed_at = scrubbed_at
     db.flush()
     return len(recipients) + len(intents)
+
+
+def _reports_delivery(db: Session, tenant_id: UUID, campaign_id: UUID) -> bool:
+    """Whether every channel the campaign used says what arrived: by its set-up
+    connections, else by the channel itself."""
+    used = db.scalars(
+        select(CampaignDeliveryIntent.channel)
+        .where(
+            CampaignDeliveryIntent.tenant_id == tenant_id,
+            CampaignDeliveryIntent.campaign_id == campaign_id,
+        )
+        .distinct()
+    ).all()
+    set_up = [c.channel for c in channels.connections(db, tenant_id) if c.on]
+    return all(
+        all(
+            item.reports_delivery
+            for item in [c for c in set_up if c.code == code]
+            or [channels.channel(code)]
+        )
+        for code in used
+    )
 
 
 def campaign_snapshot(
@@ -2077,11 +2379,13 @@ def campaign_snapshot(
             suppressed=counter.suppressed,
             intents_published=counter.intents_published,
             accepted=counter.accepted,
-            delivered=counter.delivered,
+            delivered=counter.delivered
+            if _reports_delivery(db, tenant_id, campaign_id)
+            else None,
             failed=counter.failed,
-            opened=counter.opened,
-            clicked=counter.clicked,
-            replied=counter.replied,
+            opened=counter.opened if taken_in(ObservationKind.OPEN) else None,
+            clicked=counter.clicked if taken_in(ObservationKind.CLICK) else None,
+            replied=counter.replied if taken_in(ObservationKind.REPLY) else None,
         ),
         recipients=tuple(recipients),
         scheduled_at=_as_utc(campaign.scheduled_at),
@@ -2122,7 +2426,6 @@ __all__ = [
     "authorize_delivery",
     "campaign_snapshot",
     "cancel_campaign",
-    "stop_recipient",
     "complete_campaign",
     "create_campaign",
     "ingest_audience",
@@ -2130,13 +2433,14 @@ __all__ = [
     "pause_campaign",
     "purge_expired_pii",
     "rebuild_counters",
+    "recipient_timeline",
     "reconcile_campaign",
     "record_observation",
     "repair_missing_publications",
     "report_drift",
     "request_unsubscribe",
-    "recipient_timeline",
     "resume_campaign",
     "revise_campaign",
     "schedule_campaign",
+    "stop_recipient",
 ]

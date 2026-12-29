@@ -10,6 +10,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from dotmac_kernel.models import Base, Tenant, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.write_rules import never_deleted
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -626,3 +627,8 @@ __all__ = [
     "ObservationReceipt",
     "ReconciliationEvidence",
 ]
+
+never_deleted(
+    "reconciliation_evidence",
+    "a rebuild's evidence is kept: the database refuses a change",
+)

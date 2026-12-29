@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -115,10 +116,22 @@ class SettleInstance(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
-    confirmation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    intent_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    billing_account_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
-    settlement_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    confirmation_id: Mapped[UUID] = reference(
+        "Confirmation",
+        why="Payments' confirmation; no key into payments.",
+    )
+    intent_id: Mapped[UUID] = reference(
+        "Intent",
+        why="Payments' intent; no key into payments.",
+    )
+    billing_account_id: Mapped[UUID | None] = reference(
+        "Billing account",
+        why="Billing's account; money-flows holds no key into billing.",
+    )
+    settlement_id: Mapped[UUID | None] = reference(
+        "Settlement",
+        why="Billing's payment; money-flows holds no key into billing.",
+    )
     withholding_discharge_ref: Mapped[str | None] = mapped_column(
         String(160), nullable=True
     )
@@ -155,9 +168,11 @@ class FundedChargeInstance(Base):
         ),
         CheckConstraint(
             "(state = 'discharged' AND obligation_id IS NOT NULL "
-            "AND document_id IS NOT NULL AND credit_draw_id IS NOT NULL) "
+            "AND document_id IS NOT NULL "
+            "AND (credit_draw_id IS NOT NULL OR goodwill_effect_id IS NOT NULL)) "
             "OR (state <> 'discharged' AND obligation_id IS NULL "
-            "AND document_id IS NULL AND credit_draw_id IS NULL)",
+            "AND document_id IS NULL AND credit_draw_id IS NULL "
+            "AND goodwill_effect_id IS NULL)",
             name="ck_funded_charge_instances_discharge_refs",
         ),
         CheckConstraint(
@@ -165,6 +180,15 @@ class FundedChargeInstance(Base):
             name="ck_funded_charge_instances_charge_ref_bytes",
         ),
         CheckConstraint("version >= 0", name="ck_funded_charge_instances_version"),
+        CheckConstraint(
+            "(paid_from IS NULL) = (hold_id IS NULL AND goodwill_hold_id IS NULL)",
+            name="ck_funded_charge_instances_paid_both",
+        ),
+        CheckConstraint(
+            "paid_from IS NULL OR state IN "
+            "('pending', 'discharged', 'attention_required')",
+            name="ck_funded_charge_instances_paid_states",
+        ),
         Index(
             "ix_funded_charge_instances_account_order",
             "tenant_id",
@@ -205,12 +229,37 @@ class FundedChargeInstance(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     charge_ref: Mapped[str] = mapped_column(String(700), nullable=False)
-    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    billing_account_id: Mapped[UUID] = reference(
+        "Billing account",
+        why="Billing's account; money-flows holds no key into billing.",
+    )
     service_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    obligation_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
-    document_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
-    credit_draw_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
-    funding_settlement_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    obligation_id: Mapped[UUID | None] = reference(
+        "Obligation",
+        why="Billing's charge; money-flows holds no key into billing.",
+    )
+    document_id: Mapped[UUID | None] = reference(
+        "Document",
+        why="Billing's invoice; money-flows holds no key into billing.",
+    )
+    credit_draw_id: Mapped[UUID | None] = reference(
+        "Credit draw",
+        why="Billing's draw on the account; no key into billing.",
+    )
+    goodwill_effect_id: Mapped[UUID | None] = reference(
+        "Goodwill used",
+        why="Billing's use of goodwill; no key into billing.",
+    )
+    funding_settlement_id: Mapped[UUID | None] = reference(
+        "Funding settlement",
+        why="Billing's payment that funded it; no key into billing.",
+    )
+    #: Paid, and no invoice can be made yet: when the money was there, and
+    #: billing's hold on it. Always both or neither.
+    paid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    hold_id: Mapped[UUID | None] = mapped_column(Uuid())
+    #: Billing's kept goodwill of a paid charge; with or instead of ``hold_id``.
+    goodwill_hold_id: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 TENANT_MODELS = (SettleInstance, FundedChargeInstance)
@@ -230,3 +279,27 @@ __all__ = [
     "FundedChargeInstance",
     "SettleInstance",
 ]
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        FundedChargeInstance,
+        "hold_id",
+        reference(
+            "Hold",
+            why=(
+                "Billing's hold on the money that paid the charge; no key into billing."
+            ),
+        ),
+    ),
+    (
+        FundedChargeInstance,
+        "goodwill_hold_id",
+        reference(
+            "Goodwill hold",
+            why=("Billing's kept goodwill of the paid charge; no key into billing."),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

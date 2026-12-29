@@ -28,7 +28,12 @@ Resolution at instant ``at``: the account's latest version with
 ``effective_from <= at`` is that account's statement of overrides; each term it
 leaves NULL, and every term when the account has no such version, comes from the
 latest default version with ``effective_from <= at``. Each resolved term reports
-its source and the version id it came from. No default at ``at`` is a refusal.
+its source and the version id it came from. A term that neither says is a
+refusal: an account whose own terms say all four needs no default.
+
+On the day an account opens, its own terms count: terms recorded that day to
+hold from then on cannot start before they are recorded, so a charge dated
+earlier (the order it came from, the start of the day) is read with them.
 
 Existing Billing commands are unchanged; nothing here is called by them.
 """
@@ -37,16 +42,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Generic, Literal, TypeVar, cast
+from typing import Any, Final, Generic, Literal, TypeVar, cast
 from uuid import UUID, uuid4
 
 from dotmac_kernel.cache import PlatformScope, Scope, TenantScope
+from dotmac_kernel.display import company_day
+from dotmac_kernel.setting_domains import SettingDomain
+from dotmac_kernel.settings_models import SettingValueType
+from dotmac_kernel.settings_resolver import SettingSpec, register_specs, resolve
 from dotmac_kernel.transactions import conflict_savepoint
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dotmac_billing import models
+from dotmac_billing.contracts import CollectionTiming
 from dotmac_billing.errors import BillingConflict, BillingRuleViolation
 
 ContractType = Literal["prepaid", "postpaid"]
@@ -58,7 +68,24 @@ CONTRACT_TYPES: tuple[str, ...] = ("prepaid", "postpaid")
 TERMS_PERIODS: tuple[str, ...] = ("daily", "monthly", "quarterly", "annually")
 POSTPAID_BILLING_TIMINGS: tuple[str, ...] = ("period_start", "period_end")
 
+#: The start value of a customer's payment terms.
+PAYMENT_DAYS: SettingSpec[int] = SettingSpec(
+    domain=SettingDomain("billing"),
+    key="payment_days",
+    value_type=SettingValueType("integer"),
+    default=14,
+    min_value=0,
+    max_value=365,
+    label="Days to pay an invoice",
+    description="Used where neither the customer nor the default terms say.",
+)
+register_specs([PAYMENT_DAYS])
+
 T = TypeVar("T")
+
+#: "To hold from now on": the database refuses an earlier start, so a caller adds
+#: a moment to its clock.
+_FROM_NOW = timedelta(minutes=1)
 
 
 def _aware(value: object, name: str) -> None:
@@ -103,6 +130,15 @@ def _grace(value: object, *, nullable: bool) -> None:
         )
 
 
+def _days(value: object) -> None:
+    if value is None:
+        return
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 365:
+        raise BillingRuleViolation(
+            "terms_value_invalid", "payment_days must be a whole number up to 365"
+        )
+
+
 def _scope(scope: object) -> None:
     if not isinstance(scope, TenantScope | PlatformScope) or (
         isinstance(scope, TenantScope) and not isinstance(scope.tenant_id, UUID)
@@ -129,6 +165,7 @@ class RecordAccountTermsV1:
     period: TermsPeriod | None = None
     postpaid_billing_timing: PostpaidBillingTiming | None = None
     postpaid_grace: timedelta | None = None
+    payment_days: int | None = None
 
     def __post_init__(self) -> None:
         _scope(self.scope)
@@ -148,6 +185,7 @@ class RecordAccountTermsV1:
             nullable=True,
         )
         _grace(self.postpaid_grace, nullable=True)
+        _days(self.payment_days)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +200,10 @@ class RecordDefaultTermsV1:
     postpaid_grace: timedelta
     actor_ref: str
     reason: str
+    payment_days: int | None = None
+    #: From when it is recorded: ``effective_from`` is then taken from the
+    #: database's clock as the version is written, after any wait for a lock.
+    from_now: bool = False
 
     def __post_init__(self) -> None:
         _scope(self.scope)
@@ -177,6 +219,7 @@ class RecordDefaultTermsV1:
             nullable=False,
         )
         _grace(self.postpaid_grace, nullable=False)
+        _days(self.payment_days)
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +246,18 @@ class AccountTermsV1:
     period: EffectiveTermV1[TermsPeriod]
     postpaid_billing_timing: EffectiveTermV1[PostpaidBillingTiming]
     postpaid_grace: EffectiveTermV1[timedelta]
+
+
+_COLLECTED: Final[dict[ContractType, CollectionTiming]] = {
+    "prepaid": "advance",
+    "postpaid": "arrears",
+}
+
+
+def collection_timing_of(terms: AccountTermsV1) -> CollectionTiming:
+    """What a charge made under these terms says about who pays ahead. When it
+    is invoiced (``postpaid_billing_timing``) says nothing about that."""
+    return _COLLECTED[terms.contract_type.value]
 
 
 def _plane(scope: Scope) -> tuple[Any, Any, Any]:
@@ -241,6 +296,7 @@ _TERM_FIELDS = (
     "period",
     "postpaid_billing_timing",
     "postpaid_grace",
+    "payment_days",
 )
 
 
@@ -306,6 +362,97 @@ def _latest_at(db: Session, scope: Scope, model: Any, *where: Any) -> Any:
     ).scalar_one_or_none()
 
 
+def contract_type_at(
+    db: Session, *, scope: Scope, account_id: UUID, at: datetime
+) -> str | None:
+    """The account's contract type at ``at``; None while nobody has said one.
+
+    The same reading as the database's prepaid check: the account's own value,
+    else the default's.
+    """
+    _, version, default = _plane(scope)
+    customer = _latest_at(
+        db,
+        scope,
+        version,
+        version.billing_account_id == account_id,
+        version.effective_from <= at,
+    )
+    if customer is not None and customer.contract_type is not None:
+        return str(customer.contract_type)
+    base = _latest_at(db, scope, default, default.effective_from <= at)
+    return None if base is None else str(base.contract_type)
+
+
+def payment_days_at(
+    db: Session, *, scope: Scope, account_id: UUID, at: datetime
+) -> int:
+    """Days from a postpaid invoice to its due day: the account's own, else the
+    default terms', else the company's setting."""
+    _, version, default = _plane(scope)
+    for found in (
+        _latest_at(
+            db,
+            scope,
+            version,
+            version.billing_account_id == account_id,
+            version.effective_from <= at,
+        ),
+        _latest_at(db, scope, default, default.effective_from <= at),
+    ):
+        if found is not None and found.payment_days is not None:
+            return int(found.payment_days)
+    tenant_id = scope.tenant_id if isinstance(scope, TenantScope) else None
+    return int(resolve(db, PAYMENT_DAYS, tenant_id=tenant_id))
+
+
+def _read_at(db: Session, scope: Scope, account_id: UUID, at: datetime) -> datetime:
+    """``at``, or the start of the account's opening terms where ``at`` is before
+    them. Opening terms: the first own version, recorded on the day the account
+    opened to hold from then on. Terms agreed for a later day, or first recorded
+    on a later day, never reach back.
+
+    The day is the company's (UTC on the platform plane).
+    """
+    if not isinstance(scope, TenantScope):
+        return at
+    account, version, _ = _plane(scope)
+    first = db.execute(
+        _scoped(
+            select(version)
+            .where(version.billing_account_id == account_id)
+            .order_by(version.effective_from, version.recorded_at, version.id)
+            .limit(1),
+            scope,
+            version,
+        )
+    ).scalar_one_or_none()
+    if first is None or at >= first.effective_from:
+        return at
+    opened = db.scalar(
+        _scoped(
+            select(account.created_at).where(account.id == account_id), scope, account
+        )
+    )
+    from_now_on = first.effective_from - first.recorded_at <= _FROM_NOW
+    same_day = company_day(db, scope.tenant_id, first.recorded_at) == company_day(
+        db, scope.tenant_id, opened
+    )
+    return first.effective_from if from_now_on and same_day else at
+
+
+def customer_of_account(db: Session, *, scope: Scope, account_id: UUID) -> UUID | None:
+    """The customer a billing account belongs to, where it was opened for one."""
+    account = _plane(scope)[0]
+    if not hasattr(account, "customer_id"):
+        return None
+    return db.scalar(
+        _scoped(
+            select(account.customer_id).where(account.id == account_id), scope, account
+        )
+    )
+
+
 def record_account_terms(
     db: Session, *, command: RecordAccountTermsV1
 ) -> TermsVersionRefV1:
@@ -325,6 +472,7 @@ def record_account_terms(
         "period": command.period,
         "postpaid_billing_timing": command.postpaid_billing_timing,
         "postpaid_grace": command.postpaid_grace,
+        "payment_days": command.payment_days,
         "actor_ref": command.actor_ref,
         "reason": command.reason,
     }
@@ -357,15 +505,35 @@ def record_default_terms(
         "period": command.period,
         "postpaid_billing_timing": command.postpaid_billing_timing,
         "postpaid_grace": command.postpaid_grace,
+        "payment_days": command.payment_days,
         "actor_ref": command.actor_ref,
         "reason": command.reason,
     }
     if isinstance(scope, TenantScope):
         values["tenant_id"] = scope.tenant_id
-    latest = _latest_at(
-        db, scope, default, default.effective_from == command.effective_from
-    )
+    if command.from_now:
+        starts = db.scalar(select(func.clock_timestamp())) + timedelta(seconds=1)
+        values["effective_from"] = starts
+        # the same terms asked again say nothing new, whatever the moment
+        latest = _latest_at(db, scope, default, default.effective_from <= starts)
+    else:
+        latest = _latest_at(
+            db, scope, default, default.effective_from == command.effective_from
+        )
     return _append(db, scope, default(**values), latest=latest)
+
+
+def first_default_terms_from(db: Session, *, scope: Scope) -> datetime | None:
+    """From when the company has had default terms; ``None``: it has none. For a
+    record older than that, which is judged by the first ones."""
+    _scope(scope)
+    _, _, default = _plane(scope)
+    return cast(
+        "datetime | None",
+        db.execute(
+            _scoped(select(func.min(default.effective_from)), scope, default)
+        ).scalar(),
+    )
 
 
 def get_effective_account_terms(
@@ -373,8 +541,9 @@ def get_effective_account_terms(
 ) -> AccountTermsV1:
     """Resolve the account's terms at ``at`` (read-only; the caller owns the txn).
 
-    Refuses when the account does not exist in the scope or when no default
-    version is effective at ``at``.
+    Refuses when the account does not exist in the scope, or when a term is said
+    neither by the account nor by a default version effective then. Before the
+    account's opening terms, the moment of those is read (``_read_at``).
     """
     _scope(scope)
     if not isinstance(account_id, UUID):
@@ -384,35 +553,37 @@ def get_effective_account_terms(
     _aware(at, "at")
     _require_account(db, scope, account_id)
     _, version, default = _plane(scope)
+    read_at = _read_at(db, scope, account_id, at)
     # Supersede step: at one effective_from only the latest recorded version counts.
     customer = _latest_at(
         db,
         scope,
         version,
         version.billing_account_id == account_id,
-        version.effective_from <= at,
+        version.effective_from <= read_at,
     )
-    base = _latest_at(db, scope, default, default.effective_from <= at)
-    if base is None:
-        raise BillingRuleViolation(
-            "terms_default_missing",
-            "no tenant default terms are effective at the requested instant",
-        )
+    base = _latest_at(db, scope, default, default.effective_from <= read_at)
 
-    def resolve(name: str) -> EffectiveTermV1[Any]:
+    def effective(name: str) -> EffectiveTermV1[Any]:
         if customer is not None and getattr(customer, name) is not None:
             return EffectiveTermV1(getattr(customer, name), "customer", customer.id)
+        if base is None:
+            raise BillingRuleViolation(
+                "terms_default_missing",
+                "no default terms are recorded for that moment (Billing, "
+                "Default terms) and the account does not say all of its own",
+            )
         return EffectiveTermV1(getattr(base, name), "default", base.id)
 
     return AccountTermsV1(
         billing_account_id=account_id,
         at=at,
-        contract_type=cast(EffectiveTermV1[ContractType], resolve("contract_type")),
-        period=cast(EffectiveTermV1[TermsPeriod], resolve("period")),
+        contract_type=cast(EffectiveTermV1[ContractType], effective("contract_type")),
+        period=cast(EffectiveTermV1[TermsPeriod], effective("period")),
         postpaid_billing_timing=cast(
-            EffectiveTermV1[PostpaidBillingTiming], resolve("postpaid_billing_timing")
+            EffectiveTermV1[PostpaidBillingTiming], effective("postpaid_billing_timing")
         ),
-        postpaid_grace=cast(EffectiveTermV1[timedelta], resolve("postpaid_grace")),
+        postpaid_grace=cast(EffectiveTermV1[timedelta], effective("postpaid_grace")),
     )
 
 
@@ -426,7 +597,10 @@ __all__ = [
     "TermSource",
     "TermsPeriod",
     "TermsVersionRefV1",
+    "collection_timing_of",
+    "customer_of_account",
     "get_effective_account_terms",
+    "payment_days_at",
     "record_account_terms",
     "record_default_terms",
 ]

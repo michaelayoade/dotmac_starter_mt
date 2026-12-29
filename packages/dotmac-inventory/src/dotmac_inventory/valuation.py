@@ -226,8 +226,8 @@ def lower_of_cost_and_nrv(
 
 
 __all__ = [
-    "FIFOConsumption",
     "FIFO_LAYER",
+    "FIFOConsumption",
     "LowerOfCostAndNRV",
     "ValuationState",
     "consume_fifo",

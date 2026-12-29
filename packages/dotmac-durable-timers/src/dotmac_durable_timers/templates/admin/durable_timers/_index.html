@@ -1,0 +1,36 @@
+{# Schedules of declared jobs. Context: `tabs`, `jobs` (list[JobView]). #}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/list_tabs.html" import list_tabs %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field %}
+
+{% macro command(route, job, label, seen=none) -%}
+<form method="post" action="{{ surface_url(route, module_code=job.module_code, job_code=job.job_code) }}">{{ csrf_field(csrf_token) }}{% if seen %}<input type="hidden" name="seen" value="{{ seen }}">{% endif %}<button type="submit" class="dmui-button">{{ label }}</button></form>
+{%- endmacro %}
+
+{% call page_frame("Background jobs") %}
+{{ list_tabs(tabs) }}
+{% call(job) data_table([{"key": "job", "label": "Job"}, {"key": "schedule", "label": "Schedule"}, {"key": "next", "label": "Next due", "priority": 2}, {"key": "last", "label": "Last run", "priority": 3}, {"key": "actions", "label": "Actions", "align": "end"}], jobs, label="Schedules", empty_title="No jobs") %}
+{% call data_cell("title") %}{{ job.description or (job.module_code ~ ":" ~ job.job_code) }}
+{% if job.paused %}{{ status_badge("Switched off", "warning") }} {{ switched_off_by.get(job.paused_by, "") }}{% if job.paused_at %} {{ job.paused_at | local_datetime }}{% endif %}{% endif %}
+{% if job.always_on %}{{ status_badge("Always on", "info") }}{% endif %}
+{% if job.dead_lettered_at %}{{ status_badge("Stopped", "negative") }} {{ job.last_detail }}{% endif %}{% endcall %}
+{% call data_cell() %}{{ job.cadence }}{% if job.schedule_changed %} {{ status_badge("Changed", "info") }}{% endif %}{% endcall %}
+{% call data_cell("nowrap") %}{% if job.next_due_at %}{{ job.next_due_at | local_datetime }}{% else %}-{% endif %}{% endcall %}
+{% call data_cell() %}{% if job.last_outcome %}{% set shown = status_of("durable_timers.job_outcome", job.last_outcome) %}{{ status_badge(shown.label, shown.tone) }}{% if job.last_run_at %} {{ job.last_run_at | local_datetime }}{% endif %}{% if job.last_seconds is not none %} {{ "%.1f"|format(job.last_seconds) }} s{% endif %}{% if job.last_outcome == "failed" and job.last_detail %} <div>{{ job.last_detail }}</div>{% endif %}{% else %}-{% endif %}{% endcall %}
+{% call data_cell("end") %}
+{% if may_run and not job.paused %}{% if job.outside_hours %}
+<form method="post" action="{{ surface_url('run', module_code=job.module_code, job_code=job.job_code) }}">{{ csrf_field(csrf_token) }}<span>Runs from {{ job.outside_hours }}.</span> {{ text_field("reason", "Why now", required=true) }}<button type="submit" class="dmui-button">Run now</button></form>
+{% else %}{{ command("run", job, "Run now") }}{% endif %}{% endif %}
+{% if may_switch %}{% if job.paused %}{{ command("resume", job, "Switch on") }}{% elif not job.always_on %}{{ command("pause", job, "Switch off") }}{% endif %}{% endif %}
+{% if may_schedule and not job.schedule_fixed %}
+<details class="dmui-more"><summary class="dmui-button">Schedule</summary>
+<div class="dmui-more__menu">
+<form method="post" action="{{ surface_url('schedule', module_code=job.module_code, job_code=job.job_code) }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="seen" value="{{ job.cadence }}">{{ text_field("interval_seconds", "Every (seconds)", kind="number") }}{{ text_field("cron", "Cron") }}<button type="submit" class="dmui-button">Save</button></form>
+{% if job.schedule_changed %}{{ command("schedule_reset", job, "Reset", job.cadence) }}{% endif %}
+</div></details>
+{% endif %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
