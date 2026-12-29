@@ -463,6 +463,7 @@ def bind_external_identity(
                     ExternalIdentityBinding.tenant_id == tid,
                     ExternalIdentityBinding.provider_binding == provider_binding,
                     ExternalIdentityBinding.party_id == pid,
+                    ExternalIdentityBinding.is_active.is_(True),
                 )
             )
             if held is not None:

@@ -22,20 +22,73 @@ def test_manifest_matches_the_same_change_namespace_allocation() -> None:
     assert module.migration_prefix == "pe"
     assert module.migration_branch == "people"
     assert module.db_schema == "mod_people"
-    assert tuple(module.tables) == (
+    assert set(module.tables) == {
+        "work_mailboxes",
+        "staff_shares",
         "employees",
         "departments",
         "designations",
         "employment_types",
         "positions",
         "position_assignments",
-    )
+        "leave_types",
+        "hour_rates",
+        "staff_changes",
+        "absence_proposals",
+        "rota_patterns",
+        "date_runs",
+        "leave_encashments",
+        "rota_shifts",
+        "rota_swaps",
+        "handbook_documents",
+        "handbook_acknowledgements",
+        "discipline_cases",
+        "employment_contracts",
+        "employment_periods",
+        "employee_private",
+        "leave_requests",
+        "leave_movements",
+        "attendance_days",
+        "attendance_corrections",
+        "grades",
+        "dependants",
+        "qualifications",
+        "required_courses",
+        "suspensions",
+        "leaving_notices",
+        "company_events",
+        "event_invitations",
+        "work_places",
+        "job_applications",
+        "job_interviewers",
+        "job_interviews",
+        "job_offers",
+        "job_roles",
+        "role_confirmations",
+        "job_openings",
+        "opening_recruiters",
+        "job_descriptions",
+        "job_description_reads",
+        "competencies",
+        "role_competencies",
+        "person_competencies",
+    }
     assert tuple(module.platform_tables) == ()
     assert set(module.requires) == {
         "tenant_scope_catalog.v1",
         "module_database_roles.v1",
         "party_person_catalog.v1",
+        "tenant_audit_log.v1",
+        "tenant_settings.v1",
+        "app_key_guard.v1",
+        "idempotency_ledger.v1",
+        "company_calendar.v1",
+        "outbox_relay.v1",
     }
+    assert tuple(module.outbox_event_types) == (
+        "people.employee.hired.v1",
+        "people.employee.left.v1",
+    )
 
 
 def test_every_table_has_direct_tenant_identity_and_tenant_leading_uniqueness() -> None:
@@ -146,8 +199,16 @@ def test_root_migration_declares_effects_and_creates_the_whole_secure_plane() ->
 
 
 def test_package_has_no_product_web_or_sibling_module_dependency() -> None:
+    """No sibling import outside the named bridge files, one target each; web
+    only where the package has its own pages."""
+    bridges = {
+        "approval_managers.py": "dotmac_approvals",
+        "workforce_leave.py": "dotmac_workforce",
+    }
+    own_routes = {"web.py"}
     offenders: list[str] = []
     for path in ROOT.rglob("*.py"):
+        where = path.relative_to(ROOT).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -157,12 +218,22 @@ def test_package_has_no_product_web_or_sibling_module_dependency() -> None:
             else:
                 continue
             for name in names:
-                if name == "app" or name.startswith(("app.", "fastapi")):
-                    offenders.append(f"{path.name}: {name}")
-                if name.startswith("dotmac_") and not name.startswith(
-                    ("dotmac_people", "dotmac_kernel")
+                root = name.split(".", 1)[0]
+                if root == "app":
+                    offenders.append(f"{where}: {name}")
+                if root == "fastapi" and where not in own_routes:
+                    offenders.append(f"{where}: {name}")
+                if root.startswith("dotmac_") and root not in {
+                    "dotmac_people",
+                    "dotmac_kernel",
+                    bridges.get(where),
+                }:
+                    offenders.append(f"{where}: {name}")
+                # The module itself never imports a bridge; the application does.
+                if name.startswith("dotmac_people.") and (
+                    name.split(".")[1] + ".py" in bridges
                 ):
-                    offenders.append(f"{path.name}: {name}")
+                    offenders.append(f"{where}: {name}")
     assert not offenders
 
 

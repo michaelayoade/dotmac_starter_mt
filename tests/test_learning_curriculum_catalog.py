@@ -92,19 +92,24 @@ FK_ORACLE = {
             ("tenant_id", "id"),
         )
     },
-    "chapter_reads": {(("chapter_id",), "mod_learning", "chapters", ("id",))},
-    "subtopic_reads": {(("chapter_id",), "mod_learning", "chapters", ("id",))},
+    # lr_0019: each names the lesson or course with its company.
+    "chapter_reads": {
+        (("tenant_id", "chapter_id"), "mod_learning", "chapters", ("tenant_id", "id")),
+    },
+    "subtopic_reads": {
+        (("tenant_id", "chapter_id"), "mod_learning", "chapters", ("tenant_id", "id")),
+    },
     "chapter_bookmarks": {
-        (("course_id",), "mod_learning", "courses", ("id",)),
-        (("chapter_id",), "mod_learning", "chapters", ("id",)),
+        (("tenant_id", "course_id"), "mod_learning", "courses", ("tenant_id", "id")),
+        (("tenant_id", "chapter_id"), "mod_learning", "chapters", ("tenant_id", "id")),
     },
     "chapter_notes": {
-        (("course_id",), "mod_learning", "courses", ("id",)),
-        (("chapter_id",), "mod_learning", "chapters", ("id",)),
+        (("tenant_id", "course_id"), "mod_learning", "courses", ("tenant_id", "id")),
+        (("tenant_id", "chapter_id"), "mod_learning", "chapters", ("tenant_id", "id")),
     },
 }
 UNIQUE_ORACLE = {
-    "chapters": {("tenant_id", "course_id", "number")},
+    "chapters": {("tenant_id", "id")},
     "question_banks": {("tenant_id", "id")},
     "questions": {("tenant_id", "bank_version_id", "ext_id")},
     "question_bank_versions": {
@@ -128,6 +133,10 @@ INDEX_ORACLE = {
 }
 # lr_0010 unique indexes that do not follow the ix_<table>_<column> shape.
 INDEX_EXTRA_ORACLE = {
+    # lr_0018: a number is unique among live lessons only.
+    "chapters": {
+        ("uq_chapters_live_course_number", ("tenant_id", "course_id", "number"))
+    },
     "question_banks": {
         (
             "uq_question_banks_natural_key",
@@ -146,6 +155,14 @@ FK_DELETE_RULE_ORACLE = {
     ("questions", ("tenant_id", "bank_version_id")): "RESTRICT",
     ("question_banks", ("tenant_id", "current_version_id")): None,
 }
+# lr_0018: the one restrictive policy each of these has beside the tenant's.
+EXTRA_POLICY_ORACLE = {
+    "chapters": "chapters_hide_deleted",
+    "chapter_reads": "chapter_reads_follows_chapter_id",
+    "subtopic_reads": "subtopic_reads_follows_chapter_id",
+    "chapter_bookmarks": "chapter_bookmarks_follows_chapter_id",
+    "chapter_notes": "chapter_notes_follows_chapter_id",
+}
 # PostgreSQL format_type, nullability, default expression. Identity/timestamps
 # are checked separately; these are literal source DDL values, not ORM output.
 COLUMN_ORACLE = {
@@ -158,6 +175,8 @@ COLUMN_ORACLE = {
         "body_md": ("text", False, "''::text"),
         "source_hash": ("character varying(64)", False, "''::character varying"),
         "order_index": ("integer", False, "0"),
+        "deleted_at": ("timestamp with time zone", True, None),
+        "bin_entry_id": ("uuid", True, None),
     },
     "question_banks": {
         "course_id": ("uuid", False, None),
@@ -340,16 +359,25 @@ def test_curriculum_real_catalog_matches_immutable_source(learning_database):
                     ),
                     {"table": f"mod_learning.{table}"},
                 ).one() == (True, True)
-                policy = conn.execute(
-                    text(
-                        "SELECT policyname, roles, cmd, qual, with_check FROM "
-                        "pg_catalog.pg_policies "
-                        "WHERE schemaname='mod_learning' AND "
-                        "tablename=:table"
-                    ),
-                    {"table": table},
-                ).one()
-                assert policy.policyname == f"{table}_tenant_isolation"
+                policies = {
+                    row.policyname: row
+                    for row in conn.execute(
+                        text(
+                            "SELECT policyname, permissive, roles, cmd, qual, "
+                            "with_check FROM pg_catalog.pg_policies "
+                            "WHERE schemaname='mod_learning' AND "
+                            "tablename=:table"
+                        ),
+                        {"table": table},
+                    )
+                }
+                extra = EXTRA_POLICY_ORACLE.get(table)
+                assert set(policies) == {f"{table}_tenant_isolation"} | (
+                    {extra} if extra else set()
+                )
+                if extra:
+                    assert policies[extra].permissive == "RESTRICTIVE"
+                policy = policies[f"{table}_tenant_isolation"]
                 assert policy.roles == ["public"] and policy.cmd == "ALL"
                 for expr in (policy.qual, policy.with_check):
                     assert "tenant_id" in expr and "app_current_tenant_id()" in expr
@@ -418,6 +446,19 @@ def test_curriculum_two_tenant_rows_and_source_reference_semantics(learning_data
                 assert (
                     conn.scalar(select(func.count()).select_from(RELATIONS[table])) == 1
                 )
+            for table in TABLES[3:]:
+                _statement_refused(
+                    conn,
+                    _observation_insert(table),
+                    {
+                        "id": uuid.uuid4(),
+                        "tenant": a,
+                        "person": plain_person,
+                        "chapter": chapter,
+                        "course": course,
+                    },
+                    "23505",
+                )
         with app.begin() as conn:
             _scope(conn, b)
             for table in TABLES:
@@ -444,8 +485,8 @@ def test_curriculum_two_tenant_rows_and_source_reference_semantics(learning_data
                 {"id": uuid.uuid4(), "tenant": b, "bank": bank},
                 "23503",
             )
-            # SIMPLE source FKs accept existing IDs regardless of parent tenancy.
-            # This deliberately characterizes the historical limitation.
+            # lr_0018's follow policy refuses a chapter this company doesn't see,
+            # before the key (lr_0019) is asked.
             for table in TABLES[3:]:
                 params = {
                     "id": uuid.uuid4(),
@@ -454,18 +495,12 @@ def test_curriculum_two_tenant_rows_and_source_reference_semantics(learning_data
                     "chapter": chapter,
                     "course": course,
                 }
-                conn.execute(_observation_insert(table), params)
-                _statement_refused(
-                    conn,
-                    _observation_insert(table),
-                    params | {"id": uuid.uuid4()},
-                    "23505",
-                )
+                _statement_refused(conn, _observation_insert(table), params, "42501")
                 _statement_refused(
                     conn,
                     _observation_insert(table),
                     params | {"id": uuid.uuid4(), "chapter": uuid.uuid4()},
-                    "23503",
+                    "42501",
                 )
                 _statement_refused(
                     conn,
@@ -600,9 +635,7 @@ def test_defaults_json_shape_uniqueness_cascades_and_subtopic_grants(learning_da
                 {"id": question},
             )
             conn.execute(
-                text(
-                    "DELETE FROM mod_learning.question_bank_versions " "WHERE id = :id"
-                ),
+                text("DELETE FROM mod_learning.question_bank_versions WHERE id = :id"),
                 {"id": version},
             )
             for table in TABLES[3:]:
@@ -708,3 +741,89 @@ def test_curriculum_downgrade_preserves_first_slice_and_kernel(learning_database
             assert inspector.has_table("party_persons", schema="public")
     finally:
         engine.dispose()
+
+
+def _keys_of(conn):
+    return {
+        (table, key[:4])
+        for table in TABLES[3:]
+        for key in _foreign_keys(conn, table)
+        if key[2] != "tenants"
+    }
+
+
+def _another_companys_row(conn, table, tenant, person, chapter, course) -> None:
+    """Past the row policies, so only the key is asked. Rolled back by the
+    caller."""
+    for name in ("chapters", "courses", table):
+        conn.execute(
+            text(f"ALTER TABLE mod_learning.{name} NO FORCE ROW LEVEL SECURITY")
+        )
+    conn.execute(
+        _observation_insert(table),
+        {
+            "id": uuid.uuid4(),
+            "tenant": tenant,
+            "person": person,
+            "chapter": chapter,
+            "course": course,
+        },
+    )
+
+
+def test_a_mark_names_its_own_companys_lesson(learning_database):
+    from alembic import command
+    from alembic.config import Config
+    from tests.test_learning_catalog import (
+        KERNEL_VERSIONS,
+        LEARNING_VERSIONS,
+        REPO_ROOT,
+    )
+
+    admin, app = (
+        create_engine(learning_database[0]),
+        create_engine(learning_database[1]),
+    )
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    cfg.set_main_option("version_locations", f"{KERNEL_VERSIONS} {LEARNING_VERSIONS}")
+    a, b, person = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    try:
+        with admin.begin() as conn:
+            _tenant(conn, a)
+            _tenant(conn, b)
+        with app.begin() as conn:
+            _scope(conn, a)
+            course = _course(conn, a)
+            chapter = _chapter(conn, a, course)
+        for table in TABLES[3:]:
+            with admin.connect() as conn:
+                transaction = conn.begin()
+                try:
+                    with pytest.raises(DBAPIError) as refused:
+                        _another_companys_row(conn, table, b, person, chapter, course)
+                    assert refused.value.orig.sqlstate == "23503"
+                    assert f"fk_{table}_tenant_" in str(refused.value.orig)
+                finally:
+                    transaction.rollback()
+
+        # down: the old keys are back, and one takes the row that doesn't fit
+        command.downgrade(cfg, "lr_0018_lesson_bin")
+        with admin.begin() as conn:
+            old = _keys_of(conn)
+            first = (("chapter_id",), "mod_learning", "chapters", ("id",))
+            assert ("chapter_reads", first) in old
+            _another_companys_row(conn, "chapter_reads", b, person, chapter, course)
+            for name in ("chapters", "courses", "chapter_reads"):
+                conn.execute(
+                    text(f"ALTER TABLE mod_learning.{name} FORCE ROW LEVEL SECURITY")
+                )
+
+        # up again: refused in words, and nothing changed
+        with pytest.raises(DBAPIError, match="not of its own company"):
+            command.upgrade(cfg, "learning@head")
+        with admin.connect() as conn:
+            assert _keys_of(conn) == old
+    finally:
+        app.dispose()
+        admin.dispose()

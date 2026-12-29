@@ -1,0 +1,10 @@
+{# No access, or no such report: one answer for both. Context: words, back_url. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+
+{% block admin_content %}
+{% call page_frame(words.reports) %}
+{{ empty_state(title=words.no_access, action_label=words.back, action_url=back_url) }}
+{% endcall %}
+{% endblock %}

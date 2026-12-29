@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from dotmac_kernel.cache import Scope, scope_segment
+from dotmac_kernel.money import DEFAULT_ROUNDING
 
 from dotmac_subscriptions.cadence import (
     IntervalUnit,
@@ -91,7 +92,7 @@ class ExactAmount:
             )
         quantum = Decimal(1).scaleb(-self.scale)
         try:
-            quantized = self.amount.quantize(quantum)
+            quantized = self.amount.quantize(quantum, rounding=DEFAULT_ROUNDING)
         except InvalidOperation as exc:
             raise SubscriptionDataError(
                 "values.invalid_money",

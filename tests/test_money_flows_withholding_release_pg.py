@@ -13,6 +13,8 @@ from uuid import uuid4
 import pytest
 from dotmac_billing import (
     get_withholding_release,
+)
+from dotmac_billing.withholding_release import (
     release_withholding_component,
     reverse_withholding_release,
 )

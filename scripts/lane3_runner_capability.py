@@ -661,6 +661,7 @@ def _tracked_files(root: Path) -> list[Path] | None:
     `repo_wide_hits`): a git answer is advice, not evidence.
     """
     environment = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    environment["GIT_NO_LAZY_FETCH"] = "1"  # redirects nothing (D-1369)
     try:
         done = subprocess.run(
             ["git", "-C", str(root), "ls-files", "-z", "--", "scripts", ".github"],

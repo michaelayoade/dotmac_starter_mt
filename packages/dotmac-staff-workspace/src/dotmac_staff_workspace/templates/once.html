@@ -1,0 +1,12 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% block admin_content %}
+{% call page_frame(page_title, back_href=back_url, back_label=back_label) %}
+<p class="dmui-record-note">{{ label }}</p>
+{% if link %}
+<p><a class="dmui-button" href="{{ link.url }}" rel="noreferrer noopener">{{ go_to }} {{ link.name }}</a></p>
+{% else %}
+<p class="dmui-notice" data-once><code>{{ value }}</code></p>
+{% endif %}
+{% endcall %}
+{% endblock %}

@@ -151,3 +151,7 @@ only; real-fixture parity stays in Sub.
 - The engine's `kernel_floor` stays at or below the kernel Sub pins, so Sub does
   not raise its kernel pin to read a library.
 - Governance overhead is accepted in exchange for a single shared owner.
+
+## Note — 2026-12-22
+
+**Note, 2026-12-22 (ADR-0024 § 17).** "Independently deployed Integrator" reads "the integration module". The text above is kept as written.

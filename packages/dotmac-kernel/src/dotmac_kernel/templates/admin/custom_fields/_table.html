@@ -56,7 +56,7 @@
                         </a>
                         {% if field.is_active %}
                         <button type="button"
-                                hx-post="/admin/custom-fields/{{ field.id }}/deactivate"
+                                hx-post="/admin/custom-fields/{{ field.id }}/deactivate?seen={{ seen_of[field.id] | urlencode }}"
                                 hx-confirm="Deactivate '{{ field.field_name }}'? Existing values are kept, but it will no longer appear in forms."
                                 class="p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-900/20 text-slate-400 hover:text-red-600 dark:hover:text-red-400 text-sm">
                             Deactivate

@@ -54,6 +54,16 @@ control. Two independent guards sit underneath it, both in
 A binding that names a revision which neither exists nor ran fails at
 `alembic upgrade`, loudly, before any DDL.
 
+## A binding never moves once released
+
+Alembic counts everything a recorded revision waits for as applied. Pointing an
+existing binding at a newer provider revision therefore makes a database that
+already holds the requiring revision skip that provider revision, without a word.
+So a released prerequisite keeps its provider AND its verifier: a verifier that
+asks more than the bound revision supplies would force the binding to move. A
+stronger contract is a new `.vN`, required by a new module revision.
+`dotmac_kernel.migrations.revisions.moved_dependencies` checks an assembly.
+
 Pure and in-memory, like `namespaces`: no database, no I/O, no FastAPI app. The
 SQL that verifies these prerequisites lives in `dotmac_kernel.migrations.verify`,
 which is imported by migrations only.
@@ -159,6 +169,9 @@ class PrerequisiteSpec:
 
     name: str
     summary: str
+    #: The code of the module whose lineage makes the effect. Needed for an
+    #: effect a step asks about with `is_bound` (`refuse_unbound_partners`).
+    owner: str = ""
 
     def __post_init__(self) -> None:
         validate_prerequisite_name(self.name)
@@ -337,6 +350,36 @@ TENANT_AUDIT_LOG_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
     ),
 )
 
+#: Tenant-scoped configuration as `dotmac_kernel.settings_resolver` stores it.
+#: The effect is the storage only: the setting specs are registered in Python by
+#: the assembly and no database check can prove them.
+TENANT_SETTINGS_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="tenant_settings.v1",
+    summary=(
+        "public.domain_settings and public.domain_setting_history with the "
+        "kernel's exact columns and defaults; non-enum domain and key; exactly "
+        "one of value_text and value_json; scope_kind and tenant_id agreeing; "
+        "one unique index over tenant, scope kind, scope id, domain and key; "
+        "tenant_id referencing public.tenants.id ON DELETE CASCADE; history "
+        "links to the setting and to public.parties.id ON DELETE SET NULL. "
+        "ENABLE and FORCE row-level security on both, with the kernel's tenant "
+        "policies and the platform_api policy for platform rows. app_user and "
+        "platform_api are NOSUPERUSER and NOBYPASSRLS and hold SELECT, INSERT, "
+        "UPDATE, DELETE on settings but only SELECT and INSERT on history."
+    ),
+)
+
+#: Its own effect: `tenant_settings.v1` holds before and after kernel `0048`,
+#: and must stay bound where it is.
+TENANT_SETTINGS_SECRET_ROWS_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="tenant_settings_secret_rows.v1",
+    summary=(
+        "tenant_settings.v1, and public.domain_settings holds the restrictive "
+        "row policy under which a role without table-level UPDATE sees no row "
+        "with is_secret."
+    ),
+)
+
 #: The narrow identity surface a tenant employment directory may reference.
 #: `dotmac-people` does not own a second person record: its employee row points
 #: at the kernel Party and requires the person subtype to exist.  This effect is
@@ -400,6 +443,163 @@ OUTBOX_TYPED_CLAIM_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
     ),
 )
 
+#: The platform peer of ``outbox_typed_claim.v1``.
+PLATFORM_OUTBOX_TYPED_CLAIM_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="platform_outbox_typed_claim.v1",
+    summary=(
+        "public.claim_platform_outbox_batch_by_type(text, integer, integer, "
+        "text[]) exists, is SECURITY DEFINER with SET search_path = pg_catalog, "
+        "pg_temp, is owned by app_admin, and carries EXECUTE for "
+        "platform_outbox_dispatcher and for no other role. Supplies the typed "
+        "claim the platform job runner uses so a foreign platform event is "
+        "never leased."
+    ),
+)
+
+#: What a module needs to declare what goes with a removed record.
+RECORD_REMOVAL_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="record_removal.v1",
+    summary=(
+        "public.record_removal_tables and record_removal_guards exist with no "
+        "privilege for app_user or platform_api, and public.remove_binned_record(text, text, uuid, uuid, text) is "
+        "SECURITY DEFINER with SET search_path = pg_catalog, pg_temp, owned by "
+        "app_admin, with EXECUTE for app_user and not for PUBLIC or platform_api."
+    ),
+)
+
+#: The database guard over values held under an application's main key. A module
+#: with a `sealed_value` column attaches it to its own table.
+APP_KEY_GUARD_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="app_key_guard.v1",
+    summary=(
+        "public.app_key_checks with key_id and status, and public.app_key_guard() "
+        "returning trigger, not SECURITY DEFINER, with SET search_path = "
+        "pg_catalog, pg_temp. The trigger refuses a new value written under an "
+        "app key that is not the active one."
+    ),
+)
+
+#: When this database was put back, and what is known about the numbers it had
+#: given out. A module that asks `app_keys.last_restore` declares it.
+APP_RESTORES_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="app_restores.v1",
+    summary=(
+        "public.app_restores with mark, restored_from, restored_until, "
+        "confirmed_at, numbers and times; SELECT and nothing else for app_user "
+        "and platform_api, no privilege for PUBLIC."
+    ),
+)
+
+#: The guard a tree of records attaches: no circle, also with two edits at once.
+TREE_GUARD_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="tree_guard.v1",
+    summary=(
+        "public.dotmac_lock_tree() and public.dotmac_refuse_circle() returning "
+        "trigger."
+    ),
+)
+
+#: The trigger function a module puts on its road tables
+#: (`command_guard.road_table_statements`).
+ROAD_ONLY_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="road_only.v1",
+    summary="public.dotmac_road_only() returning trigger.",
+)
+
+#: Flag overrides, the storage `dotmac_kernel.flag_models.resolve_flag` reads.
+TENANT_FEATURE_FLAGS_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="tenant_feature_flags.v1",
+    summary=(
+        "public.feature_flag_overrides with the kernel's exact columns; "
+        "tenant_id nullable (NULL is the deployment's row) and referencing "
+        "public.tenants.id ON DELETE CASCADE; one partial unique index per "
+        "flag for the deployment and one per tenant and flag; row-level "
+        "security forced, app_user reading its own and the deployment's rows "
+        "and writing only its own, platform_api only the deployment's."
+    ),
+)
+
+#: Which files a record holds, asked through a function so that a module never
+#: names the schema of the module that stores them. `dotmac-files` provides it.
+#: The function's published name. A consumer takes it from here; a migration may
+#: create objects only in its own schema, so it is not in `public`.
+RECORD_FILE_IDS_FUNCTION: Final = "mod_files.record_file_ids"
+
+TENANT_RECORD_FILES_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="tenant_record_files.v1",
+    summary=(
+        "mod_files.record_file_ids(uuid, uuid[]) returns the uuid[] of files "
+        "attached to any of those records, or released in this transaction. It "
+        "is SECURITY INVOKER with SET search_path = pg_catalog, pg_temp, with "
+        "EXECUTE for app_admin and not for PUBLIC, app_user or platform_api."
+    ),
+)
+
+#: Its own effect: a database can hold either relay and still hand every event to
+#: whoever claims everything.
+OUTBOX_KEPT_FAMILIES_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="outbox_kept_families.v1",
+    summary=(
+        "public.claimed_event_prefixes exists, and public.claim_outbox_batch and "
+        "public.claim_platform_outbox_batch leave out every event type under a "
+        "prefix listed there. A module keeps its own events with it."
+    ),
+)
+
+#: The kernel's list of places, for a module whose record points at one.
+PLACES_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="places.v1",
+    summary=(
+        "public.places with id and tenant_id, a unique identity on "
+        "(tenant_id, id), forced row-level security, and SELECT for app_user. "
+        "Supplies what a key from another schema to a place needs."
+    ),
+)
+
+#: The kernel's list of regions, for a module whose record points at one.
+REGIONS_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="regions.v1",
+    summary=(
+        "public.regions with id and tenant_id, a unique identity on "
+        "(tenant_id, id), forced row-level security, and SELECT for app_user. "
+        "Supplies what a key from another schema to a region needs."
+    ),
+)
+
+#: The company's working days and days off, which a lineage may carry its own
+#: list of days into.
+COMPANY_CALENDAR_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="company_calendar.v1",
+    summary=(
+        "public.company_calendars and public.company_days_off (one row per "
+        "tenant and day) under forced row-level security."
+    ),
+)
+
+#: The storage `dotmac_kernel.role_rights` answers from and writes. A module that
+#: asks who holds a right declares it.
+ROLE_RIGHTS_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="role_rights.v1",
+    summary=(
+        "public.role_rights beside public.roles and public.party_role_grants, "
+        "unique per (tenant_id, role_id, code), under ENABLE and FORCE row-level "
+        "security, with SELECT, INSERT and DELETE for app_user."
+    ),
+)
+
+#: Where an ended grant is written. A requirement of its own, met at the
+#: revision that makes the table and asked for by no migration: raising
+#: `identity_admin.v1` would let a database that already has a module's step
+#: depending on it skip the kernel steps in between.
+ROLE_GRANT_HISTORY_V1: Final[PrerequisiteSpec] = PrerequisiteSpec(
+    name="role_grant_history.v1",
+    summary=(
+        "public.party_role_grant_history under ENABLE and FORCE row-level "
+        "security, with SELECT and INSERT for app_user and nothing that changes "
+        "a row. A module that takes a role away declares it."
+    ),
+)
+
 KERNEL_PREREQUISITES: Final[tuple[PrerequisiteSpec, ...]] = (
     TENANT_SCOPE_CATALOG_V1,
     MODULE_DATABASE_ROLES_V1,
@@ -407,9 +607,25 @@ KERNEL_PREREQUISITES: Final[tuple[PrerequisiteSpec, ...]] = (
     OUTBOX_RELAY_V1,
     PLATFORM_AUDIT_LOG_V1,
     TENANT_AUDIT_LOG_V1,
+    TENANT_SETTINGS_V1,
+    TENANT_SETTINGS_SECRET_ROWS_V1,
     PARTY_PERSON_CATALOG_V1,
     IDENTITY_ADMIN_V1,
     OUTBOX_TYPED_CLAIM_V1,
+    PLATFORM_OUTBOX_TYPED_CLAIM_V1,
+    OUTBOX_KEPT_FAMILIES_V1,
+    RECORD_REMOVAL_V1,
+    APP_KEY_GUARD_V1,
+    APP_RESTORES_V1,
+    TENANT_FEATURE_FLAGS_V1,
+    TENANT_RECORD_FILES_V1,
+    TREE_GUARD_V1,
+    ROAD_ONLY_V1,
+    PLACES_V1,
+    COMPANY_CALENDAR_V1,
+    REGIONS_V1,
+    ROLE_RIGHTS_V1,
+    ROLE_GRANT_HISTORY_V1,
 )
 
 
@@ -502,6 +718,183 @@ class PrerequisiteBinding:
 
 
 _bindings: dict[str, PrerequisiteBinding] = {}
+#: The effects `is_bound` was asked about since the bindings were installed.
+_asked: set[str] = set()
+
+
+#: Kernel `0001` creates `tenants`/`tenant_domains` and `app_current_tenant_id()`
+#: (`_create_tenants_table`, `_create_current_tenant_function`) and the three
+#: database roles (`_ensure_roles`). It supplies far more than this — people,
+#: credentials, sessions, RBAC, audit — which is exactly why a module requiring
+#: a foreign-key target declares the effect rather than the revision.
+#:
+#: For an application that runs the kernel's lineage. One whose own lineage holds
+#: these tables binds its own revisions instead. A line here is never changed
+#: once a revision that uses it is in a released set.
+KERNEL_LINEAGE_BINDINGS: Final[tuple[PrerequisiteBinding, ...]] = (
+    PrerequisiteBinding(
+        prerequisite=TENANT_SCOPE_CATALOG_V1.name,
+        provider_revision="0001_initial_tenant_schema",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=MODULE_DATABASE_ROLES_V1.name,
+        provider_revision="0001_initial_tenant_schema",
+        provider_owner="kernel",
+    ),
+    # Settings storage is whole only at `0021`: `0002` created the table,
+    # `0014` the history, and `0021` the scope alignment check and default.
+    PrerequisiteBinding(
+        prerequisite=TENANT_SETTINGS_V1.name,
+        provider_revision="0021_setting_scope_alignment",
+        provider_owner="kernel",
+    ),
+    # Flag overrides exist from `0013`. Bound where settings are: a lineage
+    # needing both would otherwise depend on a revision and on its ancestor,
+    # which Alembic cannot record.
+    PrerequisiteBinding(
+        prerequisite=TENANT_FEATURE_FLAGS_V1.name,
+        provider_revision="0021_setting_scope_alignment",
+        provider_owner="kernel",
+    ),
+    # Kernel `0003` replaces the former Person table with Party plus the person
+    # subtype and applies the inherited RLS/grant contract.  A module names the
+    # effect; this assembly alone names the physical provider revision.
+    PrerequisiteBinding(
+        prerequisite=PARTY_PERSON_CATALOG_V1.name,
+        provider_revision="0003_party_identity",
+        provider_owner="kernel",
+    ),
+    # The at-most-once ledger arrives later in the same lineage — kernel `0018`
+    # created `idempotency_records`/`platform_idempotency_records` (ADR-0014),
+    # replacing the WS3 inbox tables. A binding names the revision that
+    # SUPPLIES the effect, not the lineage's root, so this one is `0018`: bind
+    # it to `0001` and the order canary would pass against a database stopped
+    # at `0017`, where the tables do not exist.
+    PrerequisiteBinding(
+        prerequisite=IDEMPOTENCY_LEDGER_V1.name,
+        provider_revision="0018_idempotency_one_owner",
+        provider_owner="kernel",
+    ),
+    # The relay is assembled across THREE kernel revisions and the binding names
+    # the last of them, for the same reason the ledger names `0018` rather than
+    # the lineage root: `0008` created `outbox_events`, `0011` added the lease
+    # columns, the reclaim index, the `outbox_dispatcher` role and the tenant
+    # SECURITY DEFINER pair, and `0012` added the entire platform peer — table,
+    # indexes, `platform_outbox_dispatcher` and its own function pair. Only
+    # after `0012` is the effect whole. Kernel `0037` then re-pins every
+    # definer to `search_path = pg_catalog, pg_temp`, which the verifier now
+    # requires (the empty path no longer satisfies it), so the effect is whole
+    # only at `0037`. Bound to `0011`, a database stopped
+    # there would pass the order canary with no platform plane at all, which is
+    # precisely the half `verify_outbox_relay` would then refuse — loudly, but
+    # one layer later than it should.
+    PrerequisiteBinding(
+        prerequisite=OUTBOX_RELAY_V1.name,
+        provider_revision="0037_definer_search_path_pg_temp",
+        provider_owner="kernel",
+    ),
+    # Kernel `0009` created `platform_audit_events`, but that historical shape
+    # still let the online platform role rewrite and delete rows.  Revision
+    # `0026` completes the named append-only effect by reducing that role to
+    # SELECT + INSERT and removing column-level mutation paths.  Bind the
+    # effect to the revision that makes the complete contract true.
+    PrerequisiteBinding(
+        prerequisite=PLATFORM_AUDIT_LOG_V1.name,
+        provider_revision="0026_platform_audit_log",
+        provider_owner="kernel",
+    ),
+    # Current tenant-audit history width and nullable historical persistence time
+    # arrive in 0029. A stamp or the original table alone is insufficient.
+    PrerequisiteBinding(
+        prerequisite=TENANT_AUDIT_LOG_V1.name,
+        provider_revision="0029_audit_history_shape",
+        provider_owner="kernel",
+    ),
+    # The identity storage `dotmac_kernel.identity_admin` writes: parties and
+    # person subtype (0003), role grants with `uq_party_role_grants_member`
+    # (0022) and the session provenance columns on `auth_sessions` (0025). No
+    # later kernel revision changes any of the five tables, so `0025` is the
+    # revision after which the whole effect is true.
+    PrerequisiteBinding(
+        prerequisite=ROLE_GRANT_HISTORY_V1.name,
+        provider_revision="0069_grant_history",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=ROLE_RIGHTS_V1.name,
+        provider_revision="0067_role_rights",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=IDENTITY_ADMIN_V1.name,
+        provider_revision="0025_session_provenance",
+        provider_owner="kernel",
+    ),
+    # The event-type-scoped claim exists at `0035`, but the dispatcher may only
+    # EXECUTE it after `0036`'s grant, so the effect is true at `0036`; `0037`
+    # re-pins the path the verifier now requires, so it is the binding revision.
+    PrerequisiteBinding(
+        prerequisite=OUTBOX_TYPED_CLAIM_V1.name,
+        provider_revision="0037_definer_search_path_pg_temp",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=PLATFORM_OUTBOX_TYPED_CLAIM_V1.name,
+        provider_revision="0045_platform_typed_claim",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=OUTBOX_KEPT_FAMILIES_V1.name,
+        provider_revision="0045_platform_typed_claim",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=TENANT_SETTINGS_SECRET_ROWS_V1.name,
+        provider_revision="0048_secret_setting_rows",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=RECORD_REMOVAL_V1.name,
+        provider_revision="0043_record_removal",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=APP_KEY_GUARD_V1.name,
+        provider_revision="0042_app_key_check",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=APP_RESTORES_V1.name,
+        provider_revision="0080_app_restores",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=PLACES_V1.name,
+        provider_revision="0050_places",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=REGIONS_V1.name,
+        provider_revision="0064_regions",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=COMPANY_CALENDAR_V1.name,
+        provider_revision="0060_company_calendar",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=ROAD_ONLY_V1.name,
+        provider_revision="0052_road_only",
+        provider_owner="kernel",
+    ),
+    PrerequisiteBinding(
+        prerequisite=TREE_GUARD_V1.name,
+        provider_revision="0050_places",
+        provider_owner="kernel",
+    ),
+)
 
 
 def install_prerequisite_bindings(
@@ -527,6 +920,7 @@ def install_prerequisite_bindings(
     with _lock:
         _bindings.clear()
         _bindings.update(resolved)
+        _asked.clear()
 
 
 def installed_bindings() -> tuple[PrerequisiteBinding, ...]:
@@ -596,10 +990,47 @@ def is_bound(name: str) -> bool:
     prerequisite(name)
     with _lock:
         installed = bool(_bindings)
-    if not installed and not autoload_bindings():
-        return False
+    loaded = installed or autoload_bindings()
     with _lock:
-        return name in _bindings
+        _asked.add(name)
+        return loaded and name in _bindings
+
+
+def refuse_no_bindings(modules: Iterable[object]) -> None:
+    """Refuse a migration with no bindings at all where a composed module
+    requires something: every step would be ordered by nothing."""
+    with _lock:
+        if _bindings:
+            return
+    for module in modules:
+        for field_name in ("requires", "tenant_requires", "platform_requires"):
+            names = getattr(module, field_name, ())
+            if names:
+                raise UnboundPrerequisiteError(
+                    f"module {module.code!r} requires {names[0]!r} and this "  # type: ignore[attr-defined]
+                    "assembly binds nothing: declare its prerequisite bindings"
+                )
+
+
+def refuse_unbound_partners(modules: Iterable[object]) -> None:
+    """After the steps are loaded: an effect one asked about with `is_bound`
+    must be bound where its module is composed, or the step silently leaves out
+    what joins the two."""
+    composed = {getattr(module, "code", "") for module in modules}
+    with _lock:
+        missing = sorted(_asked - set(_bindings))
+    for name in missing:
+        owner = prerequisite(name).owner
+        if not owner:
+            raise PrerequisiteError(
+                f"a step asks whether {name!r} is bound and its specification "
+                "names no owner module"
+            )
+        if owner in composed:
+            raise UnboundPrerequisiteError(
+                f"module {owner!r} is composed and {name!r}, which it supplies "
+                "and a composed step joins to, is not bound"
+            )
 
 
 def all_bound(names: Iterable[str]) -> bool:
@@ -675,7 +1106,8 @@ def resolve_depends_on(
     if not installed and not autoload_bindings():
         return ()
     selected_names = list(names)
-    if module is not None:
+    # a module with one fixed set of planes is given no selection
+    if module is not None and (tenant or platform):
         planes = selected_module_planes(module)
         if ModulePlane.TENANT in planes:
             selected_names.extend(tenant)
@@ -691,6 +1123,7 @@ def binding_map() -> Mapping[str, str]:
 
 __all__ = [
     "BINDINGS_ENV_VAR",
+    "KERNEL_LINEAGE_BINDINGS",
     "KERNEL_PREREQUISITES",
     "all_bound",
     "autoload_bindings",
@@ -698,11 +1131,28 @@ __all__ = [
     "IDENTITY_ADMIN_V1",
     "MODULE_DATABASE_ROLES_V1",
     "OUTBOX_RELAY_V1",
+    "OUTBOX_KEPT_FAMILIES_V1",
+    "APP_KEY_GUARD_V1",
+    "APP_RESTORES_V1",
     "OUTBOX_TYPED_CLAIM_V1",
+    "PLATFORM_OUTBOX_TYPED_CLAIM_V1",
+    "RECORD_FILE_IDS_FUNCTION",
+    "RECORD_REMOVAL_V1",
     "PARTY_PERSON_CATALOG_V1",
+    "COMPANY_CALENDAR_V1",
+    "PLACES_V1",
     "PLATFORM_AUDIT_LOG_V1",
+    "REGIONS_V1",
+    "ROLE_GRANT_HISTORY_V1",
+    "ROLE_RIGHTS_V1",
     "TENANT_AUDIT_LOG_V1",
+    "TENANT_FEATURE_FLAGS_V1",
+    "TENANT_RECORD_FILES_V1",
     "TENANT_SCOPE_CATALOG_V1",
+    "TENANT_SETTINGS_V1",
+    "ROAD_ONLY_V1",
+    "TREE_GUARD_V1",
+    "TENANT_SETTINGS_SECRET_ROWS_V1",
     "DuplicateBindingError",
     "DuplicatePrerequisiteError",
     "InvalidPrerequisiteNameError",
@@ -718,6 +1168,8 @@ __all__ = [
     "installed_bindings",
     "is_bound",
     "prerequisite",
+    "refuse_no_bindings",
+    "refuse_unbound_partners",
     "register_prerequisites",
     "registered_prerequisites",
     "resolve_depends_on",

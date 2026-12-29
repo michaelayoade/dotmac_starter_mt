@@ -66,6 +66,35 @@ and project the revocation without reconstructing a decision. The host's
 guarded adapter authorizes the actor before invoking this service; Approvals
 records that authority and does not decide the host's access policy.
 
+## Processes (tenant plane)
+
+A package that joins a business module to this one declares a
+`ProcessDeclaration` and implements the `People` port. An admin publishes
+versions of a `Definition` (approval and task steps). Approval is required for
+every process until an admin turns it off; a path may be marked "no approval
+needed" instead. Own approval is off by default, and one person may approve two
+steps unless the process says otherwise. A condition may compare a typed amount with a
+limit in its own currency; a different currency refuses the submission, and
+nothing is converted. Due dates and delegation days follow the organisation's
+`display.timezone`.
+
+```python
+start_run(db, …)          # submit: facts and content digest
+record_vote(db, …)        # approve, reject, send back
+complete_task(db, …)
+waiting_for(db, …)
+take_clearance(db, …)     # then call the owner's command, same transaction
+```
+
+### What a module that uses processes must do
+
+- A vote or task passes through `Shown`, taken from the waiting item or run the
+  person saw. A module never builds one.
+- Anything that shows items to people calls the module that owns the item, which
+  votes and then acts, one item per transaction.
+- The `People` port answers `holds`, `holders`, `person_exists`, `role_members`
+  (None for a role that does not exist) and `line_above`.
+
 ## What it will not do
 
 - **Perform the subject's transition.** Generic lifecycle commands return
@@ -73,9 +102,9 @@ records that authority and does not decide the host's access policy.
   adapter because revocation must be delivered. A module that
   executed the consequence would need a domain vocabulary and would become a
   second writer on the subject.
-- **Route by amount.** Threshold selection and FX conversion stay in the domain
-  (ADR-0026 § 7a). The caller arrives with `(policy_code, policy_version)`
-  already resolved, so the module never holds Money, a currency or a rate date.
+- **Convert money.** On the policy request API the caller arrives with
+  `(policy_code, policy_version)` already resolved. A process only compares a
+  typed amount with a limit in the same currency (ADR-0081).
 - **Own a subject vocabulary.** `subject_type` is declared by the consuming
   module's manifest. A `policy_code`, by contrast, is operator configuration
   created at runtime — data, not a declaration (§ 4).

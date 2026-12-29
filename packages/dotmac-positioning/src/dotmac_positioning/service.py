@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.keeping_times import removal_held
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -43,6 +44,7 @@ from dotmac_positioning.models import (
     GeofenceFact,
     GeofenceState,
     ObservationHold,
+    ObservationHoldRelease,
     PositionObservation,
     SourceAssignment,
     SourceIdentity,
@@ -281,6 +283,13 @@ def _require_assignment_replay(
     return existing
 
 
+def _named(db: Session, unit: TrackedUnit, ref: str, *, open_ended: bool) -> None:
+    """The unit is listed by the device it has now."""
+    if open_ended and unit.device_name != ref:
+        unit.device_name = ref
+        db.flush()
+
+
 def assign_source(
     db: Session,
     *,
@@ -290,7 +299,7 @@ def assign_source(
     """Bind an open source identity to one unit for an explicit time range."""
 
     tenant_id = _tenant(scope)
-    _require_unit(
+    unit = _require_unit(
         db,
         tenant_id=tenant_id,
         tracked_unit_id=assignment.tracked_unit_id,
@@ -312,7 +321,7 @@ def assign_source(
         )
     ).one_or_none()
     if existing is not None:
-        return _require_assignment_replay(
+        replayed = _require_assignment_replay(
             db,
             tenant_id=tenant_id,
             existing=existing,
@@ -322,6 +331,8 @@ def assign_source(
             assigned_at=assigned_at,
             unassigned_at=unassigned_at,
         )
+        _named(db, unit, source_ref, open_ended=unassigned_at is None)
+        return replayed
 
     from dotmac_kernel.db import conflict_savepoint
 
@@ -401,6 +412,7 @@ def assign_source(
             assigned_at=assigned_at,
             unassigned_at=unassigned_at,
         )
+    _named(db, unit, source_ref, open_ended=unassigned_at is None)
     return row
 
 
@@ -1164,8 +1176,12 @@ def release_observation_hold(
     scope: TenantScope,
     observation_id: UUID,
     hold_ref: str,
+    released_at: datetime,
+    released_by: str,
+    reason: str,
 ) -> bool:
-    """Release one holder's pin; the observation becomes prunable again.
+    """Release one holder's pin; the observation becomes prunable again. That it
+    was released, when, by whom and why is kept.
 
     Returns whether a hold existed. Other holders' pins are untouched, so the
     observation stays retained until the last of them is released.
@@ -1173,6 +1189,9 @@ def release_observation_hold(
 
     tenant_id = _tenant(scope)
     reference = _hold_ref(hold_ref)
+    who, why = released_by.strip(), reason.strip()
+    if not who or len(who) > 160 or not why or len(why) > 255:
+        raise PositionObservationRejected("a release says who and why")
     row = db.scalars(
         select(ObservationHold)
         .where(
@@ -1184,6 +1203,17 @@ def release_observation_hold(
     ).one_or_none()
     if row is None:
         return False
+    db.add(
+        ObservationHoldRelease(
+            tenant_id=tenant_id,
+            observation_id=observation_id,
+            hold_ref=reference,
+            placed_at=row.placed_at,
+            released_at=_as_utc(released_at),
+            released_by=who,
+            reason=why,
+        )
+    )
     db.delete(row)
     db.flush()
     return True
@@ -1214,10 +1244,16 @@ def prune_observations(
     scope: TenantScope,
     received_before: datetime,
     preserve_observation_ids: frozenset[UUID] = frozenset(),
+    tracked_unit_ids: frozenset[UUID] | None = None,
+    forget_current: bool = False,
 ) -> int:
     """Delete expired evidence except current, held or product-preserved rows."""
 
     tenant_id = _tenant(scope)
+    if removal_held(db, tenant_id):  # a legal hold
+        return 0
+    if forget_current:
+        _forget_current(db, tenant_id, _as_utc(received_before), tracked_unit_ids)
     current_ids = select(CurrentPosition.observation_id).where(
         CurrentPosition.tenant_id == tenant_id,
         CurrentPosition.observation_id.is_not(None),
@@ -1235,8 +1271,52 @@ def prune_observations(
         query = query.filter(
             PositionObservation.id.not_in(tuple(preserve_observation_ids))
         )
+    if tracked_unit_ids is not None:
+        # one product's retention never deletes another's evidence
+        query = query.filter(
+            PositionObservation.tracked_unit_id.in_(tuple(tracked_unit_ids))
+        )
     deleted = query.delete(synchronize_session=False)
     return int(deleted or 0)
+
+
+def _forget_current(
+    db: Session,
+    tenant_id: UUID,
+    received_before: datetime,
+    tracked_unit_ids: frozenset[UUID] | None,
+) -> None:
+    """Empty a last position that is itself past keeping, so it can be deleted."""
+
+    query = db.query(CurrentPosition).filter(
+        CurrentPosition.tenant_id == tenant_id,
+        CurrentPosition.received_at < received_before,
+        CurrentPosition.observation_id.not_in(
+            select(ObservationHold.observation_id).where(
+                ObservationHold.tenant_id == tenant_id
+            )
+        ),
+    )
+    if tracked_unit_ids is not None:
+        query = query.filter(
+            CurrentPosition.tracked_unit_id.in_(tuple(tracked_unit_ids))
+        )
+    query.update(
+        dict.fromkeys(
+            (
+                "observation_id",
+                "source_identity_id",
+                "source",
+                "source_unit_ref",
+                "latitude",
+                "longitude",
+                "accuracy_m",
+                "captured_at",
+                "received_at",
+            )
+        ),
+        synchronize_session=False,
+    )
 
 
 def _validate_point(latitude: float, longitude: float) -> None:

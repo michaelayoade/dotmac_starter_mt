@@ -5,8 +5,11 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
     DateTime,
@@ -58,9 +61,13 @@ class ActivityAttempt(Base, TimestampMixin):
         nullable=False,
     )
     activity_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-    person_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    person_id: Mapped[UUID] = reference(
+        "Person", why="a person in Party; kept as history"
+    )
     # Bank version pinned when the sitting opened; NULL on historical rows.
-    bank_version_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    bank_version_id: Mapped[UUID | None] = reference(
+        "Bank version", why="a version used then, kept as history"
+    )
     question_ext_ids: Mapped[list[object]] = mapped_column(
         JSONB().with_variant(JSON(), "sqlite"),
         nullable=False,
@@ -100,15 +107,37 @@ class AttemptGrant(Base, TimestampMixin):
         nullable=False,
     )
     activity_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-    person_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    person_id: Mapped[UUID] = reference(
+        "Person", why="a person in Party; kept as history"
+    )
     extra_attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default="1"
     )
     reason: Mapped[str] = mapped_column(Text, nullable=False)
-    granted_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    granted_by: Mapped[UUID | None] = reference(
+        "Granted by", why="who did it, kept as history"
+    )
 
 
 ATTEMPT_MODELS = (ActivityAttempt, AttemptGrant)
 ATTEMPT_TABLES = tuple(model.__tablename__ for model in ATTEMPT_MODELS)
 
+
+table_words.say(
+    AttemptGrant,
+    written_by=(
+        "dotmac_learning.attempt_policy:grant_extra_attempt",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
+
 __all__ = ["ATTEMPT_MODELS", "ATTEMPT_TABLES", "ActivityAttempt", "AttemptGrant"]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(ActivityAttempt.person_id, ignored("their learning as it happened"))
+says(AttemptGrant.person_id, ignored("their learning as it happened"))

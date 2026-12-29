@@ -279,6 +279,48 @@ def test_every_composed_template_is_a_page_a_fragment_or_a_declared_non_page() -
         "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/metric_card.html",
         "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/notice_banner.html",
         "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/notification_toast.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/preformatted_text.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/preview_frame.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/status_badge.html",
+        # Macro/include libraries of the shared UI and staff packages; the
+        # response-rendering guard below holds the never-rendered premise.
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/data_table.html",
+        # Macro libraries a page imports; neither is ever rendered as a response.
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/map_view.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/map_playback.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/entity_link.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/filter_form.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/form_fields.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/login_card.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/page_frame.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/pagination.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/quick_view.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/record_layout.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/relation_panel.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/shell_parts.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/workspace_menu.html",
+        # Macro libraries added by the shared UI (list, settings, figures); the
+        # response-rendering guard below holds the never-rendered premise.
+        # The staff shell every page extends (a layout, never rendered itself).
+        # Added with the shared list, record and form parts (never a response).
+        "packages/dotmac-staff-workspace/src/dotmac_staff_workspace/templates/shell.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/actions.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/brand_mark.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/change_preview.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/figures.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/filter_advanced.html",
+        # Macros only: the preview a form's change is shown with.
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/list_empty.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/list_refresh.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/list_tabs.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/list_toolbar.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/match_names.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/message_host.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/repeatable_rows.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/settings_parts.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/bar_list.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/step_list.html",
+        "packages/dotmac-ui/src/dotmac_ui/templates/dotmac_ui/components/value_list.html",
     }, (
         "the set of templates that are neither a page nor a `_` fragment "
         "changed. A new entry must be an include/macro library that is never "
@@ -366,6 +408,7 @@ def test_non_page_templates_are_never_rendered_as_a_response() -> None:
         "metric_card",
         "notice_banner",
         "notification_toast",
+        "status_badge",
     ),
 )
 @pytest.mark.parametrize(

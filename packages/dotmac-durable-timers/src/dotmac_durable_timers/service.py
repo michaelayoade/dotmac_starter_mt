@@ -1,10 +1,17 @@
 """One timer-generation lifecycle over two explicitly selected planes.
 
 Scheduling serializes on a PostgreSQL transaction advisory lock derived from
-scope plus identity; it exists before the first row does. Scheduling,
-cancellation and acceptance also lock the latest generation through a
-security-definer helper, so online roles can serialize transitions without
-receiving permission to rewrite timer history directly.
+scope plus identity (the stream); it exists before the first row does. The latest
+generation is locked through a security-definer helper, so online roles can
+serialize transitions without receiving permission to rewrite timer history
+directly.
+
+Lock order, for every change in this module: a job's state row (``admin``), then
+the stream, then its latest generation. Scheduling, cancellation and acceptance
+take the last two themselves, in that order; whoever needs the state row too
+takes it before calling them. Ending a run locks the run, then the job's state
+row, and never a stream. A transaction that changes several streams takes them in
+one fixed order.
 
 The module writes the kernel outbox and moves its ``available_at`` to the
 requested due instant. Delivery mechanics stay entirely in the kernel relay.
@@ -357,6 +364,12 @@ def _snapshot(row: Timer | PlatformTimer) -> TimerSnapshot:
     )
 
 
+def hold_timer(db: Session, *, scope: Scope, identity: TimerIdentity) -> None:
+    """Hold this stream until the transaction ends: what is read of it after
+    this is still so when a generation is scheduled on it."""
+    _lock_identity(db, scope, identity)
+
+
 def current_timer(
     db: Session, *, scope: Scope, identity: TimerIdentity
 ) -> TimerSnapshot | None:
@@ -511,8 +524,12 @@ def schedule_timer(
     recorded_at: datetime,
     expected_source_version: int | None = None,
     expires_at: datetime | None = None,
+    after_generation: int | None = None,
 ) -> ScheduleResult:
-    """Append one generation and delay its kernel outbox row until ``due_at``."""
+    """Append one generation and delay its kernel outbox row until ``due_at``.
+
+    ``after_generation`` is the last number the owner used itself: a stream whose
+    history is gone goes on after it instead of using a number again."""
     _aware("due_at", due_at)
     _aware("recorded_at", recorded_at)
     _source_version(expected_source_version)
@@ -522,7 +539,8 @@ def schedule_timer(
 
     _lock_identity(db, scope, identity)
     previous = _latest(db, scope, identity, for_update=True)
-    generation = 1 if previous is None else previous.generation + 1
+    used = 0 if previous is None else previous.generation
+    generation = max(used, after_generation or 0) + 1
     if previous is not None and previous.status == SCHEDULED:
         if not _transition(
             db,
@@ -561,6 +579,9 @@ def schedule_timer(
             correlation_id=str(timer_id),
         )
         tenant_outbox.available_at = due_at
+        if due_at > recorded_at:
+            # a moment still to come is ordinary work, also where a load planned it
+            tenant_outbox.from_a_file = False
         outbox_event_id = tenant_outbox.id
         row: Timer | PlatformTimer = Timer(
             id=timer_id,
@@ -628,6 +649,7 @@ def cancel_timer(
     """Cancel exactly the generation the caller observed, or report staleness."""
     _aware("recorded_at", recorded_at)
     _generation("observed_generation", observed_generation)
+    _lock_identity(db, scope, identity)
     current = _latest(db, scope, identity, for_update=True)
     if current is None:
         return CancelResult(
@@ -703,6 +725,7 @@ def accept_trigger(
 ) -> AcceptanceResult:
     """Accept only the current generation immediately before the local effect."""
     _aware("accepted_at", accepted_at)
+    _lock_identity(db, scope, trigger.identity)
     latest = _latest(db, scope, trigger.identity, for_update=True)
     current_generation = latest.generation if latest is not None else None
     if not _trigger_matches_current(trigger, latest):
@@ -830,6 +853,7 @@ __all__ = [
     "accept_trigger",
     "cancel_timer",
     "current_timer",
+    "hold_timer",
     "purge_history",
     "schedule_timer",
 ]

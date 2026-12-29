@@ -50,8 +50,9 @@ def test_no_migrations_models_or_table_definitions_ship_in_the_package() -> None
                 assert "Base" not in bases, f"{path.name} declares an ORM table"
 
 
-def test_the_package_depends_on_the_kernel_only() -> None:
-    forbidden = ("app", "dotmac_ui", "dotmac_template_studio", "dotmac_ticketing")
+def test_the_package_depends_on_the_kernel_and_the_shared_components_only() -> None:
+    # The change history draws with dotmac-ui: one way, declared below.
+    forbidden = ("app", "dotmac_template_studio", "dotmac_ticketing")
     for path in SRC.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             names: list[str] = []
@@ -66,9 +67,10 @@ def test_the_package_depends_on_the_kernel_only() -> None:
     deps = tomllib.loads((PKG / "pyproject.toml").read_text())["tool"]["poetry"][
         "dependencies"
     ]
-    assert "dotmac-kernel" in deps and not any(
-        d.startswith("dotmac-") and d != "dotmac-kernel" for d in deps
-    )
+    assert {d for d in deps if d.startswith("dotmac-")} == {
+        "dotmac-kernel",
+        "dotmac-ui",
+    }
 
 
 def test_the_reference_app_uses_the_package_and_no_copy_of_the_feature_remains() -> (

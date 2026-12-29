@@ -19,6 +19,7 @@ import pytest
 from dotmac_billing import BillingRuleViolation
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.testing.stand_ins import stand_in
 from dotmac_money_flows import (
     AccountTermsChangedV1,
     FundedChargeCursorV1,
@@ -31,6 +32,7 @@ from dotmac_money_flows import (
     RatedChargeV1,
     SettledFundsV1,
     StartFundedChargeV1,
+    service_stops_link,
 )
 from dotmac_money_flows import funded_charge as flows
 from dotmac_money_flows._service_period import period_end
@@ -39,8 +41,9 @@ from dotmac_money_flows.contracts import (
     FUNDED_CHARGE_TRANSITIONS,
     funded_charge_transition_allowed,
 )
+from dotmac_money_flows.events import SERVICE_PAID, SERVICE_UNPAID
 from dotmac_money_flows.models import FundedChargeInstance
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import NoResultFound
@@ -215,7 +218,10 @@ def monthly_terms(monkeypatch):
     monkeypatch.setattr(
         flows,
         "_terms",
-        lambda *a, **k: SimpleNamespace(period=SimpleNamespace(value="monthly")),
+        stand_in(
+            flows._terms,
+            lambda *a, **k: SimpleNamespace(period=SimpleNamespace(value="monthly")),
+        ),
     )
 
 
@@ -297,17 +303,23 @@ def _spy_discharge(monkeypatch):
         return target
 
     monkeypatch.setattr(flows, "_discharge", discharge)
-    monkeypatch.setattr(flows, "_signal", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_begin_service", lambda *a, **k: False)
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: True)
+    monkeypatch.setattr(flows, "_signal", stand_in(flows._signal, lambda *a, **k: None))
+    monkeypatch.setattr(
+        flows, "_begin_service", stand_in(flows._begin_service, lambda *a, **k: False)
+    )
+    monkeypatch.setattr(
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: True)
+    )
     return seen
 
 
 def test_a_started_charge_that_is_funded_is_issued_at_its_due_instant(monkeypatch):
     seen = _spy_discharge(monkeypatch)
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: True)
-    monkeypatch.setattr(flows, "_fits", lambda *a, **k: True)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: None))
+    monkeypatch.setattr(
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: True)
+    )
+    monkeypatch.setattr(flows, "_fits", stand_in(flows._fits, lambda *a, **k: True))
     charges = _Charges(_charge())
 
     outcome = flows.start_funded_charge(
@@ -330,7 +342,7 @@ def test_a_re_evaluated_charge_is_issued_at_the_later_of_due_and_the_cash(
     monkeypatch, cash_at, expected
 ):
     seen = _spy_discharge(monkeypatch)
-    monkeypatch.setattr(flows, "_fits", lambda *a, **k: True)
+    monkeypatch.setattr(flows, "_fits", stand_in(flows._fits, lambda *a, **k: True))
     settlement = SimpleNamespace(
         observed_at=DUE + timedelta(days=cash_at), settlement_id=uuid4()
     )
@@ -364,9 +376,12 @@ def test_a_retry_is_issued_at_due_or_the_later_funding_cash_or_credit(
     monkeypatch.setattr(
         flows,
         "newest_credit_at",
-        lambda *a, **k: None
-        if credit_days is None
-        else DUE + timedelta(days=credit_days),
+        stand_in(
+            flows.newest_credit_at,
+            lambda *a, **k: (
+                None if credit_days is None else DUE + timedelta(days=credit_days)
+            ),
+        ),
     )
     row = SimpleNamespace(
         id=uuid4(),
@@ -380,9 +395,15 @@ def test_a_retry_is_issued_at_due_or_the_later_funding_cash_or_credit(
         reason_code="x",
         document_id=None,
     )
-    monkeypatch.setattr(flows, "_find_id", lambda *a, **k: row)
-    monkeypatch.setattr(flows, "get_funding_availability", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_fits", lambda *a, **k: True)
+    monkeypatch.setattr(
+        flows, "_find_id", stand_in(flows._find_id, lambda *a, **k: row)
+    )
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, lambda *a, **k: None),
+    )
+    monkeypatch.setattr(flows, "_fits", stand_in(flows._fits, lambda *a, **k: True))
     monkeypatch.setattr(
         flows,
         "get_confirmed_settlement",
@@ -409,7 +430,11 @@ def test_the_terms_read_reaches_the_billing_owner_so_the_boom_guards_can_fire(
 ):
     # No autouse terms stub: a guard that makes ``get_effective_account_terms``
     # raise must be reachable through ``_terms`` and ``_is_prepaid``.
-    monkeypatch.setattr(flows, "get_effective_account_terms", _boom)
+    monkeypatch.setattr(
+        flows,
+        "get_effective_account_terms",
+        stand_in(flows.get_effective_account_terms, _boom),
+    )
     with pytest.raises(AssertionError, match="an owner was called"):
         flows._terms(None, SCOPE, ACCOUNT, DUE)
     with pytest.raises(AssertionError, match="an owner was called"):
@@ -432,8 +457,10 @@ def test_an_unknown_proration_or_zone_is_refused_before_any_owner_call(
 ):
     for name in ("get_funding_availability", "get_effective_account_terms", "_write"):
         monkeypatch.setattr(flows, name, _boom)
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: True)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: None))
+    monkeypatch.setattr(
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: True)
+    )
     ports = _ports(_Charges(_charge()))
     ports.policy.policy = policy
     with pytest.raises(ValueError):
@@ -481,12 +508,11 @@ def test_a_replay_calls_no_owner(monkeypatch):
         "get_effective_account_terms",
         "get_funding_availability",
         "get_confirmed_settlement",
-        "issue_rated_invoice",
-        "apply_available_credit",
+        "run_billing",
         "get_document_exposure",
     ):
         monkeypatch.setattr(flows, name, _boom)
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: row)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: row))
     charges = _Charges(_charge())
     ports = _ports(charges)
 
@@ -499,9 +525,13 @@ def test_a_replay_calls_no_owner(monkeypatch):
 
 
 def test_an_unknown_charge_is_refused_with_no_row_and_no_owner_call(monkeypatch):
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_write", _boom)
-    monkeypatch.setattr(flows, "get_effective_account_terms", _boom)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: None))
+    monkeypatch.setattr(flows, "_write", stand_in(flows._write, _boom))
+    monkeypatch.setattr(
+        flows,
+        "get_effective_account_terms",
+        stand_in(flows.get_effective_account_terms, _boom),
+    )
     with pytest.raises(FundedChargeRefused) as refused:
         flows.start_funded_charge(
             None,
@@ -513,10 +543,16 @@ def test_an_unknown_charge_is_refused_with_no_row_and_no_owner_call(monkeypatch)
 
 
 def test_a_charge_that_is_not_prepaid_is_refused_with_no_row(monkeypatch):
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: False)
-    monkeypatch.setattr(flows, "_write", _boom)
-    monkeypatch.setattr(flows, "get_funding_availability", _boom)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: None))
+    monkeypatch.setattr(
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: False)
+    )
+    monkeypatch.setattr(flows, "_write", stand_in(flows._write, _boom))
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, _boom),
+    )
     ports = _ports(_Charges(_charge()))
     with pytest.raises(FundedChargeRefused) as refused:
         flows.start_funded_charge(
@@ -531,13 +567,21 @@ def test_the_terms_are_read_again_after_the_account_lock_and_gate_the_start(
 ):
     calls = []
     answers = iter([True, False])  # prepaid before the lock, postpaid after it
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_fits", lambda *a, **k: calls.append("lock") or False)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: None))
     monkeypatch.setattr(
-        flows, "_is_prepaid", lambda *a, **k: calls.append("terms") or next(answers)
+        flows,
+        "_fits",
+        stand_in(flows._fits, lambda *a, **k: calls.append("lock") or False),
     )
-    monkeypatch.setattr(flows, "_write", _boom)
-    monkeypatch.setattr(flows, "_begin_service", _boom)
+    monkeypatch.setattr(
+        flows,
+        "_is_prepaid",
+        stand_in(
+            flows._is_prepaid, lambda *a, **k: calls.append("terms") or next(answers)
+        ),
+    )
+    monkeypatch.setattr(flows, "_write", stand_in(flows._write, _boom))
+    monkeypatch.setattr(flows, "_begin_service", stand_in(flows._begin_service, _boom))
     with pytest.raises(FundedChargeRefused) as refused:
         flows.start_funded_charge(
             None,
@@ -561,11 +605,15 @@ def test_a_duplicate_that_won_the_lock_is_replayed_without_the_post_lock_terms_r
         document_id=None,
     )
     finds = iter([None, winner])
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: next(finds))
-    monkeypatch.setattr(flows, "_fits", lambda *a, **k: False)
+    monkeypatch.setattr(
+        flows, "_find", stand_in(flows._find, lambda *a, **k: next(finds))
+    )
+    monkeypatch.setattr(flows, "_fits", stand_in(flows._fits, lambda *a, **k: False))
     reads = []
     monkeypatch.setattr(
-        flows, "_is_prepaid", lambda *a, **k: reads.append("terms") or True
+        flows,
+        "_is_prepaid",
+        stand_in(flows._is_prepaid, lambda *a, **k: reads.append("terms") or True),
     )
     outcome = flows.start_funded_charge(
         None,
@@ -581,11 +629,15 @@ def test_a_re_evaluated_row_that_is_no_longer_prepaid_is_withdrawn_unposted(
     monkeypatch,
 ):
     written = []
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: False)
     monkeypatch.setattr(
-        flows, "_write", lambda ctx, row, **kw: written.append(kw) or row
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: False)
     )
-    monkeypatch.setattr(flows, "issue_rated_invoice", _boom)
+    monkeypatch.setattr(
+        flows,
+        "_write",
+        stand_in(flows._write, lambda ctx, row, **kw: written.append(kw) or row),
+    )
+    monkeypatch.setattr(flows, "run_billing", stand_in(flows.run_billing, _boom))
     charges = _Charges(_charge())
     ctx = flows._Ctx(
         None, SCOPE, SCOPE.tenant_id, _ports(charges), FundedChargePolicyV1("p1")
@@ -611,11 +663,15 @@ def test_a_command_that_is_not_the_charges_own_goes_to_attention_with_no_post(
     monkeypatch, monthly_terms
 ):
     written = []
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: True)
     monkeypatch.setattr(
-        flows, "_write", lambda ctx, row, **kw: written.append(kw) or row
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: True)
     )
-    monkeypatch.setattr(flows, "issue_rated_invoice", _boom)
+    monkeypatch.setattr(
+        flows,
+        "_write",
+        stand_in(flows._write, lambda ctx, row, **kw: written.append(kw) or row),
+    )
+    monkeypatch.setattr(flows, "run_billing", stand_in(flows.run_billing, _boom))
     charges = _Charges(_charge())
     charges.issue_command = lambda *a, **k: _command(start=DUE + timedelta(days=1))
     ctx = flows._Ctx(
@@ -643,8 +699,14 @@ def test_a_retry_names_its_actor_and_a_stale_version_before_the_source(monkeypat
         state="attention_required",
         billing_account_id=ACCOUNT,
     )
-    monkeypatch.setattr(flows, "_find_id", lambda *a, **k: row)
-    monkeypatch.setattr(flows, "get_funding_availability", lambda *a, **k: None)
+    monkeypatch.setattr(
+        flows, "_find_id", stand_in(flows._find_id, lambda *a, **k: row)
+    )
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, lambda *a, **k: None),
+    )
     charges = _Charges(_charge())
     ports = _ports(charges)
     kwargs = {"scope": SCOPE, "instance_id": row.id, "ports": ports}
@@ -693,6 +755,9 @@ class _Rows:
     def scalars(self):
         return iter(self.rows)
 
+    def one(self):
+        return (0,)  # where the last row examined stood in the paying order
+
 
 def _pending(total, created):
     key = RatedChargeKeyV1("src", "kind", f"fact-{total}-{created}", "1")
@@ -724,17 +789,30 @@ def _evaluate(monkeypatch, rows, balance, cap):
         row.reason_code, row.version, row.document_id = None, 1, uuid4()
         return row
 
+    monkeypatch.setattr(
+        flows,
+        "what_is_paid_first",
+        stand_in(flows.what_is_paid_first, lambda *a, **k: "oldest"),
+    )
     monkeypatch.setattr(flows, "_fits", fits)
     monkeypatch.setattr(flows, "_discharge", discharge)
-    monkeypatch.setattr(flows, "_signal", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_begin_service", lambda *a, **k: False)
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: True)
+    monkeypatch.setattr(flows, "_signal", stand_in(flows._signal, lambda *a, **k: None))
+    monkeypatch.setattr(
+        flows, "_begin_service", stand_in(flows._begin_service, lambda *a, **k: False)
+    )
+    monkeypatch.setattr(
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: True)
+    )
     monkeypatch.setattr(
         flows,
         "get_confirmed_settlement",
         lambda *a, **k: SimpleNamespace(observed_at=DUE, settlement_id=uuid4()),
     )
-    monkeypatch.setattr(flows, "_enqueue_reevaluate", lambda *args: events.append(args))
+    monkeypatch.setattr(
+        flows,
+        "_enqueue_reevaluate",
+        stand_in(flows._enqueue_reevaluate, lambda *args: events.append(args)),
+    )
     outcomes = flows.on_settlement_settled(
         _Rows([row for row, _ in rows]),
         scope=SCOPE,
@@ -788,7 +866,7 @@ def test_an_owner_refusal_names_the_failed_row_and_keeps_the_code(monkeypatch):
     def refuse(*args, **kwargs):
         raise BillingRuleViolation("tax_evidence_invalid", "bad evidence")
 
-    monkeypatch.setattr(flows, "_reevaluate", refuse)
+    monkeypatch.setattr(flows, "_reevaluate", stand_in(flows._reevaluate, refuse))
     monkeypatch.setattr(
         flows,
         "get_confirmed_settlement",
@@ -809,10 +887,14 @@ def test_an_owner_refusal_names_the_failed_row_and_keeps_the_code(monkeypatch):
 def test_a_withdrawn_charge_is_recorded_and_the_loop_moves_on(monkeypatch):
     written = []
     monkeypatch.setattr(
-        flows, "_write", lambda ctx, row, **kw: written.append(kw) or row
+        flows,
+        "_write",
+        stand_in(flows._write, lambda ctx, row, **kw: written.append(kw) or row),
     )
-    monkeypatch.setattr(flows, "_signal", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_begin_service", lambda *a, **k: False)
+    monkeypatch.setattr(flows, "_signal", stand_in(flows._signal, lambda *a, **k: None))
+    monkeypatch.setattr(
+        flows, "_begin_service", stand_in(flows._begin_service, lambda *a, **k: False)
+    )
     row = SimpleNamespace(
         charge_ref=flows.charge_ref_for(KEY),
         service_ref=None,
@@ -905,7 +987,18 @@ def _signal_ctx(db):
 def test_the_signal_is_emitted_only_when_the_service_state_changes(db, monkeypatch):
     sent = []
     monkeypatch.setattr(
-        flows, "enqueue_event", lambda db, **kwargs: sent.append(kwargs)
+        service_stops_link,
+        "enqueue_event",
+        stand_in(
+            service_stops_link.enqueue_event, lambda db, **kwargs: sent.append(kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        flows,
+        "followers",
+        lambda on: (
+            lambda ctx, **said: service_stops_link.send(ctx.db, ctx.tenant_id, **said),
+        ),
     )
     row = _instance(db, "pending")
     ctx = _signal_ctx(db)
@@ -927,8 +1020,14 @@ def test_the_signal_is_emitted_only_when_the_service_state_changes(db, monkeypat
     assert payload["source_reference"] == f"money_flows:funded_charge:{row.id}"
 
 
+def test_paid_again_is_said_even_with_stops_switched_off():
+    by_signal = {f.on: f.even_off for f in service_stops_link.module.followers}
+    assert by_signal == {SERVICE_UNPAID: False, SERVICE_PAID: True}
+    assert service_stops_link.STOP_UNPAID.default is True
+
+
 def test_a_row_without_a_service_emits_no_signal(db, monkeypatch):
-    monkeypatch.setattr(flows, "enqueue_event", _boom)
+    monkeypatch.setattr(flows, "followers", _boom)
     row = _instance(db, "pending", service=None)
     flows._signal(_signal_ctx(db), row, False, DUE)
 
@@ -984,12 +1083,20 @@ def _pending_row(**overrides):
 def _written(monkeypatch):
     written = []
     monkeypatch.setattr(
-        flows, "_write", lambda ctx, row, **kw: written.append(kw) or row
+        flows,
+        "_write",
+        stand_in(flows._write, lambda ctx, row, **kw: written.append(kw) or row),
     )
-    monkeypatch.setattr(flows, "_signal", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_begin_service", lambda *a, **k: False)
-    monkeypatch.setattr(flows, "_fits", _boom)
-    monkeypatch.setattr(flows, "get_funding_availability", _boom)
+    monkeypatch.setattr(flows, "_signal", stand_in(flows._signal, lambda *a, **k: None))
+    monkeypatch.setattr(
+        flows, "_begin_service", stand_in(flows._begin_service, lambda *a, **k: False)
+    )
+    monkeypatch.setattr(flows, "_fits", stand_in(flows._fits, _boom))
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, _boom),
+    )
     return written
 
 
@@ -997,7 +1104,9 @@ def test_a_re_evaluated_row_that_became_postpaid_is_withdrawn_before_funds(
     monkeypatch,
 ):
     written = _written(monkeypatch)
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: False)
+    monkeypatch.setattr(
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: False)
+    )
     ctx = flows._Ctx(
         None,
         SCOPE,
@@ -1020,7 +1129,7 @@ def test_a_charge_the_port_reports_under_another_account_or_key_is_attention(
     monkeypatch, other
 ):
     written = _written(monkeypatch)
-    monkeypatch.setattr(flows, "_is_prepaid", _boom)
+    monkeypatch.setattr(flows, "_is_prepaid", stand_in(flows._is_prepaid, _boom))
     if other == "account":
         charge = RatedChargeV1(KEY, uuid4(), "service:one", _money("10.00"), DUE)
     else:
@@ -1115,18 +1224,25 @@ def _recheck(
     monkeypatch.setattr(
         flows, "_signal", lambda ctx, row, was, at_: signals.append(at_)
     )
-    monkeypatch.setattr(flows, "_begin_service", lambda *a, **k: False)
-    monkeypatch.setattr(flows, "get_funding_availability", lambda *a, **k: None)
+    monkeypatch.setattr(
+        flows, "_begin_service", stand_in(flows._begin_service, lambda *a, **k: False)
+    )
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, lambda *a, **k: None),
+    )
     for name in (
         "_fits",
         "_discharge",
         "get_confirmed_settlement",
-        "issue_rated_invoice",
-        "apply_available_credit",
+        "run_billing",
     ):
         monkeypatch.setattr(flows, name, _boom)
     monkeypatch.setattr(
-        flows, "_enqueue_terms_recheck", lambda *args: events.append(args)
+        flows,
+        "_enqueue_terms_recheck",
+        stand_in(flows._enqueue_terms_recheck, lambda *args: events.append(args)),
     )
     outcomes = flows.reevaluate_account_terms(
         _Rows([row for row, _ in rows]),
@@ -1266,7 +1382,11 @@ def test_a_cap_equal_to_the_rows_enqueues_nothing(monkeypatch):
 
 
 def test_a_cap_below_one_is_refused_before_any_owner_call(monkeypatch):
-    monkeypatch.setattr(flows, "get_funding_availability", _boom)
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, _boom),
+    )
     with pytest.raises(ValueError):
         flows.reevaluate_account_terms(
             None,
@@ -1285,7 +1405,11 @@ def test_a_repeat_with_no_pending_rows_returns_nothing_and_emits_nothing(
 
 
 def test_a_naive_at_is_refused_before_any_read(monkeypatch):
-    monkeypatch.setattr(flows, "get_funding_availability", _boom)
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, _boom),
+    )
     ports = _ports(_Charges())
     with pytest.raises(FundedChargeRefused) as refused:
         flows.reevaluate_account_terms(
@@ -1298,7 +1422,12 @@ def test_a_naive_at_is_refused_before_any_read(monkeypatch):
     assert ports.policy.reads == 0
 
 
-def test_the_query_selects_only_pending_rows_of_this_account():
+def test_the_query_selects_only_pending_rows_of_this_account(monkeypatch):
+    monkeypatch.setattr(
+        flows,
+        "what_is_paid_first",
+        stand_in(flows.what_is_paid_first, lambda *a, **k: "oldest"),
+    )
     seen = []
 
     class Capture(_Rows):
@@ -1315,7 +1444,9 @@ def test_the_query_selects_only_pending_rows_of_this_account():
     import dotmac_money_flows.funded_charge as module
 
     original = module.get_funding_availability
-    module.get_funding_availability = lambda *a, **k: None
+    module.get_funding_availability = stand_in(
+        module.get_funding_availability, lambda *a, **k: None
+    )
     try:
         flows.reevaluate_account_terms(
             Capture([]),
@@ -1334,7 +1465,11 @@ def test_the_query_selects_only_pending_rows_of_this_account():
 
 def test_another_pending_row_on_the_same_service_keeps_it_off(db, monkeypatch):
     sent = []
-    monkeypatch.setattr(flows, "enqueue_event", lambda db, **kw: sent.append(kw))
+    monkeypatch.setattr(
+        flows,
+        "enqueue_event",
+        stand_in(flows.enqueue_event, lambda db, **kw: sent.append(kw)),
+    )
     first = _instance(db, "pending")
     _instance(db, "pending")  # a second pending charge on the same service
     ctx = _signal_ctx(db)
@@ -1365,7 +1500,16 @@ def test_the_continuation_cursor_clause_is_in_the_query_only_when_set(
             )
             return self
 
-    monkeypatch.setattr(flows, "get_funding_availability", lambda *a, **k: None)
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, lambda *a, **k: None),
+    )
+    monkeypatch.setattr(
+        flows,
+        "what_is_paid_first",
+        stand_in(flows.what_is_paid_first, lambda *a, **k: "oldest"),
+    )
     after = FundedChargeCursorV1(DUE + timedelta(minutes=7), uuid4())
     flows.reevaluate_account_terms(
         Capture([]),
@@ -1373,7 +1517,7 @@ def test_the_continuation_cursor_clause_is_in_the_query_only_when_set(
         request=AccountTermsChangedV1(ACCOUNT, AT, after if with_cursor else None),
         ports=_ports(_Charges()),
     )
-    (sql,) = seen
+    sql = seen[-1]  # the paging query; before it the cursor's own place
     marker = str(after.id).replace("-", "")
     assert (marker in sql.replace("-", "")) is with_cursor
     assert ("created_at >" in sql) is with_cursor
@@ -1398,8 +1542,10 @@ def test_an_orm_usage_error_reading_a_charge_stays_a_per_row_step_failure():
 
 
 def test_a_database_fault_building_the_issue_command_propagates(monkeypatch):
-    monkeypatch.setattr(flows, "_is_prepaid", lambda *a, **k: True)
-    monkeypatch.setattr(flows, "issue_rated_invoice", _boom)
+    monkeypatch.setattr(
+        flows, "_is_prepaid", stand_in(flows._is_prepaid, lambda *a, **k: True)
+    )
+    monkeypatch.setattr(flows, "run_billing", stand_in(flows.run_billing, _boom))
     charges = _Charges(_charge())
 
     def down(*a, **k):
@@ -1434,9 +1580,15 @@ def test_a_database_fault_reading_a_charge_on_retry_propagates(monkeypatch):
         reason_code="x",
         document_id=None,
     )
-    monkeypatch.setattr(flows, "_find_id", lambda *a, **k: row)
-    monkeypatch.setattr(flows, "get_funding_availability", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_fits", lambda *a, **k: True)
+    monkeypatch.setattr(
+        flows, "_find_id", stand_in(flows._find_id, lambda *a, **k: row)
+    )
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, lambda *a, **k: None),
+    )
+    monkeypatch.setattr(flows, "_fits", stand_in(flows._fits, lambda *a, **k: True))
 
     class Down(_Charges):
         def read(self, db, *, scope, key):
@@ -1451,3 +1603,60 @@ def test_a_database_fault_reading_a_charge_on_retry_propagates(monkeypatch):
             actor_ref="staff:1",
             ports=_ports(Down()),
         )
+
+
+@pytest.mark.parametrize(
+    ("first", "order"),
+    [
+        # what keeps a service on goes first, then the older (row 10)
+        ("oldest", ["renewal", "upgrade", "used"]),
+        ("renewal", ["renewal", "upgrade", "used"]),
+        # chosen by the company: used days first, a running service may wait
+        ("used_days", ["used", "renewal", "upgrade"]),
+    ],
+)
+def test_money_pays_what_keeps_a_service_on_first(db, monkeypatch, first, order):
+    monkeypatch.setattr(
+        flows,
+        "what_is_paid_first",
+        stand_in(flows.what_is_paid_first, lambda *a, **k: first),
+    )
+    used = f"{flows._USED_DAYS_REF}one"
+    rows = {}
+    for minute, (name, service, ref) in enumerate(
+        [
+            ("upgrade", None, "ref-upgrade"),
+            ("used", None, used),
+            ("renewal", "service:one", "ref-renewal"),
+        ]
+    ):
+        row = _instance(db, "pending", service=service)
+        row.charge_ref, row.created_at = ref, DUE + timedelta(minutes=minute)
+        rows[name] = row
+    db.flush()
+    statement = select(FundedChargeInstance)
+    found = flows._paying_page(db, SCOPE, statement, None, 10)
+    assert [row.id for row in found] == [rows[name].id for name in order]
+    # one at a time, the cursor goes on where it stopped
+    after = FundedChargeCursorV1(found[0].created_at, found[0].id)
+    rest = flows._paying_page(db, SCOPE, statement, after, 10)
+    assert [row.id for row in rest] == [rows[name].id for name in order[1:]]
+
+
+def test_later_money_pays_nothing_beside_a_service_that_still_waits(monkeypatch):
+    service = _pending("5000.00", 1)
+    add_on = _pending("1000.00", 2)
+    add_on[0].service_ref = None
+
+    class _Waiting(_Rows):
+        def scalar(self, statement):
+            return True
+
+    monkeypatch.setattr(
+        flows,
+        "what_is_paid_first",
+        stand_in(flows.what_is_paid_first, lambda *a, **k: "oldest"),
+    )
+    db = _Waiting([])
+    assert flows._service_first(db, SCOPE, service[0]) is False
+    assert flows._service_first(db, SCOPE, add_on[0]) is True

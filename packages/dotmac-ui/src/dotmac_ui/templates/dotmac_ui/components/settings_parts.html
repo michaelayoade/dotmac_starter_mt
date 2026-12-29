@@ -1,0 +1,134 @@
+{# Settings parts. Drawing only: every word, address and value is an argument.
+   words: mapping of declared words: search, search_submit, groups, filters, advanced, remove, narrow (the choice filter).
+   settings_frame(groups, search_url, query, filters, words, current=none) with a {% call %} body
+     current: the open place ("Billing / Starter payments"): the heading above the filters and the title of the closed phone menu.
+     groups: mappings {label, active, pages}; pages: mappings {label, href, active}. A group with no page is not drawn.
+     filters: mappings {label, href, active, count}: plain links (changed, inherited, needs attention).
+   settings_item(key, kind="text") with a {% call %} body: one setting's box. kind is switch, number, choice, colour, text or
+     longtext; a longtext item takes the full width, the others share two columns on a desktop.
+   switch_field(name, label, on=false, disabled=false): an on/off setting on one line; posts "off", then "on" when ticked (the last wins).
+   settings_advanced(words, open=false) with a {% call %} body: the closed section of advanced fields.
+   field_notes(state_label, state_tone, hint, off_label, off_href, place_label, place_href): what is under a field: its state, a hint, and, when a
+     condition switches it off, the setting that controls it as a link.
+   color_field(name, label, value, error, disabled, words)       a colour; the box to type a hex shows when script runs
+   image_field(name, label, current_url, current_alt, accept, max_bytes, too_large, error, disabled, words, dark)
+                                                                  a file box with the current image and a remove tick
+   choice_field(name, label, options, value, error, disabled, words)  options: (value, label) pairs; with script the select becomes one typed-and-pick control (the select still posts) #}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import file_attributes %}
+{% macro settings_frame(groups, search_url, query, filters, words, current=none) -%}
+<div class="dmui-settings">
+<aside class="dmui-settings__side">
+<form class="dmui-settings__search" role="search" method="get" action="{{ search_url }}">
+<input class="dmui-field__control" type="search" name="q" value="{{ query }}" maxlength="100" aria-label="{{ words.search }}" placeholder="{{ words.search }}">
+<button type="submit" class="dmui-button">{{ words.search_submit }}</button>
+</form>
+{%- set ns = namespace(open_page="") %}
+{%- for group in groups %}{% for page in group.pages if page.active is defined and page.active %}{% set ns.open_page = group.label if group.pages | length == 1 else page.label %}{% endfor %}{% endfor %}
+<details class="dmui-settings__jump" open data-settings-nav>
+<summary class="dmui-settings__jump-title">{{ ns.open_page or current or words.groups }}</summary>
+<nav class="dmui-settings__groups" aria-label="{{ words.groups }}">
+{%- for group in groups if group.pages %}
+{%- if group.pages | length == 1 %}
+{#- A group of one page has no second level: the page is the entry. -#}
+{%- set page = group.pages[0] %}
+<ul class="dmui-settings__pages">
+<li><a class="dmui-settings__page{% if page.active is defined and page.active %} dmui-settings__page--active{% endif %}" href="{{ page.href }}"{% if page.active is defined and page.active %} aria-current="page"{% endif %}>{{ group.label }}{% if group.count is defined and group.count is not none %} <span class="dmui-settings__filter-count">{{ group.count }}</span>{% endif %}</a></li>
+</ul>
+{%- else %}
+<details class="dmui-settings__group"{% if group.active is defined and group.active %} open{% endif %}>
+<summary class="dmui-settings__group-title">{{ group.label }}{% if group.count is defined and group.count is not none %} <span class="dmui-settings__filter-count">{{ group.count }}</span>{% endif %}</summary>
+<ul class="dmui-settings__pages">
+{%- for page in group.pages %}
+<li><a class="dmui-settings__page{% if page.active is defined and page.active %} dmui-settings__page--active{% endif %}" href="{{ page.href }}"{% if page.active is defined and page.active %} aria-current="page"{% endif %}>{{ page.label }}{% if page.count is defined and page.count is not none %} <span class="dmui-settings__filter-count">{{ page.count }}</span>{% endif %}</a></li>
+{%- endfor %}
+</ul>
+</details>
+{%- endif %}
+{%- endfor %}
+</nav>
+</details>
+</aside>
+<div class="dmui-settings__main">
+{%- if current %}
+<h2 class="dmui-settings__current">{{ current }}</h2>
+{%- endif %}
+{%- if filters %}
+<nav class="dmui-settings__filters" aria-label="{{ words.filters }}">
+{%- for filter in filters %}
+<a class="dmui-settings__filter{% if filter.active is defined and filter.active %} dmui-settings__filter--active{% endif %}" href="{{ filter.href }}"{% if filter.active is defined and filter.active %} aria-current="true"{% endif %}>{{ filter.label }}{% if filter.count is defined and filter.count is not none %} <span class="dmui-settings__filter-count">{{ filter.count }}</span>{% endif %}</a>
+{%- endfor %}
+</nav>
+{%- endif %}
+<div class="dmui-settings__body">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+</div>
+</div>
+{%- endmacro %}
+{% macro settings_advanced(words, open=false) -%}
+<details class="dmui-settings-advanced"{% if open %} open{% endif %}>
+<summary class="dmui-settings-advanced__title">{{ words.advanced }}</summary>
+<div class="dmui-settings-advanced__body">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+</details>
+{%- endmacro %}
+{% macro field_notes(state_label=none, state_tone="neutral", hint=none, off_label=none, off_href=none, place_label=none, place_href=none) -%}
+{%- if state_label or hint or off_label or place_label %}
+<div class="dmui-field-notes">
+{%- if state_label %}{{ status_badge(state_label, state_tone) }}{% endif %}
+{%- if hint %}<span class="dmui-field-notes__hint">{{ hint }}</span>{% endif %}
+{%- if place_label %}<span class="dmui-field-notes__hint"><a class="dmui-entity-link" href="{{ place_href }}">{{ place_label }}</a></span>{% endif %}
+{%- if off_label %}<span class="dmui-field-notes__off">{% if off_href %}<a class="dmui-entity-link" href="{{ off_href }}">{{ off_label }}</a>{% else %}{{ off_label }}{% endif %}</span>{% endif %}
+</div>
+{%- endif %}
+{%- endmacro %}
+{% macro settings_item(key, kind="text") -%}
+{%- set k = kind if kind in ("switch", "number", "choice", "colour", "text", "longtext") else "text" -%}
+<div class="dmui-settings__item{% if k == "longtext" %} dmui-settings__item--wide{% endif %}" id="{{ key }}" data-kind="{{ k }}">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+{%- endmacro %}
+{% macro switch_field(name, label, on=false, disabled=false) -%}
+<div class="dmui-field dmui-switch-field">
+<input type="hidden" name="{{ name }}" value="off">
+<label class="dmui-field__check" for="f-{{ name }}"><input class="dmui-field__box" id="f-{{ name }}" name="{{ name }}" type="checkbox" value="on"{% if on %} checked{% endif %}{% if disabled %} disabled{% endif %}><span>{{ label }}</span></label>
+</div>
+{%- endmacro %}
+{% macro color_field(name, label, value="", error=none, disabled=false, words=none) -%}
+<div class="dmui-field dmui-color-field" data-color-field>
+<label class="dmui-field__label" for="f-{{ name }}">{{ label }}</label>
+<div class="dmui-color-field__row">
+<input class="dmui-color-field__picker" id="f-{{ name }}" name="{{ name }}" type="color"{% if value %} value="{{ value }}"{% endif %}{% if disabled %} disabled{% endif %}{% if error %} aria-invalid="true" aria-describedby="f-{{ name }}-error"{% endif %}>
+<input class="dmui-field__control dmui-color-field__text" type="text" value="{{ value if value else '' }}" maxlength="7" pattern="#[0-9a-fA-F]{6}" inputmode="text" autocomplete="off" spellcheck="false" aria-label="{{ label }}" data-color-text hidden{% if disabled %} disabled{% endif %}>
+</div>
+{%- if error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro image_field(name, label, current_url=none, current_alt="", accept="", max_bytes=0, too_large="", error=none, disabled=false, words=none, dark=false) -%}
+<div class="dmui-field dmui-image-field" data-image-field data-max-bytes="{{ max_bytes }}" data-too-large="{{ too_large }}">
+<label class="dmui-field__label" for="f-{{ name }}">{{ label }}</label>
+{%- if current_url %}
+<div class="dmui-image-field__current{% if dark %} dmui-image-field__current--dark{% endif %}"><img class="dmui-image-field__image" src="{{ current_url }}" alt="{{ current_alt }}" data-image-current></div>
+{%- endif %}
+<div class="dmui-image-field__row">
+<input class="dmui-image-field__input" {{ file_attributes(name, "f-" ~ name, accept, false, disabled, "f-" ~ name ~ "-file" ~ (" f-" ~ name ~ "-error" if error else ""), error) }} data-image-input>
+<label class="dmui-button" for="f-{{ name }}">{% if current_url %}{{ words.replace if words else "" }}{% else %}{{ words.choose if words else "" }}{% endif %}</label>
+<span class="dmui-image-field__name" id="f-{{ name }}-file" data-image-name data-none="{{ words.none if words else "" }}">{{ words.none if words else "" }}</span>
+{%- if current_url and words %}
+<input class="dmui-image-field__input" id="f-{{ name }}-remove" name="{{ name }}_remove" type="checkbox" value="true"{% if disabled %} disabled{% endif %}>
+<label class="dmui-button" for="f-{{ name }}-remove">{{ words.remove }}</label>
+{%- endif %}
+</div>
+<p class="dmui-field__error" id="f-{{ name }}-client" role="alert" data-image-error hidden></p>
+{%- if error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro choice_field(name, label, options, value="", error=none, disabled=false, words=none) -%}
+<div class="dmui-field dmui-choice-field" data-choice-field>
+<label class="dmui-field__label" for="f-{{ name }}">{{ label }}</label>
+{%- if words %}<input class="dmui-field__control dmui-choice-field__filter" id="f-{{ name }}-text" type="text" autocomplete="off" list="f-{{ name }}-list" placeholder="{{ words.narrow }}" data-choice-filter hidden>
+<datalist id="f-{{ name }}-list">{% for option_value, option_label in options %}<option value="{{ option_label }}"></option>{% endfor %}</datalist>{% endif %}
+<select class="dmui-field__control" id="f-{{ name }}" name="{{ name }}"{% if disabled %} disabled{% endif %}{% if error %} aria-invalid="true" aria-describedby="f-{{ name }}-error"{% endif %}>
+{%- for option_value, option_label in options %}
+<option value="{{ option_value }}"{% if option_value == value %} selected{% endif %}>{{ option_label }}</option>
+{%- endfor %}
+</select>
+{%- if error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}

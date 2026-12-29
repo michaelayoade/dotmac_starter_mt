@@ -656,7 +656,7 @@ def test_service_mode_still_refuses_age_without_a_capture_table(tmp_path: Path) 
         runner=Runner(),
         retained_compose_assets=topo._retained_asset(tmp_path),
     )
-    with pytest.raises(PreconditionFailed, match="encryption or offsite"):
+    with pytest.raises(PreconditionFailed, match="encryption requirements"):
         effects.preflight_backup("primary")
 
 

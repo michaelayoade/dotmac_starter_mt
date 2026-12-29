@@ -4,7 +4,7 @@ party detail page's values panel — GET renders definitions+values, POST
 saves them, both as htmx fragments owned entirely by this feature).
 
 App-builder pattern from `tests/unit/test_rbac_web.py` — bare `FastAPI()` +
-`register_error_handlers` + the REAL `app.features.auth.web.router` (so we
+`register_error_handlers` + the REAL `session_token` (so we
 can log in and get a cookie), `app.features.custom_fields.web.router`, AND
 `app.features.parties.web.router` (only to prove the parties detail page
 carries the composition wiring — no Python import between the two features,
@@ -13,7 +13,9 @@ just a shared route contract this test exercises end to end).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator
+from urllib.parse import quote, unquote
 from uuid import uuid4
 
 import pytest
@@ -33,12 +35,13 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.features.auth.web import router as auth_web_router
 from app.features.custom_fields import service as cf_service
 from app.features.custom_fields.models import CustomFieldDefinition, CustomFieldType
 from app.features.custom_fields.schemas import CustomFieldCreate
+from app.features.custom_fields.web import person_router
 from app.features.custom_fields.web import router as custom_fields_web_router
 from app.features.parties.web import router as parties_web_router
+from tests.unit.staff_session_support import session_token
 
 PASSWORD = "correct horse battery staple"
 
@@ -77,8 +80,8 @@ def provisioned_admin(db: Session, tenant_row: Tenant) -> dict:
 def web_client(db: Session, tenant_row: Tenant) -> TestClient:
     app = FastAPI()
     register_error_handlers(app)
-    app.include_router(auth_web_router)
     app.include_router(custom_fields_web_router)
+    app.include_router(person_router)
     app.include_router(parties_web_router)
 
     @app.middleware("http")
@@ -90,17 +93,13 @@ def web_client(db: Session, tenant_row: Tenant) -> TestClient:
         yield db
 
     app.dependency_overrides[get_db] = _override_get_db
+    app.state.db, app.state.tenant = db, tenant_row
     return TestClient(app, raise_server_exceptions=False)
 
 
 def _login(client: TestClient, email: str) -> str:
-    resp = client.post(
-        "/admin/login",
-        data={"username": email, "password": PASSWORD},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 302
-    return resp.cookies["access_token"]
+    state = client.app.state
+    return session_token(state.db, state.tenant, email, PASSWORD)
 
 
 def _make_field(db: Session, tenant: Tenant, **overrides) -> CustomFieldDefinition:
@@ -131,6 +130,31 @@ def _make_party(db: Session, tenant: Tenant) -> Party:
 # ---------------------------------------------------------------------------
 # Auth gate
 # ---------------------------------------------------------------------------
+
+
+def _drawn(client: TestClient, url: str, token: str, pattern: str) -> str:
+    """What a page drew: a save sends it back."""
+    page = client.get(url, cookies={"access_token": token})
+    found = re.search(pattern, page.text)
+    assert found, page.status_code
+    return found.group(1)
+
+
+_HIDDEN = r'name="seen" value="([^"]+)"'
+
+
+def _seen_field(client: TestClient, field_id, token: str) -> str:
+    return _drawn(client, f"/admin/custom-fields/{field_id}/edit", token, _HIDDEN)
+
+
+def _listed_version(client: TestClient, field_id, token: str) -> str:
+    pattern = rf"{field_id}/deactivate\?seen=([^\"]+)"
+    return unquote(_drawn(client, "/admin/custom-fields", token, pattern))
+
+
+def _seen_values(client: TestClient, party_id, token: str) -> dict[str, str]:
+    url = f"/admin/custom-fields/party/{party_id}/values-panel"
+    return {"seen": _drawn(client, url, token, _HIDDEN)}
 
 
 def test_index_without_cookie_redirects_to_login(web_client: TestClient) -> None:
@@ -409,6 +433,7 @@ def test_edit_submit_updates_field_and_redirects(
     resp = web_client.post(
         f"/admin/custom-fields/{field.id}/edit",
         data={
+            "seen": _seen_field(web_client, field.id, token),
             "field_name": "Loyalty Tier Updated",
             "field_type": "TEXT",
             "display_order": "1",
@@ -436,6 +461,7 @@ def test_edit_submit_invalid_regex_rerenders_200_with_error(
     resp = web_client.post(
         f"/admin/custom-fields/{field.id}/edit",
         data={
+            "seen": _seen_field(web_client, field.id, token),
             "field_name": "Loyalty Tier",
             "field_type": "TEXT",
             "validation_regex": "[",
@@ -471,7 +497,8 @@ def test_deactivate_soft_deletes_and_redirects(
     db.commit()
 
     resp = web_client.post(
-        f"/admin/custom-fields/{field.id}/deactivate",
+        f"/admin/custom-fields/{field.id}/deactivate"
+        f"?seen={quote(_listed_version(web_client, field.id, token))}",
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -535,7 +562,7 @@ def test_values_panel_post_valid_updates_and_rerenders_fragment(
 
     resp = web_client.post(
         f"/admin/custom-fields/party/{party.id}/values-panel",
-        data={"loyalty_tier": "platinum"},
+        data={**_seen_values(web_client, party.id, token), "loyalty_tier": "platinum"},
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -556,7 +583,9 @@ def test_values_panel_post_invalid_rerenders_200_with_inline_error(
 
     resp = web_client.post(
         f"/admin/custom-fields/party/{party.id}/values-panel",
-        data={},  # required_field omitted -> validation failure
+        data={
+            **_seen_values(web_client, party.id, token)
+        },  # required_field omitted -> validation failure
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -589,7 +618,7 @@ def test_values_panel_post_multiselect_getlist(
 
     resp = web_client.post(
         f"/admin/custom-fields/party/{party.id}/values-panel",
-        data={"tags": ["a", "b"]},
+        data={**_seen_values(web_client, party.id, token), "tags": ["a", "b"]},
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -668,7 +697,7 @@ def test_values_panel_post_does_not_delete_hidden_from_form_field_value(
     # it (it has no input for a show_in_form=False field).
     resp = web_client.post(
         f"/admin/custom-fields/party/{party.id}/values-panel",
-        data={"loyalty_tier": "platinum"},
+        data={**_seen_values(web_client, party.id, token), "loyalty_tier": "platinum"},
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -806,7 +835,11 @@ def test_values_panel_post_injected_hidden_field_key_is_silently_ignored(
     # the real rendered form never does.
     resp = web_client.post(
         f"/admin/custom-fields/party/{party.id}/values-panel",
-        data={"loyalty_tier": "platinum", "internal_note": "injected"},
+        data={
+            **_seen_values(web_client, party.id, token),
+            "loyalty_tier": "platinum",
+            "internal_note": "injected",
+        },
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -873,3 +906,22 @@ def test_parties_detail_page_contains_values_panel_hx_get_wiring(
     assert resp.status_code == 200
     assert f'hx-get="/admin/custom-fields/party/{party.id}/values-panel"' in resp.text
     assert 'hx-trigger="load"' in resp.text
+
+
+def test_values_saved_from_an_out_of_date_panel_are_refused(
+    web_client: TestClient, provisioned_admin: dict, db: Session, tenant_row: Tenant
+) -> None:
+    token = _login(web_client, provisioned_admin["email"])
+    _make_field(db, tenant_row)
+    party = _make_party(db, tenant_row)
+    db.commit()
+    older = _seen_values(web_client, party.id, token)
+    for value in ("gold", "silver"):
+        resp = web_client.post(
+            f"/admin/custom-fields/party/{party.id}/values-panel",
+            data={**older, "loyalty_tier": value},
+            cookies={"access_token": token},
+        )
+    assert "changed since it was read" in resp.text
+    db.refresh(party)
+    assert party.custom_fields == {"loyalty_tier": "gold"}

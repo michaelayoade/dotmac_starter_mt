@@ -23,14 +23,28 @@ from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from dotmac_kernel import command_guard
+from dotmac_kernel.booking import has_books
 from dotmac_kernel.cache import Scope, TenantScope
+from dotmac_kernel.contributions import ContributionError, active_contributions
+from dotmac_kernel.display import company_day
+from dotmac_posting_contracts import (
+    ASSET_SALE,
+    DESTINATION,
+    SOURCE,
+    TAX_CODE_ID,
+    TAX_EVIDENCE_MISMATCH,
+    TREATMENT_CODE,
+    UNKEYED_REASON,
+)
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from dotmac_billing import models
-from dotmac_billing import posting_catalogue as cat
 from dotmac_billing import posting_vat as vat
+from dotmac_billing.asset_sales import ASSET_SALE_ACCOUNT_POINT
 from dotmac_billing.errors import BillingRuleViolation
+from dotmac_billing.payment_banks import bank_of
 from dotmac_billing.posting_contract import (
     NO_POSTING,
     OPENING,
@@ -54,6 +68,7 @@ from dotmac_billing.posting_projection import (
     VarianceView,
     VatState,
     WithholdingView,
+    carried_before,
     project,
 )
 
@@ -62,6 +77,23 @@ if TYPE_CHECKING:
 
 OUTBOX_EVENT_TYPE: Final = "billing.posting.consequence.v1"
 PLATFORM_PLANE_PROJECTED: Final = False
+
+
+@dataclass(frozen=True, slots=True)
+class PayBackLine:
+    """One step of paying credit back: "asked" or "paid". "owed" and "loss" are
+    what a provider or a bank took although it had been paid back already: the
+    customer's debt on "to be paid back", or our loss. Billing keeps each."""
+
+    what: str
+    amount: Decimal
+    request_ref: str
+    settlement_id: UUID
+    cash_ref: str = ""
+    asked_group_id: UUID | None = None
+    #: "owed" and "loss": the entry of the return they belong to; None on the
+    #: first of them where the return has no other entry.
+    return_group_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,12 +106,21 @@ class ProjectionHint:
     #: the same command): the held partition's account id. The consequence is then
     #: admitted ``held_release``; it must equal the fact's billing account.
     held_release_partition: UUID | None = None
+    pay_back: PayBackLine | None = None
 
 
 def _sv() -> Any:  # lazy: service imports this module
     from dotmac_billing import service
 
     return service
+
+
+def booking_day(db: Session, tenant_id: UUID, occurred_at: datetime) -> date:
+    """The day this posting is booked on, settled now and kept with it, so an
+    order sent later carries the same day: the date on the document, else the
+    company's day."""
+    given: date | None = db.info.get(_sv().DOCUMENT_DATE)
+    return given or company_day(db, tenant_id, occurred_at)
 
 
 def _doc_date(instant: datetime, tz_name: str) -> date:
@@ -132,7 +173,7 @@ class _DbSource:
                 if item.purpose != "invoice_tax":
                     continue
                 for component in item.determination.components:
-                    key = vat.TaxKey(cat.TAX_CODE_ID, str(component.tax_code_id))
+                    key = vat.TaxKey(TAX_CODE_ID, str(component.tax_code_id))
                     amount, _ = out.get(key, (Decimal(0), None))
                     out[key] = (
                         amount + component.tax_amount.amount,
@@ -142,7 +183,7 @@ class _DbSource:
         for row in self._rows(
             self.plane.tax, self.plane.tax.obligation_id == obligation.id
         ):
-            key = vat.TaxKey(cat.TREATMENT_CODE, row.treatment_code)
+            key = vat.TaxKey(TREATMENT_CODE, row.treatment_code)
             amount, _ = out.get(key, (Decimal(0), None))
             out[key] = (amount + row.tax_amount, None)
         return out
@@ -160,7 +201,7 @@ class _DbSource:
         taxes: dict[vat.TaxKey, tuple[Decimal, str | None]] = {}
         revenue: dict[str | None, list[Decimal]] = {}
         for row in self._rows(plane.tax, plane.tax.document_id == document.id):
-            key = vat.TaxKey(cat.TREATMENT_CODE, row.treatment_code)
+            key = vat.TaxKey(TREATMENT_CODE, row.treatment_code)
             amount, _ = taxes.get(key, (Decimal(0), None))
             taxes[key] = (amount + row.tax_amount, None)
         if document.document_kind != "credit_note":
@@ -196,8 +237,11 @@ class _DbSource:
                 # states: the header is stated, under an explicit unkeyed code.
                 taxes = {}
                 if document.tax_total:
-                    key = vat.TaxKey(cat.UNKEYED_REASON, cat.TAX_EVIDENCE_MISMATCH)
+                    key = vat.TaxKey(UNKEYED_REASON, TAX_EVIDENCE_MISMATCH)
                     taxes[key] = (document.tax_total, None)
+        corrects: dict[str, Any] = {}
+        if document.document_kind == "credit_note" and document.credits_document_id:
+            corrects = self._corrects(document)
         return DocPlan(
             document.id,
             document.document_kind,
@@ -211,7 +255,86 @@ class _DbSource:
                 )
             ),
             taxes,
+            **corrects,
         )
+
+    def _line_class(self, line_id: UUID, invoice: Any) -> str | None:
+        plane = self.plane
+        line = self.sv._one(self.db, scope=self.scope, model=plane.line, row_id=line_id)
+        obligation_id = line.obligation_id or invoice.obligation_id
+        if obligation_id is None:
+            return None
+        return str(
+            self.sv._one(
+                self.db,
+                scope=self.scope,
+                model=plane.obligation,
+                row_id=obligation_id,
+            ).charge_component
+        )
+
+    def _named_line(self, note: Any) -> UUID | None:
+        """The invoice line a credit note corrects; None: the whole invoice."""
+        for line in self._rows(self.plane.line, self.plane.line.document_id == note.id):
+            if (named := getattr(line, "credits_line_id", None)) is not None:
+                return UUID(str(named))
+        return None
+
+    def carried(
+        self, invoice: Any, until: tuple[Any, bool, str] | None = None
+    ) -> dict[str | None, Decimal]:
+        """What each class of an issued invoice still carries after its credit
+        notes and their voids, up to ``until``; without it, today."""
+        plane = self.plane
+        held = {
+            cls: net
+            for cls, net, _ in self.document_plan(invoice.id, strict=False).revenue
+        }
+        notes = {
+            str(other.id): other
+            for other in self._rows(
+                plane.document, plane.document.credits_document_id == invoice.id
+            )
+            if other.document_kind == "credit_note" and other.issued_at is not None
+        }
+        # made and voided, in the order they happened
+        events = [(other.created_at, False, key) for key, other in notes.items()]
+        events += [
+            (row.created_at, True, str(row.document_id))
+            for row in self._rows(
+                plane.event,
+                (plane.event.event_kind == "voided")
+                & plane.event.document_id.in_([other.id for other in notes.values()]),
+            )
+        ]
+        happened = []
+        for when, voided, key in sorted(events):
+            if until is not None and (when, voided, key) >= until:
+                break
+            other = notes[key]
+            line_id = self._named_line(other)
+            first = set() if line_id is None else {self._line_class(line_id, invoice)}
+            happened.append((key, voided, other.subtotal, first))
+        return carried_before(held, happened, invoice.minor_units)
+
+    def _corrects(self, note: Any) -> dict[str, Any]:
+        """What a credit note takes back: one line's class, or (the whole
+        invoice) what each class still carries after the notes before it."""
+        invoice = self.sv._one(
+            self.db,
+            scope=self.scope,
+            model=self.plane.document,
+            row_id=note.credits_document_id,
+        )
+        carried = self.carried(invoice, (note.created_at, False, str(note.id)))
+        line_id = self._named_line(note)
+        return {
+            "carried": tuple(carried.items()),
+            "credits_line": line_id is not None,
+            "credited_class": None
+            if line_id is None
+            else self._line_class(line_id, invoice),
+        }
 
     # ------------------------------------------------------------- tax state
     def vat_state(
@@ -319,7 +442,7 @@ class _DbSource:
             return VatState(None)
         taxes: dict[vat.TaxKey, Decimal] = {}
         for snapshot in found.snapshots:
-            key = vat.TaxKey(cat.TREATMENT_CODE, snapshot.treatment_code)
+            key = vat.TaxKey(TREATMENT_CODE, snapshot.treatment_code)
             taxes[key] = taxes.get(key, Decimal(0)) + snapshot.tax_amount.amount
         deferred = _remaining_deferral(
             taxes, document.grand_total, open_amount, document.minor_units
@@ -352,21 +475,26 @@ class _DbSource:
         return VatState(doc, moves, news)
 
     # ----------------------------------------------------------------- lookups
+    def passed_on(self, settlement_id: UUID) -> bool:
+        row = self.sv._one(
+            self.db, scope=self.scope, model=self.plane.settlement, row_id=settlement_id
+        )
+        return getattr(row, "passed_from_settlement_id", None) is not None
+
+    def source_of(self, settlement_id: UUID) -> str:
+        return self.sv._one(
+            self.db, scope=self.scope, model=self.plane.settlement, row_id=settlement_id
+        ).source_system
+
     def cash_key(self, settlement_id: UUID | None) -> tuple[str, str]:
         if settlement_id is None:
             raise ProjectionRefused("settlement_unresolved")
-        ref = self.db.execute(
-            select(models.SettlementCashDestination.cash_destination_ref).where(
-                models.SettlementCashDestination.tenant_id == self.scope.tenant_id,
-                models.SettlementCashDestination.settlement_id == settlement_id,
-            )
-        ).scalar_one_or_none()
-        if ref is not None:
-            return (cat.DESTINATION, ref)
+        if ref := bank_of(self.db, self.scope.tenant_id, settlement_id):
+            return (DESTINATION, ref)
         settlement = self.sv._one(
             self.db, scope=self.scope, model=self.plane.settlement, row_id=settlement_id
         )
-        return (cat.SOURCE, settlement.source_system)
+        return (SOURCE, settlement.source_system)
 
     def predecessor(self, fact_id: UUID) -> Predecessor:
         C, P, M = (
@@ -536,6 +664,7 @@ def _view(
         non_cash=non_cash,
         variance=variance,
         late=late,
+        pay_back=hint.pay_back,
     )
 
 
@@ -638,6 +767,15 @@ def emit_posting_consequence(
         raise BillingRuleViolation(
             "posting_projection_invalid", str(exc), fact_kind=typed_fact.effect_kind
         ) from exc
+    sale_account = None
+    if any(line.role == ASSET_SALE for line in projection.lines):
+        sale_account = _posted_sale_account(db, scope.tenant_id, view, projection)
+        if sale_account is None and has_books():
+            raise BillingRuleViolation(
+                "posting_sale_account_unset",
+                "No account is set for asset sales.",
+                fact_kind=typed_fact.effect_kind,
+            )
     _persist_movements(db, scope, group, projection, currency, minor_units)
     db.add(
         models.PostingConsequence(
@@ -649,13 +787,86 @@ def emit_posting_consequence(
             fact_version=typed_fact.fact_version,
             effect_kind=typed_fact.effect_kind,
             disposition=projection.disposition,
+            booking_day=booking_day(db, scope.tenant_id, typed_fact.occurred_at),
             reason_code=message.reason_code,
             consequence_digest=wire["digest"],
             payload=wire,
+            asset_sale_account_id=sale_account,
         )
     )
     db.flush()
     return wire
+
+
+def _sale_giver() -> Any:
+    try:
+        found = active_contributions(ASSET_SALE_ACCOUNT_POINT)
+    except ContributionError:
+        return None
+    for entry in found:
+        target = getattr(entry, "target", None)
+        if target is not None:
+            return target
+    return None
+
+
+def carried_by_class(
+    db: Session, tenant_id: UUID, invoice_id: UUID
+) -> dict[str | None, Decimal]:
+    """What each class of an issued invoice still carries, by the rule its
+    credit notes are booked by. A void of the invoice itself is its caller's."""
+    source = _DbSource(db, TenantScope(tenant_id))
+    invoice = source.sv._one(
+        db, scope=source.scope, model=source.plane.document, row_id=invoice_id
+    )
+    return source.carried(invoice)
+
+
+def sale_account_now(db: Session, tenant_id: UUID) -> UUID | None:
+    """The account the asset module names today, for a posting; None with
+    nobody to name it."""
+    giver = _sale_giver()
+    return None if giver is None else giver.account(db, tenant_id)
+
+
+def sale_account_shown(db: Session, tenant_id: UUID) -> UUID | None:
+    """The same, asked while a page is read. An answer worked out again inside
+    the save (`confirm_worked`) is the save's question."""
+    if command_guard.command_module() is not None:
+        return sale_account_now(db, tenant_id)
+    giver = _sale_giver()
+    return None if giver is None else giver.account_to_show(db, tenant_id)
+
+
+def _posted_sale_account(
+    db: Session, tenant_id: UUID, view: FactView, projection: Any
+) -> UUID | None:
+    """What takes a sale back takes it off the account it went to."""
+    row, group = models.PostingConsequence, models.PostingGroup
+    held = select(row.asset_sale_account_id).where(row.tenant_id == tenant_id)
+    before = None
+    if projection.reverses is not None:
+        fact = UUID(projection.reverses.document_id)
+        before = db.scalar(held.where(row.accounting_fact_id == fact))
+    elif view.document_id is not None:
+        document = models.BillingDocument
+        credited = db.scalar(
+            select(document.credits_document_id).where(
+                document.tenant_id == tenant_id, document.id == view.document_id
+            )
+        )
+        if credited is not None:
+            before = db.scalar(
+                held.join(
+                    group,
+                    (group.tenant_id == row.tenant_id)
+                    & (group.id == row.posting_group_id),
+                ).where(
+                    group.source_ref == f"document:{credited}:issue",
+                    group.group_kind == "invoice_issued",
+                )
+            )
+    return before or sale_account_now(db, tenant_id)
 
 
 def _persist_movements(

@@ -1,0 +1,3058 @@
+{
+ "flags": {
+  "template_studio.strict_render": {
+   "default": true
+  }
+ },
+ "kinds": {
+  "files.file": {
+   "default": 30
+  },
+  "inbox.web_chat": {
+   "default": 30
+  },
+  "learning.lesson": {
+   "default": 30
+  },
+  "ticketing.ticket": {
+   "default": 30
+  }
+ },
+ "made_from": "batch/starter-line 3a9e7a95b6, NOT a release. Sub and ERP (origin/main: kernel 0.1.0a107 and 0.1.0a105) declare none of these settings; their one flag, template_studio.strict_render, is unchanged. See reviews impact/starter-changed-defaults.md section 6.",
+ "released_calls": [],
+ "settings": {
+  "accounting.posting/close_with_open_items": {
+   "default": false
+  },
+  "accounting.posting/closed_period_policy": {
+   "default": "hold"
+  },
+  "accounting.posting/control_figure_late_hours": {
+   "default": 30
+  },
+  "accounting.posting/enabled.assets": {
+   "default": false
+  },
+  "accounting.posting/enabled.billing": {
+   "default": false
+  },
+  "accounting.posting/enabled.payroll": {
+   "default": false
+  },
+  "accounting.posting/enabled.tax": {
+   "default": false
+  },
+  "accounting.posting/exchange_difference": {
+   "default": ""
+  },
+  "accounting.posting/functional_currency": {
+   "default": ""
+  },
+  "accounting.posting/hand_on_module_accounts": {
+   "default": false
+  },
+  "accounting.posting/history_floor": {
+   "default": "2000-01-01"
+  },
+  "accounting.posting/journal_file_month_open": {
+   "default": true
+  },
+  "accounting.posting/journal_number_prefix": {
+   "default": "PST-"
+  },
+  "accounting.posting/journal_second_person": {
+   "default": false
+  },
+  "accounting.posting/month_close_needs_approval": {
+   "default": false
+  },
+  "accounting.posting/month_findings": {
+   "default": "warn"
+  },
+  "accounting.posting/month_foreign_balances": {
+   "default": "warn"
+  },
+  "accounting.posting/month_open_days_before": {
+   "default": 0
+  },
+  "accounting.posting/month_opens_by_itself": {
+   "default": true
+  },
+  "accounting.posting/month_revaluation": {
+   "default": "warn"
+  },
+  "accounting.posting/month_tell": {
+   "default": false
+  },
+  "accounting.posting/month_totals_control": {
+   "default": "block"
+  },
+  "accounting.posting/month_vat_control": {
+   "default": "block"
+  },
+  "accounting.posting/month_year_open": {
+   "default": "warn"
+  },
+  "accounting.posting/opening_account": {
+   "default": ""
+  },
+  "accounting.posting/opening_items": {
+   "default": "clearing"
+  },
+  "accounting.posting/output_tax_timing": {
+   "default": [
+    {
+     "effective_from": "2000-01-01",
+     "timing": "at_issue"
+    }
+   ]
+  },
+  "accounting.posting/over_budget": {
+   "default": "warn"
+  },
+  "accounting.posting/posting_timezone": {
+   "default": ""
+  },
+  "accounting.posting/rescan_batch": {
+   "default": 24
+  },
+  "accounting.posting/rescan_days": {
+   "default": 7
+  },
+  "accounting.posting/restore_wait_days": {
+   "default": 2
+  },
+  "accounting.posting/resummarize_days": {
+   "default": 45
+  },
+  "accounting.posting/retained_earnings": {
+   "default": ""
+  },
+  "accounting.posting/revalued_accounts": {
+   "default": {}
+  },
+  "accounting.posting/rules.assets": {
+   "default": {}
+  },
+  "accounting.posting/rules.billing": {
+   "default": {}
+  },
+  "accounting.posting/rules.payroll": {
+   "default": {}
+  },
+  "accounting.posting/rules.tax": {
+   "default": {}
+  },
+  "accounting.posting/settle_seconds": {
+   "default": 300
+  },
+  "accounting.posting/total_tax_words": {
+   "default": ""
+  },
+  "accounting.posting/total_wait_days": {
+   "default": 2
+  },
+  "accounting.posting/void_second_person": {
+   "default": false
+  },
+  "ai/connection": {
+   "default": ""
+  },
+  "ai/enabled": {
+   "default": false
+  },
+  "ai/monthly_questions": {
+   "default": 2000
+  },
+  "ai/person_monthly_questions": {
+   "default": 100
+  },
+  "ai/released_data": {
+   "default": ""
+  },
+  "ai/released_free_text": {
+   "default": ""
+  },
+  "approvals/reminder.working_days": {
+   "default": 3
+  },
+  "approvals/tell.within_days": {
+   "default": 7
+  },
+  "assets/disposal.bank_account_id": {
+   "default": ""
+  },
+  "assets/disposal.owed_account_id": {
+   "default": ""
+  },
+  "assets/disposal.sale_account_id": {
+   "default": ""
+  },
+  "assets/disposal.sale_tax_category": {
+   "default": ""
+  },
+  "assets/month_write_off": {
+   "default": "warn"
+  },
+  "assets/proof_needed": {
+   "default": true
+  },
+  "assets/second_person.disposal": {
+   "default": false
+  },
+  "assets/second_person.vehicle_booking": {
+   "default": false
+  },
+  "assets/second_person.write_off": {
+   "default": false
+  },
+  "assets/tracking.keep_days": {
+   "default": 30
+  },
+  "assets/tracking.outside_working_hours": {
+   "default": false
+  },
+  "assets/tracking.read_positions": {
+   "default": false
+  },
+  "assets/tracking.trip_ends_after_minutes": {
+   "default": 5
+  },
+  "assets/values.on": {
+   "default": true
+  },
+  "assets/vehicle_paper.reminder_days": {
+   "default": "30,14,7"
+  },
+  "assets/vehicle_service.reminder_days": {
+   "default": "14,7,1"
+  },
+  "assets/write_off.automatic": {
+   "default": false
+  },
+  "assets/write_off.leaving_month": {
+   "default": "days"
+  },
+  "assets/write_off.most_months_back": {
+   "default": 12
+  },
+  "assets/write_off.while_faulty": {
+   "default": true
+  },
+  "assets/write_off.while_in_store": {
+   "default": true
+  },
+  "assets/write_off.while_out_of_service": {
+   "default": true
+  },
+  "assets/write_off.while_under_repair": {
+   "default": true
+  },
+  "audit/bulk_row_limit": {
+   "default": 5000
+  },
+  "auth/access_link_address_days": {
+   "default": 90
+  },
+  "auth/access_link_campaigns_forms_news_days": {
+   "default": 30
+  },
+  "auth/access_link_code_minutes": {
+   "default": 10
+  },
+  "auth/access_link_code_tries": {
+   "default": 5
+  },
+  "auth/access_link_codes_an_hour": {
+   "default": 3
+  },
+  "auth/access_link_commercial_agreements_contract_sign_address_hours": {
+   "default": 24
+  },
+  "auth/access_link_commercial_agreements_contract_sign_days": {
+   "default": 7
+  },
+  "auth/access_link_customers_account_address_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_customers_account_address_days": {
+   "default": 7
+  },
+  "auth/access_link_customers_account_address_fact": {
+   "default": true
+  },
+  "auth/access_link_customers_contact_address_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_customers_contact_address_days": {
+   "default": 7
+  },
+  "auth/access_link_customers_contact_address_fact": {
+   "default": true
+  },
+  "auth/access_link_money_flows_pay_days": {
+   "default": 30
+  },
+  "auth/access_link_party_sign_in_customer_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_party_sign_in_customer_days": {
+   "default": 7
+  },
+  "auth/access_link_party_sign_in_customer_fact": {
+   "default": true
+  },
+  "auth/access_link_party_sign_in_installer_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_party_sign_in_installer_days": {
+   "default": 7
+  },
+  "auth/access_link_party_sign_in_installer_fact": {
+   "default": true
+  },
+  "auth/access_link_party_sign_in_member_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_party_sign_in_member_days": {
+   "default": 7
+  },
+  "auth/access_link_party_sign_in_member_fact": {
+   "default": true
+  },
+  "auth/access_link_party_sign_in_reseller_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_party_sign_in_reseller_days": {
+   "default": 7
+  },
+  "auth/access_link_party_sign_in_reseller_fact": {
+   "default": true
+  },
+  "auth/access_link_party_sign_in_vendor_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_party_sign_in_vendor_days": {
+   "default": 7
+  },
+  "auth/access_link_party_sign_in_vendor_fact": {
+   "default": true
+  },
+  "auth/access_link_payroll_final_papers_payslip_address_hours": {
+   "default": 168
+  },
+  "auth/access_link_payroll_final_papers_payslip_days": {
+   "default": 30
+  },
+  "auth/access_link_people_final_letters_letters_address_hours": {
+   "default": 168
+  },
+  "auth/access_link_people_final_letters_letters_days": {
+   "default": 30
+  },
+  "auth/access_link_people_job_application_address_hours": {
+   "default": 24
+  },
+  "auth/access_link_people_job_application_days": {
+   "default": 30
+  },
+  "auth/access_link_people_mailbox_password_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_people_mailbox_password_hours": {
+   "default": 24
+  },
+  "auth/access_link_people_payslip_mail_address_address_hours": {
+   "default": 0
+  },
+  "auth/access_link_people_payslip_mail_address_days": {
+   "default": 14
+  },
+  "auth/access_link_qualification_open_days": {
+   "default": 90
+  },
+  "auth/access_link_sales_confirm_yes_email_days": {
+   "default": 7
+  },
+  "auth/access_link_sales_confirm_yes_phone_days": {
+   "default": 7
+  },
+  "auth/access_link_sales_confirm_yes_sms_days": {
+   "default": 7
+  },
+  "auth/access_link_sales_confirm_yes_whatsapp_days": {
+   "default": 7
+  },
+  "auth/access_link_sales_pay_link_pay_order_days": {
+   "default": 30
+  },
+  "auth/access_link_sales_plan_choice_address_hours": {
+   "default": 24
+  },
+  "auth/access_link_sales_plan_choice_days": {
+   "default": 7
+  },
+  "auth/access_link_sales_quote_accept_address_hours": {
+   "default": 24
+  },
+  "auth/access_link_sales_quote_accept_days": {
+   "default": 7
+  },
+  "auth/access_link_sales_quote_mailed_address_hours": {
+   "default": 24
+  },
+  "auth/access_link_sales_quote_mailed_days": {
+   "default": 7
+  },
+  "auth/access_link_session_minutes": {
+   "default": 30
+  },
+  "auth/access_link_surveys_open_days": {
+   "default": 30
+  },
+  "auth/access_link_wrong_in_all": {
+   "default": 10
+  },
+  "auth/account_help_contact": {
+   "default": ""
+  },
+  "auth/account_old_address_notice_days": {
+   "default": 7
+  },
+  "auth/api_key_longest_days": {
+   "default": 365
+  },
+  "auth/api_key_overlap_hours": {
+   "default": 24
+  },
+  "auth/connection_key_overlap_days": {
+   "default": 7
+  },
+  "auth/invitation_link_hours": {
+   "default": 72
+  },
+  "auth/password_attempts": {
+   "default": 10
+  },
+  "auth/password_reset_link_minutes": {
+   "default": 60
+  },
+  "auth/password_wait_minutes": {
+   "default": 15
+  },
+  "auth/portal_installer_second_step_required": {
+   "default": true
+  },
+  "auth/portal_reseller_second_step_required": {
+   "default": false
+  },
+  "auth/registration_policy": {
+   "default": "closed"
+  },
+  "auth/second_step_address_settle_hours": {
+   "default": 24
+  },
+  "auth/second_step_attempts": {
+   "default": 5
+  },
+  "auth/second_step_code_minutes": {
+   "default": 10
+  },
+  "auth/second_step_lock_minutes": {
+   "default": 15
+  },
+  "auth/second_step_remember_days": {
+   "default": 30
+  },
+  "auth/session_idle_minutes": {
+   "default": 60
+  },
+  "auth/session_longest_minutes": {
+   "default": 720
+  },
+  "auth/session_renewal_grace_seconds": {
+   "default": 60
+  },
+  "auth/staff_feed_remind_days": {
+   "default": 1
+  },
+  "auth/staff_feed_stop": {
+   "default": 5
+  },
+  "auth/staff_feed_stop_hours": {
+   "default": 24
+  },
+  "banking/bank_file_days": {
+   "default": 5
+  },
+  "banking/bank_file_needs_name_check": {
+   "default": true
+  },
+  "banking/exact_matching": {
+   "default": false
+  },
+  "banking/file_charge_percent": {
+   "default": 1
+  },
+  "banking/match_window_days": {
+   "default": 7
+  },
+  "banking/month_ledger_differs": {
+   "default": "warn"
+  },
+  "banking/month_reconciliation": {
+   "default": "warn"
+  },
+  "banking/reconciliation_second_person": {
+   "default": false
+  },
+  "banking/suspicious_match_days": {
+   "default": 60
+  },
+  "banking/unplaced_after_days": {
+   "default": 3
+  },
+  "billing/age_bands_days": {
+   "default": "30,60,90"
+  },
+  "billing/asset_sales_elsewhere": {
+   "default": false
+  },
+  "billing/bank_statements_where": {
+   "default": ""
+  },
+  "billing/certificate_wait_days": {
+   "default": 90
+  },
+  "billing/charge_used_days_on_refund": {
+   "default": true
+  },
+  "billing/company_charges_vat": {
+   "default": true
+  },
+  "billing/credit_note_approval_above": {
+   "default": 0
+  },
+  "billing/credit_note_needs_approval": {
+   "default": false
+  },
+  "billing/daily_totals_on": {
+   "default": false
+  },
+  "billing/deposit_booking": {
+   "default": "received_in_advance"
+  },
+  "billing/draft_invoice_days": {
+   "default": 180
+  },
+  "billing/given_account_shows_earlier": {
+   "default": false
+  },
+  "billing/goodwill_keeps_its_days": {
+   "default": true
+  },
+  "billing/invoice_fact_kind": {
+   "default": "sale"
+  },
+  "billing/invoice_other_date": {
+   "default": false
+  },
+  "billing/invoice_series": {
+   "default": "billing.invoice"
+  },
+  "billing/invoice_tax_basis": {
+   "default": "invoice"
+  },
+  "billing/invoices_cancelled_together": {
+   "default": true
+  },
+  "billing/keep_account_papers_months": {
+   "default": 0
+  },
+  "billing/keep_invoices_months": {
+   "default": 0
+  },
+  "billing/keep_receipts_months": {
+   "default": 0
+  },
+  "billing/month_drafts": {
+   "default": "warn"
+  },
+  "billing/month_totals": {
+   "default": "warn"
+  },
+  "billing/month_unused_payments": {
+   "default": "warn"
+  },
+  "billing/month_voided_not_billed": {
+   "default": "warn"
+  },
+  "billing/months_of_care_after_bounce": {
+   "default": 6
+  },
+  "billing/paid_twice_days": {
+   "default": 7
+  },
+  "billing/payment_days": {
+   "default": 14
+  },
+  "billing/payment_for_others_days": {
+   "default": 3
+  },
+  "billing/portal_statement_months": {
+   "default": 3
+  },
+  "billing/portal_statement_most_months": {
+   "default": 12
+  },
+  "billing/portal_statements": {
+   "default": false
+  },
+  "billing/prepaid_paid_first": {
+   "default": "oldest"
+  },
+  "billing/same_lines_days": {
+   "default": 30
+  },
+  "billing/send_invoice_when_issued": {
+   "default": false
+  },
+  "billing/several_accounts_per_customer": {
+   "default": false
+  },
+  "billing/tax_rate_required": {
+   "default": true
+  },
+  "billing/tell_payment_bounced": {
+   "default": true
+  },
+  "billing/typed_invoice_approval_above": {
+   "default": 0
+  },
+  "billing/typed_invoice_needs_approval": {
+   "default": false
+  },
+  "billing/write_off_vat": {
+   "default": "stays"
+  },
+  "campaigns/address_days": {
+   "default": 365
+  },
+  "campaigns/count_by": {
+   "default": "first"
+  },
+  "campaigns/date_daily_limit": {
+   "default": 200
+  },
+  "campaigns/date_late_days": {
+   "default": 2
+  },
+  "campaigns/evidence_days": {
+   "default": 730
+  },
+  "campaigns/fail_after": {
+   "default": 20
+  },
+  "campaigns/leap_day": {
+   "default": "feb28"
+  },
+  "campaigns/mailing_needs_approval": {
+   "default": false
+  },
+  "campaigns/news_asks_a_day": {
+   "default": 50
+  },
+  "campaigns/news_asks_a_visitor": {
+   "default": 3
+  },
+  "campaigns/news_keep_days": {
+   "default": 31
+  },
+  "campaigns/news_signup": {
+   "default": false
+  },
+  "campaigns/reply_counts_days": {
+   "default": 30
+  },
+  "campaigns/reply_to": {
+   "default": ""
+  },
+  "campaigns/report_days": {
+   "default": 14
+  },
+  "campaigns/series_messages": {
+   "default": 3
+  },
+  "campaigns/unknown_days": {
+   "default": 14
+  },
+  "collections/arrangement_grace_days": {
+   "default": 3
+  },
+  "collections/arrangement_on_missed": {
+   "default": "end"
+  },
+  "collections/arrangement_pauses_warnings": {
+   "default": true
+  },
+  "collections/chasing.days_after": {
+   "default": "1"
+  },
+  "collections/chasing.days_before": {
+   "default": "7,1"
+  },
+  "collections/chasing.days_between": {
+   "default": 1
+  },
+  "collections/chasing.hours_after_restore": {
+   "default": 24
+  },
+  "collections/chasing.how_to_pay": {
+   "default": "Please pay from your account online, or contact us, quoting the invoice number."
+  },
+  "collections/chasing.on": {
+   "default": false
+  },
+  "collections/chasing.on_due_day": {
+   "default": true
+  },
+  "collections/chasing.slip_waits_days": {
+   "default": 3
+  },
+  "collections/chasing.stop_on": {
+   "default": false
+  },
+  "collections/chasing.stop_waits_days": {
+   "default": 2
+  },
+  "collections/chasing.stop_when_not_reached": {
+   "default": false
+  },
+  "collections/chasing.stop_working_days_only": {
+   "default": true
+  },
+  "collections/chasing.under_way_days": {
+   "default": 7
+  },
+  "collections/chasing.warning_days": {
+   "default": "5"
+  },
+  "command_road/idle_seconds": {
+   "default": 60
+  },
+  "command_road/lock_wait_seconds": {
+   "default": 5
+  },
+  "command_road/statement_seconds": {
+   "default": 30
+  },
+  "commercial_agreements/contract_auto_renewal": {
+   "default": false
+  },
+  "commercial_agreements/contract_customer_notice_days": {
+   "default": 30
+  },
+  "commercial_agreements/contract_reminder_days": {
+   "default": 30
+  },
+  "commercial_agreements/contract_told_in_time_days": {
+   "default": 14
+  },
+  "compliance_reporting/calendar.company_calendar": {
+   "default": ""
+  },
+  "compliance_reporting/calendar.days_ahead": {
+   "default": 14
+  },
+  "compliance_reporting/calendar.manager_after_days": {
+   "default": 3
+  },
+  "compliance_reporting/calendar.soon_days": {
+   "default": 14
+  },
+  "compliance_reporting/calendar.tell_before": {
+   "default": "14,7,1,0"
+  },
+  "compliance_reporting/calendar.tell_late": {
+   "default": true
+  },
+  "compliance_reporting/figures.received_max_hours": {
+   "default": 24
+  },
+  "compliance_reporting/return.figures": {
+   "default": "subscriptions.customers_active, subscriptions.customers_entered_later, subscriptions.customers_no_service, subscriptions.customers_state_unknown, subscriptions.customers_paused_apart, subscriptions.customers_suspended_apart, subscriptions.customers_ordered, subscriptions.customers_ended, ticketing.complaints_received, ticketing.complaint_days_to_solve, ticketing.complaints_open_at_end"
+  },
+  "compliance_reporting/share.days_after": {
+   "default": 5
+  },
+  "compliance_reporting/share.periods": {
+   "default": "quarter, year"
+  },
+  "content/post_needs_approval": {
+   "default": false
+  },
+  "custom_fields/max_per_entity": {
+   "default": 20
+  },
+  "customers/close_pays_for": {
+   "default": "warn"
+  },
+  "customers/close_portal_roles": {
+   "default": "warn"
+  },
+  "customers/offline_message_every_days": {
+   "default": 7
+  },
+  "customers/offline_message_hours": {
+   "default": 24
+  },
+  "customers/offline_message_most": {
+   "default": 50
+  },
+  "customers/offline_message_not_after_days": {
+   "default": 7
+  },
+  "customers/offline_message_on": {
+   "default": false
+  },
+  "customers/pays_for_asks_a_day": {
+   "default": 20
+  },
+  "customers/pays_for_asks_of_one": {
+   "default": 1
+  },
+  "customers/pays_for_asks_waiting": {
+   "default": 20
+  },
+  "customers/pays_for_others": {
+   "default": false
+  },
+  "customers/pays_for_rest_days": {
+   "default": 30
+  },
+  "customers/place_change_customer_waits": {
+   "default": true
+  },
+  "customers/place_change_staff_waits": {
+   "default": false
+  },
+  "customers/place_change_technician_waits": {
+   "default": true
+  },
+  "customers/place_far_metres": {
+   "default": 500
+  },
+  "customers/portal_invite_contacts": {
+   "default": false
+  },
+  "customers/risk_ending_days": {
+   "default": 14
+  },
+  "customers/risk_offline_days": {
+   "default": 3
+  },
+  "customers/risk_overdue_days": {
+   "default": 7
+  },
+  "customers/risk_paused_days": {
+   "default": 1
+  },
+  "customers/risk_rating_at_most": {
+   "default": 2
+  },
+  "customers/risk_rating_days": {
+   "default": 90
+  },
+  "customers/risk_tickets_count": {
+   "default": 3
+  },
+  "customers/risk_tickets_days": {
+   "default": 30
+  },
+  "customers/terms_reminder_days": {
+   "default": 7
+  },
+  "customers_point_lookup/find_points": {
+   "default": false
+  },
+  "customers_point_lookup/find_points_per_day": {
+   "default": 200
+  },
+  "customers_point_lookup/find_points_per_person_per_hour": {
+   "default": 20
+  },
+  "customers_visit_places/place_from_visits": {
+   "default": false
+  },
+  "deployment_control/agent_address": {
+   "default": ""
+  },
+  "deployment_control/agent_door_hash": {
+   "default": ""
+  },
+  "deployment_control/backup_report_hours": {
+   "default": 26
+  },
+  "deployment_control/environments": {
+   "default": "test,live"
+  },
+  "deployment_control/order_key_sealed": {
+   "default": ""
+  },
+  "deployment_control/order_public_key": {
+   "default": ""
+  },
+  "deployment_control/server_disk_warn_gb": {
+   "default": 5
+  },
+  "deployment_control/server_silent_minutes": {
+   "default": 15
+  },
+  "deployment_control/signer_seen_at": {
+   "default": ""
+  },
+  "deployment_control/signer_silent_minutes": {
+   "default": 10
+  },
+  "display/country": {
+   "default": ""
+  },
+  "display/currency": {
+   "default": ""
+  },
+  "display/date_format": {
+   "default": "%d %b %Y"
+  },
+  "display/datetime_format": {
+   "default": "%d %b %Y %H:%M"
+  },
+  "display/timezone": {
+   "default": "UTC"
+  },
+  "document_rendering/keep_letters_months": {
+   "default": 0
+  },
+  "document_rendering/max_asset_bytes": {
+   "default": 2097152
+  },
+  "document_rendering/max_assets": {
+   "default": 32
+  },
+  "document_rendering/max_combined_asset_bytes": {
+   "default": 8388608
+  },
+  "document_rendering/max_combined_image_pixels": {
+   "default": 50000000
+  },
+  "document_rendering/max_concurrent_renders": {
+   "default": 4
+  },
+  "document_rendering/max_image_pixels": {
+   "default": 25000000
+  },
+  "document_rendering/max_output_bytes": {
+   "default": 16777216
+  },
+  "document_rendering/max_pages": {
+   "default": 200
+  },
+  "document_rendering/memory_limit_mb": {
+   "default": 1024
+  },
+  "document_rendering/time_limit_seconds": {
+   "default": 30
+  },
+  "durable_timers/silent_minutes": {
+   "default": 15
+  },
+  "expenses/advance_account_id": {
+   "default": ""
+  },
+  "expenses/card_categories": {
+   "default": ""
+  },
+  "expenses/card_explain_days": {
+   "default": 14
+  },
+  "expenses/card_holder_days": {
+   "default": 3
+  },
+  "expenses/card_lines_from_banking": {
+   "default": false
+  },
+  "expenses/card_rate_account_id": {
+   "default": ""
+  },
+  "expenses/card_same_amount": {
+   "default": "warn"
+  },
+  "expenses/card_same_amount_days": {
+   "default": 3
+  },
+  "expenses/card_waiting_account_id": {
+   "default": ""
+  },
+  "expenses/claim_expiry_days": {
+   "default": 0
+  },
+  "expenses/claim_input_vat": {
+   "default": "none"
+  },
+  "expenses/claim_liability_account_id": {
+   "default": ""
+  },
+  "expenses/input_vat_account_id": {
+   "default": ""
+  },
+  "expenses/month_card_late": {
+   "default": "warn"
+  },
+  "expenses/month_card_lines": {
+   "default": "warn"
+  },
+  "expenses/month_claims": {
+   "default": "warn"
+  },
+  "expenses/proposed_bank_account_id": {
+   "default": ""
+  },
+  "expenses/secondary_approver": {
+   "default": true
+  },
+  "expenses/secondary_approver_from": {
+   "default": 0
+  },
+  "fiber_plant/cabinet_reach_m": {
+   "default": 1500
+  },
+  "fiber_plant/install_weakest_dbm": {
+   "default": -27
+  },
+  "fiber_plant/plant_change_needs_approval": {
+   "default": false
+  },
+  "fiber_plant/strand_colours": {
+   "default": "blue,orange,green,brown,slate,white,red,black,yellow,violet,rose,aqua"
+  },
+  "files/check_control_files": {
+   "default": 3
+  },
+  "files/check_files_a_day": {
+   "default": 500
+  },
+  "files/check_megabytes_a_day": {
+   "default": 2000
+  },
+  "files/check_round_days": {
+   "default": 90
+  },
+  "files/check_stop_after": {
+   "default": 5
+  },
+  "files/check_stored_files": {
+   "default": true
+  },
+  "files/files.kept_report.per_hour": {
+   "default": 200
+  },
+  "files/files.kept_report.per_record": {
+   "default": 200
+  },
+  "files/files.own_record.per_hour": {
+   "default": 30
+  },
+  "files/files.own_record.per_record": {
+   "default": 20
+  },
+  "files/files.received.per_hour": {
+   "default": 200
+  },
+  "files/files.received.per_record": {
+   "default": 20
+  },
+  "files/files.record.per_hour": {
+   "default": 200
+  },
+  "files/files.record.per_record": {
+   "default": 50
+  },
+  "files/inbox.received.per_hour": {
+   "default": 30
+  },
+  "files/inbox.received.per_record": {
+   "default": 20
+  },
+  "files/inbox.reply.per_hour": {
+   "default": 30
+  },
+  "files/inbox.reply.per_record": {
+   "default": 20
+  },
+  "files/inbox.web_chat.per_hour": {
+   "default": 10
+  },
+  "files/inbox.web_chat.per_record": {
+   "default": 1
+  },
+  "files/purge_without_use": {
+   "default": false
+  },
+  "files/staff_photo_max_pixels": {
+   "default": 40000000
+  },
+  "files/staff_photos": {
+   "default": false
+  },
+  "files/storage_provider": {
+   "default": ""
+  },
+  "files/ticketing.reply.per_hour": {
+   "default": 30
+  },
+  "files/ticketing.reply.per_record": {
+   "default": 20
+  },
+  "forms/own_hosts": {
+   "default": ""
+  },
+  "forms/public_allowed": {
+   "default": true
+  },
+  "forms/public_per_address": {
+   "default": 10
+  },
+  "forms/public_per_form": {
+   "default": 200
+  },
+  "fx_policy/books_source": {
+   "default": "by_hand"
+  },
+  "fx_policy/fetch_currencies": {
+   "default": ""
+  },
+  "fx_policy/max_rate_age_days": {
+   "default": 7
+  },
+  "imports/all_or_nothing.max_rows": {
+   "default": 300
+  },
+  "imports/files.keep_days": {
+   "default": 90
+  },
+  "imports/files.unmatched_days": {
+   "default": 7
+  },
+  "imports/good_rows.max_rows": {
+   "default": 5000
+  },
+  "imports/no_progress.after_minutes": {
+   "default": 10
+  },
+  "imports/undo.days": {
+   "default": 90
+  },
+  "imports/values.date_order": {
+   "default": "dmy"
+  },
+  "imports/values.decimal_sign": {
+   "default": "point"
+  },
+  "inbox/close_open_conversations": {
+   "default": "warn"
+  },
+  "inbox/close_silent_hours": {
+   "default": 0
+  },
+  "inbox/file_link_text": {
+   "default": "A file is waiting for you. Sign in to take it:"
+  },
+  "inbox/mail_file_megabytes": {
+   "default": 5
+  },
+  "inbox/ratings_fewest": {
+   "default": 5
+  },
+  "inbox/silence_calendar": {
+   "default": ""
+  },
+  "inbox/silence_warning_hours": {
+   "default": 4
+  },
+  "inbox/ticket_links_in_channel": {
+   "default": false
+  },
+  "inbox/web_chat_address_per_minute": {
+   "default": 30
+  },
+  "inbox/web_chat_address_reads_per_minute": {
+   "default": 600
+  },
+  "inbox/web_chat_away_text": {
+   "default": "We are away. Your message is here when we are back:"
+  },
+  "inbox/web_chat_calendar": {
+   "default": "always"
+  },
+  "inbox/web_chat_closed_key_days": {
+   "default": 2
+  },
+  "inbox/web_chat_code_minutes": {
+   "default": 10
+  },
+  "inbox/web_chat_code_tries": {
+   "default": 5
+  },
+  "inbox/web_chat_code_wrong_total": {
+   "default": 10
+  },
+  "inbox/web_chat_codes_per_hour": {
+   "default": 5
+  },
+  "inbox/web_chat_files": {
+   "default": false
+  },
+  "inbox/web_chat_full_names": {
+   "default": false
+  },
+  "inbox/web_chat_keep_unlinked_days": {
+   "default": 30
+  },
+  "inbox/web_chat_key_days": {
+   "default": 30
+  },
+  "inbox/web_chat_mail_after_minutes": {
+   "default": 5
+  },
+  "inbox/web_chat_max_characters": {
+   "default": 2000
+  },
+  "inbox/web_chat_new_per_hour": {
+   "default": 5
+  },
+  "inbox/web_chat_per_minute": {
+   "default": 10
+  },
+  "inbox/web_chat_phone_codes": {
+   "default": false
+  },
+  "inbox/web_chat_queue_place": {
+   "default": true
+  },
+  "inbox/web_chat_reads_per_minute": {
+   "default": 30
+  },
+  "inbox/web_chat_team_name": {
+   "default": "Support team"
+  },
+  "inbox/web_chat_title": {
+   "default": "Chat with us"
+  },
+  "inbox/web_chat_total_codes_per_hour": {
+   "default": 50
+  },
+  "inbox/web_chat_total_new_per_hour": {
+   "default": 100
+  },
+  "inbox_operations/handover_minutes": {
+   "default": 30
+  },
+  "inbox_operations/offline_grace_minutes": {
+   "default": 15
+  },
+  "inbox_operations/presence_hours": {
+   "default": 12
+  },
+  "inbox_operations/queue_notice": {
+   "default": false
+  },
+  "inbox_operations/queue_notice_text": {
+   "default": "You are number {place} in the queue."
+  },
+  "inbox_operations/reply_reminder_minutes": {
+   "default": 0
+  },
+  "installation/app_address": {
+   "default": ""
+  },
+  "installation/licence_stops": {
+   "default": "nothing"
+  },
+  "installation/modules_absence": {
+   "default": ""
+  },
+  "installation/modules_failed": {
+   "default": ""
+  },
+  "installation/modules_last_worked": {
+   "default": ""
+  },
+  "installation/modules_number": {
+   "default": "0"
+  },
+  "installation/modules_off": {
+   "default": ""
+  },
+  "installation/modules_ran": {
+   "default": ""
+  },
+  "installation/modules_trying": {
+   "default": ""
+  },
+  "integration/callback.handshake_token": {
+   "default": false,
+   "secret": true
+  },
+  "integration/content.clear_after_days": {
+   "default": 0
+  },
+  "integration/content.max_bytes": {
+   "default": 4000000
+  },
+  "integration/copy.compare_hour": {
+   "default": 1
+  },
+  "integration/copy.compare_nightly": {
+   "default": true
+  },
+  "integration/copy.offers": {
+   "default": {}
+  },
+  "integration/copy.restore_identity": {
+   "default": ""
+  },
+  "integration/flow.batch_limit": {
+   "default": 100
+  },
+  "integration/flow.enabled": {
+   "default": false
+  },
+  "integration/flow.give_up_hours": {
+   "default": 72
+  },
+  "integration/flow.interval_seconds": {
+   "default": 60
+  },
+  "integration/flow.max_lag_minutes": {
+   "default": 15
+  },
+  "integration/flow.max_retry_wait_seconds": {
+   "default": 900
+  },
+  "integration/held_call.keep_hours": {
+   "default": 24
+  },
+  "integration/message.erase_after_days": {
+   "default": 0
+  },
+  "integration/message.senders": {
+   "default": {}
+  },
+  "integration/message.templates": {
+   "default": {}
+  },
+  "integration/other_work.closed_days": {
+   "default": 60
+  },
+  "integration/other_work.per_company_per_day": {
+   "default": 2000
+  },
+  "integration/other_work.per_key_per_hour": {
+   "default": 300
+  },
+  "integration/other_work.per_person_per_hour": {
+   "default": 30
+  },
+  "integration/other_work.task_shared": {
+   "default": false
+  },
+  "integration/other_work.task_tells": {
+   "default": "number"
+  },
+  "integration/other_work.ticket_shared": {
+   "default": false
+  },
+  "integration/other_work.ticket_tells": {
+   "default": "number"
+  },
+  "integration/other_work.visit_shared": {
+   "default": false
+  },
+  "integration/other_work.visit_tells": {
+   "default": "number"
+  },
+  "integration/outside.alarm_count": {
+   "default": 20
+  },
+  "integration/outside.alarm_window_minutes": {
+   "default": 60
+  },
+  "integration/outside.keep_days": {
+   "default": 30
+  },
+  "integration/reads.silent_after_hours": {
+   "default": 24
+  },
+  "integration/received.erase_after_days": {
+   "default": 0
+  },
+  "integration/records.schedule_look_back_minutes": {
+   "default": 60
+  },
+  "integration/records.stop_after_failures": {
+   "default": 20
+  },
+  "integration/value_check.check_all": {
+   "default": false
+  },
+  "integration/value_check.check_all_per_minute": {
+   "default": 60
+  },
+  "integration/value_check.consent_required": {
+   "default": true
+  },
+  "integration/value_check.keep_person_identifiers_days": {
+   "default": 365
+  },
+  "integration/value_check.per_person_per_hour": {
+   "default": 30
+  },
+  "integration/value_check.providers": {
+   "default": {}
+  },
+  "inventory/count_approval_above": {
+   "default": 0
+  },
+  "inventory/count_needs_approval": {
+   "default": false
+  },
+  "inventory/count_second_person": {
+   "default": false
+  },
+  "inventory/issue_requests_after_hours": {
+   "default": 0
+  },
+  "inventory/month_stock_not_booked": {
+   "default": "warn"
+  },
+  "inventory/sale_hold_days": {
+   "default": 0
+  },
+  "inventory/store_request_approve_buy": {
+   "default": true
+  },
+  "inventory/store_request_approve_material": {
+   "default": false
+  },
+  "inventory/store_request_not_taken_days": {
+   "default": 1
+  },
+  "inventory/store_request_usual_store": {
+   "default": ""
+  },
+  "inventory/take_back_pieces": {
+   "default": false
+  },
+  "learning/confirm_own_attendance": {
+   "default": false
+  },
+  "licensing/licence_key_sealed": {
+   "default": ""
+  },
+  "licensing/licence_public_key": {
+   "default": ""
+  },
+  "lists/bulk_booking_cap": {
+   "default": 100
+  },
+  "lists/bulk_cap": {
+   "default": 200
+  },
+  "lists/bulk_each_cap": {
+   "default": 25
+  },
+  "lists/bulk_token_ttl_seconds": {
+   "default": 600
+  },
+  "lists/change_reason_required": {
+   "default": false
+  },
+  "lists/export_row_limit": {
+   "default": 100000
+  },
+  "lists/help_limit_per_minute": {
+   "default": 10
+  },
+  "lists/portal_open_customer": {
+   "default": true,
+   "own_step": {
+    "new": false,
+    "step": "0078_customer_portal_kept"
+   }
+  },
+  "lists/portal_open_installer": {
+   "default": false
+  },
+  "lists/portal_open_reseller": {
+   "default": false
+  },
+  "lists/portal_open_visitor": {
+   "default": false
+  },
+  "lists/portal_send_limit_per_hour": {
+   "default": 10
+  },
+  "lists/portal_suppliers_see": {
+   "default": false
+  },
+  "lists/request_key_hours": {
+   "default": 24
+  },
+  "map/background_address": {
+   "default": ""
+  },
+  "map/background_credit": {
+   "default": ""
+  },
+  "map/colour_info": {
+   "default": ""
+  },
+  "map/colour_negative": {
+   "default": ""
+  },
+  "map/colour_neutral": {
+   "default": ""
+  },
+  "map/colour_positive": {
+   "default": ""
+  },
+  "map/colour_warning": {
+   "default": ""
+  },
+  "map/file_directory": {
+   "default": ""
+  },
+  "map/gap_minutes": {
+   "default": 10
+  },
+  "map/refresh_seconds": {
+   "default": 30
+  },
+  "map/show_areas": {
+   "default": true
+  },
+  "map/show_lines": {
+   "default": true
+  },
+  "map/show_points": {
+   "default": true
+  },
+  "map/start_latitude": {
+   "default": ""
+  },
+  "map/start_longitude": {
+   "default": ""
+  },
+  "map/start_zoom": {
+   "default": 6
+  },
+  "map/stop_minutes": {
+   "default": 5
+  },
+  "map/stop_radius_metres": {
+   "default": 50
+  },
+  "money_flows/add_money_least": {
+   "default": 0
+  },
+  "money_flows/add_money_most": {
+   "default": 0
+  },
+  "money_flows/arrangement_portal": {
+   "default": false
+  },
+  "money_flows/arrangement_portal_first_days": {
+   "default": 14
+  },
+  "money_flows/arrangement_portal_max_parts": {
+   "default": 3
+  },
+  "money_flows/arrangement_portal_part_days": {
+   "default": 30
+  },
+  "money_flows/close_to_be_paid_back": {
+   "default": "block"
+  },
+  "money_flows/close_unpaid_invoices": {
+   "default": "warn"
+  },
+  "money_flows/close_unused_goodwill": {
+   "default": "warn"
+  },
+  "money_flows/close_unused_money": {
+   "default": "block"
+  },
+  "money_flows/close_waiting_payments": {
+   "default": "warn"
+  },
+  "money_flows/customers_add_money": {
+   "default": true
+  },
+  "money_flows/customers_pay_in_portal": {
+   "default": false
+  },
+  "money_flows/pay_back_always_second": {
+   "default": false
+  },
+  "money_flows/pay_back_card_days": {
+   "default": 60
+  },
+  "money_flows/pay_back_most_per_day": {
+   "default": 0
+  },
+  "money_flows/pay_back_most_per_request": {
+   "default": 0
+  },
+  "money_flows/pay_back_name_check": {
+   "default": true
+  },
+  "money_flows/pay_back_typist_may_not_approve": {
+   "default": false
+  },
+  "money_flows/pay_credit_back": {
+   "default": false
+  },
+  "money_flows/pay_link_wait_minutes": {
+   "default": 30
+  },
+  "money_flows/provider_ask_after_minutes": {
+   "default": 10
+  },
+  "money_flows/provider_ask_for_days": {
+   "default": 7
+  },
+  "money_flows/provider_differing_amount": {
+   "default": "keep"
+  },
+  "money_flows/provider_not_there_hours": {
+   "default": 24
+  },
+  "money_flows/provider_unknown_ask_days": {
+   "default": 3
+  },
+  "money_flows/provider_unknown_contact": {
+   "default": ""
+  },
+  "money_flows/received_money_pays_invoices": {
+   "default": false
+  },
+  "money_flows/unpriced_urgent_days": {
+   "default": 3
+  },
+  "money_flows_service_stops/notice_days": {
+   "default": 3
+  },
+  "money_flows_service_stops/stop_unpaid_services": {
+   "default": true
+  },
+  "money_flows_service_stops/unreached_stop_days": {
+   "default": 14
+  },
+  "network/acs_silent_minutes": {
+   "default": 1500
+  },
+  "network/automatic_repair": {
+   "default": false
+  },
+  "network/call_in_connection": {
+   "default": ""
+  },
+  "network/call_in_server_admits_only_ours": {
+   "default": false
+  },
+  "network/change_failures_told_after_minutes": {
+   "default": 30
+  },
+  "network/change_needs_approval": {
+   "default": true
+  },
+  "network/clock_skew_minutes": {
+   "default": 5
+  },
+  "network/configuration_every_hours": {
+   "default": 24
+  },
+  "network/configuration_keep_count": {
+   "default": 20
+  },
+  "network/configuration_keep_days": {
+   "default": 365
+  },
+  "network/customer_changes_a_day": {
+   "default": 3
+  },
+  "network/customer_lan_change": {
+   "default": false
+  },
+  "network/customer_wifi_change": {
+   "default": false
+  },
+  "network/dark_port_least": {
+   "default": 3
+  },
+  "network/dark_port_percent": {
+   "default": 50
+  },
+  "network/device_check_own_ranges": {
+   "default": ""
+  },
+  "network/device_check_targets": {
+   "default": ""
+  },
+  "network/device_checks": {
+   "default": false
+  },
+  "network/device_checks_per_hour": {
+   "default": 4
+  },
+  "network/device_firmware": {
+   "default": false
+  },
+  "network/device_home_list_days": {
+   "default": 7
+  },
+  "network/device_presets": {
+   "default": false
+  },
+  "network/firmware_devices_at_once": {
+   "default": 5
+  },
+  "network/firmware_from_hour": {
+   "default": 1
+  },
+  "network/firmware_until_hour": {
+   "default": 5
+  },
+  "network/former_report_minutes": {
+   "default": 30
+  },
+  "network/lan_address_parameters": {
+   "default": ""
+  },
+  "network/lan_dns_parameters": {
+   "default": ""
+  },
+  "network/lan_mask_parameters": {
+   "default": ""
+  },
+  "network/lan_pool_end_parameters": {
+   "default": ""
+  },
+  "network/lan_pool_start_parameters": {
+   "default": ""
+  },
+  "network/login_changes_per_run": {
+   "default": 20
+  },
+  "network/login_connection": {
+   "default": ""
+  },
+  "network/login_end_session_kinds": {
+   "default": "login, automatic, fixed, hotspot"
+  },
+  "network/login_harm_limit_number": {
+   "default": 10
+  },
+  "network/login_harm_limit_percent": {
+   "default": 5
+  },
+  "network/login_moves_on": {
+   "default": false
+  },
+  "network/login_restart_session_kinds": {
+   "default": ""
+  },
+  "network/login_stop_after_failures": {
+   "default": 3
+  },
+  "network/look_valid_minutes": {
+   "default": 15
+  },
+  "network/message_page_list": {
+   "default": "suspended"
+  },
+  "network/message_page_ready_hours": {
+   "default": 24
+  },
+  "network/message_page_seen_days": {
+   "default": 30
+  },
+  "network/message_page_speed": {
+   "default": "512k/512k"
+  },
+  "network/nonpayment_form": {
+   "default": "refuse"
+  },
+  "network/olt_additions_per_hour": {
+   "default": 10
+  },
+  "network/olt_save_wait_minutes": {
+   "default": 5
+  },
+  "network/olt_unsaved_warning_minutes": {
+   "default": 60
+  },
+  "network/preset_devices_at_most": {
+   "default": 10
+  },
+  "network/read_neighbour_links": {
+   "default": false
+  },
+  "network/remote_access_parameters": {
+   "default": ""
+  },
+  "network/reset_on_release": {
+   "default": true
+  },
+  "network/reset_probe_parameter": {
+   "default": ""
+  },
+  "network/retry_first_minutes": {
+   "default": 5
+  },
+  "network/retry_longest_minutes": {
+   "default": 360
+  },
+  "network/rollout_batch": {
+   "default": 5
+  },
+  "network/signal_levels_per_run": {
+   "default": 20
+  },
+  "network/signal_read_minutes": {
+   "default": 0
+  },
+  "network/vlan_parameters": {
+   "default": ""
+  },
+  "network/weak_signal_dbm": {
+   "default": -27
+  },
+  "network/wifi_key_parameters": {
+   "default": ""
+  },
+  "network/wifi_name_parameters": {
+   "default": ""
+  },
+  "network_access/login.draft": {
+   "default": true
+  },
+  "network_access/login.name_pattern": {
+   "default": "{service}"
+  },
+  "network_access/login.service_kinds": {
+   "default": ""
+  },
+  "network_access/sessions.counting_gap_minutes": {
+   "default": 60
+  },
+  "network_access/sessions.left_over_after_days": {
+   "default": 7
+  },
+  "network_access/sessions.over_after_days": {
+   "default": 3
+  },
+  "network_access/sessions.same_start_seconds": {
+   "default": 120
+  },
+  "network_access/sessions.unmatched_report_days": {
+   "default": 7
+  },
+  "network_monitoring/devices_per_run": {
+   "default": 5
+  },
+  "network_monitoring/keep_hours_days": {
+   "default": 365
+  },
+  "network_monitoring/keep_readings_days": {
+   "default": 14
+  },
+  "network_monitoring/keep_readings_months": {
+   "default": 0
+  },
+  "network_monitoring/keep_up_down_days": {
+   "default": 730
+  },
+  "network_monitoring/propose_outages": {
+   "default": true
+  },
+  "network_monitoring/read_every_seconds": {
+   "default": 300
+  },
+  "network_monitoring/reported_state_gap_minutes": {
+   "default": 60
+  },
+  "network_monitoring/serious_severities": {
+   "default": "critical"
+  },
+  "network_monitoring/tell_after_seconds": {
+   "default": 360
+  },
+  "network_monitoring/troubles_told_role": {
+   "default": "admin"
+  },
+  "network_outages/earlier_ticket_hours": {
+   "default": 24
+  },
+  "network_outages/proposal_lapse_hours": {
+   "default": 24
+  },
+  "numbering/numbers_left_free_after_restore": {
+   "default": 100
+  },
+  "organisation/contact_email": {
+   "default": ""
+  },
+  "organisation/contact_phone": {
+   "default": ""
+  },
+  "organisation/country_code": {
+   "default": ""
+  },
+  "organisation/legal_name": {
+   "default": ""
+  },
+  "organisation/registered_address": {
+   "default": ""
+  },
+  "organisation/trading_name": {
+   "default": ""
+  },
+  "pages/draft_keep_days": {
+   "default": 30
+  },
+  "pages/show_reason_needed": {
+   "default": true
+  },
+  "party/address.ask_days": {
+   "default": 30
+  },
+  "party/address.code_minutes": {
+   "default": 10
+  },
+  "party/address.code_phone_channel": {
+   "default": "sms"
+  },
+  "party/address.code_tries": {
+   "default": 5
+  },
+  "party/address.codes_per_address": {
+   "default": 3
+  },
+  "party/address.codes_per_person": {
+   "default": 3
+  },
+  "party/identity.consent_required": {
+   "default": true
+  },
+  "party_identity_check/ask": {
+   "default": true
+  },
+  "payables/asset_lines": {
+   "default": false
+  },
+  "payables/bill_ceiling": {
+   "default": "warn"
+  },
+  "payables/contractors_hand_in": {
+   "default": false
+  },
+  "payables/draft_bill_days": {
+   "default": 180
+  },
+  "payables/month_bills_not_booked": {
+   "default": "warn"
+  },
+  "payables/month_visits_not_billed": {
+   "default": "nothing"
+  },
+  "payables/most_of_order_ahead_percent": {
+   "default": 100
+  },
+  "payables/price_tolerance_percent": {
+   "default": 0
+  },
+  "payables/quantity_tolerance_percent": {
+   "default": 0
+  },
+  "payables/tell_supplier_paid": {
+   "default": false
+  },
+  "payables/visit_billing": {
+   "default": false
+  },
+  "payables/visit_draft_schedule": {
+   "default": "off"
+  },
+  "payables/visit_sheet_may_be_booked": {
+   "default": false
+  },
+  "payables/visit_tolerance_percent": {
+   "default": 0
+  },
+  "payables/withhold_on_advances": {
+   "default": true
+  },
+  "payables/withholding_account": {
+   "default": ""
+  },
+  "payables/withholding_answer": {
+   "default": "not_said"
+  },
+  "payables/withholding_basis": {
+   "default": "payment"
+  },
+  "payables/withholding_fact_kind": {
+   "default": "supplier_payment"
+  },
+  "payables/withholding_jurisdiction": {
+   "default": ""
+  },
+  "payments/month_unbooked_reference": {
+   "default": "warn"
+  },
+  "payments/payout_most_kept_percent": {
+   "default": 5
+  },
+  "payments/payout_within_days": {
+   "default": 3
+  },
+  "payments/reference_ask_minutes": {
+   "default": 60
+  },
+  "payments/reference_payer_email": {
+   "default": ""
+  },
+  "payments/reference_payer_name": {
+   "default": ""
+  },
+  "payments/reference_payer_phone": {
+   "default": ""
+  },
+  "payments/reference_watch_days": {
+   "default": 30
+  },
+  "payments/report_open_days": {
+   "default": 3
+  },
+  "payroll/absent_days_unpaid": {
+   "default": false
+  },
+  "payroll/difference_minus_months_back": {
+   "default": 3
+  },
+  "payroll/difference_months_back": {
+   "default": 12
+  },
+  "payroll/differs_percent": {
+   "default": 10
+  },
+  "payroll/draft_run_on_day": {
+   "default": 0
+  },
+  "payroll/leave_day_by_calendar_days": {
+   "default": false
+  },
+  "payroll/leaver_loans_up_to_net_pay": {
+   "default": false
+  },
+  "payroll/loan_limit_percent": {
+   "default": 33
+  },
+  "payroll/mail_payslips_days": {
+   "default": 14
+  },
+  "payroll/month_deductions": {
+   "default": "warn"
+  },
+  "payroll/month_figures_somebody_else_confirms": {
+   "default": false
+  },
+  "payroll/month_runs": {
+   "default": "warn"
+  },
+  "payroll/name_missing_pension_numbers": {
+   "default": true
+  },
+  "payroll/name_missing_tax_numbers": {
+   "default": true
+  },
+  "payroll/own_loan_months": {
+   "default": 12
+  },
+  "payroll/own_loan_most": {
+   "default": 0
+  },
+  "payroll/own_loan_percent": {
+   "default": 0
+  },
+  "payroll/pay_by_working_days": {
+   "default": false
+  },
+  "payroll/pay_unused_leave": {
+   "default": true
+  },
+  "payroll/second_person": {
+   "default": false
+  },
+  "payroll/second_person_for_pay_account": {
+   "default": false
+  },
+  "payroll/take_back_changed_days": {
+   "default": false
+  },
+  "payroll/take_back_instalments": {
+   "default": 3
+  },
+  "payroll/tell_payslip_ready": {
+   "default": true
+  },
+  "people/anniversary_days": {
+   "default": "0"
+  },
+  "people/birthday_days": {
+   "default": "1,0"
+  },
+  "people/case_answer_days": {
+   "default": 5
+  },
+  "people/case_reminder_days": {
+   "default": "2,0"
+  },
+  "people/check_in_distance_metres": {
+   "default": 0
+  },
+  "people/check_in_location": {
+   "default": false
+  },
+  "people/company_mail_domains": {
+   "default": ""
+  },
+  "people/contract_days": {
+   "default": "30,14,7"
+  },
+  "people/event_reminder_days": {
+   "default": "1"
+  },
+  "people/final_papers_address": {
+   "default": ""
+  },
+  "people/final_papers_by_link": {
+   "default": false
+  },
+  "people/greetings_late_days": {
+   "default": 1
+  },
+  "people/grievance_matters": {
+   "default": "Pay; Working conditions; Conduct of a colleague; Treatment by a manager; Harassment or discrimination; Other"
+  },
+  "people/handbook_reminder_days": {
+   "default": 7
+  },
+  "people/hours_that_count": {
+   "default": "attended"
+  },
+  "people/keep_case_letters_months": {
+   "default": 0
+  },
+  "people/keep_staff_letters_months": {
+   "default": 0
+  },
+  "people/leave_after_months": {
+   "default": 0
+  },
+  "people/leave_colleagues_see_who_is_away": {
+   "default": false
+  },
+  "people/leave_paid_days_a_year": {
+   "default": 0
+  },
+  "people/leave_paid_days_kept": {
+   "default": 0
+  },
+  "people/leaving_waits_for_return": {
+   "default": false
+  },
+  "people/mail_payslips": {
+   "default": false
+  },
+  "people/night_checkout_hours": {
+   "default": 16
+  },
+  "people/payslip_link_wrong_tries": {
+   "default": 10
+  },
+  "people/probation_days": {
+   "default": "14,7,0"
+  },
+  "people/propose_absences": {
+   "default": false
+  },
+  "people/qualification_days": {
+   "default": "60,30,7"
+  },
+  "people/recruitment": {
+   "default": false
+  },
+  "people/recruitment_file_mb": {
+   "default": 5
+  },
+  "people/recruitment_kept_days": {
+   "default": 180
+  },
+  "people/recruitment_link": {
+   "default": false
+  },
+  "people/recruitment_offer_days": {
+   "default": 14
+  },
+  "people/recruitment_per_address": {
+   "default": 3
+  },
+  "people/recruitment_per_day": {
+   "default": 50
+  },
+  "people/recruitment_per_visitor": {
+   "default": 5
+  },
+  "people/recruitment_public": {
+   "default": false
+  },
+  "people/return.groups": {
+   "default": ""
+  },
+  "people/roles_before_start": {
+   "default": false
+  },
+  "people/second_person_for_own": {
+   "default": false
+  },
+  "people/skill_level_from_training": {
+   "default": 1
+  },
+  "people/skills_from_training": {
+   "default": false
+  },
+  "people/staff_numbers_wait_for_hr": {
+   "default": true
+  },
+  "people/staff_share_left_days": {
+   "default": 30
+  },
+  "people/tell_handover": {
+   "default": true
+  },
+  "people/tell_leave_decision": {
+   "default": true
+  },
+  "people/tell_manager_of_notice": {
+   "default": true
+  },
+  "people/welcome_days": {
+   "default": "0"
+  },
+  "people_lists/joining_list_own_steps": {
+   "default": ""
+  },
+  "people_lists/joining_list_template": {
+   "default": ""
+  },
+  "people_lists/leaving_list_template": {
+   "default": ""
+  },
+  "people_lists/task_overdue_days": {
+   "default": "1,7"
+  },
+  "people_lists/work_mailbox_line": {
+   "default": true
+  },
+  "people_mailbox/work_mailbox_link_days_before": {
+   "default": 0
+  },
+  "people_mailbox/work_mailbox_password_length": {
+   "default": 12
+  },
+  "people_mailbox/work_mailbox_pattern": {
+   "default": "first.last"
+  },
+  "people_mailbox/work_mailbox_tell_after_hours": {
+   "default": 24
+  },
+  "people_mailbox/work_mailboxes": {
+   "default": false
+  },
+  "performance/appeal_days": {
+   "default": 7
+  },
+  "performance/calibration": {
+   "default": false
+  },
+  "performance/fewest_unnamed_answers": {
+   "default": 3
+  },
+  "performance/final_days": {
+   "default": 14
+  },
+  "performance/goal_amber_at": {
+   "default": 70
+  },
+  "performance/goal_green_at": {
+   "default": 100
+  },
+  "performance/highest_score": {
+   "default": 5
+  },
+  "performance/low_score_percent": {
+   "default": 50
+  },
+  "performance/low_score_plan": {
+   "default": false
+  },
+  "performance/manager_days": {
+   "default": 14
+  },
+  "performance/rating_names": {
+   "default": "Unacceptable,Needs improvement,Meets expectations,Exceeds expectations,Outstanding"
+  },
+  "performance/reminder_days": {
+   "default": 3
+  },
+  "performance/self_days": {
+   "default": 14
+  },
+  "phone/country_code": {
+   "default": ""
+  },
+  "phone/trunk_prefix": {
+   "default": "0"
+  },
+  "portal/staff_see_own_records": {
+   "default": true
+  },
+  "procurement/asset_lines": {
+   "default": false
+  },
+  "procurement/ended_proof_ends_approval": {
+   "default": true
+  },
+  "procurement/low_stock_order_percent": {
+   "default": 200
+  },
+  "procurement/month_received_not_billed": {
+   "default": "warn"
+  },
+  "procurement/order_file_received_before": {
+   "default": true
+  },
+  "procurement/order_needs_approved_supplier": {
+   "default": "off"
+  },
+  "procurement/order_over_contract_value": {
+   "default": "warn"
+  },
+  "procurement/over_receipt_percent": {
+   "default": 0
+  },
+  "procurement/quote_over_estimate_percent": {
+   "default": 0
+  },
+  "procurement/quotes_sealed_until_closing": {
+   "default": true
+  },
+  "procurement/return_needs_approval": {
+   "default": false
+  },
+  "procurement/supplier_approval_reminder_days": {
+   "default": 30
+  },
+  "procurement/supplier_contract_reminder_days": {
+   "default": 60
+  },
+  "procurement/supplier_proof_kinds": {
+   "default": "Documents, Tax clearance, Pension, ITF, NSITF, Registration certificate"
+  },
+  "projects/deadline.days_back": {
+   "default": 7
+  },
+  "projects/deadline.tell": {
+   "default": false
+  },
+  "projects/portal.contractors_see": {
+   "default": false
+  },
+  "projects/portal.customers_see": {
+   "default": false
+  },
+  "projects/sold.shown_to_customer": {
+   "default": false
+  },
+  "projects/visit.finishes_step": {
+   "default": true
+  },
+  "publishing/hours_to_wait": {
+   "default": 24
+  },
+  "qualification/cabinet_reach_m": {
+   "default": 1500
+  },
+  "qualification/fibre_reach_m": {
+   "default": 2000
+  },
+  "qualification/mast_reach_m": {
+   "default": 0
+  },
+  "qualification/mast_site_kinds": {
+   "default": "mast, access point"
+  },
+  "records/comment_edit_minutes": {
+   "default": 15
+  },
+  "records/comments_off": {
+   "default": ""
+  },
+  "records/hold_review_days": {
+   "default": 365
+  },
+  "referrals/programme_on": {
+   "default": true
+  },
+  "referrals/reward_amount": {
+   "default": 0
+  },
+  "referrals/reward_auto": {
+   "default": false
+  },
+  "referrals/reward_currency": {
+   "default": "NGN"
+  },
+  "referrals/reward_limit": {
+   "default": 0
+  },
+  "referrals/window_days": {
+   "default": 90
+  },
+  "relay/completion_retention_days": {
+   "default": 30
+  },
+  "relay/unheard_event_wait_days": {
+   "default": 1
+  },
+  "remote_access/longest_minutes": {
+   "default": 60
+  },
+  "remote_access/tell_unconfirmed_minutes": {
+   "default": 30
+  },
+  "reporting/export.inline_row_limit": {
+   "default": 5000
+  },
+  "reporting/export.keep_days": {
+   "default": 7
+  },
+  "reporting/layouts.confirm_seen": {
+   "default": true
+  },
+  "reporting/layouts.signed_copy_only": {
+   "default": ""
+  },
+  "reporting/measures.few_cases": {
+   "default": 5
+  },
+  "reporting/periods.sign_not_maker": {
+   "default": false
+  },
+  "reporting/report.max_groups": {
+   "default": 5000
+  },
+  "reporting/report.max_records": {
+   "default": 100000
+  },
+  "sales/ask_to_confirm_yes": {
+   "default": false
+  },
+  "sales/close_open_orders": {
+   "default": "warn"
+  },
+  "sales/confirm_every_yes": {
+   "default": false
+  },
+  "sales/customer_requests": {
+   "default": false
+  },
+  "sales/inbox_answer_counts": {
+   "default": true
+  },
+  "sales/inbox_answer_days": {
+   "default": 7
+  },
+  "sales/lead_dedup": {
+   "default": true
+  },
+  "sales/lead_quiet_days": {
+   "default": 7
+  },
+  "sales/lost_withdraws_quotes": {
+   "default": true
+  },
+  "sales/order_hold_unknown_coverage": {
+   "default": false
+  },
+  "sales/order_how_to_pay": {
+   "default": "Ask us how to pay this order."
+  },
+  "sales/order_pay_link": {
+   "default": false
+  },
+  "sales/order_pay_percent": {
+   "default": 100
+  },
+  "sales/order_tax_category": {
+   "default": "standard"
+  },
+  "sales/order_unpaid_days": {
+   "default": 0
+  },
+  "sales/plan_choice": {
+   "default": false
+  },
+  "sales/plan_choice_close_days": {
+   "default": 7
+  },
+  "sales/plan_choice_limit": {
+   "default": 0
+  },
+  "sales/plan_choice_links_a_day": {
+   "default": 3
+  },
+  "sales/plan_choice_not_included": {
+   "default": "Installation and equipment are not included in this price."
+  },
+  "sales/plan_choice_open_orders": {
+   "default": 1
+  },
+  "sales/plan_choice_orders_a_day": {
+   "default": 20
+  },
+  "sales/plan_choice_unpaid_days": {
+   "default": 7
+  },
+  "sales/public_answers_a_day": {
+   "default": 0
+  },
+  "sales/public_asks_address": {
+   "default": true
+  },
+  "sales/public_asks_heard": {
+   "default": false
+  },
+  "sales/public_coverage_answer": {
+   "default": false
+  },
+  "sales/rule_accounts_a_day": {
+   "default": 20
+  },
+  "sales/sign_reminder_days": {
+   "default": 7
+  },
+  "sales/tell_kept_months": {
+   "default": 12
+  },
+  "sales/untaken_tell_days": {
+   "default": 7
+  },
+  "sales/yes_ask_days": {
+   "default": 30
+  },
+  "sales/yes_asks_a_day": {
+   "default": 50
+  },
+  "sales/yes_asks_a_visitor": {
+   "default": 3
+  },
+  "service_changes/change.starts": {
+   "default": "next_period"
+  },
+  "service_changes/move.fee": {
+   "default": ""
+  },
+  "service_changes/move.fee_currency": {
+   "default": ""
+  },
+  "service_changes/move.fee_includes_tax": {
+   "default": false
+  },
+  "service_changes/move.fee_tax_category": {
+   "default": ""
+  },
+  "service_changes/move.hold_days": {
+   "default": "30"
+  },
+  "service_changes/portal.add_ons": {
+   "default": false
+  },
+  "service_changes/portal.ask_beyond_limit": {
+   "default": false
+  },
+  "service_changes/portal.money_asks_staff": {
+   "default": "overdue"
+  },
+  "services/acceptance.new_services_wait": {
+   "default": false
+  },
+  "services/close_devices_out": {
+   "default": "warn"
+  },
+  "services/close_running_services": {
+   "default": "block"
+  },
+  "services/connection.show_customer": {
+   "default": false
+  },
+  "services/customer.hold_text": {
+   "default": "Switched off for now. Please contact us."
+  },
+  "services/customer.login_pending_text": {
+   "default": "Your change is on its way."
+  },
+  "services/customer.outage_text": {
+   "default": "We know of a fault affecting your service."
+  },
+  "services/customer.pause_button": {
+   "default": false
+  },
+  "services/end.bring_text": {
+   "default": "Please bring our device back to us."
+  },
+  "services/end.collect_again_days": {
+   "default": 14
+  },
+  "services/end.device": {
+   "default": "visit"
+  },
+  "services/end.device_charge": {
+   "default": ""
+  },
+  "services/end.device_charge_currency": {
+   "default": ""
+  },
+  "services/end.device_charge_includes_tax": {
+   "default": false
+  },
+  "services/end.device_charge_tax": {
+   "default": ""
+  },
+  "services/end.device_charged": {
+   "default": false
+  },
+  "services/end.device_days": {
+   "default": 14
+  },
+  "services/end.visit_text": {
+   "default": "We will arrange a visit to fetch our device."
+  },
+  "services/move.old_range_days": {
+   "default": 30
+  },
+  "services/network.on_off_values": {
+   "default": ""
+  },
+  "services/network.stop_list_days": {
+   "default": 90
+  },
+  "services/network.vlan_paths": {
+   "default": ""
+  },
+  "services/offline.quiet_minutes": {
+   "default": 60
+  },
+  "services/override.max_days": {
+   "default": 7
+  },
+  "services/subscription.start_on_install_plan_codes": {
+   "default": ""
+  },
+  "services_network/tell_network": {
+   "default": false
+  },
+  "settings_admin/maker_checker": {
+   "default": false
+  },
+  "settings_admin/pending_changes": {
+   "default": {
+    "items": {}
+   }
+  },
+  "subscriptions/add_on.on_after_payment": {
+   "default": true
+  },
+  "subscriptions/change.same_family": {
+   "default": true
+  },
+  "subscriptions/change.same_sold_to": {
+   "default": true
+  },
+  "subscriptions/count.from": {
+   "default": "order"
+  },
+  "subscriptions/discount.notice_days": {
+   "default": 7
+  },
+  "subscriptions/end.notice_days": {
+   "default": 0
+  },
+  "subscriptions/end.notice_enforced": {
+   "default": true
+  },
+  "subscriptions/end.notice_roles": {
+   "default": "admin"
+  },
+  "subscriptions/handover.allowed": {
+   "default": false
+  },
+  "subscriptions/handover.own_by_another": {
+   "default": false
+  },
+  "subscriptions/leaving.lost_after_days": {
+   "default": 7
+  },
+  "subscriptions/leaving.unpaid_days": {
+   "default": 90
+  },
+  "subscriptions/leaving.waiting_days": {
+   "default": 90
+  },
+  "subscriptions/month.not_billed": {
+   "default": "warn"
+  },
+  "subscriptions/pause.charged": {
+   "default": false
+  },
+  "subscriptions/pause.days_between": {
+   "default": 0
+  },
+  "subscriptions/pause.max_days": {
+   "default": 30
+  },
+  "subscriptions/pause.max_per_year": {
+   "default": 0
+  },
+  "subscriptions/pause.moves_paid_days": {
+   "default": true
+  },
+  "subscriptions/plan.sold_in_enforced": {
+   "default": true
+  },
+  "subscriptions/plan.speed_kinds": {
+   "default": "internet"
+  },
+  "subscriptions/prepaid.after_days": {
+   "default": 0
+  },
+  "subscriptions/prepaid.buy_ahead": {
+   "default": false
+  },
+  "subscriptions/prepaid.unreached_days": {
+   "default": 3
+  },
+  "subscriptions/prepaid.unreached_roles": {
+   "default": "agent,supervisor,network_operator,receivables_clerk"
+  },
+  "subscriptions/prepaid.warn_days": {
+   "default": 3
+  },
+  "subscriptions/price.carried_is_agreed": {
+   "default": true
+  },
+  "subscriptions/price.contract_holds": {
+   "default": true
+  },
+  "subscriptions/price.notice_days": {
+   "default": 30
+  },
+  "subscriptions/price.tell_lower": {
+   "default": true
+  },
+  "subscriptions/run.invoice_waiting": {
+   "default": true
+  },
+  "subscriptions/run.lookback_days": {
+   "default": 35
+  },
+  "subscriptions/setup.never_ran": {
+   "default": "ask"
+  },
+  "subscriptions/sold.billed": {
+   "default": "advance"
+  },
+  "subscriptions/sold.invoice_every": {
+   "default": "month:1"
+  },
+  "subscriptions/sold.tax_category": {
+   "default": ""
+  },
+  "subscriptions/subscribers.count_paused": {
+   "default": false
+  },
+  "subscriptions/subscribers.count_running": {
+   "default": true
+  },
+  "subscriptions/subscribers.count_suspended": {
+   "default": true
+  },
+  "subscriptions/take_over.allowed": {
+   "default": false
+  },
+  "subscriptions/take_over.days_before_active": {
+   "default": 0
+  },
+  "subscriptions/upgrade.lapse_days": {
+   "default": 7
+  },
+  "subscriptions/upgrade.late_payment_days": {
+   "default": 120
+  },
+  "subscriptions_plan_sheet/public_plan_sheets": {
+   "default": false
+  },
+  "subscriptions_renewal_line/portal_renewal_line": {
+   "default": false
+  },
+  "support_flows/ticket_calendar": {
+   "default": "always"
+  },
+  "surveys/anonymous_minimum": {
+   "default": 5
+  },
+  "surveys/link_days": {
+   "default": 14
+  },
+  "surveys/rating_after_conversation": {
+   "default": false
+  },
+  "surveys/rating_after_visit": {
+   "default": false
+  },
+  "surveys/rating_comment": {
+   "default": true
+  },
+  "surveys/rating_enabled": {
+   "default": false
+  },
+  "surveys/rating_expires_days": {
+   "default": 14
+  },
+  "surveys/rating_mail": {
+   "default": false
+  },
+  "surveys/rating_positive_from": {
+   "default": 4
+  },
+  "surveys/rating_scale": {
+   "default": 5
+  },
+  "surveys/send_gap_days": {
+   "default": 30
+  },
+  "tax/charged_over": {
+   "default": "1.00"
+  },
+  "tax/exempt_price_without_tax": {
+   "default": true
+  },
+  "tax/month_return": {
+   "default": "warn"
+  },
+  "tax/own_vat_filed_elsewhere_until": {
+   "default": ""
+  },
+  "tax/return_needs_approval": {
+   "default": false
+  },
+  "tax/return_second_person": {
+   "default": false
+  },
+  "tax/returns_filed_from": {
+   "default": ""
+  },
+  "tax/returns_filed_here": {
+   "default": true
+  },
+  "tax/treatment_proof_required": {
+   "default": true
+  },
+  "tax/treatment_tell_customer": {
+   "default": true
+  },
+  "tax/treatment_warning_days": {
+   "default": 30
+  },
+  "template_studio/group_thousands": {
+   "default": true
+  },
+  "template_studio/late_event_days": {
+   "default": 3
+  },
+  "template_studio/no_right_note": {
+   "default": "You have no right to open it yet: ask your administrator."
+  },
+  "template_studio/require_separate_publisher": {
+   "default": false
+  },
+  "ticketing/answer_link_text": {
+   "default": "Sign in to read our answer:"
+  },
+  "ticketing/answer_mail_carries": {
+   "default": "text"
+  },
+  "ticketing/answer_mail_file_megabytes": {
+   "default": 5
+  },
+  "ticketing/close_open_tickets": {
+   "default": "warn"
+  },
+  "ticketing/customer_reopens_days": {
+   "default": 7
+  },
+  "ticketing/reopened_unsolved_days": {
+   "default": 7
+  },
+  "usage/counter.stale_hours": {
+   "default": 24
+  },
+  "usage/feed.lookback_days": {
+   "default": 7
+  },
+  "usage_rating/charge.from_day": {
+   "default": ""
+  },
+  "usage_rating/charge.on": {
+   "default": false
+  },
+  "usage_rating/period.grace_days": {
+   "default": 3
+  },
+  "usage_rating/period.months_back": {
+   "default": 2
+  },
+  "usage_rating/price.backdated": {
+   "default": false
+  },
+  "usage_rating/warn.at_percent": {
+   "default": "80,100"
+  },
+  "work_orders/close_open_visits": {
+   "default": "warn"
+  },
+  "work_orders/contractor_phone_days_before": {
+   "default": 1
+  },
+  "work_orders/contractors_see_visits": {
+   "default": false
+  },
+  "work_orders/customer_move_notice_hours": {
+   "default": 24
+  },
+  "work_orders/customers_choose_time": {
+   "default": false
+  },
+  "work_orders/customers_move_visits": {
+   "default": false
+  },
+  "work_orders/customers_see_progress": {
+   "default": false
+  },
+  "work_orders/disputed_visit_roles": {
+   "default": "admin"
+  },
+  "work_orders/held_visit_roles": {
+   "default": "admin"
+  },
+  "work_orders/installers_see": {
+   "default": "company"
+  },
+  "work_orders/installers_show_photos": {
+   "default": false
+  },
+  "work_orders/kept_press_tries": {
+   "default": 8
+  },
+  "work_orders/offered_days": {
+   "default": 7
+  },
+  "work_orders/offered_hours": {
+   "default": "9,11,13,15"
+  },
+  "work_orders/others_approve_material": {
+   "default": false
+  },
+  "work_orders/review_before_approval": {
+   "default": false
+  },
+  "work_orders/right_first_time_days": {
+   "default": 14
+  },
+  "work_orders/service_ready_when": {
+   "default": "done"
+  },
+  "work_orders/sold_items_needing_a_visit": {
+   "default": ""
+  },
+  "work_orders/technician_day": {
+   "default": false
+  },
+  "work_orders/travel_between_visits": {
+   "default": "off"
+  },
+  "work_orders/travel_minutes": {
+   "default": 30
+  },
+  "work_orders/travel_speed_kmh": {
+   "default": 25
+  },
+  "work_orders/visit_start_installation": {
+   "default": ""
+  },
+  "work_orders/visit_start_other": {
+   "default": ""
+  },
+  "work_orders/visit_start_repair": {
+   "default": ""
+  },
+  "work_orders/visit_start_survey": {
+   "default": ""
+  },
+  "work_orders_identity_papers/identity_from_visits": {
+   "default": false
+  },
+  "work_orders_identity_papers/identity_paper_keep_days": {
+   "default": 0
+  },
+  "workflow/chain_depth": {
+   "default": 5
+  },
+  "workflow/records_per_run": {
+   "default": 100
+  },
+  "workflow/retry_minutes": {
+   "default": 5
+  },
+  "workflow/rules_stopped": {
+   "default": false
+  },
+  "workflow/tries": {
+   "default": 5
+  },
+  "workflow/wait_days": {
+   "default": 2
+  }
+ }
+}

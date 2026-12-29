@@ -349,7 +349,7 @@ def test_tenant_a_put_max_per_entity_does_not_affect_tenant_b(
 
     put_resp = a.put(
         "/settings/custom_fields/max_per_entity",
-        headers={"Authorization": f"Bearer {a_token}"},
+        headers={"Authorization": f"Bearer {a_token}", "If-Match": "0"},
         json={"value": 5, "reason": "integration test"},
     )
     assert put_resp.status_code == 200, put_resp.text
@@ -586,7 +586,7 @@ def test_cached_reads_do_not_cross_tenants(
             settings_resolver.upsert_by_key(
                 session,
                 SettingDomain.audit,
-                "retention_days",
+                "bulk_row_limit",
                 value,
                 tenant_id=tenant.id,
             )
@@ -598,7 +598,7 @@ def test_cached_reads_do_not_cross_tenants(
         session = _as_tenant(tenant_sessionmaker, tenant.id)
         try:
             return settings_resolver.resolve_value(
-                session, SettingDomain.audit, "retention_days", tenant_id=tenant.id
+                session, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant.id
             )
         finally:
             session.rollback()
@@ -617,7 +617,7 @@ def test_cached_reads_do_not_cross_tenants(
         # A's write evicts A's entry and leaves B's intact.
         write(tenant_a, 33)
         assert settings_cache_module.cached(
-            "audit", "retention_days", scope=SettingScope.tenant(tenant_b.id)
+            "audit", "bulk_row_limit", scope=SettingScope.tenant(tenant_b.id)
         ) == (22, "tenant")
         assert read(tenant_a) == 33
         assert read(tenant_b) == 22
@@ -626,7 +626,7 @@ def test_cached_reads_do_not_cross_tenants(
         admin_session.execute(
             text(
                 "DELETE FROM domain_settings WHERE domain = 'audit' "
-                "AND key = 'retention_days'"
+                "AND key = 'bulk_row_limit'"
             )
         )
         admin_session.commit()

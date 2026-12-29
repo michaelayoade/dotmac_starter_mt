@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import scheduling
+from .activity_retiring import shown_to
 from .agenda_contracts import AgendaItem, AgendaTarget
 from .delivery_models import ClassSession, OfferingActivity
 from .entitlements import accessible_course_ids
@@ -106,6 +107,7 @@ def upcoming_for_person(
             .where(CourseOffering.status == "active")
             .where(CourseOffering.course_id.in_(course_ids))
             .where(OfferingActivity.due_at.isnot(None))
+            .where(shown_to(tenant_id, person_id))
             .where(OfferingActivity.due_at > now)
         ).all()
     )

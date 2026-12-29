@@ -26,10 +26,6 @@ PREVIEW_CSP = (
     "base-uri 'none'; form-action 'none'"
 )
 
-# The sandbox token list. Empty on purpose: the strictest setting. A test pins
-# that it never contains `allow-scripts` or `allow-same-origin`.
-IFRAME_SANDBOX = ""
-
 
 def build_srcdoc(rendered_html: str) -> str:
     """The full document for the iframe's `srcdoc` (NOT yet attribute-escaped)."""
@@ -43,4 +39,4 @@ def build_srcdoc(rendered_html: str) -> str:
     )
 
 
-__all__ = ["IFRAME_SANDBOX", "PREVIEW_CSP", "build_srcdoc"]
+__all__ = ["PREVIEW_CSP", "build_srcdoc"]

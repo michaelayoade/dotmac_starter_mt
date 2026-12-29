@@ -16,6 +16,7 @@ import pytest
 from dotmac_billing import BillingRuleViolation
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.testing.stand_ins import stand_in
 from dotmac_money_flows import (
     AccountCreditChangedV1,
     BalancePassFailed,
@@ -87,10 +88,15 @@ def _world(monkeypatch, *, pending=True, balance="10.00"):
 
     def availability(db, *, scope, request):
         calls.append("lock")
-        return SimpleNamespace(unrestricted=_money(balance))
+        return SimpleNamespace(unrestricted=_money(balance), held=_money("0.00"))
 
     monkeypatch.setattr(flows, "_has_pending", has_pending)
     monkeypatch.setattr(flows, "get_funding_availability", availability)
+    monkeypatch.setattr(
+        flows,
+        "money_for",
+        stand_in(flows.money_for, lambda *a, **k: _money(balance).amount),
+    )
     return calls
 
 
@@ -139,8 +145,16 @@ def test_rows_gone_under_the_lock_are_no_pending_charges(monkeypatch):
 def test_nothing_fitting_is_a_quiet_outcome_and_enqueues_nothing(monkeypatch):
     _world(monkeypatch)
     events = []
-    monkeypatch.setattr(flows, "_reevaluate_funded", lambda *a, **k: None)
-    monkeypatch.setattr(flows, "_enqueue_credit_recheck", lambda *a: events.append(a))
+    monkeypatch.setattr(
+        flows,
+        "_reevaluate_funded",
+        stand_in(flows._reevaluate_funded, lambda *a, **k: None),
+    )
+    monkeypatch.setattr(
+        flows,
+        "_enqueue_credit_recheck",
+        stand_in(flows._enqueue_credit_recheck, lambda *a: events.append(a)),
+    )
 
     outcome = _run(_Rows([_row(1), _row(2)]), _ports())
 
@@ -164,7 +178,11 @@ def test_the_cap_bounds_the_batch_and_the_continuation_resumes_after_the_last(
         return row
 
     monkeypatch.setattr(flows, "_reevaluate_funded", evaluate)
-    monkeypatch.setattr(flows, "_enqueue_credit_recheck", lambda *a: events.append(a))
+    monkeypatch.setattr(
+        flows,
+        "_enqueue_credit_recheck",
+        stand_in(flows._enqueue_credit_recheck, lambda *a: events.append(a)),
+    )
 
     outcome = _run(_Rows(rows[:3]), _ports(2))  # cap + 1 rows were read
 
@@ -190,7 +208,11 @@ def test_a_cap_equal_to_the_rows_enqueues_nothing(monkeypatch):
         return row
 
     monkeypatch.setattr(flows, "_reevaluate_funded", evaluate)
-    monkeypatch.setattr(flows, "_enqueue_credit_recheck", lambda *a: events.append(a))
+    monkeypatch.setattr(
+        flows,
+        "_enqueue_credit_recheck",
+        stand_in(flows._enqueue_credit_recheck, lambda *a: events.append(a)),
+    )
 
     assert len(_run(_Rows([_row(1), _row(2)]), _ports(2)).changed) == 2
     assert events == []
@@ -203,7 +225,9 @@ def test_an_owner_refusal_is_a_step_failure_naming_the_row(monkeypatch):
     def refuse(*args, **kwargs):
         raise BillingRuleViolation("tax_evidence_invalid", "bad evidence")
 
-    monkeypatch.setattr(flows, "_reevaluate_funded", refuse)
+    monkeypatch.setattr(
+        flows, "_reevaluate_funded", stand_in(flows._reevaluate_funded, refuse)
+    )
     with pytest.raises(FundedChargeStepFailed) as failed:
         _run(_Rows(rows), _ports())
     assert failed.value.instance_id == rows[0].id
@@ -227,7 +251,9 @@ def _capture_dating(monkeypatch, newest):
         return newest
 
     monkeypatch.setattr(flows, "_reevaluate_funded", evaluate)
-    monkeypatch.setattr(flows, "newest_credit_at", newest_credit)
+    monkeypatch.setattr(
+        flows, "newest_credit_at", stand_in(flows.newest_credit_at, newest_credit)
+    )
     _run(_Rows([_row(1)]), _ports())
     return captured["funded_at"], reads
 
@@ -367,7 +393,9 @@ def test_another_billing_refusal_on_the_statement_is_not_split(monkeypatch):
         seen.append(request)
         raise BillingRuleViolation("invalid_window", "bad")
 
-    monkeypatch.setattr(dating, "get_account_statement", refuse)
+    monkeypatch.setattr(
+        dating, "get_account_statement", stand_in(dating.get_account_statement, refuse)
+    )
     with pytest.raises(BillingRuleViolation):
         _newest()
     assert len(seen) == 1

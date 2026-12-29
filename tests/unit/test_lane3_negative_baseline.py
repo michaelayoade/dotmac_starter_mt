@@ -25,6 +25,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import lane3_negative_baseline as baseline  # noqa: E402
 import lane3_provocation as provocation  # noqa: E402
 from dotmac_deployment_foundation import exposure  # noqa: E402
+from dotmac_deployment_foundation.errors import StepFailed
 from dotmac_deployment_foundation.policy import build_firewall_plan  # noqa: E402
 
 from tests.unit import lane3_negative_support as support  # noqa: E402
@@ -300,7 +301,8 @@ def test_a_failed_second_seed_leaves_nothing_armed(tmp_path) -> None:
 
 def test_a_failed_provocation_withdraws_the_seeds(tmp_path) -> None:
     host = FakeHost(fail_on="ip6tables -A")
-    with pytest.raises(Exception):  # noqa: B017 - the library's StepFailed
+    # the library's StepFailed
+    with pytest.raises(StepFailed):
         go(tmp_path, host)
     assert not host.armed()
 
@@ -421,7 +423,7 @@ def test_the_fake_host_would_have_rejected_the_old_inert_rule(tmp_path) -> None:
         source_set="lane3-provocation",
         terminal=False,
     )
-    with pytest.raises(Exception, match="refused|failed"):
+    with pytest.raises(StepFailed, match="refused|failed"):
         effects.replace_rules("ipv6", ingress.DOCKER_USER_CHAIN, (named,))
 
 
@@ -622,7 +624,7 @@ def test_an_uppercase_padded_valid_other_id_is_normalised(tmp_path) -> None:
 def test_a_failed_arm_that_unwinds_cleanly_re_raises_the_original(tmp_path) -> None:
     host = _bystander_host()
     host.fail_on = "ip6tables -A"
-    with pytest.raises(Exception) as caught:
+    with pytest.raises(StepFailed) as caught:
         go(tmp_path, host)
     assert not isinstance(caught.value, baseline.BaselineRefused)
     assert {k: v for k, v in host.rules.items() if v} == BYSTANDERS

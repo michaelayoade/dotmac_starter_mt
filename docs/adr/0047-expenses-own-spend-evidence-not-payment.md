@@ -160,3 +160,12 @@ record and nothing else:
 Payout batches, the accept-open step and the reclass journal are assembly
 (ERP v2) work, not this package. The eligibility/payment split above is
 otherwise unchanged: eligibility is still not payment.
+
+## Amendment — 2026-12-27: destinations and bank files
+
+A claim or advance may keep a sealed payment destination beside its liability,
+as evidence of where it is to be paid; this narrows "never stores bank account
+details" to that sealed destination. Expenses executes no payment: Banking makes
+the bank file from what each source says, asks the source again before the file
+goes, a person with the bank file rights takes it to the bank, and Banking
+records what the bank did and matches the statement.

@@ -2,6 +2,8 @@
 
 ## 0.1.0a1 (unreleased)
 
+- The connection test is its own login and logout, so a connection can be
+  switched on (D-1867; not tested).
 Initial NiRA `.ng` CoCCA-EPP connector.
 
 - EPP-over-TLS transport (RFC 5734 framing, greeting, login/logout, result-code

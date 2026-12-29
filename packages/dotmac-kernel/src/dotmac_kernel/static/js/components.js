@@ -135,6 +135,11 @@ window.showToast = function (message, type, duration) {
 };
 
 document.addEventListener('DOMContentLoaded', function () {
+    // Hidden until now: without a script they would do nothing.
+    document.querySelectorAll('[data-dmui-browser-action][hidden]').forEach(function (control) {
+        control.hidden = false;
+    });
+
     document.addEventListener('click', function (evt) {
         if (!(evt.target instanceof Element)) return;
         var control = evt.target.closest('[data-dmui-browser-action]');
@@ -172,8 +177,12 @@ document.addEventListener('DOMContentLoaded', function () {
     // an error status and the user gets no signal at all. Surface it as an
     // error toast with a fixed message — never the response body, which
     // can carry a JSON envelope or a full error document.
-    var showRequestFailedToast = function () {
-        window.showToast('Something went wrong. Please try again.', 'error');
+    var showRequestFailedToast = function (evt) {
+        var xhr = evt.detail && evt.detail.xhr;
+        var signedOut = xhr && xhr.getResponseHeader && xhr.getResponseHeader('X-Error-Code') === 'signed_out';
+        window.showToast(signedOut
+            ? 'You are signed out. Nothing was sent.'
+            : 'Something went wrong. Please try again.', 'error');
     };
     document.body.addEventListener('htmx:responseError', showRequestFailedToast);
     document.body.addEventListener('htmx:sendError', showRequestFailedToast);

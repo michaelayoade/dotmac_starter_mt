@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ page_title }} · {{ brand.name if brand and brand.name else "" }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-2xl p-4">
+  <header class="mb-4">
+    <a class="block text-lg font-semibold" href="{{ home_url }}">{{ brand.name if brand and brand.name else words.home }}</a>
+    <p class="text-sm">{{ person }}</p>
+    <nav class="mt-2 flex flex-wrap gap-3" aria-label="{{ words.menu }}">
+      {% for heading, links in menu %}
+      {% if heading %}<details><summary class="py-2 font-semibold">{{ heading }}</summary>
+        {% for label, url in links %}<a class="block py-2 underline" href="{{ url }}">{{ label }}</a>{% endfor %}
+      </details>
+      {% else %}{% for label, url in links %}<a class="py-2 underline" href="{{ url }}">{{ label }}</a>{% endfor %}{% endif %}
+      {% endfor %}
+    </nav>
+  </header>
+  <main>{% block portal_content %}{% endblock %}</main>
+  {% for note in (left_out() if left_out is defined else ()) %}<p role="status">{{ note }}</p>{% endfor %}
+</div>
+{% endblock %}

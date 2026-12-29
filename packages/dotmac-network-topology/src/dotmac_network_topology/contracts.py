@@ -22,6 +22,12 @@ class LinkState(StrEnum):
     WITHDRAWN = "withdrawn"
 
 
+class Direction(StrEnum):
+    BIDIRECTIONAL = "bidirectional"
+    #: From feeds To.
+    DIRECTED = "directed"
+
+
 class ReachabilityState(StrEnum):
     UNKNOWN = "unknown"
     REACHABLE = "reachable"

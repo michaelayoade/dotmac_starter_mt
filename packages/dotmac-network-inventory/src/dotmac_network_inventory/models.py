@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.namespaces import module_schema
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -41,9 +43,13 @@ class Site(Base):
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     site_kind: Mapped[str] = mapped_column(String(80), nullable=False)
     location_ref: Mapped[str | None] = mapped_column(String(200))
+    #: "latitude,longitude" for the map.
+    position: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    #: The day it stopped being there; it stays for its history.
+    retired_on: Mapped[date | None] = mapped_column(Date)
 
 
 class Node(Base):
@@ -148,6 +154,8 @@ class Port(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    #: The day it stopped being there; it stays for its history.
+    retired_on: Mapped[date | None] = mapped_column(Date)
 
 
 class Vlan(Base):
@@ -184,6 +192,8 @@ class Vlan(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    #: The day it stopped being there; it stays for its history.
+    retired_on: Mapped[date | None] = mapped_column(Date)
 
 
 class VlanAttachment(Base):
@@ -313,6 +323,27 @@ ALL_MODELS = (
     NetworkInventoryEvent,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    Interface,
+    written_by=("dotmac_network_inventory.service:register_interface",),
+    shown=False,
+)
+
+table_words.say(
+    VlanAttachment,
+    written_by=("dotmac_network_inventory.service:attach_vlan",),
+    shown=False,
+)
+
+table_words.say(
+    ConfigurationSnapshot,
+    written_by=("dotmac_network_inventory.service:record_configuration_snapshot",),
+    shown=False,
+)
 
 __all__ = [
     "ALL_MODELS",

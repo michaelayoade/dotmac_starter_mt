@@ -1,0 +1,25 @@
+{# One user. What is done to their access is a row action of the list. #}
+{% extends surface.shell or "layouts/admin.html" %}
+
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block admin_content %}
+{% call page_frame(user.display_name, back_href=surface_url('list'), back_label="Back to users",
+    badges=[{"label": "Active", "tone": "positive"} if user.is_active else {"label": "Inactive", "tone": "neutral"}]) %}
+<p>{{ user.email or '' }}</p>
+
+<p><a href="{{ surface_url('roles_held') }}?person={{ user.id }}">Roles held</a></p>
+<p><a href="{{ surface_url('outside_sign_in') }}">Outside sign-in</a></p>
+{% for link_id, name in outside_links %}
+<form method="post" action="{{ surface_url('outside_unlink_theirs', party_id=user.id, link_id=link_id) }}">
+  {{ csrf_field(csrf_token) }}
+  <p>{{ name }}</p>
+  <label for="unlink{{ loop.index }}">Your authenticator code</label>
+  <input id="unlink{{ loop.index }}" name="code" required autocomplete="one-time-code">
+  <button class="dmui-button" type="submit">Unlink</button>
+</form>
+{% endfor %}
+
+{% endcall %}
+{% endblock %}

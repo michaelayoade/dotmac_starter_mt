@@ -8,8 +8,10 @@ so provider availability must never be used as the plane selector.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 
 import pytest
+from dotmac_customers.prerequisites import CUSTOMER_CATALOG_V1
 from dotmac_kernel.api_documentation import api_documentation_policy
 from dotmac_kernel.assembly import ProductAssemblySpec
 from dotmac_kernel.modules import ModuleManifest, ModuleRegistryError
@@ -26,6 +28,9 @@ from dotmac_kernel.prerequisites import (
     PrerequisiteBinding,
     UnboundPrerequisiteError,
     install_prerequisite_bindings,
+    is_bound,
+    refuse_no_bindings,
+    refuse_unbound_partners,
     resolve_depends_on,
 )
 
@@ -123,6 +128,19 @@ def test_a_selected_plane_still_fails_closed_on_an_unbound_requirement() -> None
         resolve_depends_on((ROLES,), module=MODULE, tenant=(TENANT,))
 
 
+def test_a_selection_is_asked_only_for_what_belongs_to_a_plane() -> None:
+    """D-2523: a step of a module with one fixed set of planes named its module,
+    and no database with it could be made."""
+    install_prerequisite_bindings(
+        [_binding(ROLES, "0001_initial"), _binding(TENANT, "0001_initial")]
+    )
+    install_module_plane_selections(())
+
+    assert resolve_depends_on((ROLES,), module=MODULE) == ("0001_initial",)
+    with pytest.raises(ModulePlaneSelectionError, match="no installed plane"):
+        resolve_depends_on((ROLES,), module=MODULE, tenant=(TENANT,))
+
+
 def test_a_composed_selectable_module_cannot_omit_its_selection() -> None:
     with pytest.raises(
         ModulePlaneSelectionError, match="approvals.*no plane selection"
@@ -216,3 +234,25 @@ def test_atomic_modules_still_expect_every_declared_table() -> None:
     schema = APPROVALS_MIGRATION_OWNER.db_schema
     assert schema is not None
     assert registry.expected_tables(schema) == registry.declared_tables(schema)
+
+
+def test_no_bindings_at_all_is_refused_where_a_module_requires_something() -> None:
+    install_prerequisite_bindings(())
+    needs = SimpleNamespace(
+        code="billing", requires=(ROLES,), tenant_requires=(), platform_requires=()
+    )
+    with pytest.raises(UnboundPrerequisiteError, match=r"'billing'.*module_database"):
+        refuse_no_bindings((needs,))
+    refuse_no_bindings(())
+
+
+def test_a_partner_asked_about_must_be_bound_where_its_module_is_composed() -> None:
+    """D-2309: billing beside customers without the customer catalogue."""
+    install_prerequisite_bindings([_binding(ROLES, "0001_initial")])
+    assert not is_bound(CUSTOMER_CATALOG_V1.name)
+    refuse_unbound_partners((SimpleNamespace(code="billing"),))
+    with pytest.raises(UnboundPrerequisiteError, match=r"'customers'.*customer_cat"):
+        refuse_unbound_partners((SimpleNamespace(code="customers"),))
+    # a new installation of bindings is a new answer
+    install_prerequisite_bindings(())
+    refuse_unbound_partners((SimpleNamespace(code="customers"),))

@@ -166,28 +166,158 @@ def _call_name(node: ast.expr) -> str | None:
     return None
 
 
-def _module_manifest_call(path: Path) -> ast.Call:
+def _named_words(node: ast.expr) -> list[ast.keyword]:
+    """The keywords a ``{"code": ...}`` or ``dict(code=...)`` holds."""
+    if isinstance(node, ast.Call) and _call_name(node.func) == "dict":
+        return [item for item in node.keywords if item.arg is not None]
+    if not isinstance(node, ast.Dict):
+        return []
+    return [
+        ast.keyword(arg=key.value, value=item)
+        for key, item in zip(node.keys, node.values, strict=True)
+        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+    ]
+
+
+def _within(path: Path, statement: ast.ImportFrom) -> Path | None:
+    """The file of this package an import names; None for anything outside."""
+    if path.parent.name.startswith("dotmac_"):
+        package = next(p for p in path.parents if p.parent.name == "src")
+    else:
+        package = path.parent
+    parts = statement.module.split(".") if statement.module else []
+    if statement.level:
+        start = path.parents[statement.level - 1]
+    elif parts and parts[0] == package.name:
+        start = package.parent
+    else:
+        return None
+    target = start.joinpath(*parts)
+    for found in (target.with_suffix(".py"), target / "__init__.py"):
+        if found.is_file():
+            return found
+    return None
+
+
+def _expanded(
+    call: ast.Call,
+    declared: dict[str, ast.Call],
+    words: dict[str, list[ast.keyword]],
+) -> ast.Call:
+    """``call`` with each ``**DECLARED`` and ``**{...}`` written out."""
+
+    def spread(said: ast.expr) -> list[ast.keyword] | None:
+        if isinstance(said, ast.Name):
+            return words.get(said.id)
+        if isinstance(said, ast.Dict):
+            given: list[ast.keyword] = []
+            for key, item in zip(said.keys, said.values, strict=True):
+                if key is None:
+                    given.extend(spread(item) or [])
+                elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    given.append(ast.keyword(arg=key.value, value=item))
+            return given
+        # ``{f.name: getattr(x, f.name) for f in fields(x)}``: all that x says
+        if isinstance(said, ast.DictComp):
+            over = said.generators[0].iter
+            if isinstance(over, ast.Call) and _call_name(over.func) == "fields":
+                of = over.args[0]
+                if isinstance(of, ast.Name) and of.id in declared:
+                    return declared[of.id].keywords
+        return None
+
+    given: list[ast.keyword] = []
+    for keyword in call.keywords:
+        written = spread(keyword.value) if keyword.arg is None else None
+        given.extend([keyword] if written is None else written)
+    return ast.Call(func=call.func, args=call.args, keywords=given)
+
+
+def _as_declared(
+    call: ast.Call,
+    declared: dict[str, ast.Call],
+    words: dict[str, list[ast.keyword]],
+) -> ast.Call:
+    """``replace(x, ...)`` is what ``x`` was at that line, with the later words
+    winning. So a name given again keeps its earlier declaration."""
+    call = _expanded(call, declared, words)
+    if _call_name(call.func) != "replace" or not call.args:
+        return call
+    base = call.args[0]
+    if not isinstance(base, ast.Name) or base.id not in declared:
+        return call
+    earlier = declared[base.id]
+    return ast.Call(
+        func=earlier.func,
+        args=earlier.args,
+        keywords=[*earlier.keywords, *call.keywords],
+    )
+
+
+Declarations = tuple[dict[str, ast.Call], dict[str, list[ast.keyword]], ast.Module]
+
+
+def _declarations(path: Path, read: dict[Path, Declarations]) -> Declarations:
+    """The calls a file gives names to, its own and those it imports from a
+    file of the same package; and its ``{"code": ...}`` words."""
+    if path in read:
+        return read[path]
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    declared: dict[str, ast.Call] = {}
+    words: dict[str, list[ast.keyword]] = {}  # ``DECLARED``, given as ``**``
+    read[path] = declared, words, tree  # held first: two files may import round
     for statement in tree.body:
         value: ast.expr | None = None
         targets: list[ast.expr] = []
-        if isinstance(statement, ast.Assign):
+        if isinstance(statement, ast.ImportFrom):
+            source = _within(path, statement)
+            if source is not None:
+                theirs, their_words, _ = _declarations(source, read)
+                for alias in statement.names:
+                    name = alias.asname or alias.name
+                    if alias.name in theirs:
+                        declared[name] = theirs[alias.name]
+                    if alias.name in their_words:
+                        words[name] = their_words[alias.name]
+        elif isinstance(statement, ast.Assign):
             value = statement.value
             targets = statement.targets
         elif isinstance(statement, ast.AnnAssign):
             value = statement.value
             targets = [statement.target]
+        if value is not None and (named := _named_words(value)):
+            words.update({t.id: named for t in targets if isinstance(t, ast.Name)})
         if not isinstance(value, ast.Call):
             continue
-        is_module_assignment = any(
-            isinstance(target, ast.Name) and target.id == "module" for target in targets
-        )
-        if not is_module_assignment:
-            continue
-        if _call_name(value.func) != "ModuleManifest":
-            raise CatalogError(f"{path}: module is not constructed with ModuleManifest")
-        return value
-    raise CatalogError(f"{path}: no module = ModuleManifest(...) declaration")
+        call = _as_declared(value, declared, words)
+        for target in targets:
+            if isinstance(target, ast.Name):
+                declared[target.id] = call
+    return declared, words, tree
+
+
+def _module_manifest_call(path: Path) -> ast.Call:
+    """The call that builds the module, read and never imported: ``module =``
+    a manifest, ``replace`` of one declared above or in a file of the same
+    package, or else the one a ``*_module`` function returns."""
+    declared, words, tree = _declarations(path, {})
+    value = declared.get("module")
+    if value is None:
+        built = [
+            found.value
+            for function in tree.body
+            if isinstance(function, ast.FunctionDef)
+            and function.name.endswith("_module")
+            for found in ast.walk(function)
+            if isinstance(found, ast.Return) and isinstance(found.value, ast.Call)
+        ]
+        if len(built) != 1:
+            raise CatalogError(f"{path}: no module = ModuleManifest(...) declaration")
+        value = _as_declared(built[0], declared, words)
+    # `module_manifest` takes the same keywords
+    if _call_name(value.func) not in ("ModuleManifest", "module_manifest"):
+        raise CatalogError(f"{path}: module is not constructed with ModuleManifest")
+    return value
 
 
 def _keyword_map(call: ast.Call) -> dict[str, ast.expr]:
@@ -259,10 +389,14 @@ def _persistence_from_manifest(
     OWNS tables for; the installation sets are what its one lineage can be asked
     to BUILD. Collapsing them is the mistake ADR-0028 supersedes ADR-0027 to fix.
     """
-    keywords = _keyword_map(_module_manifest_call(path))
+    call = _module_manifest_call(path)
+    keywords = _keyword_map(call)
     short_code = _literal_string(keywords.get("short_code"))
     tenant = _declares_values(keywords.get("tables"))
     platform = _declares_values(keywords.get("platform_tables"))
+    # `module_manifest` adds the tables of the records it is handed
+    if call.args and short_code is not None and "tables" not in keywords:
+        tenant = True
 
     if (tenant or platform) and short_code is None:
         raise CatalogError(f"{path}: declares tables without a literal short_code")
@@ -428,8 +562,7 @@ def discover_modules(repo_root: Path = REPO_ROOT) -> tuple[ModuleRecord, ...]:
             expected_dir = package_dir.relative_to(repo_root).as_posix()
             if adapter_entry.get("package_dir") != expected_dir:
                 raise CatalogError(
-                    f"{distribution}: adapter package_dir disagrees with "
-                    f"{expected_dir}"
+                    f"{distribution}: adapter package_dir disagrees with {expected_dir}"
                 )
             if classification != "stateless-protocol-adapter":
                 raise CatalogError(
@@ -630,6 +763,8 @@ def render_catalog(repo_root: Path = REPO_ROOT) -> str:
         "### Planes: three different questions (ADR-0028)",
         "",
         "- **Module capability** — which planes the module owns tables for.",
+        "  Read from the text of the manifest: records handed to it without a",
+        "  written `tables=` count as tenant tables.",
         "- **Supported installation sets** — what its one lineage can be asked to",
         "  build. `atomic` is the historical contract: every declared plane installs",
         "  together, and there is nothing for an assembly to choose.",
@@ -752,11 +887,159 @@ def _parser() -> argparse.ArgumentParser:
         default=DEFAULT_OUTPUT,
         help="catalogue path (defaults to docs/MODULE_CATALOG.md)",
     )
+    parser.add_argument(
+        "--relationships",
+        action="store_true",
+        help="write (or --check) docs/RELATIONSHIPS.md; imports the app",
+    )
+    parser.add_argument(
+        "--journeys",
+        action="store_true",
+        help="write (or --check) docs/JOURNEYS.md; composes the app aside",
+    )
+    parser.add_argument(
+        "--components",
+        action="store_true",
+        help="write (or --check) docs/COMPONENTS.md; reads files and git only",
+    )
+    parser.add_argument(
+        "--figures", action="store_true", help="print the twelve figures"
+    )
+    parser.add_argument(
+        "--completeness-check",
+        metavar="BASE",
+        help="refuse a new definition that isn't complete, against that commit",
+    )
+    parser.add_argument(
+        "--results",
+        type=Path,
+        help="a test result file of this commit, for the passed column",
+    )
+    parser.add_argument(
+        "--together",
+        type=Path,
+        help="what `tests/composition_case.py together` wrote at this commit",
+    )
+    parser.add_argument(
+        "--pages-to",
+        type=Path,
+        help="with --relationships and --results: write the two pages of a run "
+        "into this folder, never over the committed ones",
+    )
+    parser.add_argument(
+        "--scenarios-required",
+        action="store_true",
+        help="with --pages-to, for a whole run: fail on a journey scenario that "
+        "was skipped or is in no result",
+    )
     return parser
+
+
+def _journeys(args: argparse.Namespace, run: dict[str, object] | None) -> int:
+    from scripts import journey_register
+
+    data = journey_register.gather(journey_register.ROOT, run)
+    page = journey_register.render_page(data)
+    path = journey_register.ROOT / journey_register.PAGE
+    if args.check:
+        return _check(path, page)
+    path.write_text(page, encoding="utf-8")
+    print(f"wrote {path}")
+    return 0
+
+
+def _components(args: argparse.Namespace) -> int:
+    sys.path.insert(0, str(REPO_ROOT))
+    from scripts import component_register as register
+
+    try:
+        page = register.render_page(register.gather(register.REPO))
+    except (register.Refused, OSError, ValueError) as exc:
+        print(f"component register refused: {exc}", file=sys.stderr)
+        return 2
+    path = register.REPO / register.PAGE
+    if args.check:
+        return _check(path, page)
+    path.write_text(page, encoding="utf-8")
+    print(f"wrote {path}")
+    return 0
+
+
+def _register(args: argparse.Namespace) -> int:
+    """The relationship page or the figures; these two import the application."""
+    sys.path.insert(0, str(REPO_ROOT))
+    from scripts import relationship_register as register
+
+    if args.journeys and not (args.relationships or args.figures):
+        if not args.completeness_check:
+            return _journeys(args, register._run(args.results))
+    if args.pages_to:
+        # a run's pages: a file the register would not take is an error here
+        for held_file in (args.results, args.together):
+            if held_file is not None and register._run(held_file) is None:
+                print(
+                    f"not registered: {held_file.name} is missing, of another "
+                    "commit, or the tree has changes",
+                    file=sys.stderr,
+                )
+                return 2
+    data = register.gather(args.results, args.together)
+    if args.completeness_check:
+        from scripts import completeness_check
+
+        return completeness_check.check(data, args.completeness_check)
+    if args.figures:
+        print(register.render_figures(data), end="")
+        return 0
+    from scripts import completeness_check
+
+    page = register.render_page(data)
+    held = completeness_check.render_state(data)
+    from scripts import journey_register
+
+    journeys = journey_register.render_page(data["journeys"])
+    journey_page = register.ROOT / journey_register.PAGE
+    if args.pages_to:
+        args.pages_to.mkdir(parents=True, exist_ok=True)
+        for source, text in ((register.PAGE, page), (journey_page, journeys)):
+            (args.pages_to / source.name).write_text(text, encoding="utf-8")
+        print(f"wrote {register.PAGE.name} and {journey_page.name} to the folder")
+        # a file that exists proves nothing: what it leaves out is named
+        relationships, scenarios = register.unrecorded(
+            data, register._run(args.results)
+        )
+        for name in scenarios:
+            print(f"NOT RUN scenario {name}")
+        for name in relationships:
+            print(f"NO RESULT relationship {name}")
+        return register.pages_exit(
+            relationships, scenarios, scenarios_required=args.scenarios_required
+        )
+    if args.check:
+        return (
+            _check(register.PAGE, page)
+            or _check(completeness_check.FILE, held)
+            or _check(journey_page, journeys)
+        )
+    journey_page.write_text(journeys, encoding="utf-8")
+    register.PAGE.write_text(page, encoding="utf-8")
+    completeness_check.FILE.write_text(held, encoding="utf-8")
+    print(f"wrote {register.PAGE}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.scenarios_required and not args.pages_to:
+        print("--scenarios-required goes with --pages-to only")
+        return 2
+    if args.pages_to and (args.check or not args.relationships or not args.results):
+        print("--pages-to goes with --relationships and --results only")
+        return 2
+    if args.components:
+        return _components(args)
+    if args.relationships or args.figures or args.journeys or args.completeness_check:
+        return _register(args)
     try:
         rendered = render_catalog()
     except (CatalogError, KeyError, OSError, tomllib.TOMLDecodeError) as exc:

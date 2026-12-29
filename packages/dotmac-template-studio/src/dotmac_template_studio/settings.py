@@ -16,6 +16,8 @@ from dotmac_kernel.setting_value_types import SettingValueType
 from dotmac_kernel.settings_models import SettingDomain
 from dotmac_kernel.settings_resolver import SettingSpec, register_specs
 
+from dotmac_template_studio.typed import ValueFormats
+
 TEMPLATE_STUDIO_DOMAIN = SettingDomain("template_studio")
 
 REQUIRE_SEPARATE_PUBLISHER: SettingSpec[bool] = SettingSpec(
@@ -34,6 +36,54 @@ REQUIRE_SEPARATE_PUBLISHER: SettingSpec[bool] = SettingSpec(
     ),
 )
 
-register_specs([REQUIRE_SEPARATE_PUBLISHER])
+_FORMATS = ValueFormats()
 
-__all__ = ["REQUIRE_SEPARATE_PUBLISHER", "TEMPLATE_STUDIO_DOMAIN"]
+
+GROUP_THOUSANDS: SettingSpec[bool] = SettingSpec(
+    domain=TEMPLATE_STUDIO_DOMAIN,
+    key="group_thousands",
+    value_type=SettingValueType.boolean,
+    default=_FORMATS.group_thousands,
+    label="Group thousands",
+    description="Write large numbers with thousands separators.",
+)
+
+#: A message about something that happened longer ago (an event that waited
+#: while its module was off) is listed as too old and not sent.
+LATE_EVENT_DAYS: SettingSpec[int] = SettingSpec(
+    domain=TEMPLATE_STUDIO_DOMAIN,
+    key="late_event_days",
+    value_type=SettingValueType.integer,
+    default=3,
+    label="Days after which a late message is not sent",
+    description="It is listed as too old instead.",
+    min_value=1,
+    max_value=365,
+)
+
+#: Read in place of a link by a colleague with no right to open the page.
+NO_RIGHT_NOTE: SettingSpec[str] = SettingSpec(
+    domain=TEMPLATE_STUDIO_DOMAIN,
+    key="no_right_note",
+    value_type=SettingValueType.string,
+    default="You have no right to open it yet: ask your administrator.",
+    label="What a message says instead of a link the reader may not open",
+    description="Say here who to ask.",
+)
+
+register_specs(
+    [
+        NO_RIGHT_NOTE,
+        LATE_EVENT_DAYS,
+        REQUIRE_SEPARATE_PUBLISHER,
+        GROUP_THOUSANDS,
+    ]
+)
+
+__all__ = [
+    "GROUP_THOUSANDS",
+    "LATE_EVENT_DAYS",
+    "NO_RIGHT_NOTE",
+    "REQUIRE_SEPARATE_PUBLISHER",
+    "TEMPLATE_STUDIO_DOMAIN",
+]

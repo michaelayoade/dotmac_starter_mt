@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -155,6 +156,12 @@ def _charge(total: str, starts=None, ends=None) -> RatedChargeV1:
     )
 
 
+def _due(charge, at, policy):
+    """The amount as the module asks it, through its context."""
+    ports = SimpleNamespace(charges=object())  # a port that says no amount
+    return _amount_at(SimpleNamespace(policy=policy, ports=ports), charge, at)
+
+
 UTC_POLICY = FundedChargePolicyV1("p1")
 LAGOS_POLICY = FundedChargePolicyV1("p1", billing_timezone="Africa/Lagos")
 APRIL = (_utc(2027, 4, 1, 0, 0), _utc(2027, 5, 1, 0, 0))
@@ -168,13 +175,13 @@ def test_the_policy_defaults_are_calendar_day_proration_in_utc():
 
 def test_an_ordinary_charge_is_due_in_full_whenever_it_is_paid():
     charge = _charge("100.01")
-    assert _amount_at(charge, _utc(2027, 4, 30), UTC_POLICY) == charge.total
+    assert _due(charge, _utc(2027, 4, 30), UTC_POLICY) == charge.total
 
 
 def test_rounding_is_half_up_once_to_the_minor_units():
     # 100.01 x 15/30 = 50.005: half-up gives 50.01, banker's would give 50.00.
     charge = _charge("100.01", *APRIL)
-    amount = _amount_at(charge, _utc(2027, 4, 16, 10, 0), UTC_POLICY)
+    amount = _due(charge, _utc(2027, 4, 16, 10, 0), UTC_POLICY)
     assert amount == Money.of("50.01", NGN)
     bankers = (Decimal("100.01") * 15 / 30).quantize(
         Decimal("0.01"), rounding=ROUND_HALF_EVEN
@@ -221,15 +228,15 @@ def test_the_amount_matches_the_subscriptions_actual_calendar_days_factor(
             covered=Interval(issue_at, end),
         )
         expected = Money.of(Decimal(total) * factor, NGN)
-        assert _amount_at(charge, issue_at, UTC_POLICY) == expected
+        assert _due(charge, issue_at, UTC_POLICY) == expected
 
 
 def test_the_days_are_those_of_the_actual_enclosing_period_never_a_fixed_30():
     last_day = _utc(2027, 2, 28, 10, 0), _utc(2027, 3, 31, 10, 0)
     feb = _charge("300.00", _utc(2027, 2, 1), _utc(2027, 3, 1))
     mar = _charge("300.00", _utc(2027, 3, 1), _utc(2027, 4, 1))
-    assert _amount_at(feb, last_day[0], UTC_POLICY) == Money.of("10.71", NGN)
-    assert _amount_at(mar, last_day[1], UTC_POLICY) == Money.of("9.68", NGN)
+    assert _due(feb, last_day[0], UTC_POLICY) == Money.of("10.71", NGN)
+    assert _due(mar, last_day[1], UTC_POLICY) == Money.of("9.68", NGN)
 
 
 def test_the_days_are_counted_in_the_billing_time_zone():
@@ -237,10 +244,10 @@ def test_the_days_are_counted_in_the_billing_time_zone():
     start, end = _utc(2027, 3, 31, 23, 0), _utc(2027, 4, 30, 23, 0)
     charge = _charge("300.00", start, end)
     paid = _utc(2027, 4, 30, 22, 30)  # 30 Apr 23:30 in Lagos: one local day left
-    assert _amount_at(charge, paid, LAGOS_POLICY) == Money.of("10.00", NGN)
+    assert _due(charge, paid, LAGOS_POLICY) == Money.of("10.00", NGN)
     # The same instants counted in UTC: the end falls on the payment's own date.
-    assert _amount_at(charge, paid, UTC_POLICY) is None
-    assert _amount_at(charge, _utc(2027, 4, 14, 23, 30), LAGOS_POLICY) == Money.of(
+    assert _due(charge, paid, UTC_POLICY) is None
+    assert _due(charge, _utc(2027, 4, 14, 23, 30), LAGOS_POLICY) == Money.of(
         "160.00", NGN
     )  # 15 Apr 00:30 Lagos: 16 of 30 local days
 
@@ -249,26 +256,26 @@ def test_a_charge_that_cannot_be_priced_has_no_amount():
     charge = _charge("300.00", *APRIL)
     inside = _utc(2027, 4, 15)
     off = FundedChargePolicyV1("p", proration="none")
-    assert _amount_at(charge, inside, off) is None
-    assert _amount_at(charge, APRIL[1], UTC_POLICY) is None  # elapsed
-    assert _amount_at(charge, _utc(2027, 3, 31), UTC_POLICY) is None  # not begun
+    assert _due(charge, inside, off) is None
+    assert _due(charge, APRIL[1], UTC_POLICY) is None  # elapsed
+    assert _due(charge, _utc(2027, 3, 31), UTC_POLICY) is None  # not begun
     # An unknown zone is refused when the policy is read (``_read_policy``); the
     # pure helper never prices against it.
     with pytest.raises(ValueError):
-        _amount_at(charge, inside, FundedChargePolicyV1("p", billing_timezone="Mars"))
+        _due(charge, inside, FundedChargePolicyV1("p", billing_timezone="Mars"))
     one_sided = _charge("300.00", APRIL[0], None)
-    assert _amount_at(one_sided, inside, UTC_POLICY) is None
+    assert _due(one_sided, inside, UTC_POLICY) is None
     reversed_ = _charge("300.00", APRIL[1], APRIL[0])
-    assert _amount_at(reversed_, inside, UTC_POLICY) is None
+    assert _due(reversed_, inside, UTC_POLICY) is None
     naive = _charge("300.00", datetime(2027, 4, 1), datetime(2027, 5, 1))
-    assert _amount_at(naive, inside, UTC_POLICY) is None
+    assert _due(naive, inside, UTC_POLICY) is None
 
 
 def test_proration_off_has_no_amount_for_a_partial_period():
     charge = _charge("300.00", *APRIL)
     off = FundedChargePolicyV1("p", proration="none")
-    assert _amount_at(charge, _utc(2027, 4, 15), off) is None
-    assert _amount_at(_charge("300.00"), _utc(2027, 4, 15), off) == charge.total
+    assert _due(charge, _utc(2027, 4, 15), off) is None
+    assert _due(_charge("300.00"), _utc(2027, 4, 15), off) == charge.total
 
 
 def test_nothing_left_to_bill_is_elapsed():

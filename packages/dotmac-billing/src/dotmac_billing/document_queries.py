@@ -20,16 +20,17 @@ from dotmac_kernel.money import Currency, Money, MoneyError
 from sqlalchemy import literal, literal_column, select, tuple_
 from sqlalchemy.orm import Session
 
+from dotmac_billing import credit_waits
 from dotmac_billing._document_facts import _decode
 from dotmac_billing._receivable_backing import resolve_receivable_backing
 from dotmac_billing.contracts import (
-    CollectionTiming,
     DueDateBasisStatus,
     DueDateBasisV1,
     FinancialState,
     ReceivableExposureV1,
     ServicePeriodEvidenceV1,
     WithholdingDischargeEffectV1,
+    checked_collection_timing,
 )
 from dotmac_billing.errors import BillingRuleViolation
 from dotmac_billing.opening_queries import _scoped, _table
@@ -117,6 +118,24 @@ def _seal_matches(exposure: ReceivableExposureV1) -> bool:
     return False
 
 
+def still_to_pay(db: Session, *, scope: Scope, document_id: UUID) -> Money:
+    """What a customer is asked for on one issued invoice: what is open, less
+    what a credit note still has to take off and less the tax they are expected
+    to keep back (that waits for their certificate). Every page, statement and
+    pay button says this figure and no other."""
+    owing = get_document_exposure(
+        db, scope=scope, document_id=document_id
+    ).collectible_receivable
+    if not isinstance(scope, TenantScope):
+        return owing
+    # the service imports this module
+    from dotmac_billing.service import withholding_waiting
+
+    waiting = credit_waits.waiting_amount(db, scope.tenant_id, document_id)
+    waiting += withholding_waiting(db, scope=scope, document_id=document_id)
+    return Money.of(max(owing.amount - waiting, Decimal(0)), owing.currency)
+
+
 def get_document_exposure(
     db: Session, *, scope: Scope, document_id: UUID
 ) -> ReceivableExposureV1 | ReceivableExposureV2:
@@ -202,7 +221,7 @@ def get_document_exposure(
                 billing_account_id=row["billing_account_id"],
                 subject_ref=row["subject_ref"],
                 service_ref=row["service_ref"],
-                collection_timing=cast(CollectionTiming, row["collection_timing"]),
+                collection_timing=checked_collection_timing(row["collection_timing"]),
                 source_version=row["source_version"],
                 posting_group_watermark=row["posting_group_watermark"],
                 source_authority=row["source_authority"],
@@ -737,6 +756,11 @@ def list_open_receivable_documents(
             last = OpenReceivableDocumentCursorV1(issued_at, document_id)
             exposure = get_document_exposure(db, scope=scope, document_id=document_id)
             money = exposure.collectible_receivable
+            if isinstance(scope, TenantScope):
+                # what waits to be credited is owed by nobody (`still_to_pay`)
+                waiting = credit_waits.waiting_amount(db, scope.tenant_id, document_id)
+                left = max(money.amount - waiting, Decimal(0))
+                money = Money.of(left, money.currency)
             if (
                 exposure.financial_state not in ("open", "partially_resolved")
                 or money.currency != currency

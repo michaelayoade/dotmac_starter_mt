@@ -1,5 +1,14 @@
 # Changelog — dotmac-service-orders
 
+## Unreleased (28 December 2026)
+
+- Retired: out of the composition of every app; its rights are out of the
+  standard rights pack. Source, tables and upgrade steps stay.
+
+## Customer accounts are asked of customers (unreleased, not tested)
+
+- Same rows as before; no table of customers is read here any more.
+
 ## 0.1.0a2 — unreleased
 
 - Add `service_location_ref` (`so_0002_service_location_ref`, additive; released

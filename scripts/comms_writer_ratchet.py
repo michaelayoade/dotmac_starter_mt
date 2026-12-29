@@ -130,6 +130,9 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, Final
 
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
+
 KINDS: Final = ("outbox_writer", "direct_smtp", "inline_copy")
 #: An exclusion hiding every kind must name one of these path segments.
 NON_RUNTIME_SEGMENTS: Final = frozenset(

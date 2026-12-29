@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import inspect
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from dotmac_kernel.namespaces import (
     MIGRATION_OWNER_LEDGER,
@@ -30,6 +32,9 @@ def test_manifest_and_tenant_plane_are_exact() -> None:
         "qualification_cases",
         "qualification_evidence",
         "qualification_decisions",
+        "coverage_areas",
+        "coverage_checks",
+        "building_requests",
     )
     for name in module.tables:
         table = models.metadata_table(name)
@@ -81,8 +86,28 @@ def test_service_is_flush_only_and_sibling_independent() -> None:
                 )
 
 
-def test_root_migration_is_a_forced_rls_lineage_and_passes_the_gate() -> None:
-    source = MIGRATION.read_text(encoding="utf-8")
+def _done_by_every_step() -> tuple[set[str], str]:
+    """The tables every step creates, and every statement every step runs: run
+    against a recorder, since a step may write its statements in a loop."""
+    tables: set[str] = set()
+    statements: list[str] = []
+    for path in sorted(MIGRATION.parent.glob("qu_*.py")):
+        spec = importlib.util.spec_from_file_location(path.stem, path)
+        step = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(step)
+        step.op = MagicMock()
+        if hasattr(step, "require_prerequisites"):
+            step.require_prerequisites = MagicMock()
+        step.upgrade()
+        tables |= {made.args[0] for made in step.op.create_table.call_args_list}
+        statements += [str(run.args[0]) for run in step.op.execute.call_args_list]
+    return tables, "\n".join(statements)
+
+
+def test_every_table_of_every_step_is_forced_rls_and_passes_the_gate() -> None:
+    tables, source = _done_by_every_step()
+    # nothing a step creates stays outside the manifest, and so outside the check
+    assert tables == set(module.tables)
     for table in module.tables:
         qualified = f"mod_qual.{table}"
         assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source

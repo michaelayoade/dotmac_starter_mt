@@ -1,0 +1,15 @@
+{
+  "result": {
+    "status": "ok",
+    "value": {
+      "kind": "ConfigExport",
+      "text": "[device-config]\n sysname lab-olt\n#\n[gpon-config]\n ont add 0 1 sn-auth \"4857544300000001\" omci ont-lineprofile-id 40\n#\nreturn\n"
+    }
+  },
+  "sent": [
+    "{command}\n",
+    "\n",
+    " "
+  ],
+  "final_state": "privileged"
+}

@@ -73,6 +73,13 @@ def rate_usage(
     ):
         raise Conflict("rating rule is not effective for the usage time")
     usage = _required(command.usage_reference, "usage reference")
+    try:
+        # once, at the door: the charge is made by the service's own id
+        service = str(UUID(_required(command.service_reference, "service reference")))
+    except ValueError:
+        raise Conflict(
+            "usage can only be rated for a service that can be charged"
+        ) from None
     duplicate = db.scalar(
         select(RatedUsageObligation.id).where(
             RatedUsageObligation.tenant_id == tenant_id,
@@ -88,7 +95,7 @@ def rate_usage(
     row = RatedUsageObligation(
         tenant_id=tenant_id,
         usage_reference=usage,
-        service_reference=_required(command.service_reference, "service reference"),
+        service_reference=service,
         rule_id=rule.id,
         quantity=command.quantity,
         unit_price=rule.unit_price,

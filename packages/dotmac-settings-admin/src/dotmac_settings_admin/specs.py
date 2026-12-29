@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import dotmac_kernel.display  # noqa: F401  (declares display.currency)
 from dotmac_kernel.settings_models import SettingDomain, SettingValueType
 from dotmac_kernel.settings_resolver import SettingSpec, register_specs
 
@@ -22,7 +23,6 @@ ORGANISATION_DOMAIN: Final = SettingDomain("organisation")
 
 #: Domains this module declares on its manifest.
 OWNED_DOMAINS: Final = (
-    str(SettingDomain.branding),
     str(SettingDomain.display),
     str(ORGANISATION_DOMAIN),
     str(ADMIN_DOMAIN),
@@ -90,18 +90,6 @@ def _text(key: str, label: str, description: str) -> SettingSpec[str]:
 
 SPECS: Final[list[SettingSpec[Any]]] = [
     SettingSpec(
-        domain=SettingDomain.branding,
-        key="ui_branding",
-        value_type=SettingValueType.json,
-        default={},
-        label="UI branding overrides (logo, colors, etc.)",
-        description=(
-            "Per-tenant overrides applied over the deployment brand. Edit these "
-            "on the Branding screen. Colours come from the allowlisted token "
-            "fields; tenant-supplied CSS is not accepted."
-        ),
-    ),
-    SettingSpec(
         domain=SettingDomain.display,
         key="timezone",
         value_type=SettingValueType.string,
@@ -117,18 +105,18 @@ SPECS: Final[list[SettingSpec[Any]]] = [
         domain=SettingDomain.display,
         key="date_format",
         value_type=SettingValueType.string,
-        default="%Y-%m-%d",
+        default="%d %b %Y",
         label="Date display format (strftime)",
-        description="strftime format for dates without a time, e.g. %Y-%m-%d.",
+        description="strftime format for dates without a time, e.g. %d %b %Y.",
         validator=_validate_strftime,
     ),
     SettingSpec(
         domain=SettingDomain.display,
         key="datetime_format",
         value_type=SettingValueType.string,
-        default="%Y-%m-%d %H:%M",
+        default="%d %b %Y %H:%M",
         label="Date+time display format (strftime)",
-        description="strftime format for dates with a time, e.g. %Y-%m-%d %H:%M.",
+        description="strftime format for dates with a time, e.g. %d %b %Y %H:%M.",
         validator=_validate_strftime,
     ),
     _text("legal_name", "Legal name", "The organisation's registered legal name."),

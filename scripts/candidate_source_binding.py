@@ -191,6 +191,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
+
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 FACILITIES: Final = REPO_ROOT / ".github" / "release-facilities.json"
 INVENTORIES: Final = REPO_ROOT / "docs" / "inventories"

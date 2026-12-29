@@ -30,6 +30,7 @@ from dotmac_content.contracts import (
     UpdateContentPlan,
 )
 from dotmac_content.lifecycle import (
+    TransitionError,
     check_item_transition,
     check_plan_transition,
     validate_plan_date_range,
@@ -157,10 +158,12 @@ def update_content_plan(
 ) -> ContentPlan:
     plan = _plan(db, _tenant(scope), plan_id)
     validate_plan_date_range(command.starts_on, command.ends_on)
-    check_plan_transition(plan.status, command.status)
+    # a plan's status changes by its declared actions and by no other road
+    if command.status != plan.status:
+        check_plan_transition(plan.status, command.status)
+        raise TransitionError("a content plan's status changes by its actions only")
     plan.name = _required_text(command.name, field="content plan name")
     plan.description = _optional_text(command.description)
-    plan.status = command.status
     plan.starts_on = command.starts_on
     plan.ends_on = command.ends_on
     db.flush()
@@ -226,10 +229,13 @@ def update_content_item(
     command: UpdateContentItem,
 ) -> ContentItem:
     item = _item(db, _tenant(scope), item_id)
-    check_item_transition(item.state, command.state)
+    # a post's status changes by its declared actions (Ready, Back to draft,
+    # Archive) and by no other road
+    if command.state != item.state:
+        check_item_transition(item.state, command.state)
+        raise TransitionError("a post's status changes by its actions only")
     item.title = _required_text(command.title, field="content item title")
     item.body = _required_text(command.body, field="content item body")
-    item.state = command.state
     item.planned_for = command.planned_for
     db.flush()
     return item

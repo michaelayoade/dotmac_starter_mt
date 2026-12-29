@@ -1,0 +1,7 @@
+{
+  "rows": {
+    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/comms/receipts.html::status-output:status": 1,
+    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/custom_fields/_table.html::badge-call:status_badge": 1,
+    "packages/dotmac-kernel/src/dotmac_kernel/templates/components/table_macros.html::status-output:status": 1
+  }
+}

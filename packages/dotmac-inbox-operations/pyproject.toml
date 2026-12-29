@@ -12,8 +12,16 @@ include = [
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a91"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-inbox = ">=0.1.0a1"
+dotmac-template-studio = ">=0.1.0a1"
 sqlalchemy = "^2.0"
+dotmac-people = { version = ">=0.1.0a1", optional = true }
+dotmac-workforce = { version = ">=0.1.0a1", optional = true }
+
+[tool.poetry.extras]
+inbox_operations_departments = ["dotmac-people"]
+workforce_inbox = ["dotmac-workforce"]
 
 [build-system]
 requires = ["poetry-core"]

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Final
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -23,7 +24,14 @@ from sqlalchemy.orm import Session
 DISPATCHER_FORBIDDEN_TABLES = (
     "mod_timers.timers",
     "mod_timers.job_states",
+    "mod_timers.task_runs",
+    "mod_timers.task_schedules",
     "public.outbox_events",
+)
+#: What the platform's work is kept in (``dt_0008_platform_runs``).
+PLATFORM_RUN_TABLES = (
+    "mod_timers.platform_task_runs",
+    "mod_timers.platform_job_states",
 )
 #: The typed claim the dispatcher must be able to execute (kernel 0035/0036).
 TYPED_CLAIM_SIGNATURE = (
@@ -168,4 +176,89 @@ def verify_role_split(
     return tenant, dispatcher
 
 
-__all__ = ["RoleFacts", "RoleSplitError", "read_role", "verify_role_split"]
+PLATFORM_TYPED_CLAIM_SIGNATURE: Final[str] = (
+    "public.claim_platform_outbox_batch_by_type(text, integer, integer, text[])"
+)
+
+
+def verify_platform_split(
+    *,
+    platform_factory: Callable[[], Session],
+    dispatcher_factory: Callable[[], Session],
+    tenant_factory: Callable[[], Session],
+) -> None:
+    """The platform's pair: a dispatcher that can claim and read nothing, and a
+    handler role that is not the organisations' login."""
+    platform = read_role(platform_factory)
+    dispatcher = read_role(dispatcher_factory)
+    tenant = read_role(tenant_factory)
+    problems: list[str] = []
+    if len({platform.name, dispatcher.name, tenant.name}) != 3:
+        problems.append("the platform, its dispatcher and the tenant role must differ")
+    for role in (platform, dispatcher):
+        if role.superuser or role.bypass_rls:
+            problems.append(f"the role {role.name!r} is superuser or BYPASSRLS")
+    for table in (
+        *DISPATCHER_FORBIDDEN_TABLES,
+        "public.platform_outbox_events",
+        *PLATFORM_RUN_TABLES,
+    ):
+        try:
+            granted = _scalar(
+                dispatcher_factory,
+                "SELECT pg_catalog.has_table_privilege(current_user, :t, 'SELECT')",
+                t=table,
+            )
+        except DBAPIError:
+            continue
+        if granted:
+            problems.append(f"the platform dispatcher can read {table}")
+    for table in PLATFORM_RUN_TABLES:
+        try:
+            usable = _scalar(
+                platform_factory,
+                "SELECT bool_and(pg_catalog.has_table_privilege("
+                "current_user, :t, wanted)) FROM unnest("
+                "ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']) AS wanted",
+                t=table,
+            )
+        except DBAPIError:
+            usable = False
+        if not usable:
+            problems.append(
+                f"the platform has no usable {table}: choose the platform plane "
+                "before the module's first migration"
+            )
+    try:
+        can_claim = bool(
+            _scalar(
+                dispatcher_factory,
+                "SELECT pg_catalog.has_function_privilege("
+                "current_user, :sig, 'EXECUTE')",
+                sig=PLATFORM_TYPED_CLAIM_SIGNATURE,
+            )
+        )
+    except DBAPIError:
+        can_claim = False
+    if not can_claim:
+        problems.append(
+            "the platform dispatcher cannot EXECUTE the typed platform claim "
+            "(kernel migration 0045)"
+        )
+    if _scalar(platform_factory, "SELECT current_database()") != _scalar(
+        tenant_factory, "SELECT current_database()"
+    ) or _scalar(dispatcher_factory, "SELECT current_database()") != _scalar(
+        tenant_factory, "SELECT current_database()"
+    ):
+        problems.append("the platform DSNs name a different database")
+    if problems:
+        raise RoleSplitError("; ".join(problems))
+
+
+__all__ = [
+    "verify_platform_split",
+    "RoleFacts",
+    "RoleSplitError",
+    "read_role",
+    "verify_role_split",
+]

@@ -342,7 +342,6 @@ def _seed_a2_determination_set(admin_url: str) -> uuid.UUID:
 def test_published_a1_rows_upgrade_without_rewrite(
     database: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import app.migration_bindings as assembly_bindings
     from alembic import command
 
     _, admin_url, app_url = database
@@ -356,11 +355,6 @@ def test_published_a1_rows_upgrade_without_rewrite(
         )
     )
     monkeypatch.setenv("MIGRATION_DATABASE_URL", admin_url)
-    monkeypatch.setattr(
-        assembly_bindings,
-        "ASSEMBLY_PREREQUISITE_BINDINGS",
-        tuple(assembly_bindings.ASSEMBLY_PREREQUISITE_BINDINGS),
-    )
 
     command.upgrade(_config(historical), "heads")
     tenant_id, jurisdiction_id, code_id, rule_id, determination_id = _seed_a1_evidence(
@@ -535,7 +529,6 @@ def test_published_a1_rows_upgrade_without_rewrite(
 def test_published_a2_sets_remain_unsealed_and_new_rows_require_the_rv1_seal(
     database: tuple[str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import app.migration_bindings as assembly_bindings
     from alembic import command
 
     _, admin_url, app_url = database
@@ -553,11 +546,6 @@ def test_published_a2_sets_remain_unsealed_and_new_rows_require_the_rv1_seal(
             )
         )
     monkeypatch.setenv("MIGRATION_DATABASE_URL", admin_url)
-    monkeypatch.setattr(
-        assembly_bindings,
-        "ASSEMBLY_PREREQUISITE_BINDINGS",
-        tuple(assembly_bindings.ASSEMBLY_PREREQUISITE_BINDINGS),
-    )
 
     command.upgrade(_config(historical), "heads")
     determination_set_id = _seed_a2_determination_set(admin_url)

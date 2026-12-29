@@ -1,0 +1,45 @@
+schema_version = 1
+package = "dotmac-performance"
+classification = "optional-module"
+status = "audit-complete"
+source_mode = "product-first"
+owner = "Staff goals, appraisals, improvement plans, scorecards and meeting reports"
+contract = "Keep a company's performance lists and each person's goals with added-only measured values; run appraisal rounds in which the employee and the manager judge and totals are weighted sums; keep improvement plans, scorecards and weekly meeting reports. NOT pay, contract, access, ranking, AI judgement, or the government way of appraisal."
+
+source_repositories = ["dotmac_erp", "dotmac_sub", "dotmac_starter_mt"]
+source_revisions = ["dotmac_erp:263799e9c75813e1fbe13d75b7d92c212ef60bad", "dotmac_sub:c7707880232c9298ef89c24a1aea66d35bd3a1e6"]
+
+source_paths = [
+  "dotmac_erp:app/services/people/perf",
+  "dotmac_erp:app/web/people/perf.py",
+]
+preserved_tests = [
+  "dotmac_starter_mt:tests/unit/test_performance_goals.py",
+  "dotmac_starter_mt:tests/unit/test_performance_appraisals.py",
+  "dotmac_starter_mt:tests/unit/test_performance_plans.py",
+  "dotmac_starter_mt:tests/unit/test_performance_meetings.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_erp"]
+inventory_evidence = [
+  "ERP has the pages and services in app/web/people/perf and app/services/people/perf; their government way (contracts, committees, appeals, institutional results) is not built here.",
+  "Sub has no staff appraisal; its technician scorecard is worked out from customer ratings and stores nothing.",
+]
+first_cutover = "ERP's staff goals and appraisals, once ERP composes the module."
+shadow_and_drift = "None planned: real records are compared before an ERP page is removed."
+local_copy_retirement = "ERP's performance pages and services for what this module does go when ERP adopts it; the government way is not replaced by it."
+next_action = "ERP composes the module; not released and not tested."
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "263799e9c75813e1fbe13d75b7d92c212ef60bad"
+evidence_paths = ["app/services/people/perf", "app/web/people/perf.py"]
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "c7707880232c9298ef89c24a1aea66d35bd3a1e6"
+evidence_paths = ["app/services/technician_satisfaction.py"]

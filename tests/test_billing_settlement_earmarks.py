@@ -19,12 +19,14 @@ from dotmac_billing import (
     ReleaseEarmarkV1,
     ReverseEarmarkReleaseV1,
     SettlementEarmarkTargetV1,
-    correct_settlement_earmark,
-    earmark_settlement,
     get_confirmed_settlement,
     get_funding_availability,
     models,
     service,
+)
+from dotmac_billing.earmarks import (
+    correct_settlement_earmark,
+    earmark_settlement,
 )
 from dotmac_billing.commands import (
     AllocationCommand,
@@ -873,7 +875,7 @@ def test_multi_claim_inverse_requires_exact_claim_set_and_one_account(scratch, p
 
 
 @pytest.mark.parametrize("plane", ["tenant", "platform"])
-def test_qualified_held_first_refund_retains_released_capacity_and_never_goes_negative(
+def test_qualified_refund_takes_free_money_first_and_held_never_goes_negative(
     scratch, plane
 ):
     scope, url, offered, claim, _ = _seed(scratch, plane, targets=False)
@@ -893,8 +895,8 @@ def test_qualified_held_first_refund_retains_released_capacity_and_never_goes_ne
             RefundCommand(offered.settlement_id, b._money("60"), b.NOW, str(uuid4())),
         )
         first = _availability(db, scope, offered)
-        assert first.posted == b._money("180") and first.held == b._money("60")
-        assert first.unrestricted == b._money("120")
+        assert first.posted == b._money("180") and first.held == b._money("120")
+        assert first.unrestricted == b._money("60")
         _correct(
             db,
             scope,
@@ -902,8 +904,8 @@ def test_qualified_held_first_refund_retains_released_capacity_and_never_goes_ne
             RefundCommand(offered.settlement_id, b._money("80"), b.NOW, str(uuid4())),
         )
         second = _availability(db, scope, offered)
-        assert second.posted == b._money("100") and second.held == b._money("0")
-        assert second.unrestricted == b._money("100")
+        assert second.posted == b._money("100") and second.held == b._money("100")
+        assert second.unrestricted == b._money("0")
         _correct(
             db,
             scope,
@@ -911,8 +913,8 @@ def test_qualified_held_first_refund_retains_released_capacity_and_never_goes_ne
             RefundCommand(offered.settlement_id, b._money("20"), b.NOW, str(uuid4())),
         )
         final = _availability(db, scope, offered)
-        assert final.posted == final.unrestricted == b._money("80")
-        assert final.held == b._money("0")
+        assert final.posted == final.held == b._money("80")
+        assert final.unrestricted == b._money("0")
         assert earmark_settlement(db, scope=scope, command=offered) == claim
 
 

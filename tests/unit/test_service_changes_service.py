@@ -6,6 +6,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
+import dotmac_customers.models  # noqa: F401  the table a request points to
 import pytest
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.models import Tenant
@@ -43,7 +44,12 @@ NOW = datetime(2026, 8, 22, tzinfo=UTC)
 def db() -> Iterator[Session]:
     engine = create_engine(
         "sqlite:///:memory:",
-        execution_options={"schema_translate_map": {"mod_servicechanges": None}},
+        execution_options={
+            "schema_translate_map": {
+                "mod_servicechanges": None,
+                "mod_customers": None,
+            }
+        },
     )
     Tenant.__table__.create(engine)
     for name in TENANT_TABLES:

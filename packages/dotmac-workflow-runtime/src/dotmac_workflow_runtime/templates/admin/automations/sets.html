@@ -1,0 +1,59 @@
+{# Ready-made sets. Context: sets, fields (set/step to the effect's boxes),
+   manage, problem, people. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/notice_banner.html" import notice_banner %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, textarea_field, select_field, form_actions %}
+
+{% block admin_content %}
+{% call page_frame("Ready-made sets", back_href=surface_url('list')) %}
+{% if problem %}<div role="alert">{{ notice_banner(title=problem) }}</div>{% endif %}
+{% for one in sets %}
+<section>
+  <h2>{{ one.delivered.label }}</h2>
+  {% if one.since %}
+  <dl>
+    <dt>Switched on by</dt><dd>{{ one.owner }}</dd>
+    <dt>Since</dt><dd>{{ one.since.strftime('%Y-%m-%d') }}</dd>
+    <dt>It may</dt><dd><ul>{% for right in one.rights %}<li>{{ right }}</li>{% endfor %}</ul></dd>
+  </dl>
+  {% if manage %}
+  <form class="dmui-form" method="post" action="{{ surface_url('take_over', set_code=one.delivered.code) }}">
+    {{ csrf_field(csrf_token) }}
+    {{ form_actions("Take over") }}
+  </form>
+  {% endif %}
+  {% endif %}
+  {% for state in one.steps %}
+  <fieldset class="dmui-field">
+    <legend class="dmui-field__label">{{ state.step.label }} ({{ state.state }}{% if state.newer %}, a newer version is there{% endif %})</legend>
+    {% if state.why %}<p>{{ state.why }}</p>{% endif %}
+    {% if state.rule %}<p><a class="dmui-entity-link" href="{{ surface_url('runs', rule_id=state.rule.id) }}">Runs</a>
+      {% if manage %}<a class="dmui-entity-link" href="{{ surface_url('edit', rule_id=state.rule.id) }}">Settings</a>{% endif %}</p>{% endif %}
+    {% if manage and (state.rule or state.state != "left out") %}
+    <form class="dmui-form" method="post" action="{{ surface_url('step', set_code=one.delivered.code, step_code=state.step.code) }}">
+      {{ csrf_field(csrf_token) }}
+      {% if state.rule and state.rule.enabled %}
+      <input type="hidden" name="on" value="">
+      {{ form_actions("Switch off") }}
+      {% else %}
+      <input type="hidden" name="on" value="1">
+      {% if not state.rule %}
+        {% set defaults = dict(state.step.values) %}
+        {% for field in fields.get(one.delivered.code ~ "/" ~ state.step.code, []) %}
+          {% if field.kind == "person" %}{{ select_field(field.name, field.label, people, defaults.get(field.name, ""), blank_label="", required=field.required) }}
+          {% elif field.kind == "long" %}{{ textarea_field(field.name, field.label, defaults.get(field.name, ""), required=field.required) }}
+          {% else %}{{ text_field(field.name, field.label, defaults.get(field.name, ""), required=field.required) }}{% endif %}
+        {% endfor %}
+        {% if state.step.event == "date" %}{{ text_field("offset_days", "Days after the date", state.step.offset_days, kind="number") }}{% endif %}
+      {% endif %}
+      {{ form_actions("Switch on") }}
+      {% endif %}
+    </form>
+    {% endif %}
+  </fieldset>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endcall %}
+{% endblock %}

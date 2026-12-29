@@ -53,9 +53,13 @@ import argparse
 import ast
 import datetime
 import json
+import os
 import pathlib
 import subprocess
 import sys
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[1]
 REGISTRY = PROJECT_ROOT / "docs" / "inventories" / "fleet-fact-registry.json"

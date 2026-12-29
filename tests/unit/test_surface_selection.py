@@ -15,7 +15,8 @@ from dotmac_kernel import (
     create_app,
 )
 from dotmac_kernel.api_documentation import api_documentation_policy
-from dotmac_kernel.web_surfaces import WebSurfaceError
+from dotmac_kernel.effective_routes import iter_effective_routes
+from dotmac_kernel.web_surfaces import RouteCompositionError, WebSurfaceError
 from fastapi import APIRouter
 from fastapi.routing import APIRoute
 
@@ -67,7 +68,11 @@ def _spec(module: ModuleManifest, **kwargs: object) -> ProductAssemblySpec:
 
 
 def _paths(app: object) -> set[str]:
-    return {r.path for r in app.routes if isinstance(r, APIRoute)}  # type: ignore[attr-defined]
+    return {
+        r.path
+        for r in iter_effective_routes(app.routes)
+        if isinstance(r.original, APIRoute)
+    }
 
 
 def test_no_selection_keeps_pre_selection_behaviour() -> None:
@@ -227,7 +232,7 @@ def test_empty_v2_route_path_is_refused() -> None:
         routers=(router,),
         supported_ui_contract_versions=frozenset({1}),
     )
-    with pytest.raises(Exception, match="empty path"):
+    with pytest.raises(RouteCompositionError, match="empty path"):
         create_app(_spec(_module(surface), surface_selection=SELECT_ALL))
 
 
@@ -258,7 +263,7 @@ def test_surface_route_under_a_reserved_root_is_refused() -> None:
             ),
             surface_selection=SELECT_ALL,
         )
-        with pytest.raises(Exception, match="reserved|mounted twice"):
+        with pytest.raises(ValueError, match="reserved|mounted twice"):
             create_app(spec)
 
 
@@ -283,13 +288,13 @@ def test_api_route_twin_of_a_surface_route_is_refused() -> None:
         ),
         surface_selection=SELECT_ALL,
     )
-    with pytest.raises(Exception, match="mounted twice|claimed by"):
+    with pytest.raises(ValueError, match="mounted twice|claimed by"):
         create_app(spec)
 
 
 def test_a_v2_surface_cannot_be_called_legacy() -> None:
     surface = _surface("legacy")
-    with pytest.raises(Exception, match="reserved"):
+    with pytest.raises(WebSurfaceError, match="reserved"):
         create_app(_spec(_module(surface), surface_selection=SELECT_ALL))
 
 

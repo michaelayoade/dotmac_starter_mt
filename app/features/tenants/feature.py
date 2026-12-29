@@ -3,6 +3,7 @@ from dotmac_kernel.features import FeatureManifest
 from app.features.tenants.router import router
 
 feature = FeatureManifest(
+    stays_on="the organisation itself and its sign-in",
     name="tenants",
     routers=[router],
     # Written by `service.provision_tenant` — the platform-initiated tenant

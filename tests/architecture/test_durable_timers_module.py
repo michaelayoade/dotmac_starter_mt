@@ -10,6 +10,7 @@ from dataclasses import fields
 from pathlib import Path
 
 import dotmac_durable_timers
+import pytest
 from dotmac_durable_timers import models, service
 from dotmac_durable_timers.manifest import module
 from dotmac_kernel.namespaces import (
@@ -36,6 +37,49 @@ DEFINER_PIN_MIGRATION = MODULE_ROOT / "migrations/versions/dt_0004_definer_pg_te
 #  - probe.py is the health-probe command, which compares file ages to now.
 COMMIT_ALLOWED = frozenset({"dispatch.py"})
 CLOCK_ALLOWED = frozenset({"run.py", "runtime.py", "probe.py"})
+
+# Due work is claimed in one place (ADR-0030 4a, amended 2026-12-22): only the
+# functions below may lock a row and skip the locked ones.
+LOCK_SKIP_FILE = "execution.py"
+# yield_turn claims nothing: it moves wake-ups back and leaves held ones.
+LOCK_SKIP_FUNCTIONS = frozenset(
+    {"start_run", "renew_runs", "recover_expired", "yield_turn"}
+)
+
+
+def _lock_skip_problems(files: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for name, source in files.items():
+        if name != LOCK_SKIP_FILE:
+            if "skip_locked" in source or "SKIP LOCKED" in source:
+                problems.append(f"{name}: locks and skips")
+            continue
+        if "SKIP LOCKED" in source:
+            problems.append(f"{name}: raw SKIP LOCKED")
+        tree = ast.parse(source)
+        allowed: set[int] = set()
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in LOCK_SKIP_FUNCTIONS:
+                allowed.update(id(child) for child in ast.walk(node))
+        for node in ast.walk(tree):
+            named = (
+                isinstance(node, ast.keyword)
+                and node.arg == "skip_locked"
+                or isinstance(node, ast.Name)
+                and node.id == "skip_locked"
+                or isinstance(node, ast.Constant)
+                and node.value == "skip_locked"
+            )
+            if named and id(node) not in allowed:
+                problems.append(f"{name}: skip_locked outside {LOCK_SKIP_FUNCTIONS}")
+    return problems
+
+
+def _module_files() -> dict[str, str]:
+    return {
+        path.relative_to(MODULE_ROOT).as_posix(): path.read_text(encoding="utf-8")
+        for path in sorted(MODULE_ROOT.rglob("*.py"))
+    }
 
 
 def _module_source(exclude: frozenset[str] = frozenset()) -> str:
@@ -83,6 +127,7 @@ def test_manifest_declares_both_selectable_planes_and_the_relay_prerequisite() -
         "module_database_roles.v1",
         "outbox_relay.v1",
         "outbox_typed_claim.v1",
+        "outbox_kept_families.v1",
     )
     assert module.tenant_requires == (
         "tenant_scope_catalog.v1",
@@ -124,6 +169,8 @@ def test_migrations_declare_exactly_the_manifest_prerequisites() -> None:
             JOB_STATES_MIGRATION,
             TYPED_CLAIM_MIGRATION,
             DEFINER_PIN_MIGRATION,
+            MODULE_ROOT / "migrations/versions/dt_0005_tasks.py",
+            MODULE_ROOT / "migrations/versions/dt_0008_platform_runs.py",
         )
     ]
 
@@ -158,10 +205,8 @@ def test_module_has_no_clock_due_scan_claim_loop_or_transaction_authority() -> N
     assert _clock_reads(_module_source(CLOCK_ALLOWED)) == set()
     assert _module_source(CLOCK_ALLOWED) != _module_source()
     source = _module_source(COMMIT_ALLOWED)
+    assert _lock_skip_problems(_module_files()) == []
     for forbidden in (
-        "claim_platform_outbox_batch",
-        "SKIP LOCKED",
-        "skip_locked",
         "SessionLocal(",
         "sessionmaker(",
         ".commit(",
@@ -172,9 +217,6 @@ def test_module_has_no_clock_due_scan_claim_loop_or_transaction_authority() -> N
     # session, and the entrypoint never builds one directly either (it goes
     # through the kernel's DatabaseRuntime).
     for forbidden in (
-        "claim_platform_outbox_batch",
-        "SKIP LOCKED",
-        "skip_locked",
         "SessionLocal(",
         "sessionmaker(",
         "create_engine(",
@@ -188,6 +230,10 @@ def test_module_has_no_clock_due_scan_claim_loop_or_transaction_authority() -> N
     # The all-types kernel claim by name (the typed `claim_outbox_batch_by_type`
     # is the one legal spelling, and the boot role check must name it).
     assert not re.search(r"claim_outbox_batch(?!_by_type)", _module_source())
+    assert not re.search(
+        r"claim_platform_(outbox_)?batch(?!_by_type)",
+        _module_source(COMMIT_ALLOWED),
+    )
     # The attribute form (`worker.run_forever(...)`) is caught too. The runner's
     # own `JobRunner.run_forever` is the one legal receiver (`runner`).
     for node in ast.walk(ast.parse(_module_source())):
@@ -209,6 +255,22 @@ def test_module_has_no_clock_due_scan_claim_loop_or_transaction_authority() -> N
         ):
             names = {alias.name for alias in node.names}
             assert not names & {"run_once", "run_forever", "claim_batch"}, names
+
+
+@pytest.mark.parametrize(
+    ("name", "planted"),
+    (
+        ("supervisor.py", "def take(q):\n    q.with_for_update(skip_locked=True)\n"),
+        ("dispatch.py", 'SQL = "SELECT 1 FOR UPDATE SKIP LOCKED"\n'),
+        ("execution.py", "def other(q):\n    q.with_for_update(skip_locked=True)\n"),
+        ("execution.py", "q.with_for_update(skip_locked=True)\n"),
+        ("execution.py", 'def start_run():\n    "FOR UPDATE SKIP LOCKED"\n'),
+    ),
+)
+def test_the_claim_place_guard_catches_a_planted_case(name: str, planted: str) -> None:
+    assert _lock_skip_problems({name: planted})
+    inside = "def start_run(q):\n    q.with_for_update(skip_locked=True)\n"
+    assert _lock_skip_problems({"execution.py": inside}) == []
 
 
 def test_clock_guard_has_a_sensitivity_proof() -> None:

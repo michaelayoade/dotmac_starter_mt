@@ -1,0 +1,15 @@
+{# Confirm a permanent removal. Context: entry_id, label, count. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import form_actions %}
+{% from "dotmac_ui/components/notice_banner.html" import notice_banner %}
+
+{% block admin_content %}
+{% call page_frame("Remove now") %}
+{{ notice_banner(title=label ~ ": " ~ count ~ " item(s) removed for good") }}
+<form class="dmui-form" method="post" action="{{ surface_url('remove', entry_id=entry_id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ form_actions("Remove now", cancel_href=surface_url('list')) }}
+</form>
+{% endcall %}
+{% endblock %}

@@ -7,7 +7,8 @@ submission/decision transitions, and derived reimbursement eligibility.
 It does not own Party/employee identity, approval quorum, stored bytes,
 numbering, work orders/projects, advances/cards, GL accounts, journals, bank
 details or payment initiation. Receipt rows reference an
-opaque file UUID. Approval transitions carry an opaque decision reference.
+opaque file UUID. A claim is decided only through its `dotmac-approvals` process; a request's
+approval transition carries an opaque decision reference.
 An eligible claim is ready to be presented to Finance; it is not evidence of
 payment.
 
@@ -17,6 +18,15 @@ and never commit or roll back. Draft revisions replace the complete request or
 claim line snapshot through that same service owner; submitted lines cannot be
 edited. See `EXTRACTION.toml`, ADR-0047 and
 `docs/inventories/expenses-sources.md` for the product-first boundary.
+
+## Stored receipts
+
+`attach_stored_receipt` takes a `dotmac-files` file id and records its use of
+that file in the same transaction. An application that installs Expenses
+installs Files and runs its migrations. Both attach functions take the
+authenticated person as `actor_party_id`: only the claimant may attach, and only
+a file they uploaded. Attaching for a claimant is refused, because no permission
+for it is declared yet.
 
 ## 0.1.0a2: the claim liability
 

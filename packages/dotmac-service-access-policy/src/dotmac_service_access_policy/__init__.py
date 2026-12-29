@@ -1,25 +1,23 @@
 """Per-service desired access policy."""
 
 from dotmac_service_access_policy.contracts import (
+    AccessDecision,
     AccessInputDecision,
     AccessSignal,
     DesiredAccess,
-    RecordAccessInput,
+    OpenCause,
     RecordAccessInputV2,
     ResolveDesiredAccess,
 )
 from dotmac_service_access_policy.manifest import module
 from dotmac_service_access_policy.migrations import versions_dir
-from dotmac_service_access_policy.models import (
-    DesiredAccessDecision,
-    ServiceAccessInput,
-)
+from dotmac_service_access_policy.models import PlanPolicyLink
 from dotmac_service_access_policy.service import (
-    AccessInputRefused,
-    RecordAccessResultV2,
-    record_access_input,
-    record_access_input_v2,
+    AccessCauses,
+    bind_causes,
+    decide,
     resolve_desired_access,
+    signal_of,
 )
 from dotmac_service_access_policy.versioning import (
     StoredAccessStamp,
@@ -27,25 +25,25 @@ from dotmac_service_access_policy.versioning import (
     decide_unversioned_write,
 )
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a4"
 __all__ = [
+    "AccessCauses",
+    "AccessDecision",
     "AccessInputDecision",
-    "AccessInputRefused",
     "AccessSignal",
     "DesiredAccess",
-    "DesiredAccessDecision",
-    "RecordAccessInput",
+    "OpenCause",
+    "PlanPolicyLink",
     "RecordAccessInputV2",
-    "RecordAccessResultV2",
     "ResolveDesiredAccess",
-    "ServiceAccessInput",
     "StoredAccessStamp",
     "__version__",
+    "bind_causes",
+    "decide",
     "decide_access_input",
     "decide_unversioned_write",
     "module",
-    "record_access_input",
-    "record_access_input_v2",
     "resolve_desired_access",
+    "signal_of",
     "versions_dir",
 ]

@@ -22,10 +22,12 @@ import os
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date
 from pathlib import Path
 from threading import Barrier, Event, Thread
 
 import pytest
+from dotmac_approvals import ContentChanged, Shown, module
 from dotmac_approvals.contracts import (
     Actor,
     ApprovalEvent,
@@ -35,14 +37,44 @@ from dotmac_approvals.contracts import (
     ApprovalState,
     ApproverKind,
     DecisionAction,
+    NotEligible,
     PolicyRevision,
+    RequestNotPending,
     WithdrawalReferenceConflict,
 )
-from dotmac_approvals.outbox import withdraw_platform_approval
+from dotmac_approvals.delegations import create_delegation, revoke_delegation
+from dotmac_approvals.outbox import (
+    withdraw_platform_approval,
+    withdraw_tenant_approval,
+)
+from dotmac_approvals.process_contracts import (
+    Definition,
+    ProcessDeclaration,
+    ProcessSettings,
+    RunRefused,
+    RunState,
+    Step,
+    StepKind,
+    Who,
+    WhoKind,
+)
+from dotmac_approvals.processes import (
+    cancel_run,
+    get_run,
+    publish_definition,
+    reassign_step,
+    record_vote,
+    save_draft,
+    set_settings,
+    start_run,
+    take_clearance,
+)
 from dotmac_approvals.service import (
+    cancel_tenant_request,
     get_platform_request,
     get_tenant_request,
     hold_platform_approval,
+    hold_tenant_approval,
     publish_platform_policy_version,
     publish_tenant_policy_version,
     record_platform_decision,
@@ -50,6 +82,8 @@ from dotmac_approvals.service import (
     request_platform_approval,
     request_tenant_approval,
 )
+from dotmac_kernel import audit_actions, source_applications
+from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
@@ -70,6 +104,12 @@ TENANT_TABLES = (
     "approval_requests",
     "approval_decisions",
     "approval_withdrawals",
+    "approval_delegations",
+    "process_settings",
+    "process_definitions",
+    "process_runs",
+    "process_run_steps",
+    "authority_limits",
 )
 PLATFORM_TABLES = (
     "platform_approval_policies",
@@ -94,6 +134,15 @@ def _url_for(base_url: str, dbname: str, *, user: str | None = None) -> str:
         host = userhost.rpartition("@")[2]
         scheme_userhost = f"{scheme}://{user}@{host}"
     return f"{scheme_userhost}/{dbname}"
+
+
+@pytest.fixture(autouse=True)
+def _audit_registry_put_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests here install a registry of this module alone. It is process-wide, so
+    whatever was installed is put back, also when the test fails."""
+    monkeypatch.setattr(
+        audit_actions, "_active_registry", audit_actions._active_registry
+    )
 
 
 @pytest.fixture
@@ -348,7 +397,10 @@ def test_every_tenant_table_has_forced_rls_and_a_tenant_policy(
                     for row in conn.execute(
                         text(
                             "SELECT policyname FROM pg_policies "
-                            "WHERE schemaname = 'mod_approvals' AND tablename = :t"
+                            "WHERE schemaname = 'mod_approvals' AND tablename = :t "
+                            # Restrictive policies only narrow; they are proven
+                            # by attempting the change.
+                            "AND permissive = 'PERMISSIVE'"
                         ),
                         {"t": table},
                     )
@@ -1243,6 +1295,71 @@ def test_empty_withdrawal_downgrade_can_reupgrade_exact_selection(
         engine.dispose()
 
 
+def test_a_host_clock_ahead_of_the_database_does_not_break_a_withdrawal(
+    migrated_scratch: tuple[str, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`effective_at` is the database's clock, so `completed_at` must be too:
+    the check `effective_at >= approved_at` compares the two."""
+    from datetime import datetime, timedelta
+
+    from dotmac_approvals import processes, service
+
+    class Ahead(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + timedelta(hours=1)
+
+    monkeypatch.setattr(service, "datetime", Ahead)
+    monkeypatch.setattr(processes, "datetime", Ahead)
+    _, _, platform_url = migrated_scratch
+    engine = create_engine(platform_url)
+    approver = uuid.uuid4()
+    revision = PolicyRevision(
+        policy_code="fleet.clock",
+        version=1,
+        levels=(
+            ApprovalLevel(
+                sequence=1,
+                approver_kind=ApproverKind.USER,
+                approver_id=str(approver),
+                quorum=1,
+            ),
+        ),
+    )
+    try:
+        with Session(engine) as db, db.begin():
+            publish_platform_policy_version(db, revision=revision)
+            request_id = request_platform_approval(
+                db,
+                policy_code="fleet.clock",
+                policy_version=1,
+                subject_type="fleet.clock",
+                subject_id="plan-clock",
+                content_digest=DIGEST,
+                requested_by=uuid.uuid4(),
+                idempotency_key="plan-clock",
+            ).request_id
+            record_platform_decision(
+                db,
+                request_id=request_id,
+                actor=Actor(actor_id=approver),
+                action=DecisionAction.APPROVE,
+                content_digest=DIGEST,
+            )
+        with Session(engine) as db, db.begin():
+            withdraw_platform_approval(
+                db,
+                request_id=request_id,
+                actor=Actor(actor_id=approver),
+                authority_ref="board",
+                reason="changed",
+                external_ref="clock-1",
+            )
+    finally:
+        engine.dispose()
+
+
 def test_competing_platform_withdrawals_have_one_durable_winner(
     migrated_scratch: tuple[str, str, str],
 ) -> None:
@@ -1480,9 +1597,9 @@ def test_no_foreign_key_crosses_the_planes_in_the_live_catalog(
                 continue
             source_is_platform = source in PLATFORM_TABLES
             target_is_platform = target in PLATFORM_TABLES
-            assert (
-                source_is_platform == target_is_platform
-            ), f"{source} -> {target} crosses the tenant/platform boundary"
+            assert source_is_platform == target_is_platform, (
+                f"{source} -> {target} crosses the tenant/platform boundary"
+            )
     finally:
         engine.dispose()
 
@@ -1710,7 +1827,7 @@ def test_the_declared_database_catalog_matches_the_live_migrated_schema(
         distribution_version=dotmac_approvals.__version__,
         composed_lineage_head=ComposedDatabaseLineageHeadV1(
             DatabaseCatalogOwnerV1(DatabaseCatalogOwnerKind.MODULE, module.code),
-            "ap_0004_definer_pg_temp",
+            "ap_0008_role_rights",
         ),
     )
     engine = create_engine(admin_url)
@@ -1956,3 +2073,883 @@ def test_the_online_role_can_take_the_share_lock(
             assert locks >= 1
     finally:
         engine.dispose()
+
+
+# ── Two connections: the request (or run) row is locked before every change ──
+#
+# Each test leaves the first transaction open while a second one tries the
+# competing change. Without the row lock the second does not wait, cannot see
+# the first one's vote, and the outcome below is wrong.
+
+
+@contextlib.contextmanager
+def _tenant_session(engine, tenant_id: uuid.UUID) -> Iterator[Session]:
+    with Session(engine) as db, db.begin():
+        db.execute(
+            text("SELECT set_config('app.current_tenant', :t, true)"),
+            {"t": str(tenant_id)},
+        )
+        yield db
+
+
+def _second_while_first_is_open(first, second) -> list[object]:
+    """Run `second` on a thread while `first`'s transaction is still open."""
+    results: list[object] = []
+
+    def run() -> None:
+        try:
+            results.append(second())
+        except Exception as exc:
+            results.append(exc)
+
+    with first():
+        thread = Thread(target=run)
+        thread.start()
+        thread.join(timeout=2)
+        assert thread.is_alive(), f"the second change did not wait: {results}"
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    return results
+
+
+def _two_vote_tenant_request(engine, tenant_id, approvers) -> uuid.UUID:
+    role = uuid.uuid4()
+    with _tenant_session(engine, tenant_id) as db:
+        publish_tenant_policy_version(
+            db,
+            tenant_id=tenant_id,
+            revision=PolicyRevision(
+                policy_code="two.votes",
+                version=1,
+                levels=(
+                    ApprovalLevel(
+                        sequence=1,
+                        approver_kind=ApproverKind.ROLE,
+                        approver_id=str(role),
+                        quorum=2,
+                    ),
+                ),
+            ),
+        )
+        request_id = request_tenant_approval(
+            db,
+            tenant_id=tenant_id,
+            policy_code="two.votes",
+            policy_version=1,
+            subject_type="finance.payment",
+            subject_id="p",
+            content_digest=DIGEST,
+            requested_by=uuid.uuid4(),
+            idempotency_key="two-votes",
+        ).request_id
+    approvers.extend(
+        Actor(actor_id=uuid.uuid4(), role_ids=frozenset({role})) for _ in range(2)
+    )
+    return request_id
+
+
+def _vote_in(db: Session, tenant_id, request_id, actor) -> None:
+    record_tenant_decision(
+        db,
+        tenant_id=tenant_id,
+        request_id=request_id,
+        actor=actor,
+        action=DecisionAction.APPROVE,
+        content_digest=DIGEST,
+    )
+
+
+def test_two_simultaneous_final_tenant_votes_complete_the_request(
+    migrated_scratch: tuple[str, str, str],
+) -> None:
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, _other = _seed_two_tenants(admin_url)
+    engine = create_engine(app_user_url)
+    approvers: list[Actor] = []
+    try:
+        request_id = _two_vote_tenant_request(engine, tenant_id, approvers)
+
+        @contextlib.contextmanager
+        def first() -> Iterator[None]:
+            with _tenant_session(engine, tenant_id) as db:
+                _vote_in(db, tenant_id, request_id, approvers[0])
+                yield
+
+        def second() -> None:
+            with _tenant_session(engine, tenant_id) as db:
+                _vote_in(db, tenant_id, request_id, approvers[1])
+
+        assert _second_while_first_is_open(first, second) == [None]
+        with _tenant_session(engine, tenant_id) as db:
+            detail = get_tenant_request(db, tenant_id=tenant_id, request_id=request_id)
+            assert detail is not None
+            assert detail.request.state is ApprovalState.APPROVED
+    finally:
+        engine.dispose()
+
+
+def test_two_simultaneous_final_platform_votes_complete_the_request(
+    migrated_scratch: tuple[str, str, str],
+) -> None:
+    _, _, platform_url = migrated_scratch
+    engine = create_engine(platform_url)
+    role = uuid.uuid4()
+    approvers = [
+        Actor(actor_id=uuid.uuid4(), role_ids=frozenset({role})) for _ in range(2)
+    ]
+    try:
+        with Session(engine) as db, db.begin():
+            publish_platform_policy_version(
+                db,
+                revision=PolicyRevision(
+                    policy_code="two.votes",
+                    version=1,
+                    levels=(
+                        ApprovalLevel(
+                            sequence=1,
+                            approver_kind=ApproverKind.ROLE,
+                            approver_id=str(role),
+                            quorum=2,
+                        ),
+                    ),
+                ),
+            )
+            request_id = request_platform_approval(
+                db,
+                policy_code="two.votes",
+                policy_version=1,
+                subject_type="fleet.plan",
+                subject_id="p",
+                content_digest=DIGEST,
+                requested_by=uuid.uuid4(),
+                idempotency_key="two-votes",
+            ).request_id
+
+        def vote(db: Session, actor: Actor) -> None:
+            record_platform_decision(
+                db,
+                request_id=request_id,
+                actor=actor,
+                action=DecisionAction.APPROVE,
+                content_digest=DIGEST,
+            )
+
+        @contextlib.contextmanager
+        def first() -> Iterator[None]:
+            with Session(engine) as db, db.begin():
+                vote(db, approvers[0])
+                yield
+
+        def second() -> None:
+            with Session(engine) as db, db.begin():
+                vote(db, approvers[1])
+
+        assert _second_while_first_is_open(first, second) == [None]
+        with Session(engine) as db:
+            detail = get_platform_request(db, request_id=request_id)
+            assert detail is not None
+            assert detail.request.state is ApprovalState.APPROVED
+    finally:
+        engine.dispose()
+
+
+def test_a_cancel_waits_for_the_final_vote_and_is_then_refused(
+    migrated_scratch: tuple[str, str, str],
+) -> None:
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, _other = _seed_two_tenants(admin_url)
+    engine = create_engine(app_user_url)
+    approvers: list[Actor] = []
+    try:
+        request_id = _two_vote_tenant_request(engine, tenant_id, approvers)
+        with _tenant_session(engine, tenant_id) as db:
+            _vote_in(db, tenant_id, request_id, approvers[0])
+            requester = get_tenant_request(
+                db, tenant_id=tenant_id, request_id=request_id
+            ).request.requested_by
+
+        @contextlib.contextmanager
+        def first() -> Iterator[None]:
+            with _tenant_session(engine, tenant_id) as db:
+                _vote_in(db, tenant_id, request_id, approvers[1])
+                yield
+
+        def second() -> None:
+            with _tenant_session(engine, tenant_id) as db:
+                cancel_tenant_request(
+                    db,
+                    tenant_id=tenant_id,
+                    request_id=request_id,
+                    cancelled_by=requester,
+                    reason="too late",
+                )
+
+        (result,) = _second_while_first_is_open(first, second)
+        assert isinstance(result, RequestNotPending), result
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("role_name", ["app_user", "platform_api"])
+def test_online_roles_cannot_change_or_delete_a_vote(
+    migrated_scratch: tuple[str, str, str], role_name: str
+) -> None:
+    admin_url, _, _ = migrated_scratch
+    tables = ["platform_approval_decisions"] if role_name == "platform_api" else []
+    tables.append("approval_decisions")
+    engine = create_engine(admin_url)
+    try:
+        with engine.connect() as conn:
+            for table in tables:
+                for privilege in ("UPDATE", "DELETE"):
+                    assert not conn.execute(
+                        text("SELECT has_table_privilege(:r, :t, :p)"),
+                        {
+                            "r": role_name,
+                            "t": f"mod_approvals.{table}",
+                            "p": privilege,
+                        },
+                    ).scalar_one(), (role_name, table, privilege)
+    finally:
+        engine.dispose()
+
+
+def test_two_simultaneous_final_run_votes_complete_the_run(
+    migrated_scratch: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same race on the process surface, as `app_user` under RLS, which
+    also proves the role can write runs, steps, votes and audit lines."""
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, other_tenant = _seed_two_tenants(admin_url)
+    monkeypatch.setattr(source_applications, "_host_application", "starter")
+    install_audit_actions(AuditActionRegistry.from_manifests([module]))
+    voters = [uuid.uuid4(), uuid.uuid4()]
+
+    class Organisation:
+        def holds(self, person_id: uuid.UUID, permission: str) -> bool:
+            return True
+
+        def person_exists(self, person_id: uuid.UUID) -> bool:
+            return True
+
+        def role_holds(self, role: str, permission: str) -> bool:
+            return True
+
+        def role_members(self, role: str) -> frozenset[uuid.UUID]:
+            return frozenset(voters)
+
+        def holders(self, permission: str) -> frozenset[uuid.UUID]:
+            return frozenset(voters)
+
+        def line_above(self, person_id: uuid.UUID) -> tuple[()]:
+            return ()
+
+    declaration = ProcessDeclaration(
+        code="test.race",
+        subject_type="test.item",
+        facts=(),
+        own_people=(),
+        commands=("test.act",),
+        act_permission="test.approve",
+        default_definition=Definition(
+            otherwise=(
+                Step(
+                    StepKind.APPROVAL,
+                    "Both",
+                    (Who(WhoKind.ROLE, "r"),),
+                    how_many=2,
+                ),
+            )
+        ),
+    )
+    engine = create_engine(app_user_url)
+    try:
+        with _tenant_session(engine, tenant_id) as db:
+            run_id = start_run(
+                db,
+                tenant_id=tenant_id,
+                declaration=declaration,
+                subject_id="item",
+                content_digest=DIGEST,
+                command="test.act",
+                submitted_by=uuid.uuid4(),
+                own_people={},
+                facts={},
+                idempotency_key="race",
+                people=Organisation(),
+            ).id
+
+        def vote(db: Session, actor_id: uuid.UUID) -> None:
+            record_vote(
+                db,
+                tenant_id=tenant_id,
+                declaration=declaration,
+                subject_id=_subject_of(db, tenant_id, run_id),
+                shown=Shown(run_id, DIGEST, 1),
+                actor_id=actor_id,
+                vote=DecisionAction.APPROVE,
+                people=Organisation(),
+            )
+
+        @contextlib.contextmanager
+        def first() -> Iterator[None]:
+            with _tenant_session(engine, tenant_id) as db:
+                vote(db, voters[0])
+                yield
+
+        def second() -> None:
+            with _tenant_session(engine, tenant_id) as db:
+                vote(db, voters[1])
+
+        assert _second_while_first_is_open(first, second) == [None]
+        with _tenant_session(engine, tenant_id) as db:
+            run = get_run(db, tenant_id=tenant_id, run_id=run_id)
+            assert run.state is RunState.COMPLETED
+        with _tenant_session(engine, other_tenant) as db:
+            for table in ("process_runs", "process_run_steps", "process_definitions"):
+                assert (
+                    db.execute(
+                        text(f"SELECT count(*) FROM mod_approvals.{table}")  # noqa: S608
+                    ).scalar_one()
+                    == 0
+                ), table
+    finally:
+        engine.dispose()
+
+
+def test_processes_downgrade_and_reupgrade(
+    migrated_scratch: tuple[str, str, str],
+) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    admin_url, _, _ = migrated_scratch
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    cfg.set_main_option(
+        "version_locations",
+        f"{KERNEL_VERSIONS} {ASSEMBLY_VERSIONS} {APPROVALS_VERSIONS}",
+    )
+    cfg.attributes["module_plane_selections"] = (
+        ModulePlaneSelection(
+            module="approvals", planes=(ModulePlane.TENANT, ModulePlane.PLATFORM)
+        ),
+    )
+    command.downgrade(cfg, "ap_0004_definer_pg_temp")
+    # Alembic's handling of `depends_on`: stepping below `ap_0005` can leave its
+    # audit prerequisite recorded as a row of its own, although the kernel head
+    # already implies it, and a later upgrade then refuses ("overlaps") until
+    # that row is removed. It happens while the kernel head is itself the
+    # outbox provider (folded into the approvals row). Once the kernel has a
+    # later revision than the one bound, no row is left, so either is correct.
+    admin = create_engine(admin_url)
+    try:
+        with admin.begin() as conn:
+            removed = conn.execute(
+                text("DELETE FROM public.alembic_version WHERE version_num = :v"),
+                {"v": "0029_audit_history_shape"},
+            ).rowcount
+        assert removed in (0, 1)
+    finally:
+        admin.dispose()
+    command.upgrade(cfg, "heads")
+
+
+# ── Grants and row policies, attempted rather than asked about ──────────────
+
+
+class _Everyone:
+    def __init__(self, *members: uuid.UUID) -> None:
+        self.members = frozenset(members)
+
+    def holds(self, person_id: uuid.UUID, permission: str) -> bool:
+        return True
+
+    def person_exists(self, person_id: uuid.UUID) -> bool:
+        return True
+
+    def role_holds(self, role: str, permission: str) -> bool:
+        return True
+
+    def role_members(self, role: str) -> frozenset[uuid.UUID]:
+        return self.members
+
+    def holders(self, permission: str) -> frozenset[uuid.UUID]:
+        return self.members
+
+    def line_above(self, person_id: uuid.UUID) -> tuple[()]:
+        return ()
+
+
+def _declaration(how_many: int = 1) -> ProcessDeclaration:
+    step = Step(StepKind.APPROVAL, "A", (Who(WhoKind.ROLE, "r"),), how_many=how_many)
+    return ProcessDeclaration(
+        code="test.race",
+        subject_type="test.item",
+        facts=(),
+        own_people=(),
+        commands=("test.act",),
+        act_permission="test.approve",
+        default_definition=Definition(otherwise=(step,)),
+    )
+
+
+def _processes_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(source_applications, "_host_application", "starter")
+    install_audit_actions(AuditActionRegistry.from_manifests([module]))
+
+
+def _start(db: Session, tenant_id, people, *, key: str = "k", submitter=None):
+    return start_run(
+        db,
+        tenant_id=tenant_id,
+        declaration=_declaration(),
+        subject_id="item",
+        content_digest=DIGEST,
+        command="test.act",
+        submitted_by=submitter or uuid.uuid4(),
+        own_people={},
+        facts={},
+        idempotency_key=key,
+        people=people,
+    )
+
+
+def _subject_of(db: Session, tenant_id, run_id) -> str:
+    from dotmac_approvals import get_run
+
+    return get_run(db, tenant_id=tenant_id, run_id=run_id).subject_id
+
+
+def _run_vote(db: Session, tenant_id, run_id, actor_id, people, **kwargs) -> None:
+    record_vote(
+        db,
+        tenant_id=tenant_id,
+        declaration=_declaration(),
+        subject_id=_subject_of(db, tenant_id, run_id),
+        shown=Shown(run_id, DIGEST, 1),
+        actor_id=actor_id,
+        vote=DecisionAction.APPROVE,
+        people=people,
+        **kwargs,
+    )
+
+
+def _clearance(db: Session, tenant_id, run_id) -> None:
+    take_clearance(
+        db,
+        tenant_id=tenant_id,
+        declaration=_declaration(),
+        run_id=run_id,
+        subject_id="item",
+        content_digest=DIGEST,
+        command="test.act",
+        acted_by=uuid.uuid4(),
+        act_key="act",
+    )
+
+
+@pytest.mark.parametrize(
+    ("role_name", "table"),
+    [
+        ("app_user", "approval_requests"),
+        ("platform_api", "approval_requests"),
+        ("platform_api", "platform_approval_requests"),
+        ("app_user", "approval_delegations"),
+        ("app_user", "process_settings"),
+        ("app_user", "process_runs"),
+        ("app_user", "process_run_steps"),
+    ],
+)
+def test_online_roles_cannot_delete_evidence_or_its_parent(
+    migrated_scratch: tuple[str, str, str], role_name: str, table: str
+) -> None:
+    """A deleted request would cascade to its votes as the table owner."""
+    _, app_user_url, platform_url = migrated_scratch
+    engine = create_engine(app_user_url if role_name == "app_user" else platform_url)
+    try:
+        with engine.connect() as conn:
+            with pytest.raises(DBAPIError, match="permission denied"):
+                conn.execute(text(f"DELETE FROM mod_approvals.{table}"))  # noqa: S608
+    finally:
+        engine.dispose()
+
+
+def test_a_published_version_cannot_be_changed_or_deleted(
+    migrated_scratch: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, _other = _seed_two_tenants(admin_url)
+    _processes_ready(monkeypatch)
+    people = _Everyone(uuid.uuid4())
+    engine = create_engine(app_user_url)
+    try:
+        with _tenant_session(engine, tenant_id) as db:
+            publisher = uuid.uuid4()
+            save_draft(
+                db,
+                tenant_id=tenant_id,
+                declaration=_declaration(),
+                definition=_declaration().default_definition,
+                saved_by=publisher,
+                people=people,
+            )
+            publish_definition(
+                db,
+                tenant_id=tenant_id,
+                declaration=_declaration(),
+                published_by=publisher,
+                people=people,
+            )
+        with _tenant_session(engine, tenant_id) as db:
+            for statement in (
+                "UPDATE mod_approvals.process_definitions SET version = 9",
+                "DELETE FROM mod_approvals.process_definitions",
+            ):
+                assert db.execute(text(statement)).rowcount == 0, statement
+    finally:
+        engine.dispose()
+
+
+def _approvals_config():
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    cfg.set_main_option(
+        "version_locations",
+        f"{KERNEL_VERSIONS} {ASSEMBLY_VERSIONS} {APPROVALS_VERSIONS}",
+    )
+    cfg.attributes["module_plane_selections"] = (
+        ModulePlaneSelection(
+            module="approvals", planes=(ModulePlane.TENANT, ModulePlane.PLATFORM)
+        ),
+    )
+    return cfg
+
+
+@pytest.mark.parametrize("evidence", ["delegation", "own_approval", "run"])
+def test_downgrade_refuses_to_destroy_evidence(
+    migrated_scratch: tuple[str, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    evidence: str,
+) -> None:
+    from alembic import command
+
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, _other = _seed_two_tenants(admin_url)
+    _processes_ready(monkeypatch)
+    person = uuid.uuid4()
+    engine = create_engine(app_user_url)
+    try:
+        with _tenant_session(engine, tenant_id) as db:
+            if evidence == "delegation":
+                create_delegation(
+                    db,
+                    tenant_id=tenant_id,
+                    created_by=person,
+                    from_person=person,
+                    to_person=uuid.uuid4(),
+                    starts_on=date(2026, 1, 1),
+                    ends_on=date(2026, 1, 2),
+                    permissions=_Everyone(),
+                )
+            elif evidence == "run":
+                # Approval off: no approval request, only the run itself.
+                set_settings(
+                    db,
+                    tenant_id=tenant_id,
+                    declaration=_declaration(),
+                    settings=ProcessSettings(approval_required=False),
+                    changed_by=person,
+                    people=_Everyone(person),
+                )
+                _start(db, tenant_id, _Everyone(person))
+            else:
+                publish_tenant_policy_version(
+                    db,
+                    tenant_id=tenant_id,
+                    revision=PolicyRevision(
+                        policy_code="own",
+                        version=1,
+                        allow_self_approval=True,
+                        levels=(
+                            ApprovalLevel(
+                                sequence=1,
+                                approver_kind=ApproverKind.USER,
+                                approver_id=str(person),
+                            ),
+                        ),
+                    ),
+                )
+                request_id = request_tenant_approval(
+                    db,
+                    tenant_id=tenant_id,
+                    policy_code="own",
+                    policy_version=1,
+                    subject_type="finance.payment",
+                    subject_id="p",
+                    content_digest=DIGEST,
+                    requested_by=person,
+                    idempotency_key="own",
+                ).request_id
+                record_tenant_decision(
+                    db,
+                    tenant_id=tenant_id,
+                    request_id=request_id,
+                    actor=Actor(actor_id=person),
+                    action=DecisionAction.APPROVE,
+                    content_digest=DIGEST,
+                    comment="sole",
+                )
+    finally:
+        engine.dispose()
+
+    with pytest.raises(RuntimeError, match="cannot downgrade"):
+        command.downgrade(_approvals_config(), "ap_0004_definer_pg_temp")
+
+
+# ── Two connections: runs, holds and delegations ────────────────────────────
+
+
+@pytest.mark.parametrize("race", ["cancel", "reassign", "clearance", "revoke"])
+def test_run_changes_wait_for_one_another(
+    migrated_scratch: tuple[str, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    race: str,
+) -> None:
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, _other = _seed_two_tenants(admin_url)
+    _processes_ready(monkeypatch)
+    voter, other, delegate, submitter = (uuid.uuid4() for _ in range(4))
+    people = _Everyone(voter)
+    engine = create_engine(app_user_url)
+    try:
+        with _tenant_session(engine, tenant_id) as db:
+            run_id = _start(db, tenant_id, people, submitter=submitter).id
+            if race == "clearance":
+                _run_vote(db, tenant_id, run_id, voter, people)
+            delegation_id = create_delegation(
+                db,
+                tenant_id=tenant_id,
+                created_by=voter,
+                from_person=voter,
+                to_person=delegate,
+                starts_on=date(2000, 1, 1),
+                ends_on=date(2999, 1, 1),
+                permissions=people,
+            ).id
+
+        def cancel(db: Session) -> None:
+            cancel_run(
+                db,
+                tenant_id=tenant_id,
+                run_id=run_id,
+                cancelled_by=submitter,
+                reason="stop",
+            )
+
+        def vote(db: Session) -> None:
+            _run_vote(db, tenant_id, run_id, voter, people)
+
+        def reassign(db: Session) -> None:
+            reassign_step(
+                db,
+                tenant_id=tenant_id,
+                declaration=_declaration(),
+                run_id=run_id,
+                position=1,
+                assignees=(Who(WhoKind.PERSON, str(other)),),
+                reassigned_by=uuid.uuid4(),
+                reason="away",
+                people=people,
+            )
+
+        def clear(db: Session) -> None:
+            _clearance(db, tenant_id, run_id)
+
+        def vote_for(db: Session) -> None:
+            _run_vote(db, tenant_id, run_id, delegate, people, on_behalf_of=voter)
+
+        def revoke(db: Session) -> None:
+            revoke_delegation(
+                db,
+                tenant_id=tenant_id,
+                delegation_id=delegation_id,
+                revoked_by=voter,
+                permissions=people,
+            )
+
+        one, two, refusal = {
+            "cancel": (cancel, vote, ContentChanged),
+            "reassign": (reassign, vote, NotEligible),
+            "clearance": (clear, cancel, RunRefused),
+            "revoke": (vote_for, revoke, None),
+        }[race]
+
+        @contextlib.contextmanager
+        def first() -> Iterator[None]:
+            with _tenant_session(engine, tenant_id) as db:
+                one(db)
+                yield
+
+        def second() -> None:
+            with _tenant_session(engine, tenant_id) as db:
+                two(db)
+
+        (result,) = _second_while_first_is_open(first, second)
+        if refusal is None:
+            assert result is None, result
+        else:
+            assert isinstance(result, refusal), result
+    finally:
+        engine.dispose()
+
+
+def test_two_starts_for_one_item_leave_one_run(
+    migrated_scratch: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, _other = _seed_two_tenants(admin_url)
+    _processes_ready(monkeypatch)
+    people = _Everyone(uuid.uuid4())
+    engine = create_engine(app_user_url)
+    try:
+
+        @contextlib.contextmanager
+        def first() -> Iterator[None]:
+            with _tenant_session(engine, tenant_id) as db:
+                _start(db, tenant_id, people, key="one")
+                yield
+
+        def second() -> None:
+            with _tenant_session(engine, tenant_id) as db:
+                _start(db, tenant_id, people, key="two")
+
+        (result,) = _second_while_first_is_open(first, second)
+        assert isinstance(result, RunRefused), result
+    finally:
+        engine.dispose()
+
+
+def test_a_withdrawal_waits_for_a_held_tenant_approval(
+    migrated_scratch: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    admin_url, app_user_url, _ = migrated_scratch
+    tenant_id, _other = _seed_two_tenants(admin_url)
+    _processes_ready(monkeypatch)
+    engine = create_engine(app_user_url)
+    approvers: list[Actor] = []
+    try:
+        request_id = _two_vote_tenant_request(engine, tenant_id, approvers)
+        with _tenant_session(engine, tenant_id) as db:
+            for actor in approvers:
+                _vote_in(db, tenant_id, request_id, actor)
+
+        @contextlib.contextmanager
+        def first() -> Iterator[None]:
+            with _tenant_session(engine, tenant_id) as db:
+                hold_tenant_approval(
+                    db,
+                    tenant_id=tenant_id,
+                    request_id=request_id,
+                    subject_type="finance.payment",
+                    subject_id="p",
+                    content_digest=DIGEST,
+                )
+                yield
+
+        def second() -> None:
+            with _tenant_session(engine, tenant_id) as db:
+                withdraw_tenant_approval(
+                    db,
+                    tenant_id=tenant_id,
+                    request_id=request_id,
+                    actor=Actor(actor_id=uuid.uuid4()),
+                    authority_ref="review",
+                    reason="invalidated",
+                    external_ref="ref-1",
+                )
+
+        assert _second_while_first_is_open(first, second) == [None]
+    finally:
+        engine.dispose()
+
+
+# ── A vote belongs to its request's tenant ──────────────────────────────────
+
+
+def _request_and_crossing_vote(
+    admin_url: str, owner: uuid.UUID, other: uuid.UUID
+) -> None:
+    """A vote owned by `other` that points at `owner`'s request."""
+    request_id = uuid.uuid4()
+    engine = create_engine(admin_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO mod_approvals.approval_requests (id, tenant_id, "
+                    "policy_code, policy_version, subject_type, subject_id, "
+                    "content_digest, requested_by, state, current_level, "
+                    "idempotency_key) VALUES (:id, :tenant, 'p', 1, 's', '1', "
+                    ":digest, :who, 'pending', 1, :key)"
+                ),
+                {
+                    "id": request_id,
+                    "tenant": owner,
+                    "digest": "sha256:" + "0" * 64,
+                    "who": uuid.uuid4(),
+                    "key": str(request_id),
+                },
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO mod_approvals.approval_decisions (id, tenant_id, "
+                    "request_id, level, actor_id, action, decided_at) VALUES "
+                    "(:id, :tenant, :request, 1, :who, 'approve', now())"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": other,
+                    "request": request_id,
+                    "who": uuid.uuid4(),
+                },
+            )
+    finally:
+        engine.dispose()
+
+
+def test_a_vote_cannot_point_at_another_tenants_request(
+    migrated_scratch: tuple[str, str, str],
+) -> None:
+    admin_url, _, _ = migrated_scratch
+    tenant_a, tenant_b = _seed_two_tenants(admin_url)
+    _request_and_crossing_vote(admin_url, tenant_a, tenant_a)
+    with pytest.raises(DBAPIError, match="fk_approval_decisions_request"):
+        _request_and_crossing_vote(admin_url, tenant_a, tenant_b)
+
+
+def test_upgrade_refuses_while_a_vote_crosses_tenants(
+    migrated_scratch: tuple[str, str, str],
+) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    admin_url, _, _ = migrated_scratch
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    cfg.set_main_option(
+        "version_locations",
+        f"{KERNEL_VERSIONS} {ASSEMBLY_VERSIONS} {APPROVALS_VERSIONS}",
+    )
+    cfg.attributes["module_plane_selections"] = (
+        ModulePlaneSelection(
+            module="approvals", planes=(ModulePlane.TENANT, ModulePlane.PLATFORM)
+        ),
+    )
+    command.downgrade(cfg, "ap_0005_delegations")
+    tenant_a, tenant_b = _seed_two_tenants(admin_url)
+    _request_and_crossing_vote(admin_url, tenant_a, tenant_b)
+    with pytest.raises(RuntimeError, match="1 approval decision.*another tenant"):
+        command.upgrade(cfg, "heads")

@@ -15,6 +15,7 @@ class SmtpConfigError(RuntimeError):
 _DOMAIN_RE = re.compile(
     r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+"
 )
+_EXTENSION_HEADER = re.compile(r"X-[A-Za-z0-9-]{1,60}")
 _LOCAL_RE = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}")
 
 
@@ -36,6 +37,8 @@ class SmtpConfig:
     #: The product's own "this is production" fact. Passed in; never read from
     #: the environment here.
     production: bool = True
+    #: A header that carries the message's own id, for a provider's reports.
+    reference_header: str = ""
 
     def validate(self) -> None:
         if not self.host or not self.host.strip():
@@ -50,6 +53,11 @@ class SmtpConfig:
             )
         if self.username and not self.starttls:
             raise SmtpConfigError("refusing to send credentials without STARTTLS")
+        # only an extension header: never one that says who gets the message
+        if self.reference_header and not _EXTENSION_HEADER.fullmatch(
+            self.reference_header
+        ):
+            raise SmtpConfigError("SMTP reference header must start with X-")
         if not valid_from_address(self.from_address):
             raise SmtpConfigError("SMTP from address is missing or malformed")
 

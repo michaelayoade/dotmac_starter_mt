@@ -1,0 +1,28 @@
+{
+  "result": {
+    "status": "ok",
+    "rows": [
+      {
+        "kind": "ServicePort",
+        "index": 27,
+        "vlan": 201,
+        "ref": "0/2/1 0",
+        "gem": 2,
+        "state": "up"
+      },
+      {
+        "kind": "ServicePort",
+        "index": 29,
+        "vlan": 203,
+        "ref": "0/2/1 0",
+        "gem": 3,
+        "state": "up"
+      }
+    ]
+  },
+  "sent": [
+    "{command}\n",
+    "\n"
+  ],
+  "final_state": "privileged"
+}

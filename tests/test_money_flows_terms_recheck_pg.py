@@ -20,7 +20,13 @@ from threading import Thread
 from uuid import UUID
 
 import pytest
-from dotmac_billing import BillingError, RecordDefaultTermsV1, record_default_terms
+from dotmac_billing import (
+    BillingError,
+    RecordDefaultTermsV1,
+)
+from dotmac_billing.account_terms import (
+    record_default_terms,
+)
 from dotmac_billing import models as billing_models
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_money_flows import (

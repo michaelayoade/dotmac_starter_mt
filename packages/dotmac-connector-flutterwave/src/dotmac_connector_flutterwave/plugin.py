@@ -48,6 +48,10 @@ from dotmac_connector_flutterwave.polling import (
 
 CONNECTOR_KEY: Final = "flutterwave"
 CAPABILITY_ID: Final = "payments.settlement.observation.v1"
+#: The published contract this connector claims for starting a payment.
+INTENT_CONTRACT: Final = (
+    "e0e17a4bfe68c0f89c15849e673cce4f47d4484a71df60c5610f19a7a3c2b067"
+)
 VERSION: Final = "0.1.0a1"
 # 0.1.0a2 IS published (peeled tag dotmac-connector-flutterwave-v0.1.0a2 ->
 # 656ecebb05f24c11acda69a069d6fbe60d319f56). The outbound slice adds two
@@ -156,6 +160,7 @@ MANIFEST: Final = ConnectorManifest(
             INTENT_CAPABILITY_ID,
             OUTBOUND_CONFIG_SCHEMA,
             modes=frozenset({ConnectorMode.DELIVERY}),
+            claims_contract_digest=INTENT_CONTRACT,
         ),
         CapabilityDeclaration(
             REFUND_CAPABILITY_ID,
@@ -270,6 +275,9 @@ def _identity(
         return f"{event_type}:{provider_identity}", "derived_from_provider_fields"
     digest = hashlib.sha256(_canonical(event)).hexdigest()[:32]
     return f"{event_type}:{digest}", "derived_from_event"
+
+
+_UNDER_WAY = frozenset({"pending", "processing"})
 
 
 def _provider_status(data: Mapping[str, object]) -> str | None:
@@ -415,6 +423,10 @@ def _settlement_event(
         observation_kind = "capture"
     elif normalized_status == "failed":
         observation_kind = "capture_failed"
+    elif normalized_status in _UNDER_WAY:
+        observation_kind = "capture_pending"
+        # Its own event: the later success carries the same provider ids.
+        identity = f"{identity}:under_way"
     else:
         return _record_only(
             identity=identity,
@@ -558,6 +570,8 @@ class FlutterwaveConnector:
 
     transport: httpx.BaseTransport | None = field(default=None, repr=False)
     timeout_seconds: float = 30.0
+    #: A person chooses which connection starts payments.
+    payment_capabilities: tuple[str, ...] = (INTENT_CAPABILITY_ID,)
     manifest: ConnectorManifest = MANIFEST
     historical_manifests: tuple[ConnectorManifest, ...] = (
         LEGACY_MANIFEST,
