@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-payroll"
-version = "0.1.0a7"
+version = "0.1.0a9"
 description = "Composable data-driven payroll-calculation and employee-liability owner"
 authors = ["DotMac"]
 readme = "README.md"
@@ -12,8 +12,20 @@ include = [
 
 [tool.poetry.dependencies]
 python = ">=3.12,<3.14"
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-durable-timers = ">=0.1.0a6"
 sqlalchemy = "^2.0"
+dotmac-banking = { version = ">=0.1.0a1", optional = true }
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+dotmac-document-rendering = { version = ">=0.1.0a2", optional = true }
+# The pieces beside the staff records: payroll_days, payslip_mail, final papers.
+dotmac-people = { version = ">=0.1.0a3", optional = true }
+dotmac-party = { version = ">=0.1.0a2", optional = true }
+
+[tool.poetry.extras]
+bank = ["dotmac-banking", "dotmac-integration"]
+documents = ["dotmac-document-rendering"]
+staff = ["dotmac-people", "dotmac-party"]
 
 [build-system]
 requires = ["poetry-core>=2.0.0"]

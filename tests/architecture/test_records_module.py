@@ -18,6 +18,10 @@ from dotmac_records.manifest import module
 MODULE_ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = MODULE_ROOT / "migrations/versions/re_0001_records.py"
 MIGRATION_TEXT = MIGRATION.read_text(encoding="utf-8")
+ALL_MIGRATIONS = "".join(
+    path.read_text(encoding="utf-8")
+    for path in sorted(MIGRATION.parent.glob("re_*.py"))
+)
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -48,6 +52,9 @@ def test_records_declares_the_complete_tenant_only_catalog() -> None:
         "custody_transfers",
         "preservation_checks",
         "record_events",
+        "bin_entries",
+        "bin_type_settings",
+        "bin_settings",
     }
     assert set(module.tables) == set(models.TABLES)
     for model in models.ALL_MODELS:
@@ -94,12 +101,12 @@ def test_record_snapshot_uses_opaque_source_and_file_references() -> None:
 
 
 def test_migration_creates_rls_and_immutable_evidence_in_one_revision() -> None:
-    statements = re.sub(r"\s+", " ", MIGRATION_TEXT)
+    statements = re.sub(r"\s+", " ", ALL_MIGRATIONS)
     for table in module.tables:
         qualified = f"mod_records.{table}"
         assert f"ALTER TABLE {qualified} ENABLE ROW LEVEL SECURITY" in statements
         assert f"ALTER TABLE {qualified} FORCE ROW LEVEL SECURITY" in statements
-        assert f"{table}_tenant_isolation" in MIGRATION_TEXT
+        assert f"{table}_tenant_isolation" in ALL_MIGRATIONS
     assert "protect_record_definition" in MIGRATION_TEXT
     assert "record_series_versions_immutable" in MIGRATION_TEXT
     assert "retention_schedule_versions_immutable" in MIGRATION_TEXT
@@ -148,17 +155,22 @@ def test_records_services_do_not_scan_time_or_delete_bytes() -> None:
 
 
 def test_records_lineage_passes_the_composed_gate() -> None:
+    from dotmac_files.manifest import module as files_module
     from dotmac_kernel.migrations.gate import run_gate
+    from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 
     from app.migration_bindings import ASSEMBLY_PREREQUISITE_BINDINGS
 
+    # The bin requires `tenant_record_files.v1`, which `files` provides.
     report = run_gate(
-        [module],
+        [module, files_module],
         [
             REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions",
             REPO_ROOT / "alembic/versions",
             MIGRATION.parent,
+            REPO_ROOT / "packages/dotmac-files/src/dotmac_files/migrations/versions",
         ],
         bindings=ASSEMBLY_PREREQUISITE_BINDINGS,
+        module_planes=(ModulePlaneSelection("files", (ModulePlane.TENANT,)),),
     )
     assert report.ok, report.violations

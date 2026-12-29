@@ -327,7 +327,25 @@ def _is_revoked(db: Session, licence_id: UUID) -> bool:
     )
 
 
-def _lineage(db: Session, *, subject_ref: str, product_code: str) -> Licence:
+def _same_terms(db: Session, row: LicenceIssuance, command: IssueCommand) -> bool:
+    """Whether what is asked is what that signed licence already says."""
+    raw = str(row.envelope["payload_b64"])
+    said = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    wanted = json.loads(
+        _build_payload(
+            licence=row.licence,
+            version=row.version,
+            grant=command.grant,
+            issuer=command.issuer,
+            issued_at=datetime.fromisoformat(said["issued_at"]),
+        )
+    )
+    return bool(said == wanted)
+
+
+def _lineage(
+    db: Session, *, subject_ref: str, product_code: str, installation_ref: str
+) -> Licence:
     """Resolve the lineage to issue into, minting a new generation if needed.
 
     Reuses the current generation unless it has been REVOKED. Continuing to
@@ -340,6 +358,7 @@ def _lineage(db: Session, *, subject_ref: str, product_code: str) -> Licence:
         .where(
             Licence.subject_ref == subject_ref,
             Licence.product_code == product_code,
+            Licence.installation_ref == installation_ref,
         )
         .order_by(Licence.generation.desc())
         .limit(1)
@@ -349,6 +368,7 @@ def _lineage(db: Session, *, subject_ref: str, product_code: str) -> Licence:
     row = Licence(
         subject_ref=subject_ref,
         product_code=product_code,
+        installation_ref=installation_ref,
         generation=(current.generation + 1) if current is not None else 1,
     )
     db.add(row)
@@ -501,6 +521,19 @@ def _advance(row: LicenceIssuance, to: IssuanceStatus) -> str:
 # ── Issuance ────────────────────────────────────────────────────────────────
 
 
+def has_licence(db: Session, allocation_ref: str) -> bool:
+    """Whether this allocation was signed for already: asking again signs
+    nothing."""
+    return (
+        db.execute(
+            select(LicenceIssuance.id).where(
+                LicenceIssuance.allocation_ref == allocation_ref
+            )
+        ).scalar_one_or_none()
+        is not None
+    )
+
+
 def issue_licence(
     db: Session,
     command: IssueCommand,
@@ -544,6 +577,11 @@ def issue_licence(
             )
         ).scalar_one_or_none()
         if existing is not None:
+            # never "signed" for a change that was not made
+            if _is_revoked(session, existing.licence_id) or not _same_terms(
+                session, existing, command
+            ):
+                raise TransitionRefusedError("This allocation has a licence already")
             return {"id": str(existing.id)}
 
         for signer in signers:
@@ -555,6 +593,7 @@ def issue_licence(
             session,
             subject_ref=command.grant.subject_ref,
             product_code=command.grant.product_code,
+            installation_ref=command.grant.deployment_ref or "",
         )
         version = _next_version(session, licence.id)
         payload = _build_payload(

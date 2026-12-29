@@ -23,6 +23,7 @@ Submodule-only: `from dotmac_kernel.messaging.platform_relay import ...`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -51,23 +52,16 @@ class ClaimedPlatformEvent:
     correlation_id: str | None
 
 
-def claim_platform_batch(
-    db: Session, *, worker_id: str, policy: RelayPolicy = RelayPolicy()
+def _claimed(
+    db: Session, claim: str, values: dict[str, object]
 ) -> list[ClaimedPlatformEvent]:
-    """Lease up to `policy.batch_size` ready rows (pending-and-due OR stale-claimed)
-    via `claim_platform_outbox_batch`. The caller must commit to make the lease
-    durable before delivering."""
     rows = (
         db.execute(
             text(
-                "SELECT id, event_type, payload, attempts, correlation_id "
-                "FROM claim_platform_outbox_batch(:w, :b, :s)"
+                "SELECT id, event_type, payload, attempts, correlation_id "  # noqa: S608
+                f"FROM {claim}"
             ),
-            {
-                "w": worker_id,
-                "b": policy.batch_size,
-                "s": policy.stale_lease_seconds,
-            },
+            values,
         )
         .mappings()
         .all()
@@ -84,13 +78,54 @@ def claim_platform_batch(
     ]
 
 
-def record_success(db: Session, *, event_id: UUID, worker_id: str) -> bool:
+def claim_platform_batch(
+    db: Session, *, worker_id: str, policy: RelayPolicy = RelayPolicy()
+) -> list[ClaimedPlatformEvent]:
+    """Lease up to `policy.batch_size` ready rows (pending-and-due OR stale-claimed)
+    via `claim_platform_outbox_batch`. The caller must commit to make the lease
+    durable before delivering."""
+    return _claimed(
+        db,
+        "claim_platform_outbox_batch(:w, :b, :s)",
+        {"w": worker_id, "b": policy.batch_size, "s": policy.stale_lease_seconds},
+    )
+
+
+def claim_platform_batch_by_type(
+    db: Session,
+    *,
+    worker_id: str,
+    event_types: Sequence[str],
+    policy: RelayPolicy = RelayPolicy(),
+) -> list[ClaimedPlatformEvent]:
+    """`claim_platform_batch` over only the named event types. An empty list is
+    refused, so no spelling claims every type. Prerequisite
+    `platform_outbox_typed_claim.v1`."""
+    if not event_types:
+        raise ValueError("name the event types to claim")
+    return _claimed(
+        db,
+        "claim_platform_outbox_batch_by_type(:w, :b, :s, :types)",
+        {
+            "w": worker_id,
+            "b": policy.batch_size,
+            "s": policy.stale_lease_seconds,
+            "types": list(event_types),
+        },
+    )
+
+
+def record_success(
+    db: Session, *, event_id: UUID, worker_id: str, attempts: int = 0
+) -> bool:
     """Settle a delivered platform event to `sent`. Returns False if this worker
     no longer holds the lease (e.g. it was reclaimed as stale)."""
     return bool(
         db.execute(
-            text("SELECT settle_platform_outbox_event(:id, :w, 'sent', NULL, 0, NULL)"),
-            {"id": str(event_id), "w": worker_id},
+            text(
+                "SELECT settle_platform_outbox_event(:id, :w, 'sent', NULL, :a, NULL)"
+            ),
+            {"id": str(event_id), "w": worker_id, "a": attempts},
         ).scalar()
     )
 
@@ -133,6 +168,7 @@ def record_failure(
 __all__ = [
     "ClaimedPlatformEvent",
     "claim_platform_batch",
+    "claim_platform_batch_by_type",
     "record_failure",
     "record_success",
 ]

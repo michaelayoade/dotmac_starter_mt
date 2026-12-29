@@ -1,0 +1,19 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% block admin_content %}
+{% call page_frame("Connections", actions=actions) %}
+{% call(row) data_table([{"key": "name", "label": "Name"}, {"key": "kind", "label": "Kind"}, {"key": "state", "label": "State"}], rows, label="Connections", empty_title="No connections") %}
+{% call data_cell("title") %}<a href="{{ surface_url('detail', connection_id=row.connection.id) }}">{{ row.connection.name }}</a>{% endcall %}
+{% call data_cell(label="Kind") %}{{ row.kind }}{% endcall %}
+{% call data_cell(label="State") %}{% for b in row.badges %}{{ status_badge(b.label, b.tone) }} {% endfor %}{% endcall %}
+{% endcall %}
+{% if faults %}
+{% call(fault) data_table([{"key": "name", "label": "Connector"}, {"key": "reason", "label": "Why it is not working"}], faults, label="Connectors not working") %}
+{% call data_cell("title") %}{{ fault.name }}{% endcall %}
+{% call data_cell(label="Why it is not working") %}{{ fault.reason }}{% endcall %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endblock %}

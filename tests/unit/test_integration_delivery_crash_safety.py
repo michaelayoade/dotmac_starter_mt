@@ -53,6 +53,11 @@ from dotmac_integration.spi import NETWORK_TARGETS_CONFIG_KEY, bound_network_tar
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from tests.integration_engine_reader import with_reader
+from tests.record_app_key import record_app_key
+
+invoke = with_reader(invoke)
+
 LEASE = ExecutionPolicy(lease_seconds=60)
 TABLES = (
     ConnectorInstallation,
@@ -82,6 +87,7 @@ def db(tmp_path) -> Iterator[Session]:
     )
     for model in TABLES:
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         session.info["engine"] = engine
         yield session
@@ -237,7 +243,8 @@ def test_provision_lease_semantics_are_unchanged() -> None:
     assert "ambiguate_expired_delivery_leases" not in source
     assert "LEASE_EXPIRED_ERROR_CODE" not in source
     # The step claim still takes an expired lease over by the same predicate.
-    assert "ProvisionStepAttempt.leased_until < moment" in source
+    assert "held_steps = operations_of(tenant_id), steps_of_side(tenant_id)" in source
+    assert "held_steps.leased_until < moment" in source
 
 
 def test_requeue_of_a_lease_ambiguous_delivery_needs_acknowledgement(

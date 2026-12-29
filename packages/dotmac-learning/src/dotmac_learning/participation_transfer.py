@@ -595,7 +595,7 @@ def import_snapshot_v3(
                     if isinstance(value, Float8Bits)
                     else value
                 )
-            scope.execute(statement, parameters)
+            _v1._insert(scope, contract.name, statement, parameters)
         counts.append(RowCountObservation(contract.name, len(rows)))
     verification = _verify(scope, snapshot)
     scope.check()

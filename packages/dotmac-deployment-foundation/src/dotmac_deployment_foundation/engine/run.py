@@ -180,6 +180,8 @@ class BackupResult:
     size_bytes: int
     checksum: str
     checksum_algorithm: str
+    #: The shared backup's sentence on the files the database records.
+    files: str = ""
 
 
 @runtime_checkable
@@ -2281,12 +2283,13 @@ class Executor:
                 f"backup {step.target!r} reported {result.size_bytes} bytes",
             )
         self._backups[step.target] = result
+        said = f" ({result.files})" if result.files else ""
         outcome.notes.append(
             f"backup {step.target}: {result.path} "
             f"({result.size_bytes} bytes, "
-            f"{result.checksum_algorithm}={result.checksum})"
+            f"{result.checksum_algorithm}={result.checksum}){said}"
         )
-        return f"{result.path} ({result.size_bytes} bytes)"
+        return f"{result.path} ({result.size_bytes} bytes){said}"
 
     def _do_verify_backup(
         self, step: Step, plan: DeploymentPlan, outcome: DeploymentOutcome
@@ -2735,7 +2738,7 @@ _EXECUTION_RECORD_FIELDS = {
         "host_id host_incarnation host_enrolment_ref"
     ),
     PostgresPrincipalCredentialBootstrapV1: (
-        "service principal secret_path secret_field expected_version " "transition"
+        "service principal secret_path secret_field expected_version transition"
     ),
     ExposureReconciliationV1: "family chain",
 }

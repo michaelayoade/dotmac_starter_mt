@@ -1,7 +1,7 @@
 """TDD for the Parties admin screens (Task 4): list/create/detail/delete.
 
 App-builder pattern from `tests/unit/test_web_login.py` — bare `FastAPI()` +
-`register_error_handlers` + the REAL `app.features.auth.web.router` (so we
+`register_error_handlers` + the REAL `session_token` (so we
 can log in and get a cookie) and `app.features.parties.web.router` mounted,
 `get_db` overridden to the in-memory SQLite `db` fixture, a thin middleware
 standing in for `TenantResolverMiddleware`. `require_web_auth` is NOT
@@ -16,6 +16,7 @@ create/delete flows.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator
 
 import pytest
@@ -36,8 +37,8 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.features.auth.web import router as auth_web_router
 from app.features.parties.web import router as parties_web_router
+from tests.unit.staff_session_support import session_token
 
 PASSWORD = "correct horse battery staple"
 
@@ -76,7 +77,6 @@ def provisioned_admin(db: Session, tenant_row: Tenant) -> dict:
 def web_client(db: Session, tenant_row: Tenant) -> TestClient:
     app = FastAPI()
     register_error_handlers(app)
-    app.include_router(auth_web_router)
     app.include_router(parties_web_router)
 
     @app.middleware("http")
@@ -88,17 +88,13 @@ def web_client(db: Session, tenant_row: Tenant) -> TestClient:
         yield db
 
     app.dependency_overrides[get_db] = _override_get_db
+    app.state.db, app.state.tenant = db, tenant_row
     return TestClient(app, raise_server_exceptions=False)
 
 
 def _login(client: TestClient, email: str) -> str:
-    resp = client.post(
-        "/admin/login",
-        data={"username": email, "password": PASSWORD},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 302
-    return resp.cookies["access_token"]
+    state = client.app.state
+    return session_token(state.db, state.tenant, email, PASSWORD)
 
 
 def _make_person(db: Session, tenant: Tenant, name: str, email: str) -> Party:
@@ -133,6 +129,16 @@ def _make_organization(db: Session, tenant: Tenant, name: str) -> Party:
 # ---------------------------------------------------------------------------
 # Auth gate
 # ---------------------------------------------------------------------------
+
+
+def _seen(client: TestClient, party_id, token: str) -> str:
+    """What the edit page drew: a save sends it back."""
+    page = client.get(
+        f"/admin/parties/{party_id}/edit", cookies={"access_token": token}
+    )
+    found = re.search(r'name="seen" value="([0-9a-f]+)"', page.text)
+    assert found, page.status_code
+    return found.group(1)
 
 
 def test_index_without_cookie_redirects_to_login(web_client: TestClient) -> None:
@@ -445,7 +451,7 @@ def test_delete_redirects_to_index_and_removes_party(
     party_id = party.id
 
     resp = web_client.post(
-        f"/admin/parties/{party_id}/delete",
+        f"/admin/parties/{party_id}/delete?seen={_seen(web_client, party_id, token)}",
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -540,6 +546,7 @@ def test_edit_person_success_redirects_and_recomputes_display_name(
     resp = web_client.post(
         f"/admin/parties/{party.id}/edit",
         data={
+            "seen": _seen(web_client, party.id, token),
             "first_name": "Ada",
             "last_name": "Byron",
             "email": "ada@example.com",
@@ -567,7 +574,12 @@ def test_edit_person_validation_error_rerenders_200(
 
     resp = web_client.post(
         f"/admin/parties/{party.id}/edit",
-        data={"first_name": "", "last_name": "Byron", "email": "ada@example.com"},
+        data={
+            "seen": _seen(web_client, party.id, token),
+            "first_name": "",
+            "last_name": "Byron",
+            "email": "ada@example.com",
+        },
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -589,7 +601,12 @@ def test_edit_person_duplicate_email_rerenders_200_with_conflict(
 
     resp = web_client.post(
         f"/admin/parties/{party.id}/edit",
-        data={"first_name": "Ada", "last_name": "Lovelace", "email": "dup@example.com"},
+        data={
+            "seen": _seen(web_client, party.id, token),
+            "first_name": "Ada",
+            "last_name": "Lovelace",
+            "email": "dup@example.com",
+        },
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -606,7 +623,10 @@ def test_edit_organization_success_redirects_and_recomputes_display_name(
 
     resp = web_client.post(
         f"/admin/parties/{party.id}/edit",
-        data={"legal_name": "Widget Co International"},
+        data={
+            "seen": _seen(web_client, party.id, token),
+            "legal_name": "Widget Co International",
+        },
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -629,7 +649,7 @@ def test_edit_organization_validation_error_rerenders_200(
 
     resp = web_client.post(
         f"/admin/parties/{party.id}/edit",
-        data={"legal_name": ""},
+        data={"seen": _seen(web_client, party.id, token), "legal_name": ""},
         cookies={"access_token": token},
         follow_redirects=False,
     )
@@ -648,3 +668,73 @@ def test_edit_submit_unknown_party_is_404(
         follow_redirects=False,
     )
     assert resp.status_code == 404
+
+
+def test_the_door_alone_reaches_no_party(
+    web_client: TestClient,
+    provisioned_admin: dict,
+    db: Session,
+    tenant_row: Tenant,
+) -> None:
+    party = _make_person(db, tenant_row, "Sam Staff", "sam@example.com")
+    db.add(
+        UserCredential(
+            tenant_id=tenant_row.id,
+            party_id=party.id,
+            password_hash=hash_password(PASSWORD),
+        )
+    )
+    role = Role(tenant_id=tenant_row.id, slug="staff", name="Staff")
+    db.add(role)
+    db.flush()
+    db.add(PartyRoleGrant(tenant_id=tenant_row.id, party_id=party.id, role_id=role.id))
+    db.commit()
+    web_client.cookies.set("access_token", _login(web_client, "sam@example.com"))
+    other = provisioned_admin["party_id"]
+    for path in ("/admin/parties", f"/admin/parties/{other}", "/admin/parties/create"):
+        assert web_client.get(path, follow_redirects=False).status_code == 403
+    gone = web_client.post(f"/admin/parties/{other}/delete", follow_redirects=False)
+    assert gone.status_code == 403
+
+
+def test_a_save_of_a_page_that_is_out_of_date_is_refused(
+    web_client: TestClient, provisioned_admin: dict, db: Session, tenant_row: Tenant
+) -> None:
+    token = _login(web_client, provisioned_admin["email"])
+    party = _make_person(db, tenant_row, "Ada Lovelace", "ada@example.com")
+    db.commit()
+    older = _seen(web_client, party.id, token)
+    typed = {"last_name": "Byron", "email": "ada@example.com"}
+    for first, seen in (("Augusta", older), ("Ada", older)):
+        resp = web_client.post(
+            f"/admin/parties/{party.id}/edit",
+            data={**typed, "first_name": first, "seen": seen},
+            cookies={"access_token": token},
+            follow_redirects=False,
+        )
+    assert resp.status_code == 200
+    assert "changed since it was read" in resp.text
+    db.refresh(party.person_profile)
+    assert party.person_profile.first_name == "Augusta"
+
+
+def test_a_typed_own_code_is_never_drawn_back(
+    web_client: TestClient, provisioned_admin: dict, db: Session, tenant_row: Tenant
+) -> None:
+    token = _login(web_client, provisioned_admin["email"])
+    party = _make_person(db, tenant_row, "Ada Lovelace", "ada@example.com")
+    db.commit()
+    page = web_client.get(
+        f"/admin/parties/{party.id}/edit", cookies={"access_token": token}
+    )
+    assert 'name="own_code"' in page.text
+
+    resp = web_client.post(
+        f"/admin/parties/{party.id}/edit",
+        data={"seen": "old", "first_name": "Ada", "own_code": "918273"},
+        cookies={"access_token": token},
+        follow_redirects=False,
+    )
+
+    assert resp.status_code == 200
+    assert "918273" not in resp.text

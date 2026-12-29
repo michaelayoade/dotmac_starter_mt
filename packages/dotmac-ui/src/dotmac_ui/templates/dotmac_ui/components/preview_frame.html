@@ -1,0 +1,7 @@
+{# preview_frame(title, document) shows an HTML document that someone else wrote.
+   The sandbox is empty and is not a parameter: no scripts, no same origin, no forms, no navigation.
+   document goes only into srcdoc and is escaped, including a value a caller marked safe.
+   The sandbox does not stop remote images: the host puts its Content-Security-Policy in the document. #}
+{% macro preview_frame(title, document) -%}
+<iframe class="dmui-preview-frame" sandbox="" referrerpolicy="no-referrer" title="{{ title }}" srcdoc="{{ document | forceescape }}"></iframe>
+{%- endmacro %}

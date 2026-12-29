@@ -1,5 +1,6 @@
 """Public contract for the reusable Dotmac projects owner."""
 
+from dotmac_projects import wiring as _wiring  # noqa: F401 -- wires the actions
 from dotmac_projects.contracts import (
     COMMENT_ERASE_PERMISSION,
     ActorPermissionReader,
@@ -49,10 +50,31 @@ from dotmac_projects.service import (
     transition_task_status,
     withdraw_comment,
 )
+from dotmac_projects.sold import SALE_PERSON_POINT
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a3"
+
+from dotmac_projects.costs import bind_rates
+from dotmac_projects.records import member_projects
+from dotmac_projects.team_time import bind_working_hours
+from dotmac_projects.time_billing import (
+    TimeBill,
+    TimeBilling,
+    TimeLine,
+    billed_lines,
+    bind_time_billing,
+)
 
 __all__ = [
+    "SALE_PERSON_POINT",
+    "bind_rates",
+    "bind_working_hours",
+    "bind_time_billing",
+    "TimeBill",
+    "TimeBilling",
+    "TimeLine",
+    "billed_lines",
+    "member_projects",
     "COMMENT_ERASE_PERMISSION",
     "ActorPermissionReader",
     "CommentAlreadyWithdrawn",

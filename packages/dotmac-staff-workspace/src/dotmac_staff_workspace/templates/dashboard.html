@@ -1,0 +1,46 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/metric_card.html" import metric_card %}
+{% from "dotmac_ui/components/dashboard_panel.html" import dashboard_panel %}
+{% from "dotmac_ui/components/bar_list.html" import bar_list %}
+{% from "dotmac_ui/components/record_layout.html" import record_relation %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, checkbox_field, disclosure, text_field %}
+{% block admin_content %}
+{% call page_frame(title) %}
+{% if said %}<p class="dmui-notice" role="alert">{{ said }}</p>{% endif %}
+<div class="dmui-dashboard-grid">
+{% for b in blocks %}
+{% if b.failed %}
+{% call dashboard_panel(b.label) %}<p class="dmui-figure__state">{{ words.unavailable }}</p><a class="dmui-button" href="{{ address }}">{{ words.retry }}</a>{% endcall %}
+{% elif b.kind == "card" %}
+{% for figure in b.data %}{{ metric_card(b.label, figure.value, href=figure.href) }}{% endfor %}
+{% elif b.kind == "measured" %}
+{% call dashboard_panel(b.label, span="full") %}<form class="dmui-form" method="get" action="{{ address }}">{{ text_field("from", words.period_from, value=b.data.from, kind="date") }}{{ text_field("to", words.period_to, value=b.data.to, kind="date") }}<div class="dmui-form-actions"><button type="submit" class="dmui-button">{{ words.show }}</button></div></form>{% endcall %}
+{% for f in b.data.figures %}{{ metric_card(f.label, f.value, primary_detail=f.cases, secondary_detail=f.period, href=f.href) }}{% endfor %}
+{% elif b.kind == "series" %}
+{% call dashboard_panel(b.label, span="full") %}<form class="dmui-form" method="get" action="{{ address }}">{{ text_field("from", words.period_from, value=b.data.from, kind="date") }}{{ text_field("to", words.period_to, value=b.data.to, kind="date") }}<div class="dmui-form-actions"><button type="submit" class="dmui-button">{{ words.show }}</button></div></form>{{ bar_list(b.data.bars, words.none) }}{% endcall %}
+{% elif b.kind == "bars" %}
+{% call dashboard_panel(b.label) %}{{ bar_list(b.data, words.none) }}{% endcall %}
+{% else %}
+{% call dashboard_panel(b.label, action_label=words.show, action_url=b.data.href, span="full") %}
+{% if b.data.rel %}{{ record_relation(b.data.rel) }}{% else %}
+{% call(row) data_table(b.data.columns, b.data.rows, label=b.label, empty_title=words.none) %}
+{% for cell in row.cells %}{% call data_cell(label=b.data.columns[loop.index0].label) %}{% if cell.href %}<a class="dmui-entity-link" href="{{ cell.href }}">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}{% endcall %}{% endfor %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endif %}
+{% endfor %}
+</div>
+{% if offered %}
+{% call disclosure(words.blocks) %}
+<form class="dmui-form" method="post" action="{{ address }}">
+{{ csrf_field(csrf_token) }}
+{% for item in offered %}{{ checkbox_field("block", item.label, checked=item.on, value=item.key) }}{% endfor %}
+<div class="dmui-form-actions"><button type="submit" class="dmui-button">{{ words.save }}</button><button type="submit" class="dmui-button" name="reset" value="1">{{ words.reset }}</button></div>
+</form>
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endblock %}

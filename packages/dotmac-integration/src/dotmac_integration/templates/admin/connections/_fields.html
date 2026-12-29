@@ -1,0 +1,24 @@
+{# The configuration and password inputs of one connector. A password input is
+   always drawn empty. #}
+{% from "dotmac_ui/components/form_fields.html" import text_field, textarea_field, checkbox_field %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% macro connection_fields(fields, secrets, has_range, values, errors, range_label, range_note="") -%}
+{% for f in fields %}
+{% if f.kind == "fixed" %}
+<p>{{ status_badge(f.label ~ ": " ~ f.rule.const, "neutral") }}</p>
+{% elif f.kind == "boolean" %}
+{{ checkbox_field("c_" ~ f.name, f.label, checked=values.get(f.name) == "on", value="on") }}
+{% elif f.kind == "long" or f.name == "ca_certificate" %}
+{{ textarea_field("c_" ~ f.name, f.label, value=values.get(f.name, ""), error=errors.get(f.name)) }}
+{% else %}
+{{ text_field("c_" ~ f.name, f.label, value=values.get(f.name, ""), error=errors.get(f.name), required=f.required, kind="number" if f.kind == "number" else "text") }}
+{% endif %}
+{% endfor %}
+{% if has_range %}
+{{ text_field("allowed_range", range_label, value=values.get("allowed_range", ""), error=errors.get("allowed_range"), required=true) }}
+{% if range_note %}<p>{{ status_badge(range_note, "neutral") }}</p>{% endif %}
+{% endif %}
+{% for s in secrets %}
+{{ text_field("p_" ~ s.name, s.name.replace("_", " ") | capitalize, error=errors.get(s.name), kind="password", autocomplete="new-password") }}
+{% endfor %}
+{%- endmacro %}

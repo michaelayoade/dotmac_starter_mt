@@ -71,13 +71,13 @@ def test_pg_dump_is_out_of_scope_and_stays_that_way() -> None:
     whose image lays pg_dump out differently, which is a worse failure than the
     one it imagines it is preventing.
     """
-    from dotmac_deployment_foundation.providers.compose_host import ComposeHostEffects
-    from dotmac_deployment_foundation.spec import ProductDeploymentSpec
+    from dotmac_deployment_foundation.dataset_backup import Docker
+    from dotmac_deployment_foundation.spec import BackupServer
 
     assert "pg_dump" not in DEFAULT_TOOLS
-    spec = ProductDeploymentSpec.load("scripts/exposure-rehearsal/product.toml")
-    effects = ComposeHostEffects(spec, Path("/tmp"), pg_dump_bin="pg_dump")  # noqa: S108
-    assert effects._pg_dump_bin == "pg_dump"
+    server = BackupServer(container="db", database="example")
+    argv = Docker("/usr/bin/docker").inside(server, 30, "pg_dump")
+    assert argv[-1] == "pg_dump"
 
 
 def test_every_shipped_default_is_absolute() -> None:

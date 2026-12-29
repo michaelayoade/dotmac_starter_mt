@@ -16,6 +16,8 @@ Static only; no database.
 from __future__ import annotations
 
 import ast
+import dataclasses
+import hashlib
 import re
 import tomllib
 from pathlib import Path
@@ -35,9 +37,46 @@ PACKAGE_ROOT = REPO_ROOT / "packages/dotmac-deployment-control"
 SRC = PACKAGE_ROOT / "src/dotmac_deployment_control"
 MIGRATION = SRC / "migrations/versions/dc_0001_deployment_control.py"
 
-#: The three tables whose whole value is that nobody can adjust them.
+#: The git blob id of each revision in `dotmac_deployment_control` at ad95f4e
+#: (0.1.0a17), as `git ls-tree` prints it there. A released revision is history.
+SOURCE_REVISION_BLOBS = {
+    "dc_0001_deployment_control.py": ("4aabc4efb96df3b5f353f2c563cb3f644c87d742"),
+    "dc_0002_canonical_plan_digest.py": ("e83701bb604be038d767b36240f5b7866e981adc"),
+    "dc_0003_execution_plan_binding.py": ("699f9103f314cd87f30ea823929569f7eaec520f"),
+    "dc_0004_authorized_image_set.py": ("7de122d0a71b9cf84501792a03611c48b6447405"),
+    "dc_0005_portable_authorization.py": ("8bbd9a2715a0f17abfcbe8fd3de74b8d30362e02"),
+    "dc_0006_observation_key_identity.py": ("7009d184831e00b09cbf141782d2bc29cc05e73c"),
+    "dc_0007_signed_dispatch_envelope.py": ("7dbfa7a1d519c7967107cf042d7ab25d79077b91"),
+    "dc_0008_recovery_grants.py": ("e13b98399849621902edf7b8d505180903b732d2"),
+    "dc_0009_prestate_discriminator.py": ("85914d1998313fb98043891bc5b115354d9aa37c"),
+    "dc_0010_attempt_settlements.py": ("29cf2ea06d2500302d4e5a94fd25fd1705007214"),
+    "dc_0011_attestation_registry.py": ("7333d2a09a17402ee81def00c558c3d90d03603d"),
+    "dc_0012_rehearsal_lifecycle.py": ("7c96a3915d5ce3497bd7a3a7442c9a4c406bf804"),
+    "dc_0013_host_admission.py": ("9bb1f6a296b7fd85d3ecfd402acb1b46466308c4"),
+    "dc_0014_rehearsal_issuer_ledger.py": ("2e037cde8146fb5ca7217eb00dbd1a10e2a37d97"),
+    "dc_0015_plan_purpose.py": ("4c720e6835b4d9a1b5c9edb44261b00327cd5dd9"),
+    "dc_0016_controller_key_nonreuse.py": ("5002958ea0fe54d4aa6ff82eb8001f61e221a4d9"),
+}
+
+
+def _blob_id(path: Path) -> str:
+    data = path.read_bytes()
+    return hashlib.sha1(
+        b"blob %d\0" % len(data) + data, usedforsecurity=False
+    ).hexdigest()
+
+
+#: What `dc_0001` created, and which of it the online role may or may not change.
+DC_0001_TABLES = (
+    "deployment_targets",
+    "target_credentials",
+    "deployment_plans",
+    "rollouts",
+    "rollout_attempts",
+    "observation_receipts",
+    "observation_attempts",
+)
 EVIDENCE_TABLES = ("rollout_attempts", "observation_attempts", "observation_receipts")
-#: The four the lifecycle legitimately mutates.
 MUTABLE_TABLES = (
     "deployment_targets",
     "target_credentials",
@@ -145,34 +184,68 @@ class TestTheManifestMatchesTheLedger:
         assert schemas.count(module_schema("deploy")) == 1
 
 
+class TestTheReleasedLineageIsUnchanged:
+    def test_dc_0001_to_dc_0016_are_byte_for_byte_the_sources(self) -> None:
+        found = {
+            path.name: _blob_id(path)
+            for path in MIGRATION.parent.glob("dc_*.py")
+            if path.name < "dc_0017"
+        }
+        assert found == SOURCE_REVISION_BLOBS
+
+
+class TestSecondStep:
+    def test_every_action_that_needs_it_is_refused_without_it_by_default(
+        self,
+    ) -> None:
+        """The list is the module's own, and no command assumes the step."""
+        import dotmac_deployment_control as package
+
+        assert set(package.SECOND_STEP_ACTIONS) >= {
+            "deploy",
+            "try_again",
+            "go_back",
+            "restore",
+        }
+        for name in (
+            "StartDeploymentCommand",
+            "AbandonCommand",
+            "RegisterServerCommand",
+            "ConfirmServerCommand",
+            "RemoveServerCommand",
+            "AssignServerCommand",
+        ):
+            fields = {f.name: f for f in dataclasses.fields(getattr(package, name))}
+            assert fields["second_step_done"].default is False, name
+
+
 class TestThePlaneIsDeclaredNotDiscovered:
     def test_the_tenant_plane_is_empty(self) -> None:
         """A module that decides what a FLEET should run cannot live inside one
         of the deployments it decides about."""
         assert module.tables == ()
 
-    def test_the_declared_platform_tables_are_exactly_the_mapped_ones(self) -> None:
+    def test_every_platform_table_is_mapped_or_retired(self) -> None:
         from dotmac_deployment_control.models import (
+            RETIRED_PLATFORM_TABLES,
             SCHEMA,
-            DeploymentPlan,
+            Deployment,
+            DeploymentStep,
             DeploymentTarget,
-            ObservationAttempt,
-            ObservationReceipt,
-            Rollout,
-            RolloutAttempt,
-            TargetCredential,
+            Server,
+            ServerEnrolment,
         )
 
         models = (
             DeploymentTarget,
-            TargetCredential,
-            DeploymentPlan,
-            Rollout,
-            RolloutAttempt,
-            ObservationReceipt,
-            ObservationAttempt,
+            Server,
+            ServerEnrolment,
+            Deployment,
+            DeploymentStep,
         )
-        assert {m.__tablename__ for m in models} == set(module.platform_tables)
+        mapped = {m.__tablename__ for m in models}
+        assert not mapped & set(RETIRED_PLATFORM_TABLES)
+        assert mapped | set(RETIRED_PLATFORM_TABLES) == set(module.platform_tables)
         assert all(m.__table__.schema == SCHEMA for m in models)
 
     def test_no_model_carries_a_tenant_column(self) -> None:
@@ -235,19 +308,19 @@ class TestNoTransportCameAcross:
                 offenders.append(f"{path.relative_to(REPO_ROOT)} names {bad}")
         assert not offenders, "\n".join(offenders)
 
-    def test_the_delivery_intent_carries_what_never_how(self) -> None:
-        """The contract that keeps the boundary honest: an intent field naming a
-        route would make every consumer's code provider-shaped."""
-        from dotmac_deployment_control import DeliveryIntent
+    def test_the_order_carries_what_never_how(self) -> None:
+        from dotmac_deployment_control import DeploymentOrderV1
 
-        fields = set(DeliveryIntent.__dataclass_fields__)
+        fields = set(DeploymentOrderV1.__dataclass_fields__)
         assert not (fields & self._TRANSPORT_NAMES), fields & self._TRANSPORT_NAMES
-        assert {"release_ref", "plan_digest", "spec"} <= fields
+        assert {"order_number", "image", "environment", "not_after"} <= fields
 
     def test_no_migration_column_is_transport_shaped(self) -> None:
-        sql = MIGRATION.read_text()
-        columns = set(re.findall(r'sa\.Column\(\s*"([a-z_0-9]+)"', sql))
-        assert not (columns & self._TRANSPORT_NAMES), columns & self._TRANSPORT_NAMES
+        for path in MIGRATION.parent.glob("dc_*.py"):
+            columns = set(
+                re.findall(r'sa\.Column\(\s*"([a-z_0-9]+)"', path.read_text())
+            )
+            assert not (columns & self._TRANSPORT_NAMES), (path.name, columns)
 
     def test_the_detectors_fire_against_synthetic_violations(self) -> None:
         """Sensitivity proof (ADR-0018), including the false positives they must
@@ -264,7 +337,7 @@ class TestNoTransportCameAcross:
             & self._TRANSPORT_NAMES
         )
         assert not (
-            _identifiers("intent = DeliveryIntent(plan_digest=digest)")
+            _identifiers("order = DeploymentOrderV1(image=image)")
             & self._TRANSPORT_NAMES
         )
 
@@ -285,18 +358,16 @@ class TestItVerifiesNothingItself:
                 offenders.append(f"{path.relative_to(REPO_ROOT)} names {bad}")
         assert not offenders, "\n".join(offenders)
 
-    def test_the_signature_outcome_arrives_as_a_value(self) -> None:
+    def test_the_proven_server_identity_arrives_as_a_value(self) -> None:
         """The caller runs the kernel verifier and passes the result in."""
-        from dotmac_deployment_control import ObservedState
+        from dotmac_deployment_control import FinishReport, StepReport
 
-        assert "signature_status" in ObservedState.__dataclass_fields__
-        assert "authenticated_target_ref" in ObservedState.__dataclass_fields__
+        assert "server_id" in StepReport.__dataclass_fields__
+        assert "server_id" in FinishReport.__dataclass_fields__
 
     def test_the_detector_fires_against_a_synthetic_violation(self) -> None:
         assert _identifiers("def verify_signature(x): pass") & self._VERIFY_NAMES
-        assert (
-            not _identifiers("status = observed.signature_status") & self._VERIFY_NAMES
-        )
+        assert not _identifiers("status = report.server_id") & self._VERIFY_NAMES
 
 
 class TestNoHealthStatusIsHeld:
@@ -378,7 +449,10 @@ class TestThePublishedFactsMatchWhatIsEmitted:
         emitted = {
             value
             for name, value in vars(facts_module).items()
-            if name.isupper() and name.endswith("_V1") and isinstance(value, str)
+            if name.isupper()
+            and name.endswith("_V1")
+            and name != "ORDER_SCHEMA_V1"
+            and isinstance(value, str)
         }
         assert emitted == set(PUBLISHED_EVENT_TYPES)
 
@@ -406,27 +480,17 @@ class TestThePublishedFactsMatchWhatIsEmitted:
 
 
 class TestTheAuditActionsAreDeclaredAndConsumed:
-    def test_the_manifest_declares_exactly_the_four_the_service_writes(self) -> None:
-        from dotmac_deployment_control import (
-            AUDIT_ACTION_CREDENTIAL,
-            AUDIT_ACTION_OBSERVATION,
-            AUDIT_ACTION_ROLLOUT,
-            AUDIT_ACTION_TARGET,
-        )
+    def test_the_manifest_declares_exactly_what_the_service_writes(self) -> None:
+        from dotmac_deployment_control import service
 
-        assert set(module.audit_actions) == {
-            AUDIT_ACTION_TARGET,
-            AUDIT_ACTION_CREDENTIAL,
-            AUDIT_ACTION_ROLLOUT,
-            AUDIT_ACTION_OBSERVATION,
-        }
-        service_source = (SRC / "service.py").read_text()
-        for name in (
+        names = (
             "AUDIT_ACTION_TARGET",
-            "AUDIT_ACTION_CREDENTIAL",
-            "AUDIT_ACTION_ROLLOUT",
-            "AUDIT_ACTION_OBSERVATION",
-        ):
+            "AUDIT_ACTION_SERVER",
+            "AUDIT_ACTION_DEPLOYMENT",
+        )
+        assert set(module.audit_actions) == {getattr(service, n) for n in names}
+        service_source = (SRC / "service.py").read_text()
+        for name in names:
             assert f"action={name}" in service_source, name
 
 
@@ -439,13 +503,13 @@ class TestTheMigrationStatesItsWholeAccessSurface:
         return MIGRATION.read_text()
 
     def test_every_table_is_revoked_from_the_tenant_app_role(self, sql: str) -> None:
-        for table in module.platform_tables:
+        for table in DC_0001_TABLES:
             assert f'_revoke("{table}")' in sql, table
 
     def test_the_online_platform_role_can_reach_every_table(self, sql: str) -> None:
         """Declared-and-unusable is a violation too (hard rule 27)."""
         assert "GRANT USAGE ON SCHEMA mod_deploy TO platform_api" in sql
-        for table in module.platform_tables:
+        for table in DC_0001_TABLES:
             assert re.search(
                 rf'_grant\("[A-Z, ]*SELECT[A-Z, ]*", "{table}", "platform_api"\)', sql
             ), table
@@ -485,17 +549,6 @@ class TestTheMigrationStatesItsWholeAccessSurface:
         not have."""
         assert "ck_observation_identity_needs_valid_signature" in sql
         assert "ck_observation_eligibility_needs_valid_signature" in sql
-
-    def test_the_same_checks_are_declared_on_the_model(self) -> None:
-        from dotmac_deployment_control import ObservationAttempt
-
-        names = {
-            constraint.name
-            for constraint in ObservationAttempt.__table__.constraints
-            if constraint.name
-        }
-        assert "ck_observation_identity_needs_valid_signature" in names
-        assert "ck_observation_eligibility_needs_valid_signature" in names
 
     def test_the_schema_is_a_literal_and_fully_qualified(self, sql: str) -> None:
         assert 'schema="mod_deploy"' in sql

@@ -30,7 +30,8 @@ class JobDeadLetter:
     handler message and no exception text (only its type name)."""
 
     event_id: UUID
-    tenant_id: UUID
+    #: ``None`` for a platform job.
+    tenant_id: UUID | None
     module_code: str
     job_code: str
     generation: int | None

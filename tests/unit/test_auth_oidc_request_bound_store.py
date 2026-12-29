@@ -129,7 +129,7 @@ class RecordingStore:
 def test_a_client_with_no_store_at_all_is_still_refused() -> None:
     """The invariant this seam must not weaken. `None` is not "per request"."""
     with pytest.raises(ConfigurationError, match="StateStore is required"):
-        OIDCClient(_config(), state_store=None)  # type: ignore[arg-type]
+        OIDCClient(_config(), state_store=None, transport=CountingTransport())  # type: ignore[arg-type]
 
 
 def test_the_sentinel_is_not_a_store_and_cannot_be_mistaken_for_one() -> None:

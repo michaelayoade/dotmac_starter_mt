@@ -82,6 +82,28 @@ def _activity(db: Session, tenant_id: UUID, activity_id: UUID) -> Activity:
     return activity
 
 
+def _refuse_newcomer(
+    db: Session, tenant_id: UUID, activity_id: UUID, person_id: UUID
+) -> None:
+    """A retired activity takes nobody new; who has started it may finish."""
+    retired = select(Activity.retired_on).where(
+        Activity.tenant_id == tenant_id, Activity.id == activity_id
+    )
+    if db.scalar(retired) is None:
+        return
+    from .attempt_models import ActivityAttempt
+
+    for model in (Submission, ActivityAttempt):
+        started = select(model.id).where(
+            model.tenant_id == tenant_id,
+            model.activity_id == activity_id,
+            model.person_id == person_id,
+        )
+        if db.scalar(started.limit(1)) is not None:
+            return
+    raise AdmissionRefused("This activity is retired and takes nobody new.")
+
+
 def _lock_learner(db: Session, tenant_id: UUID, person_id: UUID) -> None:
     person = db.scalar(
         select(Party)
@@ -351,6 +373,7 @@ def _admit_mcq(
     if db.connection().get_isolation_level().upper() != "READ COMMITTED":
         raise TransactionChanged("Admission requires READ COMMITTED isolation.")
     _lock_learner(db, payload.tenant_id, payload.person_id)
+    _refuse_newcomer(db, payload.tenant_id, payload.activity_id, payload.person_id)
     observation = _observation(db, payload)
     if observation.activity_type != "mcq_test":
         raise ResultBadRequest(
@@ -542,6 +565,7 @@ def record_lab_result(db: Session, payload: LabResultCommand) -> ResultWrite:
     activity = _activity(db, payload.tenant_id, payload.activity_id)
     if activity.type != "lab":
         raise ResultBadRequest("Lab results require a lab activity.")
+    _refuse_newcomer(db, payload.tenant_id, activity.id, payload.person_id)
     grade = payload.grading
     db.flush()
     try:

@@ -1,0 +1,14 @@
+{
+ "schema": "dotmac.release.v1",
+ "revisions": {
+  "r1": {
+   "after": []
+  },
+  "r2": {
+   "after": [
+    "r1"
+   ],
+   "previous_version_can_run": true
+  }
+ }
+}

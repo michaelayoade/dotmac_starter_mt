@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.messaging.outbox import enqueue_event
-from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.money import DEFAULT_ROUNDING, Currency, Money
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -107,7 +107,9 @@ def _money(value: Money) -> list[object]:
             "provider cash Money is invalid or exceeds exact storage precision"
         )
     try:
-        exact = amount.quantize(Decimal(1).scaleb(-currency.minor_units))
+        exact = amount.quantize(
+            Decimal(1).scaleb(-currency.minor_units), rounding=DEFAULT_ROUNDING
+        )
     except InvalidOperation as exc:
         raise Conflict("provider cash Money precision is invalid") from exc
     if exact != amount:

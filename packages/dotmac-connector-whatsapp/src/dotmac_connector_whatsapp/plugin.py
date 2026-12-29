@@ -23,13 +23,16 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Final
 
 import httpx
 from dotmac_integration.retry import Outcome, OutcomeStatus
 from dotmac_integration.spi import (
+    PHONE,
     Acknowledgement,
     CapabilityDeclaration,
+    Channel,
     ConnectorManifest,
     ConnectorMode,
     Diagnostic,
@@ -39,6 +42,10 @@ from dotmac_integration.spi import (
     IngressHandler,
     IngressRequest,
     PollHandler,
+    QueryRequest,
+    QueryResult,
+    QueryStatus,
+    RequestHandler,
     SecretBindingDeclaration,
     SpiRange,
     VerificationResult,
@@ -47,11 +54,14 @@ from dotmac_integration.spi import (
 from dotmac_connector_whatsapp.catalogue import (
     DEFAULT_TEMPLATE_PAGE_SIZE,
     MAX_TEMPLATE_CACHE_TTL_SECONDS,
+    TEMPLATE_LIST_CAPABILITY_ID,
     TEMPLATE_READ_CAPABILITY_ID,
+    CatalogueReadError,
     TemplateCatalogueCache,
     TemplateCatalogueFailure,
     WhatsAppTemplateCatalogueHandler,
     ordered_template_parameters,
+    read_catalogue,
     require_sendable_template,
     require_waba_id,
     resolve_cache_ttl_seconds,
@@ -62,6 +72,12 @@ from dotmac_connector_whatsapp.media import (
     MediaLimits,
     normalized_mime_type,
     require_supported_attachment,
+)
+from dotmac_connector_whatsapp.media_fetch import (
+    MEDIA_FETCH_CAPABILITY_ID,
+    MEDIA_FETCH_CONFIG_SCHEMA,
+    MEDIA_HOST,
+    WhatsAppMediaFetchHandler,
 )
 from dotmac_connector_whatsapp.wire import (
     CHANNEL,
@@ -77,6 +93,16 @@ from dotmac_connector_whatsapp.wire import (
 CONNECTOR_KEY: Final = "meta_whatsapp"
 CAPABILITY_ID: Final = "messaging.receive.v1"
 SEND_CAPABILITY_ID: Final = "messaging.send.v1"
+#: The published contract this connector claims to implement (ADR-0024 10).
+TEMPLATE_LIST_CONTRACT: Final = (
+    "cf0ce6394b6ce31b1f6f13696787944b990a894d639a3361f62a9804bdb9f2ca"
+)
+RECEIVE_CONTRACT: Final = (
+    "11198dbfeab5fc66b7656b195969053f9330c7fa06e245a744d0f4b7d3b31d6a"
+)
+SEND_CONTRACT: Final = (
+    "1002fc7c3bf3433ce0326e37154716122e2a3e517c6b26c45872fa5ffbbd2336"
+)
 VERSION: Final = "0.1.0a4"
 SIGNATURE_HEADER: Final = "x-hub-signature-256"
 WEBHOOK_SIGNING_SECRET: Final = "webhook_signing_secret"
@@ -293,22 +319,36 @@ DELIVERY_MANIFEST: Final = ConnectorManifest(
 MANIFEST: Final = ConnectorManifest(
     connector_key=CONNECTOR_KEY,
     version=VERSION,
-    spi_range=SpiRange.parse(">=1.4,<2.0"),
+    # 1.6: the request mode the template list is served by.
+    spi_range=SpiRange.parse(">=1.6,<2.0"),
     capabilities=(
         CapabilityDeclaration(
             capability_id=CAPABILITY_ID,
             config_schema=RECEIVE_CONFIG_SCHEMA,
             modes=frozenset({ConnectorMode.INGRESS}),
+            claims_contract_digest=RECEIVE_CONTRACT,
         ),
         CapabilityDeclaration(
             capability_id=SEND_CAPABILITY_ID,
             config_schema=SEND_CONFIG_SCHEMA,
+            claims_contract_digest=SEND_CONTRACT,
             modes=frozenset({ConnectorMode.DELIVERY}),
         ),
         CapabilityDeclaration(
             capability_id=TEMPLATE_READ_CAPABILITY_ID,
             config_schema=TEMPLATE_READ_CONFIG_SCHEMA,
             modes=frozenset({ConnectorMode.POLL}),
+        ),
+        CapabilityDeclaration(
+            capability_id=TEMPLATE_LIST_CAPABILITY_ID,
+            config_schema=TEMPLATE_READ_CONFIG_SCHEMA,
+            modes=frozenset({ConnectorMode.REQUEST}),
+            claims_contract_digest=TEMPLATE_LIST_CONTRACT,
+        ),
+        CapabilityDeclaration(
+            capability_id=MEDIA_FETCH_CAPABILITY_ID,
+            config_schema=MEDIA_FETCH_CONFIG_SCHEMA,
+            modes=frozenset({ConnectorMode.REQUEST}),
         ),
     ),
     secret_bindings=(
@@ -329,12 +369,13 @@ MANIFEST: Final = ConnectorManifest(
             name=ACCESS_TOKEN,
             required=False,
             description=(
-                "Graph API access token; required when messaging.send.v1 or "
-                "messaging.templates.read.v1 is bound."
+                "Graph API access token; required when messaging.send.v1, "
+                "messaging.templates.read.v1 or messaging.media.fetch.v1 is "
+                "bound."
             ),
         ),
     ),
-    egress=EgressDeclaration(hosts=(GRAPH_HOST,)),
+    egress=EgressDeclaration(hosts=(GRAPH_HOST, MEDIA_HOST)),
 )
 
 
@@ -919,6 +960,17 @@ def _malformed_structure(
     )
 
 
+def _advert(message: Mapping[str, object]) -> str:
+    """The id of the click-to-WhatsApp advert a chat started from, or "".
+    Meta sends it on the message as ``referral`` (``source_type`` ``ad``,
+    ``source_id``). Its text, pictures and click id are not taken."""
+    referral = message.get("referral")
+    if not isinstance(referral, Mapping) or referral.get("source_type") != "ad":
+        return ""
+    found = referral.get("source_id")
+    return found[:240] if isinstance(found, str) else ""
+
+
 def _message_event(
     *,
     message: object,
@@ -998,6 +1050,8 @@ def _message_event(
         "external_message_id": message_id,
         "attachments": attachments,
     }
+    if advert := _advert(message):
+        common["message"]["advert_ref"] = advert
     return InboundEvent(
         provider_event_id=message_id,
         event_type="whatsapp.message.received.v1",
@@ -1283,6 +1337,47 @@ INGRESS_HANDLER: Final[IngressHandler] = WhatsAppIngressHandler()
 
 
 @dataclass(frozen=True, slots=True)
+class WhatsAppTemplateListHandler:
+    """The approved templates a message can be sent in: those with no variable
+    but, at most, one in the body."""
+
+    transport: httpx.BaseTransport | None
+
+    def query(self, request: QueryRequest) -> QueryResult:
+        config = request.config
+        try:
+            variants = read_catalogue(
+                graph_api_version=str(config.get("graph_api_version")),
+                waba_id=require_waba_id(config),
+                token=_access_token(request.secrets),
+                timeout_seconds=float(str(config.get("timeout_seconds") or 30)),
+                transport=self.transport,
+                page_size=resolve_page_size(config),
+            )
+        except DeliveryContractError:
+            return QueryResult(QueryStatus.UNAUTHORIZED_PROVIDER_SESSION)
+        except CatalogueReadError:
+            return QueryResult(QueryStatus.PROVIDER_UNAVAILABLE)
+        return QueryResult(
+            QueryStatus.SUCCEEDED,
+            {
+                "templates": [
+                    {
+                        "name": item.name,
+                        "language": item.language,
+                        "params": item.body_parameter_count,
+                    }
+                    for item in variants
+                    if item.approved
+                    and item.body_parameter_count <= 1
+                    and not item.header_parameter_count
+                    and not any(item.button_parameter_counts)
+                ]
+            },
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class WhatsAppConnector:
     """SPI plugin object discovered from package metadata.
 
@@ -1292,11 +1387,70 @@ class WhatsAppConnector:
     owning one.
     """
 
+    #: Kept where the web process reads it too: it answers the question.
+    handshake_secrets = (WEBHOOK_VERIFY_TOKEN,)
+    message_channels = MappingProxyType({"whatsapp": SEND_CAPABILITY_ID})
+    # what a message sent from here can do: its command carries no file or button
+    channels = (
+        Channel(
+            "whatsapp",
+            "WhatsApp",
+            PHONE,
+            marketing=True,
+            reply_window_hours=24,
+            approved_text=True,
+            max_length=4096,
+            reports_delivery=True,
+            reports_read=True,
+            costs_money=True,
+        ),
+    )
+    report_event_types = ("whatsapp.message.status.v1",)
+    template_list_capability = TEMPLATE_LIST_CAPABILITY_ID
+
     transport: httpx.BaseTransport | None = field(default=None, repr=False)
     catalogue_cache: TemplateCatalogueCache = field(
         default_factory=TemplateCatalogueCache, repr=False
     )
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
+
+    def message_command(
+        self, channel: str, message: Mapping[str, object]
+    ) -> dict[str, object]:
+        """In the chosen template if one is, else plain text, which a provider
+        accepts only within a day of the person's own message. A template's one
+        variable is the message's text on one line, unless its values are given."""
+        template = message.get("template")
+        if isinstance(template, Mapping):
+            params: dict[str, object] = {
+                "recipient": message["address"],
+                "template_name": template["name"],
+                "language": template["language"],
+            }
+            if "values" in template:  # the sender said them
+                if template["values"]:
+                    params["variables"] = {
+                        str(place): " ".join(str(value).split())
+                        for place, value in enumerate(template["values"], 1)
+                    }
+            elif template.get("params"):
+                params["variables"] = {"1": " ".join(str(message["text"]).split())}
+            return {"action": "send_template", "params": params}
+        return {
+            "action": "send_text",
+            "params": {"recipient": message["address"], "body": message["text"]},
+        }
+
+    def delivery_report(
+        self, event_type: str, payload: Mapping[str, object]
+    ) -> tuple[str, str] | None:
+        receipt = payload.get("delivery_receipt")
+        if not isinstance(receipt, Mapping):
+            return None
+        ref = receipt.get("external_message_id")
+        status = {"delivered": "delivered", "read": "delivered", "failed": "rejected"}
+        found = status.get(str(receipt.get("status")))
+        return (ref, found) if isinstance(ref, str) and ref and found else None
 
     @property
     def manifest(self) -> ConnectorManifest:
@@ -1309,7 +1463,12 @@ class WhatsAppConnector:
     @property
     def modes(self) -> frozenset[ConnectorMode]:
         return frozenset(
-            {ConnectorMode.INGRESS, ConnectorMode.POLL, ConnectorMode.DELIVERY}
+            {
+                ConnectorMode.INGRESS,
+                ConnectorMode.POLL,
+                ConnectorMode.DELIVERY,
+                ConnectorMode.REQUEST,
+            }
         )
 
     def ingress_handler_for(self, capability_id: str) -> IngressHandler:
@@ -1323,6 +1482,14 @@ class WhatsAppConnector:
         if capability_id != SEND_CAPABILITY_ID:
             raise ValueError(f"{capability_id!r} is not a delivery capability")
         return WhatsAppDeliveryHandler(self.transport, self.catalogue_cache, self.clock)
+
+    def request_handler_for(self, capability_id: str) -> RequestHandler:
+        MANIFEST.require_declares(capability_id)
+        if capability_id == MEDIA_FETCH_CAPABILITY_ID:
+            return WhatsAppMediaFetchHandler(self.transport)
+        if capability_id != TEMPLATE_LIST_CAPABILITY_ID:
+            raise ValueError(f"{capability_id!r} is not a request capability")
+        return WhatsAppTemplateListHandler(self.transport)
 
     def poll_handler_for(self, capability_id: str) -> PollHandler:
         MANIFEST.require_declares(capability_id)

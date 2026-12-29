@@ -1,0 +1,13 @@
+{% extends "layouts/platform.html" %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% set page_title = "Backups" %}
+{% block platform_content %}
+{% set columns = [{"key": "name", "label": "Installation"}, {"key": "nightly", "label": "Nightly check"}, {"key": "backup", "label": "Last backup before a change"}, {"key": "restore", "label": "Last restore"}] %}
+{% call(row) data_table(columns, rows, label="Backups", empty_title="No installations") %}
+{% call data_cell("title") %}<a class="dmui-entity-link" href="/platform/deployments/{{ row.id }}">{{ row.name }}</a>{% endcall %}
+{% call data_cell() %}{% if row.nightly %}{{ row.nightly }} {{ row.problems or "Well" }}{% else %}Not reported{% endif %}{% endcall %}
+{% call data_cell() %}{{ row.backup or "None known" }}{% endcall %}
+{% call data_cell() %}{% if row.restore %}{{ status_badge(words.get(row.restore.status, row.restore.status), tones.get(row.restore.status, "neutral")) }} {{ row.restored }}{% else %}Never{% endif %}{% endcall %}
+{% endcall %}
+{% endblock %}

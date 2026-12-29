@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body>
+<main>
+<h1>{{ title }}</h1>
+{% if message %}<p role="status">{{ message }}</p>{% endif %}
+{% if go_to %}<p><a class="dmui-button" href="{{ go_to }}" rel="noreferrer noopener">Go to payment</a></p>{% endif %}
+{% if state == "send" or state == "show" %}
+<noscript><p>This page needs JavaScript to open the link.</p></noscript>
+<form class="dmui-form" method="post" action="{{ '/link/send' if state == 'send' else '/link/show' }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="token" value="" data-link-token>
+<button type="submit" class="dmui-button" disabled>{{ "Send me a code" if state == "send" else "Show" }}</button>
+</form>
+<script src="/static/js/link.js" defer></script>
+{% elif state == "code" %}
+<form class="dmui-form" method="post" action="/link/code">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="token" value="{{ token }}">
+<label for="code">Code</label>
+<input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+<label for="fact">{{ fact_label or "Staff or account number, if you were asked for one" }}</label>
+<input id="fact" name="fact" autocomplete="off" maxlength="80">
+<button type="submit" class="dmui-button">Open</button>
+</form>
+{% elif state == "opened" %}
+<dl>
+{% for name, label in labels.items() if name in values %}
+<dt>{{ label }}</dt><dd style="white-space:pre-wrap">{{ values[name] if values[name] is not none else "" }}</dd>
+{% endfor %}
+</dl>
+{% if documents %}<ul>{% for name, words in documents %}<li><a href="/link/file/{{ name }}">{{ words }}</a></li>{% endfor %}</ul>{% endif %}
+{% if act %}
+{% if note %}<p>{{ note }}</p>{% endif %}
+<form class="dmui-form" method="post" action="/link/act">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="token" value="{{ token }}">
+{% for name, words, type in act.fields %}
+<label for="f-{{ name }}">{{ words.default }}</label>
+{% if type == "choice" %}<select id="f-{{ name }}" name="{{ name }}" required>
+<option value=""></option>
+{% for value, said in choices.get(name, ()) %}<option value="{{ value }}">{{ said }}</option>
+{% endfor %}</select>
+{% else %}<input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" maxlength="320" required>{% endif %}
+{% endfor %}
+<button type="submit" class="dmui-button">{{ act.label.default }}</button>
+</form>
+{% endif %}
+{% if other %}
+<form class="dmui-form" method="post" action="/link/act">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="token" value="{{ token }}">
+<input type="hidden" name="answer" value="other">
+<button type="submit" class="dmui-button">{{ other.label.default }}</button>
+</form>
+{% endif %}
+{% endif %}
+</main>
+</body>
+</html>

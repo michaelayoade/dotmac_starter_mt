@@ -55,6 +55,7 @@ separately, and their failure messages say which half is missing.
 from __future__ import annotations
 
 import ast
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -118,9 +119,211 @@ class Facility:
 #: obligation for the same reason.
 MAPPED: Final[tuple[Facility, ...]] = (
     Facility(
+        "role_rights:codes_of_roles",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:role_slugs",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:held_codes",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:holds",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:roles_with",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:sensitive_roles",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:super_administrators",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:is_super_administrator",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:has_super_role",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:require_may_act_on_super",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:administrators",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:lock_access",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:keeping_an_administrator",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:require_may_change_role",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:give_right",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:take_right",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:give_staff",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "role_rights:super_role",
+        "role_rights.v1",
+        "reads or writes which role has which right",
+    ),
+    Facility(
+        "dataset_export:export_dataset",
+        "tenant_settings.v1",
+        "SETTINGS — the export limit and how values are shown. It also writes the "
+        "export's audit line in public.audit_events, so a caller needs "
+        "tenant_audit_log.v1 too; one entry names one prerequisite.",
+    ),
+    Facility(
+        "dataset_export:check_dataset_export",
+        "tenant_settings.v1",
+        "SETTINGS — export_dataset's checks without reading: the export limit, "
+        "and a refusal's audit line.",
+    ),
+    Facility(
+        "settings_resolver:resolve_strict",
+        "tenant_settings.v1",
+        "SETTINGS — the refusing form of `resolve_value`: the same tables.",
+    ),
+    Facility(
+        "settings_resolver:resolve",
+        "tenant_settings.v1",
+        "SETTINGS — the typed form of `resolve_value`: the same tables.",
+    ),
+    Facility(
+        "settings_resolver:write_owned",
+        "tenant_settings.v1",
+        "SETTINGS — the owning command's write: the same tables and history.",
+    ),
+    Facility(
+        "flag_models:resolve_flag",
+        "tenant_feature_flags.v1",
+        "reads public.feature_flag_overrides; the flag specs are registered in "
+        "Python by the assembly.",
+    ),
+    Facility(
+        "settings_resolver:resolve_value",
+        "tenant_settings.v1",
+        "SETTINGS — a prerequisite (Michael, 2026-12-22: Sub and ERP host the "
+        "kernel's own settings tables). This replaces the 2026-08-16 ruling. "
+        "The prerequisite proves the STORAGE only. The setting specs are "
+        "registered in Python by the assembly, so each application must also "
+        "prove at start that every spec its modules read is registered. "
+        "ADR-0023's refusal of a nullable tenant_id still holds for MODULE "
+        "tables; `domain_settings` is the kernel's own.",
+    ),
+    Facility(
+        "dataset_export:preview_layout",
+        "tenant_settings.v1",
+        "reads the tenant's time zone and date format",
+    ),
+    Facility(
+        "display:get_request_display",
+        "tenant_settings.v1",
+        "reads or writes the kernel settings tables",
+    ),
+    Facility(
+        "display:settings_display",
+        "tenant_settings.v1",
+        "reads the display settings from the kernel settings tables",
+    ),
+    Facility(
+        "web_deps:page_date",
+        "tenant_settings.v1",
+        "reads the display time zone from the kernel settings tables",
+    ),
+    Facility(
+        "settings_resolver:resolve_many",
+        "tenant_settings.v1",
+        "reads or writes the kernel settings tables",
+    ),
+    Facility(
+        "settings_resolver:seed_settings_from_env",
+        "tenant_settings.v1",
+        "reads or writes the kernel settings tables",
+    ),
+    Facility(
+        "settings_resolver:missing_required_settings",
+        "tenant_settings.v1",
+        "reads or writes the kernel settings tables",
+    ),
+    Facility(
+        "settings_resolver:validate_required_settings",
+        "tenant_settings.v1",
+        "reads or writes the kernel settings tables",
+    ),
+    Facility(
+        "tenancy:resolve_single_tenant",
+        "tenant_scope_catalog.v1",
+        "reads public.tenants; meant for the assembly's process start",
+    ),
+    Facility(
         "idempotency:execute_once",
         "idempotency_ledger.v1",
         "writes public.idempotency_records",
+    ),
+    Facility(
+        "list_bulk:run_bulk",
+        "idempotency_ledger.v1",
+        "spends a bulk confirmation token once through the idempotency ledger",
+    ),
+    Facility(
+        "list_action:run_action",
+        "idempotency_ledger.v1",
+        "records each action's key through the idempotency ledger",
+    ),
+    Facility(
+        "list_action:run_target",
+        "idempotency_ledger.v1",
+        "the run of one action behind run_action: the same key ledger",
+    ),
+    Facility(
+        "commands:run_command",
+        "idempotency_ledger.v1",
+        "does a command once through the idempotency ledger. It also writes the "
+        "audit line in public.audit_events, so a caller needs "
+        "tenant_audit_log.v1 too; one entry names one prerequisite.",
     ),
     Facility(
         "idempotency:execute_once_platform",
@@ -187,6 +390,11 @@ MAPPED: Final[tuple[Facility, ...]] = (
         "messaging/platform_relay:claim_platform_batch",
         "outbox_relay.v1",
         "calls claim_platform_outbox_batch",
+    ),
+    Facility(
+        "messaging/platform_relay:claim_platform_batch_by_type",
+        "platform_outbox_typed_claim.v1",
+        "calls claim_platform_outbox_batch_by_type; event_types is required",
     ),
     Facility(
         "messaging/platform_relay:record_success",
@@ -279,6 +487,11 @@ MAPPED: Final[tuple[Facility, ...]] = (
         "claims through claim_batch_by_type; event_types is required",
     ),
     Facility(
+        "messaging/platform_worker:run_once_by_type",
+        "platform_outbox_typed_claim.v1",
+        "claims through claim_platform_batch_by_type; event_types is required",
+    ),
+    Facility(
         "messaging/worker:run_forever_by_type",
         "outbox_typed_claim.v1",
         "claims through claim_batch_by_type; event_types is required",
@@ -287,6 +500,71 @@ MAPPED: Final[tuple[Facility, ...]] = (
         "audit:write_platform_audit_event",
         "platform_audit_log.v1",
         "writes the append-only public.platform_audit_events trail",
+    ),
+    Facility(
+        "app_keys:start_check",
+        "app_key_guard.v1",
+        "APP KEY: reads public.app_key_checks and this process's key files; "
+        "writes nothing to the database",
+    ),
+    Facility(
+        "app_keys:outside_paused",
+        "app_key_guard.v1",
+        "APP KEY: reads public.app_key_checks (and the database mark below); "
+        "writes nothing",
+    ),
+    Facility(
+        "app_keys:last_restore",
+        "app_restores.v1",
+        "APP KEY: reads public.app_restores; writes nothing",
+    ),
+    Facility(
+        "app_keys:restores",
+        "app_restores.v1",
+        "APP KEY: reads public.app_restores; writes nothing",
+    ),
+    Facility(
+        "app_keys:restore_numbers",
+        "app_restores.v1",
+        "APP KEY: reads public.app_restores; writes nothing",
+    ),
+    Facility(
+        "app_keys:platform_restore_numbers",
+        "app_restores.v1",
+        "APP KEY: reads public.app_restores; writes nothing",
+    ),
+    Facility(
+        "app_keys:pause_of",
+        "app_key_guard.v1",
+        "APP KEY: reads public.app_key_checks; writes nothing",
+    ),
+    Facility(
+        "app_keys:database_mark",
+        "app_key_guard.v1",
+        "APP KEY: reads the cluster and database numbers (pg_control_system, "
+        "pg_database) and the number of public.app_key_checks; writes nothing",
+    ),
+    Facility(
+        "settings_resolver:stored_at",
+        "tenant_settings.v1",
+        "SETTINGS — reads the kernel settings tables; writes nothing",
+    ),
+    Facility(
+        "audit:insert_platform_audit_event",
+        "platform_audit_log.v1",
+        "the offline form of write_platform_audit_event: appends to "
+        "public.platform_audit_events",
+    ),
+    Facility(
+        "audit_record:set_audit_actor",
+        "tenant_audit_log.v1",
+        "names who is changing records; itself writes only session.info, which "
+        "the flush then writes into public.audit_events",
+    ),
+    Facility(
+        "audit_record:set_audit_person",
+        "tenant_audit_log.v1",
+        "set_audit_actor for a signed-in person",
     ),
 )
 
@@ -401,6 +679,12 @@ FROZEN: Final[dict[str, tuple[str, frozenset[str]]]] = {
         "is empty in this source inventory and remains frozen exactly.",
         frozenset(),
     ),
+    "identity_storage:end_grants": (
+        "Removes named grants and writes their history in the caller's save. No "
+        "rights check and no lock: identity_admin and role_rights have both. No "
+        "installable module calls this entrypoint.",
+        frozenset(),
+    ),
     "identity_storage:delete_person": (
         "Deletes exactly the tenant-bound person Party, relying on incoming owner FK "
         "policy. party_person_catalog.v1 supplies SELECT references, not deletion "
@@ -417,24 +701,36 @@ FROZEN: Final[dict[str, tuple[str, frozenset[str]]]] = {
         "any proposed module adoption.",
         frozenset(),
     ),
-    "settings_resolver:resolve_value": (
-        "SETTINGS — ruled NOT a prerequisite (Michael, 2026-08-16). "
-        "`domain_settings` is one table serving both scopes through a nullable "
-        "`tenant_id`, the shape ADR-0023's plane gate refuses, and half the "
-        "dependency is not DDL at all: the specs are registered in Python by "
-        "the assembly, so an adopter with a byte-perfect table still fails on "
-        "the first read. A database verifier would certify a deployment that "
-        "does not work. Module configuration is a separate architecture "
-        "problem — likely a typed assembly-supplied resolver port — and the "
-        "ratchet holds the caller set until that exists.",
-        frozenset(),
+    "display:load_display": (
+        "SETTINGS — tenant_settings.v1 exists; this caller does not declare it "
+        "yet. Hold the named files until its next release does.",
+        frozenset(
+            {
+                # Declares tenant_settings.v1 (ap_0005).
+                "dotmac-approvals/src/dotmac_approvals/organisation_time.py",
+                # Declares tenant_settings.v1 (rp_0004).
+                "dotmac-reporting/src/dotmac_reporting/datasets.py",
+                "dotmac-durable-timers/src/dotmac_durable_timers/jobs.py",
+            }
+        ),
     ),
-    "flag_models:resolve_flag": (
-        "FLAGS — inventory authorized, not yet run (Michael, 2026-08-16). Same "
-        "undeclared-runtime-dependency shape, but its live callers, storage "
-        "dependency and plane behaviour have not been measured, and a "
-        "prerequisite must not be presumed before that. Frozen meanwhile.",
-        frozenset({"dotmac-template-studio/src/dotmac_template_studio/service.py"}),
+    "settings_resolver:upsert_by_key": (
+        "SETTINGS — tenant_settings.v1 exists; this caller does not declare it "
+        "yet. Hold the named files until its next release does.",
+        frozenset(
+            {
+                "dotmac-accounting/src/dotmac_accounting/posting_config.py",
+            }
+        ),
+    ),
+    "settings_resolver:clear_by_key": (
+        "SETTINGS — tenant_settings.v1 exists; this caller does not declare it "
+        "yet. Hold the named files until its next release does.",
+        frozenset(
+            {
+                "dotmac-settings-admin/src/dotmac_settings_admin/service.py",
+            }
+        ),
     ),
     "deps:require_user_auth": (
         "IDENTITY — inventory authorized, not yet run (Michael, 2026-08-16). "
@@ -467,6 +763,31 @@ FROZEN: Final[dict[str, tuple[str, frozenset[str]]]] = {
 #: Each is enforced elsewhere, and the enforcing gate is named: an entry whose
 #: premise nothing checks would be a prose exemption.
 OUT_OF_SCOPE: Final[dict[str, str]] = {
+    "dataset_export:snapshot_refusal": (
+        "reads only the transaction's isolation level and tenant setting; no "
+        "kernel-owned storage"
+    ),
+    # The three below take the adopting module's own declared data and the
+    # caller's session. Neither module imports a kernel model: what they read
+    # are the tables the module's declaration names.
+    "dataset_query:read_list": (
+        "reads the adopting module's own declared data; no kernel-owned storage"
+    ),
+    "dataset_query:all_records": (
+        "counts chosen records of the adopting module's own declared data; no "
+        "kernel-owned storage"
+    ),
+    "list_of:dataset_for": (
+        "looks the installed data declaration up; reads and writes no storage"
+    ),
+    "runner_rights": (
+        "reads PostgreSQL's catalogue and writes rights on the objects the "
+        "app's list names; no kernel-owned storage"
+    ),
+    "channels:outward": (
+        "asks the integrator's installed reader what reaches real people; the "
+        "kernel reads and writes no storage"
+    ),
     "deps:authenticate_request": "identity seam; the auth tier owns it",
     "deps:authorize_party": "identity seam; the auth tier owns it",
     "platform_auth:require_platform_admin": "platform identity seam",
@@ -521,18 +842,62 @@ OUT_OF_SCOPE: Final[dict[str, str]] = {
     ),
     "delivery_providers": "provider transport, not storage of a module's own",
     "branding": "assembly presentation seam",
-    "display": "assembly presentation seam",
     "channel_policy": "kernel-owned policy read",
-    "settings_crypto": "settings storage; see the settings ruling in FROZEN",
-    "settings_shadow": "settings storage; see the settings ruling in FROZEN",
-    "settings_resolver": "settings storage; see the settings ruling in FROZEN",
+    "settings_crypto": "tenant_settings.v1 storage; no module caller",
+    "settings_shadow": "tenant_settings.v1 storage; no module caller",
+    # Words, value lists and column choices are kernel-domain setting rows.
+    "wording": "settings storage; tenant_settings.v1, see MAPPED",
+    # The export limit and the bulk cap are kernel-domain settings; the reader
+    # they call is the module's own. `run_bulk` is MAPPED above: it writes the
+    # ledger.
+    "list_export": "settings read; tenant_settings.v1, see MAPPED",
+    "tabular": "pure CSV and Excel writer; reads and stores nothing",
+    "map_settings": "settings reads; tenant_settings.v1, see MAPPED",
+    "list_bulk:bulk_cap": "settings read; tenant_settings.v1, see MAPPED",
+    "list_bulk:preview_bulk": "settings read; tenant_settings.v1, see MAPPED",
+    "lists:filter_options": (
+        "runs the module's own options function; no kernel-owned storage"
+    ),
+    "lists:read_filters": "checks a filter value against the offered options; no write",
+    # The three below and `run_one` run the module's own callables with the
+    # caller's context; none touches a kernel table. `run_action`, which writes
+    # the ledger, is MAPPED above.
+    "lists:action_field_options": (
+        "runs the module's own options function; no kernel-owned storage"
+    ),
+    "lists:action_initial": (
+        "runs the module's own initial-values function; no kernel-owned storage"
+    ),
+    "lists:clean_action_values": (
+        "checks typed values through the module's own lookups; no write"
+    ),
+    "lists:asked_fields": "settings read; tenant_settings.v1, see MAPPED",
+    "lists:counted_seal": "keyed hash of the shown numbers; reads and writes nothing",
+    "list_action:run_one": (
+        "runs the module's own command in a savepoint; no kernel-owned storage"
+    ),
+    "list_bulk:select_ids": "settings read; tenant_settings.v1, see MAPPED",
     "flag_models": "flag storage; see the flags entry in FROZEN",
+    # The marker columns are on the CALLER's own tables, named by the caller.
+    # The premise is checked: `recycle_bin` imports no kernel model
+    # (tests/unit/test_recycle_bin_kernel.py).
+    "recycle_bin": (
+        "marks and restores rows of the adopting module's own models; no "
+        "kernel-owned storage, so no cross-module prerequisite"
+    ),
     # Key-granular, NOT the whole module: the typed worker entry points are
     # MAPPED to `outbox_typed_claim.v1` above, so a caller that names event types
     # is visible to the gate. Only the all-types loop stays exempt.
     "messaging/worker:run_once": "the dispatcher process, not a module call path",
     "messaging/worker:run_forever": "the dispatcher process, not a module call path",
-    "messaging/platform_worker": "the dispatcher process, not a module call path",
+    "messaging/platform_worker:run_once": (
+        "the dispatcher process, not a module call path"
+    ),
+    "messaging/platform_worker:run_forever": (
+        "the dispatcher process, not a module call path"
+    ),
+    "messaging/relay_process": "the dispatcher process, not a module call path",
+    "messaging/handlers": "run by the dispatcher process, not a module call path",
 }
 
 
@@ -547,6 +912,9 @@ def _exported(tree: ast.Module) -> set[str]:
                 if isinstance(element, ast.Constant)
             }
     return set()
+
+
+_WEB_REQUEST_TYPE: Final = re.compile(r"\bHTTPConnection\b")
 
 
 def _takes_a_session(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -565,8 +933,14 @@ def _takes_a_session(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     for argument in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
         if argument.annotation is None:
             continue
-        annotation = ast.unparse(argument.annotation)
+        # `HTTPConnection` is the web request, not a database handle: skip that
+        # exact name only. `Connection`, `Session` and anything else still count.
+        annotation = _WEB_REQUEST_TYPE.sub("", ast.unparse(argument.annotation))
+        # `ListContext` carries the request's session (and tenant) into a list
+        # reader, export and bulk: it IS the database handle for those.
         if "Session" in annotation or "Connection" in annotation:
+            return True
+        if annotation == "ListContext":
             return True
     return False
 

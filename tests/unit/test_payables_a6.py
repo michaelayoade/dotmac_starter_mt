@@ -741,10 +741,11 @@ def test_reversal_with_wht_and_release_mirrors_every_line(db: Session) -> None:
 # --- settled and unpaid history ------------------------------------------------
 
 
-def _settled_with_deferral(db: Session):
+def _settled_with_deferral(db: Session, *, coded: bool = True):
     invoice, evidence = _settled_case(db)
     line = db.scalars(select(models.SupplierInvoiceLine)).one()
     line.tax_account_ref = DEFERRAL
+    line.tax_code_id = uuid.uuid4() if coded else None
     db.flush()
     admit_historical_settled_invoice(
         db,
@@ -827,7 +828,7 @@ def test_settled_history_without_a_deferral_position_refuses_the_payment(
     with pytest.raises(InvalidTransition) as caught:
         _record(db, payment, key="a6:hr", ref="BANK-H")
     assert caught.value.code == "historical_deferral_unproven"
-    assert "(historical_deferral_unproven)" in str(caught.value)
+    assert "no admitted deferral position" in str(caught.value)
     assert payment.status == SupplierPaymentStatus.APPROVED
     assert _releases(db) == []
     db.refresh(ob)
@@ -890,6 +891,7 @@ def test_unpaid_history_releases_the_whole_deferral(db: Session) -> None:
                     EXPENSE,
                     Decimal("75"),
                     DEFERRAL,
+                    tax_code_id=uuid.uuid4(),
                 ),
             ),
             schedule=(ObligationSchedule(date(2026, 8, 31), Decimal("1075")),),
@@ -948,6 +950,23 @@ def test_unpaid_history_releases_the_whole_deferral(db: Session) -> None:
 
 
 # --- item 1b: the historical deferral admission --------------------------------
+
+
+def test_history_with_held_tax_and_no_code_is_refused_at_the_taking_in(
+    db: Session,
+) -> None:
+    """D-1317: here, not at the payment."""
+    _declare(db)
+    with pytest.raises(InvalidTransition, match=r"Say the tax code of line 1\."):
+        _settled_with_deferral(db, coded=False)
+
+
+def test_a_deferral_of_a_line_without_a_code_is_refused(db: Session) -> None:
+    """D-1317: taken in before the account was holding, admitted after."""
+    invoice, evidence, _ = _settled_with_deferral(db, coded=False)
+    proof = _deferral_evidence(invoice, evidence.source_invoice_id)
+    with pytest.raises(InvalidTransition, match=r"Say the tax code of line 1\."):
+        _admit_deferral(db, proof)
 
 
 def test_deferral_admission_is_idempotent_and_conflicts_on_changed_evidence(

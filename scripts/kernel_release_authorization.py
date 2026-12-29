@@ -24,6 +24,7 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +32,9 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AUTHORIZATION_PATH = REPO_ROOT / ".github" / "kernel-release-authorization.json"

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-projects"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Dotmac Projects — tenant-scoped project, task, template, dependency, scheduling, and assignment ownership"
 authors = ["DotMac"]
 readme = "README.md"
@@ -12,8 +12,26 @@ include = [
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-party = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+# Only ``dotmac_projects.notices`` (telling of a passed deadline) needs it.
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+# The `project_files` module only: documents collected on tasks.
+dotmac-files = { version = ">=0.1.0a8", optional = true }
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+
+# The pieces beside the staff records: joining and leaving lists and their steps.
+dotmac-people = { version = ">=0.1.0a3", optional = true }
+
+[tool.poetry.extras]
+lists = ["dotmac-people"]
+files = ["dotmac-files"]
+notices = ["dotmac-template-studio"]
+projects_customers = ["dotmac-customers"]
+projects_customers_had = ["dotmac-customers"]
+projects_feed = ["dotmac-integration"]
 
 [build-system]
 requires = ["poetry-core"]

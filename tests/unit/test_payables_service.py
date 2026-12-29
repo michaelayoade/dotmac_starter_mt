@@ -13,7 +13,8 @@ from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.models import Tenant
 from dotmac_kernel.semantic_encoding import CanonicalEncodingError
-from dotmac_payables import models
+from dotmac_kernel.settings_models import DomainSetting
+from dotmac_payables import match, models
 from dotmac_payables.contracts import (
     AccountingReceiptInput,
     ApplyCredit,
@@ -37,8 +38,10 @@ from dotmac_payables.service import (
     create_invoice,
     record_accounting_receipt,
     record_settlement,
+    reverse_credit_note,
     submit_credit_note,
     submit_invoice,
+    take_back_application,
 )
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
@@ -53,6 +56,7 @@ def db() -> Iterator[Session]:
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_payables": None}},
     )
+    DomainSetting.__table__.create(engine)  # the company's zone
     Tenant.__table__.create(engine)
     IdempotencyRecord.__table__.create(engine)
     for table_name in models.TABLES:
@@ -336,6 +340,209 @@ def test_credit_note_reduces_obligation_without_double_recognizing_credit(
     assert sum(item.debit for item in consequence.entries) == sum(
         item.credit for item in consequence.entries
     )
+
+    reverse_credit_note(
+        db,
+        scope=scope,
+        credit_note_id=credit.id,
+        reason="Booked twice",
+        actor_id="user:ap",
+        reversed_at=NOW,
+    )
+    assert obligation.outstanding_amount == obligation.original_amount
+    assert credit.available_amount == Decimal("0")
+    # the application stays on record; the note cannot be taken back twice
+    assert db.scalar(select(func.count()).select_from(models.CreditApplication)) == 1
+    with pytest.raises(InvalidTransition):
+        reverse_credit_note(
+            db,
+            scope=scope,
+            credit_note_id=credit.id,
+            reason="Again",
+            actor_id="user:ap",
+            reversed_at=NOW,
+        )
+
+
+def test_one_use_is_taken_back_and_the_bill_is_owed_again(
+    db: Session,
+) -> None:
+    scope, invoice = _approved_invoice(db)
+    obligation = db.scalar(select(models.PaymentObligation))
+    assert obligation is not None
+    credit = create_credit_note(
+        db,
+        scope=scope,
+        command=CreateCreditNote(
+            number="PCN-2026-0001",
+            supplier_ref=invoice.supplier_ref,
+            supplier_name_snapshot=invoice.supplier_name_snapshot,
+            supplier_document_number="FV-CN-1",
+            credit_date=date(2026, 8, 5),
+            currency_code="NGN",
+            exchange_rate=Decimal("1"),
+            liability_account_ref="account:2100",
+            original_invoice_id=invoice.id,
+            lines=(
+                PayableLineInput(
+                    description="Returned cable",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("200"),
+                    posting_account_ref="account:5100",
+                ),
+            ),
+        ),
+        idempotency_key="credit:create:1",
+        idempotency_expires_at=None,
+        recorded_at=NOW,
+    )
+    submit_credit_note(
+        db,
+        scope=scope,
+        credit_note_id=credit.id,
+        submitted_by="user:ap",
+        submitted_at=NOW,
+    )
+    approve_credit_note(
+        db,
+        scope=scope,
+        credit_note_id=credit.id,
+        approval_reference="approval:credit:1",
+        approved_by="user:controller",
+        idempotency_key="credit:approve:1",
+        idempotency_expires_at=None,
+        approved_at=NOW,
+    )
+    apply_credit_note(
+        db,
+        scope=scope,
+        command=ApplyCredit(credit.id, obligation.id, Decimal("200"), "user:ap"),
+        idempotency_key="credit:apply:1",
+        idempotency_expires_at=None,
+        applied_at=NOW,
+    )
+    assert credit.available_amount == Decimal("0")
+    assert obligation.outstanding_amount == Decimal("875")
+    assert db.scalar(select(func.count()).select_from(models.LiabilityEvent)) == 2
+    consequence = build_credit_accounting_consequence(
+        db, tenant_id=TENANT, credit_note_id=credit.id
+    )
+    assert sum(item.debit for item in consequence.entries) == sum(
+        item.credit for item in consequence.entries
+    )
+
+    application = db.scalar(select(models.CreditApplication))
+    assert application is not None
+    said = {
+        "scope": scope,
+        "application_id": application.id,
+        "reason": "Wrong bill",
+        "actor_id": "user:ap",
+        "reversed_at": NOW,
+    }
+    take_back_application(db, **said)
+    assert obligation.outstanding_amount == obligation.original_amount
+    # what is available again is set by the database: see the postgres test
+    assert db.scalar(select(func.count()).select_from(models.CreditApplication)) == 1
+    with pytest.raises(InvalidTransition, match="already"):
+        take_back_application(db, **said)
+
+
+def _returned(db: Session, scope, invoice, number: str, price: str, **said):
+    credit = create_credit_note(
+        db,
+        scope=scope,
+        command=CreateCreditNote(
+            number=number,
+            supplier_ref=invoice.supplier_ref,
+            supplier_name_snapshot=invoice.supplier_name_snapshot,
+            supplier_document_number=number,
+            credit_date=date(2026, 8, 5),
+            currency_code="NGN",
+            exchange_rate=said.get("rate", Decimal("1")),
+            liability_account_ref=said.get("account", "account:2100"),
+            original_invoice_id=invoice.id,
+            lines=(
+                PayableLineInput(
+                    description="Returned cable",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal(price),
+                    posting_account_ref="account:5100",
+                ),
+            ),
+        ),
+        idempotency_key=f"{number}:create",
+        idempotency_expires_at=None,
+        recorded_at=NOW,
+    )
+    submit_credit_note(
+        db,
+        scope=scope,
+        credit_note_id=credit.id,
+        submitted_by="user:ap",
+        submitted_at=NOW,
+    )
+    return credit
+
+
+def _book(db: Session, scope, credit) -> None:
+    approve_credit_note(
+        db,
+        scope=scope,
+        credit_note_id=credit.id,
+        approval_reference=credit.number,
+        approved_by="user:ap",
+        idempotency_key=f"{credit.number}:approve",
+        idempotency_expires_at=None,
+        approved_at=NOW,
+    )
+
+
+def test_a_reversed_credit_takes_nothing_back(db: Session) -> None:
+    """A bill of 1075 credited whole, then the credit reversed: the bill counts
+    again, the supplier is owed it again, and it may be credited once more."""
+    scope, invoice = _approved_invoice(db)
+    whole = _returned(db, scope, invoice, "CN-W", "1075")
+    second = _returned(db, scope, invoice, "CN-2", "1")
+    _book(db, scope, whole)
+    with pytest.raises(InvalidAmount, match="left of the bill"):
+        _book(db, scope, second)
+    assert match.held_lines(db, TENANT) == []
+
+    reverse_credit_note(
+        db,
+        scope=scope,
+        credit_note_id=whole.id,
+        reason="Booked in error",
+        actor_id="user:ap",
+        reversed_at=NOW,
+    )
+
+    assert len(match.held_lines(db, TENANT)) == 1
+    owed = db.scalar(select(func.sum(models.LiabilityEvent.amount)))
+    assert owed == Decimal("1075")
+    _book(db, scope, second)
+
+
+@pytest.mark.parametrize("said", [{"account": "account:2000"}, {"rate": Decimal("2")}])
+def test_a_credit_is_used_on_the_bills_account_and_rate(
+    db: Session, said: dict[str, object]
+) -> None:
+    scope, invoice = _approved_invoice(db)
+    obligation = db.scalar(select(models.PaymentObligation))
+    assert obligation is not None
+    credit = _returned(db, scope, invoice, "CN-X", "100", **said)
+    _book(db, scope, credit)
+
+    with pytest.raises(PayablesError, match="the credit is"):
+        apply_credit_note(
+            db,
+            scope=scope,
+            command=ApplyCredit(credit.id, obligation.id, Decimal("100"), "user:ap"),
+            idempotency_key="cn-x:apply",
+            idempotency_expires_at=None,
+            applied_at=NOW,
+        )
 
 
 def test_settlement_is_an_external_observation_not_a_payment(db: Session) -> None:

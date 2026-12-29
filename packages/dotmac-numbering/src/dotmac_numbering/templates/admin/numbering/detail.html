@@ -1,0 +1,10 @@
+{# One series. Context: what _series.html takes, and back. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+
+{% block admin_content %}
+{% call page_frame(series.name, back_href=back) %}
+{% include "numbering/admin/numbering/_series.html" %}
+{% endcall %}
+{% endblock %}
+

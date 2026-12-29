@@ -1,4 +1,9 @@
-# dotmac-sites
+# dotmac-sites (retired, 28 December 2026)
+
+**Retired: no app composes it** (the owner's word, 28 December; a left-over
+record). The package, its tables, their rows and its upgrade steps stay; no step
+drops or rewrites anything. Don't compose it again without his word. What
+follows is the dated record of the module.
 
 `dotmac-sites` owns tenant site/page identity, immutable page revisions,
 immutable composed site revisions, navigation, SEO, redirects and which
@@ -18,3 +23,18 @@ flush within the caller's transaction, and never commit or roll back.
 The greenfield proof and adoption gates are recorded in
 [`EXTRACTION.toml`](EXTRACTION.toml) and the
 [sites dossier](../../docs/inventories/sites-extraction-dossier.md).
+
+## A database that had the module
+
+The upgrade finds `si_0001` and changes nothing of it. A kernel that records
+modules taken out of an application's list (`module_states`) refuses the next
+upgrade and the start only for a database that such a kernel had upgraded while
+the module was still listed. For that database, stop the servers and run once,
+with `MIGRATION_DATABASE_URL` (the upgrade login) and `MODULE_COUNTER_URL` (the
+counting login) set:
+
+```
+python -m dotmac_kernel.removal sites --apply --by NAME
+```
+
+`NAME` is the person doing it. No row is deleted.

@@ -1,5 +1,30 @@
 # Changelog
 
+## Searches by a service's keys (unreleased, not tested)
+
+- The customer search by address moved to services: `services_at_address`, `asked` and `RIGHT` are given by `dotmac_ipam`; IPAM no longer needs services or customers (not tested).
+
+## Unreleased (not tested)
+
+- An IPv6 range without a chosen size to give out says how full it is, counted
+  in /64s as it is given out (not tested).
+- Offered from a network device's own record (not tested).
+- A list of what is wrong in the address records, looked at daily, with Repair for the two cases that need no judgement (ip_0006; not tested).
+- A routed block can be recorded against a service and ended (not tested).
+
+- A range shows how full it is; its page lists what is in it (not tested).
+
+- `hand_over_subject` refuses when nothing is held, and releases only what the held addresses replace.
+
+- An address or delegated range held for a move shows until when (`mark_held`; migration ip_0005); delegated ranges have their own list.
+- `hand_over_subject`: what one subject holds is given to another, the same addresses and delegated ranges, in one step.
+
+- Declared actions: give the next free address of a range, give one address,
+  take it back. Who can hold one is offered at `ipam.holders`.
+
+- Ranges and addresses are made and changed by form; IPv6 addresses are listed (not tested).
+- List and record pages from definitions of its tables; read and change rights.
+
 ## 0.2.0a1 — unreleased
 
 Extraction re-cut from Sub main `a7cc2e8ea` (includes #3812 IPv6 link/unlink).

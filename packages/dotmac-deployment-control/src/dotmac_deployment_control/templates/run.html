@@ -1,0 +1,56 @@
+{% extends "layouts/platform.html" %}
+{% from "deployment_control/_parts.html" import post, problem %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import text_field %}
+{% set page_title = words.get(run.operation, run.operation) ~ ": " ~ target.product_code ~ " / " ~ target.target_ref %}
+{% block platform_content %}
+{% set base = "/platform/deployments/runs/" ~ run.id %}
+<p><a class="dmui-entity-link" href="/platform/deployments/{{ target.id }}">{{ target.target_ref }}</a></p>
+{{ problem(error) }}
+{% if changes %}{% call record_panel("What this changes") %}
+<ul>{% for line in changes %}<li>{{ line }}</li>{% endfor %}</ul>
+{% endcall %}{% endif %}
+<div id="order"{% if active %} hx-get="{{ base }}" hx-trigger="every 3s" hx-select="#order" hx-swap="outerHTML"{% endif %}>
+{% call record_panel("Result") %}
+<p>{{ status_badge(words.get(run.status, run.status), tones.get(run.status, "neutral")) }}</p>
+{% if waiting %}<p>{{ waiting }}</p>{% endif %}
+<dl class="dmui-record-facts">
+{% set facts = [("Asked by", asked_by), ("Approved by", approved_by), ("From", was if run.operation != "report" else ""), ("To", new), ("Running", now if run.running_image else ""), ("Closes the app", "" if run.closes_app is none else ("Yes" if run.closes_app else "No")), ("Free space", "" if run.free_bytes is none else "%.0f GB" % (run.free_bytes / 1024**3)), ("Backup", backup), ("Database", (run.database_state or "").replace("_", " ")), ("A restore loses work since", moment(run.restore_loses_work_since) if run.restore_loses_work_since else ""), ("Confirm by", moment(run.confirm_by) if run.confirm_by and not run.confirmed_at else ""), ("Confirmed", moment(run.confirmed_at) if run.confirmed_at else ""), ("Reason", run.result_code or ""), ("Way back", ("Restore the backup taken first" if run.closes_app else "Go back to " ~ was) if run.operation == "prepare" and run.status == "succeeded" else "")] %}
+{% for term, value in facts %}{% if value %}
+<div class="dmui-record-facts__row"><dt class="dmui-record-facts__term">{{ term }}</dt><dd class="dmui-record-facts__value">{{ value }}</dd></div>
+{% endif %}{% endfor %}
+{% for name, seconds in (run.measured or {}).items() %}
+<div class="dmui-record-facts__row"><dt class="dmui-record-facts__term">{{ name.replace("_", " ") }}</dt><dd class="dmui-record-facts__value">{{ "%.0f s" % seconds }}</dd></div>
+{% endfor %}
+</dl>
+{% if run.steps %}<ol class="dmui-steps">
+{% for step in run.steps %}<li class="dmui-step dmui-step--{{ 'done' if step.state == 'done' else 'current' }}"><span class="dmui-step__label">{{ step.name.replace("_", " ") }}</span> <span class="dmui-step__state">{{ step.state }}</span></li>{% endfor %}
+</ol>{% endif %}
+{% endcall %}
+</div>
+{% if run.status == "succeeded" and run.confirm_by and not run.confirmed_at %}
+{{ post(base ~ "/confirm", csrf_token, command, "Works", primary=true) }}
+{% endif %}
+{% if run.status == "proposed" or (run.status == "ordered" and not run.sent_at) %}
+{{ post(base ~ "/withdraw", csrf_token, command, "Withdraw") }}
+{% endif %}
+{% if run.status == "running" %}
+{% call post(base ~ "/abandon", csrf_token, command, "Stop waiting") %}
+{{ text_field("reason", "Reason", required=true) }}
+{% endcall %}
+{% endif %}
+{% if run.status == "proposed" %}
+{{ post(base ~ "/start", csrf_token, command, "Approve " ~ words.get(run.operation, run.operation)|lower, primary=true) }}
+{% elif run.operation == "prepare" and run.status == "succeeded" and newest %}
+{{ post(base ~ "/deploy", csrf_token, command, "Deploy " ~ new, primary=true) }}
+{% elif run.status == "needs_choice" %}
+{{ post(base ~ "/try-again", csrf_token, command, "Try again", primary=true) }}
+{% endif %}
+{% if newest and run.backup_ref and run.operation != "restore" and (run.status == "needs_choice" or (run.status == "succeeded" and run.closes_app)) %}
+{% call post(base ~ "/restore", csrf_token, command, "Restore backup of " ~ backup) %}
+{{ text_field("reason", "Reason", required=true) }}
+{{ text_field("confirm_environment", "Type " ~ target.target_ref, required=true) }}
+{% endcall %}
+{% endif %}
+{% endblock %}

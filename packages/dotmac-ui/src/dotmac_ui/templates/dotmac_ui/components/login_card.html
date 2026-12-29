@@ -1,0 +1,22 @@
+{# login_card(title, action, csrf_token, next_url="", error=none, email_label="E-mail", password_label="Password", submit_label="Sign in")
+   The staff sign-in card. A plain POST form; the hidden csrf_token carries the signed proof, so no script is needed. #}
+{% from "dotmac_ui/components/brand_mark.html" import brand_mark %}
+{% macro login_card(title, action, csrf_token, next_url="", error=none, email_label="E-mail", password_label="Password", submit_label="Sign in", brand=none) -%}
+<main class="dmui-login" id="login-card">
+<div class="dmui-login__card">
+{% if brand %}{{ brand_mark(brand, "signin") }}{% endif %}<h1 class="dmui-login__title">{{ title }}</h1>
+{%- if error %}
+<p class="dmui-login__error" role="alert">{{ error }}</p>
+{%- endif %}
+<form class="dmui-login__form" method="post" action="{{ action }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="next" value="{{ next_url }}">
+<label class="dmui-login__label" for="username">{{ email_label }}</label>
+<input class="dmui-login__input" type="email" id="username" name="username" required autofocus autocomplete="username" maxlength="320" spellcheck="false" autocapitalize="none">
+<label class="dmui-login__label" for="password">{{ password_label }}</label>
+<input class="dmui-login__input" type="password" id="password" name="password" required autocomplete="current-password" maxlength="1024">
+<button class="dmui-login__button" type="submit">{{ submit_label }}</button>
+</form>
+</div>
+</main>
+{%- endmacro %}

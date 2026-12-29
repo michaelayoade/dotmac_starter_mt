@@ -37,7 +37,19 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
-from dotmac_kernel.settings_models import SettingDomain
+from dotmac_kernel.settings_models import PERSONAL_DOMAIN, SettingDomain
+
+#: Domains the kernel itself owns (the module code `kernel` is reserved, so no
+#: module can claim them): a tenant's words, values and columns, and one
+#: person's own choices. See `dotmac_kernel.wording`.
+KERNEL_OWNED_DOMAINS: tuple[SettingDomain, ...] = (
+    SettingDomain("wording"),
+    PERSONAL_DOMAIN,
+    SettingDomain("lists"),
+    SettingDomain("map"),
+    SettingDomain("phone"),
+    SettingDomain("installation"),
+)
 
 if TYPE_CHECKING:  # avoids a runtime cycle: `features` imports this module
     from dotmac_kernel.modules import AnyManifest
@@ -78,9 +90,14 @@ class SettingDomainRegistry:
     @classmethod
     def from_manifests(cls, manifests: Iterable[AnyManifest]) -> SettingDomainRegistry:
         return cls(
-            (manifest.name, str(domain))
-            for manifest in manifests
-            for domain in manifest.setting_domains
+            (
+                *(("kernel", str(domain)) for domain in KERNEL_OWNED_DOMAINS),
+                *(
+                    (manifest.name, str(domain))
+                    for manifest in manifests
+                    for domain in manifest.setting_domains
+                ),
+            )
         )
 
     def is_declared(self, domain: str) -> bool:
@@ -149,6 +166,7 @@ def active_setting_domains() -> SettingDomainRegistry:
 
 
 __all__ = [
+    "KERNEL_OWNED_DOMAINS",
     "DuplicateSettingDomainError",
     "SettingDomainRegistry",
     "SettingDomainsNotInstalledError",

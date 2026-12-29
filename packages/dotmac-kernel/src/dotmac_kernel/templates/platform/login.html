@@ -31,7 +31,7 @@
 
     {# hx-post so `static/js/csrf.js` can attach the X-CSRF-Token header. #}
     <form method="post" action="{{ surface_url('login_submit') }}"
-          hx-post="{{ surface_url('login_submit') }}" hx-swap="none"
+          hx-post="{{ surface_url('login_submit') }}" hx-target="body" hx-swap="innerHTML"
           style="display:flex; flex-direction:column; gap:var(--dmui-space-sm);">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="email" name="email" placeholder="Email" autocomplete="username"

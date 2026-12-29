@@ -11,17 +11,24 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Callable, Mapping
-from datetime import date, datetime
+from contextlib import AbstractContextManager
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
+from dotmac_kernel.audit_record import acting
+from dotmac_kernel.booking import card_ledger_accounts, unrevalued_accounts
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.display import company_day
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.models import Tenant
+from dotmac_kernel.money import Money, currency
+from dotmac_kernel.setting_scopes import SettingScope
+from dotmac_kernel.settings_resolver import resolve_strict
 from dotmac_kernel.transactions import conflict_savepoint
-from sqlalchemy import func, select, text
+from sqlalchemy import Select, and_, exists, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from dotmac_accounting.contracts import (
     AccountChangeKind,
@@ -44,7 +51,9 @@ from dotmac_accounting.contracts import (
     JournalLineInput,
     JournalStatus,
     NotFound,
+    OpenItem,
     PeriodCloseEvidence,
+    PeriodHasOpenItems,
     PeriodStatus,
     RecodeAccount,
     RetireAccount,
@@ -66,10 +75,27 @@ from dotmac_accounting.models import (
     PeriodEvent,
     PostedLedgerDimension,
     PostedLedgerLine,
+    PostingIntakeRow,
+    RefusedBooking,
 )
-from dotmac_accounting.posting_windows import assert_posting_intake_complete
+from dotmac_accounting.module_accounts import hand_refusal
+from dotmac_accounting.posting_settings import (
+    CLOSE_WITH_OPEN_ITEMS,
+    JOURNAL_SECOND_PERSON,
+    MONTH_CLOSE_APPROVAL,
+    MONTH_OPEN_DAYS_BEFORE,
+    MONTH_OPENS_BY_ITSELF,
+    VOID_SECOND_PERSON,
+)
 
 MONEY_QUANTUM = Decimal("0.000001")
+#: The source versions of the entry a document booked through the ledger port:
+#: "book:1", and the next where a total was taken out after a restore.
+BOOKED_LIKE = "book:%"
+#: The source kinds of an entry a person made: it is its own document.
+HAND_KINDS = frozenset({"journal", "manual_journal"})
+#: Made but not in the books: seen among the unbooked, and keeps its month open.
+UNBOOKED = (JournalStatus.DRAFT, JournalStatus.SUBMITTED, JournalStatus.APPROVED)
 
 
 def _money(value: Decimal) -> Decimal:
@@ -276,9 +302,35 @@ def create_account(
         normal_balance=command.normal_balance,
         currency_code=_currency(command.currency_code),
         posting_allowed=posting_allowed,
+        is_cash=command.is_cash,
     )
     _flush_unique(db, row, label="account code")
     return row
+
+
+def mark_cash_account(
+    db: Session, *, scope: TenantScope, account_id: UUID, is_cash: bool
+) -> Account:
+    """Say whether an account counts as cash. No figure changes; the change is
+    in the record's history."""
+    account = _account(db, scope.tenant_id, account_id, lock=True)
+    if is_cash:
+        refuse_card_as_cash(db, scope.tenant_id, account_id)
+    account.is_cash = is_cash
+    db.flush()
+    return account
+
+
+def refuse_card_as_cash(db: Session, tenant_id: UUID, account_id: UUID) -> None:
+    """What a company card owes is not money we have; nor is what waits to be
+    explained."""
+    if str(account_id) in card_ledger_accounts(db, tenant_id).values():
+        raise InvalidAccount("A card account books here: it does not count as cash.")
+    if str(account_id) in unrevalued_accounts(db, tenant_id):
+        raise InvalidAccount(
+            "Card spending waits on this account to be explained: it does not "
+            "count as cash."
+        )
 
 
 def create_fiscal_year(
@@ -437,7 +489,8 @@ def open_period(
     if period.status != PeriodStatus.FUTURE:
         raise InvalidPeriod("only a future period can be opened")
     before = period.status
-    period.status = PeriodStatus.OPEN
+    with _moving(db, "open", FiscalPeriod):
+        period.status = PeriodStatus.OPEN
     _event(
         db,
         tenant_id=scope.tenant_id,
@@ -453,6 +506,234 @@ def open_period(
     return period
 
 
+def open_intake_rows(tenant_id: UUID) -> Select[tuple[PostingIntakeRow]]:
+    """Consequences received and not in the books. A refusal that another version
+    of the same document has since settled is no longer open."""
+    settled = aliased(PostingIntakeRow)
+    return select(PostingIntakeRow).where(
+        PostingIntakeRow.tenant_id == tenant_id,
+        or_(
+            PostingIntakeRow.state.in_(("received", "waiting")),
+            and_(
+                PostingIntakeRow.state == "refused",
+                ~exists().where(
+                    settled.tenant_id == tenant_id,
+                    settled.owner == PostingIntakeRow.owner,
+                    settled.document_kind == PostingIntakeRow.document_kind,
+                    settled.document_id == PostingIntakeRow.document_id,
+                    settled.state.in_(("posted", "no_posting")),
+                ),
+            ),
+        ),
+    )
+
+
+def open_refusals(tenant_id: UUID) -> Select[tuple[RefusedBooking]]:
+    """Bookings refused to another module and still owed."""
+    return select(RefusedBooking).where(
+        RefusedBooking.tenant_id == tenant_id, RefusedBooking.settled_at.is_(None)
+    )
+
+
+def open_items(
+    db: Session, scope: TenantScope, period: FiscalPeriod
+) -> tuple[OpenItem, ...]:
+    """What still waits or was refused in this month."""
+    out = [
+        OpenItem(
+            journal.number,
+            journal.posting_date,
+            journal.status.value,
+            journal.description,
+        )
+        for journal in db.scalars(
+            select(JournalEntry).where(
+                JournalEntry.tenant_id == scope.tenant_id,
+                JournalEntry.fiscal_period_id == period.id,
+                JournalEntry.status.in_(UNBOOKED),
+            )
+        )
+    ]
+    out += [
+        OpenItem(
+            f"{row.owner} {row.document_kind} {row.document_id}",
+            row.day,
+            "refused",
+            row.reason,
+        )
+        for row in db.scalars(
+            open_refusals(scope.tenant_id).where(
+                RefusedBooking.day >= period.start_date,
+                RefusedBooking.day <= period.end_date,
+            )
+        )
+    ]
+    out += [
+        OpenItem(
+            f"{row.owner} {row.document_kind} {row.document_id}",
+            row.business_date,
+            row.state,
+            row.waiting_reason or row.refusal_reason or "",
+        )
+        for row in db.scalars(
+            open_intake_rows(scope.tenant_id).where(
+                PostingIntakeRow.business_date >= period.start_date,
+                PostingIntakeRow.business_date <= period.end_date,
+            )
+        )
+    ]
+    return tuple(sorted(out, key=lambda item: (item.on, item.what)))
+
+
+def moved_in(db: Session, scope: TenantScope, period: FiscalPeriod) -> list[dict]:
+    """What is booked in this month and dated before it, for the closing list."""
+    return [
+        {"what": row.number, "on": row.entry_date.isoformat(), "about": row.reference}
+        for row in db.scalars(
+            select(JournalEntry)
+            .where(
+                JournalEntry.tenant_id == scope.tenant_id,
+                JournalEntry.fiscal_period_id == period.id,
+                JournalEntry.entry_date < period.start_date,
+            )
+            .order_by(JournalEntry.entry_date, JournalEntry.number)
+        )
+    ]
+
+
+def _may_leave_open(
+    db: Session, scope: TenantScope, period: FiscalPeriod
+) -> tuple[bool, list[dict[str, str]]]:
+    """Refuses a month with open items unless the setting allows it; returns
+    what is left open, for the record of who closed it."""
+    items = open_items(db, scope, period)
+    if not items:
+        return False, []
+    allowed = bool(
+        resolve_strict(
+            db, CLOSE_WITH_OPEN_ITEMS, scope=SettingScope.tenant(scope.tenant_id)
+        )
+    )
+    if not allowed:
+        raise PeriodHasOpenItems(items)
+    return allowed, [
+        {"what": i.what, "on": i.on.isoformat(), "state": i.state, "why": i.why}
+        for i in items
+    ]
+
+
+def due_months(db: Session, scope: TenantScope, *, on: date) -> list[UUID]:
+    """The months whose time has come: still in the future and not over, never a
+    closed one, and no extra month for corrections."""
+    tenant = SettingScope.tenant(scope.tenant_id)
+    if not resolve_strict(db, MONTH_OPENS_BY_ITSELF, scope=tenant):
+        return []
+    days = int(resolve_strict(db, MONTH_OPEN_DAYS_BEFORE, scope=tenant))
+    return list(
+        db.scalars(
+            select(FiscalPeriod.id)
+            .where(
+                FiscalPeriod.tenant_id == scope.tenant_id,
+                FiscalPeriod.status == PeriodStatus.FUTURE,
+                FiscalPeriod.is_adjustment.is_(False),
+                FiscalPeriod.start_date <= on + timedelta(days=days),
+                FiscalPeriod.end_date >= on,
+            )
+            .order_by(FiscalPeriod.start_date)
+        )
+    )
+
+
+def _open_if_due(
+    db: Session, scope: TenantScope, period: FiscalPeriod, at: datetime
+) -> None:
+    """The first booking opens its month, where the job has not yet. The other
+    due months are the job's."""
+    if period.status == PeriodStatus.FUTURE and period.id in due_months(
+        db, scope, on=company_day(db, scope.tenant_id, at)
+    ):
+        open_period(
+            db,
+            scope=scope,
+            period_id=period.id,
+            actor_ref="system:months",
+            occurred_at=at,
+        )
+
+
+def reopening_of(db: Session, period: FiscalPeriod) -> PeriodEvent | None:
+    """The reopening a reopened month stands in: when, and by whom."""
+    if period.status != PeriodStatus.REOPENED:
+        return None
+    return db.scalar(
+        select(PeriodEvent)
+        .where(
+            PeriodEvent.tenant_id == period.tenant_id,
+            PeriodEvent.period_id == period.id,
+            PeriodEvent.event_kind == "reopen",
+        )
+        .order_by(PeriodEvent.occurred_at.desc())
+        .limit(1)
+    )
+
+
+def _require_balanced(db: Session, tenant_id: UUID, period: FiscalPeriod) -> None:
+    """No setting closes a month whose two sides differ."""
+    debit, credit = db.execute(
+        select(
+            func.coalesce(func.sum(PostedLedgerLine.debit), 0),
+            func.coalesce(func.sum(PostedLedgerLine.credit), 0),
+        ).where(
+            PostedLedgerLine.tenant_id == tenant_id,
+            PostedLedgerLine.fiscal_period_id == period.id,
+        )
+    ).one()
+    if _money(Decimal(debit) - Decimal(credit)) != 0:
+        raise InvalidPeriod("the two sides of this month's ledger differ")
+
+
+def note_asked(
+    db: Session,
+    *,
+    scope: TenantScope,
+    period_id: UUID,
+    act: str,
+    approval_reference: str,
+    reason: str,
+    actor_ref: str,
+    occurred_at: datetime,
+) -> None:
+    """That an approval to ``act`` on the month was asked, kept with it."""
+    period = _period(db, scope.tenant_id, period_id, lock=True)
+    _event(
+        db,
+        tenant_id=scope.tenant_id,
+        period=period,
+        kind=f"ask_{act}",
+        before=period.status,
+        after=period.status,
+        actor_ref=actor_ref,
+        approval_reference=approval_reference,
+        evidence={"reason": reason[:2000]},
+        occurred_at=occurred_at,
+    )
+
+
+def _period_approval(
+    db: Session, scope: TenantScope, approval_reference: str | None
+) -> str | None:
+    """One person with the right closes, reopens or locks a month; an approval
+    reference is asked only where the setting says so."""
+    given = str(approval_reference or "").strip()
+    if given:
+        return _required(given, "approval reference", 255)
+    if resolve_strict(
+        db, MONTH_CLOSE_APPROVAL, scope=SettingScope.tenant(scope.tenant_id)
+    ):
+        raise InvalidPeriod("this company asks for an approval reference here")
+    return None
+
+
 def soft_close_period(
     db: Session,
     *,
@@ -460,24 +741,27 @@ def soft_close_period(
     period_id: UUID,
     evidence: PeriodCloseEvidence,
     actor_ref: str,
-    approval_reference: str,
+    approval_reference: str | None = None,
+    open_reason: str = "",
     occurred_at: datetime,
 ) -> FiscalPeriod:
     period = _period(db, scope.tenant_id, period_id, lock=True)
     if period.status not in {PeriodStatus.OPEN, PeriodStatus.REOPENED}:
         raise InvalidPeriod("only an open or reopened period can be soft-closed")
-    approval = _required(approval_reference, "approval reference", 255)
+    approval = _period_approval(db, scope, approval_reference)
     payload = evidence.payload()
-    # Built-in completeness evidence of the posting intake (design 5.7): refuses
-    # `posting_intake_incomplete`; absent for a tenant that never used the intake.
-    guard = assert_posting_intake_complete(
-        db, tenant_id=scope.tenant_id, period=period, now=occurred_at
-    )
-    if guard is not None:
-        payload = {**payload, "posting_intake": guard.payload()}
+    _require_balanced(db, scope.tenant_id, period)
+    _, left_open = _may_leave_open(db, scope, period)
+    if left_open:
+        payload = {**payload, "left_open": left_open}
+    if moved := moved_in(db, scope, period):
+        payload = {**payload, "moved_in": moved}
+    if open_reason:
+        payload = {**payload, "closed_with_open": open_reason[:2000]}
     before = period.status
-    period.status = PeriodStatus.SOFT_CLOSED
-    period.reopen_token = None
+    with _moving(db, "close", FiscalPeriod):
+        period.status = PeriodStatus.SOFT_CLOSED
+        period.reopen_token = None
     _event(
         db,
         tenant_id=scope.tenant_id,
@@ -499,7 +783,7 @@ def reopen_period(
     scope: TenantScope,
     period_id: UUID,
     actor_ref: str,
-    approval_reference: str,
+    approval_reference: str | None = None,
     reason: str,
     occurred_at: datetime,
 ) -> FiscalPeriod:
@@ -508,11 +792,12 @@ def reopen_period(
         raise InvalidPeriod("a locked period can never be reopened")
     if period.status != PeriodStatus.SOFT_CLOSED:
         raise InvalidPeriod("only a soft-closed period can be reopened")
-    approval = _required(approval_reference, "approval reference", 255)
+    approval = _period_approval(db, scope, approval_reference)
     reason_value = _required(reason, "reopen reason", 2000)
     before = period.status
-    period.status = PeriodStatus.REOPENED
-    period.reopen_token = uuid.uuid4()
+    with _moving(db, "reopen", FiscalPeriod):
+        period.status = PeriodStatus.REOPENED
+        period.reopen_token = uuid.uuid4()
     _event(
         db,
         tenant_id=scope.tenant_id,
@@ -534,18 +819,18 @@ def lock_period(
     scope: TenantScope,
     period_id: UUID,
     actor_ref: str,
-    approval_reference: str,
+    approval_reference: str | None = None,
+    open_reason: str = "",
     occurred_at: datetime,
 ) -> FiscalPeriod:
     period = _period(db, scope.tenant_id, period_id, lock=True)
     if period.status != PeriodStatus.SOFT_CLOSED:
         raise InvalidPeriod("only a soft-closed period can be locked")
-    approval = _required(approval_reference, "approval reference", 255)
-    guard = assert_posting_intake_complete(
-        db, tenant_id=scope.tenant_id, period=period, now=occurred_at
-    )
+    approval = _period_approval(db, scope, approval_reference)
+    _, left_open = _may_leave_open(db, scope, period)
     before = period.status
-    period.status = PeriodStatus.LOCKED
+    with _moving(db, "lock", FiscalPeriod):
+        period.status = PeriodStatus.LOCKED
     _event(
         db,
         tenant_id=scope.tenant_id,
@@ -555,10 +840,43 @@ def lock_period(
         after=period.status,
         actor_ref=actor_ref,
         approval_reference=approval,
-        evidence={} if guard is None else {"posting_intake": guard.payload()},
+        evidence={
+            **({"left_open": left_open} if left_open else {}),
+            **({"closed_with_open": open_reason[:2000]} if open_reason else {}),
+        },
         occurred_at=occurred_at,
     )
     return period
+
+
+def _functional(
+    lines: tuple[JournalLineInput, ...], rate: Decimal, home: str | None = None
+) -> list[tuple[Decimal, Decimal]]:
+    """``(debit, credit)`` of each line in the company currency.
+
+    Each is amount times rate to six places, or for a journal by hand to the places
+    that currency, ``home``, has. What rounding leaves between the two sides goes on
+    the largest line of the smaller side; an entry that does not balance in its own
+    currency is left as it is, and refused.
+    """
+
+    def worked_out(amount: Decimal) -> Decimal:
+        if home is None:
+            return _money(amount * rate)
+        return Money.of(amount * rate, currency(home)).amount
+
+    amounts = [(_money(line.debit), _money(line.credit)) for line in lines]
+    out = [(worked_out(d), worked_out(c)) for d, c in amounts]
+    if sum(d for d, _ in amounts) != sum(c for _, c in amounts) or not out:
+        return out
+    gap = sum((d - c for d, c in out), Decimal("0"))
+    if gap:
+        side = 1 if gap > 0 else 0
+        at = max(range(len(out)), key=lambda i: out[i][side])
+        pair = list(out[at])
+        pair[side] += abs(gap)
+        out[at] = (pair[0], pair[1])
+    return out
 
 
 def _validated_lines(
@@ -585,7 +903,9 @@ def _validated_lines(
     resolved: list[
         tuple[JournalLineInput, Account, list[AccountingDimensionValue]]
     ] = []
-    for line in command.lines:
+    for line, (debit_functional, credit_functional) in zip(
+        command.lines, _functional(command.lines, command.exchange_rate), strict=True
+    ):
         line.validate()
         account = _account(db, tenant_id, line.account_id)
         if (
@@ -593,7 +913,10 @@ def _validated_lines(
             or not account.posting_allowed
             or account.kind != AccountKind.POSTING
         ):
-            raise InvalidAccount(f"account {account.code} is not open for posting")
+            raise InvalidAccount(
+                f"account {account.code} is not open for posting"
+                + ("" if account.is_active else ": activate the account first")
+            )
         if account.currency_code is not None and account.currency_code != currency_code:
             raise InvalidAccount(
                 f"account {account.code} accepts only {account.currency_code} journals"
@@ -624,8 +947,6 @@ def _validated_lines(
             dimension_ids.add(value.dimension_id)
             values.append(value)
         debit, credit = _money(line.debit), _money(line.credit)
-        debit_functional = _money(debit * command.exchange_rate)
-        credit_functional = _money(credit * command.exchange_rate)
         total_debit += debit
         total_credit += credit
         total_debit_functional += debit_functional
@@ -659,6 +980,9 @@ def create_journal(
     payload = command.fingerprint_payload()
     request_fingerprint = fingerprint_of(payload)
     source = command.source.normalized()
+
+    if command.kind == JournalKind.REVERSAL:
+        raise InvalidJournal("a reversal is made by reversing its original")
 
     def operation(session: Session) -> Mapping[str, object]:
         existing = session.scalar(
@@ -713,11 +1037,13 @@ def create_journal(
             source_version=source.version,
             source_fingerprint=source.fingerprint,
             request_fingerprint=request_fingerprint,
+            made_by=command.made_by,
             created_at=recorded_at,
             updated_at=recorded_at,
         )
         session.add(journal)
         session.flush()
+        functional = _functional(command.lines, command.exchange_rate)
         for number, (line, _account_row, values) in enumerate(resolved, start=1):
             row = JournalLine(
                 tenant_id=tenant_id,
@@ -727,8 +1053,8 @@ def create_journal(
                 description=line.description,
                 debit=_money(line.debit),
                 credit=_money(line.credit),
-                debit_functional=_money(line.debit * command.exchange_rate),
-                credit_functional=_money(line.credit * command.exchange_rate),
+                debit_functional=functional[number - 1][0],
+                credit_functional=functional[number - 1][1],
                 created_at=recorded_at,
                 updated_at=recorded_at,
             )
@@ -802,7 +1128,10 @@ def _require_active_posting_references(
             or not account.posting_allowed
             or account.kind != AccountKind.POSTING
         ):
-            raise InvalidAccount(f"account {account.code} is not open for posting")
+            raise InvalidAccount(
+                f"account {account.code} is not open for posting"
+                + ("" if account.is_active else ": activate the account first")
+            )
         if (
             account.currency_code is not None
             and account.currency_code != journal.currency_code
@@ -925,7 +1254,7 @@ def post_journal(
     *,
     scope: TenantScope,
     journal_id: UUID,
-    approval_reference: str,
+    approval_reference: str | None = None,
     posted_by: str,
     idempotency_key: str,
     idempotency_expires_at: datetime | None,
@@ -933,7 +1262,9 @@ def post_journal(
     reopen_token: UUID | None = None,
 ) -> JournalEntry:
     tenant_id = scope.tenant_id
-    approval = _required(approval_reference, "approval reference", 255)
+    approval = _required(
+        approval_reference or f"by:{posted_by}"[:255], "approval reference", 255
+    )
     actor = _required(posted_by, "posted by", 255)
     payload = {
         "journal_id": str(journal_id),
@@ -945,12 +1276,22 @@ def post_journal(
 
     def operation(session: Session) -> Mapping[str, object]:
         journal = _journal(session, tenant_id, journal_id, lock=True)
-        if journal.status != JournalStatus.DRAFT:
-            raise InvalidTransition("only a draft journal can be posted")
+        if journal.status not in (JournalStatus.DRAFT, JournalStatus.APPROVED):
+            raise InvalidTransition("only a draft or approved journal can be posted")
+        _refuse_void_asked(journal)
+        if (
+            journal.status == JournalStatus.DRAFT
+            and _made_by_hand(session, journal)
+            and _second_person(session, tenant_id)
+        ):
+            raise InvalidTransition("somebody else must approve this journal first")
         period = _period(session, tenant_id, journal.fiscal_period_id, lock=True)
+        _open_if_due(session, scope, period, posted_at)
         _require_postable_period(period, kind=journal.kind, reopen_token=reopen_token)
         if not period.start_date <= journal.posting_date <= period.end_date:
             raise InvalidPeriod("journal posting date is outside its fiscal period")
+        if _made_by_hand(session, journal):
+            _require_hand(session, journal)
         lines = _journal_lines(session, tenant_id, journal.id)
         _require_active_posting_references(
             session, tenant_id=tenant_id, journal=journal, lines=lines
@@ -977,12 +1318,13 @@ def post_journal(
             posted_by=actor,
             posted_at=posted_at,
         )
-        journal.status = JournalStatus.POSTED
-        journal.approval_reference = approval
-        journal.posted_by = actor
-        journal.posted_at = posted_at
-        journal.updated_at = posted_at
-        session.flush()
+        with _moving(session, "post"):
+            journal.status = JournalStatus.POSTED
+            journal.approval_reference = approval
+            journal.posted_by = actor
+            journal.posted_at = posted_at
+            journal.updated_at = posted_at
+            session.flush()
         return {"journal_id": str(journal.id)}
 
     outcome = execute_once(
@@ -997,6 +1339,149 @@ def post_journal(
     return _journal(db, tenant_id, UUID(str(outcome.result["journal_id"])))
 
 
+def _made_by_hand(db: Session, journal: JournalEntry) -> bool:
+    """Not booked for a document: neither through the ledger port nor the intake."""
+    if (
+        journal.source_document_kind not in HAND_KINDS
+        or journal.source_version.startswith("book:")
+    ):
+        return False
+    return (
+        db.scalar(
+            select(PostingIntakeRow.id)
+            .where(
+                PostingIntakeRow.tenant_id == journal.tenant_id,
+                PostingIntakeRow.journal_id == journal.id,
+            )
+            .limit(1)
+        )
+        is None
+    )
+
+
+def _second_person(db: Session, tenant_id: UUID) -> bool:
+    return bool(
+        resolve_strict(db, JOURNAL_SECOND_PERSON, scope=SettingScope.tenant(tenant_id))
+    )
+
+
+def _moving(
+    db: Session, code: str, model: type = JournalEntry
+) -> AbstractContextManager[None]:
+    """A status changes by its declared action, inside a money command
+    (`audit_record.acting`); outside one it is refused."""
+    # the manifest imports this package's pages, which import this module
+    from dotmac_accounting.manifest import module
+
+    return acting(db, module, model, code)
+
+
+def _sent(
+    db: Session,
+    tenant_id: UUID,
+    journal_id: UUID,
+    *,
+    from_states: tuple[JournalStatus, ...],
+    refusal: str,
+) -> JournalEntry:
+    journal = _journal(db, tenant_id, journal_id, lock=True)
+    if journal.status not in from_states:
+        raise InvalidTransition(refusal)
+    return journal
+
+
+def _refuse_void_asked(journal: JournalEntry) -> None:
+    if journal.void_asked_by is not None:
+        raise InvalidTransition(
+            "voiding this journal was asked: keep it or void it first"
+        )
+
+
+def _require_hand(db: Session, journal: JournalEntry) -> None:
+    """A journal made by hand balances, and leaves the modules' accounts alone."""
+    lines = _journal_lines(db, journal.tenant_id, journal.id)
+    debit = sum((line.debit for line in lines), Decimal("0"))
+    if len(lines) < 2 or debit <= 0 or debit != sum(line.credit for line in lines):
+        raise InvalidJournal("journal debit and credit totals must balance")
+    if why := hand_refusal(
+        db,
+        journal.tenant_id,
+        [line.account_id for line in lines],
+        journal.reference,
+    ):
+        raise InvalidJournal(why)
+
+
+def send_in_journal(
+    db: Session, *, scope: TenantScope, journal_id: UUID, at: datetime
+) -> JournalEntry:
+    """A draft is sent in: it can't be changed until it is sent back."""
+    journal = _sent(
+        db,
+        scope.tenant_id,
+        journal_id,
+        from_states=(JournalStatus.DRAFT,),
+        refusal="only a draft journal can be sent in",
+    )
+    _refuse_void_asked(journal)
+    if _made_by_hand(db, journal):
+        _require_hand(db, journal)
+    with _moving(db, "send_in"):
+        journal.status = JournalStatus.SUBMITTED
+        journal.updated_at = at
+        db.flush()
+    return journal
+
+
+def approve_journal(
+    db: Session,
+    *,
+    scope: TenantScope,
+    journal_id: UUID,
+    approved_by: str,
+    at: datetime,
+) -> JournalEntry:
+    """Approved is not booked: it shows among the unbooked until it is posted."""
+    journal = _sent(
+        db,
+        scope.tenant_id,
+        journal_id,
+        from_states=(JournalStatus.SUBMITTED,),
+        refusal="only a journal that was sent in can be approved",
+    )
+    actor = _required(approved_by, "approved by", 255)
+    if _second_person(db, scope.tenant_id) and (
+        journal.made_by is None or journal.made_by.casefold() == actor.casefold()
+    ):
+        raise InvalidTransition("somebody else than its maker must approve a journal")
+    with _moving(db, "approve"):
+        journal.status = JournalStatus.APPROVED
+        journal.approved_by = actor
+        journal.approved_at = at
+        journal.updated_at = at
+        db.flush()
+    return journal
+
+
+def send_back_journal(
+    db: Session, *, scope: TenantScope, journal_id: UUID, at: datetime
+) -> JournalEntry:
+    journal = _sent(
+        db,
+        scope.tenant_id,
+        journal_id,
+        from_states=(JournalStatus.SUBMITTED, JournalStatus.APPROVED),
+        refusal="only a journal that was sent in can be sent back",
+    )
+    with _moving(db, "send_back"):
+        journal.status = JournalStatus.DRAFT
+        journal.approved_by = None
+        journal.approved_at = None
+        journal.updated_at = at
+        db.flush()
+    return journal
+
+
 def reverse_journal(
     db: Session,
     *,
@@ -1005,7 +1490,14 @@ def reverse_journal(
     idempotency_key: str,
     idempotency_expires_at: datetime | None,
     reversed_at: datetime,
+    from_document: bool = False,
 ) -> JournalEntry:
+    """Add the exact opposite of a posted entry, once.
+
+    ``from_document`` is for the ledger port and the posting intake, which
+    reverse for the document itself. An entry a document made is never reversed
+    beside it, or the document would stay as if it were booked.
+    """
     tenant_id = scope.tenant_id
     payload = command.fingerprint_payload()
     request_fingerprint = fingerprint_of(payload)
@@ -1017,7 +1509,20 @@ def reverse_journal(
             or original.reversal_journal_id is not None
         ):
             raise InvalidTransition("only an unreversed posted journal can be reversed")
+        if original.kind == JournalKind.REVERSAL:
+            raise InvalidTransition(
+                "a reversal is not reversed: make the document again"
+            )
+        if not (from_document or _made_by_hand(session, original)):
+            raise InvalidTransition(
+                f"{original.number} belongs to {original.source_owner} "
+                f"{original.source_document_kind} {original.source_document_id}: "
+                "reverse it there"
+            )
+        if command.posting_date < original.posting_date:
+            raise InvalidPeriod("a reversal cannot be dated before its original")
         period = _period_for_date(session, tenant_id, command.posting_date, lock=True)
+        _open_if_due(session, scope, period, reversed_at)
         _require_postable_period(
             period, kind=JournalKind.REVERSAL, reopen_token=command.reopen_token
         )
@@ -1030,7 +1535,7 @@ def reverse_journal(
             # draft. The database trigger closes that content only after the
             # evidence append succeeds in this same transaction.
             status=JournalStatus.DRAFT,
-            entry_date=command.posting_date,
+            entry_date=command.entry_date or command.posting_date,
             posting_date=command.posting_date,
             description=f"Reversal of {original.number}: {payload['reason']}",
             reference=original.number,
@@ -1099,14 +1604,16 @@ def reverse_journal(
             posted_by=str(payload["reversed_by"]),
             posted_at=reversed_at,
         )
-        reversal.status = JournalStatus.POSTED
+        with _moving(session, "post"):
+            reversal.status = JournalStatus.POSTED
         # The original-row guard verifies that its linked reversal is already
         # posted. Flush that state first; both writes remain in this transaction.
         session.flush()
-        original.status = JournalStatus.REVERSED
-        original.reversal_journal_id = reversal.id
-        original.updated_at = reversed_at
-        session.flush()
+        with _moving(session, "reverse"):
+            original.status = JournalStatus.REVERSED
+            original.reversal_journal_id = reversal.id
+            original.updated_at = reversed_at
+            session.flush()
         return {"journal_id": str(reversal.id)}
 
     outcome = execute_once(
@@ -1144,6 +1651,13 @@ def void_draft_journal(
     request_fingerprint = fingerprint_of(payload)
 
     def operation(session: Session) -> Mapping[str, object]:
+        if (
+            str(payload["voided_by"]).casefold()
+            == str(payload["approved_by"]).casefold()
+        ) and resolve_strict(
+            session, VOID_SECOND_PERSON, scope=SettingScope.tenant(tenant_id)
+        ):
+            raise InvalidTransition("somebody else must approve voiding this journal")
         journal = _journal(session, tenant_id, command.journal_id, lock=True)
         if journal.status != JournalStatus.DRAFT:
             raise InvalidTransition(
@@ -1172,9 +1686,10 @@ def void_draft_journal(
             )
         )
         session.flush()
-        journal.status = JournalStatus.VOID
-        journal.updated_at = voided_at
-        session.flush()
+        with _moving(session, "void"):
+            journal.status = JournalStatus.VOID
+            journal.updated_at = voided_at
+            session.flush()
         return {"journal_id": str(journal.id)}
 
     outcome = execute_once(
@@ -1266,6 +1781,21 @@ def _maintenance(
     return _account(db, tenant_id, UUID(str(outcome.result["account_id"])))
 
 
+def has_bookings(db: Session, tenant_id: UUID, account_id: UUID) -> bool:
+    """A booked account keeps its code and kind."""
+    return (
+        db.scalar(
+            select(PostedLedgerLine.id)
+            .where(
+                PostedLedgerLine.tenant_id == tenant_id,
+                PostedLedgerLine.account_id == account_id,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def recode_account(
     db: Session,
     *,
@@ -1275,11 +1805,10 @@ def recode_account(
     idempotency_expires_at: datetime | None,
     changed_at: datetime,
 ) -> Account:
-    """Change an account's code, keeping its identity and its posted history.
+    """Change the code of an account nothing is booked on yet.
 
     The new code is unique per tenant and must match the chart policy pattern
-    when one is supplied. Posted ledger lines keep their stored
-    ``account_code``; the history row records the old and the new code.
+    when one is supplied. The history row records the old and the new code.
     """
     payload = command.fingerprint_payload()
     pattern = None
@@ -1296,6 +1825,8 @@ def recode_account(
             raise InvalidAccount("account code does not match the chart code policy")
         if new_code == account.code:
             raise InvalidAccount("the new account code equals the current code")
+        if has_bookings(session, tenant_id, account.id):
+            raise InvalidAccount("a booked account keeps its code")
         clash = session.scalar(
             select(Account.id).where(
                 Account.tenant_id == tenant_id,
@@ -1455,7 +1986,7 @@ def retire_account(
             .where(
                 JournalLine.tenant_id == tenant_id,
                 JournalLine.account_id == account.id,
-                JournalEntry.status == JournalStatus.DRAFT,
+                JournalEntry.status.in_(UNBOOKED),
             )
             .limit(1)
         )
@@ -1552,6 +2083,7 @@ def activate_account(
 
 __all__ = [
     "activate_account",
+    "approve_journal",
     "create_account",
     "create_account_category",
     "create_dimension",
@@ -1560,12 +2092,16 @@ __all__ = [
     "create_fiscal_year",
     "create_journal",
     "lock_period",
+    "mark_cash_account",
+    "note_asked",
     "open_period",
     "post_journal",
     "recode_account",
     "reopen_period",
     "retire_account",
     "reverse_journal",
+    "send_back_journal",
+    "send_in_journal",
     "soft_close_period",
     "update_account_flags",
     "void_draft_journal",

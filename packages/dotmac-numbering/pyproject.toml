@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-numbering"
-version = "0.1.0a4"
+version = "0.1.0a8"
 description = "DotMac dual-plane document-series allocation with immutable receipts"
 authors = ["DotMac"]
 readme = "README.md"
@@ -8,12 +8,18 @@ packages = [{ include = "dotmac_numbering", from = "src" }]
 include = [
     { path = "src/dotmac_numbering/py.typed", format = ["sdist", "wheel"] },
     { path = "src/dotmac_numbering/migrations/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_numbering/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a98"
+# The series page needs what `dotmac-records` needs: the floors are the next
+# releases.
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 sqlalchemy = "^2.0"
+python-multipart = ">=0.0.9"
 
 [build-system]
 requires = ["poetry-core"]

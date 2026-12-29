@@ -46,6 +46,8 @@ from dotmac_integration.conformance import FAKE_CAPABILITY, fake_registry
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
 
 @pytest.fixture()
 def db() -> Session:
@@ -59,6 +61,7 @@ def db() -> Session:
         CapabilityBinding,
     ):
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 

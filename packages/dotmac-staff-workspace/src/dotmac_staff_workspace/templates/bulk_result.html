@@ -1,0 +1,10 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/actions.html" import result_list %}
+{% block admin_content %}
+{% call page_frame(page_title, back_href=back_url, back_label=back_label) %}
+{% if totals %}<p class="dmui-confirm__count" data-totals>{{ totals | join(" · ") }}</p>{% endif %}
+{% if accounts %}<ul class="dmui-result-list__items" data-accounts>{% for name, debit, credit in accounts %}<li class="dmui-result-list__item">{{ name or "—" }}{% if debit %} {{ words.debit }} {{ debit }}{% endif %}{% if credit %} {{ words.credit }} {{ credit }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{{ result_list(results, summary) }}
+{% endcall %}
+{% endblock %}

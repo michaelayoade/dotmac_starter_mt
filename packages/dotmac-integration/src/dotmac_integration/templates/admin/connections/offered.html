@@ -1,0 +1,26 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, form_actions %}
+{% from "dotmac_ui/components/settings_parts.html" import switch_field %}
+{% from "dotmac_ui/components/figures.html" import section_card %}
+{% block admin_content %}
+{% call page_frame("Offered data", back_href=surface_url('list'), back_label="Connections") %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if stopped %}
+{% call section_card("Restored", "offer-restored") %}
+<p>Lists stay closed until this database is confirmed on the server.</p>
+{% endcall %}
+{% endif %}
+{% for list in lists %}
+{% call section_card(list.code, "offer-" ~ list.code) %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_offered', code=list.code) }}">{{ csrf_field(csrf_token) }}
+<input type="hidden" name="seen" value="{{ list.seen }}">
+<fieldset{% if not may_change %} disabled{% endif %}>
+{% for name, on in list.fields %}{{ switch_field("f_" ~ name, name, on=on) }}{% endfor %}
+</fieldset>
+{% if may_change %}{{ form_actions("Save") }}{% endif %}
+</form>
+{% endcall %}
+{% endfor %}
+{% endcall %}
+{% endblock %}

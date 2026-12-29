@@ -1,0 +1,2 @@
+protomaps-leaflet 5.1.0 (npm, BSD-3-Clause), tarball sha512 N0YY1Gbw5nZ9n8VUOvwHKm/w3zhTTuaZEeMZl8doHemeM4ujGPp2otI6t4Sgqrz8iM4svx2rpG1Q17rHkOWSaA==
+File: dist/protomaps-leaflet.js (global protomapsL). Bundles pmtiles, pbf, rbush and the Protomaps basemap styles; no network assets.

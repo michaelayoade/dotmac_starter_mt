@@ -21,11 +21,9 @@ from decimal import (
     Underflow,
     localcontext,
 )
-from types import SimpleNamespace
-from uuid import uuid4
 
 import pytest
-from dotmac_inventory import _native, service, valuation
+from dotmac_inventory import _native, valuation
 
 ROUNDINGS = (
     ROUND_05UP,
@@ -156,73 +154,3 @@ def test_native_reports_first_failed_row_and_stops_before_later_column():
     assert results == []
     assert status == (1 << 6) | (1 << 7)
     assert failure == (status, 0, 0)
-
-
-def test_rebuild_balance_calls_real_native_batch_before_python_unit_cost(monkeypatch):
-    calls = []
-    real_native = _native.sum_quantized_columns
-
-    def recording_native(*args):
-        calls.append(args[0])
-        return real_native(*args)
-
-    monkeypatch.setattr(_native, "sum_quantized_columns", recording_native)
-    monkeypatch.setattr(service, "_item", lambda *args: None)
-    monkeypatch.setattr(service, "_warehouse", lambda *args: None)
-    balance = SimpleNamespace()
-    monkeypatch.setattr(service, "_balance", lambda *args: balance)
-    rows = iter(
-        (
-            [
-                SimpleNamespace(quantity_delta=Decimal("2"), value_delta=Decimal("8")),
-                SimpleNamespace(quantity_delta=Decimal("3"), value_delta=Decimal("12")),
-            ],
-            [SimpleNamespace(quantity_remaining=Decimal("1"))],
-        )
-    )
-    flushes = []
-    db = SimpleNamespace(
-        scalars=lambda query: SimpleNamespace(all=lambda: next(rows)),
-        flush=lambda: flushes.append(True),
-    )
-    result = service._rebuild_balance(
-        db, tenant_id=uuid4(), item_id=uuid4(), warehouse_id=uuid4()
-    )
-    assert result is balance
-    assert calls == [[["2", "3"], ["8", "12"]], [["1"]]]
-    assert balance.quantity_on_hand.as_tuple() == Decimal("5.000000").as_tuple()
-    assert balance.quantity_reserved.as_tuple() == Decimal("1.000000").as_tuple()
-    assert balance.total_value.as_tuple() == Decimal("20.000000").as_tuple()
-    assert balance.current_unit_cost.as_tuple() == Decimal("4.000000").as_tuple()
-    assert flushes == [True]
-
-
-def test_negative_rebuilt_stock_fails_before_loading_reservations(monkeypatch):
-    calls = []
-    real_native = _native.sum_quantized_columns
-
-    def recording_native(*args):
-        calls.append(args[0])
-        return real_native(*args)
-
-    monkeypatch.setattr(_native, "sum_quantized_columns", recording_native)
-    monkeypatch.setattr(service, "_item", lambda *args: None)
-    monkeypatch.setattr(service, "_warehouse", lambda *args: None)
-    monkeypatch.setattr(service, "_balance", lambda *args: SimpleNamespace())
-    queries = []
-
-    def scalars(query):
-        queries.append(query)
-        assert len(queries) == 1, "reservation query must follow negative-stock check"
-        return SimpleNamespace(
-            all=lambda: [
-                SimpleNamespace(quantity_delta=Decimal("-1"), value_delta=Decimal("2"))
-            ]
-        )
-
-    db = SimpleNamespace(scalars=scalars)
-    with pytest.raises(service.InventoryError, match="negative stock or value"):
-        service._rebuild_balance(
-            db, tenant_id=uuid4(), item_id=uuid4(), warehouse_id=uuid4()
-        )
-    assert calls == [[["-1"], ["2"]]]

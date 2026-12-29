@@ -16,7 +16,8 @@ from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
-from dotmac_kernel.money import CurrencyMismatchError, Money, currency
+from dotmac_kernel.exceptions import ConflictError
+from dotmac_kernel.money import DEFAULT_ROUNDING, CurrencyMismatchError, Money, currency
 
 
 class ProcurementError(Exception):
@@ -25,6 +26,10 @@ class ProcurementError(Exception):
 
 class ContractError(ProcurementError, ValueError):
     """A public command or fact is malformed or does not bind its subject."""
+
+
+class Refused(ConflictError, ContractError):
+    """A refusal a screen says in these words, on any road."""
 
 
 class NotFound(ProcurementError):
@@ -57,6 +62,27 @@ class RequisitionStatus(StrEnum):
     SOURCED = "sourced"
 
 
+class ReceiptStatus(StrEnum):
+    DRAFT = "draft"
+    ACCEPTED = "accepted"
+    CANCELLED = "cancelled"
+    REVERSED = "reversed"
+
+
+class ChangeStatus(StrEnum):
+    DRAFT = "draft"
+    WAITING = "waiting"
+    APPROVED = "approved"
+    REFUSED = "refused"
+
+
+class ReturnStatus(StrEnum):
+    DRAFT = "draft"
+    SENT = "sent"
+    CANCELLED = "cancelled"
+    REVERSED = "reversed"
+
+
 class SourcingMethod(StrEnum):
     DIRECT = "direct"
     SELECTIVE = "selective"
@@ -78,6 +104,8 @@ class BidStatus(StrEnum):
     UNDER_EVALUATION = "under_evaluation"
     SELECTED = "selected"
     REJECTED = "rejected"
+    #: taken out by the staff, with the reason the vendor reads
+    WITHDRAWN = "withdrawn"
 
 
 class EvaluationStatus(StrEnum):
@@ -93,6 +121,15 @@ class PurchaseOrderStatus(StrEnum):
     RECEIVED = "received"
     CANCELLED = "cancelled"
     CLOSED = "closed"
+
+
+#: An order in one of these still expects what it has not received.
+ORDERS_STILL_COMING = (
+    PurchaseOrderStatus.DRAFT,
+    PurchaseOrderStatus.PENDING_APPROVAL,
+    PurchaseOrderStatus.APPROVED,
+    PurchaseOrderStatus.PARTIALLY_RECEIVED,
+)
 
 
 def _required(name: str, value: str, limit: int) -> str:
@@ -294,7 +331,7 @@ def weighted_score(
         if not score.is_finite() or not Decimal("0") <= score <= Decimal("100"):
             raise ContractError("criterion scores must be between 0 and 100")
         total += criterion.weight * score / Decimal("100")
-    return total.quantize(Decimal("0.0001"))
+    return total.quantize(Decimal("0.0001"), rounding=DEFAULT_ROUNDING)
 
 
 @dataclass(frozen=True, slots=True)
@@ -716,10 +753,6 @@ class CreatePurchaseOrder:
         totals = purchase_totals(self.lines)
         if totals.total.currency.code != self.currency_code:
             raise ContractError("purchase lines must use the order currency")
-        if self.source_requisition_id is None and self.source_evaluation_id is None:
-            raise ContractError(
-                "a purchase order requires a requisition or approved evaluation source"
-            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -818,6 +851,7 @@ __all__ = [
     "PurchaseTotals",
     "ReceiptLineObservation",
     "ReceiptObservation",
+    "Refused",
     "RejectionFact",
     "RequisitionLineInput",
     "RequisitionStatus",
@@ -831,3 +865,19 @@ __all__ = [
     "purchase_totals",
     "weighted_score",
 ]
+
+
+#: Whose hand typed a quote's draft: staff's, shown to staff as it is typed.
+STAFF_SOURCE = "procurement.staff"
+
+
+class InvitationStatus(StrEnum):
+    #: the request is not sent out yet
+    PLANNED = "planned"
+    ASKED = "asked"
+    WITHDRAWN = "withdrawn"
+
+
+class VendorPersonStatus(StrEnum):
+    ACTIVE = "active"
+    ENDED = "ended"

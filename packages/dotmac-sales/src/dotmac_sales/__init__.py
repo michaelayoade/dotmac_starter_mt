@@ -1,9 +1,9 @@
 """Sales authority through the immutable accepted-Quote boundary."""
 
 from dotmac_sales.contracts import (
-    ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+    ACCEPTED_QUOTE_DIGEST_DOMAIN_V2,
     ACCEPTED_QUOTE_PAYLOAD_REASONS,
-    AcceptedQuoteHandoffV1,
+    AcceptedQuoteHandoffV2,
     AcceptedQuoteImmutable,
     AcceptedQuoteInvariantViolation,
     AcceptedQuoteLineV1,
@@ -37,11 +37,19 @@ from dotmac_sales.contracts import (
     SalesSubjectSnapshot,
     SubjectPort,
 )
+from dotmac_sales.definitions import (
+    RESELLER_LINK_POINT,
+    RESELLER_UNLINKED_POINT,
+    RESELLER_WOULD_SEE_POINT,
+    SOLD_TO_POINT,
+)
 from dotmac_sales.manifest import module
 from dotmac_sales.migrations import versions_dir
 from dotmac_sales.service import (
     ACCEPT_QUOTE_SCOPE_V1,
-    ACCEPTED_QUOTE_EVENT_V1,
+    ACCEPTED_QUOTE_EVENT_V2,
+    CustomerPort,
+    KernelCustomers,
     KernelOutboxOutput,
     accept_quote,
     author_quote,
@@ -50,6 +58,7 @@ from dotmac_sales.service import (
     create_lead,
     create_pipeline,
     create_stage,
+    order_of_quote,
     transition_lead,
     transition_quote,
     update_quote,
@@ -57,12 +66,12 @@ from dotmac_sales.service import (
 
 __version__ = "0.1.0a2"
 __all__ = [
-    "ACCEPTED_QUOTE_DIGEST_DOMAIN_V1",
-    "ACCEPTED_QUOTE_EVENT_V1",
+    "ACCEPTED_QUOTE_DIGEST_DOMAIN_V2",
+    "ACCEPTED_QUOTE_EVENT_V2",
     "ACCEPTED_QUOTE_PAYLOAD_REASONS",
     "ACCEPT_QUOTE_SCOPE_V1",
     "AcceptQuoteCommand",
-    "AcceptedQuoteHandoffV1",
+    "AcceptedQuoteHandoffV2",
     "AcceptedQuoteImmutable",
     "AcceptedQuoteInvariantViolation",
     "AcceptedQuoteLineV1",
@@ -73,6 +82,9 @@ __all__ = [
     "ChangeQuoteDiscountCommand",
     "ChangeQuoteDiscountOutcome",
     "Clock",
+    "CustomerPort",
+    "KernelCustomers",
+    "order_of_quote",
     "CreateLeadCommand",
     "CreatePipelineCommand",
     "CreateStageCommand",
@@ -87,6 +99,10 @@ __all__ = [
     "QuoteAcceptanceOutcome",
     "QuoteLineDraft",
     "QuoteStatus",
+    "RESELLER_LINK_POINT",
+    "RESELLER_UNLINKED_POINT",
+    "RESELLER_WOULD_SEE_POINT",
+    "SOLD_TO_POINT",
     "SalesActorRef",
     "SalesActorSnapshot",
     "SalesConflict",

@@ -25,6 +25,7 @@ from dotmac_ai_operations.service import (
     create_policy,
     publish_policy_version,
     record_attempt,
+    retire_policy,
     start_operation,
 )
 
@@ -54,6 +55,7 @@ __all__ = [
     "create_policy",
     "module",
     "publish_policy_version",
+    "retire_policy",
     "record_attempt",
     "start_operation",
     "versions_dir",

@@ -79,6 +79,8 @@ from dotmac_kernel.models_platform import PlatformAdmin, PlatformAuditEvent
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
 MODULE_MODELS = (
     ConnectorInstallation,
     ConnectorConfigRevision,
@@ -113,6 +115,7 @@ def db() -> Iterator[Session]:
     # "quarantine leaves a trail" is a claim about a persisted row.
     PlatformAdmin.__table__.create(engine)
     PlatformAuditEvent.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 

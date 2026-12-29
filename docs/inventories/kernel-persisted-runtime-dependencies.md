@@ -28,6 +28,12 @@ follows records what a contract WOULD have to cover and who WOULD need it.
 > addendum supersedes only the dated "does not name" status; the inventory
 > evidence and the tenant/settings rulings remain.
 
+> **Status addendum — 2026-12-22.** The settings ruling is replaced (Michael:
+> Sub and ERP host the kernel's own settings tables). Settings storage is now
+> the prerequisite `tenant_settings.v1`; it proves storage, not the registered
+> specs. Callers that do not yet declare it are held by name in
+> `tests/architecture/kernel_facilities.py`.
+
 **Revisions read.** Every citation is against a checked-out worktree of
 `origin/main`, never a dirty tree.
 

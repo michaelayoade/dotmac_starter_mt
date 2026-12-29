@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -265,6 +266,7 @@ def test_the_shipped_ledger_is_the_host_owners_plus_allocated_modules() -> None:
     # closes — the journey crosses owners; the module owns one decision in it.
     # None of these allocations installs behaviour in the kernel.
     assert {owner.owner for owner in modules} == {
+        "document_rendering",
         "template_studio",
         "ticketing",
         "release_catalog",
@@ -332,6 +334,7 @@ def test_the_shipped_ledger_is_the_host_owners_plus_allocated_modules() -> None:
         # Allocation only — no module is published, adopted or authoritative
         # because of this.
         "forms",
+        "support_flows",
         "workflow_runtime",
         "platform_health",
         "remote_access",
@@ -467,6 +470,16 @@ def test_domains_did_not_inherit_the_documents_prefix() -> None:
         for owner in MIGRATION_OWNER_LEDGER
     )
     with pytest.raises(DuplicateMigrationPrefixError):
+        NamespaceRegistry.from_manifests([], ledger=ledger)
+
+
+def test_two_owners_cannot_share_a_lock_rank() -> None:
+    """The rank orders locks across modules, so a tie is no order."""
+    ledger = tuple(
+        replace(owner, lock_rank=500) if owner.owner == "domains" else owner
+        for owner in MIGRATION_OWNER_LEDGER
+    )
+    with pytest.raises(NamespaceError, match="lock rank"):
         NamespaceRegistry.from_manifests([], ledger=ledger)
 
 

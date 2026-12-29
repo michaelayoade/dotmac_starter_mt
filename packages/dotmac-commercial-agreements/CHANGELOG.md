@@ -1,9 +1,53 @@
 # Changelog — dotmac-commercial-agreements
 
+## Looking at contracts locks none of them (unreleased, not tested)
+
+- A list or a page of customer contracts no longer locks the contracts it
+  shows; a press locks its own as before.
+
 All notable changes to the `dotmac-commercial-agreements` distribution. This
 package follows [Semantic Versioning](https://semver.org). Pre-1.0 (`0.x`, incl.
 this alpha) the surface is still settling — a `0.MINOR` bump may carry breaking
 changes, each called out here.
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: expire_ended. In a
+  company ahead of world time, between midnight and one o'clock: a date of
+  today is taken where it was refused as later than today (wider), and what
+  ended yesterday counts as ended (narrower). Stored moments and days already
+  stored stay as they are.
+
+## Customer accounts are asked of customers (unreleased, not tested)
+
+- Same rows as before; no table of customers is read here any more.
+
+## Template Studio is used by its front door (unreleased, not tested)
+
+- What this module takes from Template Studio comes from `dotmac_template_studio` itself.
+
+## Withdrawing an agreement names its step (unreleased, not tested)
+
+The status is written inside `acting` with the step `withdraw`.
+
+The record and its step are declared in `signature_record`, below the screens, so
+that withdrawing does not load them. `SEE` and `WITHDRAW` live in
+`signature_models`; `signature` still offers both.
+
+
+## Template Studio is used by its front door (unreleased, not tested)
+
+- What this module takes from Template Studio comes from `dotmac_template_studio` itself.
+
+## Messages something waits for (unreleased, not tested)
+
+- "Your contract renews soon" can't be switched off by the person: the
+  contract renews only when it was handed over (D-1417; not tested).
+
+## Who sees where a signature came from (unreleased, not tested)
+
+- The evidence asks `audit_history.read` beside the right to see signatures.
+  `audit:read` named nothing, so nobody but a super administrator passed.
 
 ## Release state — read this before pinning
 

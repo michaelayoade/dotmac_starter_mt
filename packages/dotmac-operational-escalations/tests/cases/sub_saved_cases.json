@@ -1,0 +1,847 @@
+{
+ "cases": [
+  {
+   "name": "ticket late: a matching policy raises once and a repeat reuses it",
+   "policies": [
+    {
+     "entity_type": "ticket",
+     "level": 1,
+     "name": "late",
+     "trigger": "ticket.late"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.late"
+    },
+    {
+     "at": 5,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.late"
+    }
+   ],
+   "today": [
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "late"
+      }
+     ],
+     "matched": [
+      "late"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": false,
+       "policy": "late"
+      }
+     ],
+     "matched": [
+      "late"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a policy for another entity type or trigger does not match",
+   "policies": [
+    {
+     "entity_type": "ticket",
+     "level": 1,
+     "name": "late",
+     "trigger": "ticket.late"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "p-1",
+     "entity_type": "project",
+     "op": "emit",
+     "trigger": "ticket.late"
+    },
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.reopened"
+    }
+   ],
+   "today": [
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    }
+   ]
+  },
+  {
+   "name": "severity minimum with synonyms, unknown ranks as lowest",
+   "policies": [
+    {
+     "entity_type": "outage",
+     "level": 2,
+     "min_severity": "high",
+     "name": "sev",
+     "trigger": "outage.opened"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "o-0",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "info",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-1",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "low",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-2",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "minor",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-3",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "warning",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-4",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "medium",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-5",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "high",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-6",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "major",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-7",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "critical",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-8",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "HIGH",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-9",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": " high ",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-10",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "mystery",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-11",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": null,
+     "trigger": "outage.opened"
+    }
+   ],
+   "today": [
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [
+      {
+       "level": 2,
+       "new": true,
+       "policy": "sev"
+      }
+     ],
+     "matched": [
+      "sev"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 2,
+       "new": true,
+       "policy": "sev"
+      }
+     ],
+     "matched": [
+      "sev"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 2,
+       "new": true,
+       "policy": "sev"
+      }
+     ],
+     "matched": [
+      "sev"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 2,
+       "new": true,
+       "policy": "sev"
+      }
+     ],
+     "matched": [
+      "sev"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 2,
+       "new": true,
+       "policy": "sev"
+      }
+     ],
+     "matched": [
+      "sev"
+     ]
+    },
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    }
+   ]
+  },
+  {
+   "name": "unknown minimum severity: anything known passes, unknown too",
+   "policies": [
+    {
+     "entity_type": "outage",
+     "level": 1,
+     "min_severity": "mystery",
+     "name": "odd",
+     "trigger": "outage.opened"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "o-1",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "info",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-2",
+     "entity_type": "outage",
+     "op": "emit",
+     "severity": "other",
+     "trigger": "outage.opened"
+    },
+    {
+     "at": 0,
+     "entity": "o-3",
+     "entity_type": "outage",
+     "op": "emit",
+     "trigger": "outage.opened"
+    }
+   ],
+   "today": [
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "odd"
+      }
+     ],
+     "matched": [
+      "odd"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "odd"
+      }
+     ],
+     "matched": [
+      "odd"
+     ]
+    },
+    {
+     "events": [],
+     "matched": []
+    }
+   ]
+  },
+  {
+   "name": "affected customers minimum",
+   "policies": [
+    {
+     "entity_type": "outage",
+     "level": 1,
+     "min_affected_customers": 10,
+     "name": "many",
+     "trigger": "outage.opened"
+    }
+   ],
+   "steps": [
+    {
+     "affected": null,
+     "at": 0,
+     "entity": "o-None",
+     "entity_type": "outage",
+     "op": "emit",
+     "trigger": "outage.opened"
+    },
+    {
+     "affected": 0,
+     "at": 0,
+     "entity": "o-0",
+     "entity_type": "outage",
+     "op": "emit",
+     "trigger": "outage.opened"
+    },
+    {
+     "affected": 9,
+     "at": 0,
+     "entity": "o-9",
+     "entity_type": "outage",
+     "op": "emit",
+     "trigger": "outage.opened"
+    },
+    {
+     "affected": 10,
+     "at": 0,
+     "entity": "o-10",
+     "entity_type": "outage",
+     "op": "emit",
+     "trigger": "outage.opened"
+    },
+    {
+     "affected": 11,
+     "at": 0,
+     "entity": "o-11",
+     "entity_type": "outage",
+     "op": "emit",
+     "trigger": "outage.opened"
+    }
+   ],
+   "today": [
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [],
+     "matched": []
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "many"
+      }
+     ],
+     "matched": [
+      "many"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "many"
+      }
+     ],
+     "matched": [
+      "many"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a policy without a trigger matches any trigger; without an entity type, any entity",
+   "policies": [
+    {
+     "entity_type": null,
+     "level": 1,
+     "name": "any",
+     "trigger": null
+    },
+    {
+     "entity_type": "ticket",
+     "level": 2,
+     "name": "anytrigger",
+     "trigger": null
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "pp-1",
+     "entity_type": "payment_proof",
+     "op": "emit",
+     "trigger": "payment_proof.review_requested"
+    },
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.late"
+    }
+   ],
+   "today": [
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "any"
+      }
+     ],
+     "matched": [
+      "any"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "any"
+      },
+      {
+       "level": 2,
+       "new": true,
+       "policy": "anytrigger"
+      }
+     ],
+     "matched": [
+      "any",
+      "anytrigger"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "several policies each raise their own event, ordered by level (one policy per entity type, trigger and level)",
+   "policies": [
+    {
+     "entity_type": "project",
+     "level": 3,
+     "name": "b",
+     "trigger": "project.stalled"
+    },
+    {
+     "entity_type": "project",
+     "level": 1,
+     "name": "a",
+     "trigger": "project.stalled"
+    },
+    {
+     "entity_type": "project",
+     "level": 2,
+     "name": "c",
+     "trigger": "project.stalled"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "p-1",
+     "entity_type": "project",
+     "op": "emit",
+     "trigger": "project.stalled"
+    }
+   ],
+   "today": [
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "a"
+      },
+      {
+       "level": 2,
+       "new": true,
+       "policy": "c"
+      },
+      {
+       "level": 3,
+       "new": true,
+       "policy": "b"
+      }
+     ],
+     "matched": [
+      "a",
+      "c",
+      "b"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "an inactive policy never matches",
+   "policies": [
+    {
+     "entity_type": "ticket",
+     "is_active": false,
+     "level": 1,
+     "name": "off",
+     "trigger": "ticket.late"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.late"
+    }
+   ],
+   "today": [
+    {
+     "events": [],
+     "matched": []
+    }
+   ]
+  },
+  {
+   "name": "payment proof review: raise, acknowledge, the live event is reused, then settle and raise again",
+   "policies": [
+    {
+     "entity_type": "payment_proof",
+     "level": 1,
+     "name": "pay",
+     "trigger": "payment_proof.review_requested"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "pp-1",
+     "entity_type": "payment_proof",
+     "op": "emit",
+     "trigger": "payment_proof.review_requested"
+    },
+    {
+     "at": 1,
+     "entity": "pp-1",
+     "entity_type": "payment_proof",
+     "op": "ack",
+     "trigger": "payment_proof.review_requested"
+    },
+    {
+     "at": 2,
+     "entity": "pp-1",
+     "entity_type": "payment_proof",
+     "op": "emit",
+     "trigger": "payment_proof.review_requested"
+    },
+    {
+     "at": 3,
+     "entity": "pp-1",
+     "entity_type": "payment_proof",
+     "op": "resolve",
+     "trigger": "payment_proof.review_requested"
+    },
+    {
+     "at": 4,
+     "entity": "pp-1",
+     "entity_type": "payment_proof",
+     "op": "emit",
+     "trigger": "payment_proof.review_requested"
+    }
+   ],
+   "today": [
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "pay"
+      }
+     ],
+     "matched": [
+      "pay"
+     ]
+    },
+    {
+     "changed": 1
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": false,
+       "policy": "pay"
+      }
+     ],
+     "matched": [
+      "pay"
+     ]
+    },
+    {
+     "changed": 1
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "pay"
+      }
+     ],
+     "matched": [
+      "pay"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "cancelling a subject cancels its open events only, an acknowledged one stays",
+   "policies": [
+    {
+     "entity_type": "ticket",
+     "level": 1,
+     "name": "late",
+     "trigger": "ticket.late"
+    },
+    {
+     "entity_type": "ticket",
+     "level": 1,
+     "name": "re",
+     "trigger": "ticket.reopened"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.late"
+    },
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.reopened"
+    },
+    {
+     "at": 1,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "ack",
+     "trigger": "ticket.reopened"
+    },
+    {
+     "at": 2,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "cancel"
+    }
+   ],
+   "today": [
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "late"
+      }
+     ],
+     "matched": [
+      "late"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "re"
+      }
+     ],
+     "matched": [
+      "re"
+     ]
+    },
+    {
+     "changed": 1
+    },
+    {
+     "cancelled": [
+      "late"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "cancelling with a trigger leaves the others",
+   "policies": [
+    {
+     "entity_type": "ticket",
+     "level": 1,
+     "name": "late",
+     "trigger": "ticket.late"
+    },
+    {
+     "entity_type": "ticket",
+     "level": 1,
+     "name": "re",
+     "trigger": "ticket.reopened"
+    }
+   ],
+   "steps": [
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.late"
+    },
+    {
+     "at": 0,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "emit",
+     "trigger": "ticket.reopened"
+    },
+    {
+     "at": 2,
+     "entity": "t-1",
+     "entity_type": "ticket",
+     "op": "cancel",
+     "trigger": "ticket.late"
+    }
+   ],
+   "today": [
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "late"
+      }
+     ],
+     "matched": [
+      "late"
+     ]
+    },
+    {
+     "events": [
+      {
+       "level": 1,
+       "new": true,
+       "policy": "re"
+      }
+     ],
+     "matched": [
+      "re"
+     ]
+    },
+    {
+     "cancelled": [
+      "late"
+     ]
+    }
+   ]
+  }
+ ],
+ "origin": "made-up cases (made-up ids, no personal data) run through today's Sub escalation code (matching_policies, policy_matches_event, record_event_once, cancel_entity_events); 'today' is what that code produced"
+}

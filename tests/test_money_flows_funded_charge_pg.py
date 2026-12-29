@@ -377,7 +377,7 @@ def test_at3_the_access_payload_is_the_contract_and_no_policy_table_is_written(
         assert payload["signal"] == AccessSignal.PREPAID_DEPLETED.value
         assert payload["service_reference"] == "service:one"
     with session(scratch, scope) as db:
-        for table in ("service_access_inputs", "desired_access_decisions"):
+        for table in ("plan_policy_links",):
             count = db.scalar(
                 text(f"SELECT count(*) FROM mod_serviceaccess.{table}")  # noqa: S608
             )

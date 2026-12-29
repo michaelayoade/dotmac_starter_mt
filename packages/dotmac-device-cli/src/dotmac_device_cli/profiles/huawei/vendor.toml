@@ -31,6 +31,7 @@ confirm = '\(y/n\)|\[Y/N\]'
 
 [privilege]
 enter = "enable"
+configure = "config"
 expect = "privileged"
 elevate = "unsupported"
 
@@ -89,10 +90,19 @@ traffic_table = false
 version = false
 list_onts = false
 ont_detail = false
+ont_optical = false
 service_ports = false
+line_profiles = false
+service_profiles = false
+list_new_onts = false
+config_export = false
 
 [templates.read]
 version = "display version"
+line_profiles = "display ont-lineprofile gpon all"
+service_profiles = "display ont-srvprofile gpon all"
+new_onts = "display ont autofind all"
+config_export = { cmd = "display current-configuration", max_seconds = 600, max_bytes = 16777216 }
 
 [templates.write]            # phase 2, behind an explicit WriteGrant; none in 0.1.0a1
 
@@ -102,6 +112,7 @@ unknown_command = '(?im)^\s*%\s*Unknown command[^\r\n]*$'
 parameter_error = '(?im)^\s*(?:%|Failure:)\s*Parameter error[^\r\n]*$'
 insufficient_privilege = '(?im)^\s*(?:%\s*)?(?:Permission|Access) denied[^\r\n]*$'
 ont_absent = '(?im)^\s*Failure:\s*(?:The\s+)?(?:required\s+)?ONT\s+does\s+not\s+exist\s*\.?\s*$'
+list_empty = '(?im)^\s*Failure:\s*(?:The\s+automatically\s+found\s+ONTs\s+do\s+not\s+exist|No\s+service\s+virtual\s+port\s+can\s+be\s+operated)\s*\.?\s*$'
 unrecognized_response = '(?im)^\s*(?:Failure|Error)\s*:[^\r\n]*$'
 
 [quirks]

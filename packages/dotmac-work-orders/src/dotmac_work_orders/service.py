@@ -17,10 +17,11 @@ from dotmac_kernel.idempotency import (
     execute_once,
     fingerprint_of,
 )
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from dotmac_work_orders.field import pictures_on
 from dotmac_work_orders.lifecycle import (
     TERMINAL_STATUSES,
     Event,
@@ -41,7 +42,6 @@ from dotmac_work_orders.schemas import (
     AssignWorkOrder,
     CreateWorkOrder,
     ExecutionEvent,
-    RecordWorkLog,
     UnassignWorkOrder,
     UpdateWorkOrder,
 )
@@ -72,10 +72,6 @@ class UpdateRefused(WorkOrderError):
 
 
 class OpenWorkLogConflict(WorkOrderError):
-    pass
-
-
-class WorkLogOverlap(WorkOrderError):
     pass
 
 
@@ -151,6 +147,14 @@ def _work_order(
     if row is None:
         raise WorkOrderNotFound(f"no work order {work_order_id} for tenant {tenant_id}")
     return row
+
+
+def visit_numbered(db: Session, tenant_id: UUID, public_id: str) -> WorkOrder | None:
+    return db.scalar(
+        select(WorkOrder).where(
+            WorkOrder.tenant_id == tenant_id, WorkOrder.public_id == public_id
+        )
+    )
 
 
 def create_work_order(
@@ -434,65 +438,6 @@ def add_note(
     ).scalar_one()
 
 
-def record_worklog(
-    db: Session,
-    *,
-    tenant_id: UUID,
-    work_order_id: UUID,
-    command: RecordWorkLog,
-) -> WorkOrderWorkLog:
-    fingerprint = _fingerprint(command, work_order_id=work_order_id)
-
-    def operation(session: Session) -> Mapping[str, object]:
-        row = _work_order(session, tenant_id, work_order_id, for_update=True)
-        overlap = session.execute(
-            select(WorkOrderWorkLog.id).where(
-                WorkOrderWorkLog.tenant_id == tenant_id,
-                WorkOrderWorkLog.actor_id == command.actor_id,
-                WorkOrderWorkLog.active.is_(True),
-                WorkOrderWorkLog.started_at < command.ended_at,
-                or_(
-                    WorkOrderWorkLog.ended_at.is_(None),
-                    WorkOrderWorkLog.ended_at > command.started_at,
-                ),
-            )
-        ).first()
-        if overlap is not None:
-            raise WorkLogOverlap(
-                "work log overlaps existing active time for this actor"
-            )
-        seconds = _duration_seconds(command.started_at, command.ended_at)
-        log = WorkOrderWorkLog(
-            tenant_id=tenant_id,
-            work_order_id=work_order_id,
-            actor_id=command.actor_id,
-            started_at=command.started_at,
-            ended_at=command.ended_at,
-            minutes=seconds // 60,
-            notes=command.notes,
-            client_worklog_id=command.client_worklog_id,
-        )
-        row.total_active_seconds += seconds
-        session.add(log)
-        session.flush()
-        return {"worklog_id": str(log.id)}
-
-    result, _ = _execute_command(
-        db,
-        tenant_id=tenant_id,
-        scope="work_orders.worklog.record",
-        key=str(command.client_worklog_id),
-        fingerprint=fingerprint,
-        operation=operation,
-    )
-    return db.execute(
-        select(WorkOrderWorkLog).where(
-            WorkOrderWorkLog.tenant_id == tenant_id,
-            WorkOrderWorkLog.id == _result_uuid(result, "worklog_id"),
-        )
-    ).scalar_one()
-
-
 def apply_execution_event(
     db: Session,
     *,
@@ -582,7 +527,8 @@ def _require_completion_evidence(
         )
     ).scalars()
     kinds = [entry.kind for entry in evidence]
-    if kinds.count("photo") < row.minimum_photo_count:
+    photos = kinds.count("photo") + pictures_on(db, tenant_id, row.id)
+    if photos < row.minimum_photo_count:
         raise CompletionBlocked(
             f"completion requires {row.minimum_photo_count} photo evidence item(s)"
         )
@@ -591,8 +537,14 @@ def _require_completion_evidence(
         raise CompletionBlocked(
             f"completion is missing required evidence kinds: {', '.join(missing)}"
         )
-    if row.customer_signoff_required and "signature" not in kinds:
-        fallback = command.payload.get("signature_unavailable_reason")
+    if (
+        row.customer_signoff_required
+        and "signature" not in kinds
+        and row.signoff != "signed"
+    ):
+        fallback = command.payload.get("signature_unavailable_reason") or (
+            row.signoff_reason if row.signoff == "refused" else None
+        )
         if not (
             row.signature_unavailable_reason_allowed
             and isinstance(fallback, str)
@@ -696,7 +648,6 @@ __all__ = [
     "ExecutionOutcome",
     "OpenWorkLogConflict",
     "UpdateRefused",
-    "WorkLogOverlap",
     "WorkOrderError",
     "WorkOrderNotFound",
     "add_evidence",
@@ -704,7 +655,7 @@ __all__ = [
     "apply_execution_event",
     "assign_work_order",
     "create_work_order",
-    "record_worklog",
     "unassign_work_order",
     "update_work_order",
+    "visit_numbered",
 ]

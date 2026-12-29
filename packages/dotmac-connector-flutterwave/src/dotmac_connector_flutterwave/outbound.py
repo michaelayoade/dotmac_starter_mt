@@ -97,8 +97,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from dataclasses import dataclass, field, replace
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 from urllib.parse import quote
 
@@ -272,7 +272,7 @@ def _exact_amount(value: object, minor_units: int) -> Decimal:
         # product owns; the product already quantized through `Money`, so a
         # value that does not fit is a product bug, and a loud one.
         raise CommandContractError("amount_precision_invalid")
-    return amount.quantize(quantum)
+    return amount.quantize(quantum, rounding=ROUND_HALF_UP)
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +401,19 @@ def _payload_data(response: httpx.Response) -> Mapping[str, object] | None:
 def _reference_or_none(response: httpx.Response) -> str | None:
     data = _payload_data(response)
     return None if data is None else _provider_reference(data)
+
+
+def _with_checkout(outcome: Outcome, response: httpx.Response) -> Outcome:
+    """The page the payer is sent to, when the accepted charge names one. The
+    field (`next_action.redirect_url.url`) is unconfirmed against v4."""
+    if outcome.status is not OutcomeStatus.SUCCEEDED:
+        return outcome
+    found: object = _payload_data(response) or {}
+    for name in ("next_action", "redirect_url", "url"):
+        found = found.get(name) if isinstance(found, Mapping) else None
+    if not isinstance(found, str) or not found.startswith("https://"):
+        return outcome
+    return replace(outcome, result={"checkout_url": found})
 
 
 def classify(response: httpx.Response) -> Outcome:
@@ -660,4 +673,7 @@ class FlutterwaveDeliveryHandler:
                 )
         except httpx.RequestError as exc:
             return classify_request_error(exc)
-        return classify(response)
+        outcome = classify(response)
+        if request.capability_id == INTENT_CAPABILITY_ID:
+            return _with_checkout(outcome, response)
+        return outcome

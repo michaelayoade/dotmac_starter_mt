@@ -1,0 +1,16 @@
+# Starting rows of two lists the administrator keeps. Added once, to an empty
+# list; rename or switch off any of them on the list's page.
+risk_reasons = [
+    "Price",
+    "Service quality",
+    "Slow support",
+    "Moving away",
+    "Offer from another company",
+]
+outcomes = [
+    "Spoke with them",
+    "No answer",
+    "Asked to be called again",
+    "Visit agreed",
+    "Offer made",
+]

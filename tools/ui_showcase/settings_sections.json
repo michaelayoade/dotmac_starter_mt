@@ -1,0 +1,745 @@
+{
+ "billing": [
+  [
+   "sb_payments",
+   "Starter payments",
+   [
+    "starter_payments_"
+   ]
+  ],
+  [
+   "sb_prepaid",
+   "Starter prepaid billing",
+   [
+    "starter_billing_prepaid"
+   ]
+  ],
+  [
+   "sb_recurring",
+   "Starter recurring and reseller billing",
+   [
+    "starter_billing_recurring",
+    "starter_billing_reseller"
+   ]
+  ],
+  [
+   "sb_admin",
+   "Starter administrative billing",
+   [
+    "starter_billing_admin"
+   ]
+  ],
+  [
+   "sb_settlement",
+   "Starter settlement and sources",
+   [
+    "starter_billing_settlement",
+    "starter_billing_source",
+    "starter_billing_system",
+    "starter_billing_subject",
+    "starter_billing_service",
+    "starter_billing_correlation",
+    "starter_billing_credit_correlation",
+    "starter_billing_credit_source",
+    "starter_billing_account",
+    "starter_billing_due_evidence"
+   ]
+  ],
+  [
+   "sb_documents",
+   "Starter documents and series",
+   [
+    "starter_billing_invoice",
+    "starter_billing_credit_note",
+    "starter_billing_series",
+    "starter_billing_document",
+    "starter_billing_due",
+    "starter_billing_payment_method",
+    "starter_ledger"
+   ]
+  ],
+  [
+   "sb_money",
+   "Starter currency, tax and defaults",
+   [
+    "starter_billing_"
+   ]
+  ],
+  [
+   "numbering",
+   "Invoice and credit note numbers",
+   [
+    "invoice_number",
+    "credit_note_number"
+   ]
+  ],
+  [
+   "topups",
+   "Top-ups",
+   [
+    "topup",
+    "gateway_topup"
+   ]
+  ],
+  [
+   "prepaid",
+   "Prepaid",
+   [
+    "prepaid_",
+    "minimum_balance"
+   ]
+  ],
+  [
+   "postpaid",
+   "Postpaid",
+   [
+    "postpaid_",
+    "payment_due"
+   ]
+  ],
+  [
+   "reminders",
+   "Reminders and renewals",
+   [
+    "reminder",
+    "renewal",
+    "expiry",
+    "notice_shield",
+    "upcoming_charges"
+   ]
+  ],
+  [
+   "arrangements",
+   "Payment arrangements",
+   [
+    "arrangement_"
+   ]
+  ],
+  [
+   "overdue",
+   "Autopay and overdue checks",
+   [
+    "autopay",
+    "overdue",
+    "ar_aging",
+    "billing_interval",
+    "billing_health",
+    "cutover",
+    "funded_inactive"
+   ]
+  ],
+  [
+   "fees",
+   "Fees, refunds and tax",
+   [
+    "fee",
+    "refund",
+    "discount",
+    "outage_compensation",
+    "downgrade",
+    "upgrade",
+    "withholding",
+    "tax",
+    "minimum_invoice",
+    "vendor",
+    "direct_bank"
+   ]
+  ],
+  [
+   "approvals",
+   "Approval exceptions",
+   [
+    "sole_approver"
+   ]
+  ],
+  [
+   "timing",
+   "Invoice timing and treatment",
+   [
+    "invoice_pdf",
+    "invoice_timing",
+    "service_extension",
+    "subscription_billing",
+    "bill_ip"
+   ]
+  ],
+  [
+   "defaults",
+   "Defaults",
+   [
+    "default_"
+   ]
+  ]
+ ],
+ "network_monitoring": [
+  [
+   "router_runtime",
+   "Router health: runtime",
+   [
+    "router_health_runtime",
+    "router_health_service_path",
+    "router_health_max",
+    "router_health_posture",
+    "router_health_unreachable",
+    "router_health_alert",
+    "router_health_enforcement",
+    "router_health_snapshot"
+   ]
+  ],
+  [
+   "router_coa",
+   "Router health: change of authorisation",
+   [
+    "router_health_coa"
+   ]
+  ],
+  [
+   "router_links",
+   "Router health: links and signals",
+   [
+    "router_health_"
+   ]
+  ],
+  [
+   "outage_detect",
+   "Outage detection",
+   [
+    "outage_autodetect",
+    "outage_confirm",
+    "outage_resolve",
+    "outage_reconcile",
+    "autodetect_incident"
+   ]
+  ],
+  [
+   "outage_notify",
+   "Outage notices to customers",
+   [
+    "outage_auto_notify",
+    "outage_customer_comms"
+   ]
+  ],
+  [
+   "ont",
+   "ONT and optical signal",
+   [
+    "ont_",
+    "olt_",
+    "huawei",
+    "ufiber",
+    "channel_health"
+   ]
+  ],
+  [
+   "server",
+   "Server and queue health",
+   [
+    "server_health",
+    "celery_",
+    "network_health"
+   ]
+  ],
+  [
+   "retention",
+   "Metrics, backups and retention",
+   [
+    "metrics",
+    "retention",
+    "backup",
+    "cleanup",
+    "prune",
+    "snapshot",
+    "availability"
+   ]
+  ],
+  [
+   "polling",
+   "Polling and topology",
+   [
+    "poll",
+    "ping",
+    "snmp",
+    "topology",
+    "inventory",
+    "coverage",
+    "projection",
+    "forwarding",
+    "dashboard",
+    "radius_",
+    "alert_evaluation",
+    "network_operation",
+    "nas_"
+   ]
+  ]
+ ],
+ "notification": [
+  [
+   "smtp",
+   "Email delivery",
+   [
+    "smtp_",
+    "zeptomail"
+   ]
+  ],
+  [
+   "sms",
+   "SMS",
+   [
+    "sms_"
+   ]
+  ],
+  [
+   "ncc",
+   "Regulator report email",
+   [
+    "ncc_report"
+   ]
+  ],
+  [
+   "queue",
+   "Queue, retries and quiet hours",
+   [
+    "notification_",
+    "operational_escalation",
+    "document_change",
+    "nextcloud"
+   ]
+  ],
+  [
+   "alerts",
+   "Alert notifications",
+   [
+    "alert_notifications"
+   ]
+  ]
+ ],
+ "network": [
+  [
+   "olt_ssh",
+   "OLT SSH sessions",
+   [
+    "olt_ssh",
+    "olt_busy"
+   ]
+  ],
+  [
+   "olt_other",
+   "OLT reads and sync",
+   [
+    "olt_"
+   ]
+  ],
+  [
+   "tr069",
+   "Remote management (TR-069)",
+   [
+    "tr069_"
+   ]
+  ],
+  [
+   "wireguard",
+   "VPN and WireGuard",
+   [
+    "wireguard",
+    "vpn_"
+   ]
+  ],
+  [
+   "router",
+   "Router access and policy",
+   [
+    "router_",
+    "coa_",
+    "customer_ont"
+   ]
+  ],
+  [
+   "addresses",
+   "Addresses and retention",
+   [
+    "ipv4_",
+    "internet_service",
+    "default_mikrotik",
+    "speedtest"
+   ]
+  ],
+  [
+   "defaults",
+   "Device defaults",
+   [
+    "default_"
+   ]
+  ]
+ ],
+ "auth": [
+  [
+   "oidc",
+   "Mobile sign-in (OIDC)",
+   [
+    "oidc_mobile"
+   ]
+  ],
+  [
+   "sessions",
+   "Sessions and cookies",
+   [
+    "session",
+    "remember",
+    "refresh_cookie",
+    "jwt_"
+   ]
+  ],
+  [
+   "lockout",
+   "Passwords, lockout and two-factor",
+   [
+    "lockout",
+    "login_max",
+    "password_",
+    "mfa",
+    "force_2fa",
+    "totp",
+    "admin_mfa"
+   ]
+  ],
+  [
+   "keys",
+   "API keys and credentials",
+   [
+    "api_key",
+    "credential_"
+   ]
+  ],
+  [
+   "domains",
+   "Domains and providers",
+   [
+    "_domain",
+    "selfcare",
+    "default_auth",
+    "admin_",
+    "user_invite"
+   ]
+  ]
+ ],
+ "radius": [
+  [
+   "groups",
+   "Groups and captive portal",
+   [
+    "group",
+    "captive",
+    "walled",
+    "address_list",
+    "access_group"
+   ]
+  ],
+  [
+   "pppoe",
+   "PPPoE credentials",
+   [
+    "pppoe_",
+    "generated_secret"
+   ]
+  ],
+  [
+   "audits",
+   "Audits and reconciliation",
+   [
+    "audit",
+    "reconciler",
+    "shadow"
+   ]
+  ],
+  [
+   "server",
+   "Servers, ports and timeouts",
+   [
+    "_port",
+    "dictionary",
+    "timeout",
+    "retries",
+    "auth_server",
+    "test_connection",
+    "default_sync",
+    "radius_sync",
+    "sync_"
+   ]
+  ],
+  [
+   "sessions",
+   "Sessions and rates",
+   [
+    "session",
+    "rate_",
+    "simultaneous",
+    "suspension",
+    "enforcement"
+   ]
+  ]
+ ],
+ "comms": [
+  [
+   "brand",
+   "Brand colours and logos",
+   [
+    "brand_",
+    "logo",
+    "favicon",
+    "login_hero"
+   ]
+  ],
+  [
+   "widget",
+   "Inbox chat widget",
+   [
+    "inbox_widget"
+   ]
+  ],
+  [
+   "inbox",
+   "Inbox queue and agents",
+   [
+    "inbox_"
+   ]
+  ],
+  [
+   "channels",
+   "Messaging channels and campaigns",
+   [
+    "meta_",
+    "nextcloud",
+    "campaign",
+    "oauth",
+    "ai_intake",
+    "default_notification"
+   ]
+  ]
+ ],
+ "integration": [
+  [
+   "vllm2",
+   "Language model, secondary",
+   [
+    "vllm_secondary"
+   ]
+  ],
+  [
+   "vllm",
+   "Language model, primary",
+   [
+    "vllm_"
+   ]
+  ],
+  [
+   "voice",
+   "Voice transcription",
+   [
+    "voice_transcription"
+   ]
+  ],
+  [
+   "erp",
+   "ERP status refresh",
+   [
+    "dotmac_erp"
+   ]
+  ],
+  [
+   "ai",
+   "AI features and lead intake",
+   [
+    "ai_",
+    "inbox_ai",
+    "intelligence",
+    "lead_intake",
+    "nominatim"
+   ]
+  ]
+ ],
+ "catalog": [
+  [
+   "defaults",
+   "Defaults for new plans",
+   [
+    "default_"
+   ]
+  ],
+  [
+   "suspend",
+   "Suspension and holds",
+   [
+    "suspend",
+    "vacation",
+    "max_suspend"
+   ]
+  ],
+  [
+   "intervals",
+   "Scheduled changes",
+   [
+    "interval",
+    "expiration"
+   ]
+  ],
+  [
+   "billing_text",
+   "Billing mode wording",
+   [
+    "billing_mode"
+   ]
+  ],
+  [
+   "visibility",
+   "Visibility and families",
+   [
+    "visible",
+    "plan_families",
+    "reseller",
+    "nas_backup"
+   ]
+  ]
+ ],
+ "collections": [
+  [
+   "enforcement_health",
+   "Enforcement health limits",
+   [
+    "billing_enforcement_notification",
+    "billing_enforcement_payment",
+    "billing_enforcement_require"
+   ]
+  ],
+  [
+   "enforcement",
+   "Enforcement window and timing",
+   [
+    "enforcement",
+    "billing_enforcement",
+    "throttle",
+    "dunning",
+    "arrangement"
+   ]
+  ],
+  [
+   "notices",
+   "Notices to customers",
+   [
+    "prepaid_deactivation",
+    "prepaid_warning",
+    "suspension_notification",
+    "billing_notif"
+   ]
+  ],
+  [
+   "prepaid",
+   "Prepaid sweeps and defaults",
+   [
+    "prepaid_",
+    "default_"
+   ]
+  ]
+ ],
+ "scheduler": [
+  [
+   "events",
+   "Events and timers",
+   [
+    "event_",
+    "durable",
+    "payment_inbox"
+   ]
+  ],
+  [
+   "task_limits",
+   "Task time limits",
+   [
+    "time_limit",
+    "result_expires",
+    "worker_",
+    "beat_",
+    "timezone"
+   ]
+  ],
+  [
+   "crm",
+   "CRM cache and retries",
+   [
+    "crm_"
+   ]
+  ],
+  [
+   "stale",
+   "Stale checks",
+   [
+    "stale"
+   ]
+  ]
+ ],
+ "projects": [
+  [
+   "numbering",
+   "Project numbers and defaults",
+   [
+    "project_number",
+    "default_",
+    "project_table",
+    "project_completion"
+   ]
+  ],
+  [
+   "quotes",
+   "Self-serve quotes",
+   [
+    "selfserve",
+    "wireless"
+   ]
+  ],
+  [
+   "vendors",
+   "Vendors and labour",
+   [
+    "vendor",
+    "labor"
+   ]
+  ]
+ ],
+ "provisioning": [
+  [
+   "pppoe",
+   "PPPoE provisioning",
+   [
+    "pppoe",
+    "service_port"
+   ]
+  ],
+  [
+   "tr069",
+   "Remote management bootstrap",
+   [
+    "tr069"
+   ]
+  ],
+  [
+   "defaults",
+   "Defaults and write mode",
+   [
+    "default_",
+    "olt_write",
+    "drift"
+   ]
+  ],
+  [
+   "retries",
+   "Retries and verification",
+   [
+    "circuit_breaker",
+    "compensation",
+    "verification",
+    "stale_runtime",
+    "nas_backup",
+    "oauth"
+   ]
+  ]
+ ]
+}

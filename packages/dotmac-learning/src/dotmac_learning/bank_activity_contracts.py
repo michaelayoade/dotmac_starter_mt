@@ -37,14 +37,7 @@ class BankActivityTerms:
                 raise TypeError("pass threshold kinds must be strings")
             self._fraction(value)
         self._fraction(self.fallback_pass_threshold)
-        value = self.new_activity_weight
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int | float)
-            or not math.isfinite(value)
-            or value <= 0
-        ):
-            raise ValueError("new_activity_weight must be a finite positive number")
+        self._positive(self.new_activity_weight)
         if self.new_activity_scoring_policy not in ("best", "latest", "first"):
             raise ValueError(
                 "new_activity_scoring_policy must be best, latest or first"
@@ -65,6 +58,16 @@ class BankActivityTerms:
                     "new activity mode and grading must be nonempty strings"
                 )
         object.__setattr__(self, "pass_threshold_by_kind", MappingProxyType(thresholds))
+
+    @staticmethod
+    def _positive(value: float) -> None:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int | float)
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError("new_activity_weight must be a finite positive number")
 
     @staticmethod
     def _fraction(value: float) -> None:

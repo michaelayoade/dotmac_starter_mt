@@ -1,0 +1,39 @@
+{# One list. Context: list, values, targets, error. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, checkbox_field, form_actions %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+
+{% block admin_content %}
+{% call page_frame(list.name, back_href=surface_url('fields')) %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% for value in values %}
+<form class="dmui-form" method="post" action="{{ surface_url('value_save', list_id=list.id) }}" aria-label="{{ value.name }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="value_id" value="{{ value.id }}">
+  <input type="hidden" name="seen" value="{{ value.seen }}">
+  {{ text_field("name", "Value", value=value.name, required=true) }}
+  <p>{{ value.used }} records{% if value.merged %} · shown as {{ value.merged }}{% endif %}{% if not value.active %} · off{% endif %}</p>
+  {% if above %}<label>Belongs to <select class="dmui-field__control" name="parent_value">{% for a in above %}<option value="{{ a.id }}"{% if a.id == value.parent_id %} selected{% endif %}>{{ a.name }}</option>{% endfor %}</select></label><button class="dmui-button" type="submit" name="do" value="move">Move</button>{% endif %}
+  <label>Merge into <select class="dmui-field__control" name="into"><option value=""></option>{% for t in targets if t.id != value.id %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}</select></label>
+  <button class="dmui-button" type="submit" name="do" value="rename">Rename</button>
+  <button class="dmui-button" type="submit" name="do" value="{{ 'off' if value.active else 'on' }}">{{ 'Switch off' if value.active else 'Switch on' }}</button>
+  <button class="dmui-button" type="submit" name="do" value="merge">{{ 'Undo merge' if value.merged else 'Merge' }}</button>
+  <button class="dmui-button" type="submit" name="do" value="delete">Delete</button>
+</form>
+{% else %}
+{{ empty_state(title="No values") }}
+{% endfor %}
+<form class="dmui-form" method="post" action="{{ surface_url('value_save', list_id=list.id) }}" aria-label="New value">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="do" value="add">
+  {{ text_field("name", "New value", required=true) }}
+  {% if above %}<label>Belongs to <select class="dmui-field__control" name="parent_value">{% for a in above %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></label>{% endif %}
+  {{ form_actions("Add") }}
+</form>
+<form class="dmui-form" method="post" action="{{ surface_url('value_save', list_id=list.id) }}" aria-label="{{ list.name }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button class="dmui-button" type="submit" name="do" value="{{ 'bring_back' if list.retired_on else 'retire' }}">{{ 'Bring back' if list.retired_on else 'Retire' }}</button>
+</form>
+{% endcall %}
+{% endblock %}

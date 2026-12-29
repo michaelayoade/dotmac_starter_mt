@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal, DecimalException, localcontext
 from typing import Any, Literal, NoReturn, cast
 from uuid import UUID
@@ -11,12 +13,13 @@ from uuid import UUID
 from dotmac_kernel.cache import PlatformScope, Scope, TenantScope
 from dotmac_kernel.fingerprints import fingerprint_of
 from dotmac_kernel.money import Currency, Money, MoneyError
-from sqlalchemy import select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from dotmac_billing import models
 from dotmac_billing._document_facts import _decode, decode_invoice_document_fact
 from dotmac_billing._opening_values import cash_decimal_context
+from dotmac_billing.bounce_rows import bounce_stands
 from dotmac_billing.contracts import (
     DOCUMENT_FACT_CONTRACT,
     DOCUMENT_FACT_V2_CONTRACT,
@@ -623,7 +626,120 @@ def _get_invoice_document_fact(
     )
 
 
+#: What `settlements_seen` reads, for a money check that names its tables.
+SETTLEMENT_TABLES = (models.ConfirmedSettlement.__table__.fullname,)
+
+
+def settlements_seen(tenant_id: UUID) -> Select[Any]:
+    """Every settlement of one company: ``tenant_id, id, source_system,
+    source_key``.
+
+    Asks no right: the caller asks it, and gives nothing of it to a page without.
+    """
+    s = models.ConfirmedSettlement
+    return select(
+        s.tenant_id,
+        s.id,
+        s.source_system,
+        s.source_settlement_key.label("source_key"),
+    ).where(s.tenant_id == tenant_id)
+
+
+#: What `billing_accounts_seen` reads.
+ACCOUNT_TABLES = (models.BillingAccount.__table__.fullname,)
+
+
+def billing_accounts_seen(tenant_id: UUID) -> Select[Any]:
+    """Every billing account of one company: ``tenant_id, id, customer_id,
+    closed_on``.
+
+    Asks no right: the caller asks it, and gives nothing of it to a page without.
+    """
+    a = models.BillingAccount
+    return select(a.tenant_id, a.id, a.customer_id, a.closed_on).where(
+        a.tenant_id == tenant_id
+    )
+
+
+#: What `invoices_seen` reads.
+INVOICE_TABLES = tuple(
+    model.__table__.fullname
+    for model in (
+        models.BillingDocument,
+        models.BillingAccount,
+        models.DocumentWithholdingComponent,
+        models.DocumentEvent,
+        models.BillingAccountTermsVersion,
+        models.BillingTermsDefaultsVersion,
+    )
+)
+
+
+def invoices_seen(tenant_id: UUID) -> Select[Any]:
+    """Every issued invoice of one company: ``tenant_id, id, issued_at, total,
+    customer_id, billing_account_id, voided, withholding_noted, terms_then``.
+    ``terms_then``: the account's terms at the moment of issue, else the
+    company's, else ``postpaid``.
+
+    Asks no right: the caller asks it, and gives nothing of it to a page without.
+    """
+    d, a = models.BillingDocument, models.BillingAccount
+    w, e = models.DocumentWithholdingComponent, models.DocumentEvent
+    v, t = models.BillingAccountTermsVersion, models.BillingTermsDefaultsVersion
+    voided = select(e.id).where(
+        e.tenant_id == d.tenant_id,
+        e.document_id == d.id,
+        e.event_kind == "voided",
+    )
+    noted = select(w.id).where(w.tenant_id == d.tenant_id, w.document_id == d.id)
+    own_terms = (
+        select(v.contract_type)
+        .where(
+            v.tenant_id == d.tenant_id,
+            v.billing_account_id == d.billing_account_id,
+            v.effective_from <= d.issued_at,
+        )
+        .order_by(v.effective_from.desc())
+        .limit(1)
+        .correlate(d)
+        .scalar_subquery()
+    )
+    company_terms = (
+        select(t.contract_type)
+        .where(t.tenant_id == d.tenant_id, t.effective_from <= d.issued_at)
+        .order_by(t.effective_from.desc())
+        .limit(1)
+        .correlate(d)
+        .scalar_subquery()
+    )
+    return (
+        select(
+            d.tenant_id,
+            d.id,
+            d.issued_at,
+            d.grand_total.label("total"),
+            a.customer_id,
+            a.id.label("billing_account_id"),
+            voided.correlate(d).exists().label("voided"),
+            noted.correlate(d).exists().label("withholding_noted"),
+            func.coalesce(own_terms, company_terms, "postpaid").label("terms_then"),
+        )
+        .join_from(d, a, and_(a.tenant_id == d.tenant_id, a.id == d.billing_account_id))
+        .where(
+            d.tenant_id == tenant_id,
+            d.document_kind == "invoice",
+            d.issued_at.is_not(None),
+        )
+    )
+
+
 __all__ = [
+    "INVOICE_TABLES",
+    "invoices_seen",
+    "ACCOUNT_TABLES",
+    "billing_accounts_seen",
+    "SETTLEMENT_TABLES",
+    "settlements_seen",
     "get_invoice_document_fact_v3",
     "get_accounting_fact_v1",
     "get_accounting_fact_v2",
@@ -1032,6 +1148,21 @@ def get_receivable_position_v2(
         raise BillingRuleViolation(
             "non_cash_credit_position_corrupt", "stored V2 position is invalid"
         ) from exc
+
+
+def settlement_recorded_at(
+    db: Session, *, scope: TenantScope, settlement_id: UUID
+) -> datetime:
+    """When a payment was recorded here, whatever day it was made."""
+    row = models.ConfirmedSettlement
+    found = db.scalar(
+        select(row.created_at).where(
+            row.tenant_id == scope.tenant_id, row.id == settlement_id
+        )
+    )
+    if found is None:
+        raise BillingRuleViolation("record_missing", "the payment is not there")
+    return found
 
 
 def get_current_settlement_allocation(
@@ -1543,4 +1674,288 @@ def get_invoice_document_fact_v3(
     """Read exact original V1/V2/V3 facts, including dependency-aware Tax evidence."""
     return _get_invoice_document_fact(
         db, scope=scope, request=request, v2=True, v3=True
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AccountBrief:
+    id: UUID
+    currency: str
+    external_ref: str
+    customer_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentBrief:
+    id: UUID
+    account_id: UUID
+    number: str
+
+
+def _account_briefs(
+    db: Session, scope: TenantScope, *where: Any
+) -> tuple[AccountBrief, ...]:
+    account = models.BillingAccount
+    rows = db.execute(
+        select(
+            account.id,
+            account.currency,
+            account.external_account_ref,
+            account.customer_id,
+        )
+        .where(account.tenant_id == scope.tenant_id, *where)
+        .order_by(account.id)
+    )
+    return tuple(AccountBrief(*row) for row in rows)
+
+
+def account_briefs(db: Session, *, scope: TenantScope) -> tuple[AccountBrief, ...]:
+    """Every account, by name and owner only."""
+    return _account_briefs(db, scope)
+
+
+def account_brief(
+    db: Session, *, scope: TenantScope, account_id: UUID
+) -> AccountBrief | None:
+    found = _account_briefs(db, scope, models.BillingAccount.id == account_id)
+    return found[0] if found else None
+
+
+def document_brief(
+    db: Session, *, scope: TenantScope, document_id: UUID
+) -> DocumentBrief | None:
+    """Whose a document is and its number."""
+    document = models.BillingDocument
+    row = db.execute(
+        select(
+            document.id, document.billing_account_id, document.document_number
+        ).where(document.tenant_id == scope.tenant_id, document.id == document_id)
+    ).first()
+    return None if row is None else DocumentBrief(row[0], row[1], row[2] or "")
+
+
+def accounts_of_customer(
+    db: Session, *, scope: TenantScope, customer_id: UUID
+) -> tuple[UUID, ...]:
+    """The billing accounts of one customer."""
+    account = models.BillingAccount
+    return tuple(
+        db.scalars(
+            select(account.id).where(
+                account.tenant_id == scope.tenant_id,
+                account.customer_id == customer_id,
+            )
+        )
+    )
+
+
+def customer_has_history(db: Session, *, scope: TenantScope, customer_id: UUID) -> bool:
+    """Whether any billing account of the customer ever had a charge, a document,
+    a draft, goodwill or a payment."""
+    from dotmac_billing.invoice_draft import InvoiceDraft
+
+    ids = accounts_of_customer(db, scope=scope, customer_id=customer_id)
+    if not ids:
+        return False
+    for model in (
+        models.RatedObligation,
+        models.BillingDocument,
+        models.ConfirmedSettlement,
+        models.NonCashCreditGrant,
+        InvoiceDraft,
+    ):
+        found = select(model.id).where(
+            model.tenant_id == scope.tenant_id, model.billing_account_id.in_(ids)
+        )
+        if db.scalar(found.limit(1)) is not None:
+            return True
+    return False
+
+
+def lock_of_accounts(billing_account_ids: tuple[UUID, ...]) -> dict[type, list[UUID]]:
+    """What another module's action locks before it has billing write to these
+    accounts."""
+    return {models.BillingAccount: list(billing_account_ids)}
+
+
+def has_paid(
+    db: Session,
+    *,
+    scope: TenantScope,
+    billing_account_ids: tuple[UUID, ...],
+    since: datetime,
+) -> bool:
+    """A payment made from ``since`` on to one of these accounts came in and
+    still stands (none that bounced or was taken back counts)."""
+    paid = models.ConfirmedSettlement
+    bounced = models.BouncedMoney
+    return (
+        db.scalar(
+            select(paid.id)
+            .where(
+                paid.tenant_id == scope.tenant_id,
+                paid.billing_account_id.in_(billing_account_ids),
+                paid.occurred_at >= since,
+                ~select(bounced.id)
+                .where(
+                    bounced.tenant_id == scope.tenant_id,
+                    bounced.settlement_id == paid.id,
+                    bounce_stands(),
+                )
+                .exists(),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def money_of_customer(
+    db: Session, *, scope: TenantScope, customer_id: UUID
+) -> tuple[tuple[UUID, str, Decimal, Decimal], ...]:
+    """(account, currency, unused money, still owed) of each billing account of
+    one customer."""
+    account, effect = models.BillingAccount, models.PostingEffect
+
+    def total(*lanes: str) -> Any:
+        return func.coalesce(
+            func.sum(case((effect.lane.in_(lanes), effect.amount_delta), else_=0)), 0
+        )
+
+    rows = db.execute(
+        select(
+            account.id,
+            account.currency,
+            account.minor_units,
+            total("available_credit", "prepaid_funding"),
+            total("receivable"),
+        )
+        .outerjoin(effect, effect.billing_account_id == account.id)
+        .where(account.tenant_id == scope.tenant_id, account.customer_id == customer_id)
+        .group_by(account.id, account.currency, account.minor_units)
+    )
+    return tuple(
+        (
+            row_id,
+            code,
+            Decimal(unused).quantize(Decimal(1).scaleb(-places)),
+            Decimal(owed).quantize(Decimal(1).scaleb(-places)),
+        )
+        for row_id, code, places, unused, owed in rows
+    )
+
+
+def goodwill_of_customer(
+    db: Session, *, scope: TenantScope, customer_id: UUID
+) -> tuple[tuple[UUID, str, Decimal], ...]:
+    """(account, currency, goodwill not used yet) of one customer's accounts."""
+    account, effect = models.BillingAccount, models.NonCashCreditEffect
+    rows = db.execute(
+        select(
+            account.id,
+            account.currency,
+            account.minor_units,
+            func.sum(effect.availability_delta),
+        )
+        .join(effect, effect.billing_account_id == account.id)
+        .where(account.tenant_id == scope.tenant_id, account.customer_id == customer_id)
+        .group_by(account.id, account.currency, account.minor_units)
+    )
+    return tuple(
+        (row_id, code, Decimal(left).quantize(Decimal(1).scaleb(-places)))
+        for row_id, code, places, left in rows
+    )
+
+
+def currency_accounts_of_customer(
+    db: Session, *, scope: TenantScope, customer_id: UUID
+) -> tuple[tuple[UUID, str], ...]:
+    """``(id, currency)`` of the customer's billing accounts. An account that
+    names no customer counts when its reference is the customer's id."""
+    account = models.BillingAccount
+    found = db.execute(
+        select(account.id, account.currency)
+        .where(
+            account.tenant_id == scope.tenant_id,
+            or_(
+                account.customer_id == customer_id,
+                and_(
+                    account.customer_id.is_(None),
+                    account.external_account_ref == str(customer_id),
+                ),
+            ),
+        )
+        .order_by(account.currency, account.external_account_ref, account.id)
+    )
+    return tuple((row[0], row[1]) for row in found)
+
+
+def accounts_of_same_holder(
+    db: Session, *, scope: TenantScope, billing_account_id: UUID
+) -> tuple[tuple[UUID, str], ...]:
+    """``(id, currency)`` of the accounts of this account's customer; of one
+    that names none, the accounts opened under its reference."""
+    account = models.BillingAccount
+    row = db.execute(
+        select(account.customer_id, account.external_account_ref).where(
+            account.tenant_id == scope.tenant_id, account.id == billing_account_id
+        )
+    ).first()
+    if row is None:
+        return ()
+    customer_id, ref = row
+    if customer_id is not None:
+        return currency_accounts_of_customer(db, scope=scope, customer_id=customer_id)
+    return accounts_of_ref(db, scope=scope, external_account_ref=ref)
+
+
+def accounts_of_ref(
+    db: Session, *, scope: TenantScope, external_account_ref: str
+) -> tuple[tuple[UUID, str], ...]:
+    """``(id, currency)`` of the accounts opened under this reference."""
+    found = db.execute(
+        select(models.BillingAccount.id, models.BillingAccount.currency)
+        .where(
+            models.BillingAccount.tenant_id == scope.tenant_id,
+            models.BillingAccount.external_account_ref == external_account_ref,
+        )
+        .order_by(models.BillingAccount.currency, models.BillingAccount.id)
+    )
+    return tuple((row[0], row[1]) for row in found)
+
+
+def withheld_by_determination(
+    db: Session, *, scope: TenantScope, determination_refs: tuple[str, ...]
+) -> dict[str, Decimal]:
+    """What the recorded claims took off invoices, per tax determination set."""
+    claim = models.WithholdingDischarge
+    rows = db.execute(
+        select(claim.determination_ref, func.sum(claim.amount_delta))
+        .where(
+            claim.tenant_id == scope.tenant_id,
+            claim.determination_ref.in_(determination_refs),
+        )
+        .group_by(claim.determination_ref)
+    )
+    return {str(ref): Decimal(total) for ref, total in rows}
+
+
+def settlements_that_paid(
+    db: Session,
+    *,
+    scope: TenantScope,
+    document_id: UUID,
+    settlement_ids: tuple[UUID, ...],
+) -> frozenset[UUID]:
+    """Those of ``settlement_ids`` whose money went on this document, in whole or
+    in part, as booked. Read without a lock: for words, never for a decision."""
+    effect = models.AllocationEffect
+    return frozenset(
+        db.scalars(
+            select(effect.settlement_id).where(
+                effect.tenant_id == scope.tenant_id,
+                effect.document_id == document_id,
+                effect.settlement_id.in_(settlement_ids),
+            )
+        )
     )

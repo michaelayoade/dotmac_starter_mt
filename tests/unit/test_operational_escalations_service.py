@@ -23,6 +23,11 @@ from dotmac_operational_escalations.models import (
     TENANT_TABLES,
     PolicyVersionImmutableError,
 )
+from dotmac_operational_escalations.ports import (
+    EscalationPorts,
+    clear_escalation_ports,
+    install_escalation_ports,
+)
 from dotmac_operational_escalations.service import (
     acknowledge_escalation,
     activate_policy_version,
@@ -38,6 +43,20 @@ from sqlalchemy.orm import Session
 TENANT_A = uuid.uuid4()
 TENANT_B = uuid.uuid4()
 NOW = datetime(2026, 8, 22, tzinfo=UTC)
+
+
+class _Events:
+    """The application's event port; these tests assert stored rows only."""
+
+    def emit(self, db: Session, scope: TenantScope, event: object) -> None:
+        return None
+
+
+@pytest.fixture(autouse=True)
+def _event_port() -> Iterator[None]:
+    install_escalation_ports(EscalationPorts(_Events()))
+    yield
+    clear_escalation_ports()
 
 
 @pytest.fixture
@@ -152,6 +171,10 @@ def test_published_version_terms_are_immutable(db: Session) -> None:
 
 
 def test_raising_is_deduplicated_and_refused_inside_cooldown(db: Session) -> None:
+    """The module's written contract (its README): "one alert stays open per
+    policy, subject and trigger; the cooldown runs per policy, subject and
+    trigger too." A policy with a trigger raises under that trigger only, so
+    here it is one open escalation per policy and subject."""
     scope = TenantScope(TENANT_A)
     policy = _policy(db, scope)
     _active(db, scope, policy, cooldown=3600)
@@ -177,7 +200,8 @@ def test_raising_is_deduplicated_and_refused_inside_cooldown(db: Session) -> Non
     )
     assert replay.id == first.id
 
-    with pytest.raises(Conflict):
+    # One open escalation per policy, subject and trigger, whatever the key.
+    with pytest.raises(Conflict, match="already_open"):
         raise_escalation(
             db,
             scope=scope,
@@ -185,6 +209,27 @@ def test_raising_is_deduplicated_and_refused_inside_cooldown(db: Session) -> Non
                 policy_id=policy.id,
                 subject_reference="outage:1",
                 dedup_key="outage:1:unresolved:second",
+                raised_at=NOW + timedelta(hours=2),
+            ),
+        )
+    resolve_escalation(
+        db,
+        scope=scope,
+        command=SettleEscalation(
+            escalation_id=first.id,
+            actor_reference="person:1",
+            reason="link restored",
+            at=NOW,
+        ),
+    )
+    with pytest.raises(Conflict, match="cooldown"):
+        raise_escalation(
+            db,
+            scope=scope,
+            command=RaiseEscalation(
+                policy_id=policy.id,
+                subject_reference="outage:1",
+                dedup_key="outage:1:unresolved:third",
                 raised_at=NOW + timedelta(minutes=5),
             ),
         )

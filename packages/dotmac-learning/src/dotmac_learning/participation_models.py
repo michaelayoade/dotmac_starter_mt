@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import (
     Base,
     Party,
@@ -19,6 +21,7 @@ from dotmac_kernel.models import (
     uuid_pk,
 )
 from dotmac_kernel.namespaces import schema_table_args
+from dotmac_kernel.party_held import holds, ignored, says
 from sqlalchemy import (
     JSON,
     Boolean,
@@ -49,6 +52,11 @@ class Cohort(Base, TimestampMixin):
             name="ck_cohorts_auto_accept_below_action",
         ),
         Index("ix_cohorts_tenant_id", "tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "course_id"],
+            [f"{SCHEMA}.courses.tenant_id", f"{SCHEMA}.courses.id"],
+            name="fk_cohorts_tenant_course",
+        ),
         schema_table_args(SCHEMA),
     )
     id: Mapped[UUID] = uuid_pk()
@@ -59,6 +67,8 @@ class Cohort(Base, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     discipline: Mapped[str] = mapped_column(String(40), nullable=False)
+    #: The course this class counts towards; none: it earns attendance only.
+    course_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="active", server_default="active"
     )
@@ -66,8 +76,8 @@ class Cohort(Base, TimestampMixin):
         String(20), nullable=False, server_default="self_paced"
     )
     # Logical source UUID; entrance policy does not imply a bank foreign key.
-    entrance_bank_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=True
+    entrance_bank_id: Mapped[UUID | None] = reference(
+        "Entrance bank", why="a question bank of this module"
     )
     entrance_time_limit_minutes: Mapped[int | None] = mapped_column(
         Integer, nullable=True
@@ -410,6 +420,61 @@ PARTICIPATION_MODELS = (
 )
 PARTICIPATION_TABLES = tuple(model.__tablename__ for model in PARTICIPATION_MODELS)
 
+
+table_words.say(
+    CohortTrack,
+    written_by=(
+        "dotmac_learning.tracks:create_cohort_track",
+        "dotmac_learning.tracks:ensure_default_track_for_cohort",
+        "dotmac_learning.participation_transfer:import_snapshot_v3",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    TrackCourse,
+    read=("learning.track.read",),
+    written_by=(
+        "dotmac_learning.tracks:create_cohort_track",
+        "dotmac_learning.tracks:add_courses_to_cohort_track",
+        "dotmac_learning.tracks:reorder_track_courses",
+        "dotmac_learning.participation_transfer:import_snapshot_v3",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    sees=table_words.STAFF,
+)
+
+table_words.say(
+    CourseOffering,
+    written_by=(
+        "dotmac_learning.tracks:ensure_track_offerings",
+        "dotmac_learning.roster:ensure_invitation_enrollment",
+        "dotmac_learning.participation_transfer:import_snapshot_v3",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    CoursePrerequisite,
+    written_by=(
+        "dotmac_learning.prerequisite_commands:reconcile_prerequisites",
+        "dotmac_learning.participation_transfer:import_snapshot_v3",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
+
 __all__ = [
     "PARTICIPATION_MODELS",
     "PARTICIPATION_TABLES",
@@ -421,3 +486,11 @@ __all__ = [
     "CourseOffering",
     "CoursePrerequisite",
 ]
+
+
+# who these name when two are put together or one is retired (party_held)
+says(Enrollment.person_id, holds("course", "status = 'active'"))
+
+
+# what a merge and a retiring do with each column that may name a person
+says(Enrollment.employee_ref, ignored("said by the person enrolled"))

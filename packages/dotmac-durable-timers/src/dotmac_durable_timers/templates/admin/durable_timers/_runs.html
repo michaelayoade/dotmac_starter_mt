@@ -1,0 +1,29 @@
+{# Runs. Context: `tabs`, `view`, `label`, `runs` (TaskRunView),
+   `active_statuses`, `owner_cancelled` (run ids), `older`. #}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/list_tabs.html" import list_tabs %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+
+{% macro command(route, run, label) -%}
+<form method="post" action="{{ surface_url(route, run_id=run.id) }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">{{ label }}</button></form>
+{%- endmacro %}
+
+{% call page_frame("Background jobs") %}
+{{ list_tabs(tabs) }}
+{% call(run) data_table([{"key": "job", "label": "Job"}, {"key": "status", "label": "Status"}, {"key": "queued", "label": "Queued", "priority": 2}, {"key": "progress", "label": "Progress", "priority": 3}, {"key": "attempt", "label": "Attempts", "priority": 3}, {"key": "error", "label": "Error", "priority": 3}, {"key": "actions", "label": "Actions", "align": "end"}], runs, label=label, empty_title="No runs") %}
+{% call data_cell("title") %}{{ run.task }}{% if run.note %}<div>{{ run.note }}</div>{% endif %}{% endcall %}
+{% call data_cell() %}{% set shown = status_of("durable_timers.task_run", run.status) %}{{ status_badge(shown.label, shown.tone) }}{% endcall %}
+{% call data_cell("nowrap") %}{{ run.queued_at | local_datetime }}{% endcall %}
+{% call data_cell("nowrap") %}{% if run.progress_total is not none %}{{ run.progress_done }} / {{ run.progress_total }}{% else %}-{% endif %}{% endcall %}
+{% call data_cell() %}{{ run.attempt }}{% endcall %}
+{% call data_cell() %}{{ run.last_error_type or "-" }}{% endcall %}
+{% call data_cell("end") %}
+{% if view == "unknown" %}{{ command("checked", run, "Checked") }}
+{% elif run.status == "refused" %}{{ command("repeat", run, "Run again") }}
+{% elif run.status in active_statuses and run.id not in owner_cancelled %}{{ command("cancel", run, "Cancel") }}{% endif %}
+{% endcall %}
+{% endcall %}
+{% if older %}<a class="dmui-button" href="{{ older }}">Older</a>{% endif %}
+{% endcall %}

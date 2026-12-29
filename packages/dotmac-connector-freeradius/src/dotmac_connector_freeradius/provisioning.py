@@ -22,7 +22,9 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Final
 
+from dotmac_integration.owner_secrets import OwnerSecretFetch, owner_secret
 from dotmac_integration.spi import (
+    CONNECTION_ID_CONFIG_KEY,
     NetworkTargetError,
     ProvisionApplyRequest,
     ProvisionCancelRequest,
@@ -35,8 +37,7 @@ from dotmac_integration.spi import (
     require_network_target,
 )
 
-from dotmac_connector_freeradius.config import target_config
-from dotmac_connector_freeradius.fetch import HttpSecretFetch
+from dotmac_connector_freeradius.config import TargetConfig, target_config
 from dotmac_connector_freeradius.ports import (
     CoaPort,
     RadiusDbPort,
@@ -46,13 +47,41 @@ from dotmac_connector_freeradius.ports import (
     UnconfiguredSecretFetch,
 )
 from dotmac_connector_freeradius.render import (
+    Claim,
+    Refused,
     RenderRefused,
     render_projection,
+    row_mac,
     rows_match,
 )
 
-PROJECTION_CAPABILITY: Final = "network.access_projection.v1"
-DISCONNECT_CAPABILITY: Final = "network.session_disconnect.v1"
+PROJECTION_CAPABILITY: Final = "network.access_projection.v2"
+DISCONNECT_CAPABILITY: Final = "network.session_disconnect.v2"
+
+
+class _BoundFetch:
+    """The application's own fetch, in the same program."""
+
+    def __init__(self, fetch: OwnerSecretFetch) -> None:
+        self._fetch = fetch
+
+    def fetch_secret(
+        self,
+        *,
+        credential_id: str,
+        secret_version: int,
+        projection_request_ref: str,
+        operation_ref: str,
+    ) -> str:
+        try:
+            return self._fetch(
+                credential_id=credential_id,
+                secret_version=secret_version,
+                request_ref=projection_request_ref,
+            )
+        except (LookupError, ValueError) as exc:
+            raise SecretFetchRefused(type(exc).__name__) from None
+
 
 DbFactory = Callable[[Mapping[str, object], Mapping[str, object]], RadiusDbPort]
 
@@ -84,25 +113,14 @@ class FreeRadiusProvisioningHandler:
         self._secret_fetch = secret_fetch
         self._coa = coa_port
 
-    def _fetch_for(self, request: ProvisionApplyRequest) -> SecretFetchPort:
-        """The fetch transport for this request.
-
-        An injected port (tests, assembly doubles) wins. Otherwise the
-        installation's own config names the owner's endpoint and its token
-        arrives as a materialized secret binding — the assembly never names
-        this connector, so the transport choice has to be config, not code
-        on the assembly side. No configured endpoint is the loud default.
-        """
+    def _fetch_for(self) -> SecretFetchPort:
+        """An injected port (tests), else the application's own fetch in the
+        same program. Without one it refuses: there is no road over a network."""
         if self._secret_fetch is not None:
             return self._secret_fetch
-        settings = target_config(request.config)
-        if settings.secret_fetch_base_url:
-            token = request.secrets.get("secret_fetch_token")
-            return HttpSecretFetch(
-                base_url=settings.secret_fetch_base_url,
-                token=token if isinstance(token, str) else None,
-                timeout_seconds=settings.secret_fetch_timeout_seconds,
-            )
+        bound = owner_secret(PROJECTION_CAPABILITY)
+        if bound is not None:
+            return _BoundFetch(bound)
         return UnconfiguredSecretFetch()
 
     # ── plan ────────────────────────────────────────────────────────────
@@ -127,11 +145,23 @@ class FreeRadiusProvisioningHandler:
         desired_state = str(step_input.get("desired_state") or "")
 
         cleartext: str | None = None
+        policy = str(step_input.get("policy_code") or "")
+        if step_input.get("operation") == "projection.give_back":
+            return self._give_back(request, config, step_input)
+        take_over = step_input.get("operation") == "projection.take_over"
+        # A message page keeps the password the server already holds.
+        keep = desired_state == "enabled" and policy == "captive"
+        connection = str(request.config.get(CONNECTION_ID_CONFIG_KEY) or "")
+        if not connection:
+            return _result(
+                ProvisionResultStatus.TERMINAL, error_code="connection_unknown"
+            )
+        key = str(request.secrets.get("row_key") or "")
+        if not key:
+            return _result(ProvisionResultStatus.TERMINAL, error_code="row_key_missing")
         # Reject renders no password row: naming a credential there is a
         # contract violation, and fetching would burn the single-use fetch.
-        if desired_state == "enabled" and (
-            str(step_input.get("policy_code") or "") != "reject"
-        ):
+        if desired_state == "enabled" and policy not in ("reject", "captive"):
             credential_id = step_input.get("credential_id")
             secret_version = step_input.get("secret_version")
             request_ref = step_input.get("projection_request_ref")
@@ -145,7 +175,7 @@ class FreeRadiusProvisioningHandler:
                     error_code="credential_identity_missing",
                 )
             try:
-                cleartext = self._fetch_for(request).fetch_secret(
+                cleartext = self._fetch_for().fetch_secret(
                     credential_id=credential_id,
                     secret_version=secret_version,
                     projection_request_ref=request_ref,
@@ -164,7 +194,10 @@ class FreeRadiusProvisioningHandler:
 
         try:
             rendered = render_projection(
-                step_input, config=config.render, cleartext_secret=cleartext
+                step_input,
+                config=config.render,
+                # replaced by the held value before anything is written
+                cleartext_secret="held" if keep else cleartext,
             )
         except RenderRefused as exc:
             return _result(
@@ -173,18 +206,45 @@ class FreeRadiusProvisioningHandler:
                 evidence={"detail_code": str(exc)[:120]},
             )
 
-        db = self._db_factory(request.config, request.secrets)
         usernames = [username]
         previous = step_input.get("previous_username")
         if isinstance(previous, str) and previous and previous != username:
             usernames.append(previous)
-        written = db.apply_projection(
-            usernames=usernames,
-            rendered=rendered,
-            lock_key=f"{config.lock_key_prefix}:{username}",
+        claim = Claim(
+            login_id=str(step_input.get("credential_id") or ""),
+            key=key,
+            connection=connection,
+            password_attribute=config.render.password_attribute,
+            new_password=bool(step_input.get("new_password")),
+            take_over=take_over,
+            unmarked_free=config.unmarked_logins == "free",
+            keep_password=keep,
         )
+        try:
+            db = self._db_factory(request.config, request.secrets)
+            if take_over and not config.only_server:
+                # a login that works on another server too would stay on there
+                elsewhere = db.stands_elsewhere(username)
+                if elsewhere is None:
+                    raise Refused("other_servers_unsaid")
+                if elsewhere:
+                    raise Refused("also_elsewhere")
+            written = db.apply_projection(
+                usernames=usernames,
+                rendered=rendered,
+                lock_key=config.lock_key_prefix,
+                claim=claim,
+            )
+        except Refused as refused:
+            return _result(
+                ProvisionResultStatus.TERMINAL,
+                error_code=refused.code,
+                provider_operation_ref=username,
+                evidence={"target_ref": config.target_ref},
+            )
         check, reply, groups = db.read_projection(username)
-        if not rows_match(
+        # taken over, the rows stay in the other program's own words
+        if not take_over and not rows_match(
             rendered,
             check_rows=check,
             reply_rows=reply,
@@ -210,6 +270,42 @@ class FreeRadiusProvisioningHandler:
                 "secret_version": step_input.get("secret_version"),
                 "observed_fingerprint": step_input.get("expected_fingerprint"),
                 "rows_written": written,
+                "target_ref": config.target_ref,
+            },
+        )
+
+    def _give_back(
+        self,
+        request: ProvisionApplyRequest,
+        config: TargetConfig,
+        step_input: Mapping[str, object],
+    ) -> ProvisioningResult:
+        username = str(step_input.get("username") or "")
+        try:
+            self._db_factory(request.config, request.secrets).give_back(
+                username=username,
+                login_id=str(step_input.get("credential_id") or ""),
+                lock_key=config.lock_key_prefix,
+            )
+        except Refused as refused:
+            return _result(
+                ProvisionResultStatus.TERMINAL,
+                error_code=refused.code,
+                provider_operation_ref=username,
+                evidence={"target_ref": config.target_ref},
+            )
+        return self._given_back(config, step_input)
+
+    def _given_back(
+        self, config: TargetConfig, step_input: Mapping[str, object]
+    ) -> ProvisioningResult:
+        return _result(
+            ProvisionResultStatus.SUCCEEDED,
+            provider_operation_ref=str(step_input.get("username") or ""),
+            evidence={
+                "applied_state": "given_back",
+                "credential_id": step_input.get("credential_id"),
+                "rows_written": 0,
                 "target_ref": config.target_ref,
             },
         )
@@ -283,6 +379,11 @@ class FreeRadiusProvisioningHandler:
         config = target_config(request.config)
         step_input = dict(request.target)
         username = str(step_input.get("username") or "")
+        if step_input.get("operation") == "projection.give_back":
+            db = self._db_factory(request.config, request.secrets)
+            if db.read_mark(username) is None:
+                return self._given_back(config, step_input)
+            return _result(ProvisionResultStatus.TERMINAL, error_code="still_marked")
         try:
             rendered = render_projection(
                 step_input,
@@ -294,12 +395,22 @@ class FreeRadiusProvisioningHandler:
             return _result(ProvisionResultStatus.TERMINAL, error_code="render_refused")
         db = self._db_factory(request.config, request.secrets)
         check, reply, groups = db.read_projection(username)
-        if rows_match(
-            rendered,
-            check_rows=check,
-            reply_rows=reply,
-            group_rows=groups,
-            password_attribute=config.render.password_attribute,
+        mark = db.read_mark(username)
+        # ours, and unchanged since it was marked
+        ours = mark is not None and mark.row_mac == row_mac(
+            str(request.secrets.get("row_key") or ""),
+            str(request.config.get(CONNECTION_ID_CONFIG_KEY) or ""),
+            (check, reply, groups),
+        )
+        if ours and (
+            step_input.get("operation") == "projection.take_over"
+            or rows_match(
+                rendered,
+                check_rows=check,
+                reply_rows=reply,
+                group_rows=groups,
+                password_attribute=config.render.password_attribute,
+            )
         ):
             desired_state = str(step_input.get("desired_state") or "")
             return _result(
@@ -338,19 +449,9 @@ class FreeRadiusProvisioningHandler:
         if request.capability_id == DISCONNECT_CAPABILITY:
             # Nothing to undo: a disconnect either happened or did not.
             return _result(ProvisionResultStatus.CANCELLED)
-        config = target_config(request.config)
+        # Nothing is written: a change taken back before it went leaves the
+        # server as it was, and one that went is undone only by a new wish.
         username = str(dict(request.target).get("username") or "")
-        db = self._db_factory(request.config, request.secrets)
-        empty = render_projection(
-            {"username": username, "desired_state": "disabled", "attributes": []},
-            config=config.render,
-            cleartext_secret=None,
-        )
-        db.apply_projection(
-            usernames=[username],
-            rendered=empty,
-            lock_key=f"{config.lock_key_prefix}:{username}",
-        )
         return _result(ProvisionResultStatus.CANCELLED, provider_operation_ref=username)
 
 

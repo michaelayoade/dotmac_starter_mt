@@ -1,6 +1,100 @@
 # Changelog
 
+## A step says `public` (unreleased, not tested)
+
+- D-2473: cl_0005 named `domain_settings` without a schema, which holds only while
+  `public` comes first. Corrected in place: never released.
+
+## The debts and arrangements points say what they do (unreleased, not tested)
+
+- What no giver means and what each call does. No behaviour changes.
+
+## An arrangement waits for who keeps its pause (unreleased, not tested)
+
+- D-2109: while that module is switched off, nothing is marked "not kept"; a
+  later run marks it and ends the pause.
+
+## Unreleased (28 December 2026)
+
+- Removed: the collection case and collection policy record definitions and their
+  four rights are gone (left over). The holds, stops, arrangements and chasing
+  are unchanged. The table, its rows and its upgrade steps stay.
+
+## Record buttons take the id they are handed (unreleased, not tested)
+
+- D-1907: these ended in an error at every press: make and cancel a payment arrangement (the audit gets the id as text). No check, right or amount changes.
+
+## After a restore: at least a day (unreleased, not tested)
+
+- D-1666: "Hours after a confirmed restore" can't go below 24.
+
+
+## After a restore nothing is called missed too soon (unreleased, not tested)
+
+- D-1666, D-1795: for the hours of the new setting (24) after a confirmed
+  restore the chasing run does nothing, no arrangement is ended as missed (what
+  was paid is still followed) and no reminder goes by hand. The lost hours count
+  as told, so a reminder of that day isn't repeated; a warning of a stop is
+  given again and the stop counts from it. While the restore isn't confirmed a
+  reminder by hand is refused too. Step `cl_0009` only verifies the
+  kernel's table.
+
+## A printed day is the company's (unreleased, not tested)
+
+- D-1880, D-1881: a day printed or taken from a stored moment is the company's
+  (was world time). Ahead of world time, from 23:00 to 00:00 world time, it now
+  says the next day. Files and records already made stay as they are.
+
+## Part payments can be agreed (unreleased, not tested)
+
+- D-1816: agreeing an arrangement, and finding the overdue invoices billed after
+  use, read the invoice under a name the answer does not have.
+
+## Chasing waits while a restored database waits (unreleased, not tested)
+
+- D-1629: the chasing run and the arrangement run do nothing while outside work
+  is paused.
+
+## The customer's view of an arrangement names its record (unreleased, not tested)
+
+Its standing is written by `write_fields`. Nothing else changes.
+
+## A reminder locks its case (unreleased, not tested)
+
+- D-1496: "Send a reminder now" locks the case before it confirms the answer.
+
+## An answer shown first can be confirmed (unreleased, not tested)
+
+- D-1475: "Send a reminder now" can be confirmed.
+
+## Unreleased
+- Invoices from before a gift that hides them are not chased (BA3; not tested).
+
+- The part a customer is expected to keep back is not chased and holds no service (not tested).
+
+## Unreleased
+- Chasing asks other modules by Partner and raises messages over the kernel's
+  notice road; its job and messages are the module's own.
+- A warning always comes before a stop; accounts a person must look at are
+  marked on the case; a stop waits at most two days for a payment under way.
+- Arrangements on the lists with their parts; agree one from a chasing case,
+  cancel with a reason; a bounced payment puts "not kept" on the arrangement.
+- The stop comes the terms' days of grace after the due date, only after a
+  warning, and waits for an online payment not yet confirmed. A "stopped"
+  message and starting texts for every message.
+
+- Chasing overdue invoices: one case per account, reminders and a warning
+  through the application's notices, a stop reported as the subject's access
+  cause, invoice disputes, and lists. Everything is off at the start.
+- The `postpaid.*` draft-policy settings are replaced by `chasing.*`.
+- Migration `cl_0004_chasing` (tenant plane).
+
 ## 0.1.0a4 — source candidate, not yet published (GAP-4 follow-up: the halted ladder is recorded)
+
+- A settlement whose money was taken back no longer counts towards an
+  arrangement (`reverse_settlement`, migration `cl_0003`). Not tested.
+- Settings for the postpaid warning, days of grace and stop, and
+  `settings.postpaid_policy_draft`; nothing publishes or stops by itself.
 
 Source only. a3 is published and tagged `dotmac-collections-v0.1.0a3`; no migration
 changes and the released `cl_0001`/`cl_0002` bytes are unchanged.

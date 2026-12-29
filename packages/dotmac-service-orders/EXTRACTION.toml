@@ -1,3 +1,5 @@
+# RETIRED 28 December 2026 (README.md): composed by no app; no adopter or
+# cutover is owed. What follows is the dated record.
 schema_version = 1
 package = "dotmac-service-orders"
 classification = "optional-module"

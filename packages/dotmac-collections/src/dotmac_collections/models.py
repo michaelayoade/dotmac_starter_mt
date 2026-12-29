@@ -12,8 +12,11 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -48,6 +51,7 @@ TENANT_TABLES: tuple[str, ...] = (
     "payment_arrangement_exposures",
     "payment_arrangement_installments",
     "payment_arrangement_settlement_receipts",
+    "payment_arrangement_settlement_reversals",
     "collection_grace_grants",
     "collection_notice_requests",
     "collection_notice_receipts",
@@ -70,6 +74,7 @@ PLATFORM_TABLES: tuple[str, ...] = (
     "platform_payment_arrangement_exposures",
     "platform_payment_arrangement_installments",
     "platform_payment_arrangement_settlement_receipts",
+    "platform_payment_arrangement_settlement_reversals",
     "platform_collection_grace_grants",
     "platform_collection_notice_requests",
     "platform_collection_notice_receipts",
@@ -424,7 +429,10 @@ class _CollectionStepAttemptColumns(_Fact):
     policy_step_code: Mapped[str] = mapped_column(String(120), nullable=False)
     attempt_ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     request_kind: Mapped[str] = mapped_column(String(20), nullable=False)
-    request_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    request_id: Mapped[UUID] = reference(
+        "Request",
+        why="The request this answers; history, kept without a key.",
+    )
     decision_fingerprint: Mapped[str] = mapped_column(String(255), nullable=False)
     attempted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -732,7 +740,10 @@ class _CollectionNoticeRequestColumns(_Fact):
     case_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(255), nullable=False)
-    policy_version_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    policy_version_id: Mapped[UUID] = reference(
+        "Policy version",
+        why="The policy version in force when this was asked; history.",
+    )
     policy_step_code: Mapped[str] = mapped_column(String(120), nullable=False)
     attempt_ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     purpose_code: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -824,7 +835,10 @@ class _CollectionActionRequestColumns(_Fact):
     case_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(255), nullable=False)
-    policy_version_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    policy_version_id: Mapped[UUID] = reference(
+        "Policy version",
+        why="The policy version in force when this was asked; history.",
+    )
     policy_step_code: Mapped[str] = mapped_column(String(120), nullable=False)
     attempt_ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     action_code: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -1038,6 +1052,45 @@ class PlatformCollectionHoldLift(Base, _CollectionHoldLiftColumns):
     )
 
 
+class _ArrangementReversalColumns(_Fact):
+    """That the money of a settlement receipt was taken back."""
+
+    receipt_id: Mapped[UUID] = reference(
+        "Receipt",
+        why="The receipt being reversed; history, kept without a key.",
+    )
+    evidence_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    reversed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class PaymentArrangementSettlementReversal(
+    Base, _TenantRow, _ArrangementReversalColumns
+):
+    __tablename__ = "payment_arrangement_settlement_reversals"
+    __table_args__ = (
+        _identity(__tablename__),
+        UniqueConstraint(
+            "tenant_id",
+            "receipt_id",
+            name="uq_payment_arrangement_settlement_reversals_receipt",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+
+class PlatformPaymentArrangementSettlementReversal(Base, _ArrangementReversalColumns):
+    __tablename__ = "platform_payment_arrangement_settlement_reversals"
+    __table_args__ = (
+        UniqueConstraint(
+            "receipt_id",
+            name="uq_platform_payment_arrangement_settlement_reversals_receipt",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+
 class _CollectionSubjectAccessColumns(_Fact):
     subject_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     state: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -1070,6 +1123,49 @@ class PlatformCollectionSubjectAccess(Base, _CollectionSubjectAccessColumns):
         schema_table_args(SCHEMA),
     )
 
+
+# What the register cannot read of the tables that are no record
+# (docs/RELATIONSHIP_WORDS.md). No page shows any of them; most are written by
+# the service itself, which no command names.
+_SERVICE = "dotmac_collections.service:"
+_CASES = f"{_SERVICE}CollectionCaseService."
+_ACTIONS = f"{_SERVICE}CollectionActionService."
+_NOTICES = f"{_SERVICE}CollectionNoticeService."
+_DUE = (
+    f"{_CASES}assess",
+    f"{_CASES}process_step_due",
+    f"{_CASES}process_access_hold_due",
+)
+_LIFT = f"{_SERVICE}CollectionHoldService.lift"
+#: Whatever moves a case: the history of its moves is written beside it.
+_MOVES = (
+    *_DUE,
+    f"{_CASES}transition",
+    f"{_ACTIONS}record_receipt",
+    f"{_NOTICES}record_receipt",
+    _LIFT,
+)
+
+for _model, _written_by in (
+    (CollectionPolicyVersion, (f"{_SERVICE}CollectionPolicyService.publish",)),
+    (CollectionPolicyStep, (f"{_SERVICE}CollectionPolicyService.publish",)),
+    (CollectionCaseTransition, _MOVES),
+    (CollectionCaseExposure, _DUE),
+    (CollectionStepAttempt, (*_MOVES, f"{_ACTIONS}request", f"{_NOTICES}request")),
+    (CollectionActionRequest, (f"{_ACTIONS}request",)),
+    (CollectionActionReceipt, (f"{_ACTIONS}record_receipt",)),
+    (CollectionNoticeRequest, (f"{_NOTICES}request",)),
+    (CollectionNoticeReceipt, (f"{_NOTICES}record_receipt",)),
+    (CollectionGraceGrant, (f"{_SERVICE}CollectionGraceService.record",)),
+    (CollectionReconciliation, (f"{_SERVICE}CollectionReconciliationService.record",)),
+    (CollectionHoldLift, (_LIFT,)),
+    (PaymentArrangementExposure, ("dotmac_collections.agreeing:agree_arrangement",)),
+    (
+        PaymentArrangementSettlementReceipt,
+        ("dotmac_collections.billing_link:follow_arrangements",),
+    ),
+):
+    table_words.say(_model, written_by=_written_by, shown=False)
 
 __all__ = [
     "CollectionActionReceipt",
@@ -1116,3 +1212,46 @@ __all__ = [
     "SCHEMA",
     "TENANT_TABLES",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(
+    CollectionCase.subject_ref,
+    ignored("a customer account, which a merge never changes"),
+)
+says(
+    CollectionHold.subject_ref,
+    ignored("a customer account, which a merge never changes"),
+)
+says(
+    CollectionSubjectAccess.subject_ref,
+    ignored("a customer account, which a merge never changes"),
+)
+says(
+    PaymentArrangementExposure.subject_ref,
+    ignored("a customer account, which a merge never changes"),
+)
+says(
+    PaymentArrangement.subject_ref,
+    ignored("a customer account, which a merge never changes"),
+)
+
+table_words.say(
+    CollectionPolicy,
+    written_by=("dotmac_collections.service:CollectionPolicyService.create",),
+    shown=False,
+    goes=(
+        "with the organisation; no program removes a policy, and one with a "
+        "published version cannot be removed: the versions refuse it"
+    ),
+)
+
+table_words.say(
+    CollectionCase,
+    written_by=_MOVES,
+    shown=False,
+    goes=(
+        "with the organisation; no program removes a case, and its exposure "
+        "facts refuse a removal"
+    ),
+)

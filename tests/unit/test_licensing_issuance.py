@@ -38,6 +38,7 @@ from dotmac_licensing import (
     LicensableGrant,
     LicensedCapability,
     SignerRefusedError,
+    TransitionRefusedError,
     UnverifiableIssuanceError,
     build_keyring,
     current_issuance,
@@ -482,3 +483,16 @@ class TestTheModuleOwnsNoTransaction:
         _issue(db, signer)
         db.rollback()
         assert db.query(LicenceIssuance).count() == 0
+
+
+class TestOneLinePerInstallation:
+    def test_two_installations_do_not_replace_each_other(self, db, signer) -> None:
+        first = _issue(db, signer, deployment_ref="inst-a")
+        second = _issue(db, signer, deployment_ref="inst-b")
+        assert first.licence_id != second.licence_id
+        assert (first.version, second.version) == (1, 1)
+
+    def test_other_terms_on_one_allocation_are_refused(self, db, signer) -> None:
+        _issue(db, signer, allocation_ref="alloc-terms")
+        with pytest.raises(TransitionRefusedError, match="has a licence already"):
+            _issue(db, signer, allocation_ref="alloc-terms", grace_days=30)

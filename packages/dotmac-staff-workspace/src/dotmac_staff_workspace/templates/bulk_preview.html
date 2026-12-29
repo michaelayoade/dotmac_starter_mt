@@ -1,0 +1,25 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/actions.html" import result_list %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block admin_content %}
+{% call page_frame(page_title) %}
+<section class="dmui-confirm dmui-confirm--page" aria-labelledby="bulk-preview-title">
+<form class="dmui-confirm__form" method="post" action="{{ run_url }}" data-confirm-form>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="token" value="{{ token }}">
+<h2 class="dmui-confirm__title" id="bulk-preview-title">{{ action_label }}</h2>
+{% if effect %}<p class="dmui-confirm__effect">{{ effect }}</p>{% endif %}
+<p class="dmui-confirm__count" role="status">{{ summary }}</p>
+{% if skip_counts %}<ul class="dmui-result-list__items" aria-label="{{ skipped_heading }}">{% for text in skip_counts %}<li class="dmui-result-list__item">{{ text }}</li>{% endfor %}</ul>{% endif %}
+{% if totals %}<p class="dmui-confirm__count" data-totals>{{ totals | join(" · ") }}</p>{% endif %}
+{% if accounts %}<ul class="dmui-result-list__items" data-accounts>{% for name, debit, credit in accounts %}<li class="dmui-result-list__item">{{ name or "—" }}{% if debit %} {{ words.debit }} {{ debit }}{% endif %}{% if credit %} {{ words.credit }} {{ credit }}{% endif %}</li>{% endfor %}</ul>{% endif %}
+{% if will_change %}<ul class="dmui-result-list__items">{% for name in will_change %}<li class="dmui-result-list__item">{{ name }}</li>{% endfor %}</ul>{% endif %}
+{% if skipped %}{{ result_list(skipped, skipped_heading) }}{% endif %}
+<div class="dmui-confirm__footer">
+<a class="dmui-button" href="{{ cancel_href }}">{{ words.cancel }}</a>
+{% if can_run %}<button type="submit" class="dmui-action dmui-action--{{ tone }}" data-confirm-submit>{{ words.run }}</button>{% endif %}
+</div>
+</form>
+</section>
+{% endcall %}
+{% endblock %}

@@ -7,16 +7,17 @@ settlement only as an immutable observation from the payment owner.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from dataclasses import fields, is_dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.display import company_day, company_zone
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.semantic_encoding import canonical_instant
-from sqlalchemy import event, func, select, text
+from sqlalchemy import ColumnElement, Select, event, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, scoped_session
 
@@ -54,16 +55,22 @@ from dotmac_payables.contracts import (
     ObligationStatus,
     PayablesError,
     RecognizeApprovedInvoice,
+    Refused,
+    RefusedAmount,
+    RefusedConflict,
     SettlementObservationInput,
     SupplierPaymentStatus,
     deferred_tax_release,
 )
+from dotmac_payables.match import check_match, document_key
 from dotmac_payables.models import (
     AccountingReceipt,
     CreditApplication,
+    CreditApplicationReversal,
     CreditApplicationTaxRelease,
     CreditNote,
     CreditNoteLine,
+    CreditNoteReversal,
     CreditNoteTaxSplit,
     HistoricalCreditReceipt,
     HistoricalCreditSettlementRecord,
@@ -74,6 +81,8 @@ from dotmac_payables.models import (
     LiabilityEvent,
     PaymentObligation,
     SettlementObservation,
+    SupplierAdvanceTaxRelease,
+    SupplierBankAccount,
     SupplierInvoice,
     SupplierInvoiceLine,
     SupplierPayment,
@@ -81,7 +90,10 @@ from dotmac_payables.models import (
     SupplierPaymentTaxRelease,
     SupplierPaymentWithholding,
     TaxDeferralPolicy,
+    starts_numbers_yearly,
 )
+from dotmac_payables.records import SupplierCredit, SupplierRefund
+from dotmac_payables.withholding import counts_no_more, counts_when_paid
 
 MONEY_QUANTUM = Decimal("0.000001")
 
@@ -93,16 +105,16 @@ def _money(value: Decimal) -> Decimal:
 def _required(value: str, label: str, maximum: int) -> str:
     result = value.strip()
     if not result:
-        raise InvalidTransition(f"{label} is required")
+        raise Refused(f"{label} is required")
     if len(result) > maximum:
-        raise InvalidTransition(f"{label} must be at most {maximum} characters")
+        raise Refused(f"{label} must be at most {maximum} characters")
     return result
 
 
 def _fingerprint(value: str, label: str) -> str:
     result = value.strip().lower()
     if len(result) != 64 or any(c not in "0123456789abcdef" for c in result):
-        raise InvalidTransition(f"{label} must be a 64-character SHA-256")
+        raise Refused(f"{label} must be a 64-character SHA-256")
     return result
 
 
@@ -122,8 +134,7 @@ def _check_consequence_entries(entries: list[AccountingEntry]) -> None:
     ):
         raise _refuse(
             InvalidAmount,
-            "accounting consequence entries are empty, unbalanced or hold a "
-            "zero entry",
+            "accounting consequence entries are empty, unbalanced or hold a zero entry",
             "consequence_entry_invalid",
         )
 
@@ -155,7 +166,7 @@ def _flush_unique(db: Session, row: object, *, label: str) -> None:
             db.add(row)
             db.flush()
     except IntegrityError as exc:
-        raise Conflict(f"{label} already exists") from exc
+        raise RefusedConflict(f"{label} already exists") from exc
 
 
 def _invoice(
@@ -263,23 +274,50 @@ def create_invoice(
         sum((Decimal(item["amount"]) for item in normalized_schedule), Decimal("0"))
         != total
     ):
-        raise InvalidAmount("rounded payment schedule must equal the invoice total")
+        raise RefusedAmount("rounded payment schedule must equal the invoice total")
 
     def operation(session: Session) -> Mapping[str, object]:
+        # where the supplier's numbers start again, only that year's bills count
+        same_year: tuple[ColumnElement[bool], ...] = ()
+        if starts_numbers_yearly(session, tenant_id, str(payload["supplier_ref"])):
+            year = command.invoice_date.year
+            same_year = (
+                SupplierInvoice.invoice_date.between(
+                    date(year, 1, 1), date(year, 12, 31)
+                ),
+            )
         existing = session.scalar(
             select(SupplierInvoice).where(
                 SupplierInvoice.tenant_id == tenant_id,
                 SupplierInvoice.supplier_ref == str(payload["supplier_ref"]),
                 SupplierInvoice.supplier_document_number
                 == str(payload["supplier_document_number"]),
+                *same_year,
+                SupplierInvoice.status != InvoiceStatus.VOID,
+                SupplierInvoice.reversed_at.is_(None),
             )
         )
         if existing is not None:
             if existing.request_fingerprint != request_fingerprint:
-                raise Conflict("supplier document identity names a different invoice")
+                raise RefusedConflict(
+                    "supplier document identity names a different invoice"
+                )
             return {"invoice_id": str(existing.id)}
+        key_of = document_key(str(payload["supplier_document_number"]))
+        if session.scalar(
+            select(SupplierInvoice.id).where(
+                SupplierInvoice.tenant_id == tenant_id,
+                SupplierInvoice.supplier_ref == str(payload["supplier_ref"]),
+                SupplierInvoice.document_key == key_of,
+                *same_year,
+                SupplierInvoice.status != InvoiceStatus.VOID,
+                SupplierInvoice.reversed_at.is_(None),
+            )
+        ):
+            raise RefusedConflict("this supplier's number is already on a bill")
         invoice = SupplierInvoice(
             tenant_id=tenant_id,
+            document_key=key_of,
             number=str(payload["number"]),
             supplier_ref=str(payload["supplier_ref"]),
             supplier_name_snapshot=str(payload["supplier_name_snapshot"]),
@@ -328,6 +366,13 @@ def create_invoice(
                         [code.strip().upper(), value.strip()]
                         for code, value in line.dimension_refs
                     ],
+                    tax_code_id=line.tax_code_id,
+                    deductible_tax=None
+                    if line.deductible_tax is None
+                    else _money(line.deductible_tax),
+                    order_id=line.order_id,
+                    order_line_id=line.order_line_id,
+                    receipt_id=line.receipt_id,
                     created_at=recorded_at,
                 )
             )
@@ -356,9 +401,9 @@ def submit_invoice(
 ) -> SupplierInvoice:
     invoice = _invoice(db, scope.tenant_id, invoice_id, lock=True)
     if invoice.status != InvoiceStatus.DRAFT:
-        raise InvalidTransition("only a draft supplier invoice can be submitted")
+        raise Refused("only a draft supplier invoice can be submitted")
     if not _invoice_lines(db, scope.tenant_id, invoice.id):
-        raise InvalidAmount("supplier invoice requires at least one line")
+        raise RefusedAmount("supplier invoice requires at least one line")
     invoice.status = InvoiceStatus.SUBMITTED
     invoice.submitted_by = _required(submitted_by, "submitted by", 255)
     invoice.submitted_at = submitted_at
@@ -377,6 +422,8 @@ def approve_invoice(
     idempotency_key: str,
     idempotency_expires_at: datetime | None,
     approved_at: datetime,
+    explanation: str = "",
+    excess_approved: bool = False,
 ) -> SupplierInvoice:
     tenant_id = scope.tenant_id
     approval = _required(approval_reference, "approval reference", 255)
@@ -392,7 +439,14 @@ def approve_invoice(
     def operation(session: Session) -> Mapping[str, object]:
         invoice = _invoice(session, tenant_id, invoice_id, lock=True)
         if invoice.status != InvoiceStatus.SUBMITTED:
-            raise InvalidTransition("only a submitted supplier invoice can be approved")
+            raise Refused("only a submitted supplier invoice can be approved")
+        check_match(
+            session,
+            tenant_id=tenant_id,
+            invoice=invoice,
+            explanation=explanation,
+            excess_approved=excess_approved,
+        )
         invoice.status = InvoiceStatus.APPROVED
         invoice.approval_reference = approval
         invoice.approved_by = actor
@@ -453,12 +507,34 @@ def void_invoice(
 ) -> SupplierInvoice:
     invoice = _invoice(db, scope.tenant_id, invoice_id, lock=True)
     if invoice.status not in {InvoiceStatus.DRAFT, InvoiceStatus.SUBMITTED}:
-        raise InvalidTransition("an approved supplier invoice requires a credit note")
+        raise Refused("an approved supplier invoice requires a credit note")
     invoice.status = InvoiceStatus.VOID
     invoice.void_reason = _required(reason, "void reason", 2000)
     invoice.updated_at = voided_at
     db.flush()
     return invoice
+
+
+def _require_creditable(
+    session: Session, tenant_id: UUID, invoice_id: UUID, amount: Decimal
+) -> None:
+    """A bill's credits, less those reversed, never pass the bill. The bill is
+    held, so two bookings cannot both fit."""
+    invoice = _invoice(session, tenant_id, invoice_id, lock=True)
+    credited = session.scalar(
+        select(func.sum(CreditNote.total_amount)).where(
+            CreditNote.tenant_id == tenant_id,
+            CreditNote.original_invoice_id == invoice_id,
+            CreditNote.status == CreditNoteStatus.APPROVED,
+            CreditNote.id.not_in(
+                select(CreditNoteReversal.credit_note_id).where(
+                    CreditNoteReversal.tenant_id == tenant_id
+                )
+            ),
+        )
+    )
+    if _money(credited or Decimal(0)) + amount > invoice.total_amount:
+        raise RefusedAmount("this is more than is left of the bill to credit")
 
 
 def create_credit_note(
@@ -476,15 +552,11 @@ def create_credit_note(
     if command.original_invoice_id is not None:
         original = _invoice(db, tenant_id, command.original_invoice_id)
         if original.status != InvoiceStatus.APPROVED:
-            raise InvalidTransition(
-                "a credit note can reference only an approved invoice"
-            )
+            raise Refused("a credit note can reference only an approved invoice")
         if original.supplier_ref != str(
             payload["supplier_ref"]
         ) or original.currency_code != str(payload["currency_code"]):
-            raise InvalidTransition(
-                "credit note must match original supplier and currency"
-            )
+            raise Refused("credit note must match original supplier and currency")
     normalized_lines = tuple(
         (
             _money(line.quantity),
@@ -499,20 +571,30 @@ def create_credit_note(
     total = _money(subtotal + tax)
 
     def operation(session: Session) -> Mapping[str, object]:
+        # as on bills: only that year's numbers, where they start again
+        same_year: tuple[ColumnElement[bool], ...] = ()
+        if starts_numbers_yearly(session, tenant_id, str(payload["supplier_ref"])):
+            year = command.credit_date.year
+            same_year = (
+                CreditNote.credit_date.between(date(year, 1, 1), date(year, 12, 31)),
+            )
         existing = session.scalar(
             select(CreditNote).where(
                 CreditNote.tenant_id == tenant_id,
                 CreditNote.supplier_ref == str(payload["supplier_ref"]),
                 CreditNote.supplier_document_number
                 == str(payload["supplier_document_number"]),
+                *same_year,
             )
         )
         if existing is not None:
             if existing.request_fingerprint != request_fingerprint:
-                raise Conflict(
+                raise RefusedConflict(
                     "supplier document identity names a different credit note"
                 )
             return {"credit_note_id": str(existing.id)}
+        if command.original_invoice_id is not None:
+            _require_creditable(session, tenant_id, command.original_invoice_id, total)
         credit = CreditNote(
             tenant_id=tenant_id,
             original_invoice_id=command.original_invoice_id,
@@ -557,6 +639,9 @@ def create_credit_note(
                         [code.strip().upper(), value.strip()]
                         for code, value in line.dimension_refs
                     ],
+                    deductible_tax=None
+                    if line.deductible_tax is None
+                    else _money(line.deductible_tax),
                     created_at=recorded_at,
                 )
             )
@@ -585,7 +670,7 @@ def submit_credit_note(
 ) -> CreditNote:
     credit = _credit(db, scope.tenant_id, credit_note_id, lock=True)
     if credit.status != CreditNoteStatus.DRAFT:
-        raise InvalidTransition("only a draft supplier credit note can be submitted")
+        raise Refused("only a draft supplier credit note can be submitted")
     credit.status = CreditNoteStatus.SUBMITTED
     credit.submitted_by = _required(submitted_by, "submitted by", 255)
     credit.submitted_at = submitted_at
@@ -618,10 +703,9 @@ def _split_credit_deferred_tax(
         return
     if credit.original_invoice_id is None:
         if on_deferral:
-            raise _refuse(
-                InvalidTransition,
+            raise Refused(
                 "a credit note with deferred tax requires its original invoice",
-                "deferred_tax_credit_requires_invoice",
+                code="deferred_tax_credit_requires_invoice",
             )
         return
     # Lock order: credit (held by the caller), then the invoice.
@@ -632,6 +716,12 @@ def _split_credit_deferred_tax(
             session, tenant_id, credit.original_invoice_id
         )
     }
+    # tax the bill already claimed (or took to cost) on an account that holds
+    # tax now: the credit takes it off that account as on any other
+    of_bill = _invoice_lines(session, tenant_id, credit.original_invoice_id)
+    claimed_with_bill = {
+        x.tax_account_ref for x in of_bill if x.deductible_tax is not None
+    } - set(positions)
     for position in positions.values():
         _require_historical_deferral_proven(
             session,
@@ -646,25 +736,23 @@ def _split_credit_deferred_tax(
             and line.tax_account_ref not in policies
             and policy.deferral_account_ref in positions
         ):
-            raise _refuse(
-                InvalidTransition,
+            raise Refused(
                 "a credit line cannot be taxed to a release account while the "
                 "invoice defers tax",
-                "credit_tax_on_release_account",
+                code="credit_tax_on_release_account",
             )
     for account, policy in sorted(policies.items()):
         account_lines = [line for line in lines if line.tax_account_ref == account]
         total = _money(sum((line.tax_amount for line in account_lines), Decimal("0")))
-        if total <= 0:
+        if total <= 0 or account in claimed_with_bill:
             continue
         current = positions.get(account)
         if current is None or total > _money(
             current.deferred - current.credited - current.credit_released
         ):
-            raise _refuse(
-                InvalidAmount,
+            raise RefusedAmount(
                 "credit note tax exceeds the invoice tax not already credited",
-                "credit_tax_exceeds_invoice_tax",
+                code="credit_tax_exceeds_invoice_tax",
             )
         pool = min(total, current.remaining)
         for line in account_lines:
@@ -714,8 +802,10 @@ def approve_credit_note(
     def operation(session: Session) -> Mapping[str, object]:
         credit = _credit(session, tenant_id, credit_note_id, lock=True)
         if credit.status != CreditNoteStatus.SUBMITTED:
-            raise InvalidTransition(
-                "only a submitted supplier credit note can be approved"
+            raise Refused("only a submitted supplier credit note can be approved")
+        if credit.original_invoice_id is not None:
+            _require_creditable(
+                session, tenant_id, credit.original_invoice_id, credit.total_amount
             )
         _split_credit_deferred_tax(session, credit, created_at=approved_at)
         credit.status = CreditNoteStatus.APPROVED
@@ -753,29 +843,219 @@ def approve_credit_note(
     return _credit(db, tenant_id, UUID(str(outcome.result["credit_note_id"])))
 
 
-def void_credit_note(
+#: A credit whose use released held tax stays: the tax claimed stays right.
+_RELEASED_CREDIT = (
+    "This credit released held tax. Book a bill of the same amount instead."
+)
+
+
+def reverse_credit_note(
     db: Session,
     *,
     scope: TenantScope,
     credit_note_id: UUID,
     reason: str,
-    voided_at: datetime,
-) -> CreditNote:
-    credit = _credit(db, scope.tenant_id, credit_note_id, lock=True)
-    if credit.status not in {CreditNoteStatus.DRAFT, CreditNoteStatus.SUBMITTED}:
-        raise InvalidTransition("an approved supplier credit note cannot be voided")
-    credit.status = CreditNoteStatus.VOID
-    credit.void_reason = _required(reason, "void reason", 2000)
-    credit.updated_at = voided_at
+    actor_id: str,
+    reversed_at: datetime,
+    on: date | None = None,
+) -> CreditNoteReversal:
+    """An approved credit is taken back whole: what it paid off is owed again
+    and nothing of it is left to use. The note and its applications are not
+    rewritten. The caller reverses its entry in the books in the same save."""
+    tenant_id = scope.tenant_id
+    credit = _credit(db, tenant_id, credit_note_id, lock=True)
+    if credit.status != CreditNoteStatus.APPROVED:
+        raise Refused("only an approved supplier credit can be reversed")
+    if credit_reversed(db, tenant_id, credit.id):
+        raise Refused("this credit is reversed already")
+    refunded = db.scalar(
+        select(SupplierRefund.id)
+        .join(SupplierCredit, SupplierCredit.id == SupplierRefund.credit)
+        .where(
+            SupplierRefund.tenant_id == tenant_id,
+            SupplierRefund.status == "recorded",
+            func.upper(SupplierCredit.number) == credit.number,
+        )
+        .limit(1)
+    )
+    if refunded is not None:
+        raise Refused("Reverse the refund first.")
+    # one that split held VAT may go: its splits stop counting with it
+    if _credit_is_cash(db, tenant_id, credit.id):
+        raise Refused(
+            "this credit is part of a tax or payment record; Finance takes it back"
+        )
+    applications = db.scalars(
+        select(CreditApplication)
+        .where(
+            CreditApplication.tenant_id == tenant_id,
+            CreditApplication.credit_note_id == credit.id,
+            CreditApplication.id.not_in(_taken_back(tenant_id)),
+        )
+        .order_by(CreditApplication.obligation_id)
+    ).all()
+    for application in applications:
+        if credit_application_tax_releases(db, tenant_id, application.id):
+            raise Refused(_RELEASED_CREDIT)
+        obligation = _obligation(db, tenant_id, application.obligation_id, lock=True)
+        _invoice(db, tenant_id, obligation.invoice_id, lock=True)
+        owed = _money(obligation.outstanding_amount + application.amount)
+        if owed > obligation.original_amount:
+            raise RefusedAmount("reversal would exceed the obligation face")
+        obligation.outstanding_amount = owed
+        obligation.status = (
+            ObligationStatus.OPEN
+            if owed == obligation.original_amount
+            else ObligationStatus.PARTIALLY_SETTLED
+        )
+        obligation.updated_at = reversed_at
+    # an approved note only ever has less available; the database says so
+    credit.available_amount = Decimal("0")
+    credit.updated_at = reversed_at
+    taken_back = CreditNoteReversal(
+        tenant_id=tenant_id,
+        credit_note_id=credit.id,
+        reason=_required(reason, "reversal reason", 2000),
+        reversed_by=actor_id,
+        reversed_at=reversed_at,
+    )
+    db.add(taken_back)
     db.flush()
-    return credit
+    # the supplier is owed it again, on the day the books say so
+    when = reversed_at
+    if on is not None:
+        when = reversed_at.replace(year=on.year, month=on.month, day=on.day)
+    db.add(
+        LiabilityEvent(
+            tenant_id=tenant_id,
+            event_kind="credit_reversed",
+            document_kind="credit_note",
+            document_id=credit.id,
+            supplier_ref=credit.supplier_ref,
+            currency_code=credit.currency_code,
+            amount=credit.total_amount,
+            source_reference=str(taken_back.id),
+            source_fingerprint=fingerprint_of({"credit_reversal": str(taken_back.id)}),
+            occurred_at=when,
+        )
+    )
+    db.flush()
+    return taken_back
+
+
+def _reversed_credits(tenant_id: UUID) -> Select[tuple[UUID]]:
+    """The credit notes that were taken back whole."""
+    return select(CreditNoteReversal.credit_note_id).where(
+        CreditNoteReversal.tenant_id == tenant_id
+    )
+
+
+def _taken_back(tenant_id: UUID) -> Select[tuple[UUID]]:
+    """The applications that no longer count."""
+    return select(CreditApplicationReversal.application_id).where(
+        CreditApplicationReversal.tenant_id == tenant_id
+    )
+
+
+def take_back_application(
+    db: Session,
+    *,
+    scope: TenantScope,
+    application_id: UUID,
+    reason: str,
+    actor_id: str,
+    reversed_at: datetime,
+) -> CreditApplicationReversal:
+    """One use of a credit is taken back by itself: the bill is owed that much
+    again in the same save, and the database gives the credit back from the
+    rows. The application is not rewritten."""
+    tenant_id = scope.tenant_id
+    found = db.scalar(
+        select(CreditApplication).where(
+            CreditApplication.tenant_id == tenant_id,
+            CreditApplication.id == application_id,
+        )
+    )
+    if found is None:
+        raise NotFound("credit application was not found")
+    # Lock order: credit, obligation, invoice, as when it was applied.
+    credit = _credit(db, tenant_id, found.credit_note_id, lock=True)
+    if credit_reversed(db, tenant_id, credit.id):
+        raise Refused("the whole credit is reversed already")
+    if db.scalar(
+        _taken_back(tenant_id).where(
+            CreditApplicationReversal.application_id == found.id
+        )
+    ):
+        raise Refused("this use is taken back already")
+    historical = db.scalar(
+        select(HistoricalCreditReceipt.id).where(
+            HistoricalCreditReceipt.tenant_id == tenant_id,
+            HistoricalCreditReceipt.credit_note_id == credit.id,
+        )
+    )
+    split = db.scalar(
+        select(CreditNoteTaxSplit.id)
+        .where(
+            CreditNoteTaxSplit.tenant_id == tenant_id,
+            CreditNoteTaxSplit.credit_note_id == credit.id,
+        )
+        .limit(1)
+    )
+    if credit_application_tax_releases(db, tenant_id, found.id):
+        raise Refused(_RELEASED_CREDIT)
+    if (
+        historical is not None
+        or split is not None
+        or _credit_is_cash(db, tenant_id, credit.id)
+    ):
+        raise Refused(
+            "this credit is part of a tax, payment or imported record; "
+            "Finance takes it back"
+        )
+    obligation = _obligation(db, tenant_id, found.obligation_id, lock=True)
+    _invoice(db, tenant_id, obligation.invoice_id, lock=True)
+    owed = _money(obligation.outstanding_amount + found.amount)
+    if owed > obligation.original_amount:
+        raise RefusedAmount("reversal would exceed the obligation face")
+    obligation.outstanding_amount = owed
+    obligation.status = (
+        ObligationStatus.OPEN
+        if owed == obligation.original_amount
+        else ObligationStatus.PARTIALLY_SETTLED
+    )
+    obligation.updated_at = reversed_at
+    taken_back = CreditApplicationReversal(
+        tenant_id=tenant_id,
+        application_id=found.id,
+        reason=_required(reason, "reversal reason", 2000),
+        reversed_by=actor_id,
+        reversed_at=reversed_at,
+    )
+    db.add(taken_back)
+    db.flush()
+    # the database has set what is available from the rows
+    db.refresh(credit)
+    return taken_back
+
+
+def credit_reversed(db: Session, tenant_id: UUID, credit_note_id: UUID) -> bool:
+    return (
+        db.scalar(
+            select(CreditNoteReversal.id).where(
+                CreditNoteReversal.tenant_id == tenant_id,
+                CreditNoteReversal.credit_note_id == credit_note_id,
+            )
+        )
+        is not None
+    )
 
 
 def _apply_obligation_reduction(obligation: PaymentObligation, amount: Decimal) -> None:
     if amount <= 0:
-        raise InvalidAmount("applied amount must be positive")
+        raise RefusedAmount("applied amount must be positive")
     if amount > obligation.outstanding_amount:
-        raise InvalidAmount("amount exceeds the obligation outstanding balance")
+        raise RefusedAmount("amount exceeds the obligation outstanding balance")
     obligation.outstanding_amount = _money(obligation.outstanding_amount - amount)
     if obligation.outstanding_amount == 0:
         obligation.status = ObligationStatus.SETTLED
@@ -825,15 +1105,18 @@ def _credit_application_releases(
             or 0
         )
     )
-    cash = _credit_is_cash(session, tenant_id, credit.id)
+    from dotmac_payables.visits import paid_sheet_rest  # visits import the models
+
+    cash = _credit_is_cash(session, tenant_id, credit.id) or paid_sheet_rest(
+        session, credit, invoice
+    )
     own = (not cash) and credit.original_invoice_id == invoice.id
     if not cash and not own:
         if any(position.remaining > 0 for position in positions):
-            raise _refuse(
-                InvalidTransition,
+            raise Refused(
                 "a document credit cannot be set off against an invoice that "
                 "still defers tax",
-                "credit_setoff_on_deferred_invoice",
+                code="credit_setoff_on_deferred_invoice",
             )
         return []
     releases: list[tuple[str, TaxDeferralPolicy, Decimal]] = []
@@ -891,21 +1174,26 @@ def apply_credit_note(
         # Lock order: credit, obligation, invoice (as payment record and reversal).
         invoice = _invoice(session, tenant_id, obligation.invoice_id, lock=True)
         if credit.status != CreditNoteStatus.APPROVED:
-            raise InvalidTransition("only an approved supplier credit can be applied")
+            raise Refused("only an approved supplier credit can be applied")
         if (
             credit.supplier_ref != invoice.supplier_ref
             or credit.currency_code != invoice.currency_code
         ):
-            raise InvalidTransition(
-                "credit and obligation supplier/currency must match"
-            )
+            raise Refused("credit and obligation supplier/currency must match")
+        # as payments: another account or rate would leave one account too high
+        # and the other too low, with nothing booked
+        if credit.liability_account_ref != invoice.liability_account_ref:
+            raise Refused("the credit is owed on another account")
+        if credit.exchange_rate != invoice.exchange_rate:
+            raise RefusedAmount("the credit is at another exchange rate")
         if amount > credit.available_amount:
-            raise InvalidAmount("amount exceeds available supplier credit")
+            raise RefusedAmount("amount exceeds available supplier credit")
         # Validate the amount before any release is measured against it.
         if amount <= 0:
-            raise InvalidAmount("applied amount must be positive")
+            raise RefusedAmount("applied amount must be positive")
         if amount > obligation.outstanding_amount:
-            raise InvalidAmount("amount exceeds the obligation outstanding balance")
+            raise RefusedAmount("amount exceeds the obligation outstanding balance")
+        _require_uncommitted(session, tenant_id, obligation, amount)
         releases = _credit_application_releases(
             session, credit=credit, invoice=invoice, amount=amount
         )
@@ -1023,7 +1311,8 @@ def _record_settlement(
                 or existing.amount != amount
             ):
                 raise Conflict(
-                    "settlement source identity was replayed with different facts"
+                    "fault: settlement source identity was replayed "
+                    "with different facts"
                 )
             return {"observation_id": str(existing.id)}
         obligation = _obligation(session, tenant_id, command.obligation_id, lock=True)
@@ -1048,7 +1337,11 @@ def _record_settlement(
                     "settlement_observation_on_deferred_invoice",
                 )
         if obligation.currency_code != str(payload["currency_code"]):
-            raise InvalidAmount("settlement currency does not match the obligation")
+            raise InvalidAmount(
+                "fault: settlement currency does not match the obligation"
+            )
+        if not from_payment:
+            _require_uncommitted(session, tenant_id, obligation, amount)
         _apply_obligation_reduction(obligation, amount)
         obligation.updated_at = recorded_at
         observation = SettlementObservation(
@@ -1152,7 +1445,7 @@ def build_invoice_accounting_consequence(
     invoice = _invoice(db, tenant_id, invoice_id, lock=True)
     if _historical_receipt(db, tenant_id, invoice_id) is not None:
         raise InvalidTransition(
-            "historical invoice already has imported accounting evidence"
+            "fault: historical invoice already has imported accounting evidence"
         )
     if _historical_credit_receipt_for_invoice(db, tenant_id, invoice_id) is not None:
         raise _refuse(
@@ -1171,10 +1464,10 @@ def build_invoice_accounting_consequence(
         .limit(1)
     )
     if recognized is None:
-        raise InvalidTransition("invoice has no owner recognition event")
+        raise InvalidTransition("fault: invoice has no owner recognition event")
     if invoice.status != InvoiceStatus.APPROVED:
         raise InvalidTransition(
-            "only an approved invoice has an accounting consequence"
+            "fault: only an approved invoice has an accounting consequence"
         )
     entries: list[AccountingEntry] = []
     for line in _invoice_lines(db, tenant_id, invoice.id):
@@ -1182,23 +1475,30 @@ def build_invoice_accounting_consequence(
             (str(code), str(value)) for code, value in line.dimension_refs
         )
         # A zero-value line is document evidence only: the ledger refuses a 0/0
-        # entry. A tax-only line keeps its tax entry below.
-        if line.line_amount != 0:
+        # entry. A tax-only line keeps its tax entry below. Tax that may not be
+        # deducted is the line's cost.
+        claimed = (
+            line.tax_amount if line.deductible_tax is None else line.deductible_tax
+        )
+        cost = line.line_amount + line.tax_amount - claimed
+        if cost != 0:
             entries.append(
                 AccountingEntry(
                     account_ref=line.posting_account_ref,
-                    debit=line.line_amount,
+                    debit=cost,
                     description=line.description,
                     dimension_refs=dimensions,
                 )
             )
-        if line.tax_amount > 0:
+        if claimed > 0:
             if not line.tax_account_ref:
-                raise InvalidAmount("persisted taxed line has no tax account reference")
+                raise InvalidAmount(
+                    "fault: persisted taxed line has no tax account reference"
+                )
             entries.append(
                 AccountingEntry(
                     account_ref=line.tax_account_ref,
-                    debit=line.tax_amount,
+                    debit=claimed,
                     description=f"Tax: {line.description}",
                     dimension_refs=dimensions,
                 )
@@ -1240,7 +1540,7 @@ def build_credit_accounting_consequence(
         )
     if credit.status != CreditNoteStatus.APPROVED:
         raise InvalidTransition(
-            "only an approved credit note has an accounting consequence"
+            "fault: only an approved credit note has an accounting consequence"
         )
     entries: list[AccountingEntry] = [
         AccountingEntry(
@@ -1262,24 +1562,30 @@ def build_credit_accounting_consequence(
         dimensions = tuple(
             (str(code), str(value)) for code, value in line.dimension_refs
         )
-        if line.line_amount != 0:
+        claimed = (
+            line.tax_amount if line.deductible_tax is None else line.deductible_tax
+        )
+        cost = line.line_amount + line.tax_amount - claimed
+        if cost != 0:
             entries.append(
                 AccountingEntry(
                     account_ref=line.posting_account_ref,
-                    credit=line.line_amount,
+                    credit=cost,
                     description=line.description,
                     dimension_refs=dimensions,
                 )
             )
-        if line.tax_amount > 0:
+        if claimed > 0:
             if not line.tax_account_ref:
-                raise InvalidAmount("persisted taxed line has no tax account reference")
+                raise InvalidAmount(
+                    "fault: persisted taxed line has no tax account reference"
+                )
             split = splits.get(line.line_number)
             if split is None:
                 entries.append(
                     AccountingEntry(
                         account_ref=line.tax_account_ref,
-                        credit=line.tax_amount,
+                        credit=claimed,
                         description=f"Tax reversal: {line.description}",
                         dimension_refs=dimensions,
                     )
@@ -1355,10 +1661,12 @@ def record_accounting_receipt(
             db, tenant_id=tenant_id, application_id=command.document_id
         )
     else:
-        raise InvalidTransition("unknown accounting receipt document kind")
+        raise InvalidTransition("fault: unknown accounting receipt document kind")
     claimed = _fingerprint(command.consequence_fingerprint, "consequence fingerprint")
     if claimed != consequence.fingerprint:
-        raise Conflict("accounting receipt does not match the current consequence")
+        raise Conflict(
+            "fault: accounting receipt does not match the current consequence"
+        )
     reference = _required(command.accounting_reference, "accounting reference", 255)
     evidence = _fingerprint(
         command.accounting_evidence_fingerprint, "accounting evidence fingerprint"
@@ -1386,7 +1694,7 @@ def record_accounting_receipt(
                 or existing.accounting_evidence_fingerprint != evidence
             ):
                 raise InvalidTransition(
-                    "document already has different accounting evidence"
+                    "fault: document already has different accounting evidence"
                 )
             return {"receipt_id": str(existing.id)}
         receipt = AccountingReceipt(
@@ -1461,7 +1769,9 @@ def _historical_money(value: Decimal) -> None:
         or not value.is_finite()
         or value != value.quantize(Decimal("0.01"))
     ):
-        raise InvalidAmount("historical money must be exact finite two-decimal money")
+        raise InvalidAmount(
+            "fault: historical money must be exact finite two-decimal money"
+        )
 
 
 def _json_value(value: object) -> object:
@@ -1523,7 +1833,7 @@ def _run_verifier(
         # Refuse before Session.commit() can also commit the caller's outer
         # transaction. Keep the violation even if the verifier catches it.
         wrote.append(True)
-        raise InvalidTransition("historical verifier must not write")
+        raise InvalidTransition("fault: historical verifier must not write")
 
     evidence = None
     try:
@@ -1553,7 +1863,7 @@ def _run_verifier(
     except _DiscardVerifierSavepoint:
         pass
     if wrote:
-        raise InvalidTransition("historical verifier must not write")
+        raise InvalidTransition("fault: historical verifier must not write")
     return locked, evidence
 
 
@@ -1582,10 +1892,10 @@ def _check_historical_common(
         command.source_invoice_id,
         command.source_snapshot_sha256,
     ):
-        raise Conflict("historical evidence identity differs from command")
+        raise Conflict("fault: historical evidence identity differs from command")
     fingerprint = evidence.fingerprint()
     if fingerprint != command.evidence_fingerprint:
-        raise Conflict("historical evidence fingerprint differs from command")
+        raise Conflict("fault: historical evidence fingerprint differs from command")
     from dotmac_payables.contracts import _historical_digest
 
     _historical_digest(evidence.accounting_evidence_fingerprint)
@@ -1604,7 +1914,9 @@ def _check_unpaid_evidence(evidence: HistoricalUnpaidInvoiceEvidence) -> None:
     ):
         _historical_money(value)
     if evidence.source_status != "POSTED" or evidence.invoice_type != "STANDARD":
-        raise InvalidTransition("historical admission requires POSTED STANDARD source")
+        raise InvalidTransition(
+            "fault: historical admission requires POSTED STANDARD source"
+        )
     if (
         evidence.paid_amount != 0
         or type(evidence.allocation_count) is not int
@@ -1613,13 +1925,16 @@ def _check_unpaid_evidence(evidence: HistoricalUnpaidInvoiceEvidence) -> None:
         or evidence.prepayment_amount != 0
     ):
         raise InvalidTransition(
-            "historical invoice must be wholly unpaid without allocations, "
+            "fault: historical invoice must be wholly unpaid without allocations, "
             "WHT or prepayment"
         )
 
 
 def _check_settled_evidence(
-    evidence: HistoricalSettledInvoiceEvidence, *, admitted_at: datetime
+    evidence: HistoricalSettledInvoiceEvidence,
+    *,
+    admitted_at: datetime,
+    admitted_day: date,
 ) -> Decimal:
     """Prove the residual exactly from the settlements; return it."""
     for value in (
@@ -1633,49 +1948,76 @@ def _check_settled_evidence(
     ):
         _historical_money(value)
     if evidence.source_status != "POSTED" or evidence.invoice_type != "STANDARD":
-        raise InvalidTransition("historical admission requires POSTED STANDARD source")
+        raise InvalidTransition(
+            "fault: historical admission requires POSTED STANDARD source"
+        )
     if evidence.prepayment_amount != 0:
-        raise InvalidTransition("historical settled invoice cannot carry a prepayment")
+        raise InvalidTransition(
+            "fault: historical settled invoice cannot carry a prepayment"
+        )
     settlements = evidence.settlements
     if not isinstance(settlements, tuple) or not settlements:
-        raise InvalidTransition("settled historical admission requires settlements")
+        raise InvalidTransition(
+            "fault: settled historical admission requires settlements"
+        )
     seen: set[str] = set()
     applied = Decimal("0")
     withheld = Decimal("0")
     for item in settlements:
         item.validate()
         if item.source_settlement_id in seen:
-            raise Conflict("historical settlement source ids must be unique")
+            raise Conflict("fault: historical settlement source ids must be unique")
         seen.add(item.source_settlement_id)
         if (
             item.currency_code.strip().upper() != evidence.currency_code
             or item.exchange_rate != evidence.exchange_rate
         ):
             raise InvalidAmount(
-                "historical settlement currency or exchange rate differs from "
+                "fault: historical settlement currency or exchange rate differs from "
                 "the invoice (fx_difference_unsupported)"
             )
         if item.settled_on < evidence.invoice_date:
-            raise InvalidTransition("historical settlement precedes the invoice")
-        if item.settled_on > admitted_at.date():
-            raise InvalidTransition("historical settlement cannot follow admission")
+            raise InvalidTransition("fault: historical settlement precedes the invoice")
+        if item.settled_on > admitted_day:
+            raise InvalidTransition(
+                "fault: historical settlement cannot follow admission"
+            )
         applied += item.applied_amount
         withheld += item.withholding_amount
     if (
         applied != evidence.settled_amount
         or withheld != evidence.withholding_tax_amount
     ):
-        raise InvalidAmount("historical settlements do not sum to the declared totals")
+        raise InvalidAmount(
+            "fault: historical settlements do not sum to the declared totals"
+        )
     if applied > evidence.total_amount:
-        raise InvalidAmount("historical settlements exceed the invoice total")
+        raise InvalidAmount("fault: historical settlements exceed the invoice total")
     residual = evidence.total_amount - applied
     if residual != evidence.residual_amount:
-        raise InvalidAmount("historical residual is not proved by the settlements")
+        raise InvalidAmount(
+            "fault: historical residual is not proved by the settlements"
+        )
     if residual <= 0:
         raise InvalidTransition(
-            "a fully settled historical invoice has no open obligation to admit"
+            "fault: a fully settled historical invoice has no open obligation to admit"
         )
     return residual
+
+
+def _refuse_unsaid_held(
+    db: Session, tenant_id: UUID, invoice_id: UUID, held_on: Container[str]
+) -> None:
+    """Held tax with no code is refused where it is taken in: at its payment
+    nothing could put it in the tax register."""
+    for line in _invoice_lines(db, tenant_id, invoice_id):
+        if (
+            line.tax_account_ref in held_on
+            and line.deductible_tax is None
+            and line.tax_amount > 0
+            and line.tax_code_id is None
+        ):
+            raise Refused(f"Say the tax code of line {line.line_number}.")
 
 
 def _admit_historical(
@@ -1691,10 +2033,12 @@ def _admit_historical(
 ) -> HistoricalInvoiceReceipt:
     command.validate()
     if verifier is None or not callable(getattr(verifier, "verify", None)):
-        raise InvalidTransition("historical admission requires a trusted verifier")
+        raise InvalidTransition(
+            "fault: historical admission requires a trusted verifier"
+        )
     canonical_instant(admitted_at)
     if not isinstance(db, Session) or isinstance(db, scoped_session):
-        raise InvalidTransition("historical admission requires a plain Session")
+        raise InvalidTransition("fault: historical admission requires a plain Session")
     locked, evidence = _run_verifier(
         db, scope=scope, command=command, verifier=verifier
     )
@@ -1702,7 +2046,7 @@ def _admit_historical(
         HistoricalSettledInvoiceEvidence if settled else HistoricalUnpaidInvoiceEvidence
     )
     if not isinstance(evidence, expected_type):
-        raise InvalidTransition("historical verifier returned no typed evidence")
+        raise InvalidTransition("fault: historical verifier returned no typed evidence")
     fingerprint = _check_historical_common(
         evidence,
         tenant_id=scope.tenant_id,
@@ -1717,11 +2061,17 @@ def _admit_historical(
         or evidence.tax_amount < 0
         or evidence.total_amount != evidence.subtotal + evidence.tax_amount
     ):
-        raise InvalidAmount("historical invoice amounts do not reconcile")
+        raise InvalidAmount("fault: historical invoice amounts do not reconcile")
     if not evidence.exchange_rate.is_finite() or evidence.exchange_rate <= 0:
-        raise InvalidAmount("historical exchange rate must be positive and finite")
+        raise InvalidAmount(
+            "fault: historical exchange rate must be positive and finite"
+        )
     if isinstance(evidence, HistoricalSettledInvoiceEvidence):
-        residual = _check_settled_evidence(evidence, admitted_at=admitted_at)
+        residual = _check_settled_evidence(
+            evidence,
+            admitted_at=admitted_at,
+            admitted_day=company_day(db, scope.tenant_id, admitted_at),
+        )
         settlements = evidence.settlements
     else:
         residual = evidence.total_amount
@@ -1733,14 +2083,16 @@ def _admit_historical(
         _required(journal_reference, "historical journal reference", 255)
     canonical_instant(evidence.original_posted_at)
     if evidence.original_posted_at > admitted_at:
-        raise InvalidTransition("historical posting cannot follow admission")
+        raise InvalidTransition("fault: historical posting cannot follow admission")
 
     def operation(session: Session) -> Mapping[str, object]:
         invoice = _invoice(session, scope.tenant_id, command.invoice_id, lock=True)
         existing = _historical_receipt(session, scope.tenant_id, invoice.id)
         if existing is not None:
             if existing.evidence_fingerprint != fingerprint:
-                raise Conflict("invoice has different permanent historical evidence")
+                raise Conflict(
+                    "fault: invoice has different permanent historical evidence"
+                )
             return {"receipt_id": str(existing.id)}
         source_existing = session.scalar(
             select(HistoricalInvoiceReceipt).where(
@@ -1750,9 +2102,17 @@ def _admit_historical(
             )
         )
         if source_existing is not None:
-            raise Conflict("source invoice already admitted to another invoice")
+            raise Conflict("fault: source invoice already admitted to another invoice")
         if invoice.status != InvoiceStatus.APPROVED:
-            raise InvalidTransition("historical destination must already be APPROVED")
+            raise InvalidTransition(
+                "fault: historical destination must already be APPROVED"
+            )
+        _refuse_unsaid_held(
+            session,
+            scope.tenant_id,
+            invoice.id,
+            _deferral_policies(session, scope.tenant_id),
+        )
         for name in (
             "number",
             "supplier_ref",
@@ -1780,10 +2140,10 @@ def _admit_historical(
             else:
                 equal = actual == expected
             if not equal:
-                raise Conflict(f"historical destination differs on {name}")
+                raise Conflict(f"fault: historical destination differs on {name}")
         if len(invoice.payment_schedule) != 1:
             raise InvalidTransition(
-                "historical invoice requires one full-face obligation"
+                "fault: historical invoice requires one full-face obligation"
             )
         schedule = invoice.payment_schedule[0]
         amount = Decimal(schedule["amount"])
@@ -1792,7 +2152,7 @@ def _admit_historical(
             amount != evidence.total_amount
             or date.fromisoformat(schedule["due_date"]) != evidence.due_date
         ):
-            raise Conflict("historical payment schedule differs from evidence")
+            raise Conflict("fault: historical payment schedule differs from evidence")
         for model, predicate in (
             (PaymentObligation, PaymentObligation.invoice_id == invoice.id),
             (
@@ -1820,7 +2180,7 @@ def _admit_historical(
                 is not None
             ):
                 raise Conflict(
-                    "historical invoice already has owner recognition "
+                    "fault: historical invoice already has owner recognition "
                     "or accounting evidence"
                 )
         if settlements:
@@ -1851,7 +2211,7 @@ def _admit_historical(
             )
             if taken is not None or taken_by_credit is not None:
                 raise Conflict(
-                    "a legacy settlement was already admitted against an invoice"
+                    "fault: a legacy settlement was already admitted against an invoice"
                 )
         obligation = PaymentObligation(
             tenant_id=scope.tenant_id,
@@ -1938,7 +2298,9 @@ def _admit_historical(
                     source_reference=item.source_settlement_id,
                     source_fingerprint=item.source_row_fingerprint[4:],
                     occurred_at=datetime.combine(
-                        item.settled_on, datetime.min.time(), UTC
+                        item.settled_on,
+                        datetime.min.time(),
+                        company_zone(session, scope.tenant_id),
                     ),
                 )
             )
@@ -1948,7 +2310,7 @@ def _admit_historical(
     # Check permanent evidence even when the short-lived kernel key still exists.
     existing = _historical_receipt(db, scope.tenant_id, locked.id)
     if existing is not None and existing.evidence_fingerprint != fingerprint:
-        raise Conflict("invoice has different permanent historical evidence")
+        raise Conflict("fault: invoice has different permanent historical evidence")
     try:
         outcome = execute_once(
             db,
@@ -1970,7 +2332,9 @@ def _admit_historical(
     except IntegrityError as exc:
         # execute_once has already restored its savepoint and tenant context.
         # A different invoice may race for this permanent source identity.
-        raise Conflict("historical source identity or evidence already exists") from exc
+        raise Conflict(
+            "fault: historical source identity or evidence already exists"
+        ) from exc
     receipt = db.scalar(
         select(HistoricalInvoiceReceipt).where(
             HistoricalInvoiceReceipt.tenant_id == scope.tenant_id,
@@ -2092,19 +2456,17 @@ def declare_tax_deferral(
                 or existing.declared_by != declared_by
                 or existing.evidence_reference != evidence_reference
             ):
-                raise _refuse(
-                    Conflict,
+                raise RefusedConflict(
                     "a different tax deferral is already declared for this account",
-                    "tax_deferral_already_declared",
+                    code="tax_deferral_already_declared",
                 )
             return {"policy_id": str(existing.id)}
         if any(row.release_account_ref == deferral for row in policies.values()) or any(
             row.deferral_account_ref == release for row in policies.values()
         ):
-            raise _refuse(
-                Conflict,
+            raise RefusedConflict(
                 "a deferral account cannot be another policy's release account",
-                "tax_deferral_chain",
+                code="tax_deferral_chain",
             )
         policy = TaxDeferralPolicy(
             tenant_id=tenant_id,
@@ -2130,10 +2492,9 @@ def declare_tax_deferral(
             expires_at=idempotency_expires_at,
         )
     except IntegrityError as exc:
-        raise _refuse(
-            Conflict,
+        raise RefusedConflict(
             "a tax deferral is already declared for this account",
-            "tax_deferral_already_declared",
+            code="tax_deferral_already_declared",
         ) from exc
     policy = db.scalar(
         select(TaxDeferralPolicy).where(
@@ -2156,7 +2517,9 @@ def invoice_deferred_tax_position(
     """The deferred-tax position of an invoice, per declared deferral account.
 
     All figures come from frozen rows. D is the tax on the invoice's lines booked to
-    the deferral account; L the deferral released before admission; Cdef and Crel
+    the deferral account and not said to be claimed (``deductible_tax`` unsaid: a
+    line that says it went in the register or to cost with the bill, and is never
+    released again); L the deferral released before admission; Cdef and Crel
     the deferral and release shares of APPROVED credit notes against the invoice
     (``credit_note_tax_splits``; an approved credit with no split rows counts its
     whole deferral-line tax in Cdef); Rel_pay the releases of RECORDED payments (a
@@ -2191,6 +2554,7 @@ def invoice_deferred_tax_position(
                 CreditNote.tenant_id == tenant_id,
                 CreditNote.original_invoice_id == invoice_id,
                 CreditNote.status == CreditNoteStatus.APPROVED,
+                CreditNote.id.not_in(_reversed_credits(tenant_id)),
             )
         )
     )
@@ -2205,7 +2569,9 @@ def invoice_deferred_tax_position(
     }
     for account in sorted(policies):
         deferred = _sum_money(
-            line.tax_amount for line in lines if line.tax_account_ref == account
+            line.tax_amount
+            for line in lines
+            if line.tax_account_ref == account and line.deductible_tax is None
         )
         if deferred <= 0:
             continue
@@ -2249,6 +2615,17 @@ def invoice_deferred_tax_position(
                     CreditApplicationTaxRelease.tenant_id == tenant_id,
                     CreditApplicationTaxRelease.invoice_id == invoice_id,
                     CreditApplicationTaxRelease.deferral_account_ref == account,
+                )
+            )
+        )
+        # D-721: an advance taken off is money paid; put back, its rows are
+        # negative, so the sum is what stands
+        by_payments += _sum_money(
+            db.scalars(
+                select(SupplierAdvanceTaxRelease.amount).where(
+                    SupplierAdvanceTaxRelease.tenant_id == tenant_id,
+                    SupplierAdvanceTaxRelease.invoice_id == invoice_id,
+                    SupplierAdvanceTaxRelease.deferral_account_ref == account,
                 )
             )
         )
@@ -2305,11 +2682,10 @@ def _require_historical_deferral_proven(
         )
         is None
     ):
-        raise _refuse(
-            InvalidTransition,
-            "a settled historical invoice with deferred tax has no "
-            "admitted deferral position",
-            "historical_deferral_unproven",
+        raise Refused(
+            "A settled historical invoice with deferred tax has no admitted "
+            "deferral position.",
+            code="historical_deferral_unproven",
         )
 
 
@@ -2376,6 +2752,112 @@ def _release_deferred_tax_for_payment(
     db.flush()
 
 
+def _advance_tax_releases(
+    db: Session, tenant_id: UUID, use_id: UUID
+) -> list[SupplierAdvanceTaxRelease]:
+    return list(
+        db.scalars(
+            select(SupplierAdvanceTaxRelease)
+            .where(
+                SupplierAdvanceTaxRelease.tenant_id == tenant_id,
+                SupplierAdvanceTaxRelease.use_id == use_id,
+            )
+            .order_by(
+                SupplierAdvanceTaxRelease.reverses,
+                SupplierAdvanceTaxRelease.deferral_account_ref,
+            )
+        )
+    )
+
+
+def release_advance_tax(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    use_id: UUID,
+    invoice_id: UUID,
+    taken: Decimal,
+    day: date,
+    at: datetime,
+) -> list[SupplierAdvanceTaxRelease]:
+    """D-721: an advance taken off a bill releases deferred tax as a payment of
+    the same amount would. Called after the amount due is reduced, under the
+    bill's lock; the share is measured against what was owed before."""
+    policies = _deferral_policies(db, tenant_id)
+    if not policies or _advance_tax_releases(db, tenant_id, use_id):
+        return []
+    invoice = _invoice(db, tenant_id, invoice_id, lock=True)
+    owed = db.scalar(
+        select(func.sum(PaymentObligation.outstanding_amount)).where(
+            PaymentObligation.tenant_id == tenant_id,
+            PaymentObligation.invoice_id == invoice.id,
+        )
+    )
+    outstanding = _money(Decimal(owed or 0) + taken)
+    rows: list[SupplierAdvanceTaxRelease] = []
+    for position in invoice_deferred_tax_position(db, tenant_id, invoice.id):
+        _require_historical_deferral_proven(
+            db, tenant_id, invoice.id, position.deferral_account_ref
+        )
+        policy = policies[position.deferral_account_ref]
+        amount = deferred_tax_release(
+            position.remaining, taken, outstanding, policy.minor_units
+        )
+        if amount <= 0:
+            continue
+        rows.append(
+            SupplierAdvanceTaxRelease(
+                tenant_id=tenant_id,
+                use_id=use_id,
+                invoice_id=invoice.id,
+                policy_id=policy.id,
+                deferral_account_ref=policy.deferral_account_ref,
+                release_account_ref=policy.release_account_ref,
+                amount=_money(amount),
+                reverses=False,
+                released_on=day,
+                created_at=at,
+            )
+        )
+    db.add_all(rows)
+    db.flush()
+    return rows
+
+
+def take_back_advance_tax(
+    db: Session, *, tenant_id: UUID, use_id: UUID, day: date, at: datetime
+) -> list[SupplierAdvanceTaxRelease]:
+    """The advance is put back on: what it released waits again. Refused where
+    a credit note already took the money as staying paid, as for a payment."""
+    made = _advance_tax_releases(db, tenant_id, use_id)
+    if not made or any(row.reverses for row in made):
+        return []
+    for invoice_id in sorted({row.invoice_id for row in made}, key=str):
+        _invoice(db, tenant_id, invoice_id, lock=True)
+        if _invoice_has_credit_vat_decision(db, tenant_id, invoice_id):
+            raise Refused(
+                "A credit note already counts on the tax this advance released."
+            )
+    rows = [
+        SupplierAdvanceTaxRelease(
+            tenant_id=tenant_id,
+            use_id=use_id,
+            invoice_id=row.invoice_id,
+            policy_id=row.policy_id,
+            deferral_account_ref=row.deferral_account_ref,
+            release_account_ref=row.release_account_ref,
+            amount=-row.amount,
+            reverses=True,
+            released_on=max(day, row.released_on),
+            created_at=at,
+        )
+        for row in made
+    ]
+    db.add_all(rows)
+    db.flush()
+    return rows
+
+
 def _payment_tax_releases(
     db: Session, tenant_id: UUID, payment_id: UUID
 ) -> list[SupplierPaymentTaxRelease]:
@@ -2404,11 +2886,10 @@ def _check_withholding_accounts(
     for policy in _deferral_policies(db, tenant_id).values():
         forbidden.update((policy.deferral_account_ref, policy.release_account_ref))
     if any(ref in forbidden for ref in withholding_refs):
-        raise _refuse(
-            InvalidTransition,
+        raise Refused(
             "a withholding account cannot be the cash account, an allocated "
             "invoice's liability account or a tax-deferral account",
-            "withholding_account_conflict",
+            code="withholding_account_conflict",
         )
 
 
@@ -2499,6 +2980,48 @@ def _reserved_by_active_payments(
     return _money(Decimal(db.scalar(stmt) or 0))
 
 
+def _require_uncommitted(
+    db: Session, tenant_id: UUID, obligation: PaymentObligation, amount: Decimal
+) -> None:
+    """D-69: what a prepared payment waits to settle is not there for anything
+    else: it is cancelled first."""
+    held = _reserved_by_active_payments(db, tenant_id, obligation.id, excluding=None)
+    if held and amount > obligation.outstanding_amount - held:
+        raise RefusedAmount(
+            "a supplier payment is waiting on this amount; cancel that payment first"
+        )
+
+
+def _supplier_account(
+    db: Session, tenant_id: UUID, supplier_ref: str
+) -> SupplierBankAccount | None:
+    try:
+        supplier = UUID(supplier_ref)
+    except ValueError:
+        return None
+    return db.scalar(
+        select(SupplierBankAccount)
+        .where(
+            SupplierBankAccount.tenant_id == tenant_id,
+            SupplierBankAccount.supplier == supplier,
+            SupplierBankAccount.active,
+        )
+        .with_for_update()
+    )
+
+
+def account_changed(db: Session, payment: SupplierPayment) -> bool:
+    """Whether the supplier's account is no longer the one approved."""
+    if payment.supplier_bank_account_id is None:
+        return False
+    account = _supplier_account(db, payment.tenant_id, payment.supplier_ref)
+    return (
+        account is None
+        or account.id != payment.supplier_bank_account_id
+        or account.number_changed_at != payment.supplier_bank_number_changed_at
+    )
+
+
 def _liability_in_ledger(db: Session, tenant_id: UUID, invoice_id: UUID) -> bool:
     receipt = db.scalar(
         select(AccountingReceipt.id).where(
@@ -2527,35 +3050,35 @@ def _check_allocation_payable(
     obligation = _obligation(db, tenant_id, obligation_id, lock=True)
     invoice = _invoice(db, tenant_id, obligation.invoice_id)
     if invoice.status != InvoiceStatus.APPROVED:
-        raise InvalidTransition("only an approved supplier invoice can be paid")
+        raise Refused("only an approved supplier invoice can be paid")
     if invoice.supplier_ref != supplier_ref:
-        raise InvalidTransition("obligation belongs to a different supplier")
+        raise Refused("obligation belongs to a different supplier")
     if obligation.currency_code != currency_code:
-        raise InvalidAmount("payment currency does not match the obligation")
+        raise RefusedAmount("payment currency does not match the obligation")
     if invoice.exchange_rate != exchange_rate:
         # fx_difference_unsupported: realised FX is not modelled, so a payment
         # at a rate other than the invoice's would drift the control account.
-        raise InvalidAmount(
-            "payment exchange rate differs from the invoice rate "
-            "(fx_difference_unsupported)"
+        raise RefusedAmount(
+            "payment exchange rate differs from the invoice rate",
+            code="fx_difference_unsupported",
         )
     if not _liability_in_ledger(db, tenant_id, invoice.id):
         # liability_not_in_ledger: paying it would debit a control account that
         # was never credited.
-        raise InvalidTransition(
-            "supplier invoice has no accounting or historical receipt "
-            "(liability_not_in_ledger)"
+        raise Refused(
+            "supplier invoice has no accounting or historical receipt",
+            code="liability_not_in_ledger",
         )
     if obligation.status not in (
         ObligationStatus.OPEN,
         ObligationStatus.PARTIALLY_SETTLED,
     ):
-        raise InvalidTransition("only an open payment obligation can be paid")
+        raise Refused("only an open payment obligation can be paid")
     reserved = _reserved_by_active_payments(
         db, tenant_id, obligation_id, excluding=payment_id
     )
     if reserved + amount > obligation.outstanding_amount:
-        raise InvalidAmount(
+        raise RefusedAmount(
             "allocation exceeds the obligation balance not already committed "
             "to other supplier payments"
         )
@@ -2609,9 +3132,10 @@ def create_supplier_payment(
     if any(amount <= 0 for _, amount in allocations) or any(
         row[1] <= 0 for row in withholdings
     ):
-        raise InvalidAmount("rounded payment amounts must remain positive")
+        raise RefusedAmount("rounded payment amounts must remain positive")
     if withheld >= gross:
-        raise InvalidAmount("withholding must be less than the gross payment")
+        raise RefusedAmount("withholding must be less than the gross payment")
+    decision = command.decision
 
     def operation(session: Session) -> Mapping[str, object]:
         existing = session.scalar(
@@ -2622,9 +3146,11 @@ def create_supplier_payment(
         )
         if existing is not None:
             if existing.request_fingerprint != request_fingerprint:
-                raise Conflict("supplier payment number names a different payment")
+                raise RefusedConflict(
+                    "supplier payment number names a different payment"
+                )
             if existing.separation_enforced != bool(separation_of_duties):
-                raise Conflict(
+                raise RefusedConflict(
                     "supplier payment number was prepared under a different "
                     "separation-of-duties policy"
                 )
@@ -2668,6 +3194,9 @@ def create_supplier_payment(
             gross_amount=gross,
             wht_amount=withheld,
             net_amount=_money(gross - withheld),
+            withholding_answer=None if decision is None else decision.answer,
+            withholding_authority=None if decision is None else decision.authority,
+            withholding_base=None if decision is None else decision.base,
             request_fingerprint=request_fingerprint,
             separation_enforced=bool(separation_of_duties),
             status=SupplierPaymentStatus.DRAFT,
@@ -2719,7 +3248,10 @@ def create_supplier_payment(
     return _payment(db, tenant_id, UUID(str(outcome.result["payment_id"])))
 
 
-def _recheck_allocations(db: Session, payment: SupplierPayment) -> None:
+def _recheck_allocations(
+    db: Session, payment: SupplierPayment, *, cash_account_ref: str | None = None
+) -> None:
+    """``cash_account_ref``: the account the money left, where the bank says it."""
     for allocation in sorted(
         _payment_allocations(db, payment.tenant_id, payment.id),
         key=lambda row: str(row.obligation_id),
@@ -2742,7 +3274,7 @@ def _recheck_allocations(db: Session, payment: SupplierPayment) -> None:
         _check_withholding_accounts(
             db,
             tenant_id=payment.tenant_id,
-            cash_account_ref=payment.cash_account_ref,
+            cash_account_ref=cash_account_ref or payment.cash_account_ref,
             withholding_refs=withholding_refs,
             liability_refs={
                 _invoice(
@@ -2795,14 +3327,16 @@ def approve_supplier_payment(
     def operation(session: Session) -> Mapping[str, object]:
         payment = _payment(session, tenant_id, payment_id, lock=True)
         if payment.status != SupplierPaymentStatus.DRAFT:
-            raise InvalidTransition("only a draft supplier payment can be approved")
+            raise Refused("only a draft supplier payment can be approved")
         if _sod_enforced(payment, separation_of_duties) and _same_actor(
             actor, payment.prepared_by
         ):
-            raise InvalidTransition(
-                "a supplier payment cannot be approved by its preparer"
-            )
+            raise Refused("a supplier payment cannot be approved by its preparer")
         _recheck_allocations(session, payment)
+        account = _supplier_account(session, tenant_id, payment.supplier_ref)
+        if account is not None:
+            payment.supplier_bank_account_id = account.id
+            payment.supplier_bank_number_changed_at = account.number_changed_at
         payment.status = SupplierPaymentStatus.APPROVED
         payment.approval_reference = approval
         payment.approved_by = actor
@@ -2823,7 +3357,13 @@ def approve_supplier_payment(
     return _payment(db, tenant_id, UUID(str(outcome.result["payment_id"])))
 
 
-def record_supplier_payment(
+def _told_tax(payment: SupplierPayment) -> bool:
+    """Whether Tax's register knows this payment: asked, though nothing was kept
+    back, counts too."""
+    return payment.wht_amount > 0 or payment.withholding_answer == "yes"
+
+
+def _record_supplier_payment(
     db: Session,
     *,
     scope: TenantScope,
@@ -2834,8 +3374,18 @@ def record_supplier_payment(
     idempotency_expires_at: datetime | None,
     recorded_at: datetime,
     separation_of_duties: bool = False,
+    bank_day: date | None = None,
+    bank_cash_account_ref: str | None = None,
+    reference_key: str | None = None,
 ) -> SupplierPayment:
     """APPROVED -> RECORDED, settling every allocation in the caller's transaction.
+
+    ``bank_day`` says the bank already paid a line of a bank file on that day:
+    it is recorded on that day, from the account the file paid from, whatever
+    changed about the supplier's account since.
+
+    ``reference_key``: `references.take`'s, which has looked whether the reference
+    was used. Without it only payments from the same instrument are looked at.
 
     Recording is an assertion by a human, backed by ``bank_reference``, that the
     money left through an external channel. The recorder must differ from both the
@@ -2857,30 +3407,42 @@ def record_supplier_payment(
     }
     if not separation_of_duties:
         payload["separation_of_duties"] = False
+    if bank_day is not None:
+        payload["bank_day"] = bank_day.isoformat()
     event_fingerprint = fingerprint_of(payload)
 
     def operation(session: Session) -> Mapping[str, object]:
         payment = _payment(session, tenant_id, payment_id, lock=True)
         if payment.status != SupplierPaymentStatus.APPROVED:
-            raise InvalidTransition("only an approved supplier payment can be recorded")
+            raise Refused("only an approved supplier payment can be recorded")
+        # the table takes both only together with the new status, below
+        paid_on, paid_from = payment.value_date, payment.cash_account_ref
+        if bank_day is not None:
+            paid_on, paid_from = bank_day, bank_cash_account_ref or paid_from
         if _sod_enforced(payment, separation_of_duties) and (
             _same_actor(actor, payment.prepared_by)
             or _same_actor(actor, payment.approved_by)
         ):
-            raise InvalidTransition(
+            raise Refused(
                 "a supplier payment must be recorded by someone other than "
                 "its preparer and approver"
             )
-        duplicate = session.scalar(
+        if reference_key is None and session.scalar(
             select(SupplierPayment.id).where(
                 SupplierPayment.tenant_id == tenant_id,
                 SupplierPayment.payer_instrument_ref == payment.payer_instrument_ref,
                 SupplierPayment.bank_reference == reference,
             )
-        )
-        if duplicate is not None:
-            raise Conflict("bank reference was already recorded against a payment")
-        _recheck_allocations(session, payment)
+        ):
+            raise RefusedConflict(
+                "bank reference was already recorded against a payment"
+            )
+        _recheck_allocations(session, payment, cash_account_ref=paid_from)
+        if bank_day is None and account_changed(session, payment):
+            raise Refused(
+                "the supplier's bank account changed since approval: "
+                "cancel this payment and prepare it again"
+            )
         _release_deferred_tax_for_payment(session, payment, recorded_at=recorded_at)
         for allocation in sorted(
             _payment_allocations(session, tenant_id, payment.id),
@@ -2906,7 +3468,9 @@ def record_supplier_payment(
                     source_fingerprint=fingerprint,
                     amount=allocation.amount,
                     occurred_at=datetime.combine(
-                        payment.value_date, datetime.min.time(), UTC
+                        paid_on,
+                        datetime.min.time(),
+                        company_zone(session, tenant_id),
                     ),
                     currency_code=payment.currency_code,
                 ),
@@ -2915,8 +3479,17 @@ def record_supplier_payment(
                 recorded_at=recorded_at,
                 from_payment=True,
             )
+        if _told_tax(payment):
+            counts_when_paid(
+                session,
+                tenant_id=tenant_id,
+                payment_number=payment.number,
+                day=paid_on,
+                now=recorded_at,
+            )
+        payment.value_date, payment.cash_account_ref = paid_on, paid_from
         payment.status = SupplierPaymentStatus.RECORDED
-        payment.bank_reference = reference
+        payment.bank_reference, payment.reference_key = reference, reference_key
         payment.recorded_by = actor
         payment.recorded_at = recorded_at
         payment.updated_at = recorded_at
@@ -2935,7 +3508,7 @@ def record_supplier_payment(
     return _payment(db, tenant_id, UUID(str(outcome.result["payment_id"])))
 
 
-def cancel_supplier_payment(
+def _cancel_supplier_payment(
     db: Session,
     *,
     scope: TenantScope,
@@ -2965,8 +3538,17 @@ def cancel_supplier_payment(
     def operation(session: Session) -> Mapping[str, object]:
         payment = _payment(session, tenant_id, payment_id, lock=True)
         if payment.status not in _ACTIVE_PAYMENT_STATES:
-            raise InvalidTransition(
-                "only a draft or approved supplier payment can be cancelled"
+            raise Refused("only a draft or approved supplier payment can be cancelled")
+        if _told_tax(payment):
+            counts_no_more(
+                session,
+                tenant_id=tenant_id,
+                payment_number=payment.number,
+                day=max(
+                    company_day(session, tenant_id, cancelled_at), payment.value_date
+                ),
+                now=cancelled_at,
+                why="cancelled",
             )
         payment.status = SupplierPaymentStatus.CANCELLED
         payment.cancelled_by = actor
@@ -3008,9 +3590,8 @@ def _check_payment_balance(
         or sum((e.credit for e in release_entries), Decimal("0")) != rows_total
     ):
         raise InvalidAmount(
-            "persisted supplier payment reversal does not balance"
-            if reversal
-            else "persisted supplier payment does not balance"
+            "fault: persisted supplier payment"
+            f"{' reversal' if reversal else ''} does not balance"
         )
 
 
@@ -3028,7 +3609,7 @@ def build_payment_accounting_consequence(
         SupplierPaymentStatus.REVERSED,
     ):
         raise InvalidTransition(
-            "only a recorded supplier payment has an accounting consequence"
+            "fault: only a recorded supplier payment has an accounting consequence"
         )
     by_account: dict[str, Decimal] = {}
     for allocation in _payment_allocations(db, tenant_id, payment.id):
@@ -3125,6 +3706,7 @@ def _invoice_has_credit_vat_decision(
                 CreditNoteTaxSplit.tenant_id == tenant_id,
                 CreditNoteTaxSplit.invoice_id == invoice_id,
                 CreditNoteTaxSplit.released_amount > 0,
+                CreditNoteTaxSplit.credit_note_id.not_in(_reversed_credits(tenant_id)),
             )
             .limit(1)
         )
@@ -3199,22 +3781,21 @@ def reverse_supplier_payment(
     def operation(session: Session) -> Mapping[str, object]:
         payment = _payment(session, tenant_id, payment_id, lock=True)
         if payment.status != SupplierPaymentStatus.RECORDED:
-            raise InvalidTransition("only a recorded supplier payment can be reversed")
+            raise Refused("only a recorded supplier payment can be reversed")
         if _sod_enforced(payment, separation_of_duties) and (
             _same_actor(actor, payment.recorded_by)
             or _same_actor(actor, payment.approved_by)
         ):
-            raise InvalidTransition(
+            raise Refused(
                 "a supplier payment must be reversed by someone other than "
                 "its recorder and approver"
             )
         if reversal_date < payment.value_date:
-            raise InvalidTransition(
-                "a payment cannot be reversed before its value date"
-            )
+            raise Refused("a payment cannot be reversed before its value date")
         if not _payment_has_ledger_receipt(session, tenant_id, payment.id):
-            raise InvalidTransition(
-                "supplier payment has no accounting receipt (payment_not_in_ledger)"
+            raise Refused(
+                "supplier payment has no accounting receipt",
+                code="payment_not_in_ledger",
             )
         ordered = sorted(
             _payment_allocations(session, tenant_id, payment.id),
@@ -3235,11 +3816,11 @@ def reverse_supplier_payment(
         }
         for invoice_id in locked_invoices:
             if _invoice_has_credit_vat_decision(session, tenant_id, invoice_id):
-                raise _refuse(
-                    InvalidTransition,
-                    "a credit has already settled this invoice's VAT; this payment "
-                    "reversal goes to Finance exceptions",
-                    "payment_reversal_blocked_by_credit_vat",
+                raise Refused(
+                    "A credit has already settled this invoice's VAT, so this "
+                    "payment can't be taken back here. It goes to Finance "
+                    "exceptions.",
+                    code="payment_reversal_blocked_by_credit_vat",
                 )
         for allocation in ordered:
             obligation = locked_obligations[allocation.obligation_id]
@@ -3255,6 +3836,12 @@ def reverse_supplier_payment(
                 select(func.sum(CreditApplication.amount)).where(
                     CreditApplication.tenant_id == tenant_id,
                     CreditApplication.obligation_id == obligation.id,
+                    CreditApplication.id.not_in(_taken_back(tenant_id)),
+                    CreditApplication.credit_note_id.not_in(
+                        select(CreditNoteReversal.credit_note_id).where(
+                            CreditNoteReversal.tenant_id == tenant_id
+                        )
+                    ),
                 )
             )
             ceiling = _money(
@@ -3263,7 +3850,7 @@ def reverse_supplier_payment(
                 - Decimal(credited or 0)
             )
             if reopened > ceiling:
-                raise InvalidAmount(
+                raise RefusedAmount(
                     "reversal would exceed the obligation face less historical "
                     "settlements and credit applications"
                 )
@@ -3288,6 +3875,15 @@ def reverse_supplier_payment(
                     source_fingerprint=event_fingerprint,
                     occurred_at=reversed_at,
                 )
+            )
+        if _told_tax(payment):
+            counts_no_more(
+                session,
+                tenant_id=tenant_id,
+                payment_number=payment.number,
+                day=reversal_date,
+                now=reversed_at,
+                why="reversed",
             )
         payment.status = SupplierPaymentStatus.REVERSED
         payment.reversed_by = actor
@@ -3363,7 +3959,7 @@ def build_credit_application_accounting_consequence(
         sum((e.debit for e in entries), Decimal("0")) != total
         or sum((e.credit for e in entries), Decimal("0")) != total
     ):
-        raise InvalidAmount("persisted credit application does not balance")
+        raise InvalidAmount("fault: persisted credit application does not balance")
     return _consequence(
         source=ConsequenceSource(
             owner="payables",
@@ -3379,7 +3975,7 @@ def build_credit_application_accounting_consequence(
                 }
             ),
         ),
-        posting_date=applied_at.astimezone(UTC).date(),
+        posting_date=company_day(db, tenant_id, applied_at),
         description=f"Credit application {application.id}",
         currency_code=invoice.currency_code,
         exchange_rate=invoice.exchange_rate,
@@ -3397,7 +3993,7 @@ def build_payment_reversal_accounting_consequence(
         or payment.reversal_date is None
     ):
         raise InvalidTransition(
-            "only a reversed supplier payment has a reversal consequence"
+            "fault: only a reversed supplier payment has a reversal consequence"
         )
     by_account: dict[str, Decimal] = {}
     for allocation in _payment_allocations(db, tenant_id, payment.id):
@@ -3502,14 +4098,16 @@ def recognize_approved_invoice(
     """
     command.validate()
     if verifier is None or not callable(getattr(verifier, "verify", None)):
-        raise InvalidTransition("recognition requires a trusted verifier")
+        raise InvalidTransition("fault: recognition requires a trusted verifier")
     canonical_instant(recognized_at)
     if not isinstance(db, Session) or isinstance(db, scoped_session):
-        raise InvalidTransition("recognition requires a plain Session")
+        raise InvalidTransition("fault: recognition requires a plain Session")
     tenant_id = scope.tenant_id
     _, evidence = _run_verifier(db, scope=scope, command=command, verifier=verifier)
     if not isinstance(evidence, ApprovedInvoiceRecognitionEvidence):
-        raise InvalidTransition("recognition verifier returned no typed evidence")
+        raise InvalidTransition(
+            "fault: recognition verifier returned no typed evidence"
+        )
     if (
         evidence.tenant_id,
         evidence.invoice_id,
@@ -3523,10 +4121,10 @@ def recognize_approved_invoice(
         command.source_invoice_id,
         command.source_snapshot_sha256,
     ):
-        raise Conflict("recognition evidence identity differs from command")
+        raise Conflict("fault: recognition evidence identity differs from command")
     evidence_fingerprint = evidence.fingerprint()
     if evidence_fingerprint != command.evidence_fingerprint:
-        raise Conflict("recognition evidence fingerprint differs from command")
+        raise Conflict("fault: recognition evidence fingerprint differs from command")
     from dotmac_payables.contracts import _historical_digest
 
     _historical_digest(evidence.facts_fingerprint)
@@ -3538,7 +4136,7 @@ def recognize_approved_invoice(
         or evidence.source_gl_line_count != 0
     ):
         raise InvalidTransition(
-            "legacy invoice is not provably APPROVED and never posted "
+            "fault: legacy invoice is not provably APPROVED and never posted "
             "(status, journal entry, posting date and GL lines must all be absent)"
         )
     evidence_ref = command.evidence_reference.strip()
@@ -3578,7 +4176,9 @@ def recognize_approved_invoice(
                 or prior.approval_reference != approval
                 or prior.evidence_fingerprint != evidence_fingerprint
             ):
-                raise Conflict("invoice was already recognized with other evidence")
+                raise Conflict(
+                    "fault: invoice was already recognized with other evidence"
+                )
             return {"invoice_id": str(invoice.id)}
         for name, expected in (
             ("number", evidence.number),
@@ -3587,9 +4187,9 @@ def recognize_approved_invoice(
             ("total_amount", evidence.total_amount),
         ):
             if getattr(invoice, name) != expected:
-                raise Conflict(f"recognition destination differs on {name}")
+                raise Conflict(f"fault: recognition destination differs on {name}")
         if invoice.status != InvoiceStatus.APPROVED:
-            raise InvalidTransition("only an approved invoice can be recognized")
+            raise InvalidTransition("fault: only an approved invoice can be recognized")
         for model, predicate in (
             (
                 LiabilityEvent,
@@ -3620,8 +4220,8 @@ def recognize_approved_invoice(
                 is not None
             ):
                 raise InvalidTransition(
-                    "invoice already has recognition, obligation or "
-                    "accounting evidence"
+                    "fault: invoice already has recognition, obligation or accounting "
+                    "evidence"
                 )
         schedule = [
             (
@@ -3633,7 +4233,9 @@ def recognize_approved_invoice(
         if not schedule or sum((a for _, a in schedule), Decimal("0")) != _money(
             invoice.total_amount
         ):
-            raise InvalidAmount("invoice schedule does not equal the invoice total")
+            raise InvalidAmount(
+                "fault: invoice schedule does not equal the invoice total"
+            )
         session.add(
             InvoiceRecognition(
                 tenant_id=tenant_id,
@@ -3694,7 +4296,7 @@ def recognize_approved_invoice(
             expires_at=idempotency_expires_at,
         )
     except IntegrityError as exc:
-        raise Conflict("recognition source identity already exists") from exc
+        raise Conflict("fault: recognition source identity already exists") from exc
     return _invoice(db, tenant_id, command.invoice_id)
 
 
@@ -3717,22 +4319,26 @@ def admit_historical_tax_deferral(
     """
     command.validate()
     if verifier is None or not callable(getattr(verifier, "verify", None)):
-        raise InvalidTransition("historical deferral admission requires a verifier")
+        raise InvalidTransition(
+            "fault: historical deferral admission requires a verifier"
+        )
     canonical_instant(admitted_at)
     if not isinstance(db, Session) or isinstance(db, scoped_session):
         raise InvalidTransition(
-            "historical deferral admission requires a plain Session"
+            "fault: historical deferral admission requires a plain Session"
         )
     locked, evidence = _run_verifier(
         db, scope=scope, command=command, verifier=verifier
     )
     if not isinstance(evidence, HistoricalTaxDeferralEvidence):
-        raise InvalidTransition("historical verifier returned no typed evidence")
+        raise InvalidTransition("fault: historical verifier returned no typed evidence")
     fingerprint = _check_historical_common(
         evidence, tenant_id=scope.tenant_id, command=command
     )
     if evidence.deferral_account_ref != command.deferral_account_ref:
-        raise Conflict("historical evidence deferral account differs from command")
+        raise Conflict(
+            "fault: historical evidence deferral account differs from command"
+        )
     for value in (
         evidence.deferred_tax_total,
         evidence.released_before_admission,
@@ -3740,20 +4346,20 @@ def admit_historical_tax_deferral(
     ):
         _historical_money(value)
     if not isinstance(evidence.releases, tuple):
-        raise InvalidTransition("historical deferral releases must be a tuple")
+        raise InvalidTransition("fault: historical deferral releases must be a tuple")
     released = Decimal("0")
     for item in evidence.releases:
         item.validate()
         released += item.released_amount
     if evidence.deferred_tax_total <= 0:
-        raise InvalidAmount("historical deferred tax total must be positive")
+        raise InvalidAmount("fault: historical deferred tax total must be positive")
     if (
         released != evidence.released_before_admission
         or evidence.remaining
         != evidence.deferred_tax_total - evidence.released_before_admission
         or evidence.remaining < 0
     ):
-        raise InvalidAmount("historical deferral releases do not reconcile")
+        raise InvalidAmount("fault: historical deferral releases do not reconcile")
 
     def operation(session: Session) -> Mapping[str, object]:
         invoice = _invoice(session, scope.tenant_id, command.invoice_id, lock=True)
@@ -3767,7 +4373,9 @@ def admit_historical_tax_deferral(
         )
         if existing is not None:
             if existing.evidence_fingerprint != fingerprint:
-                raise Conflict("invoice has different permanent deferral evidence")
+                raise Conflict(
+                    "fault: invoice has different permanent deferral evidence"
+                )
             return {"record_id": str(existing.id)}
         receipt = _historical_receipt(session, scope.tenant_id, invoice.id)
         settled = (
@@ -3792,14 +4400,19 @@ def admit_historical_tax_deferral(
             command.source_owner,
             command.source_invoice_id,
         ):
-            raise Conflict("historical deferral source differs from the receipt")
+            raise Conflict("fault: historical deferral source differs from the receipt")
+        _refuse_unsaid_held(
+            session, scope.tenant_id, invoice.id, {command.deferral_account_ref}
+        )
         deferred = _sum_money(
             line.tax_amount
             for line in _invoice_lines(session, scope.tenant_id, invoice.id)
             if line.tax_account_ref == command.deferral_account_ref
         )
         if deferred != evidence.deferred_tax_total:
-            raise Conflict("historical deferred tax differs from the invoice lines")
+            raise Conflict(
+                "fault: historical deferred tax differs from the invoice lines"
+            )
         row = HistoricalTaxDeferralRecord(
             tenant_id=scope.tenant_id,
             invoice_id=invoice.id,
@@ -3829,7 +4442,7 @@ def admit_historical_tax_deferral(
         )
     )
     if existing_row is not None and existing_row.evidence_fingerprint != fingerprint:
-        raise Conflict("invoice has different permanent deferral evidence")
+        raise Conflict("fault: invoice has different permanent deferral evidence")
     try:
         outcome = execute_once(
             db,
@@ -3843,7 +4456,7 @@ def admit_historical_tax_deferral(
             expires_at=idempotency_expires_at,
         )
     except IntegrityError as exc:
-        raise Conflict("historical deferral identity already exists") from exc
+        raise Conflict("fault: historical deferral identity already exists") from exc
     row = db.scalar(
         select(HistoricalTaxDeferralRecord).where(
             HistoricalTaxDeferralRecord.tenant_id == scope.tenant_id,
@@ -3856,7 +4469,10 @@ def admit_historical_tax_deferral(
 
 
 def _check_credit_evidence(
-    evidence: HistoricalSupplierCreditEvidence, *, admitted_at: datetime
+    evidence: HistoricalSupplierCreditEvidence,
+    *,
+    admitted_at: datetime,
+    admitted_day: date,
 ) -> None:
     """Owner proof that the settlements overpaid the invoice, exactly."""
     for value in (
@@ -3868,39 +4484,49 @@ def _check_credit_evidence(
     ):
         _historical_money(value)
     if evidence.source_status != "POSTED" or evidence.invoice_type != "STANDARD":
-        raise InvalidTransition("historical admission requires POSTED STANDARD source")
+        raise InvalidTransition(
+            "fault: historical admission requires POSTED STANDARD source"
+        )
     if not evidence.exchange_rate.is_finite() or evidence.exchange_rate <= 0:
-        raise InvalidAmount("historical exchange rate must be positive and finite")
+        raise InvalidAmount(
+            "fault: historical exchange rate must be positive and finite"
+        )
     if evidence.total_amount <= 0:
-        raise InvalidAmount("historical invoice total must be positive")
+        raise InvalidAmount("fault: historical invoice total must be positive")
     settlements = evidence.settlements
     if not isinstance(settlements, tuple) or not settlements:
-        raise InvalidTransition("historical credit admission requires settlements")
+        raise InvalidTransition(
+            "fault: historical credit admission requires settlements"
+        )
     seen: set[str] = set()
     applied = Decimal("0")
     withheld = Decimal("0")
     for item in settlements:
         item.validate()
         if item.source_settlement_id in seen:
-            raise Conflict("historical settlement source ids must be unique")
+            raise Conflict("fault: historical settlement source ids must be unique")
         seen.add(item.source_settlement_id)
         if (
             item.currency_code.strip().upper() != evidence.currency_code
             or item.exchange_rate != evidence.exchange_rate
         ):
             raise InvalidAmount(
-                "historical settlement currency or exchange rate differs from "
+                "fault: historical settlement currency or exchange rate differs from "
                 "the invoice (fx_difference_unsupported)"
             )
-        if item.settled_on > admitted_at.date():
-            raise InvalidTransition("historical settlement cannot follow admission")
+        if item.settled_on > admitted_day:
+            raise InvalidTransition(
+                "fault: historical settlement cannot follow admission"
+            )
         applied += item.applied_amount
         withheld += item.withholding_amount
     if (
         applied != evidence.settled_amount
         or withheld != evidence.withholding_tax_amount
     ):
-        raise InvalidAmount("historical settlements do not sum to the declared totals")
+        raise InvalidAmount(
+            "fault: historical settlements do not sum to the declared totals"
+        )
     if (
         evidence.settled_amount <= evidence.total_amount
         or evidence.credit_amount != evidence.settled_amount - evidence.total_amount
@@ -3924,7 +4550,7 @@ def _check_credit_evidence(
         _required(reference, "historical evidence reference", 255)
     canonical_instant(evidence.original_posted_at)
     if evidence.original_posted_at > admitted_at:
-        raise InvalidTransition("historical posting cannot follow admission")
+        raise InvalidTransition("fault: historical posting cannot follow admission")
 
 
 def admit_historical_supplier_credit(
@@ -3947,19 +4573,27 @@ def admit_historical_supplier_credit(
     """
     command.validate()
     if verifier is None or not callable(getattr(verifier, "verify", None)):
-        raise InvalidTransition("historical credit admission requires a verifier")
+        raise InvalidTransition(
+            "fault: historical credit admission requires a verifier"
+        )
     canonical_instant(admitted_at)
     if not isinstance(db, Session) or isinstance(db, scoped_session):
-        raise InvalidTransition("historical credit admission requires a plain Session")
+        raise InvalidTransition(
+            "fault: historical credit admission requires a plain Session"
+        )
     locked, evidence = _run_verifier(
         db, scope=scope, command=command, verifier=verifier
     )
     if not isinstance(evidence, HistoricalSupplierCreditEvidence):
-        raise InvalidTransition("historical verifier returned no typed evidence")
+        raise InvalidTransition("fault: historical verifier returned no typed evidence")
     fingerprint = _check_historical_common(
         evidence, tenant_id=scope.tenant_id, command=command
     )
-    _check_credit_evidence(evidence, admitted_at=admitted_at)
+    _check_credit_evidence(
+        evidence,
+        admitted_at=admitted_at,
+        admitted_day=company_day(db, scope.tenant_id, admitted_at),
+    )
     credit_number = _required(command.credit_number, "credit number", 50).upper()
     evidence_reference = _required(
         command.evidence_reference, "evidence reference", 255
@@ -3995,7 +4629,9 @@ def admit_historical_supplier_credit(
         )
         if existing is not None:
             if not replay_matches(existing):
-                raise Conflict("invoice has different permanent historical evidence")
+                raise Conflict(
+                    "fault: invoice has different permanent historical evidence"
+                )
             return {"credit_note_id": str(existing.credit_note_id)}
         source_existing = session.scalar(
             select(HistoricalCreditReceipt.id).where(
@@ -4005,9 +4641,11 @@ def admit_historical_supplier_credit(
             )
         )
         if source_existing is not None:
-            raise Conflict("source invoice already admitted to another invoice")
+            raise Conflict("fault: source invoice already admitted to another invoice")
         if invoice.status != InvoiceStatus.APPROVED:
-            raise InvalidTransition("historical destination must already be APPROVED")
+            raise InvalidTransition(
+                "fault: historical destination must already be APPROVED"
+            )
         for name, expected in (
             ("number", evidence.number),
             ("supplier_ref", evidence.supplier_ref),
@@ -4017,9 +4655,9 @@ def admit_historical_supplier_credit(
             ("liability_account_ref", evidence.liability_account_ref),
         ):
             if getattr(invoice, name) != expected:
-                raise Conflict(f"historical destination differs on {name}")
+                raise Conflict(f"fault: historical destination differs on {name}")
         if any(item.settled_on < invoice.invoice_date for item in evidence.settlements):
-            raise InvalidTransition("historical settlement precedes the invoice")
+            raise InvalidTransition("fault: historical settlement precedes the invoice")
         for model, predicate in (
             (PaymentObligation, PaymentObligation.invoice_id == invoice.id),
             (
@@ -4047,7 +4685,7 @@ def admit_historical_supplier_credit(
                 is not None
             ):
                 raise Conflict(
-                    "historical invoice already has owner recognition "
+                    "fault: historical invoice already has owner recognition "
                     "or accounting evidence"
                 )
         settlement_ids = [item.source_settlement_id for item in evidence.settlements]
@@ -4068,7 +4706,7 @@ def admit_historical_supplier_credit(
                 is not None
             ):
                 raise Conflict(
-                    "a legacy settlement was already admitted against an invoice"
+                    "fault: a legacy settlement was already admitted against an invoice"
                 )
         if (
             session.scalar(
@@ -4079,7 +4717,7 @@ def admit_historical_supplier_credit(
             )
             is not None
         ):
-            raise Conflict("credit number already exists")
+            raise Conflict("fault: credit number already exists")
         request_fingerprint = request_identity
         # Walk the document's own transitions (DRAFT -> SUBMITTED -> APPROVED) so
         # the database's document guard sees only legal, field-limited updates.
@@ -4127,7 +4765,11 @@ def admit_historical_supplier_credit(
             amount=-credit_amount,
             source_reference=command.source_invoice_id,
             source_fingerprint=fingerprint[4:],
-            occurred_at=datetime.combine(last_settled, datetime.min.time(), UTC),
+            occurred_at=datetime.combine(
+                last_settled,
+                datetime.min.time(),
+                company_zone(session, scope.tenant_id),
+            ),
         )
         session.add(event)
         session.flush()
@@ -4181,7 +4823,7 @@ def admit_historical_supplier_credit(
         db, scope.tenant_id, locked.id
     )
     if existing_receipt is not None and not replay_matches(existing_receipt):
-        raise Conflict("invoice has different permanent historical evidence")
+        raise Conflict("fault: invoice has different permanent historical evidence")
     try:
         outcome = execute_once(
             db,
@@ -4193,7 +4835,9 @@ def admit_historical_supplier_credit(
             expires_at=idempotency_expires_at,
         )
     except IntegrityError as exc:
-        raise Conflict("historical source identity or evidence already exists") from exc
+        raise Conflict(
+            "fault: historical source identity or evidence already exists"
+        ) from exc
     return _credit(db, scope.tenant_id, UUID(str(outcome.result["credit_note_id"])))
 
 
@@ -4211,34 +4855,31 @@ def supplier_liability_balance(
 
 
 __all__ = [
-    "build_credit_application_accounting_consequence",
-    "credit_application_tax_releases",
+    "admit_historical_settled_invoice",
     "admit_historical_supplier_credit",
     "admit_historical_tax_deferral",
-    "declare_tax_deferral",
-    "invoice_deferred_tax_position",
-    "admit_historical_settled_invoice",
     "admit_historical_unpaid_invoice",
-    "build_payment_reversal_accounting_consequence",
-    "recognize_approved_invoice",
-    "reverse_supplier_payment",
     "apply_credit_note",
     "approve_credit_note",
     "approve_invoice",
     "approve_supplier_payment",
     "build_credit_accounting_consequence",
+    "build_credit_application_accounting_consequence",
     "build_invoice_accounting_consequence",
     "build_payment_accounting_consequence",
-    "cancel_supplier_payment",
+    "build_payment_reversal_accounting_consequence",
     "create_credit_note",
     "create_invoice",
     "create_supplier_payment",
+    "credit_application_tax_releases",
+    "declare_tax_deferral",
+    "invoice_deferred_tax_position",
+    "recognize_approved_invoice",
     "record_accounting_receipt",
     "record_settlement",
-    "record_supplier_payment",
+    "reverse_supplier_payment",
     "submit_credit_note",
     "submit_invoice",
     "supplier_liability_balance",
-    "void_credit_note",
     "void_invoice",
 ]

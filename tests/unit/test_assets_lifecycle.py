@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
-
 import pytest
 from dotmac_assets import (
     AssetState,
-    DisposalStatus,
     InvalidTransition,
     MaintenanceStatus,
-    SeparationOfDutiesViolation,
     StaleState,
     transition_asset,
-    transition_disposal,
     transition_maintenance,
 )
 
@@ -51,27 +46,4 @@ def test_completed_maintenance_is_terminal() -> None:
             MaintenanceStatus.COMPLETED,
             MaintenanceStatus.IN_PROGRESS,
             expected=MaintenanceStatus.COMPLETED,
-        )
-
-
-def test_a_disposal_creator_cannot_approve_their_own_request() -> None:
-    actor_id = uuid4()
-    with pytest.raises(SeparationOfDutiesViolation):
-        transition_disposal(
-            DisposalStatus.REQUESTED,
-            DisposalStatus.APPROVED,
-            expected=DisposalStatus.REQUESTED,
-            requested_by_id=actor_id,
-            actor_id=actor_id,
-        )
-
-
-def test_disposal_must_be_approved_before_completion() -> None:
-    with pytest.raises(InvalidTransition):
-        transition_disposal(
-            DisposalStatus.REQUESTED,
-            DisposalStatus.COMPLETED,
-            expected=DisposalStatus.REQUESTED,
-            requested_by_id=uuid4(),
-            actor_id=uuid4(),
         )

@@ -1,0 +1,26 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% block admin_content %}
+{% call page_frame(title) %}
+<nav class="dmui-record-actions" aria-label="{{ title }}">
+{% for label, url, current in choices %}<a class="dmui-button{% if current %} dmui-button--primary{% endif %}" href="{{ url }}"{% if current %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
+{% if more %}<p class="dmui-notice" role="status">{{ words.map_more }}</p>{% endif %}
+<p>{{ range }}</p>
+{% if not lines %}<p>{{ words.none }}</p>{% endif %}
+<ul>
+{% for l in lines %}<li>
+{% if l.href %}<a class="dmui-entity-link" href="{{ l.href }}">{{ l.title }}</a>{% else %}<strong>{{ l.title }}</strong>{% endif %}
+<span>{{ l.from_word }}{% if l.to_word %} - {{ l.to_word }}{% endif %}</span>{% if l.person %} <span>{{ l.person }}</span>{% endif %}{% if l.done is not none %} <span>{{ l.done }}% {{ words.planning_done }}</span>{% endif %}
+<svg role="img" aria-label="{{ l.title }}: {{ l.from_word }} - {{ l.to_word }}" width="100%" height="12" viewBox="0 0 100 12" preserveAspectRatio="none">
+<rect x="0" y="5" width="100" height="1" fill="currentColor" opacity="0.15"></rect>
+<rect x="{{ l.left }}" y="1" width="{{ l.width }}" height="10" fill="currentColor" opacity="0.35"></rect>
+{% if l.done %}<rect x="{{ l.left }}" y="1" width="{{ (l.width * l.done / 100) | round(2) }}" height="10" fill="currentColor"></rect>{% endif %}
+</svg>
+{% if l.after or l.unseen_after %}<div>{{ words.planning_after }}: {{ (l.after + ([words.planning_after_hidden] if l.unseen_after else [])) | join(", ") }}</div>{% endif %}
+{% if l.early %}<div class="dmui-notice">{{ words.planning_early }}</div>{% endif %}
+</li>
+{% endfor %}
+</ul>
+{% endcall %}
+{% endblock %}

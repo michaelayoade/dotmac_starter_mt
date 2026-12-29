@@ -57,6 +57,53 @@ adapters used by the future `dotmac-imports` module. Column mapping,
 row validation, dry-run/apply, duplicate policy, and domain mutations belong to
 the importing domain.
 
+## File links
+
+A business module records that one of its records uses a file with
+`attach_file(db, scope=..., file_id=..., record_type="module.record",
+record_id=..., now=...)`, in its own transaction. It returns the name, size,
+media type and checksum files holds. A file has at most one unreleased link;
+`request_deletion` refuses while it exists, and `release_file_link` ends it.
+The module never writes the link tables.
+
+## Uploader
+
+Pass the authenticated person as `uploaded_by` to `prepare_upload`.
+`require_uploader(db, scope=..., file_id=..., person_id=...)` refuses another
+person's file and one with no recorded uploader (every file stored before
+`fi_0004`). Whether someone else may use a file stays the calling module's
+decision.
+
+## Declared uses
+
+A module declares each kind of file it takes with
+`register_file_uses([FileUse(code="module.purpose", ...)])`. The declaration is
+the default and the outer limit; the administrator's settings apply within it.
+Resolve `file_policy(db, scope=..., use_code=...)`, end the transaction, then
+`prepare_upload` with that policy. Checks cover structure and signature, not PDF
+scripts, pixel decoding, or the inside of office, audio and video files. SVG and
+HTML are not accepted: they can carry scripts.
+
+## Holds, taking over and clean-up
+
+A held file cannot be deleted until every hold is released. Existing files are
+recorded with `fingerprint_existing` then `take_over_file`; files never deletes
+their bytes. Clean-up touches only files of a use that declares
+`unused_after_days`, so declare it only when `attach_file` records every use. It
+marks rows in one run and removes their objects in a later one, at most 100 of
+each per run; the object deletes happen inside the job's transaction.
+
+## Declared stores, reading for a purpose
+
+`DeclaredFileStore(provider, use_code)` saves and reads checked files of one
+declared use, so a module can ask for a file store through its own interface.
+`file_read_targets` (database) and `read_files` (storage) return the verified
+bytes of several files of one use in one organisation, within a size limit.
+
+Purging a taken-over row never deletes its object. The purge result, the audit
+trail and `retained_originals` say which originals still exist; someone erasing a
+person's data must delete those in the storage that holds them.
+
 ## Scoped verified read
 
 `verified_read_target(db, scope=..., file_ref=...)` then

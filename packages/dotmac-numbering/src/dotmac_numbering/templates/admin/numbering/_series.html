@@ -1,0 +1,30 @@
+{# One series: what it is now, what waits, the way to its actions and its history. #}
+{% from "dotmac_ui/components/actions.html" import action_section %}
+{% from "dotmac_ui/components/change_preview.html" import change_preview %}
+{% from "dotmac_ui/components/pagination.html" import pagination %}
+{% from "dotmac_ui/components/record_layout.html" import record_facts, record_history %}
+
+<div class="dmui-form" id="series-content">
+{{ record_facts([
+  {"label": "Next number", "text": series.next_number},
+  {"label": "Format", "text": pattern},
+  {"label": "Reset", "text": reset},
+]) }}
+
+{# Everyone who sees the series sees what waits; only cancelling it needs the right. #}
+{% if planned %}
+<p class="dmui-record-note">Scheduled</p>
+{{ change_preview(planned) }}
+{% endif %}
+
+{% if actions %}
+<p class="dmui-record-actions">{% for action in actions %}<a class="dmui-button" href="{{ action.url }}" data-action="{{ action.code }}">{{ action.label }}</a>{% endfor %}</p>
+{% endif %}
+
+{% call action_section("history", "History", "series", true) %}
+{% set entries = [] %}
+{% for row in history %}{% set _ = entries.append({"when": row.at | local_datetime, "who": row.who, "badge": none, "text": row.text ~ ((", from " ~ (row["from"] | local_date)) if row["from"] else "")}) %}{% endfor %}
+{% if entries %}{{ record_history(entries) }}{% else %}<p class="dmui-record-note">No changes</p>{% endif %}
+{% if history %}{{ pagination(history_meta, history_query, surface_url("detail"), sizes=history_query.definition.per_page_options) }}{% endif %}
+{% endcall %}
+</div>

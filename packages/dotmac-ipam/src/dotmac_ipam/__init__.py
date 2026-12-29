@@ -1,5 +1,6 @@
 """Public contract for the reusable tenant-only IPAM owner (0.2.0a1 extraction)."""
 
+from dotmac_ipam.address_search import RIGHT, asked, services_at_address
 from dotmac_ipam.contracts import (
     EVENT_ADDRESS_ASSIGNED,
     EVENT_AGGREGATE_IMPORTED,
@@ -35,6 +36,7 @@ from dotmac_ipam.contracts import (
     CreatePool,
     DelegatedPrefixSnapshot,
     EventRecord,
+    HandOverSubject,
     ImportedAggregate,
     ImportedKind,
     LinkOutcome,
@@ -63,6 +65,7 @@ from dotmac_ipam.contracts import (
     RetireRoutedPrefix,
     RoutedPrefixChanged,
     RoutedPrefixSnapshot,
+    SetAsideDelegatedPrefix,
     SweepExpired,
     UnlinkOutcome,
     UnlinkPreview,
@@ -97,9 +100,11 @@ from dotmac_ipam.service import (
     create_pool,
     delegated_prefix_for,
     events,
+    hand_over_subject,
     live_pool_counts,
     lookup_address,
     lookup_assignments,
+    mark_held,
     mark_primary,
     move_assignment,
     pools_for_site,
@@ -116,6 +121,8 @@ from dotmac_ipam.service import (
     reserve_address,
     retire_block,
     retire_routed_prefix,
+    routed_prefixes_of,
+    set_aside_delegated_prefix,
     sweep_expired,
     update_pool,
     upsert_routed_prefix,
@@ -125,6 +132,12 @@ from dotmac_ipam.service import (
 __version__ = "0.2.0a1"
 
 __all__ = [
+    "RIGHT",
+    "asked",
+    "services_at_address",
+    "mark_held",
+    "routed_prefixes_of",
+    "HandOverSubject",
     "__version__",
     "ImportedKind",
     "record_imported",
@@ -184,6 +197,7 @@ __all__ = [
     "RecordUtilization",
     "ReleaseAssignment",
     "ReleaseDelegatedPrefix",
+    "SetAsideDelegatedPrefix",
     "ReleaseForSubject",
     "RepairDecision",
     "RepairFacts",
@@ -204,6 +218,7 @@ __all__ = [
     "UtilizationSnapshot",
     "add_block",
     "allocate_address",
+    "hand_over_subject",
     "allocate_delegated_prefix",
     "allocate_management_address",
     "apply_ipv6_link",
@@ -232,6 +247,7 @@ __all__ = [
     "record_utilization",
     "release_assignment",
     "release_delegated_prefix",
+    "set_aside_delegated_prefix",
     "release_for_subject",
     "reserve_address",
     "retire_block",

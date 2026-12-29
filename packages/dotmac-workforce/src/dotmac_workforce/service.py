@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.display import company_day
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -59,8 +61,11 @@ def _skill(db: Session, tenant_id: UUID, skill_id: UUID) -> WorkforceSkill:
             WorkforceSkill.tenant_id == tenant_id, WorkforceSkill.id == skill_id
         )
     )
-    if row is None:
-        raise Conflict("workforce skill was not found")
+    if row is None or (
+        row.ended_on is not None
+        and row.ended_on <= company_day(db, tenant_id, datetime.now(UTC))
+    ):
+        raise Conflict("workforce skill was not found or has ended")
     return row
 
 
@@ -164,6 +169,44 @@ def record_availability(
     return row
 
 
+def record_unavailability(
+    db: Session, *, scope: TenantScope, command: RecordAvailability
+) -> None:
+    """Somebody is away for these times. A window already recorded for exactly
+    these times becomes the absence."""
+    if command.available:
+        raise Conflict("this records an absence")
+    held = db.scalar(
+        select(WorkforceAvailability).where(
+            WorkforceAvailability.tenant_id == _tenant(scope),
+            WorkforceAvailability.worker_reference == command.worker_reference,
+            WorkforceAvailability.starts_at == command.starts_at,
+            WorkforceAvailability.ends_at == command.ends_at,
+            WorkforceAvailability.withdrawn_at.is_(None),
+        )
+    )
+    if held is None:
+        record_availability(db, scope=scope, command=command)
+    else:
+        held.available = False
+        db.flush()
+
+
+def withdraw_availability(
+    db: Session, *, scope: TenantScope, source_reference: str
+) -> None:
+    """End the windows that one source recorded; they stay as history."""
+    for row in db.scalars(
+        select(WorkforceAvailability).where(
+            WorkforceAvailability.tenant_id == _tenant(scope),
+            WorkforceAvailability.source_reference == source_reference,
+            WorkforceAvailability.withdrawn_at.is_(None),
+        )
+    ):
+        row.withdrawn_at = datetime.now(UTC)
+    db.flush()
+
+
 def dispatch_work(
     db: Session, *, scope: TenantScope, command: DispatchWork
 ) -> DispatchDecision:
@@ -186,6 +229,8 @@ def dispatch_work(
             WorkerSkill.tenant_id == tenant_id,
             WorkerSkill.worker_reference == worker,
             WorkerSkill.skill_id == command.required_skill_id,
+            (WorkerSkill.ended_on.is_(None))
+            | (WorkerSkill.ended_on > command.scheduled_for.date()),
         )
     )
     if certified is None:
@@ -195,11 +240,24 @@ def dispatch_work(
             WorkforceAvailability.tenant_id == tenant_id,
             WorkforceAvailability.worker_reference == worker,
             WorkforceAvailability.available.is_(True),
+            WorkforceAvailability.withdrawn_at.is_(None),
             WorkforceAvailability.starts_at <= command.scheduled_for,
             WorkforceAvailability.ends_at > command.scheduled_for,
         )
     )
-    if available is None:
+    away = db.scalar(
+        select(WorkforceAvailability.id)
+        .where(
+            WorkforceAvailability.tenant_id == tenant_id,
+            WorkforceAvailability.worker_reference == worker,
+            WorkforceAvailability.available.is_(False),
+            WorkforceAvailability.withdrawn_at.is_(None),
+            WorkforceAvailability.starts_at <= command.scheduled_for,
+            WorkforceAvailability.ends_at > command.scheduled_for,
+        )
+        .limit(1)
+    )
+    if available is None or away is not None:
         raise Conflict("worker is unavailable at the scheduled time")
     if command.shift_id is not None:
         shift = db.scalar(
@@ -209,6 +267,8 @@ def dispatch_work(
                 WorkforceShift.team_id == team.id,
                 WorkforceShift.starts_at <= command.scheduled_for,
                 WorkforceShift.ends_at > command.scheduled_for,
+                (WorkforceShift.ended_on.is_(None))
+                | (WorkforceShift.ended_on > command.scheduled_for.date()),
             )
         )
         if shift is None:

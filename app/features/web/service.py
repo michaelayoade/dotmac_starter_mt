@@ -8,8 +8,8 @@ and shapes the response (thin-wrapper rule, same as every other feature's
 Login/logout (`web_login`/`web_logout`) and their `safe_next_url`/
 `is_secure_request` helpers moved out of this module per Task 3 review's
 required fix (see `.superpowers/sdd/task-3-report.md`'s fix note):
-`web_login`/`web_logout` now live in `app.features.auth.service` (same
-module as `login()` — the cross-feature import into `app.features.auth`
+`web_login`/`web_logout` now live in `dotmac_staff_workspace.signin.service` (same
+module as `login()` — the cross-feature import into `dotmac_staff_workspace.signin`
 this module used to carry, and the `pyproject.toml` `ignore_imports`
 exception it required, are both gone); `safe_next_url`/`is_secure_request`
 now live in `dotmac_kernel.web_deps` as generic HTTP utilities. Everything
@@ -29,9 +29,10 @@ from sqlalchemy.orm import Session
 
 @dataclass(frozen=True)
 class DashboardCounts:
-    parties: int
-    roles: int
-    active_sessions: int
+    #: ``None``: not this person's to see.
+    parties: int | None
+    roles: int | None
+    active_sessions: int | None
 
 
 def get_dashboard_counts(db: Session, tenant: Tenant) -> DashboardCounts:
@@ -78,7 +79,7 @@ def get_dashboard_counts(db: Session, tenant: Tenant) -> DashboardCounts:
 class CurrentUserView:
     """`templates/components/topbar.html`-shaped view of the logged-in party.
 
-    Built here (not by importing `app.features.auth.service.
+    Built here (not by importing `dotmac_staff_workspace.signin.service.
     get_current_user_view`, which would be another cross-feature import)
     from `PartyPerson` — a CORE model — directly.
     """

@@ -14,6 +14,18 @@ class AccessState(StrEnum):
     SUSPENDED = "suspended"
 
 
+class LoginState(StrEnum):
+    active = "active"
+    off = "off"
+
+
+class LoginKind(StrEnum):
+    login = "login"
+    automatic = "automatic"
+    fixed = "fixed"
+    hotspot = "hotspot"
+
+
 class AuthenticationOutcome(StrEnum):
     ACCEPTED = "accepted"
     REJECTED = "rejected"
@@ -45,6 +57,11 @@ class ProjectAccessPolicy:
     valid_until: datetime | None = None
 
 
+#: Stored and shown in place of a dialled name that is no login here: what
+#: somebody typed may be their password (D-1529).
+UNKNOWN_LOGIN = "Not one of our logins"
+
+
 @dataclass(frozen=True, slots=True)
 class RecordAuthentication:
     subject_ref: str
@@ -69,6 +86,19 @@ class RecordAccounting:
     source_ref: str
     observed_at: datetime
     fingerprint: str
+    #: The connection to the sign-in server it came through, when known.
+    connection_ref: str | None = None
+    #: The sign-in server's own id of the session; where sent, it decides.
+    unique_ref: str | None = None
+    #: ``server-restarted``: the stop was made by the server starting again.
+    reason_code: str | None = None
+    #: The three times of the sign-in server's row, as it stood; where said,
+    #: ``observed_at`` is the latest of them.
+    started_at: datetime | None = None
+    updated_at: datetime | None = None
+    stopped_at: datetime | None = None
+    #: The sign-in server's clock was off when this was read: kept, not counted.
+    clock_off: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,3 +275,8 @@ __all__ = [
     "SessionStarted",
     "SessionState",
 ]
+
+
+class OffCause(StrEnum):
+    staff = "staff"
+    service_ended = "service_ended"

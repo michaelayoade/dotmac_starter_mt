@@ -286,7 +286,7 @@ def test_existing_ambiguity_still_raises_conflict(
                 text(
                     "INSERT INTO mod_customers.customer_accounts "
                     "(id, tenant_id, account_number, display_name, status) "
-                    "VALUES (:i, :t, :n, :n, 'ACTIVE')"
+                    "VALUES (:i, :t, :n, :n, 'active')"
                 ),
                 {"i": account, "t": tenant, "n": number},
             )
@@ -353,7 +353,7 @@ def test_two_callers_on_one_closed_holder_reopen_it_exactly_once(
             text(
                 "INSERT INTO mod_customers.customer_accounts "
                 "(id, tenant_id, account_number, display_name, status) "
-                "VALUES (:i, :t, 'RO-1', 'Returning', 'CLOSED')"
+                "VALUES (:i, :t, 'RO-1', 'Returning', 'closed')"
             ),
             {"i": account, "t": tenant},
         )
@@ -384,7 +384,7 @@ def test_two_callers_on_one_closed_holder_reopen_it_exactly_once(
             text("SELECT status FROM mod_customers.customer_accounts WHERE id = :i"),
             {"i": account},
         ).scalar_one()
-    assert status == "PROSPECT"  # intake never activates a returning customer
+    assert status == "new"  # intake never activates a returning customer
 
 
 def test_two_direct_reopens_of_one_closed_account_report_one_reopen(
@@ -398,7 +398,7 @@ def test_two_direct_reopens_of_one_closed_account_report_one_reopen(
             text(
                 "INSERT INTO mod_customers.customer_accounts "
                 "(id, tenant_id, account_number, display_name, status) "
-                "VALUES (:i, :t, 'RO-2', 'Returning', 'CLOSED')"
+                "VALUES (:i, :t, 'RO-2', 'Returning', 'closed')"
             ),
             {"i": account, "t": tenant},
         )
@@ -452,7 +452,7 @@ def test_two_direct_reopens_of_one_closed_account_report_one_reopen(
     result = outcome["result"]
     assert isinstance(result, type(won))
     assert result.reopened is False
-    assert result.account.status.value == "PROSPECT"
+    assert result.account.status.value == "new"
 
 
 def test_ensure_reuses_an_account_a_direct_reopen_activated_first(
@@ -465,14 +465,15 @@ def test_ensure_reuses_an_account_a_direct_reopen_activated_first(
     account = _ensure(setup, tenant, number="RO-3").account.id
     setup.commit()
     setup.close()
-    with admin.begin() as connection:
-        connection.execute(
-            text(
-                "UPDATE mod_customers.customer_accounts SET status = 'CLOSED' "
-                "WHERE id = :i"
-            ),
-            {"i": account},
-        )
+    closing = _session(app, tenant)
+    service.transition_account(
+        closing,
+        scope=TenantScope(tenant),
+        account_id=account,
+        target=AccountStatus.CLOSED,
+    )
+    closing.commit()
+    closing.close()
     direct = _session(app, tenant)
     won = reopen_account(
         direct,
@@ -531,4 +532,4 @@ def test_a_concurrent_transition_never_overwrites_a_committed_close(
             text("SELECT status FROM mod_customers.customer_accounts WHERE id = :i"),
             {"i": account},
         ).scalar_one()
-    assert status == "CLOSED"
+    assert status == "closed"

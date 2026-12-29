@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-connector-freeradius"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "FreeRADIUS SQL projection, observation polling and CoA connector"
 authors = ["DotMac"]
 readme = "README.md"

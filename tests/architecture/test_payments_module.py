@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import inspect
 from pathlib import Path
 
@@ -10,15 +11,42 @@ from dotmac_kernel.namespaces import (
     MIGRATION_OWNER_LEDGER,
     PAYMENTS_MIGRATION_OWNER,
 )
-from dotmac_payments import models, service
+from dotmac_payments import PROVIDER_MONEY_TABLES_OF_PAYMENTS, models, service
 from dotmac_payments.manifest import module
+from sqlalchemy import text
 
 ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = ROOT / "migrations/versions/pm_0001_payment_intents.py"
 MERCHANT_MIGRATION = ROOT / "migrations/versions/pm_0005_merchant_context.py"
 CASH_MIGRATION = ROOT / "migrations/versions/pm_0006_cash_qualification.py"
 REFUND_MIGRATION = ROOT / "migrations/versions/pm_0007_refund_outcomes.py"
+PAYOUT_MIGRATION = ROOT / "migrations/versions/pm_0008_provider_payouts.py"
+REPORT_MIGRATION = ROOT / "migrations/versions/pm_0009_provider_reports.py"
+ASK_MIGRATION = ROOT / "migrations/versions/pm_0010_payment_asks.py"
+REFERENCE_MIGRATION = ROOT / "migrations/versions/pm_0009_references.py"
+SERVICE_TYPE_MIGRATION = ROOT / "migrations/versions/pm_0013_service_types.py"
+CHOICE_MIGRATION = ROOT / "migrations/versions/pm_0016_payment_choices.py"
+RETURN_MIGRATION = ROOT / "migrations/versions/pm_0021_provider_returns.py"
+ACCOUNT_MIGRATION = ROOT / "migrations/versions/pm_0022_one_merchant_account.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_the_upgrade_that_fills_old_reports_asks_only_for_the_company() -> None:
+    """A colon inside a word of the statement is not a parameter: the upgrade
+    stopped in every app that had a company (D-2085)."""
+    spec = importlib.util.spec_from_file_location("pm_0021", RETURN_MIGRATION)
+    assert spec is not None and spec.loader is not None
+    step = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(step)
+    assert set(text(step._FILL).compile().params) == {"t"}
+
+
+def test_the_comparison_says_it_reads_the_returns_and_their_reports() -> None:
+    assert {
+        "mod_payments.provider_returns",
+        "mod_payments.provider_report_answers",
+        "mod_payments.provider_reports",
+    } <= set(PROVIDER_MONEY_TABLES_OF_PAYMENTS)
 
 
 def test_manifest_and_tenant_plane_are_exact() -> None:
@@ -31,6 +59,8 @@ def test_manifest_and_tenant_plane_are_exact() -> None:
     ) == ("payments", "payments", "pm", "mod_payments")
     assert tuple(module.tables) == (
         "payment_intents",
+        "payment_references",
+        "payment_service_types",
         "payment_transfer_proofs",
         "payment_confirmations",
         "merchant_contexts",
@@ -38,6 +68,16 @@ def test_manifest_and_tenant_plane_are_exact() -> None:
         "provider_cash_qualifications",
         "refund_instructions",
         "payment_cash_outcomes",
+        "provider_payouts",
+        "provider_payout_lines",
+        "provider_reports",
+        "provider_returns",
+        "provider_report_answers",
+        "provider_accounts",
+        "provider_account_answers",
+        "provider_payment_ids",
+        "payment_asks",
+        "payment_choices",
     )
     assert module.platform_tables == ()
     for name in module.tables:
@@ -142,8 +182,13 @@ def test_root_migration_is_a_forced_rls_lineage_and_passes_the_gate() -> None:
     merchant_source = MERCHANT_MIGRATION.read_text(encoding="utf-8")
     cash_source = CASH_MIGRATION.read_text(encoding="utf-8")
     refund_source = REFUND_MIGRATION.read_text(encoding="utf-8")
+    payout_source = PAYOUT_MIGRATION.read_text(encoding="utf-8")
+    report_source = REPORT_MIGRATION.read_text(encoding="utf-8")
+    assert "FORCE ROW LEVEL SECURITY" in report_source
     creation_sources = {
         "payment_intents": source,
+        "payment_references": REFERENCE_MIGRATION.read_text(encoding="utf-8"),
+        "payment_service_types": SERVICE_TYPE_MIGRATION.read_text(encoding="utf-8"),
         "payment_transfer_proofs": source,
         "payment_confirmations": source,
         "merchant_contexts": merchant_source,
@@ -151,12 +196,29 @@ def test_root_migration_is_a_forced_rls_lineage_and_passes_the_gate() -> None:
         "provider_cash_qualifications": cash_source,
         "refund_instructions": refund_source,
         "payment_cash_outcomes": refund_source,
+        "provider_payouts": payout_source,
+        "provider_payout_lines": payout_source,
+        "provider_reports": report_source,
+        "payment_asks": ASK_MIGRATION.read_text(encoding="utf-8"),
+        "payment_choices": CHOICE_MIGRATION.read_text(encoding="utf-8"),
+        "provider_returns": RETURN_MIGRATION.read_text(encoding="utf-8"),
+        "provider_report_answers": RETURN_MIGRATION.read_text(encoding="utf-8"),
+        "provider_accounts": ACCOUNT_MIGRATION.read_text(encoding="utf-8"),
+        "provider_account_answers": ACCOUNT_MIGRATION.read_text(encoding="utf-8"),
+        "provider_payment_ids": ACCOUNT_MIGRATION.read_text(encoding="utf-8"),
     }
     assert set(creation_sources) == set(module.tables)
     for table, creation_source in creation_sources.items():
-        if table == "provider_cash_qualifications":
+        if table in (
+            "provider_cash_qualifications",
+            "provider_reports",
+            "payment_asks",
+        ):
             assert f'_TABLE = "{table}"' in creation_source
-            assert "op.create_table(\n        _TABLE," in creation_source
+            assert (
+                "op.create_table(\n        _TABLE," in creation_source
+                or f'op.create_table(\n        "{table}"' in creation_source
+            )
         else:
             assert f'op.create_table(\n        "{table}"' in creation_source
     assert "for table in _TENANT_TABLES:" in source
@@ -175,6 +237,13 @@ def test_root_migration_is_a_forced_rls_lineage_and_passes_the_gate() -> None:
             in migration_source
         )
         assert "mod_payments.{table} TO app_user" in migration_source
+
+    for statement in (
+        "ENABLE ROW LEVEL SECURITY",
+        "FORCE ROW LEVEL SECURITY",
+    ):
+        assert "ALTER TABLE {_SCHEMA}.{table} " + statement in payout_source
+    assert "GRANT SELECT, INSERT ON {_SCHEMA}.{table} TO app_user" in payout_source
 
     assert "for table in _TABLES:" in refund_source
     assert "ALTER TABLE {_SCHEMA}.{table} ENABLE ROW LEVEL SECURITY" in refund_source

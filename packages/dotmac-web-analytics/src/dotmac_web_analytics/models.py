@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel.audit_columns import audited
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
     Boolean,
+    Date,
     DateTime,
     ForeignKeyConstraint,
     Index,
@@ -42,6 +45,8 @@ class AnalyticsProperty(Base, TimestampMixin):
     )
 
     id: Mapped[UUID] = uuid_pk()
+    #: Retired from this day; empty while in use.
+    retired_on: Mapped[date | None] = mapped_column(Date(), nullable=True)
     tenant_id: Mapped[UUID] = _tenant_column()
     code: Mapped[str] = mapped_column(String(96), nullable=False)
     display_name: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -366,6 +371,7 @@ class VisitorProjectionRow(Base):
     )
 
 
+@audited(record=False, private=("session_digest",))
 class SessionProjectionRow(Base):
     __tablename__ = "session_projections"
     __table_args__ = (
@@ -374,7 +380,7 @@ class SessionProjectionRow(Base):
             "tenant_id",
             "generation_id",
             "property_id",
-            "session_key",
+            "session_digest",
             name="uq_session_projections_identity",
         ),
         schema_table_args(SCHEMA),
@@ -384,7 +390,7 @@ class SessionProjectionRow(Base):
     tenant_id: Mapped[UUID] = _tenant_column()
     generation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     property_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    session_key: Mapped[str] = mapped_column(String(71), nullable=False)
+    session_digest: Mapped[str] = mapped_column(String(71), nullable=False)
     visitor_digest: Mapped[str] = mapped_column(String(71), nullable=False)
     rule_code: Mapped[str] = mapped_column(String(96), nullable=False)
     rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -395,6 +401,7 @@ class SessionProjectionRow(Base):
     event_count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+@audited(record=False, private=("session_digest",))
 class SessionEventLink(Base):
     __tablename__ = "session_event_links"
     __table_args__ = (
@@ -413,7 +420,7 @@ class SessionEventLink(Base):
     generation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     property_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     observation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    session_key: Mapped[str] = mapped_column(String(71), nullable=False)
+    session_digest: Mapped[str] = mapped_column(String(71), nullable=False)
 
 
 class AggregateMetric(Base):
@@ -574,6 +581,204 @@ APPEND_ONLY_TABLES: tuple[str, ...] = (
     "privacy_deletion_evidence",
     "projection_drift_evidence",
 )
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        AggregateMetric,
+        "generation_id",
+        reference(
+            "Build",
+            why="The build of the worked-out figures this row belongs to.",
+        ),
+    ),
+    (
+        AggregateMetric,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the figure is of.",
+        ),
+    ),
+    (
+        AnalyticsProperty,
+        "active_generation_id",
+        reference(
+            "Build shown",
+            why="The build of the worked-out figures that reports read now.",
+        ),
+    ),
+    (
+        EventConflictEvidence,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the conflicting event was for.",
+        ),
+    ),
+    (
+        EventConflictEvidence,
+        "stream_id",
+        reference(
+            "Stream",
+            why="The stream the conflicting event came on.",
+        ),
+    ),
+    (
+        EventReplayTombstone,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the removed event was of.",
+        ),
+    ),
+    (
+        EventReplayTombstone,
+        "stream_id",
+        reference(
+            "Stream",
+            why="The stream the removed event came on.",
+        ),
+    ),
+    (
+        FunnelDefinitionRow,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the funnel is defined for.",
+        ),
+    ),
+    (
+        FunnelResultRow,
+        "generation_id",
+        reference(
+            "Build",
+            why="The build of the worked-out figures this row belongs to.",
+        ),
+    ),
+    (
+        FunnelResultRow,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the result is of.",
+        ),
+    ),
+    (
+        PrivacyDeletionEvidence,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the deletion was done for.",
+        ),
+    ),
+    (
+        PrivacyDeletionEvidence,
+        "generation_id",
+        reference(
+            "Build",
+            why="The build made after the deletion.",
+        ),
+    ),
+    (
+        ProjectionDriftEvidence,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property whose figures were checked.",
+        ),
+    ),
+    (
+        ProjectionDriftEvidence,
+        "generation_id",
+        reference(
+            "Build checked",
+            why="The build that was checked.",
+        ),
+    ),
+    (
+        ProjectionDriftEvidence,
+        "repaired_generation_id",
+        reference(
+            "Build made",
+            why="The build made to repair it, where one was.",
+        ),
+    ),
+    (
+        ProjectionGeneration,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the build is of.",
+        ),
+    ),
+    (
+        SessionEventLink,
+        "generation_id",
+        reference(
+            "Build",
+            why="The build of the worked-out figures this row belongs to.",
+        ),
+    ),
+    (
+        SessionEventLink,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property of the visit.",
+        ),
+    ),
+    (
+        SessionEventLink,
+        "observation_id",
+        reference(
+            "Event",
+            why="The received event that is part of the visit.",
+        ),
+    ),
+    (
+        SessionProjectionRow,
+        "generation_id",
+        reference(
+            "Build",
+            why="The build of the worked-out figures this row belongs to.",
+        ),
+    ),
+    (
+        SessionProjectionRow,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property of the visit.",
+        ),
+    ),
+    (
+        SessionizationRuleRow,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the rule is for.",
+        ),
+    ),
+    (
+        VisitorProjectionRow,
+        "generation_id",
+        reference(
+            "Build",
+            why="The build of the worked-out figures this row belongs to.",
+        ),
+    ),
+    (
+        VisitorProjectionRow,
+        "property_id",
+        reference(
+            "Web property",
+            why="The web property the visitor was seen on.",
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)
 
 __all__ = [
     "APPEND_ONLY_TABLES",

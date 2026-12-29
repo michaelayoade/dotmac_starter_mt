@@ -61,8 +61,9 @@ import ast
 import re
 from pathlib import Path
 
+import dotmac_ui
 from dotmac_kernel.templating import templates
-from jinja2 import nodes
+from jinja2 import Environment, nodes
 
 from app.assembly import assembly
 
@@ -168,13 +169,50 @@ def test_every_admin_or_auth_template_extends_a_layout_or_is_a_fragment() -> Non
     )
 
 
+def _neither_page_nor_fragment(sources: dict[str, str]) -> list[str]:
+    """Templates (by path under their root) that are a loose page.
+
+    A module may ship the facet shell itself (the staff workspace does): a whole
+    document that other templates extend. It has nothing to extend, so the rule
+    as first written named the shell it is about.
+    """
+    extended = {
+        name
+        for source in sources.values()
+        for name in re.findall(r"""{%-?\s*extends\s+["']([^"']+)["']""", source)
+    }
+    return sorted(
+        path
+        for path, source in sources.items()
+        if not Path(path).name.startswith("_")
+        and "{% extends" not in source
+        and not (
+            "<!doctype html>" in source.lower()
+            and any(name.split("/", 1)[-1] == path for name in extended)
+        )
+    )
+
+
+def test_only_a_whole_document_that_is_extended_counts_as_a_shell() -> None:
+    page = {"p.html": '{% extends "ns/shell.html" %}'}
+    shell = "<!doctype html><html></html>"
+    assert _neither_page_nor_fragment(page | {"shell.html": shell}) == []
+    assert _neither_page_nor_fragment(page | {"other.html": shell}) == ["other.html"]
+    loose = page | {"shell.html": "<div></div>"}
+    assert _neither_page_nor_fragment(loose) == ["shell.html"]
+
+
 def test_declared_surface_templates_are_full_pages_or_named_fragments() -> None:
     violations: list[str] = []
-    for path in _declared_surface_templates():
-        if path.name.startswith("_"):
-            continue
-        if "{% extends" not in path.read_text(encoding="utf-8"):
-            violations.append(str(path.relative_to(PROJECT_ROOT)))
+    for root in _surface_template_roots():
+        sources = {
+            path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+            for path in root.rglob("*.html")
+        }
+        violations += [
+            str((root / name).relative_to(PROJECT_ROOT))
+            for name in _neither_page_nor_fragment(sources)
+        ]
     assert not violations, (
         "Declared surface template(s) neither extend the facet shell nor use "
         "the `_` fragment prefix:\n" + "\n".join(violations)
@@ -189,6 +227,13 @@ _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _FORM = re.compile(r"<form\b(?P<open>[^>]*)>(?P<body>.*?)</form\s*>", re.I | re.S)
 _METHOD_POST = re.compile(r"""method\s*=\s*["']post["']""", re.IGNORECASE)
+# The shared `csrf_field` macro writes that hidden input. It counts only where
+# the template imports it from dotmac-ui; the planted case renders it.
+_SHARED_CSRF_IMPORT = re.compile(
+    r"""{%-?\s*from\s+["']dotmac_ui/components/form_fields\.html["']\s+import\b"""
+    r"""[^%]*\bcsrf_field\b"""
+)
+_SHARED_CSRF_CALL = re.compile(r"{{-?\s*csrf_field\(\s*csrf_token\b")
 _HIDDEN_CSRF = re.compile(
     r"<input\b(?=[^>]*\btype\s*=\s*['\"]hidden['\"])(?=[^>]*\bname\s*=\s*['\"]csrf_token['\"])[^>]*>",
     re.I | re.S,
@@ -212,6 +257,30 @@ def _strip_comments(text: str) -> str:
     return _HTML_COMMENT.sub(_blank_out, _JINJA_COMMENT.sub(_blank_out, text))
 
 
+def _carries_csrf(template: str, form_body: str) -> bool:
+    return bool(
+        _HIDDEN_CSRF.search(form_body)
+        or (
+            _SHARED_CSRF_IMPORT.search(template) and _SHARED_CSRF_CALL.search(form_body)
+        )
+    )
+
+
+def test_only_the_imported_shared_macro_counts_as_csrf_transport() -> None:
+    imported = '{% from "dotmac_ui/components/form_fields.html" import csrf_field %}'
+    call = "{{ csrf_field(csrf_token) }}"
+    assert _carries_csrf(imported, call)
+    assert not _carries_csrf("", call)
+    assert not _carries_csrf(imported, "{{ csrf_field(other) }}")
+    assert not _carries_csrf(imported, "<input name='q'>")
+    macro = Environment(autoescape=True).from_string(
+        (dotmac_ui.template_dir() / "dotmac_ui/components/form_fields.html").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert _HIDDEN_CSRF.search(str(macro.module.csrf_field("t")))
+
+
 def test_native_post_forms_carry_hidden_csrf_proof() -> None:
     violations: list[str] = []
     native_forms: list[str] = []
@@ -222,7 +291,7 @@ def test_native_post_forms_carry_hidden_csrf_proof() -> None:
                 continue
             label = str(path.relative_to(PROJECT_ROOT))
             native_forms.append(label)
-            if not _HIDDEN_CSRF.search(form.group("body")):
+            if not _carries_csrf(text, form.group("body")):
                 violations.append(label)
     assert native_forms, "native POST form CSRF scan is vacuous"
     assert not violations, (

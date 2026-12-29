@@ -1,0 +1,19 @@
+{command}
+  -----------------------------------------------------------------------------
+   Number              : 1
+   F/S/P               : 0/2/1
+   Ont SN              : 4857544300000001 (HWTC-00000001)
+   VendorID            : HWTC
+   Ont SoftwareVersion : V5R020C00S115
+   Ont EquipmentID     : EG8145V5
+   Ont autofind time   : 2024-01-01 10:00:00+00:00
+  -----------------------------------------------------------------------------
+   Number              : 2
+   F/S/P               : 0/2/1
+   Ont SN              : 4857544300000002 (HWTC-00000002)
+   VendorID            : HWTC
+   Ont SoftwareVersion : V5R020C00S115
+   Ont EquipmentID     : EG8145V5
+   Ont autofind time   : 2024-01-01 10:00:00+00:00
+
+lab-olt#

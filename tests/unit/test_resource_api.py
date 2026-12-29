@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 from dotmac_kernel.exceptions import BadRequestError, ForbiddenError
 from dotmac_kernel.machine_auth import MachinePrincipal
 from dotmac_kernel.resource_api import (
@@ -509,3 +510,25 @@ def test_non_postgres_horizon_only_is_the_explicit_opt_in(session: Session) -> N
     assert changes_page(session, DECL, principal=READER, now=NOW).fence == (
         "horizon_only_non_postgres"
     )
+
+
+def test_a_row_no_longer_sent_is_named_and_left_out_of_both_sides(
+    session: Session,
+) -> None:
+    a = add(session, T0)
+    b = add(session, T0 + timedelta(seconds=1))
+    declared = replace(
+        DECL,
+        rows_for=lambda db, who: Widget.id != b.id,
+        left_out=lambda db, who: sa.select(Widget.id).where(Widget.id == b.id),
+    )
+    found = summarize(
+        session,
+        declared,
+        principal=replace(READER, named=True),
+        window_from=T0,
+        window_to=NOW - timedelta(minutes=2),
+        now=NOW,
+    )
+    assert found.count == 1 and found.as_dict()["left_out"] == [str(b.id)]
+    assert verify_period(found, [(a.id, 1), (b.id, 1)])

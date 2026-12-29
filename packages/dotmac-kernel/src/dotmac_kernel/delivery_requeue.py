@@ -36,6 +36,7 @@ Flush-only: the caller owns the transaction (`dotmac_kernel.db`).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -120,6 +121,23 @@ def _unknown_outcome_pending(db: Session, tenant_id: UUID, dispatch_id: UUID) ->
     return last_error is not None and last_error.startswith("terminal:")
 
 
+def outcome_is_unknown(db: Session, tenant_id: UUID, dispatch_id: UUID) -> bool:
+    """Whether a dead dispatch may already have arrived."""
+    return _unknown_outcome_pending(db, tenant_id, dispatch_id)
+
+
+def requeued_at(db: Session, tenant_id: UUID, dispatch_id: UUID) -> datetime | None:
+    """When a person or a job last sent this dispatch again, if ever."""
+    return db.execute(
+        select(func.max(AuditEvent.occurred_at)).where(
+            AuditEvent.tenant_id == tenant_id,
+            AuditEvent.entity_type == AUDIT_ENTITY_TYPE,
+            AuditEvent.entity_id == str(dispatch_id),
+            AuditEvent.action == AUDIT_ACTION_REQUEUED,
+        )
+    ).scalar_one_or_none()
+
+
 def requeue_dead_dispatch(
     db: Session,
     tenant_id: UUID,
@@ -169,6 +187,10 @@ def requeue_dead_dispatch(
         )
     if row.redacted_at is not None:
         raise RequeueRefused(f"dispatch {dispatch_id} bodies were redacted")
+    if row.secret_until is not None:  # settling it replaced the link
+        raise RequeueRefused(
+            f"dispatch {dispatch_id} held a one-time link: ask for a new one"
+        )
 
     # K-2: a final (non-failed) receipt means the provider already took it.
     final = db.execute(
@@ -182,8 +204,7 @@ def requeue_dead_dispatch(
     ).scalar_one()
     if final:
         raise RequeueRefused(
-            f"dispatch {dispatch_id} already has a final receipt; it would only "
-            "replay"
+            f"dispatch {dispatch_id} already has a final receipt; it would only replay"
         )
 
     # An unknown provider outcome (K-8): the message may already have been
@@ -244,5 +265,7 @@ __all__ = [
     "MAX_REASON_LENGTH",
     "RequeueRefused",
     "RequeueResult",
+    "outcome_is_unknown",
+    "requeued_at",
     "requeue_dead_dispatch",
 ]
