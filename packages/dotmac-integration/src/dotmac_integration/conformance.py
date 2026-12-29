@@ -660,7 +660,7 @@ def fake_registry(
     points: list[Any] = [
         _StaticEntryPoint(name=p.manifest.connector_key, plugin=p) for p in chosen
     ]
-    return discover(points=points)
+    return discover(points=points, strict=True)
 
 
 def assert_connector_conforms(manifest: ConnectorManifest) -> None:

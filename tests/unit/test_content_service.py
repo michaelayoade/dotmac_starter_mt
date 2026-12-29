@@ -17,6 +17,7 @@ from dotmac_content import (
     CreateContentPlan,
     CreateContentVariant,
     NotFound,
+    TransitionError,
     UpdateContentItem,
     UpdateContentPlan,
     attach_item_creative,
@@ -108,6 +109,19 @@ def test_plan_crud_filters_counts_and_transitions_inside_the_tenant(
     with pytest.raises(NotFound):
         get_content_plan(db, scope=TenantScope(TENANT_B), plan_id=plan.id)
 
+    with pytest.raises(TransitionError, match="actions"):
+        update_content_plan(
+            db,
+            scope=TenantScope(TENANT_A),
+            plan_id=plan.id,
+            command=UpdateContentPlan(
+                name="Launch revised",
+                description=None,
+                status=ContentPlanStatus.ACTIVE,
+                starts_on=date(2026, 9, 2),
+                ends_on=date(2026, 10, 1),
+            ),
+        )
     updated = update_content_plan(
         db,
         scope=TenantScope(TENANT_A),
@@ -115,14 +129,14 @@ def test_plan_crud_filters_counts_and_transitions_inside_the_tenant(
         command=UpdateContentPlan(
             name="Launch revised",
             description=None,
-            status=ContentPlanStatus.ACTIVE,
+            status=ContentPlanStatus.DRAFT,
             starts_on=date(2026, 9, 2),
             ends_on=date(2026, 10, 1),
         ),
     )
     assert updated.name == "Launch revised"
     assert updated.description is None
-    assert updated.status == ContentPlanStatus.ACTIVE
+    assert updated.status == ContentPlanStatus.DRAFT
 
 
 def test_plan_update_refuses_an_inverted_date_range(db: Session) -> None:
@@ -159,6 +173,18 @@ def test_item_crud_is_editorial_and_cannot_reference_another_tenants_plan(
     with pytest.raises(NotFound, match="plan"):
         _item(db, foreign_plan.id)
 
+    with pytest.raises(TransitionError, match="actions"):
+        update_content_item(
+            db,
+            scope=TenantScope(TENANT_A),
+            item_id=item.id,
+            command=UpdateContentItem(
+                title="Ready copy",
+                body="Reviewed canonical copy",
+                state=ContentItemState.READY,
+                planned_for=NOW,
+            ),
+        )
     updated = update_content_item(
         db,
         scope=TenantScope(TENANT_A),
@@ -166,11 +192,11 @@ def test_item_crud_is_editorial_and_cannot_reference_another_tenants_plan(
         command=UpdateContentItem(
             title="Ready copy",
             body="Reviewed canonical copy",
-            state=ContentItemState.READY,
+            state=ContentItemState.DRAFT,
             planned_for=NOW,
         ),
     )
-    assert updated.state == ContentItemState.READY
+    assert updated.state == ContentItemState.DRAFT
     assert updated.body == "Reviewed canonical copy"
 
 

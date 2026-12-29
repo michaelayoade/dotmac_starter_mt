@@ -219,3 +219,33 @@ an independently blocked product or its own explicit owner decision.
 **Build the export half at the same time.** Symmetry is not evidence. The audit
 found no export owner worth porting and one real export defect that a shared
 module would not fix.
+
+## Amendment 2026-12-24: one declaration, two modes, repeats and cancelling
+
+**Decision owner:** Michael. The text above records the decision as it was taken
+on 2026-08-13; where it differs from this amendment, the amendment governs.
+
+1. **One declaration per kind replaces the two ports of § 1.** The owning module
+   states the right, fields, grouping, checks, writer, record identity, locks and
+   whether good rows are permitted, and contributes it through the Kernel's
+   extension point. Imports owns the run; the module still owns the meaning. The
+   structural property of § 2 is kept: a trial is handed a view of the kind that
+   has no writer and no locks.
+2. **The engine checks authority itself.** Right, kind, tenant and run ownership
+   are checked at every entry point, workers included.
+3. **Two modes, fixed before the trial.** All-or-nothing is one transaction and
+   one savepoint, unpartitioned, with a row limit that is a setting. Money
+   imports are always all-or-nothing, which a kind states by not permitting good
+   rows. Good rows saves record by record in groups or partitions.
+4. **Repeats.** The same content, kind, destination and sheet cannot be applied
+   twice at once. A file imported before is a warning, not a refusal. A record
+   already there is never made again; an uncertain identity is an error.
+5. **Cancelling.** Possible while checking or waiting, and between groups of a
+   good-rows run. Not once an all-or-nothing apply has started.
+6. **Two more terminal states**, `cancelled` and `completed_with_errors`.
+7. **No run stays unfinished with nobody able to end it.** The starter's lost
+   right ends the run. The application stores the background job's id on the
+   run, and a job runner that has given up ends it with that id, without any
+   person's right. No page or API may do so.
+8. **A trial saves only its outcomes, and a kind's code cannot end the engine's
+   transaction.** A refused record leaves nothing behind.

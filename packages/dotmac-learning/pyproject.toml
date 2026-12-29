@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-learning"
-version = "0.1.0a6"
+version = "0.1.0a6+dev"
 description = "Reusable tenant learning results, progress, completion and certificates"
 authors = ["DotMac"]
 readme = "README.md"
@@ -17,9 +17,18 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 # Published tenant-audit prerequisite; hosted floor qualification is required.
-dotmac-kernel = ">=0.1.0a106"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
 pydantic = "^2.9"
+# Only the link ``people_learning`` needs it.
+dotmac-people = { version = ">=0.1.0a3", optional = true }
+# Only the link ``learning_bin`` needs these.
+dotmac-files = { version = ">=0.1.0a8", optional = true }
+dotmac-records = { version = ">=0.1.0a1", optional = true }
+
+[tool.poetry.extras]
+people_learning = ["dotmac-people"]
+learning_bin = ["dotmac-files", "dotmac-records"]
 
 [build-system]
 requires = ["poetry-core"]

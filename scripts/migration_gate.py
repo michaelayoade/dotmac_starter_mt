@@ -20,8 +20,10 @@ Exit codes: 0 = composable, 1 = violations (printed), 2 = bad invocation.
 
 from __future__ import annotations
 
+import ast
 import os
 import sys
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +47,7 @@ from dotmac_kernel.migrations.gate import (  # noqa: E402
     run_gate,
     version_locations_from_ini,
 )
+from dotmac_kernel.modules import ModuleManifest  # noqa: E402
 
 # Gate the SAME composition the app boots — `app.assembly`'s spec, not
 # `load_manifests(FEATURE_MODULES)`. That earlier spelling covered the
@@ -60,6 +63,64 @@ from app.assembly import assembly  # noqa: E402
 # run without it would report every requirement as unbound and check nothing
 # useful. Same source `alembic/env.py` installs at runtime.
 from app.migration_bindings import ASSEMBLY_PREREQUISITE_BINDINGS  # noqa: E402
+
+
+def _branch_labels(locations: Iterable[Path]) -> set[str]:
+    labels: set[str] = set()
+    for location in locations:
+        for path in Path(location).glob("*.py"):
+            for node in ast.parse(path.read_text("utf-8")).body:
+                if isinstance(node, ast.Assign) and any(
+                    getattr(target, "id", None) == "branch_labels"
+                    for target in node.targets
+                ):
+                    value = ast.literal_eval(node.value)
+                    labels.update([value] if isinstance(value, str) else value or ())
+    return labels
+
+
+def _planes(manifest, selections) -> set[str]:
+    for selection in selections:
+        if selection.module == manifest.code:
+            return {plane.value for plane in selection.planes}
+    declared = (("tenant", manifest.tables), ("platform", manifest.platform_tables))
+    return {name for name, tables in declared if tables}
+
+
+def dependency_migration_violations(
+    modules: Sequence, locations: Iterable[Path], module_planes: Iterable = ()
+) -> list[str]:
+    """Every dependency of an installed module migrates here, on the same planes.
+
+    A module's ``dependencies`` are only useful if the lower module's tables
+    exist: its lineage must be composed, and a tenant-side module cannot rest
+    on one installed only on the platform side (ADR-0024 section 16).
+    """
+    modules = [m for m in modules if isinstance(m, ModuleManifest)]
+    installed = {m.code: m for m in modules}
+    labels = _branch_labels(locations)
+    selections = tuple(module_planes)
+    found: list[str] = []
+    for upper in modules:
+        for code in upper.dependencies:
+            lower = installed.get(code)
+            if lower is None:
+                found.append(f"{upper.code} depends on {code}, which is not installed")
+                continue
+            if not lower.migration_branch:
+                continue
+            if lower.migration_branch not in labels:
+                found.append(
+                    f"{upper.code} depends on {code}, whose migrations "
+                    "are not composed"
+                )
+            missing = _planes(upper, selections) - _planes(lower, selections)
+            if missing:
+                found.append(
+                    f"{upper.code} depends on {code}, which is not installed on "
+                    f"the {', '.join(sorted(missing))} plane"
+                )
+    return found
 
 
 def main() -> int:
@@ -78,7 +139,12 @@ def main() -> int:
         module_planes=assembly.module_planes,
     )
     print(report.render())
-    return 0 if report.ok else 1
+    dependencies = dependency_migration_violations(
+        assembly.modules, locations, assembly.module_planes
+    )
+    for violation in dependencies:
+        print(f"module dependency: {violation}", file=sys.stderr)
+    return 0 if report.ok and not dependencies else 1
 
 
 if __name__ == "__main__":

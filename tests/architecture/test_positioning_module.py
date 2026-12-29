@@ -343,6 +343,7 @@ def test_positioning_lineage_passes_the_composed_migration_gate() -> None:
     assert report.ok, report.render()
     assert report.attribution["po_0001_positioning"]["owner"] == "positioning"
     assert report.attribution["po_0002_observation_holds"]["owner"] == "positioning"
+    assert report.attribution["po_0003_hold_releases"]["owner"] == "positioning"
 
 
 def test_observation_holds_are_neutral_restricting_and_ref_only() -> None:

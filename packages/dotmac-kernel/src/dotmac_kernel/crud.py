@@ -17,11 +17,27 @@ from collections.abc import Mapping
 from typing import Any, Generic, TypeVar, cast
 from uuid import UUID
 
-from dotmac_kernel.exceptions import NotFoundError
+from dotmac_kernel.exceptions import ConflictError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
 TModel = TypeVar("TModel")
+
+
+def _refuse_hard_delete(db: Any, entity: Any) -> None:
+    from sqlalchemy import select
+
+    from dotmac_kernel._in_use import STILL_USED, used_by
+    from dotmac_kernel.write_rules import kept_because
+
+    table = type(entity).__table__
+    if why := kept_because(table):
+        raise ConflictError(f"This record is never removed: {why}.", code="kept")
+    # held until the delete, so nothing is added to it in between
+    db.execute(select(table.c.id).where(table.c.id == entity.id).with_for_update())
+    if used_by(db, getattr(entity, "tenant_id", None), {table: [entity.id]}):
+        # nobody is named here, so nothing is named: one sentence for every reason
+        raise ConflictError(STILL_USED, code="used")
 
 
 class CRUDManager(Generic[TModel]):
@@ -132,6 +148,10 @@ class CRUDManager(Generic[TModel]):
     def delete(cls, db, entity_id: str, *, commit: bool = True):
         """Delete an entity (soft or hard delete based on configuration).
 
+        A hard delete is refused for a record that is never removed, and while
+        a row outside its one-to-one parts points at it: the database would
+        otherwise remove or empty that row unasked.
+
         Args:
             db: Database session.
             entity_id: ID of the entity to delete.
@@ -140,8 +160,11 @@ class CRUDManager(Generic[TModel]):
 
         Raises:
             NotFoundError: If entity not found.
+            ConflictError: If a hard delete is refused.
         """
         entity = cls._get_or_404(db, entity_id)
+        if not cls.soft_delete_field:
+            _refuse_hard_delete(db, entity)
         if cls.soft_delete_field:
             setattr(entity, cls.soft_delete_field, cls.soft_delete_value)
         else:

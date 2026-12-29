@@ -60,6 +60,7 @@ from typing import Final
 from uuid import UUID
 
 from dotmac_kernel.cache import CacheStore, PlatformScope, Scope, TenantScope, cache_key
+from dotmac_kernel.display import default_display
 
 # The scopes a flag may be overridden at. `deployment` is the platform-wide
 # value; `tenant` is one tenant's. Named as strings on the spec because a
@@ -156,9 +157,9 @@ class FeatureFlagSpec:
 def _today() -> date:
     """Indirection so the expiry test can pin a date without freezing time
     globally."""
-    from datetime import UTC, datetime
+    from datetime import datetime
 
-    return datetime.now(UTC).date()
+    return datetime.now(default_display().timezone).date()
 
 
 def _matches(value: object, value_type: type) -> bool:

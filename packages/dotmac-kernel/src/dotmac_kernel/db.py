@@ -10,8 +10,23 @@ tenant identity. This module is the reference assembly exercising that seam
 first — if the starter cannot be expressed as one instance of the runtime, no
 adopting product can be either.
 
+**Two forms, decided once at import (kernel a113).** With no strict binding
+sealed this module is exactly what it always was and what the rest of this
+docstring describes. If a strict `bind_database_runtime(required=True)` already
+claimed the process, importing it builds no engine, claims nothing, and serves
+ONLY `conflict_savepoint` (the same object as
+`dotmac_kernel.transactions.conflict_savepoint`); every other public name
+raises the strict-binding refusal when asked for, by attribute, `from` import
+or star import. That weakens one thing, with two consequences: a bare
+`import dotmac_kernel.db` in a strict app no longer raises, so a mistaken use
+such as `kdb.engine` inside a function is found when it first runs, not when
+the file is imported; and `"dotmac_kernel.db" in sys.modules` no longer proves
+that no engine exists (check that `engine`/`runtime` are refused). A strict app
+still can never build or obtain the kernel's engines. See ADR-0066.
+
 **Still eager, deliberately.** The engines are built at module scope, so
-importing this module requires a parseable `DATABASE_URL`. That is the contract
+importing this module (with no strict binding) requires a
+parseable `DATABASE_URL`. That is the contract
 two architecture guards assert on purpose
 (`test_kernel_imports_without_a_database.py`,
 `test_packages_import_without_a_database.py`): a module reachable from the
@@ -47,16 +62,12 @@ before any `after_begin` GUC hook) and for how to compose either with
 
 from __future__ import annotations
 
-from collections.abc import Generator
-
-from fastapi import Request
-from sqlalchemy.orm import Session
+from typing import TYPE_CHECKING
 
 from dotmac_kernel._transactions import conflict_savepoint
-from dotmac_kernel.config import settings
 from dotmac_kernel.session_runtime import (
-    DatabaseRuntime,
     _claim_reference_runtime_import,
+    _refuse_reference_runtime,
 )
 
 __all__ = [
@@ -76,6 +87,32 @@ __all__ = [
     "tenant_session_by_slug",
 ]
 
+#: Every name the reference form defines that the strict form must NOT serve:
+#: the public names except `conflict_savepoint`, plus the two session factories
+#: the reference form also binds. `tests/architecture/
+#: test_kernel_db_strict_savepoint.py` pins this set against the names the
+#: reference branch below really assigns, so a name added there cannot be
+#: silently served (or silently missing) in the strict form.
+_REFERENCE_ONLY_NAMES = frozenset(
+    (set(__all__) - {"conflict_savepoint"}) | {"SessionLocal", "PlatformSessionLocal"}
+)
+
+#: The names the reference branch IMPORTS (not refused: they raise
+#: `AttributeError` like any unknown name), listed so a reload in the strict
+#: form removes them too. `settings` holds the database address.
+_REFERENCE_IMPORTED_NAMES = frozenset(
+    (
+        "Generator",
+        "HTTPConnection",
+        "Request",
+        "Session",
+        "settings",
+        "DatabaseRuntime",
+        "serve_platform_request_session",
+        "serve_request_session",
+    )
+)
+
 # The reference-runtime half of `session_runtime`'s atomic claim
 # (`bind_database_runtime` is the other half). A boolean read-then-act here
 # would leave a TOCTOU window against a strict bind racing to seal at the
@@ -83,67 +120,121 @@ __all__ = [
 # defeats two independent checks. This call and a strict
 # `bind_database_runtime` contend for the SAME lock, so whichever runs first
 # atomically wins and the other refuses; there is no gap between deciding
-# and recording. Checked BEFORE `create_engine` runs (inside
-# `DatabaseRuntime.from_urls`) — a refusal that raised only after already
-# opening a connection pool would have already done the thing a strict
-# binding exists to rule out.
-_claim_reference_runtime_import()
+# and recording. Decided BEFORE anything below touches `create_engine`
+# (inside `DatabaseRuntime.from_urls`) — a refusal that raised only after
+# already opening a connection pool would have already done the thing a
+# strict binding exists to rule out.
+#
+# True: no strict binding was sealed, the slot is now claimed, and the
+# reference form below runs exactly as it always did. False: a strict binding
+# won, nothing is claimed, the `else` branch runs, and this module can never
+# hand out an engine (the decision is made once and is not revisited; strict
+# binding is monotonic, and a strict bind after a True claim still refuses).
+if _claim_reference_runtime_import():
+    from collections.abc import Generator
 
-#: The reference assembly's instance. Public so a consumer that already depends
-#: on this module's configuration can pass the runtime where one is wanted,
-#: rather than re-deriving engines from the same environment a second time.
-#:
-#: `legacy_tenant_settings` is empty here and must stay empty: the starter has
-#: no pre-lineage tables, so it has nothing to be compatible WITH. The field
-#: exists for products mid-migration (see the runtime's module docstring).
-runtime = DatabaseRuntime.from_urls(
-    database_url=settings.database_url,
-    platform_database_url=settings.platform_database_url or settings.database_url,
-)
+    from fastapi import Request
+    from fastapi.requests import HTTPConnection
+    from sqlalchemy.orm import Session
 
-# Bound once, so each name is a single stable object for the life of the
-# process. FastAPI keys `dependency_overrides` on dependency identity, and
-# three unit tests monkeypatch these very attributes, so re-deriving them per
-# access would quietly break both.
-engine = runtime.engine
-platform_engine = runtime.platform_engine
-SessionLocal = runtime.session_factory
-PlatformSessionLocal = runtime.platform_session_factory
+    from dotmac_kernel.config import settings
+    from dotmac_kernel.request_sessions import (
+        serve_platform_request_session,
+        serve_request_session,
+    )
+    from dotmac_kernel.session_runtime import DatabaseRuntime
 
-set_tenant = runtime.set_tenant
-tenant_scope = runtime.tenant_scope
-platform_session = runtime.platform_session
-tenant_session = runtime.tenant_session
-tenant_session_by_slug = runtime.tenant_session_by_slug
-resolver_session = runtime.resolver_session
-readonly_session = runtime.readonly_session
-serializable_session = runtime.serializable_session
+    #: The reference assembly's instance. Public so a consumer that already
+    #: depends on this module's configuration can pass the runtime where one is
+    #: wanted, rather than re-deriving engines from the same environment a
+    #: second time.
+    #:
+    #: `legacy_tenant_settings` is empty here and must stay empty: the starter
+    #: has no pre-lineage tables, so it has nothing to be compatible WITH. The
+    #: field exists for products mid-migration (see the runtime's module
+    #: docstring).
+    runtime = DatabaseRuntime.from_urls(
+        database_url=settings.database_url,
+        platform_database_url=settings.platform_database_url or settings.database_url,
+    )
 
+    # Bound once, so each name is a single stable object for the life of the
+    # process. FastAPI keys `dependency_overrides` on dependency identity, and
+    # three unit tests monkeypatch these very attributes, so re-deriving them
+    # per access would quietly break both.
+    engine = runtime.engine
+    platform_engine = runtime.platform_engine
+    SessionLocal = runtime.session_factory
+    PlatformSessionLocal = runtime.platform_session_factory
 
-def get_db(request: Request) -> Generator[Session, None, None]:
-    """Per-request DB session with tenant context applied for RLS.
+    set_tenant = runtime.set_tenant
+    tenant_scope = runtime.tenant_scope
+    platform_session = runtime.platform_session
+    tenant_session = runtime.tenant_session
+    tenant_session_by_slug = runtime.tenant_session_by_slug
+    resolver_session = runtime.resolver_session
+    readonly_session = runtime.readonly_session
+    serializable_session = runtime.serializable_session
 
-    The web adapter over `runtime.request_session`, and the reason the runtime
-    itself takes a tenant id rather than a request: reading tenancy off request
-    state — and carrying the `Request` annotation FastAPI needs in order to
-    inject one — is a framework concern, while the transaction boundary is not.
-    A product with its own request pipeline writes its own four lines here and
-    inherits everything below them.
+    def get_db(request: Request) -> Generator[Session, None, None]:
+        """Per-request DB session with tenant context applied for RLS.
 
-    If `request.state.tenant` is None (platform-level routes) no tenant context
-    is set, and RLS fails closed (zero rows) on any tenant-scoped table.
-    Platform code uses `get_platform_db`, which has explicit grants rather than
-    the migration/admin role.
-    """
-    tenant = getattr(request.state, "tenant", None)
-    yield from runtime.request_session(None if tenant is None else tenant.id)
+        The web adapter over `runtime.request_session`, and the reason the
+        runtime itself takes a tenant id rather than a request: reading
+        tenancy off request state — and carrying the `Request` annotation
+        FastAPI needs in order to inject one — is a framework concern, while
+        the transaction boundary is not. A product with its own request
+        pipeline writes its own four lines here and inherits everything below
+        them.
 
+        If `request.state.tenant` is None (platform-level routes) no tenant
+        context is set, and RLS fails closed (zero rows) on any tenant-scoped
+        table. Platform code uses `get_platform_db`, which has explicit grants
+        rather than the migration/admin role.
+        """
+        tenant = getattr(request.state, "tenant", None)
+        yield from serve_request_session(
+            request, runtime, None if tenant is None else tenant.id
+        )
 
-def get_platform_db() -> Generator[Session, None, None]:
-    """Online platform API DB session.
+    def get_platform_db(
+        connection: HTTPConnection = None,  # type: ignore[assignment]
+    ) -> Generator[Session, None, None]:
+        """Online platform API DB session.
 
-    Uses `PLATFORM_DATABASE_URL` (the `platform_api` role) when set, else
-    `DATABASE_URL` for local development. That role must not have BYPASSRLS;
-    migrations and offline maintenance use `MIGRATION_DATABASE_URL` separately.
-    """
-    yield from runtime.platform_request_session()
+        Uses `PLATFORM_DATABASE_URL` (the `platform_api` role) when set, else
+        `DATABASE_URL` for local development. That role must not have
+        BYPASSRLS; migrations and offline maintenance use
+        `MIGRATION_DATABASE_URL` separately.
+        """
+        yield from serve_platform_request_session(connection, runtime)
+
+else:
+    # STRICT FORM. A strict binding owns this process's database; this module
+    # builds no engine, claims nothing and imports no configuration. Fail
+    # closed on a reload: `importlib.reload` re-runs this file in the OLD
+    # module namespace, so everything an earlier (reference) execution bound
+    # there -- the refused names AND the names it imported, `settings` and
+    # `DatabaseRuntime` included -- is removed rather than left reachable.
+    for _stale in _REFERENCE_ONLY_NAMES | _REFERENCE_IMPORTED_NAMES:
+        globals().pop(_stale, None)
+    del _stale
+
+    # Hidden from type checkers: a module-level `__getattr__` would make mypy
+    # accept ANY name from this module (a typo would type-check as `object`).
+    if not TYPE_CHECKING:
+
+        def __getattr__(name: str) -> object:
+            """Refuse every reference-runtime name; serve nothing else.
+
+            Only called for names NOT in the module namespace, so
+            `conflict_savepoint` (bound above) never reaches it. Dunder names
+            raise `AttributeError` -- the import system and `inspect`/`copy`
+            probe them (Python itself asks for `__path__`) and expect that.
+            Names this module never defined in either form also raise
+            `AttributeError`, so `hasattr` on an unrelated name keeps its
+            meaning. The message carries only the requested name, never a DSN.
+            """
+            if name in _REFERENCE_ONLY_NAMES:
+                _refuse_reference_runtime(name)
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

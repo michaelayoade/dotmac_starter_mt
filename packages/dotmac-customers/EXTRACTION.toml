@@ -30,10 +30,10 @@ contract_consumers = []
 candidate_consumers = ["dotmac_sub"]
 composition_boundary = "An adopting application pins the package, composes the cu lineage in its own database, owns sessions and authorization, and maps its Party identifiers through the typed reference seam. The module imports only dotmac-kernel."
 inventory_evidence = ["docs/inventories/isp-essential-domain-sources.md"]
-first_cutover = "Sub remains the sole writer until an authorized backfill, read-only shadow, reconciliation gate, and sealed writer cutover move customer account/profile authority to this module."
-shadow_and_drift = "Reconcile account number, lifecycle, display/profile fields, and Party-reference membership in both directions. Shadow reads never write either owner."
+first_cutover = "Sub remains the sole writer until an authorized backfill, a reconciliation against the migrated records, and a sealed writer cutover move customer account/profile authority to this module."
+shadow_and_drift = "Reconcile account number, lifecycle, display/profile fields, and Party-reference membership in both directions against the migrated records. Reconciliation reads never write either owner."
 local_copy_retirement = "After cutover, a two-directional ratchet reduces Sub customer account/profile writers and fallback readers to zero; Party identity and reachability remain with their existing owners."
-next_action = "Compose exact releases in Sub, implement the versioned backfill/shadow adapter, and request cutover only after drift is zero."
+next_action = "Compose the staff screens in the Sub v2 application, run the versioned backfill and reconciliation, and request cutover only after drift is zero."
 [[product_writers]]
 product = "dotmac_erp"
 writer_state = "inventory_only"

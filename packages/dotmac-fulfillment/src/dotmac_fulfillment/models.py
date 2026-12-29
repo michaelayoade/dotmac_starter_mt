@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -336,6 +338,76 @@ TENANT_MODELS = (
     FulfillmentCompensationReceipt,
 )
 
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    FulfillmentStep,
+    written_by=("dotmac_fulfillment.service:create_run",),
+    shown=False,
+)
+
+table_words.say(
+    FulfillmentOutcomeReceipt,
+    written_by=(
+        "dotmac_fulfillment.service:record_outcome",
+        "dotmac_fulfillment.service:record_reviewed_terminal_outcome",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    FulfillmentCompensationRequest,
+    written_by=("dotmac_fulfillment.service:request_compensation",),
+    shown=False,
+)
+
+table_words.say(
+    FulfillmentCompensationReceipt,
+    written_by=("dotmac_fulfillment.service:record_compensation_outcome",),
+    shown=False,
+)
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        FulfillmentCompensationRequest,
+        "run_id",
+        reference(
+            "Run",
+            why="The fulfillment run of the attempt being undone, copied for reading.",
+        ),
+    ),
+    (
+        FulfillmentCompensationRequest,
+        "step_id",
+        reference(
+            "Step",
+            why=(
+                "The fulfillment step of the attempt being undone, copied for "
+                "reading."
+            ),
+        ),
+    ),
+    (
+        FulfillmentOutcomeReceipt,
+        "run_id",
+        reference(
+            "Run",
+            why="The fulfillment run of the attempt answered, copied for reading.",
+        ),
+    ),
+    (
+        FulfillmentOutcomeReceipt,
+        "step_id",
+        reference(
+            "Step",
+            why="The fulfillment step of the attempt answered, copied for reading.",
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)
 
 __all__ = [
     "APPEND_ONLY_TABLES",

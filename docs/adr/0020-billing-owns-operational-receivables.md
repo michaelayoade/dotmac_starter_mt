@@ -657,3 +657,9 @@ product.
 
 **What this amendment does not do.** It builds no table, schema, route or
 connector, releases no package, changes no pin, and claims no adopter is live.
+
+## Note — 2026-12-22
+
+**Note, 2026-12-22 (ADR-0024 § 17).** In A3, "the independently deployed Integrator" reads "the integration module". Billing still hosts no provider transport. The text above is kept as written.
+
+**Note, 2026-12-29 (item 2 of the 2026-12-07 amendment, D-2253).** The roles Billing's consequences name, their keys and the words of the daily total's message are published in `dotmac-posting-contracts`, data only. Billing owns what they mean; Accounting reads them there, with or without Billing in the same application, and takes from a connection nothing else: a total that names another role, owner or word is kept whole and names it. The text above is kept as written.

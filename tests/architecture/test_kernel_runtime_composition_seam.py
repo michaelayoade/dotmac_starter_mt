@@ -33,8 +33,9 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
+
+from tests.tree_paths import isolated_python
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL_SOURCE = ROOT / "packages" / "dotmac-kernel" / "src"
@@ -73,7 +74,7 @@ def _run_probe(
         f"runpy.run_path({str(probe)!r}, run_name='__main__')"
     )
     return subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", program],
+        isolated_python(program),
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -188,7 +189,7 @@ def test_the_probe_genuinely_blocks_the_reference_runtime(tmp_path: Path) -> Non
         if key not in {"DATABASE_URL", "PLATFORM_DATABASE_URL", "PYTHONPATH"}
     }
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", program],
+        isolated_python(program),
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -253,7 +254,7 @@ def test_the_seam_bites_a_reintroduced_transitive_reach(tmp_path: Path) -> None:
         f"runpy.run_path({str(planted_probe)!r}, run_name='__main__')"
     )
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", program],
+        isolated_python(program),
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -309,7 +310,7 @@ def test_a_docstring_mention_of_the_reference_module_is_not_flagged(
         f"runpy.run_path({str(planted_probe)!r}, run_name='__main__')"
     )
     result = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", program],
+        isolated_python(program),
         cwd=tmp_path,
         env=env,
         capture_output=True,
@@ -387,9 +388,13 @@ def test_downgrading_an_already_required_binding_is_refused(tmp_path: Path) -> N
     ) in result.stdout
 
 
-def test_reference_import_after_a_strict_bind_is_refused(tmp_path: Path) -> None:
+def test_reference_import_after_a_strict_bind_serves_only_the_savepoint(
+    tmp_path: Path,
+) -> None:
     """Paired plant, ORDERING 2 of 2: a reference-runtime IMPORT arriving
-    AFTER a strict bind must refuse — before constructing any engine.
+    AFTER a strict bind builds no engine, serves only `conflict_savepoint`
+    and refuses every other name (kernel a113; it used to raise on the bare
+    import — ADR-0066).
 
     Ordering 1 of 2 is `test_one_eager_feature_import_defeats_a_strict_binding`
     below (an eager reference import arriving BEFORE a strict bind, so the
@@ -402,9 +407,9 @@ def test_reference_import_after_a_strict_bind_is_refused(tmp_path: Path) -> None
     result = _run_probe(tmp_path, argv=("after-strict-bind",))
     assert result.returncode == 0, result.stderr
     assert (
-        "PASS paired plant (reference-after-bind): dotmac_kernel.db refused "
-        "to import after a strict binding was already sealed, before "
-        "constructing any engine"
+        "PASS paired plant (reference-after-bind): dotmac_kernel.db imported "
+        "after a strict binding was sealed, served only conflict_savepoint, "
+        "refused every other name, and built no engine"
     ) in result.stdout
 
 
@@ -422,7 +427,7 @@ def test_real_assembly_strict_composition_leaves_the_reference_unloaded(
     rebinds it to a product runtime under `require_database_runtime=True`,
     calls the real `create_app`, THEN enters the ASGI lifespan (driving the
     real startup seed hook, `dotmac_settings_admin/seed.py
-    ::seed_platform_defaults`, which resolves `resolve_database_runtime()`
+    ::clear_stored_defaults`, which resolves `resolve_database_runtime()`
     rather than a deferred `dotmac_kernel.db` import) and verifies the
     seeded row landed in the PRODUCT runtime's own database — proving strict
     composition resolves through the bound runtime along more than the one
@@ -467,11 +472,11 @@ def test_real_assembly_strict_composition_leaves_the_reference_unloaded(
         # fixture-only problem specific to the lifespan's asyncio.to_thread
         # dispatch (this marker present, but the marker below missing) — see
         # main_real_assembly_strict()'s own comment for the full reasoning.
-        "PASS real assembly, strict, direct seed call: "
-        "seed_platform_defaults() called directly",
-        "PASS real assembly, strict, through seeding: the settings "
-        "feature's startup seed wrote into the PRODUCT runtime, and "
-        "dotmac_kernel.db was never requested through the whole lifespan",
+        "PASS real assembly, strict, direct clearing call: "
+        "clear_stored_defaults() called directly",
+        "PASS real assembly, strict, through the start: the settings start "
+        "hook removed its row in the PRODUCT runtime, and dotmac_kernel.db "
+        "was never requested through the whole lifespan",
     ):
         assert marker in result.stdout, (
             f"expected marker missing: {marker!r}\nstdout:\n{result.stdout}\n"

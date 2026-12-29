@@ -1,0 +1,23 @@
+{# Change history. Context: columns, rows, shorten, query, meta, filters, sources, own,
+   download. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/filter_form.html" import filter_form %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/pagination.html" import pagination %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+
+{% block admin_content %}
+{% call page_frame("Change history", actions=[{"label": "Download", "href": download}] if download else []) %}
+{{ filter_form(filters) }}
+{% call(row) data_table(columns, rows, query=query, base_url=surface_url('history_list'), label="Change history") %}
+  {% call data_cell("nowrap") %}<a href="{{ surface_url('history_entry', source=row.source, entry_id=row.id) }}">{{ row.when | local_datetime }}</a>{% if sources and row.source != own %} {{ status_badge(row.source, "neutral") }}{% endif %}{% endcall %}
+  {% call data_cell() %}{{ row.who }}{% endcall %}
+  {% call data_cell() %}{{ status_badge(row.action, "neutral") }}{% endcall %}
+  {% call data_cell() %}{{ row.record_type }}{% endcall %}
+  {% call data_cell() %}{{ row.record_id }}{% endcall %}
+  {% call data_cell() %}{{ shorten(row.changes) }}{% endcall %}
+{% endcall %}
+{{ pagination(meta, query, surface_url('history_list')) }}
+{% endcall %}
+{% endblock %}

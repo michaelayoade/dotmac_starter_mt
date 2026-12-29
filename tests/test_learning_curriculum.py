@@ -167,9 +167,13 @@ def test_authoring_always_bumps_and_delete_matches_course(curriculum_case):
                 db, tenant_id=tenant, course_id=other.id, chapter_id=first.id
             )
         assert db.get(Course, other.id).version == 1
-        delete_chapter(db, tenant_id=tenant, course_id=course.id, chapter_id=first.id)
-        assert db.get(Course, course.id).version == 4
-        assert db.scalar(select(Chapter).where(Chapter.id == first.id)) is None
+        # no recycle bin is composed here, so nothing is removed at all
+        with pytest.raises(CurriculumConflict, match="no recycle bin"):
+            delete_chapter(
+                db, tenant_id=tenant, course_id=course.id, chapter_id=first.id
+            )
+        assert db.get(Course, course.id).version == 3
+        assert db.scalar(select(Chapter).where(Chapter.id == first.id)) is not None
 
 
 def test_import_metadata_hash_idempotence_retains_removed_chapters(curriculum_case):
@@ -492,7 +496,12 @@ def test_mutations_preserve_caller_root_nested_identity_and_pending_work(
         )
         db.add(pending)
         for name in MUTATIONS:
-            _mutation(db, name, tenant, course, chapter)
+            if name == "delete_chapter":
+                # no recycle bin is composed here: refused, the boundary kept
+                with pytest.raises(CurriculumConflict, match="no recycle bin"):
+                    _mutation(db, name, tenant, course, chapter)
+            else:
+                _mutation(db, name, tenant, course, chapter)
             assert db.get_transaction() is root and root.is_active
             assert db.get_nested_transaction() is nested
             assert nested is None or nested.is_active

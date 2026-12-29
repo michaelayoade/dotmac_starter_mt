@@ -7,10 +7,10 @@ import inspect
 from pathlib import Path
 
 from dotmac_kernel.namespaces import MIGRATION_OWNER_LEDGER, USAGE_MIGRATION_OWNER
-from dotmac_usage import models, service
+from dotmac_usage import counting, models
 from dotmac_usage.manifest import module
 
-ROOT = Path(inspect.getfile(service)).parent
+ROOT = Path(inspect.getfile(counting)).parent
 MIGRATION = ROOT / "migrations/versions/us_0001_usage_facts.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,9 +24,12 @@ def test_manifest_and_secure_plane_are_exact() -> None:
         module.db_schema,
     ) == ("usage", "usage", "us", "mod_usage")
     assert tuple(module.tables) == (
-        "usage_observations",
-        "usage_corrections",
-        "usage_aggregates",
+        "usage_session_reports",
+        "usage_days",
+        "usage_day_corrections",
+        "usage_meters",
+        "usage_accepted_months",
+        "usage_feed_places",
     )
     assert tuple(module.platform_tables) == ()
     for name in module.tables:
@@ -85,6 +88,24 @@ def test_service_is_flush_only_and_package_independent() -> None:
     assert not offenders
 
 
+def _said(path: Path) -> str:
+    """A migration's source, with the statements it writes once for each table
+    of its ``_TABLES`` written out."""
+    source = path.read_text(encoding="utf-8")
+    if "ALTER TABLE {name} ENABLE ROW LEVEL SECURITY" not in source:
+        return source
+    tables = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(source).body
+        if isinstance(node, ast.Assign)
+        and any(getattr(target, "id", "") == "_TABLES" for target in node.targets)
+    )
+    return source + "".join(
+        source.replace("{name}", f"mod_usage.{table}").replace("{table}", table)
+        for table in tables
+    )
+
+
 def test_root_migration_declares_the_whole_forced_rls_plane() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
     assigned = {
@@ -98,12 +119,13 @@ def test_root_migration_declares_the_whole_forced_rls_plane() -> None:
     assert ast.literal_eval(assigned["down_revision"]) is None
     assert ast.literal_eval(assigned["branch_labels"]) == ("usage",)
     assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires)
+    said = "\n".join(_said(path) for path in MIGRATION.parent.glob("us_*.py"))
     for table in module.tables:
         qualified = f"mod_usage.{table}"
-        assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source
-        assert f"{qualified} FORCE ROW LEVEL SECURITY" in source
-        assert f"CREATE POLICY {table}_tenant_isolation" in source
-        assert f"ON {qualified} TO app_user" in source
+        assert f"{qualified} ENABLE ROW LEVEL SECURITY" in said
+        assert f"{qualified} FORCE ROW LEVEL SECURITY" in said
+        assert f"CREATE POLICY {table}_tenant_isolation" in said
+        assert f"ON {qualified} TO app_user" in said
 
 
 def test_lineage_passes_the_composed_migration_gate() -> None:

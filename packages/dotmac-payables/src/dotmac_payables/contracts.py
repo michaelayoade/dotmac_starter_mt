@@ -10,6 +10,7 @@ from typing import Protocol
 from uuid import UUID
 
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.exceptions import BadRequestError, ConflictError
 from dotmac_kernel.semantic_encoding import (
     ABSENT,
     digest_of,
@@ -48,6 +49,22 @@ class InvalidAmount(PayablesError):
 
 class InvalidTransition(PayablesError):
     pass
+
+
+class Refused(ConflictError, InvalidTransition):
+    """The state doesn't allow it, in words for the person."""
+
+
+class RefusedConflict(ConflictError, Conflict):
+    """What is already there, in words for the person."""
+
+
+class RefusedAmount(BadRequestError, InvalidAmount):
+    """What was given can't be, in words for the person."""
+
+    def __init__(self, *args: object, code: str | None = None) -> None:
+        super().__init__(*args)
+        self.code = code
 
 
 class InvoiceStatus(enum.StrEnum):
@@ -117,17 +134,28 @@ class PayableLineInput:
     posting_account_ref: str
     tax_amount: Decimal = Decimal("0")
     tax_account_ref: str | None = None
+    #: The tax code, and the part of the tax booked to the tax account (the rest
+    #: is cost). Unsaid: all of it goes to the tax account and no register.
+    tax_code_id: UUID | None = None
+    deductible_tax: Decimal | None = None
     dimension_refs: tuple[tuple[str, str], ...] = ()
+    order_id: UUID | None = None
+    order_line_id: UUID | None = None
+    receipt_id: UUID | None = None
 
     def validate(self) -> None:
         if self.quantity <= 0:
-            raise InvalidAmount("line quantity must be positive")
+            raise RefusedAmount("line quantity must be positive")
         if self.unit_price < 0 or self.tax_amount < 0:
-            raise InvalidAmount("line price and tax cannot be negative")
+            raise RefusedAmount("line price and tax cannot be negative")
         _required(self.description, "line description", 2000)
         _required(self.posting_account_ref, "posting account reference", 255)
         if self.tax_amount > 0 and not self.tax_account_ref:
-            raise InvalidAmount("a taxed line requires a tax account reference")
+            raise RefusedAmount("a taxed line requires a tax account reference")
+        if self.deductible_tax is not None and not (
+            0 <= self.deductible_tax <= self.tax_amount
+        ):
+            raise RefusedAmount("what may be deducted is part of the tax")
         codes: list[str] = []
         for code, value in self.dimension_refs:
             codes.append(_required(code, "dimension code", 40).upper())
@@ -158,6 +186,18 @@ class PayableLineInput:
                 (code.strip().upper(), value.strip())
                 for code, value in self.dimension_refs
             ),
+            # only when said, so earlier fingerprints keep their bytes
+            **{
+                name: str(value)
+                for name in (
+                    "order_id",
+                    "order_line_id",
+                    "receipt_id",
+                    "tax_code_id",
+                    "deductible_tax",
+                )
+                if (value := getattr(self, name)) is not None
+            },
         }
 
 
@@ -168,7 +208,7 @@ class ObligationSchedule:
 
     def payload(self) -> dict[str, str]:
         if self.amount <= 0:
-            raise InvalidAmount("payment obligation amount must be positive")
+            raise RefusedAmount("payment obligation amount must be positive")
         return {"due_date": self.due_date.isoformat(), "amount": str(self.amount)}
 
 
@@ -190,19 +230,19 @@ class CreateSupplierInvoice:
 
     def fingerprint_payload(self) -> dict[str, object]:
         if not self.lines:
-            raise InvalidAmount("supplier invoice requires at least one line")
+            raise RefusedAmount("supplier invoice requires at least one line")
         if not self.schedule:
-            raise InvalidAmount("supplier invoice requires a payment schedule")
+            raise RefusedAmount("supplier invoice requires a payment schedule")
         if self.exchange_rate <= 0:
-            raise InvalidAmount("exchange rate must be greater than zero")
+            raise RefusedAmount("exchange rate must be greater than zero")
         total = sum((line.total_amount for line in self.lines), Decimal("0"))
         if total <= 0:
-            raise InvalidAmount("standard supplier invoice total must be positive")
+            raise RefusedAmount("standard supplier invoice total must be positive")
         schedule_total = sum((item.amount for item in self.schedule), Decimal("0"))
         if schedule_total != total:
-            raise InvalidAmount("payment schedule must equal the invoice total")
+            raise RefusedAmount("payment schedule must equal the invoice total")
         if any(item.due_date < self.invoice_date for item in self.schedule):
-            raise InvalidAmount(
+            raise RefusedAmount(
                 "payment obligation due date cannot precede invoice date"
             )
         receipt_fingerprint = None
@@ -253,12 +293,12 @@ class CreateCreditNote:
 
     def fingerprint_payload(self) -> dict[str, object]:
         if not self.lines:
-            raise InvalidAmount("supplier credit note requires at least one line")
+            raise RefusedAmount("supplier credit note requires at least one line")
         if self.exchange_rate <= 0:
-            raise InvalidAmount("exchange rate must be greater than zero")
+            raise RefusedAmount("exchange rate must be greater than zero")
         total = sum((line.total_amount for line in self.lines), Decimal("0"))
         if total <= 0:
-            raise InvalidAmount("supplier credit note total must be positive")
+            raise RefusedAmount("supplier credit note total must be positive")
         return {
             "number": _required(self.number, "credit note number", 50).upper(),
             "supplier_ref": _required(self.supplier_ref, "supplier reference", 255),
@@ -302,7 +342,7 @@ class SettlementObservationInput:
 
     def fingerprint_payload(self) -> dict[str, object]:
         if self.amount <= 0:
-            raise InvalidAmount("settlement amount must be positive")
+            raise RefusedAmount("settlement amount must be positive")
         return {
             "obligation_id": str(self.obligation_id),
             "source_owner": _required(
@@ -490,7 +530,7 @@ class SupplierPaymentAllocationInput:
 
     def payload(self) -> dict[str, str]:
         if self.amount <= 0:
-            raise InvalidAmount("payment allocation amount must be positive")
+            raise RefusedAmount("payment allocation amount must be positive")
         _exact_money(self.amount, "payment allocation amount")
         return {"obligation_id": str(self.obligation_id), "amount": str(self.amount)}
 
@@ -506,7 +546,7 @@ class SupplierPaymentWithholdingInput:
 
     def payload(self) -> dict[str, object]:
         if self.amount <= 0:
-            raise InvalidAmount("withholding amount must be positive")
+            raise RefusedAmount("withholding amount must be positive")
         _exact_money(self.amount, "withholding amount")
         return {
             "account_ref": _required(
@@ -547,18 +587,18 @@ class CreateSupplierPayment:
 
     def fingerprint_payload(self) -> dict[str, object]:
         if not self.allocations:
-            raise InvalidAmount("supplier payment requires at least one allocation")
+            raise RefusedAmount("supplier payment requires at least one allocation")
         if self.exchange_rate <= 0:
-            raise InvalidAmount("exchange rate must be greater than zero")
+            raise RefusedAmount("exchange rate must be greater than zero")
         allocation_payloads = [item.payload() for item in self.allocations]
         withholding_payloads = [item.payload() for item in self.withholdings]
         obligation_ids = [item.obligation_id for item in self.allocations]
         if len(obligation_ids) != len(set(obligation_ids)):
-            raise InvalidAmount("an obligation may be allocated once per payment")
+            raise RefusedAmount("an obligation may be allocated once per payment")
         gross = sum((item.amount for item in self.allocations), Decimal("0"))
         withheld = sum((item.amount for item in self.withholdings), Decimal("0"))
         if withheld >= gross:
-            raise InvalidAmount("withholding must be less than the gross payment")
+            raise RefusedAmount("withholding must be less than the gross payment")
         return {
             "number": _required(self.number, "payment number", 50).upper(),
             "supplier_ref": _required(self.supplier_ref, "supplier reference", 255),
@@ -724,7 +764,7 @@ class HistoricalSettlement:
             ):
                 raise InvalidAmount("settlement money must be exact two-decimal")
         if self.applied_amount <= 0:
-            raise InvalidAmount("settlement amount must be positive")
+            raise RefusedAmount("settlement amount must be positive")
         if self.withholding_amount < 0 or self.withholding_amount > self.applied_amount:
             raise InvalidAmount("settlement withholding must lie within the amount")
 

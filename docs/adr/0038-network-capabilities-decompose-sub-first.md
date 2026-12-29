@@ -500,3 +500,7 @@ set, which is unchanged. The architecture canary pins it outside the cohort: it
 must not appear in the nine-module set or the contract ledger, must carry
 `adoption_cohort = "none"`, and moving it into the cohort is rejected. The
 ledger, the canary and this record change together.
+
+## Note — 2026-12-22
+
+**Note, 2026-12-22 (ADR-0024 § 17).** In § 6, "independently deployed Integrator" reads "the integration module", composed in the application or run separately. The text above is kept as written.

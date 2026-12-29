@@ -1,5 +1,10 @@
 # Changelog — dotmac-media-observations
 
+## Unreleased (28 December 2026)
+
+- Removed: the media reconciliation record definition and its two rights are gone
+  (left over). `reconcile_projections`, the rebuild of the projections, stays. The table, its rows and its upgrade steps stay.
+
 ## 0.2.0a1 — unreleased
 
 - Replace domain computation with a private batched Rust extension behind the existing Python API.

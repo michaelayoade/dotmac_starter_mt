@@ -29,9 +29,12 @@ platform audit trail predates this contract and is not changed by this slice.
 
 from __future__ import annotations
 
+import re
 import unicodedata
+from collections.abc import Mapping
+from contextvars import ContextVar
 from datetime import datetime
-from typing import cast
+from typing import Final, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -41,6 +44,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from dotmac_kernel.audit_actions import active_audit_actions
+from dotmac_kernel.audit_columns import looks_private, withheld
 from dotmac_kernel.models import Base, uuid_pk
 from dotmac_kernel.models_platform import PlatformAuditEvent
 from dotmac_kernel.source_applications import (
@@ -195,6 +199,11 @@ def _forbidden(key: str) -> bool:
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
+    __table_args__ = (
+        sa.Index(
+            "ix_audit_events_record_time", "tenant_id", "entity_type", "occurred_at"
+        ),
+    )
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = mapped_column(
@@ -335,6 +344,11 @@ def resolve_event_attribution(source_application: str | None) -> str:
     return host
 
 
+#: The audience of the action being run, set by the runner: every line written
+#: while it is set says who was asking, without the command having to.
+audit_audience: ContextVar[str | None] = ContextVar("audit_audience", default=None)
+
+
 def _current_audit_event_values(
     *,
     tenant_id: UUID,
@@ -366,6 +380,9 @@ def _current_audit_event_values(
     # the session, for the same reason those two are: a rejected write must
     # leave no partial state behind in the caller's transaction.
     resolved_application = resolve_event_attribution(source_application)
+    stored = _hide_named(entity_type, details)
+    if audience := audit_audience.get():
+        stored.setdefault("audience", audience)
     return {
         "tenant_id": tenant_id,
         "actor_type": resolved_type,
@@ -382,8 +399,51 @@ def _current_audit_event_values(
         "ip_address": ip_address,
         "user_agent": user_agent,
         "occurred_at": occurred_at,
-        "details": details or {},
+        "details": stored,
     }
+
+
+def _hide_named(
+    entity_type: str, details: dict[str, object] | None
+) -> dict[str, object]:
+    """What a hand-written line stores. At any depth, a key the name rules call
+    sensitive keeps its name and loses its value, and a field entry
+    (``{"field": ..}``, or ``changes`` by field name) also obeys the column
+    declarations."""
+    hidden = _hidden_under(entity_type, "", dict(details or {}))
+    return cast("dict[str, object]", hidden)
+
+
+#: Named like a credential and only says which one: its writer reads them back.
+_CREDENTIAL_REFERENCES: Final = frozenset({"credential_id", "credential_version"})
+
+
+def _hidden_under(entity_type: str, key: object, value: object) -> object:
+    # ``apiKey`` and ``x-api-key`` read as ``api_key``.
+    name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(key)).replace("-", "_").lower()
+    if (
+        # A yes, no or nothing, empty text included, cannot hold a secret.
+        not (value is None or isinstance(value, bool) or value == "")
+        and name not in _CREDENTIAL_REFERENCES
+        and looks_private(name)
+        and withheld(entity_type, name, unknown=False)
+    ):
+        return "•••"
+    if name == "changes" and isinstance(value, Mapping):
+        return {
+            field: "•••"
+            if withheld(entity_type, str(field), unknown=False)
+            else _hidden_under(entity_type, field, entry)
+            for field, entry in value.items()
+        }
+    if isinstance(value, Mapping):
+        field = value.get("field")
+        if isinstance(field, str) and withheld(entity_type, field, unknown=False):
+            return {"field": field, "private": True}
+        return {k: _hidden_under(entity_type, k, v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_hidden_under(entity_type, "", item) for item in value]
+    return value
 
 
 def write_audit_event(
@@ -434,6 +494,13 @@ def write_audit_event(
     `created_at` — it is not a parameter, because a caller cannot know when the
     row will be written.
     """
+    # here: audit_record stands on this module
+    from dotmac_kernel.audit_record import service_acting
+
+    # a writer that says "user" of whoever asks is put right for an actor that
+    # is not a person: the history must be able to tell
+    if actor_type == "user" and actor_id and service_acting(db) == actor_id:
+        actor_type, actor_party_id = "service", None
     event = AuditEvent(
         **_current_audit_event_values(
             tenant_id=tenant_id,
@@ -551,7 +618,7 @@ def write_platform_audit_event(
         action=action,
         entity_type=entity_type,
         entity_id=entity_id,
-        details=details or {},
+        details=_hide_named(entity_type, details),
     )
     db.add(event)
     db.flush()
@@ -573,4 +640,28 @@ __all__ = [
     "resolve_event_attribution",
     "write_audit_event",
     "write_platform_audit_event",
+    "insert_platform_audit_event",
 ]
+
+
+def insert_platform_audit_event(
+    connection: Connection,
+    *,
+    action: str,
+    entity_type: str,
+    entity_id: str | None = None,
+    details: dict[str, object] | None = None,
+) -> None:
+    """`write_platform_audit_event` for an offline command, which holds one
+    database connection and builds no session. Same declaration and detail
+    checks; no actor, because the command has no signed-in administrator."""
+    active_audit_actions().require(action)
+    refuse_coordinate_details(details)
+    connection.execute(
+        sa.insert(PlatformAuditEvent).values(
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            details=details or {},
+        )
+    )

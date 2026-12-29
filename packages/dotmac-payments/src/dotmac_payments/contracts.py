@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -43,7 +43,7 @@ class PaymentIntentObservationV1:
     reference: str
     payer_reference: str
     target_reference: str | None
-    purpose: PaymentPurpose
+    purpose: PaymentPurpose | str
     requested: Money
     confirmed: Money | None
     provider_type: str
@@ -52,6 +52,8 @@ class PaymentIntentObservationV1:
     opened_at: datetime
     expires_at: datetime | None
     settled_at: datetime | None
+    #: Where the target is a choice of invoices (``chosen:``): those it holds.
+    chosen_document_ids: tuple[UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +132,7 @@ class OpenPaymentIntent:
     """
 
     payer_reference: str
-    purpose: PaymentPurpose
+    purpose: PaymentPurpose | str
     requested: Money
     reference: str
     provider_type: str
@@ -147,6 +149,9 @@ class SubmitTransferProof:
     document_reference: str
     submitted_reference: str
     declared_at: datetime | None = None
+    #: The day the payer says they sent it, and the bank they sent it from.
+    sent_on: date | None = None
+    sent_from: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +178,12 @@ class RecordConfirmation:
     external_reference: str
     confirmed: Money
     observed_at: datetime | None = None
+    #: The provider's own word that money came for an ask that had expired or
+    #: was cancelled: kept as evidence all the same.
+    late: bool = False
+    #: The provider's own id of the payment, never our reference in its place;
+    #: "" where it says none.
+    provider_payment_id: str = ""
 
 
 class CashOutcomeKind(enum.StrEnum):

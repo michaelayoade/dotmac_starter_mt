@@ -8,11 +8,11 @@ share one set of rules rather than two implementations that drift.
 Two things this vocabulary deliberately does NOT contain, both ruled out by
 ADR-0026:
 
-- **Money, currency, FX rate or conversion date.** Threshold routing is the
-  domain's (§ 7a). A caller arrives having already resolved which policy
-  revision applies; the module never derives one, so it never needs to compare
-  an amount. An approval module that knew about currency would be one schema
-  change away from owning pricing.
+- **Money, currency, FX rate or conversion date**, in the policy vocabulary.
+  Threshold routing for policy requests is the domain's (§ 7a): a caller arrives
+  having already resolved which policy revision applies. Process conditions may
+  compare a caller-supplied typed amount (ADR-0081), and only in `conditions`;
+  nothing here converts.
 - **A subject vocabulary.** `subject_type` is an opaque declared string owned by
   the consuming module's manifest (§ 4). This package ships no enum of document
   types, and adding one would be making a product decision for every adopter.
@@ -28,7 +28,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, ClassVar, Final
+from typing import Any, ClassVar, Final, Protocol
 from uuid import UUID
 
 # `sha256:` + 64 hex characters. Written as a length rather than a regex in the
@@ -74,6 +74,9 @@ class DecisionAction(StrEnum):
 
     APPROVE = "approve"
     REJECT = "reject"
+    #: Process runs only: return the item to its submitter. The policy-based
+    #: `record_*_decision` calls refuse it.
+    SEND_BACK = "send_back"
 
 
 class ApproverKind(StrEnum):
@@ -131,6 +134,11 @@ class ContentChanged(ApprovalError):
     """The digest presented does not match the digest that was approved."""
 
 
+class OlderVersion(ContentChanged):
+    """The record no longer waits with what the voter was shown: it went back,
+    was withdrawn or was changed. Nothing is recorded."""
+
+
 class RequestNotPending(ApprovalError):
     """The request already reached a terminal state."""
 
@@ -167,6 +175,18 @@ class WithdrawalReferenceConflict(ApprovalError):
     """A withdrawal reference was reused for different evidence."""
 
 
+class DelegationRefused(ApprovalError):
+    """A vote "on behalf of" someone who did not delegate it to this actor."""
+
+
+class ReasonRequired(ApprovalError):
+    """An own approval, rejection or send-back was given without a reason."""
+
+
+class PermissionRefused(ApprovalError):
+    """The actor does not hold the permission this command needs."""
+
+
 class ApprovalHoldRefusal(StrEnum):
     """Why `hold_platform_approval` refused to vouch for a request.
 
@@ -191,7 +211,38 @@ class ApprovalNotHeld(ApprovalError):
         self.code = code
 
 
+# ── Ports ───────────────────────────────────────────────────────────────────
+
+
+class PermissionCheck(Protocol):
+    """Does this person hold this permission in the current tenant?
+
+    Implemented by the assembly. The module never queries an identity estate.
+    """
+
+    def holds(self, person_id: UUID, permission: str) -> bool: ...
+
+
 # ── Values ──────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class HeldTenantApproval:
+    """A tenant approval that stands, observed under its request's SHARE lock.
+
+    The lock lasts until the CALLER's transaction ends; see
+    `HeldPlatformApproval`, whose contract this mirrors.
+    """
+
+    tenant_id: UUID
+    request_id: UUID
+    subject_type: str
+    subject_id: str
+    content_digest: str
+    policy_code: str
+    policy_version: int
+    decided_at: datetime
+    approver_ids: tuple[UUID, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,7 +343,9 @@ class PolicyRevision:
     policy_code: str
     version: int
     levels: tuple[ApprovalLevel, ...]
-    allow_self_approval: bool = False
+    #: A second person is never compulsory: refusing the requester's own
+    #: approval is this policy's choice.
+    allow_self_approval: bool = True
 
     def __post_init__(self) -> None:
         if not self.policy_code.strip():
@@ -348,7 +401,7 @@ class PolicyRevision:
             policy_code=str(document["policy_code"]),
             version=int(document["version"]),
             levels=tuple(ApprovalLevel.from_document(entry) for entry in levels),
-            allow_self_approval=bool(document.get("allow_self_approval", False)),
+            allow_self_approval=bool(document.get("allow_self_approval", True)),
         )
 
 
@@ -365,6 +418,10 @@ class Actor:
     actor_id: UUID
     role_ids: frozenset[UUID] = field(default_factory=frozenset)
     mfa_verified: bool = False
+    #: The person this actor is voting for, with THEIR roles, resolved by the
+    #: caller like the actor's own. Grants nothing without a recorded, active
+    #: delegation.
+    delegator: Actor | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,6 +431,7 @@ class RecordedDecision:
     level: int
     actor_id: UUID
     action: DecisionAction
+    delegated_from: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -537,6 +595,7 @@ class DecisionView:
     delegated_from: UUID | None
     mfa_verified: bool
     decided_at: datetime
+    own_approval: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -597,6 +656,9 @@ class RequestDetail:
     permitted_actions: tuple[RequestAction, ...] = ()
     refusals: tuple[ActionRefusal, ...] = ()
     withdrawal: WithdrawalEvidence | None = None
+    #: The permitted actions the viewer holds only for `viewer.delegator`: send
+    #: `delegated_from` with these.
+    delegated_actions: tuple[RequestAction, ...] = ()
 
     def __post_init__(self) -> None:
         withdrawn = self.evaluation.state is ApprovalState.WITHDRAWN
@@ -720,6 +782,11 @@ __all__ = [
     "ApprovalState",
     "ApproverKind",
     "ContentChanged",
+    "DelegationRefused",
+    "HeldTenantApproval",
+    "PermissionCheck",
+    "PermissionRefused",
+    "ReasonRequired",
     "DecisionAction",
     "DecisionView",
     "DuplicateDecision",

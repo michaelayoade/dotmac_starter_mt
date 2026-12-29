@@ -20,21 +20,29 @@ them empty.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
 from dotmac_kernel.api_documentation import ApiDocumentationPolicy
-from dotmac_kernel.modules import AnyManifest
+from dotmac_kernel.lists import FigureLevel
+from dotmac_kernel.modules import AnyManifest, ModuleManifest
+from dotmac_kernel.page_addresses import set_facet_prefix
 from dotmac_kernel.permission_provisioning import RoleDefinition, RoleGrantProfile
 from dotmac_kernel.planes import (
+    ModulePlane,
     ModulePlaneSelection,
     validate_module_plane_selections,
 )
 from dotmac_kernel.prerequisites import PrerequisiteBinding
+from dotmac_kernel.records import RelationSpec
 from dotmac_kernel.request_evidence import TrustedProxyPolicy
 from dotmac_kernel.session_runtime import DatabaseRuntime
+from dotmac_kernel.settings_pages import SettingsGroup
+from dotmac_kernel.signed_in import PersonSource
 from dotmac_kernel.surface_selection import SurfaceSelection
 from dotmac_kernel.web_surfaces import (
     AuthenticationProfileBinding,
@@ -45,6 +53,23 @@ from dotmac_kernel.web_surfaces import (
 
 StartupCheck = Callable[[], Sequence[str]]
 StartupHook = Callable[[], None | Awaitable[None]]
+
+logger = logging.getLogger(__name__)
+
+
+def _log_plane_notices(
+    modules: Sequence[AnyManifest], selections: Sequence[ModulePlaneSelection]
+) -> None:
+    selected = {s.module: {ModulePlane(p) for p in s.planes} for s in selections}
+    for manifest in (m for m in modules if isinstance(m, ModuleManifest)):
+        for plane, notice in manifest.plane_notices:
+            if ModulePlane(plane) in selected.get(manifest.code, ()):
+                logger.warning(
+                    "module %s on the %s plane: %s",
+                    manifest.code,
+                    ModulePlane(plane).value,
+                    notice,
+                )
 
 
 @dataclass(frozen=True)
@@ -147,9 +172,35 @@ class ProductAssemblySpec:
     # A default for a key no spec declares is rejected at startup: that is how
     # settings with no reader appear.
     setting_defaults: Mapping[str, object] = field(default_factory=dict)
-    # Deployment-static branding (a BrandSpec or None). None = the kernel's
-    # env/`brand.json` resolution (see `dotmac_kernel.branding`).
+    # The brand source: an object answering `dotmac_kernel.brand_identity
+    # .BrandSource`. None = the kernel's env/`brand.json`/`ui_branding`
+    # resolution, unchanged (see `dotmac_kernel.branding`). With one set, those
+    # three are ignored and the names of any still present are logged once.
     branding: object | None = None
+    # The settings area's group codes (`SettingsGroup`), which every
+    # `SettingsPageSpec.group` must be one of. None is legal only while no
+    # module declares a settings page.
+    settings_groups: Sequence[SettingsGroup] | None = None
+    # The home's figure levels (`dotmac_kernel.lists.FigureLevel`). None: the
+    # kernel's three (attention, work, performance). An app that declares its
+    # own keeps every level its installed modules use; checked at start-up.
+    figure_levels: Sequence[FigureLevel] | None = None
+    # The workspace's page handler for `list_slot` routes:
+    # `(request, list_code, db, tenant, party) -> Response`, installed on
+    # `app.state.list_page_handler` by `create_app`.
+    list_page_handler: Callable[..., Any] | None = None
+    # The app's own gate in front of a declared list's file
+    # (`dotmac_kernel.dataset_export.ExportRoad`), installed on
+    # `app.state.list_export_road`. None: `kernel_export_road`.
+    list_export_road: Callable[..., Any] | None = None
+    # The workspace's page handler for `record_slot` routes:
+    # `(request, kind, record_id, db, tenant, party) -> Response`, installed on
+    # `app.state.record_page_handler` by `create_app`.
+    record_page_handler: Callable[..., Any] | None = None
+    # Relations whose link the APP owns (a link table of its own, such as
+    # customer-to-ticket): `dotmac_kernel.records.RelationSpec`. A module that
+    # holds the reference itself declares its relation on its own manifest.
+    relations: Sequence[RelationSpec] = ()
     # Provider implementations keyed by interface (e.g. a ProvisioningProvider).
     # Empty for the reference assembly.
     providers: Mapping[str, object] = field(default_factory=dict)
@@ -200,17 +251,15 @@ class ProductAssemblySpec:
     # path", and scattering `if tenancy == ...` through features is exactly
     # what that forbids. Nothing branches on this.
     #
-    # What it buys is that the intent becomes checkable and answerable:
+    # Nothing reads this field: what `create_app` asserts is the deployment's
+    # `TENANCY` setting. What the declaration is for:
     #
-    # * `create_app` asserts it — a deployment declaring `single` that grows a
-    #   second tenant row is a misconfiguration someone should hear about,
-    #   and today nothing would notice.
     # * Provisioning knows whether a second tenant is expected or a mistake.
     # * Settings scope stops being guesswork. `dotmac_erp` has six identifier
     #   settings that cannot safely be marked non-inheriting because nobody
     #   knows whether its rows are global or per-organisation — a question a
     #   declared topology answers instead of leaving to inspection.
-    tenancy: str = "multi"
+    tenancy: str = "single"
     # Whether the kernel's online platform-control-plane routers are exposed.
     # Dedicated and on-prem products commonly keep tenant/bootstrap
     # administration offline; that is a product surface decision and must not
@@ -256,6 +305,10 @@ class ProductAssemblySpec:
     request_evidence: RequestEvidenceConfigurationV1 | None = field(
         default=None, kw_only=True
     )
+    # The public, read-only paths this assembly opts in to, one by one. A module
+    # declares them; nothing is served unless named here.
+    # See `dotmac_kernel.public_routes`.
+    public_route_paths: frozenset[str] = field(default=frozenset(), kw_only=True)
     # Product-owned browser policy defaults, consumed by the one kernel-owned
     # security-header middleware writer.
     security_policy: ProductSecurityPolicy = field(
@@ -263,6 +316,8 @@ class ProductAssemblySpec:
     )
     # Feature/module names to disable (JSON API + web together), per deployment.
     disabled_modules: frozenset[str] = frozenset()
+    #: Set by `module_choice.chosen`: this process applies the Modules page.
+    module_choice: bool = field(default=False, kw_only=True)
     # The assembly's own template directory — layered OVER the kernel templates
     # (ChoiceLoader precedence) when set. None = kernel templates only.
     assembly_template_dir: Path | None = None
@@ -300,6 +355,10 @@ class ProductAssemblySpec:
     # base migrations via `version_locations`). Consumed by the assembly's
     # Alembic config, not by `create_app`; carried here for a complete spec.
     assembly_migrations: Path | None = None
+    #: The Alembic config the app migrates with. Its ``version_locations`` say
+    #: which migration heads the running code expects: readiness answers 503
+    #: while the database lacks one. None: not compared.
+    migration_config: Path | None = field(default=None, kw_only=True)
 
     # Reviewed hashes are bound to individual authenticated document routes;
     # they never expand the product-wide capability/source union.
@@ -321,7 +380,68 @@ class ProductAssemblySpec:
     # otherwise, and refuses a code that is not an installed module.
     platform_api_modules: frozenset[str] = field(default=frozenset(), kw_only=True)
 
+    # The page counterpart. A module's pages may enter `/platform` only when the
+    # assembly lists the module here, every such route depends on the operator
+    # sign-in (`require_platform_web_auth`), a changing route keeps the form-token
+    # check, and the path starts with a static first segment that neither the
+    # kernel nor another module uses. The app's own console is a module and is
+    # listed like any other. `create_app` refuses the boot otherwise, and refuses
+    # a code that is not a composed (installed and enabled) module.
+    platform_web_modules: frozenset[str] = field(default=frozenset(), kw_only=True)
+
+    # The app's own sign-in (`dotmac_kernel.signed_in.PersonSource`). None: the
+    # kernel's cookies, tokens and people, unchanged. Set: the kernel's are
+    # refused and every guard resolves the actor through this.
+    person_source: PersonSource | None = field(default=None, kw_only=True)
+    # Whose sign-in opens the API routes. At most ONE audience: module API
+    # routes do not say who they are for, so two would let one into the other's.
+    api_audiences: Sequence[str] = field(default=(), kw_only=True)
+    #: The deployment's environment, stated by the app. Only the named
+    #: development and test spellings relax anything; unknown is production.
+    #: Unstated falls back to `ENVIRONMENT` for a whole app and is production for
+    #: an attached one (`dotmac_kernel.config.resolve_production`).
+    environment: str | None = field(default=None, kw_only=True)
+    #: Outside production, what stays shut where real people are reached (such
+    #: as charging) opens only where the installation says its own mail reaches
+    #: nobody (`dotmac_kernel.config.resolve_own_mail`). A whole app leaves this
+    #: None or says False; an attached part says it here. Never asked in
+    #: production.
+    own_mail_reaches_nobody: bool | None = field(default=None, kw_only=True)
+    #: With a `person_source`: routes served on purpose with no sign-in guard,
+    #: as "METHOD /path" (the path without an attach prefix). Every other such
+    #: route stops the start. An attached part allows only GET and HEAD here.
+    unguarded_routes: Sequence[str] = field(default=(), kw_only=True)
+
     def __post_init__(self) -> None:
+        if self.environment is not None and not isinstance(self.environment, str):
+            raise TypeError("environment must be a string")
+        said = self.own_mail_reaches_nobody
+        if said is not None and type(said) is not bool:
+            raise TypeError("own_mail_reaches_nobody must be True, False or None")
+        if isinstance(self.unguarded_routes, str) or not all(
+            isinstance(entry, str) and " /" in entry for entry in self.unguarded_routes
+        ):
+            raise TypeError('unguarded_routes entries are "METHOD /path"')
+        names = getattr(self.person_source, "cookie_names", None)
+        if self.person_source is not None and not (
+            isinstance(names, frozenset | set | tuple)
+            and names
+            and all(isinstance(name, str) and name for name in names)
+        ):
+            raise TypeError("person_source must declare the cookie_names it reads")
+        if self.person_source is not None and not isinstance(
+            self.person_source, PersonSource
+        ):
+            raise TypeError("person_source must provide identify and sign_in_url")
+        if isinstance(self.api_audiences, str) or not all(
+            isinstance(item, str) and item for item in self.api_audiences
+        ):
+            raise TypeError("api_audiences must be non-empty names")
+        if len(set(self.api_audiences)) > 1:
+            raise ValueError(
+                "api_audiences accepts at most one audience: module API routes do "
+                "not say who they are for"
+            )
         if self.request_evidence is not None and not isinstance(
             self.request_evidence, RequestEvidenceConfigurationV1
         ):
@@ -340,6 +460,7 @@ class ProductAssemblySpec:
             "module_planes",
             validate_module_plane_selections(self.modules, self.module_planes),
         )
+        _log_plane_notices(self.modules, self.module_planes)
         object.__setattr__(
             self, "setting_defaults", MappingProxyType(dict(self.setting_defaults))
         )
@@ -348,9 +469,14 @@ class ProductAssemblySpec:
         object.__setattr__(
             self, "platform_api_modules", frozenset(self.platform_api_modules)
         )
+        object.__setattr__(
+            self, "platform_web_modules", frozenset(self.platform_web_modules)
+        )
         object.__setattr__(self, "startup_checks", tuple(self.startup_checks))
         object.__setattr__(self, "startup_hooks", tuple(self.startup_hooks))
         object.__setattr__(self, "web_facets", tuple(self.web_facets))
+        for mount in self.web_facets:
+            set_facet_prefix(mount.code, mount.url_prefix)
         object.__setattr__(
             self, "browser_document_policies", tuple(self.browser_document_policies)
         )

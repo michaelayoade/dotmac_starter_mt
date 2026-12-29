@@ -2,7 +2,7 @@
   "$comment": [
     "The CLOSED set of installable modules this repository may publish, and the",
     "facts each release is checked against. A package absent from this file",
-    "cannot be built or published by `release-module.yml` \u2014 the workflow resolves",
+    "cannot be built or published by `release-module.yml` — the workflow resolves",
     "its target here and fails closed, so adding a publishable module is a",
     "reviewed diff rather than a dispatch-time string.",
     "",
@@ -22,13 +22,13 @@
     "contains a migration lineage.",
     "",
     "kernel_floor is the EARLIEST kernel that can actually load and register",
-    "the module \u2014 the highest of everything the module needs, not one fixed",
+    "the module — the highest of everything the module needs, not one fixed",
     "rule. Two things set it:",
     "",
     "  1. the release that allocated its schema in MIGRATION_OWNER_LEDGER; an",
     "     earlier kernel raises UnallocatedNamespaceError and the module cannot",
     "     register at all;",
-    "  2. the release that added any kernel CAPABILITY the manifest consumes \u2014",
+    "  2. the release that added any kernel CAPABILITY the manifest consumes —",
     "     e.g. ADR-0023's `platform_tables`; an earlier kernel raises TypeError",
     "     at import, before the allocation check is reached.",
     "",
@@ -45,9 +45,11 @@
     "",
     "It is NOT the floor of every dual-plane module. One consuming a LATER",
     "capability floors at that one instead: dotmac-ticketing consumes ADR-0028",
-    "plane selection and floors at a61. Take the highest capability the module",
+    "plane selection (a61) and `dotmac_kernel.transactions`, first published",
+    "in a98, which is its floor.",
+    "Take the highest capability the module",
     "actually consumes, then round UP to the first published release carrying",
-    "it. Historical changelog entries may still say a53 \u2014 that is where the",
+    "it. Historical changelog entries may still say a53 — that is where the",
     "source landed, not where a consumer can get it.",
     "",
     "For most modules (1) is the answer and (2) does not apply. Where both",
@@ -60,12 +62,12 @@
     "",
     "A row is added WITH the proof, never ahead of it, and the proof a row",
     "needs is a named adopter. That phrase means an IDENTIFIED INTENDED",
-    "CONSUMER \u2014 not a product that installs the wheel today.",
+    "CONSUMER — not a product that installs the wheel today.",
     "",
     "The distinction was forced by the ADR-0040 cohort. Seven modules were",
     "allowlisted and published on 2026-08-22 with Sub and ERP named as the",
     "adopters, and at that moment Sub's pyproject pinned only dotmac-kernel",
-    "and dotmac-ui \u2014 no domain module at all, and a kernel eight published",
+    "and dotmac-ui — no domain module at all, and a kernel eight published",
     "releases behind. Both statements are true together, because publication",
     "and adoption answer different questions: publication asks whether a",
     "version is installable, adoption asks whether anything installs it.",
@@ -77,7 +79,7 @@
     "only place adoption is claimed.",
     "",
     "The rule this preserves is ADR-0017's: adoption is the scarce resource.",
-    "Naming an intended consumer is cheap and is meant to be \u2014 it records who",
+    "Naming an intended consumer is cheap and is meant to be — it records who",
     "the module is FOR, so an orphan cannot be published on the strength of",
     "existing. It is not evidence that consumer is ready, and a row must never",
     "be read as saying it is.",
@@ -95,7 +97,7 @@
     "",
     "So the row is gone and the PACKAGE is untouched: it keeps its declared",
     "0.1.0a2, its catalogue entry, its kernel floor and its dossier. Removal is",
-    "not retirement \u2014 it is the absence that is the safety mechanism, the rule",
+    "not retirement — it is the absence that is the safety mechanism, the rule",
     "ADR-0026 section 8 set for dotmac-approvals and PR #180 applied to",
     "dotmac-auth-oidc: the entry lands WITH the proof, never ahead of it.",
     "",
@@ -115,7 +117,7 @@
     "and real shadow evidence. The publication-baseline row remains OUTSTANDING",
     "only until the registry-verified tag exists, then it must be removed.",
     "",
-    "## dotmac-deployment-control was REMOVED on 2026-08-29 \u2014 the publisher freeze",
+    "## dotmac-deployment-control was REMOVED on 2026-08-29 — the publisher freeze",
     "",
     "Not retirement, and not the `dotmac-imports` case either. That row was",
     "removed because it asserted something untrue: a package its own dossier said",
@@ -129,7 +131,7 @@
     "",
     "The released a1 and a2 tags STAY in this repository permanently. git",
     "filter-repo rewrote every commit during the extraction, so a tag recreated in",
-    "the new repository would name a different tree \u2014 one version, two commits.",
+    "the new repository would name a different tree — one version, two commits.",
     "The new repository records their coordinates instead, and refuses to publish",
     "at or below a2.",
     "",
@@ -137,61 +139,16 @@
     "repository has proven coverage parity: four gates in this repository reach it",
     "by enumerating `packages/*`, and deleting the directory before their",
     "equivalents pass over there would make the region unmonitored while",
-    "everything stayed green."
+    "everything stayed green.",
+    "",
+    "REVERSED on 2026-12-22 by the owner: this repository is the one source of",
+    "dotmac-deployment-control again, at the source of 0.1.0a17, and the separate",
+    "repository is to be made read-only with the push plan. Everything above that",
+    "says otherwise is history. The row is deliberately still absent: restoring it",
+    "would let this workflow publish, and no release is authorised until the push",
+    "plan says so. Until then nothing publishes this distribution from here."
   ],
   "modules": {
-    "dotmac-access-admin": {
-      "$comment": [
-        "Tenant access administration: users, roles, grants and leaver revoke over",
-        "the kernel identity tables. Stateless with no migrations: db_schema null is",
-        "an asserted release shape, as for dotmac-document-rendering.",
-        "",
-        "kernel_floor a111 is the first published kernel shipping",
-        "dotmac_kernel.identity_admin and ModuleManifest.runtime_requires (with the",
-        "identity_admin.v1 prerequisite); identity_storage (a107), the transactions",
-        "surface (a98), contract-2 surfaces (a97) and the credential lifecycle (a99)",
-        "are earlier.",
-        "",
-        "This row means the module MAY be published once its own gates pass. It",
-        "claims no adoption, moves no authority and retires no writer."
-      ],
-      "package_dir": "packages/dotmac-access-admin",
-      "import_name": "dotmac_access_admin",
-      "manifest_attr": "module",
-      "kernel_floor": "0.1.0a111",
-      "db_schema": null,
-      "tag_prefix": "dotmac-access-admin-v",
-      "wheel_contents": {
-        "required": [
-          "dotmac_access_admin/__init__.py",
-          "dotmac_access_admin/manifest.py",
-          "dotmac_access_admin/provisioning.py",
-          "dotmac_access_admin/py.typed",
-          "dotmac_access_admin/roles.py",
-          "dotmac_access_admin/router.py",
-          "dotmac_access_admin/schemas.py",
-          "dotmac_access_admin/service.py",
-          "dotmac_access_admin/templates/admin/access_admin/create.html",
-          "dotmac_access_admin/templates/admin/access_admin/detail.html",
-          "dotmac_access_admin/templates/admin/access_admin/index.html",
-          "dotmac_access_admin/templates/admin/access_admin/roles.html",
-          "dotmac_access_admin/web.py"
-        ],
-        "forbidden_prefixes": [
-          "app/",
-          "tests/",
-          "alembic/",
-          "scripts/"
-        ],
-        "allowed_requires": [
-          "dotmac-kernel",
-          "fastapi",
-          "pydantic",
-          "sqlalchemy",
-          "python"
-        ]
-      }
-    },
     "dotmac-accounting": {
       "$comment": [
         "Tenant double-entry ledger, journals, periods and trial balance.",
@@ -215,6 +172,7 @@
           "dotmac_accounting/migrations/versions/ac_0003_draft_void.py",
           "dotmac_accounting/migrations/versions/ac_0004_account_maintenance.py",
           "dotmac_accounting/migrations/versions/ac_0005_posting_intake.py",
+          "dotmac_accounting/migrations/versions/ac_0006_tenant_settings.py",
           "dotmac_accounting/models.py",
           "dotmac_accounting/posting_catalogue.py",
           "dotmac_accounting/posting_config.py",
@@ -230,7 +188,12 @@
           "scripts/"
         ],
         "allowed_requires": [
+          "dotmac-approvals",
           "dotmac-kernel",
+          "dotmac-posting-contracts",
+          "dotmac-durable-timers",
+          "dotmac-integration",
+          "dotmac-files",
           "sqlalchemy",
           "python"
         ]
@@ -260,6 +223,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-durable-timers",
           "sqlalchemy",
           "python"
         ]
@@ -357,7 +321,8 @@
         "allowed_requires": [
           "dotmac-kernel",
           "sqlalchemy",
-          "python"
+          "python",
+          "fastapi"
         ]
       }
     },
@@ -391,7 +356,7 @@
       "package_dir": "packages/dotmac-approvals",
       "import_name": "dotmac_approvals",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a100",
+      "kernel_floor": "0.1.0a113",
       "db_schema": "mod_approvals",
       "tag_prefix": "dotmac-approvals-v",
       "wheel_contents": {
@@ -407,7 +372,18 @@
           "dotmac_approvals/migrations/versions/ap_0001_approvals.py",
           "dotmac_approvals/migrations/versions/ap_0002_outbox_relay.py",
           "dotmac_approvals/migrations/versions/ap_0003_withdrawals.py",
-          "dotmac_approvals/migrations/versions/ap_0004_definer_pg_temp.py"
+          "dotmac_approvals/migrations/versions/ap_0004_definer_pg_temp.py",
+          "dotmac_approvals/migrations/versions/ap_0005_delegations.py",
+          "dotmac_approvals/migrations/versions/ap_0006_processes.py",
+          "dotmac_approvals/migrations/versions/ap_0007_authority_limits.py",
+          "dotmac_approvals/authority.py",
+          "dotmac_approvals/conditions.py",
+          "dotmac_approvals/definition_checks.py",
+          "dotmac_approvals/delegations.py",
+          "dotmac_approvals/limits.py",
+          "dotmac_approvals/organisation_time.py",
+          "dotmac_approvals/process_contracts.py",
+          "dotmac_approvals/processes.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -417,8 +393,10 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-template-studio",
           "sqlalchemy",
-          "python"
+          "python",
+          "fastapi"
         ]
       }
     },
@@ -453,8 +431,16 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-party",
+          "dotmac-people",
+          "dotmac-billing",
+          "dotmac-template-studio",
+          "dotmac-operational-escalations",
+          "dotmac-integration",
+          "dotmac-positioning",
           "sqlalchemy",
-          "python"
+          "python",
+          "fastapi"
         ]
       }
     },
@@ -467,7 +453,7 @@
       "package_dir": "packages/dotmac-banking",
       "import_name": "dotmac_banking",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a85",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_banking",
       "tag_prefix": "dotmac-banking-v",
       "wheel_contents": {
@@ -488,6 +474,10 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-imports",
+          "dotmac-integration",
+          "dotmac-reporting",
+          "dotmac-durable-timers",
           "sqlalchemy",
           "python"
         ]
@@ -536,7 +526,6 @@
           "dotmac_billing/models.py",
           "dotmac_billing/migrations/versions/bi_0022_posting_projection.py",
           "dotmac_billing/migrations/versions/bi_0023_opening_parse_once.py",
-          "dotmac_billing/posting_catalogue.py",
           "dotmac_billing/posting_contract.py",
           "dotmac_billing/posting_pin.py",
           "dotmac_billing/posting_projection.py",
@@ -602,9 +591,16 @@
           "scripts/"
         ],
         "allowed_requires": [
+          "dotmac-approvals",
           "alembic",
           "cryptography",
           "dotmac-kernel",
+          "dotmac-posting-contracts",
+          "dotmac-tax",
+          "dotmac-customers",
+          "dotmac-document-rendering",
+          "dotmac-imports",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -650,9 +646,18 @@
           "dotmac_brand_profiles/models.py",
           "dotmac_brand_profiles/ports.py",
           "dotmac_brand_profiles/service.py",
+          "dotmac_brand_profiles/source.py",
+          "dotmac_brand_profiles/assets.py",
+          "dotmac_brand_profiles/pages.py",
+          "dotmac_brand_profiles/web.py",
+          "dotmac_brand_profiles/words.py",
+          "dotmac_brand_profiles/templates/admin/brand_profiles/organisation.html",
+          "dotmac_brand_profiles/templates/admin/brand_profiles/branding.html",
+          "dotmac_brand_profiles/templates/admin/brand_profiles/history.html",
           "dotmac_brand_profiles/migrations/__init__.py",
           "dotmac_brand_profiles/migrations/versions/bp_0001_brand_profiles.py",
-          "dotmac_brand_profiles/migrations/versions/bp_0002_tagline.py"
+          "dotmac_brand_profiles/migrations/versions/bp_0002_tagline.py",
+          "dotmac_brand_profiles/migrations/versions/bp_0003_brand_versions.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -704,8 +709,14 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-approvals",
+          "dotmac-forms",
+          "dotmac-party",
+          "dotmac-template-studio",
+          "dotmac-durable-timers",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-customers"
         ]
       }
     },
@@ -755,6 +766,9 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-money-flows",
+          "dotmac-billing",
+          "dotmac-payments",
           "sqlalchemy",
           "python"
         ]
@@ -834,6 +848,9 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
+          "dotmac-party",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -861,8 +878,12 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-people",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-ui",
+          "dotmac-template-studio",
+          "fastapi"
         ]
       }
     },
@@ -949,6 +970,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-approvals",
           "sqlalchemy",
           "python"
         ]
@@ -957,26 +979,19 @@
     "dotmac-document-rendering": {
       "$comment": [
         "Deterministic semantic projection and byte rendering from one complete",
-        "immutable Billing fact. Billing owns meaning and the official-artifact",
-        "relation; dotmac-files owns bytes at rest; assemblies own orchestration.",
+        "immutable fact, the general PDF maker, and the add-only register of",
+        "issued documents. Meaning stays with the issuing owner; dotmac-files owns",
+        "bytes at rest.",
         "",
-        "AUTHORIZED FOR PUBLICATION 2026-08-24. Publication is a prerequisite",
-        "for the Vendor Control Plane and later Sub cutover slices; it does not",
-        "claim either product as a consumer, move authority, or retire a writer.",
-        "",
-        "This is the first STATELESS optional-module in the release lane. It has",
-        "a real ModuleManifest and kernel capability floor, so the protocol-adapter",
-        "lane is wrong; it owns no rows or lineage, so a synthetic db_schema is",
-        "also wrong. JSON null is an asserted release shape, not an omitted fact:",
-        "resolve compares it to the manifest's absent short_code/migration_prefix,",
-        "the wheel policy forbids migrations, and the clean install registers the",
-        "manifest through ModuleRegistry."
+        "AUTHORIZED FOR PUBLICATION 2026-08-24 as a stateless module; it owns one",
+        "lineage (mod_docrender / dr) since the register, so its floor is the",
+        "first kernel that carries that allocation."
       ],
       "package_dir": "packages/dotmac-document-rendering",
       "import_name": "dotmac_document_rendering",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a103",
-      "db_schema": null,
+      "kernel_floor": "0.1.0a113",
+      "db_schema": "mod_docrender",
       "tag_prefix": "dotmac-document-rendering-v",
       "wheel_contents": {
         "required": [
@@ -1005,7 +1020,23 @@
           "dotmac_document_rendering/service_v3.py",
           "dotmac_document_rendering/templates.py",
           "dotmac_document_rendering/templates_v2.py",
-          "dotmac_document_rendering/templates_statement_v1.py"
+          "dotmac_document_rendering/templates_statement_v1.py",
+          "dotmac_document_rendering/address_transport.py",
+          "dotmac_document_rendering/assets.py",
+          "dotmac_document_rendering/fonts/DejaVuSans-Bold.ttf",
+          "dotmac_document_rendering/fonts/DejaVuSans.ttf",
+          "dotmac_document_rendering/fonts/LICENSE",
+          "dotmac_document_rendering/fonts/fonts.conf",
+          "dotmac_document_rendering/content.py",
+          "dotmac_document_rendering/render_child.py",
+          "dotmac_document_rendering/render_process.py",
+          "dotmac_document_rendering/wire.py",
+          "dotmac_document_rendering/models.py",
+          "dotmac_document_rendering/pdf.py",
+          "dotmac_document_rendering/register.py",
+          "dotmac_document_rendering/settings.py",
+          "dotmac_document_rendering/migrations/__init__.py",
+          "dotmac_document_rendering/migrations/versions/dr_0001_issued_documents.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -1015,8 +1046,13 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-records",
+          "dotmac-files",
           "python",
-          "pypdf"
+          "pypdf",
+          "sqlalchemy",
+          "weasyprint",
+          "pillow"
         ]
       }
     },
@@ -1050,6 +1086,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -1063,7 +1100,7 @@
         "and a write-phase map. kernel_floor is a105: the first published tag",
         "shipping every dotmac_kernel.transactions conflict-savepoint symbol",
         "the fence consumes (first adopter Academy pins a107 exactly).",
-        "SQLAlchemy is pinned ==2.0.51 in the package itself \u2014 the fence depends",
+        "SQLAlchemy is pinned ==2.0.51 in the package itself — the fence depends",
         "on its private call sites and refuses other versions at runtime."
       ],
       "db_schema": null,
@@ -1110,7 +1147,7 @@
       "package_dir": "packages/dotmac-durable-timers",
       "import_name": "dotmac_durable_timers",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a111",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_timers",
       "tag_prefix": "dotmac-durable-timers-v",
       "wheel_contents": {
@@ -1139,7 +1176,12 @@
           "dotmac_durable_timers/migrations/versions/dt_0001_durable_timers.py",
           "dotmac_durable_timers/migrations/versions/dt_0002_job_states.py",
           "dotmac_durable_timers/migrations/versions/dt_0003_typed_claim.py",
-          "dotmac_durable_timers/migrations/versions/dt_0004_definer_pg_temp.py"
+          "dotmac_durable_timers/migrations/versions/dt_0004_definer_pg_temp.py",
+          "dotmac_durable_timers/migrations/versions/dt_0005_tasks.py",
+          "dotmac_durable_timers/migrations/versions/dt_0006_task_retry_at.py",
+          "dotmac_durable_timers/migrations/versions/dt_0007_job_schedule.py",
+          "dotmac_durable_timers/migrations/versions/dt_0008_platform_runs.py",
+          "dotmac_durable_timers/migrations/versions/dt_0009_task_failed_signal.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -1149,6 +1191,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-ui",
           "fastapi",
           "sqlalchemy",
           "python"
@@ -1170,7 +1213,7 @@
         "lineage order; both are DDL-free and both are required wheel content.",
         "",
         "EVERY migration is a required wheel content, deliberately. This",
-        "repository does not compose the module \u2014 `app/assembly.py` omits it,",
+        "repository does not compose the module — `app/assembly.py` omits it,",
         "`alembic.ini` carries no `ea` lineage, and an import-linter contract",
         "forbids the assembly importing it, because allocating is the vendor",
         "half and a data plane installing it would acquire the wrong one",
@@ -1178,7 +1221,7 @@
         "would therefore fail first in the vendor control plane's deployment,",
         "not here. ea_0002 and ea_0003 are the load-bearing ones for this rule:",
         "they create nothing, so a wheel that dropped either would install a",
-        "module whose prerequisite is declared and never verified \u2014 exactly",
+        "module whose prerequisite is declared and never verified — exactly",
         "the state a6 exists to end."
       ],
       "package_dir": "packages/dotmac-entitlement-allocation",
@@ -1204,6 +1247,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
           "sqlalchemy",
           "python"
         ]
@@ -1218,12 +1262,13 @@
       "package_dir": "packages/dotmac-expenses",
       "import_name": "dotmac_expenses",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a103",
+      "kernel_floor": "0.1.0a106",
       "db_schema": "mod_expenses",
       "tag_prefix": "dotmac-expenses-v",
       "wheel_contents": {
         "required": [
           "dotmac_expenses/py.typed",
+          "dotmac_expenses/approval.py",
           "dotmac_expenses/consequences.py",
           "dotmac_expenses/contracts.py",
           "dotmac_expenses/liability.py",
@@ -1231,6 +1276,8 @@
           "dotmac_expenses/migrations/__init__.py",
           "dotmac_expenses/migrations/versions/ex_0001_expenses.py",
           "dotmac_expenses/migrations/versions/ex_0002_claim_liabilities.py",
+          "dotmac_expenses/migrations/versions/ex_0003_claim_approval_run.py",
+          "dotmac_expenses/migrations/versions/ex_0004_request_approval_run.py",
           "dotmac_expenses/models.py",
           "dotmac_expenses/service.py",
           "dotmac_expenses/settings.py"
@@ -1243,8 +1290,19 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-party",
+          "dotmac-tax",
+          "dotmac-approvals",
+          "dotmac-files",
+          "dotmac-numbering",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-ui",
+          "dotmac-banking",
+          "dotmac-imports",
+          "dotmac-template-studio",
+          "fastapi",
+          "python-multipart"
         ]
       }
     },
@@ -1257,7 +1315,7 @@
       "package_dir": "packages/dotmac-fiber-plant",
       "import_name": "dotmac_fiber_plant",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a83",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_fiber",
       "tag_prefix": "dotmac-fiber-plant-v",
       "wheel_contents": {
@@ -1278,6 +1336,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-approvals",
           "sqlalchemy",
           "python"
         ]
@@ -1296,7 +1355,7 @@
       "package_dir": "packages/dotmac-files",
       "import_name": "dotmac_files",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a98",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_files",
       "tag_prefix": "dotmac-files-v",
       "wheel_contents": {
@@ -1304,13 +1363,24 @@
           "dotmac_files/py.typed",
           "dotmac_files/manifest.py",
           "dotmac_files/contracts.py",
+          "dotmac_files/links.py",
+          "dotmac_files/local_disk.py",
           "dotmac_files/models.py",
           "dotmac_files/physical.py",
           "dotmac_files/providers.py",
+          "dotmac_files/references.py",
           "dotmac_files/service.py",
           "dotmac_files/migrations/__init__.py",
           "dotmac_files/migrations/versions/fi_0001_stored_files.py",
-          "dotmac_files/migrations/versions/fi_0002_selectable_planes.py"
+          "dotmac_files/migrations/versions/fi_0002_selectable_planes.py",
+          "dotmac_files/migrations/versions/fi_0003_file_links.py",
+          "dotmac_files/migrations/versions/fi_0004_uploader.py",
+          "dotmac_files/migrations/versions/fi_0005_uses_holds_takeover.py",
+          "dotmac_files/migrations/versions/fi_0006_platform_audit.py",
+          "dotmac_files/migrations/versions/fi_0007_tenant_audit.py",
+          "dotmac_files/migrations/versions/fi_0008_record_files.py",
+          "dotmac_files/migrations/versions/fi_0009_several_links.py",
+          "dotmac_files/migrations/versions/fi_0010_recycle_bin.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -1320,44 +1390,12 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-integration",
           "sqlalchemy",
-          "python"
-        ]
-      }
-    },
-    "dotmac-finance": {
-      "$comment": [
-        "Tenant fixed-asset register, depreciation calculation and disposal.",
-        "Product-first from ERP; physical assets and postings stay opaque collaborators.",
-        "Kernel a85 allocates mod_finance / fn / finance."
-      ],
-      "package_dir": "packages/dotmac-finance",
-      "import_name": "dotmac_finance",
-      "manifest_attr": "module",
-      "kernel_floor": "0.1.0a85",
-      "db_schema": "mod_finance",
-      "tag_prefix": "dotmac-finance-v",
-      "wheel_contents": {
-        "required": [
-          "dotmac_finance/py.typed",
-          "dotmac_finance/calculation.py",
-          "dotmac_finance/contracts.py",
-          "dotmac_finance/manifest.py",
-          "dotmac_finance/migrations/__init__.py",
-          "dotmac_finance/migrations/versions/fn_0001_asset_accounting.py",
-          "dotmac_finance/models.py",
-          "dotmac_finance/service.py"
-        ],
-        "forbidden_prefixes": [
-          "app/",
-          "tests/",
-          "alembic/",
-          "scripts/"
-        ],
-        "allowed_requires": [
-          "dotmac-kernel",
-          "sqlalchemy",
-          "python"
+          "python",
+          "fastapi",
+          "dotmac-records",
+          "pillow"
         ]
       }
     },
@@ -1384,7 +1422,10 @@
         "allowed_requires": [
           "dotmac-kernel",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-ui",
+          "fastapi",
+          "python-multipart"
         ]
       }
     },
@@ -1403,7 +1444,7 @@
         "ADOPTION milestone that cannot be built against an unreleased wheel."
       ],
       "module_dependencies": {
-        "durable_timers": "dotmac-durable-timers==0.1.0a5"
+        "durable_timers": "dotmac-durable-timers==0.1.0a6"
       },
       "package_dir": "packages/dotmac-fulfillment",
       "import_name": "dotmac_fulfillment",
@@ -1457,11 +1498,39 @@
           "dotmac_imports/manifest.py",
           "dotmac_imports/migrations/__init__.py",
           "dotmac_imports/migrations/versions/im_0001_import_runs.py",
+          "dotmac_imports/migrations/versions/im_0002_modes_cancel_claims.py",
+          "dotmac_imports/migrations/versions/im_0003_run_memory.py",
+          "dotmac_imports/migrations/versions/im_0004_tenant_settings.py",
           "dotmac_imports/models.py",
           "dotmac_imports/partition_manifest.py",
           "dotmac_imports/partitioning.py",
           "dotmac_imports/service.py",
-          "dotmac_imports/tabular.py"
+          "dotmac_imports/tabular.py",
+          "dotmac_imports/access.py",
+          "dotmac_imports/files.py",
+          "dotmac_imports/host.py",
+          "dotmac_imports/kinds.py",
+          "dotmac_imports/linked.py",
+          "dotmac_imports/isolated.py",
+          "dotmac_imports/matching.py",
+          "dotmac_imports/old_workbook.py",
+          "dotmac_imports/migrations/versions/im_0005_file_choices.py",
+          "dotmac_imports/pages.py",
+          "dotmac_imports/reading.py",
+          "dotmac_imports/records.py",
+          "dotmac_imports/settings.py",
+          "dotmac_imports/steps.py",
+          "dotmac_imports/stored.py",
+          "dotmac_imports/tasks.py",
+          "dotmac_imports/templates/admin/imports/_run.html",
+          "dotmac_imports/templates/admin/imports/list.html",
+          "dotmac_imports/templates/admin/imports/match.html",
+          "dotmac_imports/templates/admin/imports/new.html",
+          "dotmac_imports/templates/admin/imports/run.html",
+          "dotmac_imports/values.py",
+          "dotmac_imports/web.py",
+          "dotmac_imports/words.py",
+          "dotmac_imports/workbook.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -1470,8 +1539,12 @@
           "scripts/"
         ],
         "allowed_requires": [
+          "dotmac-files",
           "dotmac-kernel",
+          "dotmac-durable-timers",
+          "dotmac-ui",
           "sqlalchemy",
+          "xlrd",
           "python"
         ]
       }
@@ -1485,7 +1558,7 @@
       "package_dir": "packages/dotmac-inbox",
       "import_name": "dotmac_inbox",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a85",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_inbox",
       "tag_prefix": "dotmac-inbox-v",
       "wheel_contents": {
@@ -1511,6 +1584,57 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
+          "dotmac-files",
+          "dotmac-integration",
+          "dotmac-operational-escalations",
+          "dotmac-party",
+          "dotmac-portal",
+          "dotmac-records",
+          "dotmac-template-studio",
+          "dotmac-ticketing",
+          "sqlalchemy",
+          "python"
+        ]
+      }
+    },
+    "dotmac-performance": {
+      "$comment": [
+        "Staff goals, appraisals, improvement plans, scorecards and weekly meeting",
+        "reports. Product-first from ERP, the intended adopter; not released (D-1495)."
+      ],
+      "package_dir": "packages/dotmac-performance",
+      "import_name": "dotmac_performance",
+      "manifest_attr": "module",
+      "kernel_floor": "0.1.0a115",
+      "db_schema": "mod_perf",
+      "tag_prefix": "dotmac-performance-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_performance/py.typed",
+          "dotmac_performance/manifest.py",
+          "dotmac_performance/goals.py",
+          "dotmac_performance/appraisals.py",
+          "dotmac_performance/plans.py",
+          "dotmac_performance/meetings.py",
+          "dotmac_performance/migrations/__init__.py",
+          "dotmac_performance/migrations/ddl.py",
+          "dotmac_performance/migrations/versions/pf_0001_lists_and_goals.py",
+          "dotmac_performance/migrations/versions/pf_0002_appraisals.py",
+          "dotmac_performance/migrations/versions/pf_0003_plans_and_scorecards.py",
+          "dotmac_performance/migrations/versions/pf_0004_meeting_reports.py",
+          "dotmac_performance/migrations/versions/pf_0005_appraisal_appeals.py"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-kernel",
+          "dotmac-party",
+          "dotmac-people",
           "sqlalchemy",
           "python"
         ]
@@ -1535,7 +1659,7 @@
       "package_dir": "packages/dotmac-response-obligations",
       "import_name": "dotmac_response_obligations",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a95",
+      "kernel_floor": "0.1.0a98",
       "db_schema": "mod_sla",
       "tag_prefix": "dotmac-response-obligations-v",
       "wheel_contents": {
@@ -1545,6 +1669,8 @@
           "dotmac_response_obligations/manifest.py",
           "dotmac_response_obligations/migrations/__init__.py",
           "dotmac_response_obligations/migrations/versions/ro_0001_response_obligations.py",
+          "dotmac_response_obligations/migrations/versions/ro_0002_clock_rework.py",
+          "dotmac_response_obligations/migrations/versions/ro_0003_record_removal.py",
           "dotmac_response_obligations/models.py",
           "dotmac_response_obligations/service.py"
         ],
@@ -1566,12 +1692,20 @@
         "Tenant customer account identity, narrow profile, lifecycle and typed",
         "Party references. Sub is the named intended consumer. Michael",
         "authorized the supply-only release on 2026-08-25; publication does",
-        "not compose the module, move authority or retire Sub's writer."
+        "not compose the module, move authority or retire Sub's writer.",
+        "",
+        "kernel_floor is now a111: the commands create the person through",
+        "`dotmac_kernel.identity_admin` (first published in a111).",
+        "`dotmac-ui` and `fastapi` are allowed because the staff screens ship in",
+        "this wheel.",
+        "",
+        "Raised to a113: `tenant_settings.v1`, which the screens read through, first",
+        "ships there."
       ],
       "package_dir": "packages/dotmac-customers",
       "import_name": "dotmac_customers",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a98",
+      "kernel_floor": "0.1.0a113",
       "db_schema": "mod_customers",
       "tag_prefix": "dotmac-customers-v",
       "wheel_contents": {
@@ -1581,6 +1715,9 @@
           "dotmac_customers/manifest.py",
           "dotmac_customers/migrations/__init__.py",
           "dotmac_customers/migrations/versions/cu_0001_customer_accounts.py",
+          "dotmac_customers/migrations/versions/cu_0002_tenant_audit.py",
+          "dotmac_customers/migrations/versions/cu_0003_identity_admin.py",
+          "dotmac_customers/migrations/versions/cu_0004_tenant_settings.py",
           "dotmac_customers/models.py",
           "dotmac_customers/service.py"
         ],
@@ -1592,6 +1729,10 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-ui",
+          "dotmac-party",
+          "dotmac-integration",
+          "fastapi",
           "sqlalchemy",
           "python"
         ]
@@ -1700,6 +1841,19 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-billing",
+          "dotmac-commercial-agreements",
+          "dotmac-document-rendering",
+          "dotmac-forms",
+          "dotmac-integration",
+          "dotmac-money-flows",
+          "dotmac-payments",
+          "dotmac-projects",
+          "dotmac-work-orders",
+          "dotmac-people",
+          "dotmac-template-studio",
+          "dotmac-customers",
+          "dotmac-party",
           "sqlalchemy",
           "python"
         ]
@@ -1774,8 +1928,22 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-billing",
+          "dotmac-ipam",
+          "dotmac-network-access",
+          "dotmac-network-control",
+          "dotmac-network-inventory",
+          "dotmac-pon-access",
+          "dotmac-sales",
+          "dotmac-service-changes",
+          "dotmac-subscriptions",
+          "dotmac-template-studio",
+          "dotmac-usage",
+          "dotmac-usage-rating",
+          "dotmac-work-orders",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-customers"
         ]
       }
     },
@@ -1799,6 +1967,7 @@
       "wheel_contents": {
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-ui",
           "fastapi",
           "pydantic",
           "sqlalchemy",
@@ -1820,7 +1989,14 @@
           "dotmac_settings_admin/seed.py",
           "dotmac_settings_admin/service.py",
           "dotmac_settings_admin/specs.py",
-          "dotmac_settings_admin/templates/admin/settings_admin/index.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/_workspace.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/field_history.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/flags.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/import.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/page.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/proposals.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/words.html",
+          "dotmac_settings_admin/templates/admin/settings_admin/workspace.html",
           "dotmac_settings_admin/transfer.py",
           "dotmac_settings_admin/web.py"
         ]
@@ -1836,7 +2012,7 @@
       "package_dir": "packages/dotmac-template-studio",
       "import_name": "dotmac_template_studio",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a106",
+      "kernel_floor": "0.1.0a113",
       "db_schema": "mod_tstudio",
       "tag_prefix": "dotmac-template-studio-v",
       "wheel_contents": {
@@ -1846,6 +2022,7 @@
           "dotmac_template_studio/manifest.py",
           "dotmac_template_studio/migrations/versions/ts_0001_templates.py",
           "dotmac_template_studio/migrations/versions/ts_0002_notification_identity.py",
+          "dotmac_template_studio/migrations/versions/ts_0006_notices.py",
           "dotmac_template_studio/models.py",
           "dotmac_template_studio/schemas.py",
           "dotmac_template_studio/seeding.py",
@@ -1905,6 +2082,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
           "sqlalchemy",
           "python"
         ]
@@ -1941,6 +2119,9 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-billing",
+          "dotmac-customers",
+          "dotmac-money-flows",
           "sqlalchemy",
           "python"
         ]
@@ -1966,6 +2147,7 @@
           "dotmac_workforce/manifest.py",
           "dotmac_workforce/migrations/__init__.py",
           "dotmac_workforce/migrations/versions/wf_0001_workforce.py",
+          "dotmac_workforce/migrations/versions/wf_0002_assignment_rules.py",
           "dotmac_workforce/models.py",
           "dotmac_workforce/service.py"
         ],
@@ -1977,6 +2159,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -2025,6 +2208,10 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-workforce",
+          "dotmac-people",
+          "dotmac-inbox",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -2032,8 +2219,8 @@
     },
     "dotmac-integration": {
       "$comment": [
-        "The connector control plane (ADR-0024 \u00a7\u00a7 6-7). Listed so the",
-        "independently deployed `dotmac_integrator` assembly can PIN it \u2014 until",
+        "The connector control plane (ADR-0024 §§ 6-7). Listed so the",
+        "independently deployed `dotmac_integrator` assembly can PIN it — until",
         "this entry existed the module was unpublishable, and an assembly that",
         "cannot pin a module cannot compose it.",
         "",
@@ -2052,7 +2239,7 @@
         "tenant-role USAGE it must never hold.",
         "",
         "EVERY migration is a required wheel content, deliberately. This",
-        "repository does not compose the module \u2014 `app/assembly.py` omits it and",
+        "repository does not compose the module — `app/assembly.py` omits it and",
         "`alembic.ini` carries no `ig` lineage, because the Starter is a target",
         "application and composing it would create `mod_intg` in every starter",
         "deployment. A wheel that shipped the manifest but dropped a migration",
@@ -2078,8 +2265,8 @@
         "general dependency escape; the PR-time exact-set gate keeps every",
         "module's declared dependencies equal to this reviewed closure.",
         "",
-        "`secret_refs.py` is a required wheel content because it is the ADR-0024 \u00a7 7",
-        "enforcement point \u2014 a wheel that shipped the models but dropped the refusal",
+        "`secret_refs.py` is a required wheel content because it is the ADR-0024 § 7",
+        "enforcement point — a wheel that shipped the models but dropped the refusal",
         "would accept secret VALUES into an immutable config revision and never",
         "complain. It was named `secrets.py` until the release wheel-content policy",
         "correctly refused it; renamed rather than exempted.",
@@ -2091,7 +2278,7 @@
       "package_dir": "packages/dotmac-integration",
       "import_name": "dotmac_integration",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a98",
+      "kernel_floor": "0.1.0a113",
       "db_schema": "mod_intg",
       "tag_prefix": "dotmac-integration-v",
       "wheel_contents": {
@@ -2128,7 +2315,13 @@
           "dotmac_integration/provisioning.py",
           "dotmac_integration/provision_contract.py",
           "dotmac_integration/migrations/versions/ig_0018_dispatch_snapshot.py",
-          "dotmac_integration/migrations/versions/ig_0019_delivery_terminal_at.py"
+          "dotmac_integration/migrations/versions/ig_0019_delivery_terminal_at.py",
+          "dotmac_integration/migrations/versions/ig_0020_sealed_inputs.py",
+          "dotmac_integration/migrations/versions/ig_0021_platform_settings.py",
+          "dotmac_integration/migrations/versions/ig_0022_organisation_connections.py",
+          "dotmac_integration/migrations/versions/ig_0023_record_links.py",
+          "dotmac_integration/migrations/versions/ig_0024_organisation_engine.py",
+          "dotmac_integration/migrations/versions/ig_0025_flow_pause.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -2137,8 +2330,13 @@
           "scripts/"
         ],
         "allowed_requires": [
+          "dotmac-publishing",
+          "dotmac-durable-timers",
           "dotmac-kernel",
           "jsonschema",
+          "dotmac-ui",
+          "dotmac-auth-oidc",
+          "fastapi",
           "sqlalchemy",
           "python"
         ]
@@ -2148,21 +2346,24 @@
       "$comment": [
         "Tenant stock ledger: immutable movements, reservations, lot/serial",
         "traceability and valuation (ADR-0036). Product-first from Sub.",
-        "Kernel a82 allocates mod_inventory / iv / inventory; a83 ships it."
+        "Kernel a82 allocates mod_inventory / iv / inventory; a83 ships it.",
+        "0.3.0a1 runs its reservation commands on the a115 command road."
       ],
       "package_dir": "packages/dotmac-inventory",
       "import_name": "dotmac_inventory",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a83",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_inventory",
       "tag_prefix": "dotmac-inventory-v",
       "wheel_contents": {
         "required": [
           "dotmac_inventory/py.typed",
+          "dotmac_inventory/commands.py",
           "dotmac_inventory/contracts.py",
           "dotmac_inventory/manifest.py",
           "dotmac_inventory/migrations/__init__.py",
           "dotmac_inventory/migrations/versions/iv_0001_inventory.py",
+          "dotmac_inventory/migrations/versions/iv_0002_reservation_live_rule.py",
           "dotmac_inventory/models.py",
           "dotmac_inventory/service.py",
           "dotmac_inventory/valuation.py"
@@ -2175,6 +2376,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -2362,8 +2564,10 @@
           "dotmac-kernel",
           "dotmac-billing",
           "dotmac-payments",
-          "dotmac-collections",
-          "dotmac-service-access-policy",
+          "dotmac-durable-timers",
+          "dotmac-integration",
+          "dotmac-banking",
+          "dotmac-customers",
           "sqlalchemy",
           "python"
         ]
@@ -2434,6 +2638,9 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-ticketing",
+          "dotmac-work-orders",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -2469,6 +2676,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-integration",
           "sqlalchemy",
           "python"
         ]
@@ -2539,6 +2747,8 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-template-studio",
+          "dotmac-operational-escalations",
           "sqlalchemy",
           "python"
         ]
@@ -2553,7 +2763,7 @@
       "package_dir": "packages/dotmac-network-topology",
       "import_name": "dotmac_network_topology",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a83",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_nettop",
       "tag_prefix": "dotmac-network-topology-v",
       "wheel_contents": {
@@ -2583,16 +2793,33 @@
       "package_dir": "packages/dotmac-numbering",
       "import_name": "dotmac_numbering",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a98",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_numbering",
       "tag_prefix": "dotmac-numbering-v",
       "wheel_contents": {
         "required": [
           "dotmac_numbering/py.typed",
           "dotmac_numbering/manifest.py",
+          "dotmac_numbering/admin.py",
+          "dotmac_numbering/declared.py",
+          "dotmac_numbering/documents.py",
+          "dotmac_numbering/findings.py",
+          "dotmac_numbering/formats.py",
+          "dotmac_numbering/web.py",
+          "dotmac_numbering/templates/admin/numbering/index.html",
+          "dotmac_numbering/templates/admin/numbering/detail.html",
+          "dotmac_numbering/templates/admin/numbering/_example.html",
+          "dotmac_numbering/templates/admin/numbering/_panel.html",
+          "dotmac_numbering/templates/admin/numbering/_scripts.html",
+          "dotmac_numbering/templates/admin/numbering/_series.html",
+          "dotmac_numbering/templates/admin/numbering/withdraw.html",
           "dotmac_numbering/migrations/__init__.py",
           "dotmac_numbering/migrations/versions/nu_0001_numbering.py",
-          "dotmac_numbering/migrations/versions/nu_0002_replacement_domains.py"
+          "dotmac_numbering/migrations/versions/nu_0002_replacement_domains.py",
+          "dotmac_numbering/migrations/versions/nu_0003_join_year_month.py",
+          "dotmac_numbering/migrations/versions/nu_0004_series_formats.py",
+          "dotmac_numbering/migrations/versions/nu_0005_tenant_audit.py",
+          "dotmac_numbering/migrations/versions/nu_0006_tenant_settings.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -2602,6 +2829,9 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-ui",
+          "fastapi",
+          "python-multipart",
           "sqlalchemy",
           "python"
         ]
@@ -2613,14 +2843,16 @@
         "cancellation. Timers provide scheduling; delivery stays with",
         "Messaging/Integrator.",
         "Product-first from Sub, where a mutable policy row silently rewrote the",
-        "terms every open escalation had been raised under \u2014 so policy versions are",
+        "terms every open escalation had been raised under — so policy versions are",
         "immutable here.",
-        "Kernel a91 allocates mod_escalations / oe / operational_escalations."
+        "Kernel a91 allocates mod_escalations / oe / operational_escalations;",
+        "the floor is a98, the newest kernel feature the module uses",
+        "(dotmac_kernel.transactions, first in a98). The suite fails on a91 and a95."
       ],
       "package_dir": "packages/dotmac-operational-escalations",
       "import_name": "dotmac_operational_escalations",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a91",
+      "kernel_floor": "0.1.0a98",
       "db_schema": "mod_escalations",
       "tag_prefix": "dotmac-operational-escalations-v",
       "wheel_contents": {
@@ -2630,6 +2862,8 @@
           "dotmac_operational_escalations/manifest.py",
           "dotmac_operational_escalations/migrations/__init__.py",
           "dotmac_operational_escalations/migrations/versions/oe_0001_escalation_policy.py",
+          "dotmac_operational_escalations/migrations/versions/oe_0002_event_surface.py",
+          "dotmac_operational_escalations/migrations/versions/oe_0003_record_removal.py",
           "dotmac_operational_escalations/models.py",
           "dotmac_operational_escalations/service.py"
         ],
@@ -2642,7 +2876,11 @@
         "allowed_requires": [
           "dotmac-kernel",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-ui",
+          "dotmac-template-studio",
+          "fastapi",
+          "python-multipart"
         ]
       }
     },
@@ -2677,6 +2915,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-integration",
           "sqlalchemy",
           "python"
         ]
@@ -2718,6 +2957,14 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-integration",
+          "dotmac-imports",
+          "dotmac-template-studio",
+          "dotmac-procurement",
+          "dotmac-party",
+          "dotmac-tax",
+          "dotmac-approvals",
+          "dotmac-banking",
           "sqlalchemy",
           "python"
         ]
@@ -2728,7 +2975,7 @@
         "Payment intent and its confirmation correlation.",
         "Product-first from Sub. Billing keeps receivables and settlement",
         "allocation; Banking keeps accounts; Integrator keeps provider transport.",
-        "Active external-reference uniqueness is unconditional here \u2014 Sub's was",
+        "Active external-reference uniqueness is unconditional here — Sub's was",
         "partial on provider_id IS NOT NULL, which let CRM-origin payments",
         "double-record cash.",
         "Kernel a91 allocates mod_payments / pm / payments."
@@ -2765,6 +3012,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-integration",
           "sqlalchemy",
           "python"
         ]
@@ -2804,8 +3052,14 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-durable-timers",
+          "dotmac-banking",
+          "dotmac-integration",
+          "dotmac-document-rendering",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-people",
+          "dotmac-party"
         ]
       }
     },
@@ -2840,8 +3094,17 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-integration",
+          "dotmac-party",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-ui",
+          "dotmac-document-rendering",
+          "dotmac-template-studio",
+          "dotmac-approvals",
+          "dotmac-workforce",
+          "dotmac-staff-workspace",
+          "fastapi"
         ]
       }
     },
@@ -2886,7 +3149,7 @@
       "package_dir": "packages/dotmac-pon-access",
       "import_name": "dotmac_pon_access",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a83",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_pon",
       "tag_prefix": "dotmac-pon-access-v",
       "wheel_contents": {
@@ -2967,7 +3230,7 @@
       "package_dir": "packages/dotmac-procurement",
       "import_name": "dotmac_procurement",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a85",
+      "kernel_floor": "0.1.0a115",
       "db_schema": "mod_procurement",
       "tag_prefix": "dotmac-procurement-v",
       "wheel_contents": {
@@ -2988,6 +3251,10 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-approvals",
+          "dotmac-party",
+          "dotmac-template-studio",
+          "dotmac-document-rendering",
           "sqlalchemy",
           "python"
         ]
@@ -3025,8 +3292,14 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
+          "dotmac-integration",
+          "dotmac-template-studio",
+          "dotmac-party",
+          "dotmac-files",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-people"
         ]
       }
     },
@@ -3070,21 +3343,30 @@
       "$comment": [
         "Tenant retention schedules, legal holds and disposition evidence.",
         "Greenfield-after-inventory; destructive execution stays disabled through shadow.",
-        "Kernel a85 allocates mod_records / re / records."
+        "Kernel a85 allocates mod_records / re / records. The recycle bin needs",
+        "dotmac_kernel.recycle_bin, which raises the floor to a113."
       ],
       "package_dir": "packages/dotmac-records",
       "import_name": "dotmac_records",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a85",
+      "kernel_floor": "0.1.0a113",
       "db_schema": "mod_records",
       "tag_prefix": "dotmac-records-v",
       "wheel_contents": {
         "required": [
           "dotmac_records/py.typed",
           "dotmac_records/contracts.py",
+          "dotmac_records/bin.py",
+          "dotmac_records/bin_tasks.py",
+          "dotmac_records/web.py",
+          "dotmac_records/templates/admin/records/index.html",
+          "dotmac_records/templates/admin/records/remove.html",
+          "dotmac_records/templates/admin/records/settings.html",
           "dotmac_records/manifest.py",
           "dotmac_records/migrations/__init__.py",
           "dotmac_records/migrations/versions/re_0001_records.py",
+          "dotmac_records/migrations/versions/re_0002_recycle_bin.py",
+          "dotmac_records/migrations/versions/re_0003_hold_guard.py",
           "dotmac_records/models.py",
           "dotmac_records/service.py"
         ],
@@ -3096,7 +3378,10 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-ui",
+          "fastapi",
           "sqlalchemy",
+          "python-multipart",
           "python"
         ]
       }
@@ -3131,6 +3416,9 @@
           "scripts/"
         ],
         "allowed_requires": [
+          "dotmac-party",
+          "dotmac-billing",
+          "dotmac-customers",
           "dotmac-kernel",
           "sqlalchemy",
           "python"
@@ -3223,44 +3511,11 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
-          "sqlalchemy",
-          "python"
-        ]
-      }
-    },
-    "dotmac-service-catalog": {
-      "$comment": [
-        "Provider-neutral technical service specifications, plan families, typed",
-        "characteristics and declared eligibility inputs; no commercial fields.",
-        "",
-        "AUTHORIZED FOR PUBLICATION 2026-08-24. Sub is the named first adopter.",
-        "Publication supplies the immutable coordinate for its versioned backfill",
-        "and full-cohort shadow comparison; it does not move catalogue authority."
-      ],
-      "package_dir": "packages/dotmac-service-catalog",
-      "import_name": "dotmac_service_catalog",
-      "manifest_attr": "module",
-      "kernel_floor": "0.1.0a91",
-      "db_schema": "mod_svc_cat",
-      "tag_prefix": "dotmac-service-catalog-v",
-      "wheel_contents": {
-        "required": [
-          "dotmac_service_catalog/py.typed",
-          "dotmac_service_catalog/contracts.py",
-          "dotmac_service_catalog/manifest.py",
-          "dotmac_service_catalog/migrations/__init__.py",
-          "dotmac_service_catalog/migrations/versions/sc_0001_technical_catalog.py",
-          "dotmac_service_catalog/models.py",
-          "dotmac_service_catalog/service.py"
-        ],
-        "forbidden_prefixes": [
-          "app/",
-          "tests/",
-          "alembic/",
-          "scripts/"
-        ],
-        "allowed_requires": [
-          "dotmac-kernel",
+          "dotmac-billing",
+          "dotmac-customers",
+          "dotmac-party",
+          "dotmac-sales",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -3300,6 +3555,10 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-money-flows",
+          "dotmac-template-studio",
+          "dotmac-customers",
+          "dotmac-sales",
           "sqlalchemy",
           "python"
         ]
@@ -3338,6 +3597,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
           "sqlalchemy",
           "python"
         ]
@@ -3428,6 +3688,15 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
+          "dotmac-party",
+          "dotmac-durable-timers",
+          "dotmac-template-studio",
+          "dotmac-money-flows",
+          "dotmac-billing",
+          "dotmac-commercial-agreements",
+          "dotmac-imports",
+          "dotmac-service-changes",
           "sqlalchemy",
           "python"
         ]
@@ -3469,7 +3738,7 @@
       "package_dir": "packages/dotmac-surveys",
       "import_name": "dotmac_surveys",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a85",
+      "kernel_floor": "0.1.0a98",
       "db_schema": "mod_surveys",
       "tag_prefix": "dotmac-surveys-v",
       "wheel_contents": {
@@ -3480,6 +3749,8 @@
           "dotmac_surveys/manifest.py",
           "dotmac_surveys/migrations/__init__.py",
           "dotmac_surveys/migrations/versions/sv_0001_surveys.py",
+          "dotmac_surveys/migrations/versions/sv_0002_ratings.py",
+          "dotmac_surveys/migrations/versions/sv_0003_record_removal.py",
           "dotmac_surveys/models.py",
           "dotmac_surveys/service.py"
         ],
@@ -3491,8 +3762,15 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
+          "dotmac-party",
+          "dotmac-template-studio",
+          "dotmac-ticketing",
+          "dotmac-work-orders",
           "sqlalchemy",
-          "python"
+          "python",
+          "dotmac-ui",
+          "dotmac-forms"
         ]
       }
     },
@@ -3534,6 +3812,8 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-customers",
+          "dotmac-durable-timers",
           "sqlalchemy",
           "python"
         ]
@@ -3546,23 +3826,25 @@
         "was unpublishable, so no product could pin it and the dossier's",
         "`first_cutover` was unreachable by construction.",
         "",
-        "kernel_floor is a61, NOT the a39 that allocated mod_tkt. A CAPABILITY",
+        "kernel_floor is a98, NOT the a39 that allocated mod_tkt. A CAPABILITY",
         "has raised this floor three times, and the field must always name the",
         "LAST of them:",
         "",
-        "  - `platform_tables` (dual-plane, ADR-0023) \u2014 source a53, first",
+        "  - `platform_tables` (dual-plane, ADR-0023) — source a53, first",
         "    published a56;",
         "  - the logical prerequisite contract (ADR-0006 D1 amendment) its",
-        "    manifest and migration root use \u2014 a56;",
+        "    manifest and migration root use — a56;",
         "  - ADR-0028 plane selection: the manifest declares",
-        "    `supported_plane_sets` and tk_0001 calls `selected_module_planes` \u2014",
-        "    a61.",
+        "    `supported_plane_sets` and tk_0001 calls `selected_module_planes` —",
+        "    a61;",
+        "  - `dotmac_kernel.transactions` (the core's conflict savepoint), first",
+        "    published in a98 — the LAST of them, so the floor.",
         "",
         "An earlier kernel cannot import the manifest, so the check never",
         "reaches the allocation. The floor is set by a kernel capability rather",
         "than by this module's own namespace row.",
         "",
-        "This prose said a56 while the field said a61 \u2014 the exact field/comment",
+        "An earlier prose said a56 while the field said a61 — the exact field/comment",
         "drift the a49 correction existed to remove. a56 is the stopping point",
         "for the PLATFORM-ONLY modules, which consume nothing after",
         "`platform_tables`; ticketing consumes plane selection and goes further.",
@@ -3571,20 +3853,44 @@
         "`dotmac_ticketing.linking`'s per-plane link helpers emit DDL into a",
         "CONSUMING product's migration, so Alembic is imported at runtime by",
         "them rather than used as a dev tool. The other modules ship no such",
-        "helper and correctly forbid it."
+        "helper and correctly forbid it.",
+        "",
+        "kernel_floor is a98: the core imports `dotmac_kernel.transactions`,",
+        "first published in a98 (plane selection, a61, is earlier). It needs no",
+        "audit-trail prerequisite (the recorder port writes it). a107 was only",
+        "where the core was first proven, not a requirement. The",
+        "staff screens ship in this wheel as an optional layer with its own",
+        "higher floors, declared under [tool.dotmac.screens]; `dotmac-ui` and",
+        "`fastapi` are allowed because of them."
       ],
       "package_dir": "packages/dotmac-ticketing",
       "import_name": "dotmac_ticketing",
       "manifest_attr": "module",
-      "kernel_floor": "0.1.0a61",
+      "kernel_floor": "0.1.0a98",
       "db_schema": "mod_tkt",
       "tag_prefix": "dotmac-ticketing-v",
       "wheel_contents": {
         "required": [
           "dotmac_ticketing/py.typed",
           "dotmac_ticketing/manifest.py",
+          "dotmac_ticketing/bin.py",
           "dotmac_ticketing/migrations/__init__.py",
-          "dotmac_ticketing/migrations/versions/tk_0001_tickets.py"
+          "dotmac_ticketing/migrations/versions/tk_0001_tickets.py",
+          "dotmac_ticketing/migrations/versions/tk_0002_ticket_core.py",
+          "dotmac_ticketing/migrations/versions/tk_0003_idempotency_ledger.py",
+          "dotmac_ticketing/migrations/versions/tk_0006_categories.py",
+          "dotmac_ticketing/migrations/versions/tk_0007_reasons_settings.py",
+          "dotmac_ticketing/migrations/versions/tk_0008_people_links_relations.py",
+          "dotmac_ticketing/migrations/versions/tk_0009_conversation.py",
+          "dotmac_ticketing/migrations/versions/tk_0010_confirmations.py",
+          "dotmac_ticketing/migrations/versions/tk_0011_close_count.py",
+          "dotmac_ticketing/migrations/versions/tk_0012_quiet_numbers_settled.py",
+          "dotmac_ticketing/migrations/versions/tk_0013_settled_never_deleted.py",
+          "dotmac_ticketing/migrations/versions/tk_0014_priority_team_source.py",
+          "dotmac_ticketing/migrations/versions/tk_0015_recycle_bin.py",
+          "dotmac_ticketing/migrations/versions/tk_0016_record_removal.py",
+          "dotmac_ticketing/migrations/versions/tk_0017_tenant_settings.py",
+          "dotmac_ticketing/migrations/versions/tk_0018_customer_and_status.py"
         ],
         "forbidden_prefixes": [
           "app/",
@@ -3594,9 +3900,19 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-people",
+          "dotmac-customers",
+          "dotmac-portal",
+          "dotmac-template-studio",
+          "dotmac-party",
+          "dotmac-workforce",
+          "fastapi",
           "sqlalchemy",
           "alembic",
-          "python"
+          "python",
+          "dotmac-ui",
+          "dotmac-files",
+          "dotmac-records"
         ]
       }
     },
@@ -3669,6 +3985,13 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-people",
+          "dotmac-customers",
+          "dotmac-ticketing",
+          "dotmac-template-studio",
+          "dotmac-workforce",
+          "dotmac-party",
+          "dotmac-files",
           "sqlalchemy",
           "pydantic",
           "python"
@@ -3697,6 +4020,7 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-template-studio",
           "sqlalchemy",
           "python"
         ]
@@ -3830,9 +4154,177 @@
         ],
         "allowed_requires": [
           "dotmac-kernel",
+          "dotmac-people",
+          "dotmac-files",
+          "dotmac-records",
           "sqlalchemy",
           "pydantic",
           "python"
+        ]
+      }
+    },
+    "dotmac-reporting": {
+      "$comment": [
+        "Tenant report definitions, stored periods and files.",
+        "Row written 27 December with the module connections work, so that Banking,",
+        "which builds its report part on it, can follow. Nothing is published and no",
+        "version has risen."
+      ],
+      "package_dir": "packages/dotmac-reporting",
+      "import_name": "dotmac_reporting",
+      "manifest_attr": "module",
+      "kernel_floor": "0.1.0a115",
+      "db_schema": "mod_reporting",
+      "tag_prefix": "dotmac-reporting-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_reporting/py.typed",
+          "dotmac_reporting/manifest.py",
+          "dotmac_reporting/migrations/__init__.py",
+          "dotmac_reporting/migrations/versions/rp_0001_reports.py",
+          "dotmac_reporting/migrations/versions/rp_0002_filing_steps.py",
+          "dotmac_reporting/migrations/versions/rp_0003_period_claims.py",
+          "dotmac_reporting/migrations/versions/rp_0004_exports.py",
+          "dotmac_reporting/migrations/versions/rp_0005_export_audit.py",
+          "dotmac_reporting/migrations/versions/rp_0006_general_reports.py",
+          "dotmac_reporting/migrations/versions/rp_0007_chosen_rows.py",
+          "dotmac_reporting/migrations/versions/rp_0008_export_note.py",
+          "dotmac_reporting/migrations/versions/rp_0009_file_layouts.py",
+          "dotmac_reporting/migrations/versions/rp_0010_export_layouts.py",
+          "dotmac_reporting/migrations/versions/rp_0012_view_sharing.py",
+          "dotmac_reporting/migrations/versions/rp_0013_ready_reports.py",
+          "dotmac_reporting/migrations/versions/rp_0015_kept_copies.py",
+          "dotmac_reporting/migrations/versions/rp_0016_filed_layer_gone.py",
+          "dotmac_reporting/migrations/versions/rp_0017_layout_retired.py"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-kernel",
+          "dotmac-files",
+          "dotmac-durable-timers",
+          "dotmac-ui",
+          "dotmac-template-studio",
+          "python",
+          "pydantic",
+          "sqlalchemy"
+        ]
+      }
+    },
+    "dotmac-support-flows": {
+      "$comment": [
+        "Composition of the support journey over ticketing, response obligations,",
+        "escalations, surveys, workforce, forms and party.",
+        "Row written 27 December with the module connections work. Nothing is",
+        "published and no version has risen."
+      ],
+      "package_dir": "packages/dotmac-support-flows",
+      "import_name": "dotmac_support_flows",
+      "manifest_attr": "module",
+      "kernel_floor": "0.1.0a98",
+      "db_schema": "mod_supportflows",
+      "tag_prefix": "dotmac-support-flows-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_support_flows/py.typed",
+          "dotmac_support_flows/manifest.py",
+          "dotmac_support_flows/migrations/__init__.py",
+          "dotmac_support_flows/migrations/versions/sfl_0001_faults.py"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-kernel",
+          "dotmac-ticketing",
+          "dotmac-response-obligations",
+          "dotmac-operational-escalations",
+          "dotmac-surveys",
+          "dotmac-workforce",
+          "dotmac-forms",
+          "dotmac-party",
+          "dotmac-customers",
+          "dotmac-ui",
+          "python",
+          "sqlalchemy"
+        ]
+      }
+    },
+    "dotmac-staff-workspace": {
+      "$comment": [
+        "The staff side of an application: sign-in, users and roles, the workspace shell,",
+        "the staff another application publishes.",
+        "Row written 27 December with the module connections work; People and Expenses",
+        "use it. Nothing is published and no version has risen."
+      ],
+      "package_dir": "packages/dotmac-staff-workspace",
+      "import_name": "dotmac_staff_workspace",
+      "manifest_attr": "module",
+      "kernel_floor": "0.1.0a115",
+      "db_schema": "mod_staffws",
+      "tag_prefix": "dotmac-staff-workspace-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_staff_workspace/py.typed",
+          "dotmac_staff_workspace/manifest.py",
+          "dotmac_staff_workspace/migrations/__init__.py",
+          "dotmac_staff_workspace/migrations/versions/sw_0001_staff_feed.py",
+          "dotmac_staff_workspace/migrations/versions/sw_0002_staff_department.py"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-kernel",
+          "dotmac-ui",
+          "dotmac-integration",
+          "fastapi",
+          "python",
+          "pydantic",
+          "sqlalchemy"
+        ]
+      }
+    },
+    "dotmac-portal": {
+      "$comment": [
+        "The pages of the people who are not staff, and each staff member's own",
+        "records.",
+        "Row written 27 December with the module connections work. Nothing is",
+        "published and no version has risen."
+      ],
+      "package_dir": "packages/dotmac-portal",
+      "import_name": "dotmac_portal",
+      "manifest_attr": "module",
+      "kernel_floor": "0.1.0a115",
+      "db_schema": null,
+      "tag_prefix": "dotmac-portal-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_portal/py.typed",
+          "dotmac_portal/manifest.py",
+          "dotmac_portal/templates/shell.html"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-kernel",
+          "dotmac-ui",
+          "python",
+          "sqlalchemy"
         ]
       }
     }

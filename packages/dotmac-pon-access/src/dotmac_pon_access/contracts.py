@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from uuid import UUID
 
@@ -21,6 +22,25 @@ class OntState(StrEnum):
     COMMISSIONED = "commissioned"
     SUSPENDED = "suspended"
     RETIRED = "retired"
+
+
+class Owner(StrEnum):
+    """Whose a customer's device is."""
+
+    LENT = "lent"
+    SOLD = "sold"
+    OWN = "own"
+
+
+@dataclass(frozen=True)
+class DeviceCharge:
+    """What a device that stays away costs its customer."""
+
+    amount: Decimal
+    currency: str
+    tax_category: str
+    includes_tax: bool
+    billing_account_id: UUID
 
 
 class DesiredConfigState(StrEnum):
@@ -179,11 +199,11 @@ class OntSnapshot:
     tenant_id: UUID
     serial_number: str
     vendor_family: str
-    pon_port_id: UUID
+    pon_port_id: UUID | None
     state: OntState
     service_subject_ref: str | None
     assignment_ref: str | None
-    registration_ref: str
+    registration_ref: str | None
     asset_ref: str | None
     admitted_at: datetime
     commissioned_at: datetime | None
@@ -275,15 +295,15 @@ __all__ = [
     "DesiredConfigState",
     "DesiredServiceQuery",
     "DesiredServiceSnapshot",
+    "OltLookup",
+    "OltSnapshot",
+    "OltState",
     "OntAdmitted",
     "OntAssigned",
     "OntCommissioned",
     "OntLookup",
     "OntSnapshot",
     "OntState",
-    "OltLookup",
-    "OltSnapshot",
-    "OltState",
     "PonDriftDetected",
     "PonDriftReport",
     "PonPortLookup",

@@ -125,6 +125,14 @@ def _event(
     )
 
 
+def note_times(
+    db: Session, row: Incident, actor_ref: str, said: dict[str, str], now: datetime
+) -> None:
+    """The history says which moments a person gave, why, and who."""
+    _event(db, row, "times_said", actor_ref, said, now)
+    db.flush()
+
+
 def open_incident(
     db: Session, *, tenant_id: UUID, command: OpenIncident
 ) -> IncidentSnapshot:
@@ -133,10 +141,13 @@ def open_incident(
         code=_clean(command.code, "incident code"),
         summary=_clean(command.summary, "incident summary"),
         severity=command.severity.value,
-        state=IncidentState.OPEN.value,
+        state=command.state.value,
         detection_ref=_clean(command.detection_ref, "detection reference"),
         source_observation_refs=list(command.source_observation_refs),
         detected_at=command.detected_at,
+        confirmed_at=None
+        if command.state is IncidentState.PROPOSED
+        else command.detected_at,
     )
     from dotmac_kernel.db import conflict_savepoint
 
@@ -156,6 +167,44 @@ def open_incident(
     except IntegrityError as exc:
         raise AssuranceConflict("incident code already exists") from exc
     return _incident_snapshot(row)
+
+
+def note_declared(db: Session, row: Incident, actor_ref: str, now: datetime) -> None:
+    """The history says who declared it."""
+    _event(db, row, "declared", actor_ref, {}, now)
+    db.flush()
+
+
+def held_for_visit(
+    db: Session, tenant_id: UUID, incident_id: UUID
+) -> tuple[Incident, list[str]]:
+    """The outage, locked until the save, and the visits asked for it so far."""
+    row = _incident(db, tenant_id, incident_id, lock=True)
+    said = db.scalars(
+        select(IncidentEvent.payload)
+        .where(
+            IncidentEvent.tenant_id == tenant_id,
+            IncidentEvent.incident_id == incident_id,
+            IncidentEvent.event_type == "visit_asked",
+        )
+        .order_by(IncidentEvent.occurred_at)
+    )
+    return row, [str(one["visit"]) for one in said]
+
+
+def note_visit_asked(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    incident_id: UUID,
+    actor_ref: str,
+    visit: str,
+    now: datetime,
+) -> None:
+    """The history says who had a visit made for it."""
+    row = _incident(db, tenant_id, incident_id)
+    _event(db, row, "visit_asked", actor_ref, {"visit": visit}, now)
+    db.flush()
 
 
 def classify_impact(
@@ -202,6 +251,7 @@ def classify_impact(
 
 
 _TRANSITIONS = {
+    IncidentState.PROPOSED: {IncidentState.OPEN, IncidentState.RESOLVED},
     IncidentState.OPEN: {IncidentState.INVESTIGATING, IncidentState.RESOLVED},
     IncidentState.INVESTIGATING: {IncidentState.MONITORING, IncidentState.RESOLVED},
     IncidentState.MONITORING: {IncidentState.INVESTIGATING, IncidentState.RESOLVED},
@@ -220,6 +270,8 @@ def update_incident(
     ):
         raise AssuranceConflict("incident transition refused")
     row.state = command.requested.value
+    if current is IncidentState.PROPOSED:
+        row.confirmed_at = datetime.now(UTC)
     _event(
         db,
         row,

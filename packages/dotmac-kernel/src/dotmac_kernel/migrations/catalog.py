@@ -177,11 +177,18 @@ FOREIGN_KEYS_SQL: Final[str] = (
     "  (SELECT array_agg(a.attname ORDER BY x.ord) "
     "   FROM unnest(conkey) WITH ORDINALITY AS x(attnum, ord) "
     "   JOIN pg_attribute a ON a.attrelid = conrelid AND a.attnum = x.attnum), "
-    "  confrelid::regclass::text "
+    "  confrelid::regclass::text, "
+    "  (SELECT n.nspname FROM pg_class c JOIN pg_namespace n "
+    "   ON n.oid = c.relnamespace WHERE c.oid = confrelid), "
+    "  EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = confrelid "
+    "   AND attname = 'tenant_id' AND NOT attisdropped) "
     "FROM pg_constraint "
     "WHERE contype = 'f' "
     "  AND connamespace = (SELECT oid FROM pg_namespace WHERE nspname = :schema)"
 )
+
+#: Every module schema begins with this.
+_MODULE_SCHEMAS: Final = "mod_"
 
 SCHEMA_USAGE_SQL: Final[str] = "SELECT has_schema_privilege(:role, :schema, 'USAGE')"
 
@@ -300,6 +307,10 @@ class ForeignKeyFacts:
     name: str
     columns: tuple[str, ...]
     referenced_table: str
+    #: Empty when the referenced table is in the same schema.
+    referenced_schema: str = ""
+    #: Whether a table of another schema has the organisation column.
+    referenced_scoped: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,13 +477,22 @@ def audit_snapshot(
             )
 
     # And its composite-FK half.
+    # A key into another module's schema is held to the same rule; one into the
+    # host's tables is not judged here.
     for fk in snapshot.foreign_keys:
-        if fk.table not in scoped or fk.referenced_table not in scoped:
+        other = fk.referenced_schema.startswith(_MODULE_SCHEMAS)
+        target_scoped = (
+            fk.referenced_scoped
+            if other
+            else not fk.referenced_schema and fk.referenced_table in scoped
+        )
+        if fk.table not in scoped or not target_scoped:
             continue
         if TENANT_COLUMN not in fk.columns:
             violations.append(
                 f"{qualified(schema, fk.table)}.{fk.name} -> "
-                f"{qualified(schema, fk.referenced_table)}: tenant-scoped FK "
+                f"{qualified(fk.referenced_schema or schema, fk.referenced_table)}: "
+                "tenant-scoped FK "
                 f"must be composite with {TENANT_COLUMN} (has {list(fk.columns)})"
             )
 
@@ -493,11 +513,18 @@ def audit_snapshot(
     # properly needs an inbound-FK query over every schema, which is tracked
     # rather than claimed.
     for fk in snapshot.foreign_keys:
-        crosses = (fk.table in platform) != (fk.referenced_table in platform)
-        if crosses and fk.referenced_table in live_tables:
+        if fk.referenced_schema.startswith(_MODULE_SCHEMAS):
+            # Another module's table with no organisation is a platform one.
+            crosses = (fk.table in platform) == fk.referenced_scoped
+        elif fk.referenced_schema or fk.referenced_table not in live_tables:
+            continue
+        else:
+            crosses = (fk.table in platform) != (fk.referenced_table in platform)
+        if crosses:
             violations.append(
                 f"{qualified(schema, fk.table)}.{fk.name} -> "
-                f"{qualified(schema, fk.referenced_table)}: foreign key crosses "
+                f"{qualified(fk.referenced_schema or schema, fk.referenced_table)}: "
+                "foreign key crosses "
                 "the tenant/platform plane boundary — the two planes share a "
                 "lifecycle, never a row (ADR-0023)"
             )
@@ -671,10 +698,12 @@ def fetch_snapshot(
             name=conname,
             columns=tuple(columns or ()),
             referenced_table=_bare(referenced),
+            referenced_schema="" if target == schema else target,
+            referenced_scoped=bool(scoped_there),
         )
-        for relation, conname, columns, referenced in conn.execute(
-            text(FOREIGN_KEYS_SQL), {"schema": schema}
-        ).all()
+        for relation, conname, columns, referenced, target, scoped_there in (
+            conn.execute(text(FOREIGN_KEYS_SQL), {"schema": schema}).all()
+        )
     )
 
     squatters = (

@@ -1,5 +1,167 @@
 # dotmac-imports changelog
 
+## Who sees what a kind's calls give is said (unreleased, not tested)
+
+- `imports.kinds`: `entry_right`. Words only; no right changes.
+
+## Actions that always ended in an error (unreleased, not tested)
+
+- D-1824: using a matching keeps a joined file's row places.
+
+## The record's owner says something where its file is loaded (unreleased, not tested)
+
+- `ImportKind.notes`, one line each on "New import".
+
+## Refused documents may be left out with a tick (unreleased, not tested)
+
+- Journals and orders: a checked file whose only fault is whole documents offers "Leave these N out"; they stay on the run by name with their reason and come back in "Rejected rows". Default: all or nothing.
+
+## Journals and orders are taken back as untouched drafts (unreleased, not tested)
+
+- A money kind is taken back only where its owner says what a draft is; what points at its lines and its files hold it; the worker locks, judges again and compares versions.
+
+## Taking back: again, the tick, the reason (unreleased, not tested)
+
+- Pressable while something was left; the rest only with a tick; the typed reason on the run and in each record's history; a dropped asking says why. Step `im_0010`.
+
+## Suppliers: whether the company was made (unreleased, not tested)
+
+- The payables supplier load stores `company` and `made_company` on each row.
+
+## A document made as its owner says (unreleased, not tested)
+
+- Questions only a file answers (`file_asks`), and `FileTaken`: values changed, a line left out, text written on the record.
+
+## The number a record had before (unreleased, not tested)
+
+- A file must give what its record says it needs (`must(..., at="file")`); where that tells records apart it groups a document's rows.
+
+## Daily work by file, and who reads a rule's name (unreleased, not tested)
+
+- `ImportKind(daily=True)`: what follows is as if typed, no tick.
+- A scheduled rule is named only to who may read its records or the automations; the others are counted.
+
+## Scheduled automations are named before a load (unreleased, not tested)
+
+- `ImportKind.makes`; the press of "Import" needs a tick where a rule on a schedule is switched on.
+
+## Taking back in the worker, row by row (unreleased, not tested)
+
+- Step `im_0009`: pressed, then carried out by the run's own work, with the outcome and reason of each row.
+- A record's own lines are told by their link to it; judged in sets.
+- Setting `undo.days` (90, 0 no limit).
+
+## A whole document is asked before it is saved (unreleased, not tested)
+
+- The owner's refusal names the line's row, in the check and again at the load.
+
+## Loading starts nothing by itself (unreleased, not tested)
+
+- D-1669: the writer runs marked as from a file; the page of a load says so.
+
+## A file may still quote a billing account's reference (unreleased, not tested)
+
+Where a computed column names a record, a staff file may name it by those words
+or by its stored title, and either must fit exactly one record (D-1743).
+
+## Layouts are at the front door (unreleased, not tested)
+
+- `LAYOUTS_POINT` and `LayoutExample` are given by `dotmac_imports` itself.
+
+## A checked file says what each good row will do (unreleased, not tested)
+
+`ImportKind.tells`: asked in the checking run only, what it writes is thrown
+away; the run page shows it before "Import".
+
+## Keep a matching as a layout (unreleased, not tested)
+
+- Columns matched by hand can be kept as a named layout on the match page, by
+  who may change layouts. A name that is taken is refused.
+
+## Unreleased
+
+- A column layout can be retired and brought back; a retired one is not offered for a file (`im_0008`, not tested).
+- Typed fields are read strictly (`dotmac_kernel.field_values`); an unclear
+  value refuses its row. A file never sets approved, posted, paid or cleared.
+- Workbooks (.xlsx, .xlsm) are read with the standard library only, with limits
+  before and while reading; password and .xls files are refused.
+- What is said once for the whole file (`FileChoice`), a heading row, per-kind
+  row limits, a money kind is all-or-nothing, a label on every field.
+- `do_next_step` carries a run forward, one step at a time.
+- The engine's savepoints are the Kernel's `conflict_savepoint`, so it works
+  inside a host's command boundary.
+- Migration `im_0005_file_choices`; needs kernel 0.1.0a115.
+- Old-format .xls is read with the optional extra `xls` (xlrd), to the same
+  limits and strict reading; a workbook's macros are not kept.
+- A workbook is read in a process of its own, refused beyond 512 MB or 40
+  seconds; its CSV is at most 20 MB and reading stops at the kind's row limit.
+  No original is given back to anyone.
+- A run keeps the audience it was made as; another audience cannot open it,
+  and linked records are looked up as that audience.
+- Nothing is stored of a refused upload; an upload never matched is ended after
+  the days files are kept; both files of a workbook are let go.
+- Rejected rows name their columns by the kind's fields. Private and unmatched
+  columns go to the sender alone.
+- A person who names no audience is refused, a bare party record included.
+- A money field names its currency or its currency field. A currency that is
+  empty or not registered refuses its row; an application registers others.
+- A kept workbook also records the checksum of the bytes as they were sent.
+- Pages under `/imports`: list, upload, match, check, result, rejected rows,
+  template. The application contributes one `ImportHost` to `imports.host`;
+  without it the app does not start. Needs `dotmac-files` and `dotmac-ui`.
+- The file is kept on the run and released after `files.keep_days` (90).
+- A field of a data object is importable only when marked `LOAD`. A linked
+  record is named by its title or code, found with the person's own rights
+  among the records that may be newly chosen.
+- A money import may state a file total (`FileChoice.total_of`) that the lines
+  must add up to.
+Breaking. No compatibility layer: the old entry points are changed, not kept.
+
+- A CSV whose quotation marks do not add up is refused, naming the line where the
+  row starts. A quote that was never closed used to swallow the rows after it.
+- `read_csv` reads a whole CSV without a run: rows with the line they start on,
+  separator given or found.
+- One declaration per kind (`ImportKind`), contributed to the `imports.kinds`
+  extension point. `RowValidator`, `RowApplier` and the `fields` / `validator` /
+  `applier` arguments are gone.
+- Every entry point takes an `ImportCaller` and checks rights, tenant and run
+  ownership, in workers too. New permission `imports.runs.see_all`.
+- Two modes, fixed before the trial: all-or-nothing (default, one transaction,
+  row limit setting) and good rows (only where the kind permits it).
+- `promote` returns the run and any earlier import of the same file that saved
+  records.
+- `mark_failed` and `fail_atomic_apply` are gone. New `assign_work` and
+  `give_up_run` (workers only) end a run whose job has given up.
+- A starter's lost right ends the run `right_removed` instead of raising.
+- `claim_partition` raises `PartitionHeld` when the remaining work is leased.
+- A settings page for the row limit; new permissions `imports.settings.read`
+  and `imports.settings.manage`.
+- A real import takes over every refusal of its trial. Cancelling a trial waits
+  for the group being checked. Records the trial refused are not locked;
+  `locks` and `acquire` must not create or change data.
+- A trial saves only outcomes; a kind's code cannot end the transaction.
+- File claim, record identity, declared lock order, bounded deadlock retry.
+- Cancelling; new states `cancelled` and `completed_with_errors`.
+- Migration `im_0002_modes_cancel_claims`; requires `tenant_settings.v1`.
+- A run keeps the headings no field takes, and each row and `error_row` carry the
+  row a spreadsheet shows. `ImportRecord.source_rows` gives it to a kind.
+- The all-or-nothing limit is now 300 rows; good rows are limited to 5000
+  (`good_rows.max_rows`), in parts too.
+- Migration `im_0003_run_memory`.
+- Migration `im_0004_tenant_settings` declares `tenant_settings.v1`, which
+  reading the import limits needs. It changes no table.
+- `get_run`, `create_dry_run` and `promote` return an `ImportRunView`, a copy
+  for the reader, not the stored `ImportRun`.
+- A kind may declare `show_reason`; every reading applies it.
+- `earlier_imports` returns `EarlierImports`; it and `Promotion` name only what
+  the reader may open, plus `loaded_before`. A refused second start names no run.
+- New `list_runs`, `get_run_rows` and `RunState`; new setting
+  `no_progress.after_minutes`.
+- `list_runs` filters by when the check was made; `WORK_GAVE_UP_CODES` is
+  exported. Reasons joined from several are never cut.
+- An import's view leaves out the id of a check the reader may not open. A run
+  of a kind that is not installed is "not found" to who may not open it.
+
 ## 0.2.0a2 — 2026-11-03
 
 Fresh allocation (pyproject, `__version__` and manifest agree); released
@@ -74,6 +236,7 @@ revision (ADR-0006 D1 amendment).
 
 ## 0.1.0a1 — unreleased
 
+- Kernel floor `>=0.1.0a113`: the models declare their audit columns (`dotmac_kernel.audit_columns`).
 First cut of the import-run ledger (ADR-0025). Extracted product-first from two
 sources, because neither had the whole capability: the run/row/promotion
 contract from `dotmac_sub`'s `import_runs` service and tables, the decoding,

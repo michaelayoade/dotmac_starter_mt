@@ -30,7 +30,7 @@ same change as the guards that reference them.
 
 from __future__ import annotations
 
-from dotmac_kernel.modules import ModuleManifest
+from dotmac_kernel.modules import LinkRef, ModuleManifest
 from dotmac_kernel.prerequisites import IDEMPOTENCY_LEDGER_V1, PLATFORM_AUDIT_LOG_V1
 from dotmac_kernel.product_database_catalog import (
     DatabaseColumnContractV1,
@@ -41,6 +41,7 @@ from dotmac_kernel.product_database_catalog import (
     PostgresTypeContractV1,
     PostgresTypeKind,
 )
+from dotmac_kernel.wording import audit_words
 
 _PG_CATALOG = "pg_catalog"
 
@@ -134,9 +135,23 @@ _DATABASE_CATALOG = ModuleDatabaseCatalogContributionV1(
     ),
 )
 
+#: What the change history calls this module's entries.
+_AUDIT_WORDS = audit_words(
+    {
+        "entitlement_allocation.staged": "Allocation prepared",
+        "allocation": "Allocation",
+    }
+)
+
 module = ModuleManifest(
     code="entitlement_allocation",
-    version="0.1.0a7",
+    links=(
+        LinkRef(
+            "dotmac_entitlement_allocation.customer_had_link:module",
+            ("entitlement_allocation", "customers"),
+        ),
+    ),
+    version="0.1.0a7+dev",
     core=False,
     short_code="ealloc",
     migration_prefix="ea",
@@ -176,6 +191,7 @@ module = ModuleManifest(
     # provider-lineage order rather than asking one consumer revision to depend
     # on both an ancestor and its descendant.
     requires=(IDEMPOTENCY_LEDGER_V1.name, PLATFORM_AUDIT_LOG_V1.name),
+    words=_AUDIT_WORDS,
     audit_actions=("entitlement_allocation.staged",),
 )
 

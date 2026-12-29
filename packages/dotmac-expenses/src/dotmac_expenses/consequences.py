@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from dotmac_kernel.display import company_day
 from dotmac_kernel.fingerprints import fingerprint_of
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -184,12 +185,11 @@ def _seal(
     )
 
 
-def _utc_date(value: datetime) -> date:
-    """The UTC calendar date, so the posting date never depends on the session
-    time zone the row was read in (SQLite returns naive values: taken as UTC)."""
-    if value.tzinfo is None:
-        return value.date()
-    return value.astimezone(UTC).date()
+def _posting_day(db: Session, tenant_id: UUID, value: datetime) -> date:
+    """The company's day of that moment (SQLite returns naive values: taken as
+    UTC): a cost just after midnight on the 1st is the new month's (D-1395)."""
+    aware = value if value.tzinfo else value.replace(tzinfo=UTC)
+    return company_day(db, tenant_id, aware)
 
 
 def _liability(db: Session, tenant_id: UUID, liability_id: UUID) -> ClaimLiability:
@@ -279,7 +279,7 @@ def build_claim_liability_consequence(
         document_kind=LIABILITY_DOCUMENT_KIND,
         document_id=str(liability.id),
         description=_acceptance_description(liability),
-        posting_date=_utc_date(liability.accepted_at),
+        posting_date=_posting_day(db, tenant_id, liability.accepted_at),
         currency_code=liability.currency_code,
         minor_units=liability.minor_units,
         raw=_acceptance_raw(db, liability, mirror=False),
@@ -310,7 +310,7 @@ def build_claim_liability_reversal_consequence(
         document_kind=LIABILITY_REVERSAL_DOCUMENT_KIND,
         document_id=str(reversal.id),
         description=_acceptance_description(liability),
-        posting_date=posting_date or _utc_date(reversal.reversed_at),
+        posting_date=posting_date or _posting_day(db, tenant_id, reversal.reversed_at),
         currency_code=liability.currency_code,
         minor_units=liability.minor_units,
         raw=_acceptance_raw(db, liability, mirror=True),

@@ -30,6 +30,11 @@ assignment, maintenance, lifecycle and disposal.
 
 ## Decision
 
+**Amended 2026-12-27** (ADR-0048, superseded): `dotmac-assets` also owns the
+asset's values, in one or several books. Where this ADR leaves values to a finance
+owner, that is Assets itself; the journal is Accounting's. Use and value stay two
+facts: a book written off in full does not change the thing's state.
+
 ### 1. `dotmac-assets` owns the product-neutral durable-asset aggregate
 
 `dotmac-assets` is an independently versioned, tenant-plane module. Each

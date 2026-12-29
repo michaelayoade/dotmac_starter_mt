@@ -1,0 +1,19 @@
+[tool.poetry]
+name = "dotmac-posting-contracts"
+version = "0.1.0a1"
+description = "Posting role definitions and daily total words, as data two applications read the same way"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_posting_contracts", from = "src" }]
+include = [
+    { path = "src/dotmac_posting_contracts/py.typed", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+# Standard library only. No kernel floor: an application that reads these
+# definitions installs no module for them.
+python = ">=3.11,<3.14"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

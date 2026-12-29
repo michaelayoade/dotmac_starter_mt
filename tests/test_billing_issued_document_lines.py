@@ -28,6 +28,7 @@ from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.exc import DBAPIError
 
 from tests import test_billing_isolation as billing
+from tests.past_the_orm import write_past_the_orm
 
 
 @pytest.fixture(scope="module")
@@ -93,7 +94,8 @@ def _append_line(
     prefix = "" if plane == "tenant" else "platform_"
     tenant_column = "tenant_id," if plane == "tenant" else ""
     tenant_value = ":tenant_id," if plane == "tenant" else ""
-    connection.execute(
+    write_past_the_orm(
+        connection,
         text(f"""INSERT INTO mod_billing.{prefix}document_lines
         ({tenant_column}id,document_id,billing_account_id,obligation_id,line_number,
          description,quantity,unit_code,unit_amount,pre_tax_amount,tax_amount,
@@ -226,13 +228,15 @@ def test_every_issued_kind_refuses_even_its_first_line(scratch, plane, kind):
     with engine.connect() as connection:
         # Construct malformed issued evidence deliberately: absence of an
         # initial line must never become an exception to immutability.
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"DELETE FROM mod_billing.{prefix}document_lines WHERE document_id=:id"
             ),
             {"id": document_id},
         )
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}documents SET lifecycle='issued', "
                 "issued_at=:at, document_number=:number WHERE id=:id"
@@ -288,7 +292,8 @@ def test_owner_cannot_reparent_a_draft_line_into_an_issued_document(
     engine = create_engine(scratch[0])
     with engine.begin() as connection:
         with pytest.raises(DBAPIError) as error, connection.begin_nested():
-            connection.execute(
+            write_past_the_orm(
+                connection,
                 text(
                     f"UPDATE mod_billing.{prefix}document_lines "
                     "SET document_id=:target,line_number=2 "
@@ -423,7 +428,8 @@ def _mutate_line(
         )
         delta = Decimal("20")
     elif action == "update":
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}document_lines "
                 "SET description='edited before issue' "
@@ -432,7 +438,8 @@ def _mutate_line(
             {"id": document_id},
         )
     elif action == "delete":
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"DELETE FROM mod_billing.{prefix}document_lines "
                 "WHERE document_id=:id AND line_number=2"
@@ -441,7 +448,8 @@ def _mutate_line(
         )
         delta = Decimal("-20")
     else:
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}document_lines "
                 "SET document_id=:target,line_number=2 "
@@ -451,7 +459,8 @@ def _mutate_line(
         )
         delta = Decimal("120")
         tax_delta = Decimal("20")
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}documents "
                 "SET subtotal=0,tax_total=0,grand_total=0 WHERE id=:id"
@@ -459,7 +468,8 @@ def _mutate_line(
             {"id": source_id},
         )
     if delta:
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}documents "
                 "SET subtotal=subtotal+:pre_tax,"
@@ -722,16 +732,18 @@ def test_issue_refreshes_retained_header_and_line_after_independent_commit(
             == Decimal("120")
         )
         with billing._session(scratch[0], scope) as writer:
-            writer.execute(
+            write_past_the_orm(
+                writer,
                 document_model.__table__.update()
                 .where(document_model.id == document_id)
                 .values(
                     subtotal=150,
                     tax_total=0,
                     grand_total=150,
-                )
+                ),
             )
-            writer.execute(
+            write_past_the_orm(
+                writer,
                 line_model.__table__.update()
                 .where(line_model.document_id == document_id)
                 .values(
@@ -740,7 +752,7 @@ def test_issue_refreshes_retained_header_and_line_after_independent_commit(
                     pre_tax_amount=150,
                     tax_amount=0,
                     total_amount=150,
-                )
+                ),
             )
             writer.commit()
         assert (
@@ -860,14 +872,15 @@ def _seed_bi0002_credit(connection, plane, scope):
         )
     scoped = {"tenant_id": scope.tenant_id} if isinstance(scope, TenantScope) else {}
     account_id, invoice_id, credit_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    connection.execute(
+    write_past_the_orm(
+        connection,
         account.__table__.insert().values(
             id=account_id,
             **scoped,
             external_account_ref=f"bi2:{account_id}",
             currency="NGN",
             minor_units=2,
-        )
+        ),
     )
     presentation = billing._draft_command(uuid.uuid4())
     for version, (document_id, kind, amount, ar, balance) in enumerate(
@@ -903,8 +916,9 @@ def _seed_bi0002_credit(connection, plane, scope):
             locale=presentation.locale,
             timezone=presentation.timezone,
         )
-        connection.execute(document.__table__.insert().values(**values))
-        connection.execute(
+        write_past_the_orm(connection, document.__table__.insert().values(**values))
+        write_past_the_orm(
+            connection,
             line.__table__.insert().values(
                 id=uuid.uuid4(),
                 **scoped,
@@ -921,16 +935,17 @@ def _seed_bi0002_credit(connection, plane, scope):
                 currency="NGN",
                 minor_units=2,
                 price_source_version="historical-price-v1",
-            )
+            ),
         )
-        connection.execute(
+        write_past_the_orm(
+            connection,
             document.__table__.update()
             .where(document.id == document_id)
             .values(
                 lifecycle="issued",
                 document_number=number,
                 issued_at=billing.NOW,
-            )
+            ),
         )
         group_id = uuid.uuid4()
         connection.execute(

@@ -8,12 +8,31 @@ packages = [{ include = "dotmac_inbox", from = "src" }]
 include = [
     { path = "src/dotmac_inbox/py.typed", format = ["sdist", "wheel"] },
     { path = "src/dotmac_inbox/migrations/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_inbox/webchat/widget.js", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+dotmac-files = { version = ">=0.1.0a8", optional = true }
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+dotmac-operational-escalations = { version = ">=0.1.0a2", optional = true }
+dotmac-party = { version = ">=0.1.0a2", optional = true }
+dotmac-portal = { version = ">=0.1.0a1", optional = true }
+dotmac-records = { version = ">=0.1.0a2", optional = true }
+dotmac-template-studio = { version = ">=0.1.0a1", optional = true }
+dotmac-ticketing = { version = ">=0.1.0a5", optional = true }
+
+[tool.poetry.extras]
+web_chat_mail = ["dotmac-files", "dotmac-party", "dotmac-records", "dotmac-template-studio"]
+channels = ["dotmac-integration"]
+web_chat = ["dotmac-integration"]
+inbox_customers = ["dotmac-customers"]
+inbox_escalations = ["dotmac-operational-escalations"]
+inbox_portal = ["dotmac-portal", "dotmac-files"]
+inbox_tickets = ["dotmac-ticketing", "dotmac-files"]
 
 [build-system]
 requires = ["poetry-core"]

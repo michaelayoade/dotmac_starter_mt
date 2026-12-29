@@ -22,7 +22,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from dotmac_connector_freeradius.render import RenderedProjection, Row
+from dotmac_connector_freeradius.render import (
+    Claim,
+    Mark,
+    RenderedProjection,
+    Row,
+)
 
 
 class SecretFetchRefused(RuntimeError):
@@ -48,11 +53,14 @@ class AccountingRow:
     username: str
     nas_address: str | None
     session_id: str
-    status_type: str
+    unique_id: str
     input_octets: int
     output_octets: int
     session_seconds: int
-    event_at: datetime
+    started_at: datetime | None
+    updated_at: datetime | None
+    stopped_at: datetime | None
+    terminate_cause: str = ""
 
 
 @runtime_checkable
@@ -67,13 +75,25 @@ class RadiusDbPort(Protocol):
         usernames: Sequence[str],
         rendered: RenderedProjection,
         lock_key: str,
+        claim: Claim,
     ) -> int:
-        """DELETE every row for `usernames`, then INSERT `rendered`, atomically.
-
-        Implementations take a transaction-scoped advisory lock on
-        `lock_key` first (Postgres), so two applies for one login can never
-        interleave delete/insert. Returns rows written.
+        """Replace the rows for `usernames` with `rendered` and mark the first as
+        ours, atomically and only as `render.decide` allows. `lock_key` is the
+        prefix of the per-name locks. Raises `Refused`, having changed nothing.
+        Returns rows written.
         """
+        ...
+
+    def stands_elsewhere(self, username: str) -> bool | None:
+        """Whether another named server holds it; None where none is named."""
+        ...
+
+    def give_back(self, *, username: str, login_id: str, lock_key: str) -> int:
+        """Take our marks off the login, writing no row. Raises `Refused`."""
+        ...
+
+    def read_mark(self, username: str) -> Mark | None:
+        """Whose the login is, as the owner table on the server says."""
         ...
 
     def read_projection(
@@ -86,12 +106,28 @@ class RadiusDbPort(Protocol):
         self, *, after_id: int, limit: int
     ) -> tuple[PostAuthRow, ...]: ...
 
-    def poll_accounting(
+    def changed_accounting(
+        self,
+        *,
+        after: tuple[datetime, int] | None,
+        upto: datetime | None,
+        limit: int,
+    ) -> tuple[AccountingRow, ...]: ...
+
+    def accounting_after(
+        self, *, after_id: int, limit: int
+    ) -> tuple[AccountingRow, ...]: ...
+
+    def open_accounting(
         self, *, after_id: int, limit: int
     ) -> tuple[AccountingRow, ...]: ...
 
     def nas_secret(self, *, nas_ref: str, nas_address: str) -> str | None:
         """The shared secret the target's `nas` table holds for this NAS."""
+        ...
+
+    def list_clients(self) -> tuple[str, ...]:
+        """The names or addresses in the `nas` table; no secret."""
         ...
 
 

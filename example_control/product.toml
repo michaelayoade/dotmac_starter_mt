@@ -1,0 +1,252 @@
+# The example control plane's deployment descriptor. Its `signer` role is the
+# one process that signs: the signing folder is mounted there and nowhere else.
+# The job runner holds the app's private half for the mail password, which does
+# not open a signing key. `app init` makes the key files. Placeholder digests as in
+# deploy/product.toml.
+
+schema = "ProductDeploymentSpec.v1"
+product = "dotmac_example_control"
+environment = "reference"
+
+[assembly]
+manifest_path = "deploy/product-manifest.json"
+manifest_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[image]
+reference = "ghcr.io/michaelayoade/dotmac_starter_mt@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+source_revision = "ac5e439e622ec5adba94cf52f4f961f2c39a2d30"
+
+[runtime_materials]
+names = [
+  "DATABASE_URL",
+  "PLATFORM_DATABASE_URL",
+  "METRICS_TOKEN",
+  "RELAY_DISPATCHER_DATABASE_URL",
+]
+
+[[roles]]
+code = "app"
+command = ["python", "-m", "app.runtime", "--app", "example_control.main:app", "--port", "8000"]
+replicas = 1
+stop_grace_seconds = 30
+materials = ["DATABASE_URL", "PLATFORM_DATABASE_URL", "METRICS_TOKEN"]
+
+[roles.environment]
+DOTMAC_APP_NAME = "dotmac_example_control"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/dotmac_example_control"
+ENVIRONMENT = "production"
+
+[roles.resources]
+cpus = "1.0"
+memory = "512m"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_example_control/web"
+justification = "The web app seals secrets with the public half and opens only its own settings."
+approved_by = "starter-reference"
+
+[roles.health.live]
+path = "/health/live"
+port = 8000
+
+[roles.health.ready]
+path = "/health/ready"
+port = 8000
+
+[[roles]]
+code = "signer"
+command = ["python", "-m", "example_control.signer"]
+replicas = 1
+stop_grace_seconds = 30
+materials = ["DATABASE_URL", "PLATFORM_DATABASE_URL", "METRICS_TOKEN"]
+
+[roles.environment]
+DOTMAC_APP_NAME = "dotmac_example_control"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/dotmac_example_control"
+ENVIRONMENT = "production"
+
+[roles.resources]
+cpus = "1.0"
+memory = "512m"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+# Reads the signing folder; no other program is given this group.
+groups = ["10002"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_example_control/web"
+justification = "The signer opens its own settings and seals mail with the public half."
+approved_by = "starter-reference"
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_example_control/signing"
+justification = "Only this process holds the signing key that opens the order and licence keys."
+approved_by = "starter-reference"
+
+[roles.worker]
+ping_command = ["python", "-c", "pass"]
+
+[[roles]]
+code = "jobs"
+command = ["python", "-m", "example_control.jobs"]
+replicas = 1
+stop_grace_seconds = 45
+materials = ["DATABASE_URL", "PLATFORM_DATABASE_URL", "METRICS_TOKEN", "RELAY_DISPATCHER_DATABASE_URL"]
+[roles.environment]
+DOTMAC_APP_NAME = "dotmac_example_control"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/dotmac_example_control"
+ENVIRONMENT = "production"
+
+[roles.resources]
+cpus = "1.0"
+memory = "512m"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_example_control/web"
+justification = "It reads its settings with the public half; no private key."
+approved_by = "starter-reference"
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_example_control/worker"
+justification = "The private half: this program opens the stored passwords."
+approved_by = "starter-reference"
+
+[roles.worker]
+ping_command = ["python", "-m", "dotmac_durable_timers.probe", "ping", "--max-age", "45"]
+
+[[roles]]
+code = "relay"
+command = ["python", "-m", "example_control.relay"]
+replicas = 1
+stop_grace_seconds = 30
+materials = ["DATABASE_URL", "PLATFORM_DATABASE_URL", "METRICS_TOKEN", "RELAY_DISPATCHER_DATABASE_URL"]
+[roles.environment]
+DOTMAC_APP_NAME = "dotmac_example_control"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/dotmac_example_control"
+ENVIRONMENT = "production"
+
+[roles.resources]
+cpus = "1.0"
+memory = "512m"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_example_control/web"
+justification = "It reads its settings with the public half; no private key."
+approved_by = "starter-reference"
+
+[roles.worker]
+ping_command = ["python", "-m", "dotmac_kernel.messaging.relay_process", "--probe"]
+
+[migration]
+command = ["alembic", "-c", "example_control/alembic.ini", "upgrade", "heads"]
+# How to READ the heads the database is at. Declared rather than derived: the
+# read verb cannot be inferred from the upgrade command, and a provider that
+# guessed it by swapping `upgrade` for `current` is right for Alembic and wrong
+# for any product whose entry point is not Alembic-shaped.
+heads_command = ["alembic", "-c", "example_control/alembic.ini", "current"]
+owner_material = "MIGRATION_DATABASE_URL"
+expected_heads = ["a003"]
+compatibility = "online"
+lock_timeout_seconds = 300
+lock_retries = 4
+preflight_command = ["python", "-m", "app.verify_migration_role"]
+
+[backup]
+[[backup.datasets]]
+code = "primary"
+kind = "postgres"
+material = "BACKUP_DATABASE_URL"
+retention_days = 14
+checksum = "sha256"
+encryption = "none"
+restore_proof_max_age_days = 30
+# A SEPARATE control from the window above, stated rather than defaulted. This
+# one decides STALENESS (how often a backup is expected); the window decides
+# whether recovery has ever been demonstrated. A product taking hourly backups
+# nobody has restored passes the first and fails the second, so merging them
+# would delete the only control reporting the real problem.
+expected_backup_interval_seconds = 86400
+# Names the DATA, not the host it lives on or the party that holds it. Minted
+# once and never changed: a failover or a change of supplier must not orphan
+# every restore proof about this dataset.
+lineage = "control-primary-5b7e1c90"
+# The four privilege verifications are what decide whether a restore is USABLE.
+# `recovery.py` has modelled all of them since the bundle contract landed; the
+# descriptor simply could not name them until now.
+#
+# `row_counts` was here and is REMOVED — a false claim retired, not a capability
+# given up. `CatalogEvidence` carries no row counts, nothing in the facility can
+# observe one, and `verify_recovery` never received this list in the first
+# place, so the check it named could not run. `spec.py` now refuses it at parse
+# for a dataset with no external executor. It becomes declarable again the day
+# this dataset names an executor whose signed receipt claims it.
+verify = [
+  "schema",
+  "migration_heads",
+  "roles",
+  "ownership",
+  "memberships",
+  "effective_privileges",
+]
+
+[telemetry]
+logs = true
+metrics = true
+traces = false
+app_direct_shipping = false
+deployment_annotations = true
+# Declaring the image is what turns "we render a collector configuration" into
+# "signals leave this host". Without it the rendered otel-collector/config.yaml sits
+# beside a deployment that runs no collector — a specification of what one would
+# need, in a place a reader reasonably takes for telemetry.
+# The INDEX digest of the 0.109.0 manifest list, not a per-architecture
+# manifest. `docker inspect` on a laptop hands you the arch-specific one,
+# which silently makes this descriptor architecture-specific and fails on a
+# host of another architecture for a reason invisible in the diff.
+collector_image = "otel/opentelemetry-collector-contrib@sha256:af0f72b2d2493fc17f06cf3bc136548240cd7ebb2c8b1c8a7be6f3eb03068389"
+
+[[external_dependencies]]
+code = "postgres"
+kind = "postgres"
+required_for = ["ready", "migrate", "backup"]
+material = "DATABASE_URL"
+
+[rollout]
+stability_window_seconds = 120
+rollback_images_retained = 2

@@ -31,6 +31,7 @@ from dotmac_deployment_foundation.backup import (
     BackupRecord,
     retention_keep,
 )
+from dotmac_deployment_foundation.dataset_backup import run_backup
 from dotmac_deployment_foundation.errors import SpecError
 from dotmac_deployment_foundation.recovery import (
     COMPONENTS,
@@ -66,6 +67,7 @@ from dotmac_deployment_foundation.recovery import (
     adjudicate_restore as _adjudicate,
 )
 from dotmac_deployment_foundation.spec import (
+    BackupServer,
     IsolationInvariant,
     ProductDeploymentSpec,
 )
@@ -666,20 +668,20 @@ ROLE_DDL = ("CREATE ROLE", "CREATE USER", "ALTER ROLE", "DROP ROLE")
 
 
 def role_ddl_offenders(source: str, *, label: str) -> list[str]:
-    """Role DDL in an executable string, ignoring docstrings.
+    """Role DDL a module could WRITE, ignoring docstrings.
 
-    Prose is excluded deliberately and structurally, not by keyword. This module
-    explains at length that `pg_dumpall --globals-only` emits
-    `CREATE ROLE ... PASSWORD ...`, and a guard that tripped on that sentence
-    would be switched off within a week — the facility's own conformance test
-    records exactly that having happened once already. So docstrings are
-    identified by position (the first statement of a module, class or function)
-    and skipped, and every OTHER string constant is checked.
+    The rule: a role statement may be recognised, never written. So text used as
+    a pattern (an argument of `re.*`) or compared against is allowed, and every
+    other str or bytes constant is checked. There is no list of exceptions.
 
-    A pure function over source text so the detector can be shown to bite.
+    A role's password is set only one way, only by restore: psql's `\\password`,
+    which hashes it itself, so it is in no statement, log or process list.
+
+    Prose is excluded by position (the first statement of a module, class or
+    function), not by keyword.
     """
     tree = ast.parse(source)
-    docstrings: set[int] = set()
+    allowed: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(
             node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -691,15 +693,31 @@ def role_ddl_offenders(source: str, *, label: str) -> list[str]:
                 and isinstance(body[0].value, ast.Constant)
                 and isinstance(body[0].value.value, str)
             ):
-                docstrings.add(id(body[0].value))
+                allowed.add(id(body[0].value))
+        recognised: list[ast.expr] = []
+        if isinstance(node, ast.Compare):
+            recognised = [node.left, *node.comparators]
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "re"
+            and node.args
+        ):
+            # The pattern only: the replacement of `re.sub` writes.
+            recognised = [node.args[0]]
+        allowed.update(id(sub) for part in recognised for sub in ast.walk(part))
     offenders: list[str] = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+        if not isinstance(node, ast.Constant) or id(node) in allowed:
             continue
-        if id(node) in docstrings:
+        value = node.value
+        if isinstance(value, bytes):
+            value = value.decode("latin-1")
+        if not isinstance(value, str):
             continue
         for forbidden in ROLE_DDL:
-            if forbidden in node.value:
+            if forbidden in value:
                 offenders.append(f"{label}:{node.lineno}: {forbidden}")
     return offenders
 
@@ -708,7 +726,7 @@ def test_no_module_in_the_facility_emits_role_ddl() -> None:
     """The structural half of "the validator cannot manufacture a role".
 
     `restore_plan` refusing is a refusal somebody can add a fallback to. A
-    package that contains no role DDL at all cannot grow one without the diff
+    package that writes no role DDL at all cannot grow one without the diff
     saying so.
     """
     package = (
@@ -728,6 +746,44 @@ def test_no_module_in_the_facility_emits_role_ddl() -> None:
         + ". A validator that can create the role it is checking for can always "
         "make its own check pass"
     )
+
+
+def test_a_password_is_set_only_by_restore() -> None:
+    package = Path(__file__).resolve().parents[2] / "packages"
+    source = package / "dotmac-deployment-foundation" / "src"
+    users = {
+        (path.name, function.name)
+        for path in source.rglob("*.py")
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(function, ast.FunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Constant)
+        and node
+        is not (
+            function.body[0].value if isinstance(function.body[0], ast.Expr) else None
+        )
+        and isinstance(node.value, str)
+        and "\\password" in node.value
+    }
+    assert users == {("dataset_rehearsal.py", "_set_passwords")}
+
+
+@pytest.mark.parametrize(
+    ("source", "written"),
+    [
+        ('run("CREATE ROLE x")', 1),
+        ('run(b"ALTER ROLE x")', 1),
+        ('line = f"DROP ROLE {name}"', 1),
+        ('re.sub("a", "CREATE ROLE x", text)', 1),
+        ('re.fullmatch(rf"CREATE ROLE {name};", line)', 0),
+        ('re.search(rb"^CREATE ROLE ", data)', 0),
+        ('if line == "CREATE ROLE postgres;": pass', 0),
+    ],
+)
+def test_a_role_statement_may_be_recognised_never_written(
+    source: str, written: int
+) -> None:
+    assert len(role_ddl_offenders(source, label="x")) == written
 
 
 def test_the_role_ddl_guard_actually_bites() -> None:
@@ -979,37 +1035,30 @@ def test_ordinary_dump_flags_are_allowed() -> None:
     refuse_identity_stripping(["--format=custom", "--no-role-passwords"], where="test")
 
 
-def test_the_compose_provider_refuses_the_old_default_for_a_recovery_product(
-    tmp_path: Path,
-) -> None:
-    """The guard where it actually bites.
-
-    This provider's `pg_dump_extra_args` still DEFAULTS to
-    ("--no-owner", "--no-privileges") for products that have not adopted the
-    contract, because changing it under them would break a working backup path.
-    A product that declares [database] is asking for a recovery bundle, and for
-    that product the default is refused rather than silently honoured.
-    """
+def test_the_compose_capture_strips_no_identity(tmp_path: Path) -> None:
+    """The deploy backup used to default to `--no-owner --no-privileges` and was
+    refused for a recovery product. The dataset capture has no such flag and no
+    way to add one."""
     from dotmac_deployment_foundation.providers.compose_host import ComposeHostEffects
+
+    from tests.unit.foundation_backup_fake_docker import FakeDocker
 
     spec = _spec()
-    effects = ComposeHostEffects(spec, tmp_path)
-    with pytest.raises(SpecError, match="strip ownership"):
-        effects._backup_command(spec.backup_datasets[0])
-
-
-def test_the_compose_provider_still_serves_a_product_without_the_contract(
-    tmp_path: Path,
-) -> None:
-    """The other side of the same guard: an existing product is untouched. A
-    refusal that fired for everyone would be reverted, not adopted."""
-    from dotmac_deployment_foundation.providers.compose_host import ComposeHostEffects
-
-    text = DESCRIPTOR_WITH_EVERY_ROLE.split("[database]")[0]
-    spec = ProductDeploymentSpec.loads(text, source="<test>")
-    assert spec.database is None
-    effects = ComposeHostEffects(spec, tmp_path)
-    assert "pg_dump" in effects._backup_command(spec.backup_datasets[0])
+    docker = FakeDocker()
+    server = BackupServer(container="db", database="example")
+    run_backup(
+        product=spec.product,
+        environment="test",
+        dataset=spec.backup_datasets[0],
+        server=server,
+        docker=docker,
+        root=tmp_path / "runs",
+        reserve_bytes=1024,
+    )
+    for argv in docker.argvs:
+        refuse_identity_stripping(argv, where="test")
+    with pytest.raises(TypeError):
+        ComposeHostEffects(spec, tmp_path, pg_dump_extra_args=("--no-owner",))  # type: ignore[call-arg]
 
 
 # ── retention ────────────────────────────────────────────────────────────────

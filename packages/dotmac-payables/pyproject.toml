@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-payables"
-version = "0.1.0a7"
+version = "0.2.0a1"
 description = "Tenant supplier-liability and payment-obligation authority"
 authors = ["DotMac"]
 readme = "README.md"
@@ -14,6 +14,24 @@ include = [
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a103"
 sqlalchemy = "^2.0"
+dotmac-approvals = ">=0.1.0a11"
+dotmac-banking = ">=0.1.0a1"
+# Only the link ``payables_imports`` needs it.
+dotmac-imports = { version = ">=0.1.0a1", optional = true }
+dotmac-party = ">=0.1.0a2"
+dotmac-tax = ">=0.1.0a1"
+# Only the link ``payables_procurement`` needs it.
+dotmac-procurement = { version = "*", optional = true }
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+
+[tool.poetry.extras]
+payables_imports = ["dotmac-imports"]
+payables_procurement = ["dotmac-procurement"]
+notices = ["dotmac-template-studio"]
+payables_contractor_work = ["dotmac-integration"]
+payables_feed = ["dotmac-integration"]
+payables_contractor_answers = ["dotmac-integration"]
 
 [build-system]
 requires = ["poetry-core"]

@@ -133,6 +133,9 @@ def _property_by_code(db: Session, tenant_id: UUID, code: str) -> AnalyticsPrope
     )
     if row is None:
         raise InvalidContract(f"analytics property {code!r} is not registered")
+    # a retired website takes no new stream or visit
+    if row.retired_on is not None:
+        raise InvalidContract(f"analytics property {code!r} is retired")
     return row
 
 

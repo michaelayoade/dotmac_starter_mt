@@ -197,7 +197,7 @@ def test_trigger_check_false_when_absent_and_ddl_round_trips(engine) -> None:
 def test_open_transaction_fences_the_feed_until_it_ends(engine, tenant) -> None:
     decl = declaration(unseen_sessions="horizon_only")
     long_tx = new_session(engine, tenant)
-    long_tx.execute(sa.text("SELECT 1"))  # starts a transaction; xact_start = now
+    first = insert_widget(long_tx, tenant)  # saved, not yet committed
     time.sleep(0.3)
     other = new_session(engine, tenant)
     committed = insert_widget(other, tenant)
@@ -208,10 +208,7 @@ def test_open_transaction_fences_the_feed_until_it_ends(engine, tenant) -> None:
     page = changes_page(reader, decl, principal=key_)
     # The row is past the hold-back but a transaction older than it is still
     # open, so the DB-clock horizon is fenced behind that transaction.
-    assert page.items == () and page.fence in {
-        "pg_stat_activity",
-        "horizon_only_unseen_sessions",
-    }
+    assert page.items == () and page.fence == "complete"
     summary = summarize(
         reader,
         decl,
@@ -227,7 +224,7 @@ def test_open_transaction_fences_the_feed_until_it_ends(engine, tenant) -> None:
     time.sleep(HORIZON.total_seconds() + 0.5)
     reader.rollback()
     ids = [i.id for i in changes_page(reader, decl, principal=key_).items]
-    assert ids == [str(committed), str(late)]
+    assert ids == [str(first), str(committed), str(late)]
     reader.close()
     other.close()
 
@@ -235,8 +232,8 @@ def test_open_transaction_fences_the_feed_until_it_ends(engine, tenant) -> None:
 def test_two_pages_in_one_reader_transaction_see_a_transaction_started_between(
     engine, tenant
 ) -> None:
-    """Without pg_stat_clear_snapshot the second page fences on a stale view and
-    serves a row whose earlier-stamped sibling then commits behind the cursor."""
+    """A save started between two pages of one reader transaction fences the
+    second, so no row is served whose earlier-stamped sibling commits behind."""
     decl = declaration(unseen_sessions="horizon_only")
     key_ = reader_key(tenant)
     reader = new_session(engine, tenant)
@@ -306,54 +303,6 @@ def test_horizon_is_the_database_clock_not_the_reader_clock(engine, tenant) -> N
             now=datetime(2000, 1, 1),
         )
         assert len(page.items) == 1
-
-
-def test_sessions_the_reader_cannot_see_fail_safe(engine, tenant, admin_engine) -> None:
-    role = f"kit_rd_{uuid.uuid4().hex[:8]}"
-    try:
-        with admin_engine.begin() as conn:
-            conn.execute(sa.text(f"CREATE ROLE {role}"))
-            conn.execute(sa.text(f"GRANT USAGE ON SCHEMA public TO {role}"))
-    except sa.exc.DBAPIError:
-        pytest.skip("cannot create roles in this database")
-    try:
-        schema = _schema_of(engine)
-        with engine.begin() as conn:
-            conn.execute(
-                sa.text(f"GRANT ALL ON ALL TABLES IN SCHEMA {schema} TO {role}")
-            )
-            conn.execute(sa.text(f"GRANT USAGE ON SCHEMA {schema} TO {role}"))
-        hidden = new_session(engine, tenant)
-        hidden.execute(
-            sa.text("SELECT 1")
-        )  # an admin-role session the reader cannot see
-        reader = new_session(engine, tenant)
-        reader.execute(sa.text(f"SET ROLE {role}"))
-        with pytest.raises(ResourceUnavailableError):
-            changes_page(reader, declaration(), principal=reader_key(tenant))
-        reader.rollback()  # also reverts the session settings made in that transaction
-        reader.execute(
-            sa.text("SELECT set_config('app.current_tenant', :t, false)"),
-            {"t": str(tenant)},
-        )
-        reader.execute(sa.text(f"SET ROLE {role}"))
-        page = changes_page(
-            reader,
-            declaration(unseen_sessions="horizon_only"),
-            principal=reader_key(tenant),
-        )
-        assert page.fence == "horizon_only_unseen_sessions"
-        reader.close()
-        hidden.close()
-    finally:
-        with admin_engine.begin() as conn:
-            conn.execute(sa.text(f"DROP OWNED BY {role}"))
-            conn.execute(sa.text(f"DROP ROLE {role}"))
-
-
-def _schema_of(engine) -> str:
-    with engine.connect() as conn:
-        return conn.execute(sa.text("SELECT current_schema()")).scalar_one()
 
 
 def test_wrong_session_tenant_is_refused(engine, tenant) -> None:

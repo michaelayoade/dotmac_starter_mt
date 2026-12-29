@@ -1,0 +1,19 @@
+[tool.poetry]
+name = "dotmac-connector-routeros"
+version = "0.1.0a1"
+description = "DotMac RouterOS connector for the integration plane: typed reads and owned rows"
+authors = ["DotMac Technologies"]
+readme = "README.md"
+packages = [{ include = "dotmac_connector_routeros", from = "src" }]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-integration = ">=0.1.0a20"
+paramiko = ">=3.4,<4"
+
+[tool.poetry.plugins."dotmac_integration.connectors"]
+routeros = "dotmac_connector_routeros:PLUGIN"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

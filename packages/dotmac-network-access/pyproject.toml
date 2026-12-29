@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-network-access"
-version = "0.1.0a1"
+version = "0.1.0a3"
 description = "Tenant provider-neutral access projection, authentication/accounting fact and session owner"
 authors = ["DotMac"]
 readme = "README.md"

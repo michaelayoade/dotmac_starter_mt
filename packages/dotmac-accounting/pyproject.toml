@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-accounting"
-version = "0.1.0a4"
+version = "0.1.0a5"
 description = "Tenant chart, fiscal-period and immutable balanced-ledger authority"
 authors = ["DotMac"]
 readme = "README.md"
@@ -8,12 +8,26 @@ packages = [{ include = "dotmac_accounting", from = "src" }]
 include = [
   { path = "src/dotmac_accounting/py.typed", format = ["sdist", "wheel"] },
   { path = "src/dotmac_accounting/migrations/**/*", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_accounting/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a111"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
+# The `accounting_files` module only: who opens the files on a month.
+dotmac-files = { version = ">=0.1.0a8", optional = true }
+dotmac-durable-timers = { version = ">=0.1.0a6", optional = true }
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+# `module_with_totals` only: the roles another application's totals name.
+dotmac-posting-contracts = { version = ">=0.1.0a1", optional = true }
+# The `accounting_approvals` link only: who may approve closing a month.
+dotmac-approvals = { version = ">=0.1.0a11", optional = true }
+
+[tool.poetry.extras]
+accounting_approvals = ["dotmac-approvals"]
+files = ["dotmac-files"]
+totals = ["dotmac-durable-timers", "dotmac-integration", "dotmac-posting-contracts"]
 
 [build-system]
 requires = ["poetry-core"]

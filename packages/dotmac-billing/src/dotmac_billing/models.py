@@ -10,8 +10,11 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import described, reference
 from dotmac_kernel.models import Base, Tenant, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -26,6 +29,7 @@ from sqlalchemy import (
     Integer,
     Interval,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -88,8 +92,31 @@ class BillingAccount(Base, _TenantRow, _AccountColumns):
             "currency",
             name="uq_billing_accounts_tenant_external_currency",
         ),
+        # whose it is has one answer: a customer, or a name of its own
+        CheckConstraint(
+            "customer_id IS NULL OR holder_name IS NULL",
+            name="ck_billing_accounts_one_owner",
+        ),
+        CheckConstraint(
+            "holder_address IS NULL OR holder_name IS NOT NULL",
+            name="ck_billing_accounts_holder_address",
+        ),
         schema_table_args(SCHEMA),
     )
+
+    #: The customer of this app the account is for (``customers.customer``);
+    #: empty where the reference comes from another app. The key is added by
+    #: bi_0025 where the customer catalogue is bound.
+    customer_id: Mapped[UUID | None] = reference(
+        "Customer",
+        why="The customer, where customers is composed; there its key is added.",
+    )
+    #: Who the account is for where it names no customer (bi_0041).
+    holder_name: Mapped[str | None] = mapped_column(String(255))
+    holder_address: Mapped[str | None] = mapped_column(String(500))
+    #: Empty while the account is open (bi_0040).
+    closed_on: Mapped[date | None] = mapped_column(Date)
+    closed_reason: Mapped[str | None] = mapped_column(String(500))
 
 
 class PlatformBillingAccount(Base, _AccountColumns):
@@ -222,7 +249,12 @@ class _DocumentColumns(_EvidenceTime):
     obligation_id: Mapped[UUID | None] = mapped_column(Uuid())
     document_kind: Mapped[str] = mapped_column(String(24), nullable=False)
     credits_document_id: Mapped[UUID | None] = mapped_column(Uuid())
+    #: The ticket a credit note came from; ticketing's id, unguarded.
+    ticket_id: Mapped[UUID | None] = mapped_column(Uuid())
     lifecycle: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    #: Stamped by the database: the invoice may never be left open by a save
+    #: while its account is prepaid (bi_0024). Empty on rows from before it.
+    closing_rule: Mapped[int | None] = mapped_column(SmallInteger)
     series_code: Mapped[str | None] = mapped_column(String(80))
     document_number: Mapped[str | None] = mapped_column(String(255))
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
@@ -247,6 +279,11 @@ class _DocumentColumns(_EvidenceTime):
 
 class BillingDocument(Base, _TenantRow, _DocumentColumns):
     __tablename__ = "documents"
+    #: After a restore: an invoice for something begun before it says it replaces
+    #: any sent between these two, which the database no longer knows. The
+    #: first is empty where the backup's time isn't known.
+    replaces_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    replaces_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint(
             "authoring_mode IN ('legacy_single', 'explicit_multiline', "
@@ -376,6 +413,8 @@ class _DocumentLineColumns(_EvidenceTime):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
     price_source_version: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: On a credit note: the invoice line it takes off, where one was named.
+    credits_line_id: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 class DocumentLine(Base, _TenantRow, _DocumentLineColumns):
@@ -601,6 +640,18 @@ class ConfirmedSettlement(Base, _TenantRow, _SettlementColumns):
         ),
         schema_table_args(SCHEMA),
     )
+    #: Why this is not the money already in (``billing.paid_twice``).
+    another_payment: Mapped[str | None] = mapped_column(Text)
+    #: Why a typed payment after a bounce counts without its bank line.
+    why_after_bounce: Mapped[str | None] = mapped_column(Text)
+    #: Who paid, where it was not the customer; empty means payer not said.
+    #: Empty means not known, never "the customer": nothing may send money back
+    #: or take a payment for the customer's own on the strength of it.
+    paid_by: Mapped[str | None] = mapped_column(String(16))
+    paid_by_name: Mapped[str | None] = mapped_column(String(255))
+    #: A part of another account's payment names it: money is never identified
+    #: by a text.
+    passed_from_settlement_id: Mapped[UUID | None] = mapped_column(Uuid())
 
 
 class PlatformConfirmedSettlement(Base, _SettlementColumns):
@@ -1280,7 +1331,9 @@ class _ArtifactColumns(_EvidenceTime):
     document_number: Mapped[str] = mapped_column(String(255), nullable=False)
     fact_version: Mapped[int] = mapped_column(Integer, nullable=False)
     media_type: Mapped[str] = mapped_column(String(120), nullable=False)
-    file_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    file_id: Mapped[UUID] = mapped_column(
+        Uuid(), nullable=False, info={"file_reference": True}
+    )
     checksum_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     byte_length: Mapped[int] = mapped_column(BigInteger, nullable=False)
     renderer_code: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -1810,12 +1863,21 @@ class _WithholdingComponentColumns(_EvidenceTime):
     tax_source_owner: Mapped[str] = mapped_column(String(120), nullable=False)
     determination_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     component_ref: Mapped[str] = mapped_column(String(255), nullable=False)
-    tax_code_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    rule_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    tax_code_id: Mapped[UUID] = reference(
+        "Tax code",
+        why="The tax module's code as it stood; billing holds no key into it.",
+    )
+    rule_id: Mapped[UUID] = reference(
+        "Rule",
+        why="The tax module's rule as it stood; billing holds no key into it.",
+    )
     rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
     treatment_code: Mapped[str] = mapped_column(String(64), nullable=False)
     party_category: Mapped[str | None] = mapped_column(String(255))
-    party_classification_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    party_classification_id: Mapped[UUID] = reference(
+        "Party classification",
+        why="The tax module's classification as it stood; no key into it.",
+    )
     base_amount: Mapped[Decimal] = money_column()
     tax_amount: Mapped[Decimal] = money_column()
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
@@ -1910,6 +1972,444 @@ class DocumentWithholdingComponent(Base, _TenantRow, _WithholdingComponentColumn
 class PlatformDocumentWithholdingComponent(Base, _WithholdingComponentColumns):
     __tablename__ = "platform_document_withholding_components"
     __table_args__ = _withholding_component_constraints(tenant=False)
+
+
+class PaidTimeChange(Base, _TenantRow):
+    """A refund shortened a paid period: until when it is still paid and what of
+    the used time nothing pays. Append-only; money-flows reads it."""
+
+    __tablename__ = "paid_time_changes"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id", "billing_account_id"],
+            [
+                f"{SCHEMA}.documents.tenant_id",
+                f"{SCHEMA}.documents.id",
+                f"{SCHEMA}.documents.billing_account_id",
+            ],
+            name="fk_paid_time_changes_document",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_paid_time_changes_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "document_id",
+            "period_start",
+            "period_end",
+            "source_ref",
+            name="uq_paid_time_changes_source",
+        ),
+        CheckConstraint("used_unpaid >= 0", name="ck_paid_time_changes_used"),
+        CheckConstraint(
+            "period_start <= paid_until AND period_start < period_end",
+            name="ck_paid_time_changes_period",
+        ),
+        Index("ix_paid_time_changes_account", "tenant_id", "billing_account_id"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    document_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    source_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    period_start: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    period_end: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    paid_until: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    used_unpaid: Mapped[Decimal] = money_column()
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class CreditWait(Base, _TenantRow):
+    """A credit note that is due and not written: the invoice's tax stands in
+    the register and nothing keeps it. It ends once, when the note is written
+    or nothing is left to credit."""
+
+    __tablename__ = "credit_waits"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id", "billing_account_id"],
+            [
+                f"{SCHEMA}.documents.tenant_id",
+                f"{SCHEMA}.documents.id",
+                f"{SCHEMA}.documents.billing_account_id",
+            ],
+            name="fk_credit_waits_document",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_credit_waits_id"),
+        UniqueConstraint(
+            "tenant_id", "document_id", "source_ref", name="uq_credit_waits_source"
+        ),
+        CheckConstraint("amount > 0", name="ck_credit_waits_amount"),
+        Index("ix_credit_waits_account", "tenant_id", "billing_account_id"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    document_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    amount: Mapped[Decimal] = money_column()
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), nullable=False)
+    held_because: Mapped[str] = mapped_column(String(300), nullable=False)
+    source_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: None on an ended row: nothing was left to credit.
+    credit_note_id: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+class PaidTimeWait(Base, _TenantRow):
+    """A bounced payment whose invoice still has its paid days: whoever says
+    from when the service was in use is switched off. It ends once, when the
+    paid time is written."""
+
+    __tablename__ = "paid_time_waits"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "document_id", "billing_account_id"],
+            [
+                f"{SCHEMA}.documents.tenant_id",
+                f"{SCHEMA}.documents.id",
+                f"{SCHEMA}.documents.billing_account_id",
+            ],
+            name="fk_paid_time_waits_document",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("tenant_id", "id", name="uq_paid_time_waits_id"),
+        UniqueConstraint(
+            "tenant_id", "document_id", "source_ref", name="uq_paid_time_waits_source"
+        ),
+        Index("ix_paid_time_waits_account", "tenant_id", "billing_account_id"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    document_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    source_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: When the money went back.
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BouncedMoney(Base, _TenantRow):
+    """A payment that never came in: bounced, or taken back by the provider.
+    One row for each invoice it was taken off, with that invoice's part (one
+    without an invoice, with the whole amount, where it paid none).
+    Append-only."""
+
+    __tablename__ = "bounced_money"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_bounced_money_id"),
+        Index("ix_bounced_money_account", "tenant_id", "billing_account_id"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    settlement_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    document_id: Mapped[UUID | None] = mapped_column(Uuid())
+    credit_note_id: Mapped[UUID | None] = mapped_column(Uuid())
+    amount: Mapped[Decimal] = money_column()
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    #: The entry that took the money; reversed, the row no longer counts. Empty
+    #: on rows from before it was kept: they stand.
+    posting_group_id: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+class PayoutBooking(Base, _TenantRow):
+    """A provider's payout, as it is booked: into which bank, what the provider
+    kept and what it netted off for money given back. The payout is Payments'."""
+
+    __tablename__ = "payout_bookings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_payout_bookings_id"),
+        Index(
+            "uq_payout_bookings_standing",
+            "tenant_id",
+            "payout_id",
+            unique=True,
+            postgresql_where=text("status = 'booked'"),
+            sqlite_where=text("status = 'booked'"),
+        ),
+        CheckConstraint(
+            "status IN ('booked','unbooked')", name="ck_payout_bookings_status"
+        ),
+        CheckConstraint(
+            "net > 0 AND fee >= 0 AND taken_off >= 0 AND brought_back >= 0"
+            " AND gross + brought_back = net + fee + taken_off",
+            name="ck_payout_bookings_money",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    payout_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    provider_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    paid_on: Mapped[date] = mapped_column(Date, nullable=False)
+    gross: Mapped[Decimal] = money_column()
+    net: Mapped[Decimal] = money_column()
+    fee: Mapped[Decimal] = money_column()
+    taken_off: Mapped[Decimal] = money_column()
+    #: Paid back to us for refunds that failed (MF03).
+    brought_back: Mapped[Decimal] = mapped_column(
+        Numeric(20, 6), nullable=False, default=Decimal(0), server_default="0"
+    )
+    #: The entry's lines as booked, so that a daily total carries the same.
+    lines: Mapped[list[object]] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="booked", server_default="booked"
+    )
+    unbooked_on: Mapped[date | None] = mapped_column(Date)
+    booked_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ProviderLoss(Base, _TenantRow):
+    """What a payment provider took beyond a payment's own: our loss, booked as
+    a payout is. The return it is the loss of is Payments'."""
+
+    __tablename__ = "provider_losses"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_provider_losses_id"),
+        Index(
+            "uq_provider_losses_standing",
+            "tenant_id",
+            "return_id",
+            unique=True,
+            postgresql_where=text("status = 'booked'"),
+            sqlite_where=text("status = 'booked'"),
+        ),
+        CheckConstraint(
+            "status IN ('booked','unbooked')", name="ck_provider_losses_status"
+        ),
+        CheckConstraint("amount > 0", name="ck_provider_losses_money"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    return_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    provider_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    reference: Mapped[str] = mapped_column(String(160), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    amount: Mapped[Decimal] = money_column()
+    lines: Mapped[list[object]] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="booked", server_default="booked"
+    )
+    unbooked_on: Mapped[date | None] = mapped_column(Date)
+    booked_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    #: Set where the loss was booked with a return's own entry, which carries it
+    #: in the books: this row is then its place in the list, sends nothing of its
+    #: own and ends with that entry.
+    posting_group_id: Mapped[UUID | None] = mapped_column(Uuid())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class PaymentBankNaming(Base, _TenantRow):
+    """Which bank account a recorded payment's money is booked to, named after
+    it was recorded. Never changed: the newest row of a payment counts."""
+
+    __tablename__ = "payment_bank_namings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_payment_bank_namings_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "settlement_id",
+            "number",
+            name="uq_payment_bank_namings_number",
+        ),
+        CheckConstraint("from_ref <> to_ref", name="ck_payment_bank_namings_changes"),
+        ForeignKeyConstraint(
+            ["tenant_id", "settlement_id"],
+            [
+                f"{SCHEMA}.confirmed_settlements.tenant_id",
+                f"{SCHEMA}.confirmed_settlements.id",
+            ],
+            name="fk_payment_bank_namings_settlement",
+            ondelete="RESTRICT",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    settlement_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: Bank account codes; "" is none named.
+    from_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    to_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    booked_on: Mapped[date] = mapped_column(Date, nullable=False)
+    lines: Mapped[list[object]] = mapped_column(JSON, nullable=False)
+    reason: Mapped[str] = mapped_column(String(400), nullable=False)
+    named_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class DailyTotalMade(Base, _TenantRow):
+    """One day's kept bookings as one total, for the accounting application.
+    Append-only: what it names is marked sent in the same save."""
+
+    __tablename__ = "daily_totals"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_daily_totals_id"),
+        UniqueConstraint(
+            "tenant_id", "currency", "number", name="uq_daily_totals_number"
+        ),
+        CheckConstraint("number > 0", name="ck_daily_totals_number"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    content: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: Stamped by the database, for the list another application reads.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+
+
+class PayBackPosting(Base, _TenantRow):
+    """One step of paying credit back; written once."""
+
+    __tablename__ = "pay_back_postings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_pay_back_postings_id"),
+        UniqueConstraint(
+            "tenant_id", "posting_group_id", name="uq_pay_back_postings_group"
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    posting_group_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    what: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount: Mapped[Decimal] = money_column()
+    request_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    settlement_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    cash_ref: Mapped[str | None] = mapped_column(String(240))
+    asked_group_id: Mapped[UUID | None] = mapped_column(Uuid())
+    #: "owed" and "loss": the entry of the return they belong to.
+    return_group_id: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+class FundingHold(Base, _TenantRow):
+    """Unused money held for one named thing until its invoice draws it."""
+
+    __tablename__ = "funding_holds"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_funding_holds_id"),
+        CheckConstraint("amount > 0", name="ck_funding_holds_amount"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[Decimal] = money_column()
+    why: Mapped[str] = mapped_column(String(16), nullable=False)
+    source_system: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_kind: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_fact_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_fact_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    held_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_how: Mapped[str | None] = mapped_column(String(8))
+    document_id: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+class GoodwillHold(Base, _TenantRow):
+    """Unused goodwill kept for one paid charge until its invoice takes it."""
+
+    __tablename__ = "goodwill_holds"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_goodwill_holds_id"),
+        CheckConstraint("amount > 0", name="ck_goodwill_holds_amount"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    minor_units: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[Decimal] = money_column()
+    source_system: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_kind: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_fact_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_fact_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    held_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_how: Mapped[str | None] = mapped_column(String(8))
+    document_id: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+class ControlFigureMade(Base, _TenantRow):
+    """What billing's documents say after a day's totals, for the accounting
+    application to hold against its books. Append-only, its own running number."""
+
+    __tablename__ = "control_figures"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_control_figures_id"),
+        UniqueConstraint("tenant_id", "number", name="uq_control_figures_number"),
+        CheckConstraint("number > 0", name="ck_control_figures_number"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    content: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    checksum: Mapped[str] = mapped_column(String(64), nullable=False)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: Stamped by the database, for the list another application reads.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("now()")
+    )
 
 
 def _withholding_release_constraints() -> tuple[object, ...]:
@@ -2165,6 +2665,9 @@ class _AccountTermsColumns(_TermsTail):
     period: Mapped[str | None] = mapped_column(String(16))
     postpaid_billing_timing: Mapped[str | None] = mapped_column(String(16))
     postpaid_grace: Mapped[timedelta | None] = mapped_column(Interval())
+    #: Days from a postpaid invoice to its due day. ``postpaid_grace`` is another
+    #: thing: days after that before a service may stop.
+    payment_days: Mapped[int | None] = mapped_column(Integer())
     actor_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
 
@@ -2180,6 +2683,8 @@ class _DefaultTermsColumns(_TermsTail):
     period: Mapped[str] = mapped_column(String(16), nullable=False)
     postpaid_billing_timing: Mapped[str] = mapped_column(String(16), nullable=False)
     postpaid_grace: Mapped[timedelta] = mapped_column(Interval(), nullable=False)
+    #: None: the company's setting says.
+    payment_days: Mapped[int | None] = mapped_column(Integer())
     actor_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
 
@@ -2970,7 +3475,10 @@ class _WindowTenantRow:
 
 class _WindowColumns(_EvidenceTime):
     id: Mapped[UUID] = uuid_pk()
-    epoch: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    epoch: Mapped[UUID] = reference(
+        "Epoch",
+        why="The turn of the opening window; names no record.",
+    )
     manifest_version: Mapped[int] = mapped_column(Integer, nullable=False)
     manifest_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     principal_name: Mapped[str] = mapped_column(String(63), nullable=False)
@@ -3098,7 +3606,10 @@ class _HoldAdmissionColumns(_EvidenceTime):
     disposition_digest: Mapped[str] = mapped_column(String(71), nullable=False)
     maker_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     #: NULL only when the window binds dual_control = "off" (bi_0019).
-    approval_request_id: Mapped[UUID | None] = mapped_column(Uuid())
+    approval_request_id: Mapped[UUID | None] = reference(
+        "Approval request",
+        why="A request of the approvals module; no key into it.",
+    )
     approver_refs: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     evidence: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
     evidence_digest: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -3323,17 +3834,29 @@ class _VarianceEventColumns(_EvidenceTime):
     seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
     window_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     variance_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    billing_account_id: Mapped[UUID | None] = mapped_column(Uuid())
+    billing_account_id: Mapped[UUID | None] = reference(
+        "Billing account",
+        why="The account the fact was about; history, kept without a key.",
+    )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     resolution_kind: Mapped[str | None] = mapped_column(String(32))
     amount_minor: Mapped[int | None] = mapped_column(BigInteger)
-    posting_group_id: Mapped[UUID | None] = mapped_column(Uuid())
+    posting_group_id: Mapped[UUID | None] = reference(
+        "Posting group",
+        why="The posting the fact was made from; history, kept without a key.",
+    )
     gl_target_class: Mapped[str | None] = mapped_column(String(32))
     evidence_ref: Mapped[str | None] = mapped_column(String(255))
     maker_ref: Mapped[str | None] = mapped_column(String(255))
     approver_refs: Mapped[list[str] | None] = mapped_column(_JSONB)
-    approval_request_id: Mapped[UUID | None] = mapped_column(Uuid())
-    fact_posting_group_id: Mapped[UUID | None] = mapped_column(Uuid())
+    approval_request_id: Mapped[UUID | None] = reference(
+        "Approval request",
+        why="A request of the approvals module; no key into it.",
+    )
+    fact_posting_group_id: Mapped[UUID | None] = reference(
+        "Fact posting group",
+        why="The posting the fact was made from; history, kept without a key.",
+    )
     actor: Mapped[str] = mapped_column(String(255), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -3490,12 +4013,18 @@ class _ControlGapEventColumns(_EvidenceTime):
     seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
     window_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     gap_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    billing_account_id: Mapped[UUID] = reference(
+        "Billing account",
+        why="The account the fact was about; history, kept without a key.",
+    )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     evidence_ref: Mapped[str | None] = mapped_column(String(255))
     maker_ref: Mapped[str | None] = mapped_column(String(255))
     approver_refs: Mapped[list[str] | None] = mapped_column(_JSONB)
-    approval_request_id: Mapped[UUID | None] = mapped_column(Uuid())
+    approval_request_id: Mapped[UUID | None] = reference(
+        "Approval request",
+        why="A request of the approvals module; no key into it.",
+    )
     actor: Mapped[str] = mapped_column(String(255), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
@@ -3745,14 +4274,25 @@ class PostingConsequence(Base, _TenantRow):
 
     id: Mapped[UUID] = uuid_pk()
     accounting_fact_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    posting_group_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    billing_account_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    posting_group_id: Mapped[UUID] = reference(
+        "Posting group",
+        why="The posting the fact was made from; history, kept without a key.",
+    )
+    billing_account_id: Mapped[UUID] = reference(
+        "Billing account",
+        why="The account the fact was about; history, kept without a key.",
+    )
+    #: The day it is booked on, set when the command ran; empty on rows written
+    #: before bi_0026, which are booked on the company's day of the posting.
+    booking_day: Mapped[date | None] = mapped_column(Date)
     fact_version: Mapped[int] = mapped_column(Integer, nullable=False)
     effect_kind: Mapped[str] = mapped_column(String(40), nullable=False)
     disposition: Mapped[str] = mapped_column(String(16), nullable=False)
     reason_code: Mapped[str | None] = mapped_column(String(64))
     consequence_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     payload: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False)
+    #: The account an asset sale's line books to, as named when it was posted.
+    asset_sale_account_id: Mapped[UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -3955,6 +4495,16 @@ TENANT_TABLES = (
     "withholding_discharges",
     "document_withholding_components",
     "withholding_releases",
+    "paid_time_changes",
+    "credit_waits",
+    "daily_totals",
+    "payout_bookings",
+    "provider_losses",
+    "payment_bank_namings",
+    "control_figures",
+    "funding_holds",
+    "goodwill_holds",
+    "pay_back_postings",
     "opening_late_items",
     "billing_account_terms_versions",
     "billing_terms_defaults_versions",
@@ -3975,6 +4525,8 @@ TENANT_TABLES = (
     "accounting_facts",
     "receivable_position_facts",
     "receivable_exposure_facts",
+    "bounced_money",
+    "paid_time_waits",
 )
 
 PLATFORM_TABLES = (
@@ -4024,6 +4576,159 @@ PLATFORM_TABLES = (
     "platform_receivable_position_facts",
     "platform_receivable_exposure_facts",
 )
+
+# What the register cannot read of the tables that are no record
+# (docs/RELATIONSHIP_WORDS.md). Most are written inside the one road every
+# posting takes, so their writers are every command that posts.
+_POSTS = (
+    "billing.invoice.issue",
+    "billing.invoice.post",
+    "billing.invoice.void",
+    "billing.invoice.credit",
+    "billing.invoice.write_off",
+    "billing.write_off.take_back",
+    "billing.payment.receive",
+    "billing.payment.spread",
+    "billing.payment.take_back",
+    "billing.payment.bounce",
+    "billing.payment.give_back",
+    "billing.pay_back.ask",
+    "billing.pay_back.paid",
+    "billing.pay_back.returned",
+    "billing.pay_back.cancel",
+    "billing.refund.reverse",
+    "billing.earmark.use",
+    "billing.earmark.release",
+    "billing.goodwill.give",
+    "billing.goodwill.use",
+    "billing.goodwill.take_back",
+    "billing.goodwill.reduce",
+    "billing.tax.record",
+    "billing.tax.take_back",
+)
+#: A credit note: asked for, or by money given back.
+_CREDITS = (
+    "billing.invoice.credit",
+    "billing.pay_back.ask",
+    "billing.payment.bounce",
+    "billing.payment.give_back",
+)
+_SERVICE = "dotmac_billing.service:"
+_LANE = "dotmac_billing.opening_lane:"
+_VARIANCE = "dotmac_billing.opening_variance:"
+_LATE = "dotmac_billing.opening_late_items:"
+_OPENING_IMPORTS = (
+    f"{_SERVICE}import_opening_account",
+    f"{_SERVICE}import_opening_account_v2",
+    f"{_LANE}import_opening_lane_partition",
+    f"{_LANE}admit_held_opening_lane_partition",
+)
+_LATE_ITEMS = (
+    f"{_LATE}record_opening_late_debit",
+    f"{_LATE}record_opening_late_credit",
+    f"{_LATE}reverse_opening_late_item",
+)
+#: Posting groups the brought-over history makes, which no command names.
+_OPENING_POSTS = (
+    *_OPENING_IMPORTS,
+    *_LATE_ITEMS,
+    f"{_SERVICE}reverse_opening_account_import",
+    f"{_SERVICE}reverse_opening_account_import_v2",
+    f"{_SERVICE}record_opening_cash_refund",
+    f"{_SERVICE}correct_opening_cash_refund",
+    f"{_SERVICE}recognise_opening_variance",
+)
+
+# The account list's and the customer's accounts' "Terms" column. A sale opens
+# an account with its terms without the command.
+table_words.say(
+    BillingAccountTermsVersion,
+    # the exceptions page: a check leaves prepaid customers out by it
+    read=("billing.account.read", "accounting.exception.read"),
+    written_by=("billing.terms.record", "dotmac_sales.billed:_after_accept"),
+    sees=table_words.STAFF,
+)
+# Money received for a sale, as a total on the order's payments and on a
+# campaign's money.
+table_words.say(
+    SettlementEarmarkEffect,
+    read=("billing.invoice.read", "sales.order_payment.read"),
+    written_by=_POSTS,
+    sees=table_words.STAFF,
+)
+table_words.say(
+    SettlementEarmarkTarget,
+    read=("billing.invoice.read", "sales.order_payment.read"),
+    written_by=("billing.earmark.hold",),
+    sees=table_words.STAFF,
+)
+# A money check names these rows, shown where its totals disagree.
+table_words.say(
+    SettlementCashDestination,
+    read=("accounting.exception.read",),
+    written_by=("billing.payment.receive",),
+    sees=table_words.STAFF,
+)
+# The tax totals in the control figures accounting compares, on its money
+# exceptions page where they disagree.
+table_words.say(
+    AppliedTaxSnapshot,
+    read=("accounting.exception.read",),
+    written_by=(
+        "billing.invoice.issue",
+        *_CREDITS,
+        f"{_LATE}record_opening_late_debit",
+    ),
+    sees=table_words.STAFF,
+)
+for _model, _written_by in (
+    (AccountingFact, (*_POSTS, *_OPENING_POSTS)),
+    (ReceivablePositionFact, (*_POSTS, *_OPENING_POSTS)),
+    (PostingTaxMovement, _POSTS),
+    (AppliedFxSnapshot, ("billing.invoice.issue", *_CREDITS)),
+    (
+        PartyTaxIdentitySnapshot,
+        ("billing.invoice.draft", "billing.invoice.issue", *_CREDITS),
+    ),
+    (
+        InvoiceDocumentFact,
+        (
+            "billing.invoice.issue",
+            "billing.invoice.post",
+            "billing.invoice.void",
+            *_CREDITS,
+        ),
+    ),
+    # a database trigger claims the source of a withholding, a goodwill credit
+    # and its use, a credit note and a brought-over discharge
+    (
+        ReceivableSourceClaim,
+        (
+            "billing.tax.record",
+            "billing.tax.take_back",
+            "billing.goodwill.give",
+            "billing.goodwill.use",
+            "billing.goodwill.take_back",
+            "billing.goodwill.reduce",
+            "billing.invoice.write_off",
+            "billing.write_off.take_back",
+            *_CREDITS,
+            *_OPENING_IMPORTS,
+        ),
+    ),
+    # a database trigger admits each import's receipt into the open window
+    (OpeningWindowAdmission, _OPENING_IMPORTS),
+    (
+        OpeningVariance,
+        (
+            f"{_VARIANCE}record_partition_variances",
+            f"{_VARIANCE}record_batch_variances",
+        ),
+    ),
+    (OpeningControlGap, (f"{_VARIANCE}record_partition_variances",)),
+    (OpeningLateItem, _LATE_ITEMS),
+):
+    table_words.say(_model, written_by=_written_by, shown=False)
 
 __all__ = [
     "PostingConsequence",
@@ -4105,3 +4810,213 @@ __all__ = [
     "ReceivablePositionFact",
     "ReceivableExposureFact",
 ]
+
+
+# Money tables are described only: the draft never touches one, and a table
+# added above is covered without saying so again.
+for _table in Base.metadata.tables.values():
+    if _table.schema == SCHEMA:
+        described()(_table)
+
+
+# what a merge and a retiring do with each column that may name a person
+says(RatedObligation.subject_ref, ignored("money, kept in the name it was made in"))
+says(
+    ReceivableExposureFact.subject_ref,
+    ignored("money, kept in the name it was made in"),
+)
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        BouncedMoney,
+        "billing_account_id",
+        reference(
+            "Billing account", why="A billing account of this module; no database key."
+        ),
+    ),
+    (
+        BouncedMoney,
+        "settlement_id",
+        reference(
+            "Payment", why="A confirmed payment of this module; no database key."
+        ),
+    ),
+    (
+        BouncedMoney,
+        "document_id",
+        reference(
+            "Invoice",
+            why=(
+                "The invoice the money was taken off; charging it again and the words "
+                "on it go by this."
+            ),
+        ),
+    ),
+    (
+        BouncedMoney,
+        "credit_note_id",
+        reference(
+            "Credit note",
+            why=(
+                "The credit note made for it; a note made for money that never came "
+                "in is told apart by this."
+            ),
+        ),
+    ),
+    (
+        ConfirmedSettlement,
+        "passed_from_settlement_id",
+        reference(
+            "Passed from",
+            why=(
+                "The payment of another account this one is a part of; no database key."
+            ),
+        ),
+    ),
+    (
+        CreditWait,
+        "credit_note_id",
+        reference(
+            "Credit note", why="The credit note that ended the wait; no database key."
+        ),
+    ),
+    (
+        DocumentArtifact,
+        "file_id",
+        reference(
+            "File", why="The stored file of the issued document; no database key."
+        ),
+    ),
+    (
+        DocumentLine,
+        "credits_line_id",
+        reference(
+            "Credits line",
+            why="The invoice line a credit note takes off; no database key.",
+        ),
+    ),
+    (
+        FundingHold,
+        "billing_account_id",
+        reference(
+            "Billing account", why="A billing account of this module; no database key."
+        ),
+    ),
+    (
+        FundingHold,
+        "document_id",
+        reference("Invoice", why="The invoice the held money paid; no database key."),
+    ),
+    (
+        GoodwillHold,
+        "billing_account_id",
+        reference(
+            "Billing account", why="A billing account of this module; no database key."
+        ),
+    ),
+    (
+        GoodwillHold,
+        "document_id",
+        reference(
+            "Invoice", why="The invoice the set-aside goodwill paid; no database key."
+        ),
+    ),
+    (
+        OpeningCheckQueue,
+        "group_id",
+        reference(
+            "Posting group",
+            why=(
+                "The posting group to be checked before the save ends; the row "
+                "does not outlive it."
+            ),
+        ),
+    ),
+    (
+        PayBackPosting,
+        "billing_account_id",
+        reference(
+            "Billing account", why="A billing account of this module; no database key."
+        ),
+    ),
+    (
+        PayBackPosting,
+        "posting_group_id",
+        reference(
+            "Posting group",
+            why=(
+                "A posting group booked for a pay-back; a refund named here is not "
+                "reversed as an ordinary refund."
+            ),
+        ),
+    ),
+    (
+        PayBackPosting,
+        "settlement_id",
+        reference(
+            "Payment", why="A confirmed payment of this module; no database key."
+        ),
+    ),
+    (
+        PayBackPosting,
+        "asked_group_id",
+        reference(
+            "Asked step",
+            why=("The posting group that asked the money back; no database key."),
+        ),
+    ),
+    (
+        PayBackPosting,
+        "return_group_id",
+        reference(
+            "Return",
+            why=(
+                "The entry of the return that an owed or lost amount belongs to; "
+                "no database key."
+            ),
+        ),
+    ),
+    (
+        PaymentBankNaming,
+        "billing_account_id",
+        reference(
+            "Billing account", why="A billing account of this module; no database key."
+        ),
+    ),
+    (
+        ProviderLoss,
+        "return_id",
+        reference(
+            "Return",
+            why=(
+                "A return of the payment provider, kept by the module that was "
+                "told of it; no database key."
+            ),
+        ),
+    ),
+    (
+        PayoutBooking,
+        "payout_id",
+        reference(
+            "Payout",
+            why=(
+                "A payout of the payment provider, kept by the module that sent "
+                "it; no database key."
+            ),
+        ),
+    ),
+    (
+        PostingConsequence,
+        "asset_sale_account_id",
+        reference(
+            "Sale account",
+            why=(
+                "The account the sale was booked to; what takes the sale back is "
+                "booked off the same one."
+            ),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

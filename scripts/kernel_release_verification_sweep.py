@@ -4,12 +4,16 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
 
 from release_artifact_verification import canonical_json
 from write_kernel_release_verification_record import validate_persisted_record
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 FIRST_FACILITY_ALPHA = 101
 TAG = re.compile(r"dotmac-kernel-v(?P<version>0\.1\.0a(?P<alpha>[1-9][0-9]*))")

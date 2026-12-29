@@ -50,6 +50,7 @@ from dotmac_integration.ingress import IngressRefused, challenge_response
 from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
 from sqlalchemy.orm import Session
 
+from tests.integration_engine_reader import with_reader
 from tests.unit.test_integration_ingress import (
     BODY_SENTINEL,
     HEADER_SENTINEL,
@@ -64,6 +65,10 @@ from tests.unit.test_integration_ingress import (
     registry_for,
     resolver,
 )
+
+challenge_response = with_reader(challenge_response)
+receive = with_reader(receive)
+verify_and_normalize = with_reader(verify_and_normalize)
 
 PAYLOAD_SENTINEL = "SENTINEL-NORMALIZED-PAYLOAD-3d0c"
 

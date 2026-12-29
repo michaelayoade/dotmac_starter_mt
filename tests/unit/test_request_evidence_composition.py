@@ -86,11 +86,13 @@ def structured_records():
 
     handler = Capture()
     logger = logging.getLogger("app.requests")
-    logger.addHandler(handler)
+    # An in-memory capture reads the record itself, which the log set-up does
+    # not let an added handler do.
+    logger.handlers = [*logger.handlers, handler]
     try:
         yield records
     finally:
-        logger.removeHandler(handler)
+        logger.handlers = [item for item in logger.handlers if item is not handler]
 
 
 def _credential(db):

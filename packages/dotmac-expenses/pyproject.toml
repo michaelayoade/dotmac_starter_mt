@@ -8,12 +8,31 @@ packages = [{ include = "dotmac_expenses", from = "src" }]
 include = [
   { path = "src/dotmac_expenses/py.typed", format = ["sdist", "wheel"] },
   { path = "src/dotmac_expenses/migrations/**/*", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_expenses/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a103"
+dotmac-kernel = ">=0.1.0a106"
+dotmac-party = ">=0.1.0a2"
+dotmac-approvals = ">=0.1.0a11"
+dotmac-files = ">=0.1.0a8"
+# a8 is the version that offers `ensure_series`; a5 was never tagged.
+dotmac-numbering = ">=0.1.0a8"
 sqlalchemy = "^2.0"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+python-multipart = ">=0.0.9"
+dotmac-banking = { version = ">=0.1.0a1", optional = true }
+dotmac-imports = { version = ">=0.1.0a1", optional = true }
+dotmac-template-studio = { version = "*", optional = true }
+dotmac-tax = { version = ">=0.1.0a1", optional = true }
+
+[tool.poetry.extras]
+bank = ["dotmac-banking"]
+statements = ["dotmac-imports"]
+notices = ["dotmac-template-studio"]
+tax_register = ["dotmac-tax"]
 
 [build-system]
 requires = ["poetry-core"]

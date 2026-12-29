@@ -205,6 +205,34 @@ def test_scope_never_de_escalates(db, tenant) -> None:
     )
 
 
+@pytest.mark.parametrize("stronger", ["complaint", "erasure", "manual"])
+def test_a_stronger_reason_replaces_a_bounce(db, tenant, stronger) -> None:
+    """A bounce may be opened again by a person; these may not."""
+    for scope, reason in ((SCOPE_ALL, REASON_BOUNCE), (SCOPE_MARKETING, stronger)):
+        row = consent.suppress(
+            db,
+            tenant.id,
+            channel="email",
+            address="a@example.com",
+            scope=scope,
+            reason=reason,
+        )
+    assert (row.scope, row.reason) == (SCOPE_ALL, stronger)
+
+
+def test_a_weaker_reason_replaces_nothing(db, tenant) -> None:
+    for reason in ("complaint", REASON_BOUNCE):
+        row = consent.suppress(
+            db,
+            tenant.id,
+            channel="email",
+            address="a@example.com",
+            scope=SCOPE_ALL,
+            reason=reason,
+        )
+    assert row.reason == "complaint"
+
+
 # ── Removing a suppression ──────────────────────────────────────────────────
 
 

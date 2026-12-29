@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Iterable
-from typing import cast
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Final, cast
 from uuid import UUID
 
+from dotmac_kernel.contributions import ContributionError, active_contributions
 from pydantic import JsonValue
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, SessionTransaction
 
+from .attempt_models import ActivityAttempt
 from .bank_lifecycle_contracts import LegacyBankWriterRetired
 from .bank_validation import BankDoc
 from .bank_validation import lint_bank as _lint_bank
@@ -35,8 +39,23 @@ from .curriculum_contracts import (
     ManualImportHeader,
     PublicCatalogItem,
 )
-from .curriculum_models import Chapter, Question, QuestionBank
-from .models import Course
+from .curriculum_models import (
+    Chapter,
+    ChapterBookmark,
+    ChapterNote,
+    ChapterRead,
+    Question,
+    QuestionBank,
+    SubtopicRead,
+)
+from .models import (
+    KIND_CHAPTER_COMPLETED,
+    KIND_CHAPTER_VIEWED,
+    Activity,
+    Course,
+    LearningEvent,
+    Submission,
+)
 from .references import (
     CourseFact,
     CourseWrite,
@@ -169,11 +188,92 @@ def _write_chapter(db: Session, course: Course, command: ChapterWrite) -> Chapte
     return result
 
 
+#: The single point the recycle bin's part of this module gives to.
+LESSON_REMOVAL_POINT: Final = "learning.lesson_removal"
+
+_NO_BIN: Final = "There is no recycle bin here: the lesson is not removed."
+
+
+@dataclass(frozen=True)
+class LessonRemoval:
+    """How a lesson is removed; the recycle bin's part of this module says."""
+
+    #: ``(db, tenant_id, chapter_id, actor_id, now)``; a refusal raises
+    #: ``CurriculumConflict`` in words.
+    run: Callable[[Session, UUID, UUID, UUID | None, datetime], None]
+    code: str = "recycle_bin"
+
+
+def _lesson_removal() -> LessonRemoval | None:
+    try:
+        given = active_contributions(LESSON_REMOVAL_POINT)
+    except ContributionError:
+        return None
+    found = [one for one in given if isinstance(one, LessonRemoval)]
+    return found[0] if len(found) == 1 else None
+
+
+def lesson_kept_because(db: Session, chapter: Chapter) -> str | None:
+    """Why this lesson stays, in words; None when it may go to the recycle bin.
+
+    Activities hang on a lesson by the course and the lesson's number."""
+    tenant_id = chapter.tenant_id
+    for used in (ChapterRead, SubtopicRead, ChapterBookmark, ChapterNote):
+        if db.scalar(
+            select(used.id)
+            .where(used.tenant_id == tenant_id, used.chapter_id == chapter.id)
+            .limit(1)
+        ):
+            return "A learner has read or marked this lesson: it is not removed."
+    if db.scalar(
+        select(LearningEvent.id)
+        .where(
+            LearningEvent.tenant_id == tenant_id,
+            LearningEvent.subject_id == chapter.id,
+            LearningEvent.kind.in_((KIND_CHAPTER_VIEWED, KIND_CHAPTER_COMPLETED)),
+        )
+        .limit(1)
+    ):
+        return "A learner has opened this lesson: it is not removed."
+    of_lesson = (
+        Activity.tenant_id == tenant_id,
+        Activity.course_id == chapter.course_id,
+        Activity.chapter_number == chapter.number,
+    )
+    for handed in (Submission, ActivityAttempt):
+        if db.scalar(
+            select(handed.id)
+            .join(
+                Activity,
+                (Activity.id == handed.activity_id)
+                & (Activity.tenant_id == handed.tenant_id),
+            )
+            .where(*of_lesson)
+            .limit(1)
+        ):
+            return "A learner has handed in work on this lesson: it is not removed."
+    if db.scalar(
+        select(Activity.id).where(*of_lesson, Activity.retired_on.is_(None)).limit(1)
+    ):
+        return "An activity belongs to this lesson: retire the activity first."
+    return None
+
+
 def delete_chapter(
-    db: Session, *, tenant_id: UUID, course_id: UUID, chapter_id: UUID
+    db: Session,
+    *,
+    tenant_id: UUID,
+    course_id: UUID,
+    chapter_id: UUID,
+    actor_id: UUID | None = None,
+    now: datetime | None = None,
 ) -> None:
+    """Move an unused lesson to the recycle bin; it is never deleted here.
+
+    Refused where no recycle bin is composed. ``actor_id=None``: the history
+    says the system did it. The caller has checked the person's rights."""
     boundary = _transaction(db)
-    course = _course(db, tenant_id, course_id)
+    _course(db, tenant_id, course_id)
     chapter = db.scalars(
         select(Chapter).where(
             Chapter.tenant_id == tenant_id,
@@ -183,9 +283,12 @@ def delete_chapter(
     ).first()
     if chapter is None:
         raise CurriculumNotFound("chapter not found for tenant")
-    db.delete(chapter)
-    course.version += 1
-    db.flush()
+    if (why := lesson_kept_because(db, chapter)) is not None:
+        raise CurriculumConflict(why)
+    removal = _lesson_removal()
+    if removal is None:
+        raise CurriculumConflict(_NO_BIN)
+    removal.run(db, tenant_id, chapter.id, actor_id, now or datetime.now(UTC))
     _unchanged(db, boundary)
 
 

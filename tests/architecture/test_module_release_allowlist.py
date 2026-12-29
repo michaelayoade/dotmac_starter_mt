@@ -52,6 +52,12 @@ def _source_kernel_version() -> str:
     )["tool"]["poetry"]["version"]
 
 
+def _source_ui_version() -> str:
+    return tomllib.loads(
+        (PROJECT_ROOT / "packages/dotmac-ui/pyproject.toml").read_text(encoding="utf-8")
+    )["tool"]["poetry"]["version"]
+
+
 def _release_module_script():
     spec = importlib.util.spec_from_file_location("release_module", SCRIPT)
     assert spec is not None
@@ -340,35 +346,12 @@ def test_inbox_operations_is_release_allowlisted_for_the_sub_cutover() -> None:
     assert emitted["tag"] == "dotmac-inbox-operations-v0.1.0a5"
 
 
-def test_service_catalog_is_release_allowlisted_for_the_sub_shadow() -> None:
-    """Sub needs one immutable package coordinate before it can prove parity.
-
-    Publication opens that adoption lane without moving technical-catalogue
-    authority: Sub remains the writer until its backfill, full-cohort shadow
-    comparison and local-writer retirement gates pass.
-    """
-    result = _resolve("dotmac-service-catalog", version="0.1.0a1")
-    assert result.returncode == 0, result.stderr
-    emitted = dict(line.split("=", 1) for line in result.stdout.strip().splitlines())
-    assert emitted["kernel_floor"] == "0.1.0a91"
-    assert emitted["db_schema"] == "mod_svc_cat"
-    assert emitted["tag"] == "dotmac-service-catalog-v0.1.0a1"
-
-
-def test_document_rendering_is_allowlisted_as_an_explicitly_stateless_module() -> None:
-    """A stateless module is not a protocol adapter and owns no fake schema.
-
-    The null schema is an asserted shape: the resolver has already compared it
-    to the manifest's absent short code and migration prefix.  Omitting the
-    output entirely keeps downstream steps from mistaking an empty string for
-    an unknown schema.
-    """
+def test_document_rendering_is_allowlisted_with_its_register_schema() -> None:
     result = _resolve("dotmac-document-rendering", version="0.1.0a2")
     assert result.returncode == 0, result.stderr
     emitted = dict(line.split("=", 1) for line in result.stdout.splitlines())
-    assert emitted["kernel_floor"] == "0.1.0a103"
-    assert emitted["release_shape"] == "stateless"
-    assert "db_schema" not in emitted
+    assert emitted["kernel_floor"] == "0.1.0a113"
+    assert emitted["db_schema"] == "mod_docrender"
     assert emitted["tag"] == "dotmac-document-rendering-v0.1.0a2"
 
 
@@ -434,22 +417,23 @@ def test_ticketing_is_release_allowlisted_with_its_schema_allocation() -> None:
 
     A module absent from the allowlist is not merely unreleased — it is
     unreleasable, so `first_cutover` names a cutover no product can begin. The
-    kernel floor is `0.1.0a61`, and deliberately NOT the `0.1.0a39` that added
+    kernel floor is `0.1.0a98`, and deliberately NOT the `0.1.0a39` that added
     `TICKETING_MIGRATION_OWNER` to `MIGRATION_OWNER_LEDGER`. This module's floor
     has been raised by a kernel CAPABILITY rather than by its own namespace row,
-    three times now: `platform_tables` (ADR-0023, dual-plane), the logical
-    prerequisite contract (ADR-0006 D1 amendment, a56), and explicit plane
-    selection (ADR-0028, a61) — its manifest declares `supported_plane_sets` and
-    its lineage reads the assembly's selection, neither of which an earlier
-    kernel can even import. The floor is always the highest capability the
-    module actually consumes.
+    four times now: `platform_tables` (ADR-0023, dual-plane), the logical
+    prerequisite contract (ADR-0006 D1 amendment, a56), explicit plane
+    selection (ADR-0028, a61) and `dotmac_kernel.transactions`, first published
+    in a98. The floor is always the highest capability the module actually
+    consumes, so it is a98: the core imports `dotmac_kernel.transactions`, which
+    no earlier kernel has (a107 was only where the core was first proven); the
+    core needs no audit-trail prerequisite.
     """
-    result = _resolve("dotmac-ticketing", version="0.1.0a4")
+    result = _resolve("dotmac-ticketing", version="0.1.0a5")
     assert result.returncode == 0, result.stderr
     emitted = dict(line.split("=", 1) for line in result.stdout.strip().splitlines())
-    assert emitted["kernel_floor"] == "0.1.0a61"
+    assert emitted["kernel_floor"] == "0.1.0a98"
     assert emitted["db_schema"] == "mod_tkt"
-    assert emitted["tag"] == "dotmac-ticketing-v0.1.0a4"
+    assert emitted["tag"] == "dotmac-ticketing-v0.1.0a5"
 
 
 #: The only distributions whose `allowed_requires` may carry `alembic`, each
@@ -554,6 +538,15 @@ def test_runtime_dependency_policy_matches_each_package_before_release(
     )
 
 
+def test_party_integration_stays_optional_for_identity_checks() -> None:
+    entry = _allowlist()["dotmac-party"]
+    path = PROJECT_ROOT / entry["package_dir"] / "pyproject.toml"
+    poetry = tomllib.loads(path.read_text(encoding="utf-8"))["tool"]["poetry"]
+    assert "dotmac-integration" in entry["wheel_contents"]["allowed_requires"]
+    assert poetry["dependencies"]["dotmac-integration"]["optional"] is True
+    assert poetry["extras"]["party_identity_check"] == ["dotmac-integration"]
+
+
 def test_brand_profiles_local_smoke_dependency_is_derived_from_policy() -> None:
     """The release that exposed the gap, plus its sensitivity proof.
 
@@ -602,12 +595,13 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     module_wheel = f"dotmac_brand_profiles-{module_version}-py3-none-any.whl"
     kernel_version = _source_kernel_version()
     kernel_wheel = f"dotmac_kernel-{kernel_version}-py3-none-any.whl"
+    ui_wheel = f"dotmac_ui-{_source_ui_version()}-py3-none-any.whl"
 
     dirs = {}
     for name, wheel in (
         ("module-dist", module_wheel),
         ("kernel-dist", kernel_wheel),
-        ("first-party-dist", "dotmac_ui-0.1.0a9-py3-none-any.whl"),
+        ("first-party-dist", ui_wheel),
     ):
         directory = tmp_path / name
         directory.mkdir()
@@ -649,7 +643,7 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     assert sorted(Path(arg).name for arg in wheels) == [
         module_wheel,
         kernel_wheel,
-        "dotmac_ui-0.1.0a9-py3-none-any.whl",
+        ui_wheel,
     ]
     assert provenance[1] == "-I"
     assert "direct_url.json" in provenance[3]
@@ -658,7 +652,7 @@ def test_verify_wheel_installs_every_first_party_wheel_by_exact_path(
     assert recorded["schema"] == "SmokeDependencyWheels.v1"
     assert [w["filename"] for w in recorded["wheels"]] == [
         kernel_wheel,
-        "dotmac_ui-0.1.0a9-py3-none-any.whl",
+        ui_wheel,
     ]
     assert all(len(w["sha256"]) == 64 for w in recorded["wheels"])
 
@@ -857,15 +851,15 @@ def test_a_stateless_manifest_cannot_be_given_a_schema_in_the_allowlist(
 ) -> None:
     """Sensitivity proof for the null half of the release-shape contract."""
     module = _release_module_script()
-    entry = {**_allowlist()["dotmac-document-rendering"], "db_schema": "mod_fake"}
+    entry = {**_allowlist()["dotmac-config-layers"], "db_schema": "mod_fake"}
     allowlist = tmp_path / "release-modules.json"
     allowlist.write_text(
-        json.dumps({"modules": {"dotmac-document-rendering": entry}}),
+        json.dumps({"modules": {"dotmac-config-layers": entry}}),
         encoding="utf-8",
     )
     module.ALLOWLIST = allowlist
     with pytest.raises(SystemExit) as refused:
-        module.resolve("dotmac-document-rendering")
+        module.resolve("dotmac-config-layers")
     assert "manifest schema None" in str(refused.value)
     assert "mod_fake" in str(refused.value)
 

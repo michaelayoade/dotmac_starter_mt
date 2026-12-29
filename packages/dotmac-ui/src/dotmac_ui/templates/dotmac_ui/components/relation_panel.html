@@ -1,0 +1,27 @@
+{# relation_panel(relations): a sequence of dotmac_ui.relations.Relation. Nothing is drawn for an empty sequence. #}
+{% from "dotmac_ui/components/entity_link.html" import entity_link %}
+{% macro relation_count(relation) -%}
+{%- if relation.count is none -%}
+{%- if relation.no_count_reason %}{{ relation.no_count_reason }}{% endif -%}
+{%- elif relation.count.is_present -%}
+{{ relation.count.value }}
+{%- else -%}
+{{ relation.count.placeholder }}
+{%- endif -%}
+{%- endmacro %}
+{% macro relation_panel(relations) -%}
+{%- if relations -%}
+<ul class="dmui-relations">
+{%- for relation in relations %}
+<li class="dmui-relations__row" data-relation="{{ relation.key }}">
+{%- if relation.href %}<a class="dmui-relations__label" href="{{ relation.href }}">{{ relation.label }}</a>{% else %}<span class="dmui-relations__label">{{ relation.label }}</span>{% endif %}
+{%- set shown = relation_count(relation) | trim %}
+{%- if shown %}<span class="dmui-relations__count">{{ shown }}</span>{% endif %}
+{%- for record in relation.records %}<span class="dmui-relations__record">{{ entity_link(record) }}</span>{% endfor %}
+</li>
+{%- endfor %}
+</ul>
+{%- else -%}
+<div class="dmui-relations" hidden></div>
+{%- endif -%}
+{%- endmacro %}

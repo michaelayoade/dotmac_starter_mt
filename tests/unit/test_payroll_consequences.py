@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from dotmac_kernel.audit_record import _steps_by_action
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.money import Money
 from dotmac_payroll import (
@@ -19,22 +21,41 @@ from dotmac_payroll import (
     calculate_employee_payroll,
     create_payroll_run,
     finalize_payroll_run,
-    record_liability_settlement,
 )
 from dotmac_payroll.models import (
     TENANT_MODELS,
     PayrollCalculationLine,
     PayrollLiability,
+    PayrollRun,
 )
+from dotmac_payroll.records import Loan, Payslip
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from tests.payroll_road import record_liability_settlement
 from tests.unit.test_payroll_service import (
     NGN,
     NOW,
     _configured_payroll,
     _tenant,
+    paid_from,
 )
+
+
+@pytest.fixture(autouse=True)
+def _as_an_action() -> Iterator[None]:
+    """A status changes by its actions only. These tests are of the functions
+    the actions run, so the command road is stood in for."""
+    tables = [PayrollRun.__table__, Loan.__table__, Payslip.__table__]
+    with _steps_by_action(tables, tables):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _books_not_under_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run's entry has its own test; these are not about the ledger."""
+    monkeypatch.setattr("dotmac_payroll.books.run_final", lambda *a, **k: None)
+
 
 VALUE_DATE = date(2026, 9, 1)
 
@@ -184,6 +205,7 @@ def test_settlement_fact_covers_net_pay_and_statutory_remittance(db: Session) ->
     s1 = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of("400", NGN),
         settlement_ref="pay:1",
@@ -217,6 +239,7 @@ def test_settlement_fact_covers_net_pay_and_statutory_remittance(db: Session) ->
     s2 = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=paye.id,
         amount=Money.of("100", NGN),
         settlement_ref="remit:1",
@@ -254,6 +277,7 @@ def test_settlement_fact_refusals(db: Session) -> None:
     s = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of("1", NGN),
         settlement_ref="pay:1",

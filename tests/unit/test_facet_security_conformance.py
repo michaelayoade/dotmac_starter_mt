@@ -35,12 +35,13 @@ Every check that can pass over an empty set asserts the set first.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Final
+from typing import Any, Final
 
 import pytest
 from dotmac_kernel.api_documentation import api_documentation_policy
 from dotmac_kernel.app_factory import create_app
 from dotmac_kernel.assembly import ProductAssemblySpec
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.middleware.csrf import (
     CSRF_PROTECTED_ATTR,
     CSRFMiddleware,
@@ -84,19 +85,25 @@ _MUTATING: Final[frozenset[str]] = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _BASELINE_CSP: Final[str] = _STRICT_CSP
 
 
-def _composed_routes() -> list[APIRoute]:
-    return [route for route in production_app.routes if isinstance(route, APIRoute)]
+def _composed_routes() -> list[Any]:
+    routes = [
+        route
+        for route in iter_effective_routes(production_app.routes)
+        if isinstance(route.original, APIRoute)
+    ]
+    assert routes, "no composed route was found: every sweep here would be vacuous"
+    return routes
 
 
-def _browser_routes() -> list[APIRoute]:
+def _browser_routes() -> list[Any]:
     return [route for route in _composed_routes() if route.name.startswith("web:")]
 
 
-def _facet_of(route: APIRoute) -> str:
+def _facet_of(route: Any) -> str:
     return route.name.split(":")[1]
 
 
-def _guard_names(route: APIRoute) -> set[str]:
+def _guard_names(route: Any) -> set[str]:
     names: set[str] = set()
     stack = list(route.dependant.dependencies)
     while stack:
@@ -191,10 +198,8 @@ def test_admission_and_authentication_are_distinct_declarations() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _facet_mutations() -> dict[str, list[APIRoute]]:
-    grouped: dict[str, list[APIRoute]] = {
-        facet.code: [] for facet in assembly.web_facets
-    }
+def _facet_mutations() -> dict[str, list[Any]]:
+    grouped: dict[str, list[Any]] = {facet.code: [] for facet in assembly.web_facets}
     for route in _browser_routes():
         if _MUTATING.intersection(route.methods or set()):
             grouped.setdefault(_facet_of(route), []).append(route)
@@ -506,7 +511,11 @@ def test_a_facet_with_no_surfaces_still_boots() -> None:
         ),
     )
     app = create_app(spec)
-    paths = {route.path for route in app.routes if isinstance(route, APIRoute)}
+    paths = {
+        route.path
+        for route in iter_effective_routes(app.routes)
+        if isinstance(route.original, APIRoute)
+    }
     assert "/health" in paths
     assert not [path for path in paths if path.startswith("/portal")]
 

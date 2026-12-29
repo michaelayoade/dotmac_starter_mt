@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
@@ -88,6 +88,22 @@ class ContractLineInput:
     #: version's line copies. Required for a catalog-priced offer version and
     #: refused for a contract-priced one (the line is then the only price).
     price_key: str | None = None
+    #: ``PriceSource``: an agreed or carried-over price is for a contract-priced
+    #: offer version; a catalogue-priced line is always the plan's.
+    price_source: str = "plan_version"
+    #: The plan's VAT category ("exempt" is said) and whether the price holds it.
+    #: A line without both is never charged.
+    tax_category: str | None = None
+    price_includes_tax: bool | None = None
+    #: Off each billing period's price; ``discount_periods`` empty: always.
+    discount_amount: Decimal = Decimal(0)
+    discount_periods: int | None = None
+    #: The last day a period may begin and still take the discount.
+    discount_until: date | None = None
+    #: The discount in percent, when said so; the amount stands beside it.
+    discount_percent: Decimal | None = None
+    #: On top of the service: its waiting never stops the service.
+    add_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -419,8 +435,6 @@ __all__ = [
     "ContractLineInput",
     "ContractVersionResult",
     "DurableTimerPort",
-    "OwnerEvidencePort",
-    "OwnerEvidenceVerdict",
     "EndContractVersionCommand",
     "EndContractVersionResult",
     "GenerateRecurringChargeCommand",
@@ -428,9 +442,11 @@ __all__ = [
     "OccurrenceResult",
     "OfferPriceInput",
     "OfferPricingMode",
+    "OwnerEvidencePort",
+    "OwnerEvidenceVerdict",
+    "PreviewBillingArrangementCommand",
     "PublishOfferVersionCommand",
     "PublishOfferVersionResult",
-    "PreviewBillingArrangementCommand",
     "RecordNonCashGrantCommand",
     "RecordSubscriptionContractVersionCommand",
     "RevokeBillingArrangementCommand",

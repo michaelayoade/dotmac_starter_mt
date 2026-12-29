@@ -8,7 +8,7 @@ It treats a vehicle, router, laptop, tool, generator, or other durable unit as
 an asset without pulling the product-specific meaning into the module. An
 adopting product owns employee/department/warehouse/project relations, vehicle
 specifications, GPS links, fuel, incidents, reservations, documents, inventory
-parts, authorization, approvals policy, and finance/depreciation consequences.
+parts, authorization, approvals policy, and the journal (Accounting's). Values are its own (ADR-0048, superseded).
 Those owners refer to the local module asset through product-owned relations.
 
 The module is tenant-only. Its five tables live in `mod_assets`, carry a

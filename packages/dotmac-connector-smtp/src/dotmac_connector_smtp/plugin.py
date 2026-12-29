@@ -33,14 +33,18 @@ never in the HTTP-typed `provider_status_code`, which the engine acts on.
 
 from __future__ import annotations
 
+import copy
 import re
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
 
 from dotmac_integration.retry import Outcome, OutcomeStatus
 from dotmac_integration.spi import (
+    EMAIL,
     CapabilityDeclaration,
     CapabilityHandler,
+    Channel,
     ConnectorManifest,
     ConnectorMode,
     Diagnostic,
@@ -77,6 +81,10 @@ from dotmac_connector_smtp.provider import (
 
 CONNECTOR_KEY: Final = "smtp"
 SEND_CAPABILITY: Final = "email.send.v1"
+#: The published contract this connector claims to implement (ADR-0024 10).
+SEND_CONTRACT: Final = (
+    "b746eb0073de9d148cc659dd3e7282a19d40e1e0296ade4a8ec8223ba651be52"
+)
 
 _DISPATCH_ID_RE: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _ADDRESS_RE: Final = re.compile(
@@ -87,16 +95,14 @@ _MAX_ATTACHMENTS: Final = 10
 
 MANIFEST = ConnectorManifest(
     connector_key=CONNECTOR_KEY,
-    version="0.1.0a1",
+    version="0.1.0a2",
     spi_range=SpiRange.parse(">=1.7,<2.0"),
     capabilities=(
         CapabilityDeclaration(
             capability_id=SEND_CAPABILITY,
             config_schema=CONFIG_SCHEMA,
             modes=frozenset({ConnectorMode.DELIVERY}),
-            # No domain has published an `email.send.v1` contract yet, so there
-            # is nothing to claim (ADR-0024 10.3); the claim is added with it.
-            claims_contract_digest=None,
+            claims_contract_digest=SEND_CONTRACT,
         ),
     ),
     secret_bindings=(
@@ -250,8 +256,14 @@ class SmtpDeliveryHandler:
             return _outcome(OutcomeStatus.RETRYABLE, "network_target_refused")
         secret = request.secrets.get(SECRET_PASSWORD)
         password = secret if isinstance(secret, str) and secret else None
+        transport = self._transport
+        # The engine hands the bytes over with the request.
+        attached = getattr(request, "attachments", None)
+        if attached:
+            transport = copy.copy(transport)
+            transport._resolver = lambda ref: attached[ref.ref]
         try:
-            result = self._transport.send(
+            result = transport.send(
                 message,
                 config=endpoint.config,
                 address=endpoint.address,
@@ -286,6 +298,22 @@ class SmtpDeliveryHandler:
 
 class SmtpConnector:
     """Process-global plugin; the transport is an assembly-bindable seam."""
+
+    message_channels: Final = MappingProxyType({"email": SEND_CAPABILITY})
+    # a mail server accepts or refuses; no later report of delivery comes back
+    channels: Final = (
+        Channel("email", "E-mail", EMAIL, marketing=True, attachments=True),
+    )
+
+    def message_command(
+        self, channel: str, message: Mapping[str, object]
+    ) -> dict[str, object]:
+        return dict(message)
+
+    def receipt_status(self, outcome: Outcome) -> str:
+        """An address the server does not know is a bounce, which is blocked."""
+        code = outcome.error_code or ""
+        return "bounced" if code.startswith("smtp_bounced") else "rejected"
 
     def __init__(
         self,

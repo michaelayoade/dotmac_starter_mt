@@ -33,6 +33,7 @@ from dotmac_billing.posting_store import (
 )
 from dotmac_kernel.cache import PlatformScope, TenantScope
 from sqlalchemy import select, text
+from sqlalchemy.exc import ProgrammingError
 
 from tests import test_billing_isolation as billing
 from tests import test_billing_withholding_frozen as frozen
@@ -821,7 +822,8 @@ def test_consequence_rows_are_append_only(scratch):
             "DELETE FROM mod_billing.posting_consequences",
             "UPDATE mod_billing.posting_tax_movements SET kind = 'defer'",
         ):
-            with pytest.raises(Exception):  # noqa: B017 - trigger or missing grant
+            # trigger or missing grant
+            with pytest.raises(ProgrammingError, match="permission denied"):
                 db.execute(text(statement))
             db.rollback()
 

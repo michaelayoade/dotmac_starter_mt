@@ -1,0 +1,29 @@
+{% extends "layouts/platform.html" %}
+{% from "deployment_control/_parts.html" import post, problem %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, select_field %}
+{% set page_title = "Apps" %}
+{% block platform_content %}
+{{ problem(error) }}
+{% set columns = [{"key": "app", "label": "App"}, {"key": "environment", "label": "Environment"}, {"key": "server", "label": "Server"}, {"key": "version", "label": "Version"}, {"key": "state", "label": "State"}, {"key": "last", "label": "Last deploy"}, {"key": "newer", "label": "Newer version"}] %}
+{% call(row) data_table(columns, rows, label="Apps", empty_title="No environments") %}
+{% call data_cell("title") %}<a class="dmui-entity-link" href="/platform/deployments/{{ row.id }}">{{ row.app }}</a>{% endcall %}
+{% call data_cell() %}{{ row.name }} ({{ row.environment }}){% endcall %}
+{% call data_cell() %}{{ row.server }}{% endcall %}
+{% call data_cell() %}{{ row.version }}{% endcall %}
+{% call data_cell() %}{{ row.state }}{% endcall %}
+{% call data_cell() %}{% if row.last %}{{ status_badge(words.get(row.last.status, row.last.status), tones.get(row.last.status, "neutral")) }} {{ row.when }}{% endif %}{% endcall %}
+{% call data_cell() %}{{ row.newer }}{% endcall %}
+{% endcall %}
+{% call record_panel("Add environment") %}
+{% call post("/platform/deployments", csrf_token, command, "Add") %}
+{{ text_field("app", "App", required=true) }}
+{{ text_field("name", "Name", required=true) }}
+{{ text_field("customer", "Customer", required=true) }}
+{{ select_field("environment", "Environment", environments, required=true) }}
+{{ select_field("server_id", "Server", servers, required=true, blank_label="") }}
+{% endcall %}
+{% endcall %}
+{% endblock %}

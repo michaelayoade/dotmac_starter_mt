@@ -1,0 +1,20 @@
+[tool.poetry]
+name = "dotmac-connector-olt-cli"
+version = "0.1.0a1"
+description = "DotMac OLT CLI connector for the integration plane: fixed reads over SSH"
+authors = ["DotMac Technologies"]
+readme = "README.md"
+packages = [{ include = "dotmac_connector_olt_cli", from = "src" }]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-integration = ">=0.1.0a23"
+dotmac-device-cli = ">=0.1.0a2"
+paramiko = ">=3.4,<4"
+
+[tool.poetry.plugins."dotmac_integration.connectors"]
+olt_cli = "dotmac_connector_olt_cli:PLUGIN"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

@@ -16,6 +16,12 @@ no-compulsory-two-person ruling; a caller that wants two-person approval passes
 `True`); an assembly passes its tenant policy explicitly. There is no migration:
 payroll has no database separation check and nothing is stamped on the row.
 
+A payslip is one person's pay for one period, and no two standing ones share a
+day. A second one names the reversed payslip it corrects. `payroll.days_sources`,
+`payroll.payment_guards` and `payroll.ledgers` are filled by `payroll_people`,
+`payroll_bank` and `payroll_ledger`, each composed by the application.
+`payroll_bank` waits for the bank file's private lines.
+
 The optional package owns the `py` lineage and `mod_payroll` schema. See
 `EXTRACTION.toml` and `docs/inventories/payroll-sources.md` for the boundary.
 

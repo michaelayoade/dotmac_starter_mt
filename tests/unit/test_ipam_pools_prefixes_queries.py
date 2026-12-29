@@ -319,7 +319,14 @@ def test_pd_needs_an_active_customer_ipv6_pool(env) -> None:
 def test_routed_prefix_upsert_retire_and_host_conflict(env) -> None:
     db, tenant = env
     pool = seed_pool(db, tenant, cidr="192.0.2.0/24")
+    seed_pool(db, tenant, cidr="198.51.100.0/24")
     subscriber = uuid4()
+    with pytest.raises(IpamConflict, match="our ranges"):
+        upsert_routed_prefix(
+            db,
+            tenant_id=tenant,
+            command=UpsertRoutedPrefix(subscriber, "203.0.113.0/29"),
+        )
     one = upsert_routed_prefix(
         db,
         tenant_id=tenant,
@@ -333,6 +340,12 @@ def test_routed_prefix_upsert_retire_and_host_conflict(env) -> None:
         command=UpsertRoutedPrefix(subscriber, "198.51.100.8/29", metric=7),
     )
     assert again.id == one.id and again.metric == 7
+    with pytest.raises(IpamConflict, match="already routed"):
+        upsert_routed_prefix(
+            db,
+            tenant_id=tenant,
+            command=UpsertRoutedPrefix(uuid4(), "198.51.100.8/30"),
+        )
     retired = retire_routed_prefix(
         db, tenant_id=tenant, command=RetireRoutedPrefix(subscriber, "198.51.100.8/29")
     )

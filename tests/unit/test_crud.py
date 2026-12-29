@@ -1,7 +1,7 @@
 import pytest
 from dotmac_kernel.crud import CRUDManager
-from dotmac_kernel.exceptions import NotFoundError
-from dotmac_kernel.models import Party, PartyType
+from dotmac_kernel.exceptions import ConflictError, NotFoundError
+from dotmac_kernel.models import Party, PartyRoleGrant, PartyType, Role
 
 
 class Parties(CRUDManager[Party]):
@@ -50,3 +50,15 @@ def test_get_malformed_uuid_raises_not_found(db):
     """Verify get() raises NotFoundError for malformed UUIDs."""
     with pytest.raises(NotFoundError):
         Parties.get(db, "not-a-uuid")
+
+
+def test_delete_hard_is_refused_while_another_row_points_at_it(db, tenant_row):
+    row = Parties.create(db, _payload(tenant_row), commit=False)
+    role = Role(tenant_id=tenant_row.id, slug="kept", name="Kept")
+    db.add(role)
+    db.flush()
+    db.add(PartyRoleGrant(tenant_id=tenant_row.id, party_id=row.id, role_id=role.id))
+    db.flush()
+    with pytest.raises(ConflictError, match="party_role_grants"):
+        Parties.delete(db, str(row.id), commit=False)
+    assert Parties.get(db, str(row.id))

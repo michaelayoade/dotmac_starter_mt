@@ -25,6 +25,9 @@ from release_artifact_verification import (
     verify_release_artifacts,
 )
 
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
+
 CANONICAL_REPOSITORY = "michaelayoade/dotmac_starter_mt"
 CANONICAL_WORKFLOW_PATH = ".github/workflows/release-kernel.yml"
 CANONICAL_ARTIFACT_NAME = "dotmac-kernel-dist"

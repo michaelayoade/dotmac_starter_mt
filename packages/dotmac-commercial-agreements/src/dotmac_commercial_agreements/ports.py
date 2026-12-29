@@ -66,10 +66,22 @@ undeclared capability.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID
+
+from dotmac_kernel.access_links import HeldAddress
+
+# Filled by a link. Kept here so a link needs neither the contracts nor the
+# signing page to fill them.
+#: Who a customer account is: ``(db, tenant id, customer id) -> party id``.
+#: Without it nobody can be told, so nothing renews.
+CUSTOMER_PARTY: Final[list[Callable[[Any, UUID, UUID], UUID | None]]] = []
+#: ``(db, tenant_id, customer_id)``: the address that customer confirmed as
+#: their own, or None. Without it no signing link is made.
+SIGN_ADDRESS: Final[list[Callable[[Any, UUID, UUID], HeldAddress | None]]] = []
 
 # ── Errors ──────────────────────────────────────────────────────────────────
 

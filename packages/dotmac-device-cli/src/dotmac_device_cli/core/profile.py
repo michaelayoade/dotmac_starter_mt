@@ -33,7 +33,19 @@ LOGOUT_STATES = frozenset({"user", "privileged"})
 
 # Vendor-neutral typed operations a profile may claim. The dialect composes the
 # command and parses the reply; the engine never names a vendor.
-OPERATIONS = frozenset({"version", "list_onts", "ont_detail", "service_ports"})
+OPERATIONS = frozenset(
+    {
+        "version",
+        "list_onts",
+        "ont_detail",
+        "ont_optical",
+        "service_ports",
+        "line_profiles",
+        "service_profiles",
+        "list_new_onts",
+        "config_export",
+    }
+)
 
 # Device facts a profile may declare TRUE. A fixed set: a misspelled or invented
 # flag is refused, and the conformance suite requires a replayed transcript with a
@@ -52,7 +64,7 @@ CAPABILITIES = frozenset(
 
 # Classifier ids a profile may define: every Reason, plus the one that is a
 # VALUE rather than a failure (the device affirmatively said the thing is absent).
-MARKER_IDS = frozenset({r.value for r in Reason} | {"ont_absent"})
+MARKER_IDS = frozenset({r.value for r in Reason} | {"ont_absent", "list_empty"})
 
 # Parameters a template may reference. Each has a validator in ``render``.
 KNOWN_PARAMS = frozenset({"frame", "slot", "port", "ont_id", "serial_hex16", "index"})
@@ -68,6 +80,9 @@ class ProfileError(ValueError):
 @lru_cache(maxsize=512)
 def compile_regex(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern)
+
+
+DEFAULT_MAX_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +117,7 @@ class Prompts:
 @dataclass(frozen=True, slots=True)
 class Privilege:
     enter: str
+    configure: str  # the line that opens configuration mode, for interface reads
     expect: str
     elevate: str  # ``unsupported`` or a template needing a host-supplied secret
 
@@ -166,6 +182,8 @@ class Template:
     command: str
     max_seconds: float
     enter: str | None = None
+    #: A longer reply is refused, never cut short.
+    max_bytes: int = DEFAULT_MAX_BYTES
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,13 +338,19 @@ def _templates(data: Mapping[str, Any], path: str) -> dict[str, Template]:
         where = f"{path}.{tid}"
         if isinstance(raw, str):
             cmd, max_seconds, enter = raw, 60.0, None
+            max_bytes = DEFAULT_MAX_BYTES
         elif isinstance(raw, dict):
-            unknown = set(raw) - {"cmd", "max_seconds", "enter"}
+            unknown = set(raw) - {"cmd", "max_seconds", "enter", "max_bytes"}
             if unknown or "cmd" not in raw:
-                raise ProfileError(f"{where}: keys must be cmd[, max_seconds, enter]")
+                raise ProfileError(
+                    f"{where}: keys must be cmd[, max_seconds, enter, max_bytes]"
+                )
             cmd = raw["cmd"]
             max_seconds = float(raw.get("max_seconds", 60))
             enter = raw.get("enter")
+            max_bytes = raw.get("max_bytes", DEFAULT_MAX_BYTES)
+            if not isinstance(max_bytes, int) or max_bytes <= 0:
+                raise ProfileError(f"{where}: max_bytes must be a positive integer")
         else:
             raise ProfileError(f"{where}: string or table required")
         if not isinstance(cmd, str) or not cmd.strip():
@@ -337,7 +361,9 @@ def _templates(data: Mapping[str, Any], path: str) -> dict[str, Template]:
                 raise ProfileError(
                     f"{where}: unknown placeholder(s) {sorted(unknown_params)}"
                 )
-        out[tid] = Template(command=cmd, max_seconds=max_seconds, enter=enter)
+        out[tid] = Template(
+            command=cmd, max_seconds=max_seconds, enter=enter, max_bytes=max_bytes
+        )
     return out
 
 
@@ -431,7 +457,7 @@ def load_profile_document(data: dict[str, Any]) -> Profile:
     }
 
     priv = _table(data, "privilege", "")
-    _exact_keys(priv, "privilege", {"enter", "expect", "elevate"})
+    _exact_keys(priv, "privilege", {"enter", "configure", "expect", "elevate"})
     if _str(priv, "expect", "privilege") not in ("user", "privileged"):
         raise ProfileError("privilege.expect: user or privileged")
 
@@ -563,6 +589,7 @@ def load_profile_document(data: dict[str, Any]) -> Profile:
         ),
         privilege=Privilege(
             enter=_str(priv, "enter", "privilege"),
+            configure=_str(priv, "configure", "privilege"),
             expect=_str(priv, "expect", "privilege"),
             elevate=_str(priv, "elevate", "privilege"),
         ),

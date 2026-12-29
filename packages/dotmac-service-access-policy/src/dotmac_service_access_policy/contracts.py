@@ -1,4 +1,4 @@
-"""Service-access policy inputs and decisions."""
+"""Service-access policy: what is asked and what is answered."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from datetime import datetime
 
 class AccessSignal(enum.StrEnum):
     FUP_EXHAUSTED = "FUP_EXHAUSTED"
+    LIMIT_REACHED = "LIMIT_REACHED"
     PREPAID_DEPLETED = "PREPAID_DEPLETED"
     COLLECTIONS_HOLD = "COLLECTIONS_HOLD"
     ADMIN_HOLD = "ADMIN_HOLD"
@@ -18,15 +19,6 @@ class DesiredAccess(enum.StrEnum):
     ALLOW = "ALLOW"
     RESTRICT = "RESTRICT"
     DENY = "DENY"
-
-
-@dataclass(frozen=True, slots=True)
-class RecordAccessInput:
-    service_reference: str
-    signal: AccessSignal
-    active: bool
-    source_reference: str
-    observed_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,11 +57,30 @@ class ResolveDesiredAccess:
     decided_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class OpenCause:
+    """A cause that holds now, as the services module words it."""
+
+    kind: str
+    source: str
+
+
+@dataclass(frozen=True, slots=True)
+class AccessDecision:
+    """Worked out each time it is asked; never stored."""
+
+    service_reference: str
+    desired_access: DesiredAccess
+    reason_code: str
+    decided_at: datetime
+
+
 __all__ = [
+    "AccessDecision",
     "AccessInputDecision",
     "AccessSignal",
     "DesiredAccess",
-    "RecordAccessInput",
+    "OpenCause",
     "RecordAccessInputV2",
     "ResolveDesiredAccess",
 ]

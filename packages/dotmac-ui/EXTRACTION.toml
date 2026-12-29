@@ -4,7 +4,7 @@ classification = "presentation-foundation"
 status = "audit-complete"
 source_mode = "product-first"
 owner = "Dotmac design system"
-contract = "Four published contracts, tracked as slices below: (tokens) framework-independent semantic tokens and compiled self-hosted assets; (components) the reuse-proven empty-state inert Jinja component; (map-frame) an audit-complete provider-neutral accessible map canvas and generic view-state presentation; (dashboard-primitives) audit-complete responsive dashboard cards, panels, charts, notices and notification presentation. The headline status is the weakest of the four."
+contract = "Five published contracts, tracked as slices below: (tokens) framework-independent semantic tokens and compiled self-hosted assets; (components) the reuse-proven empty-state inert Jinja component; (map-frame) an audit-complete provider-neutral accessible map canvas and generic view-state presentation; (dashboard-primitives) audit-complete responsive dashboard cards, panels, charts, notices and notification presentation; (status-badge) audit-complete label-and-tone status presentation. The headline status is the weakest of the five."
 source_repositories = ["dotmac_sub", "dotmac_crm", "dotmac_starter_mt", "dotmac_erp"]
 source_revisions = [
   "dotmac_sub:457882482cc938bfe70f48ca2fb282dab98beee6",
@@ -60,8 +60,9 @@ inventory_evidence = [
   "docs/inventories/branding-settings.md",
   "docs/inventories/ui-surface-inventory.md",
   "docs/inventories/map-ui-sources.md",
+  "docs/inventories/ux-slice1-route-status-sources.md",
 ]
-first_cutover = "Per slice. tokens: done -- dotmac_sub and dotmac_academy_app are merged external consumers on their default branches, serving the packaged asset through assembly-owned composition rather than copied stylesheets. components: done twice over -- dotmac_erp main at 462b6fa and dotmac_sub main at 73c35f4 both pin released 0.1.0a7, resolve the package-owned empty_state template through their real Jinja loaders, and exercise it through product-owned adoption tests. map-frame: not begun by owner direction; the audited candidates are dotmac_sub dispatch live-map/playback and dotmac_erp geofence editing, and neither is changed or counted by this slice. dashboard-primitives: not begun; Michael authorized the Starter-targeted presentation contract, while product queries, permissions, routes, chart calculations, notifications and timers remain outside this package-only slice. The starter remains reference proof rather than an independent cutover."
+first_cutover = "Per slice. tokens: done -- dotmac_sub and dotmac_academy_app are merged external consumers on their default branches, serving the packaged asset through assembly-owned composition rather than copied stylesheets. components: done twice over -- dotmac_erp main at 462b6fa and dotmac_sub main at 73c35f4 both pin released 0.1.0a7, resolve the package-owned empty_state template through their real Jinja loaders, and exercise it through product-owned adoption tests. map-frame: not begun by owner direction; the audited candidates are dotmac_sub dispatch live-map/playback and dotmac_erp geofence editing, and neither is changed or counted by this slice. dashboard-primitives: not begun; Michael authorized the Starter-targeted presentation contract, while product queries, permissions, routes, chart calculations, notifications and timers remain outside this package-only slice. status-badge: not adopted; the starter is a reference consumer in a later change, and Sub and ERP are candidates that neither change nor count here. The starter remains reference proof rather than an independent cutover."
 shadow_and_drift = "Per slice. tokens: consumer visual, accessibility, two-brand, CSP, and compiled-asset checks compare the package with the product surface; dotmac_sub additionally carries tests/architecture/test_dotmac_ui_adoption.py. components: clean-host, installed-wheel, registry-installed, escaping, token-native and product-seam sensitivity proofs guard the shared core; ERP and Sub each pin the release, assert the declared empty_state contract, resolve it through the product loader, and reject a vendored package template. Their local compatibility adapters contain no component markup, so the package remains the one renderer. map-frame: clean-host rendering, exact state/signature checks, provider/product-policy sensitivity proof, token-native sizing and state contrast protect the candidate; no cross-product drift claim is made before adoption."
 local_copy_retirement = "Per slice. tokens: dotmac_erp still builds its own live src/css tree; dotmac_sub's sanctioned green role-token overrides are a deliberate outcome rather than debt. components: ERP replaced its former empty_state body with a thin legacy-call-shape adapter over the package macro, and Sub replaced its byte-identical renderer with a thin include-context adapter; neither retains a second markup owner. The starter's table macro copy is already retired. CRM adoption is unscheduled, but its local empty-state renderer is a real legacy copy and must retire if CRM adopts the component; optional timing is not a claim of absence. map-frame: no product copy retires in this change; an authorized adoption must replace only the local outer frame and sizing rule while leaving provider and domain behavior local."
 next_action = "Tokens and the empty-state component remain reuse-proven. The map-frame and dashboard-primitives slices are audit-complete and deliberately unadopted: do not call either reuse-proven until a product cutover is authorized. Dashboard adoption must keep permissions, queries, routes, chart-path calculation, mentions, polling and timers in the host. Keep the 851 hardcoded-palette baseline as a two-directional maintenance ratchet; create a theme package only on proven non-token structural demand."
@@ -258,6 +259,30 @@ contract_consumers = []
 reference_consumers = []
 candidate_consumers = ["dotmac_starter_mt", "dotmac_sub"]
 local_copy_retirement = "No product dashboard is replaced in this package-only change. The first authorized host adoption composes these macros through its real Jinja loader and retires equivalent local presentation markup while retaining permissions, queries, routes, chart calculations, ticket mentions, polling and timer behavior in the product. The Starter reference assembly does not count as an independent consumer."
+
+[[slices]]
+name = "status-badge"
+contract = "Inert label-and-tone status badge: host-resolved label text, one of five tones backed by the --dmui-status-* tokens, an unknown tone rendering neutral. The status-to-label-and-tone mapping stays with the owning module (kernel status vocabulary registry); no product noun, icon or aria tone text ships here."
+status = "audit-complete"
+source_paths = [
+  "dotmac_sub:app/schemas/status_presentation.py",
+  "dotmac_erp:templates/components/macros.html",
+]
+preserved_tests = [
+  "dotmac_starter_mt:tests/unit/test_dotmac_ui_components.py",
+  "dotmac_starter_mt:tests/architecture/test_status_tone_parity.py",
+  "dotmac_starter_mt:tests/architecture/test_status_rendering.py",
+  "dotmac_starter_mt:tests/architecture/test_ui_release_contract.py",
+]
+# No consumer yet: the reference adopter (durable-timers) arrives in a later PR
+# and will be a REFERENCE consumer, proving wiring, not independent demand. Sub
+# and ERP are candidates: the amendment
+# of 2026-12-16 supersedes the census wait, ERP's tone fit is characterised in
+# docs/inventories/ux-slice1-route-status-sources.md, and neither is adopted.
+contract_consumers = []
+reference_consumers = []
+candidate_consumers = ["dotmac_sub", "dotmac_erp"]
+local_copy_retirement = "No product copy retires in this change. Sub's raw status rendering and ERP's badge_classes macro are the legacy copies an authorized adopter retires. Deliberate departures from Sub: no aria-label naming the tone, no role=status live region, no icon yet."
 
 [[product_writers]]
 product = "dotmac_crm"

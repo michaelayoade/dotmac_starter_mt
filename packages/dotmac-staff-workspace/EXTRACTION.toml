@@ -1,0 +1,33 @@
+schema_version = 1
+package = "dotmac-staff-workspace"
+classification = "optional-module"
+status = "audit-complete"
+source_mode = "product-first"
+owner = "The staff side of an application: the only staff sign-in, tenant access administration (users, roles, grants, leaver revoke) and the workspace shell, menu, search and Quick View. It owns no table, schema, lineage or module's data, and no credential material or authorization decision"
+contract = "Sign a tenant's staff person in and out with the kernel session cookie (generic error, safe next address; a second step with authenticator or recovery codes for whoever a role's rule or a sensitive right asks it of; kept to made-up data on the local machine until the owner lifts that limit). Administer users, roles and grants over the kernel identity owners, with every change audited and no password material accepted or returned. Assemble permission-filtered module navigation into workspaces with Quick View and search; missing and not permitted look the same."
+source_repositories = ["dotmac_erp", "dotmac_sub", "dotmac_starter_mt"]
+source_revisions = ["dotmac_erp:623c6d588c9b6df4ed9a162d5b0f07155c0f7314", "dotmac_sub:acfb2573af19061c5c82d35324354bdc4a66ed7d", "dotmac_starter_mt:500e8170deda1505320b5f02ef70401dd71cb6ca"]
+source_paths = ["dotmac_erp:templates/partials/_sidebar_header.html", "dotmac_sub:app/services/navigation_model.py", "dotmac_sub:app/services/navigation_builder.py", "dotmac_sub:app/services/entity_links.py", "dotmac_sub:app/services/record_preview.py", "dotmac_erp:app/web/auth.py", "dotmac_sub:app/web/auth/routes.py", "dotmac_starter_mt:packages/dotmac-staff-workspace/src/dotmac_staff_workspace/signin/service.py", "dotmac_starter_mt:packages/dotmac-staff-workspace/src/dotmac_staff_workspace/signin/web.py", "dotmac_starter_mt:packages/dotmac-staff-workspace/src/dotmac_staff_workspace/access/service.py", "dotmac_starter_mt:packages/dotmac-staff-workspace/src/dotmac_staff_workspace/access/router.py", "dotmac_starter_mt:packages/dotmac-kernel/src/dotmac_kernel/identity_storage.py", "dotmac_starter_mt:packages/dotmac-kernel/src/dotmac_kernel/credential_lifecycle.py", "dotmac_sub:app/services/rbac_catalog.py", "dotmac_erp:app/services/rbac.py"]
+preserved_tests = ["dotmac_sub:tests/test_admin_navigation_registry.py", "dotmac_sub:tests/test_peek_route.py", "dotmac_sub:tests/test_shared_ui_independence.py", "dotmac_starter_mt:tests/test_web_auth_isolation.py", "dotmac_starter_mt:tests/test_rbac_audit_isolation.py", "dotmac_starter_mt:tests/architecture/test_access_admin_module.py", "dotmac_starter_mt:tests/test_access_admin_pg.py"]
+contract_consumers = []
+candidate_consumers = ["dotmac_sub", "dotmac_erp"]
+composition_boundary = "The assembly composes the one manifest on its staff_admin facet, names the signin routes as the facet's entry, login and logout routes, lists rate_limit_startup_check, and declares workspaces, placement, entity table, previews and search providers. Modules contribute only their own WebNavItem entries and loaders."
+inventory_evidence = ["docs/inventories/ux-slice1-route-status-sources.md", "docs/inventories/access-admin-sources.md", "docs/inventories/permission-provisioning-sources.md"]
+first_cutover = "Sub v2 composes it locally in stage 1; a shared host waits for the owner's word now that the second step is built."
+shadow_and_drift = "No shadow or side-by-side run. Parity is proved by saved tests and a click test on made-up data."
+local_copy_retirement = "app/features/auth is deleted. app/features/rbac keeps only the audit setting; the audit is read in the shared history; Sub's own menu, link and Quick View code retires with today's Sub."
+next_action = "The owner's word on real data, the second step being built. A role's permission composition needs the kernel role-to-permission store."
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "legacy_writer"
+retirement_required = true
+revision = "623c6d588c9b6df4ed9a162d5b0f07155c0f7314"
+evidence_paths = ["templates/partials/_sidebar_header.html", "app/web/auth.py", "app/services/auth_flow.py", "app/services/auth.py", "app/services/rbac.py", "app/api/rbac.py"]
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "legacy_writer"
+retirement_required = true
+revision = "acfb2573af19061c5c82d35324354bdc4a66ed7d"
+evidence_paths = ["app/services/navigation_model.py", "app/services/navigation_builder.py", "app/services/entity_links.py", "app/services/record_preview.py", "app/web/auth/routes.py", "app/services/auth_session_staging.py", "app/services/rbac_catalog.py"]

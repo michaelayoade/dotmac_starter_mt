@@ -26,13 +26,23 @@ import json
 import re
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from pathlib import Path
 from typing import Any
 
 from dotmac_device_cli.core.classifier import OntInventory
-from dotmac_device_cli.core.dialect import RefError, dialect_for
-from dotmac_device_cli.core.ops import list_onts, ont_detail, service_ports, version
+from dotmac_device_cli.core.dialect import OntRef, RefError, dialect_for
+from dotmac_device_cli.core.ops import (
+    export_config,
+    line_profiles,
+    list_new_onts,
+    list_onts,
+    ont_detail,
+    ont_optical,
+    service_ports,
+    service_profiles,
+    version,
+)
 from dotmac_device_cli.core.profile import CAPABILITIES, Profile
 from dotmac_device_cli.core.results import Ok, Unreadable, Unsupported
 from dotmac_device_cli.core.session import (
@@ -53,6 +63,11 @@ _OPS = {
     "list_onts": list_onts,
     "ont_detail": ont_detail,
     "service_ports": service_ports,
+    "ont_optical": ont_optical,
+    "line_profiles": line_profiles,
+    "service_profiles": service_profiles,
+    "list_new_onts": list_new_onts,
+    "config_export": export_config,
 }
 
 
@@ -68,6 +83,7 @@ class Case:
     eof_after_answer: bool
     text: str
     expected: Mapping[str, Any]
+    modes: Mapping[str, str]  # exact mode line -> the prompt it leads to
 
 
 def chain_dirs(root: Path, layer_path: tuple[str, ...]) -> list[Path]:
@@ -99,8 +115,19 @@ def load_cases(dirs: list[Path]) -> dict[str, Case]:
                 eof_after_answer=bool(meta.get("eof_after_answer", False)),
                 text=txt,
                 expected=expected,
+                modes={f"{k}\n": v for k, v in meta.get("modes", {}).items()},
             )
     return cases
+
+
+def _plain(value: object) -> Any:
+    """A result value as JSON-comparable data; an address becomes its own form."""
+    if isinstance(value, OntRef):
+        return value.native
+    if is_dataclass(value) and not isinstance(value, type):
+        out = {f.name: _plain(getattr(value, f.name)) for f in fields(value)}
+        return {"kind": type(value).__name__, **out}
+    return value
 
 
 def _describe(result: object) -> dict[str, Any]:
@@ -123,7 +150,11 @@ def _describe(result: object) -> dict[str, Any]:
                     for e in value.entries
                 ],
             }
-        return {"status": "ok", "text": value}
+        if isinstance(value, str):
+            return {"status": "ok", "text": value}
+        if isinstance(value, tuple):
+            return {"status": "ok", "rows": [_plain(v) for v in value]}
+        return {"status": "ok", "value": _plain(value)}
     if isinstance(result, Unreadable):
         return {
             "status": "unreadable",
@@ -143,6 +174,7 @@ def replay_case(profile: Profile, case: Case) -> dict[str, Any]:
         pager_regex=r"---- More(?:\s*\([^)]*\)\s*)?----",
         replies={f"{case.command}\n": case.text} if case.command != "*" else {},
         default_reply=case.text if case.command == "*" else None,
+        modes=dict(case.modes),
         eof_after_answer=case.eof_after_answer,
     )
     session = CliSession.attach(channel, profile, clock=clock)
@@ -160,7 +192,9 @@ def replay_case(profile: Profile, case: Case) -> dict[str, Any]:
         result = _describe(outcome)
     sent = list(channel.sent)
     if case.command == "*" and sent:
-        first = sent[0]  # a shared case holds for every model's spelling
+        # A shared case holds for every model's spelling of the command; the
+        # mode lines around an interface read are not the command.
+        first = next(i for i in sent if i not in case.modes and i != "quit\n")
         sent = ["{command}\n" if item == first else item for item in sent]
     return {"result": result, "sent": sent, "final_state": session.state.value}
 

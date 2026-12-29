@@ -1,0 +1,655 @@
+name: Test levels (diagnosis only)
+# One level of the tests by itself, to look for faults early. It is NOT
+# acceptance and no job here carries a name of a required check: the full run
+# is ci.yml. Started by hand with a level, or (while this file is not yet on the
+# default branch, where a hand start is not offered) by pushing a branch named
+# diagnose/<all|T1|T2|T3|T4|R0|R1|R2|R3>/<name>. Files: scripts/test_levels.py.
+# R0 takes every database step on an empty database and lists all that fail,
+# scripts/every_step.py. Its log holds step names, commands without what stands
+# in quotes and PostgreSQL's messages, never a value.
+# R1, R2 and R3 are named lists (RUNS there): a job for the first stage, then the
+# journeys in jobs beside each other, every case must pass (the sets of modules
+# and R2's variations in jobs that wait for the database steps only; a job that is cut off has
+# no verdict), and coverage of what changed since the input
+# `base` (by push: since main) is reported beside the results.
+#
+# Public repository: the log and the artefacts hold test file names, test names,
+# pass or fail, times and failure tracebacks over made-up test data and the
+# throwaway database on the runner; relationship results (ids, outcomes, skip reasons) and
+# the register pages read from them. No secret is given to any job.
+defaults:
+  run:
+    shell: bash --noprofile --norc -eo pipefail {0}
+
+on:
+  workflow_dispatch:
+    inputs:
+      level:
+        description: Which tests to run (diagnosis, never acceptance)
+        type: choice
+        options: [all, T1, T2, T3, T4, R0, R1, R2, R3]
+        default: all
+        required: true
+      base:
+        description: R1 to R3 only - report coverage of what changed since this commit
+        type: string
+        required: false
+  push:
+    branches: ["diagnose/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-levels-${{ github.sha }}-${{ inputs.level || (startsWith(github.ref_name, 'diagnose/T1/') && 'T1') || (startsWith(github.ref_name, 'diagnose/T2/') && 'T2') || (startsWith(github.ref_name, 'diagnose/T3/') && 'T3') || (startsWith(github.ref_name, 'diagnose/T4/') && 'T4') || (startsWith(github.ref_name, 'diagnose/all/') && 'all') || (startsWith(github.ref_name, 'diagnose/R0/') && 'R0') || (startsWith(github.ref_name, 'diagnose/R1/') && 'R1') || (startsWith(github.ref_name, 'diagnose/R2/') && 'R2') || (startsWith(github.ref_name, 'diagnose/R3/') && 'R3') || 'unnamed' }}
+  cancel-in-progress: false
+
+jobs:
+  level-plan:
+    runs-on: ubuntu-latest
+    outputs:
+      level: ${{ steps.plan.outputs.level }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      expect: ${{ steps.plan.outputs.expect }}
+      count: ${{ steps.plan.outputs.count }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Plan the level's shards
+        id: plan
+        env:
+          LEVEL: ${{ inputs.level || (startsWith(github.ref_name, 'diagnose/T1/') && 'T1') || (startsWith(github.ref_name, 'diagnose/T2/') && 'T2') || (startsWith(github.ref_name, 'diagnose/T3/') && 'T3') || (startsWith(github.ref_name, 'diagnose/T4/') && 'T4') || (startsWith(github.ref_name, 'diagnose/all/') && 'all') || (startsWith(github.ref_name, 'diagnose/R0/') && 'R0') || (startsWith(github.ref_name, 'diagnose/R1/') && 'R1') || (startsWith(github.ref_name, 'diagnose/R2/') && 'R2') || (startsWith(github.ref_name, 'diagnose/R3/') && 'R3') || 'unnamed' }}
+        run: |
+          python scripts/ci_shard.py coverage
+          case "$LEVEL" in
+            R0) ;;
+            R1|R2|R3)
+              python scripts/test_levels.py chosen "$LEVEL"
+              python scripts/test_levels.py jobs "$LEVEL" >> "$GITHUB_OUTPUT"
+              python scripts/test_levels.py parts "$LEVEL" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              python scripts/test_levels.py plan "$LEVEL" >> "$GITHUB_OUTPUT"
+              python scripts/test_levels.py case-shards "$LEVEL" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+          echo "level=$LEVEL" >> "$GITHUB_OUTPUT"
+
+  diagnose:
+    name: diagnose-${{ needs.level-plan.outputs.level }} ${{ matrix.lane }} ${{ matrix.shard }}
+    needs: [level-plan]
+    if: needs.level-plan.outputs.matrix != ''
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.level-plan.outputs.matrix) }}
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+      LANE: ${{ matrix.lane }}
+      SHARD: ${{ matrix.shard }}
+      SHARD_COUNT: ${{ matrix.of }}
+      DATABASE: ${{ matrix.database }}
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DB_NAME: starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DB_NAME: starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_PAIR_DB_NAME: starter_learning_pair_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DB_NAME: starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      # Everything the run writes stays outside the tree, so the results keep
+      # their commit mark.
+      - name: Select this shard's test files
+        run: |
+          mkdir -p "$RUNNER_TEMP/results"
+          python scripts/test_levels.py files "$LEVEL" "$LANE" --shard "$SHARD" --of "$SHARD_COUNT" > "$RUNNER_TEMP/results/files-$LANE-$SHARD.txt"
+      - if: matrix.database
+        run: make test-db-up
+      - if: matrix.database && matrix.lane == 'integration'
+        name: Prepare the identity databases
+        run: |
+          make test-identity-reference-db-create
+          make test-identity-reference-db-migrate
+          make test-identity-graph-db-create
+      - if: matrix.database && matrix.lane == 'integration'
+        name: A database for the composition walks, in the shard that holds them
+        continue-on-error: true
+        run: |
+          if grep -qx tests/test_compositions_work.py "$RUNNER_TEMP/results/files-$LANE-$SHARD.txt"; then
+            make test-composition-db
+          fi
+      - if: matrix.lane == 'unit'
+        name: Run the unit files
+        run: poetry run pytest -p dotmac_commit_mark $(cat "$RUNNER_TEMP/results/files-$LANE-$SHARD.txt") -q -rs --junitxml="$RUNNER_TEMP/results/junit-$LEVEL-$LANE-$SHARD.xml"
+      - if: matrix.lane == 'integration'
+        name: Run the integration files
+        env:
+          DOTMAC_CASE_RESULTS: ${{ runner.temp }}/results/case-results-${{ matrix.shard }}.json
+          DOTMAC_CASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ "$DATABASE" = true ]; then
+            server="localhost:$TEST_DB_PORT/$TEST_DB_NAME"
+            TEST_DB_CONTAINER=$(docker compose -f docker-compose.test.yml ps -q | head -n 1)
+            export TEST_DB_CONTAINER
+            export TEST_DATABASE_URL="postgresql+psycopg://app_user:app_user@$server"
+            export TEST_PLATFORM_DATABASE_URL="postgresql+psycopg://platform_api:platform_api@$server"
+            export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://postgres:postgres@$server"
+          fi
+          poetry run pytest -p dotmac_commit_mark $(cat "$RUNNER_TEMP/results/files-$LANE-$SHARD.txt") -q -rs --junitxml="$RUNNER_TEMP/results/junit-$LEVEL-$LANE-$SHARD.xml"
+      - if: matrix.lane == 'packages'
+        name: Run the package files
+        run: |
+          if [ "$DATABASE" = true ]; then
+            server="localhost:$TEST_DB_PORT"
+            docker compose -f docker-compose.test.yml exec -T postgres createdb -U postgres audit_record
+            export TEST_DATABASE_URL="postgresql+psycopg://app_user:app_user@$server/$TEST_DB_NAME"
+            export TEST_PLATFORM_DATABASE_URL="postgresql+psycopg://platform_api:platform_api@$server/$TEST_DB_NAME"
+            export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://postgres:postgres@$server/$TEST_DB_NAME"
+            export AUDIT_RECORD_PG_URL="postgresql+psycopg://postgres:postgres@$server/audit_record"
+          fi
+          poetry run python scripts/ci_shard.py run-packages --files "$RUNNER_TEMP/results/files-$LANE-$SHARD.txt" --out "$RUNNER_TEMP/results"
+      - if: always() && matrix.database
+        run: make test-db-down
+      - name: Retain this shard's results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnose-${{ needs.level-plan.outputs.level }}-${{ matrix.lane }}-${{ matrix.shard }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn
+
+  # Run R0: every database step, one after the other, whatever failed before.
+  # The database is started and not migrated: that is what is looked at.
+  every-step:
+    name: diagnose-R0 every database step
+    needs: [level-plan]
+    if: needs.level-plan.outputs.level == 'R0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: An empty server
+        run: docker compose -f docker-compose.test.yml up -d --wait
+      - name: Every step, and a list of all that fail
+        # less than the job's limit, so that what follows still runs
+        timeout-minutes: 45
+        run: |
+          export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://postgres:postgres@localhost:$TEST_DB_PORT/$TEST_DB_NAME"
+          poetry run python -m scripts.every_step "$RUNNER_TEMP/results"
+      - name: The list on the run's page
+        if: always()
+        run: |
+          list="$RUNNER_TEMP/results/steps.md"
+          if [ -f "$list" ]; then cat "$list" >> "$GITHUB_STEP_SUMMARY"; else echo "no verdict: it did not run to its end" >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always()
+        run: make test-db-down
+      - name: Retain the list
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: every-step-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn
+
+  # The database steps once, before the jobs that would each stop at the same one.
+  chosen-steps:
+    name: diagnose-${{ needs.level-plan.outputs.level }} database steps
+    needs: [level-plan]
+    if: needs.level-plan.outputs.parts != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: The database steps, on an empty database
+        run: make test-db-up
+      - if: always()
+        run: make test-db-down
+
+  # The first stage of a named list (R1 to R3). Not green, a skip included: the
+  # journeys do not start.
+  chosen:
+    name: diagnose-${{ needs.level-plan.outputs.level }}
+    needs: [level-plan]
+    if: needs.level-plan.outputs.level == 'R1' || needs.level-plan.outputs.level == 'R2' || needs.level-plan.outputs.level == 'R3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DB_NAME: starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DB_NAME: starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_PAIR_DB_NAME: starter_learning_pair_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DB_NAME: starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: The database steps, on an empty database
+        run: make test-db-up
+      - name: "First: database steps and start-up"
+        run: |
+          server="localhost:$TEST_DB_PORT/$TEST_DB_NAME"
+          TEST_DB_CONTAINER=$(docker compose -f docker-compose.test.yml ps -q | head -n 1)
+          export TEST_DB_CONTAINER
+          export TEST_DATABASE_URL="postgresql+psycopg://app_user:app_user@$server"
+          export TEST_PLATFORM_DATABASE_URL="postgresql+psycopg://platform_api:platform_api@$server"
+          export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://postgres:postgres@$server"
+          files=$(python scripts/test_levels.py chosen "$LEVEL" first)
+          mkdir -p "$RUNNER_TEMP/results/first" "$RUNNER_TEMP/coverage"
+          code=0
+          COVERAGE_FILE="$RUNNER_TEMP/coverage/data" poetry run coverage run --rcfile=.github/chosen-coverage.ini -m pytest -p dotmac_commit_mark $files -q -rs --continue-on-collection-errors --junitxml="$RUNNER_TEMP/results/first/junit-$LEVEL-first.xml" || code=$?
+          echo "$code" > "$RUNNER_TEMP/results/first/exit"
+          python scripts/test_levels.py chosen-gate "$LEVEL" first --dir "$RUNNER_TEMP/results/first" --commit "$GITHUB_SHA"
+          exit "$code"
+      - name: Keep what was covered, for the report over every job
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-first-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: warn
+      - if: always()
+        run: make test-db-down
+      - name: Retain the results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnose-${{ needs.level-plan.outputs.level }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn
+
+  # The journeys, in jobs beside each other (JOBS), once the first stage is
+  # green. One that is red or cut off stops no other.
+  chosen-then:
+    name: diagnose-${{ needs.level-plan.outputs.level }} then ${{ matrix.job }}
+    needs: [level-plan, chosen]
+    if: needs.level-plan.outputs.jobs != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.level-plan.outputs.jobs) }}
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DB_NAME: starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DB_NAME: starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_PAIR_DB_NAME: starter_learning_pair_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DB_NAME: starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+      JOB: ${{ matrix.job }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: The database steps, on an empty database
+        run: make test-db-up
+      - name: The journeys of this job
+        # less than the job's limit, so that what follows still runs
+        timeout-minutes: 105
+        run: |
+          server="localhost:$TEST_DB_PORT/$TEST_DB_NAME"
+          TEST_DB_CONTAINER=$(docker compose -f docker-compose.test.yml ps -q | head -n 1)
+          export TEST_DB_CONTAINER
+          export TEST_DATABASE_URL="postgresql+psycopg://app_user:app_user@$server"
+          export TEST_PLATFORM_DATABASE_URL="postgresql+psycopg://platform_api:platform_api@$server"
+          export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://postgres:postgres@$server"
+          files=$(python scripts/test_levels.py job "$LEVEL" "$JOB")
+          mkdir -p "$RUNNER_TEMP/results/then-$JOB" "$RUNNER_TEMP/coverage"
+          code=0
+          COVERAGE_FILE="$RUNNER_TEMP/coverage/data" poetry run coverage run --rcfile=.github/chosen-coverage.ini -m pytest -p dotmac_commit_mark $files -q -rs --continue-on-collection-errors --junitxml="$RUNNER_TEMP/results/then-$JOB/junit-$LEVEL-then-$JOB.xml" || code=$?
+          echo "$code" > "$RUNNER_TEMP/results/then-$JOB/exit"
+          python scripts/test_levels.py chosen-gate "$LEVEL" then --job "$JOB" --dir "$RUNNER_TEMP/results/then-$JOB" --commit "$GITHUB_SHA"
+          exit "$code"
+      - name: Keep what was covered, for the report over every job
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: coverage-then-${{ matrix.job }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/coverage/
+          if-no-files-found: warn
+      - if: always()
+        run: make test-db-down
+      - name: Retain the results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnose-${{ needs.level-plan.outputs.level }}-then-${{ matrix.job }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn
+
+  # Coverage over the first stage and every journey, however they ended.
+  chosen-coverage:
+    needs: [level-plan, chosen, chosen-then]
+    if: ${{ !cancelled() && needs.level-plan.result == 'success' && needs.chosen.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        continue-on-error: true
+        with:
+          pattern: coverage-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/coverage
+      - name: Coverage of what changed (a report, refuses nothing)
+        continue-on-error: true
+        env:
+          BASE: ${{ inputs.base }}
+          COVERAGE_FILE: ${{ runner.temp }}/coverage/data
+        run: |
+          poetry run coverage combine --rcfile=.github/chosen-coverage.ini
+          poetry run coverage json --rcfile=.github/chosen-coverage.ini -o "$RUNNER_TEMP/coverage/coverage.json"
+          base=${BASE:-$(git merge-base HEAD origin/main)}
+          mkdir -p "$RUNNER_TEMP/results"
+          python scripts/test_levels.py coverage-report --data "$RUNNER_TEMP/coverage/coverage.json" --base "$base" | tee "$RUNNER_TEMP/results/coverage-changed.md" >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/coverage/coverage.json" "$RUNNER_TEMP/results/coverage.json"
+      - name: Retain the report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: chosen-coverage-${{ needs.level-plan.outputs.level }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn
+
+  # The cases of a file that would not fit in one job (PARTS), and the sets of
+  # modules: a job and a database each. They wait for the database steps, which
+  # every one of them takes first: red there, none starts. No other red stops one.
+  chosen-part:
+    name: diagnose-${{ needs.level-plan.outputs.level }} ${{ matrix.part }}
+    needs: [level-plan, chosen-steps]
+    if: needs.level-plan.outputs.parts != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.level-plan.outputs.parts) }}
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+      COMPOSE_PROJECT_NAME: starter-identity-${{ github.run_id }}-${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DB_NAME: starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_REFERENCE_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_reference_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DB_NAME: starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      LEARNING_PAIR_DB_NAME: starter_learning_pair_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DB_NAME: starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_GRAPH_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_graph_${{ github.run_id }}_${{ github.run_attempt }}
+      IDENTITY_INSTALLED_DATABASE_URL: postgresql+psycopg://app_admin@localhost:5433/starter_identity_installed_${{ github.run_id }}_${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - name: The database steps, on an empty database
+        run: make test-db-up
+      - name: The cases of this part
+        # less than the job's limit, so that what follows still runs
+        timeout-minutes: 90
+        run: |
+          server="localhost:$TEST_DB_PORT/$TEST_DB_NAME"
+          TEST_DB_CONTAINER=$(docker compose -f docker-compose.test.yml ps -q | head -n 1)
+          export TEST_DB_CONTAINER
+          export TEST_DATABASE_URL="postgresql+psycopg://app_user:app_user@$server"
+          export TEST_PLATFORM_DATABASE_URL="postgresql+psycopg://platform_api:platform_api@$server"
+          export TEST_MIGRATION_DATABASE_URL="postgresql+psycopg://postgres:postgres@$server"
+          cases=$(python scripts/test_levels.py part "$LEVEL" "$PART")
+          case "$PART" in sets-*) export COMPOSITIONS_PART="${PART#sets-}" ;; esac
+          mkdir -p "$RUNNER_TEMP/results/part-$PART"
+          code=0
+          poetry run pytest -p dotmac_commit_mark $cases -q -rs --junitxml="$RUNNER_TEMP/results/part-$PART/junit-$LEVEL-$PART.xml" || code=$?
+          echo "$code" > "$RUNNER_TEMP/results/part-$PART/exit"
+          exit "$code"
+      - if: always()
+        run: make test-db-down
+      - name: Retain the results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: diagnose-${{ needs.level-plan.outputs.level }}-part-${{ matrix.part }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: warn
+
+  # One line per job. A job that was cut off, or never started, has
+  # no verdict; it never counts as passed.
+  chosen-verdict:
+    needs: [level-plan, chosen, chosen-then, chosen-part]
+    if: always() && needs.level-plan.result == 'success' && needs.chosen.result != 'skipped'
+    runs-on: ubuntu-latest
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        # nothing to fetch is no verdict below
+        continue-on-error: true
+        with:
+          pattern: diagnose-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+      - name: Passed, not passed or no verdict, for each part
+        run: |
+          code=0
+          python scripts/test_levels.py verdict "$LEVEL" --dir "$RUNNER_TEMP/results" --commit "$GITHUB_SHA" > "$RUNNER_TEMP/verdict.md" || code=$?
+          cat "$RUNNER_TEMP/verdict.md"
+          cat "$RUNNER_TEMP/verdict.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+  diagnose-result:
+    needs: [level-plan, diagnose]
+    if: always() && needs.level-plan.result == 'success' && needs.level-plan.outputs.matrix != ''
+    runs-on: ubuntu-latest
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: diagnose-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+      - name: Prove every file of the level is in a report of this commit
+        run: python scripts/test_levels.py gate "$LEVEL" --dir "$RUNNER_TEMP/results" --commit "$GITHUB_SHA"
+
+  # Only for a level that holds relationship cases. A diagnosis like the rest:
+  # what the level did not run shows as not run.
+  diagnose-register:
+    needs: [level-plan, diagnose]
+    if: ${{ !cancelled() && needs.level-plan.result == 'success' && needs.level-plan.outputs.expect != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LEVEL: ${{ needs.level-plan.outputs.level }}
+      EXPECT: ${{ needs.level-plan.outputs.expect }}
+      SHARD_COUNT: ${{ needs.level-plan.outputs.count }}
+      # never connected to: the app reads an address on import
+      DATABASE_URL: postgresql+psycopg://x:x@127.0.0.1:1/x
+      PLATFORM_DATABASE_URL: postgresql+psycopg://x:x@127.0.0.1:1/x
+      TRUSTED_PROXY_NETWORKS: 192.0.2.1/32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: diagnose-${{ needs.level-plan.outputs.level }}-integration-*-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/shards
+      - name: Join the shards' results of this commit and run
+        run: |
+          junit=()
+          for shard in $(seq "$SHARD_COUNT"); do junit+=("$RUNNER_TEMP/shards/junit-$LEVEL-integration-$shard.xml"); done
+          poetry run python -m dotmac_kernel.testing.case_results --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --dir "$RUNNER_TEMP/shards" --expect $EXPECT --junit "${junit[@]}" --out "$RUNNER_TEMP/registered/case-results.json"
+      - name: Put every set of modules together at this commit
+        # unmeasured on a runner: it never stops the registration of results
+        timeout-minutes: 45
+        continue-on-error: true
+        run: poetry run python tests/composition_case.py together "$RUNNER_TEMP/together.json"
+      - name: Read the results into the register pages
+        run: |
+          together=()
+          if [ -f "$RUNNER_TEMP/together.json" ]; then together=(--together "$RUNNER_TEMP/together.json"); fi
+          poetry run python scripts/module_catalog.py --relationships --results "$RUNNER_TEMP/registered/case-results.json" "${together[@]}" --pages-to "$RUNNER_TEMP/registered"
+      - name: Retain the registered results and pages
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: register-diagnose-${{ needs.level-plan.outputs.level }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/registered/

@@ -16,7 +16,12 @@ python = ">=3.11,<3.14"
 # kernel. The module also consumes the older tenant-scope and database-role
 # prerequisite contracts.
 dotmac-kernel = ">=0.1.0a81"
+# Only the link ``content_approvals`` needs it.
+dotmac-approvals = { version = ">=0.1.0a11", optional = true }
 sqlalchemy = "^2.0"
+
+[tool.poetry.extras]
+content_approvals = ["dotmac-approvals"]
 
 [build-system]
 requires = ["poetry-core"]
