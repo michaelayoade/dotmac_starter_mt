@@ -6,22 +6,24 @@ import hashlib
 import io
 import json
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
 from dotmac_imports.contracts import (
     ColumnMapping,
-    FieldSet,
-    FieldSpec,
-    ImportIssue,
-    InvalidRunState,
-    RowApplier,
+    ImportMode,
+    ImportRunNotFound,
     RunStatus,
     SourceDocument,
     SourceMismatch,
 )
-from dotmac_imports.models import ImportPartition, ImportRun, ImportRunRow
+from dotmac_imports.models import (
+    ImportCancelRequest,
+    ImportPartition,
+    ImportRun,
+    ImportRunRow,
+)
 from dotmac_imports.partition_manifest import (
     MANIFEST_FORMAT,
     MAX_MANIFEST_BYTES,
@@ -45,8 +47,11 @@ from dotmac_imports.partitioning import (
     validate_claimed_partition,
 )
 from dotmac_imports.service import create_dry_run, promote
+from dotmac_kernel.settings_models import DomainSetting
 from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
+
+from tests.imports_kit import RIGHT, People, composed, make_kind
 
 TENANT = uuid.uuid4()
 DATA = b"Ref No,Amount Paid\nR-1,10\nR-2,20\nR-3,30\n"
@@ -58,31 +63,28 @@ def _source(data: bytes = DATA) -> SourceDocument:
     )
 
 
-def _fields() -> FieldSet:
-    return FieldSet(
-        (
-            FieldSpec("reference", required=True, aliases=frozenset({"Ref No"})),
-            FieldSpec("amount", required=True, aliases=frozenset({"Amount Paid"})),
-        )
-    )
+PEOPLE = People(TENANT)
+CALLER = PEOPLE.add(RIGHT)
 
 
-class Validator:
-    def validate(self, row: Mapping[str, str]) -> Sequence[ImportIssue]:
-        return ()
-
-
-class Applier:
+class Writer:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    def apply(self, row: Mapping[str, str]) -> Mapping[str, object]:
-        self.calls.append(row["reference"])
-        return {"reference": row["reference"]}
+    def __call__(self, context, record) -> Mapping[str, object]:  # type: ignore[no-untyped-def]
+        self.calls.append(record.first["reference"])
+        return {"reference": record.first["reference"]}
 
 
 @pytest.fixture
-def db() -> Iterator[Session]:
+def writer() -> Iterator[Writer]:
+    writer = Writer()
+    with composed(make_kind("widgets.opening", write=writer)):
+        yield writer
+
+
+@pytest.fixture
+def db(writer: Writer) -> Iterator[Session]:
     engine = create_engine(
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_imports": None}},
@@ -99,6 +101,8 @@ def db() -> Iterator[Session]:
     ImportRun.__table__.create(engine)
     ImportRunRow.__table__.create(engine)
     ImportPartition.__table__.create(engine)
+    ImportCancelRequest.__table__.create(engine)
+    DomainSetting.__table__.create(engine)
     with Session(engine) as session:
         yield session
 
@@ -307,10 +311,11 @@ def test_verification_streams_each_object_against_its_digest() -> None:
 def _run(db: Session, source: SourceDocument) -> ImportRun:
     return create_dry_run(
         db,
-        tenant_id=TENANT,
-        kind="opening",
+        CALLER,
+        kind="widgets.opening",
         source=source,
         mapping=ColumnMapping((("amount", "Amount Paid"), ("reference", "Ref No"))),
+        mode=ImportMode.GOOD_ROWS,
     )
 
 
@@ -324,10 +329,10 @@ def test_registration_is_idempotent_and_a_different_plan_is_refused(
     )
     run = _run(db, source)
     first = register_manifest_plan(
-        db, tenant_id=TENANT, run_id=run.id, source=source, manifest=manifest
+        db, CALLER, run_id=run.id, source=source, manifest=manifest
     )
     again = register_manifest_plan(
-        db, tenant_id=TENANT, run_id=run.id, source=source, manifest=manifest
+        db, CALLER, run_id=run.id, source=source, manifest=manifest
     )
     assert [p.id for p in first] == [p.id for p in again]
     assert len(db.scalars(select(ImportPartition)).all()) == len(descriptors)
@@ -339,7 +344,7 @@ def test_registration_is_idempotent_and_a_different_plan_is_refused(
     with pytest.raises(PartitionPlanInvalid, match="immutable"):
         register_manifest_plan(
             db,
-            tenant_id=TENANT,
+            CALLER,
             run_id=run.id,
             source=source,
             manifest=other_manifest,
@@ -359,12 +364,12 @@ def test_a_manifest_for_another_source_or_run_state_is_refused(db: Session) -> N
     run = _run(db, other_source)
     with pytest.raises(SourceMismatch):
         register_manifest_plan(
-            db, tenant_id=TENANT, run_id=run.id, source=other_source, manifest=manifest
+            db, CALLER, run_id=run.id, source=other_source, manifest=manifest
         )
-    with pytest.raises(InvalidRunState):
+    with pytest.raises(ImportRunNotFound):
         register_manifest_plan(
             db,
-            tenant_id=TENANT,
+            CALLER,
             run_id=uuid.uuid4(),
             source=source,
             manifest=manifest,
@@ -372,8 +377,8 @@ def test_a_manifest_for_another_source_or_run_state_is_refused(db: Session) -> N
     assert db.scalars(select(ImportPartition)).all() == []
 
 
-def test_a_manifest_plan_drives_the_existing_lease_checkpoint_and_applier_port(
-    db: Session,
+def test_a_manifest_plan_drives_the_existing_lease_checkpoint_and_writer(
+    db: Session, writer: Writer
 ) -> None:
     source = _source()
     descriptors, stored = _plan(source)
@@ -381,38 +386,26 @@ def test_a_manifest_plan_drives_the_existing_lease_checkpoint_and_applier_port(
         render_partition_manifest(source, descriptors)
     )
     run = _run(db, source)
-    register_manifest_plan(
-        db, tenant_id=TENANT, run_id=run.id, source=source, manifest=manifest
-    )
-    while (claim := claim_partition(db, tenant_id=TENANT, run_id=run.id)) is not None:
+    register_manifest_plan(db, CALLER, run_id=run.id, source=source, manifest=manifest)
+    while (claim := claim_partition(db, CALLER, run_id=run.id)) is not None:
         prepared = read_claimed_partition(
             claim, open_partition=lambda file_id: io.BytesIO(stored[file_id])
         )
-        validate_claimed_partition(
-            db, prepared, fields=_fields(), validator=Validator()
-        )
+        validate_claimed_partition(db, CALLER, prepared)
+    run = db.get(ImportRun, run.id)
     db.refresh(run)
     assert run.status == RunStatus.DRY_RUN_READY
 
-    applied = promote(db, tenant_id=TENANT, run_id=run.id, source=source)
-    applier = Applier()
-    assert isinstance(applier, RowApplier)
-    while (
-        claim := claim_partition(db, tenant_id=TENANT, run_id=applied.id)
-    ) is not None:
+    applied = promote(db, CALLER, run_id=run.id, source=source).run
+    while (claim := claim_partition(db, CALLER, run_id=applied.id)) is not None:
         prepared = read_claimed_partition(
             claim, open_partition=lambda file_id: io.BytesIO(stored[file_id])
         )
-        apply_claimed_partition(
-            db,
-            prepared,
-            fields=_fields(),
-            validator=Validator(),
-            applier=applier,
-        )
+        apply_claimed_partition(db, CALLER, prepared)
+    applied = db.get(ImportRun, applied.id)
     db.refresh(applied)
     assert applied.status == RunStatus.COMPLETED
-    assert sorted(applier.calls) == ["R-1", "R-2", "R-3"]
+    assert sorted(writer.calls) == ["R-1", "R-2", "R-3"]
 
 
 def test_the_pin_is_a_required_argument() -> None:

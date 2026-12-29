@@ -1,0 +1,28 @@
+{# Automations. Context: rows, manage. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+
+{% block admin_content %}
+{% call page_frame("Automations", actions=[{"label": "New rule", "href": surface_url('new')}] if manage else []) %}
+{% from "dotmac_ui/components/notice_banner.html" import notice_banner %}
+{% if stopped %}{{ notice_banner(title="All rules are stopped") }}{% endif %}
+{% set columns = [{"key": "name", "label": "Rule"}, {"key": "kind", "label": "Record"}, {"key": "event", "label": "When"}, {"key": "order", "label": "Order", "align": "end"}, {"key": "state", "label": "State"}, {"key": "dropped", "label": "Not done while stopped", "align": "end"}, {"key": "runs", "label": ""}] %}
+{% call(row) data_table(columns, rows, label="Automations", empty_title="No rules") %}
+  {% call data_cell("title") %}{% if manage %}<a class="dmui-entity-link" href="{{ surface_url('edit', rule_id=row.id) }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}{% endcall %}
+  {% call data_cell() %}{{ row.kind }}{% endcall %}
+  {% call data_cell() %}{{ row.event }}{% endcall %}
+  {% call data_cell("end") %}{{ row.order }}{% endcall %}
+  {% call data_cell() %}{{ row.state }}{% endcall %}
+  {% call data_cell("end") %}{% if row.dropped %}<a class="dmui-entity-link" href="{{ surface_url('runs', rule_id=row.id) }}">{{ row.dropped }}</a>{% endif %}{% endcall %}
+  {% call data_cell() %}<a class="dmui-entity-link" href="{{ surface_url('runs', rule_id=row.id) }}">Runs</a>{% endcall %}
+{% endcall %}
+<p><a class="dmui-entity-link" href="{{ surface_url('sets') }}">Ready-made sets</a></p>
+<p><a class="dmui-entity-link" href="{{ surface_url('list') }}{% if not put_away %}?put_away=1{% endif %}">{{ "Rules in use" if put_away else "Put away" }}</a></p>
+{% if examples %}
+{% call(row) data_table([{"key": "label", "label": "Ready example"}], examples, label="Ready examples", empty_title="No examples") %}
+  {% call data_cell("title") %}<a class="dmui-entity-link" href="{{ surface_url('new') }}?example={{ row.code | urlencode }}">{{ row.label }}</a>{% endcall %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endblock %}

@@ -59,9 +59,12 @@ from dotmac_integration.conformance import FAKE_CAPABILITY, fake_manifest
 from dotmac_integration.dispatch import PreparedDispatch, settle
 from dotmac_integration.execution import claim_delivery
 from dotmac_integration.ingress import ObservationRejected, receive, record_batch
+from dotmac_integration.planes import PLATFORM
 from dotmac_integration.spi import CapabilityDeclaration, InboundEvent
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+
+from tests.record_app_key import record_app_key
 
 OWNER = CapabilityOwner(application="testlab", module="fixtures")
 
@@ -479,6 +482,7 @@ def db() -> Iterator[Session]:
         PollingCheckpoint,
     ):
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 
@@ -651,9 +655,9 @@ def test_a_valid_result_settles_against_the_GATED_contract(
     settle(db, delivery, good, prepared=prepared, registry=registry)
     db.refresh(delivery)
     assert delivery.state == "delivered"
-    assert (
-        delivery.result_json == VALID_RESULT
-    ), "validation without durable storage discards the reply after reporting success"
+    assert delivery.result_json == VALID_RESULT, (
+        "validation without durable storage discards the reply after reporting success"
+    )
 
 
 def test_a_failed_attempt_is_still_recordable_without_a_result_body(
@@ -689,6 +693,7 @@ class _Address:
         self.capability_id = FAKE_CAPABILITY
         from dotmac_integration.execution import ReceiptVerificationOrigin
 
+        self.tenant_id = PLATFORM
         self.verification_origin = ReceiptVerificationOrigin(
             installation_id=self.installation_id,
             capability_binding_id=self.binding_id,

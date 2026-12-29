@@ -1,13 +1,14 @@
 [tool.poetry]
 name = "dotmac-deployment-control"
-version = "0.1.0a2"
-description = "DotMac Deployment Control — desired deployment intent, immutable plans, approval-gated rollouts, authenticated target acknowledgements and drift reconciliation for licensed deployments (ADR-0057 § 3)"
+version = "0.1.0a17+dev"
+description = "DotMac Deployment Control — environments, servers, numbered deployments and their history (ADR-0057 § 3)"
 authors = ["DotMac"]
 readme = "README.md"
 packages = [{ include = "dotmac_deployment_control", from = "src" }]
 include = [
     { path = "src/dotmac_deployment_control/py.typed", format = ["sdist", "wheel"] },
     { path = "src/dotmac_deployment_control/migrations/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_deployment_control/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
@@ -22,13 +23,11 @@ python = ">=3.11,<3.14"
 # module emits a provider-neutral intent and never performs I/O; signature
 # verification is `dotmac_kernel.licensing`'s (ADR-0007) and the caller runs it.
 #
-# The floor is the ALLOCATION: a76 carries this module's `mod_deploy` ledger row,
-# and no earlier kernel can register the module at all —
-# `NamespaceRegistry.from_manifests` raises `UnallocatedNamespaceError`. The two
-# declared request-time prerequisites are older (`idempotency_ledger.v1` in a66,
-# `platform_audit_log.v1` in a68), so a lower floor would fail on the allocation
-# rather than on a capability, which is a worse error message for the same defect.
-dotmac-kernel = ">=0.1.0a77"
+# The floor is the highest kernel symbol imported:
+# `dotmac_kernel.wording.audit_words` ships in a113.
+dotmac-kernel = ">=0.1.0a113"
+# The screens use its shared components by template name; no Python import.
+dotmac-ui = ">=0.1.0a9"
 sqlalchemy = "^2.0"
 
 [build-system]

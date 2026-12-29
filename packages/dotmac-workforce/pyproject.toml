@@ -13,7 +13,11 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a91"
+dotmac-template-studio = { version = ">=0.1.0a1", optional = true }
 sqlalchemy = "^2.0"
+
+[tool.poetry.extras]
+workforce_notices = ["dotmac-template-studio"]
 
 [build-system]
 requires = ["poetry-core"]

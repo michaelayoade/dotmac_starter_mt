@@ -63,10 +63,12 @@ from sqlalchemy import (
 from sqlalchemy import Uuid as SAUuid
 from sqlalchemy.orm import Mapped, mapped_column
 
+from dotmac_kernel.audit_columns import audited
 from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 from dotmac_kernel.source_applications import SOURCE_APPLICATION_MAX_LENGTH
 
 
+@audited(record=False, private=("key_hash", "next_key_hash", "scopes"))
 class MachineCredential(Base, TimestampMixin):
     """One `X-Api-Key` a machine may present, scoped to one tenant.
 
@@ -145,10 +147,24 @@ class MachineCredential(Base, TimestampMixin):
             "AND trim(source_application) = source_application)",
             name="ck_machine_credentials_source_application_shape",
         ),
+        # Only a key for a connection names whom it is for. The explicit NOT
+        # NULL matters: a comparison with NULL would let the row pass.
+        CheckConstraint(
+            "for_application IS NULL OR ("
+            "source_application IS NOT NULL "
+            "AND source_application = 'connection-key' "
+            "AND length(for_application) > 1 "
+            "AND trim(for_application) = for_application)",
+            name="ck_machine_credentials_for_application",
+        ),
     )
 
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = mapped_column(SAUuid(), nullable=False)
+
+    #: The person who made it on a page; the key ends when they leave. NULL for
+    #: one made by a program.
+    made_by_party_id: Mapped[UUID | None] = mapped_column(SAUuid())
 
     #: An operator-facing name. Appears in the forbidden-scope message, so it
     #: must never carry key material — it is a label, not a hint.
@@ -168,6 +184,13 @@ class MachineCredential(Base, TimestampMixin):
     #: attribution nobody can name is a credential nobody should be holding.
     source_application: Mapped[str | None] = mapped_column(
         String(SOURCE_APPLICATION_MAX_LENGTH), index=True
+    )
+
+    #: Which application a key for a connection was made FOR, chosen by its
+    #: maker from this application's own connections. NULL: it names none, and
+    #: a list that tells callers apart refuses it (``resource_api``).
+    for_application: Mapped[str | None] = mapped_column(
+        String(SOURCE_APPLICATION_MAX_LENGTH)
     )
 
     #: The INCOMING secret during an explicit rotation window. When set, BOTH

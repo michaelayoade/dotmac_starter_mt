@@ -1,0 +1,19 @@
+{# bar_list(bars, empty_title)
+   bars: dotmac_ui.figures.BarView values. Lengths compare within one group
+   (a currency each); a bar with a negative value is marked, never hidden. #}
+{% macro bar_list(bars, empty_title="No records") -%}
+{%- if not bars %}<p>{{ empty_title }}</p>
+{%- else %}
+<ul class="dmui-bars">
+{%- for bar in bars %}
+{%- set ns = namespace(largest=0) %}
+{%- for other in bars if other.group == bar.group %}{% if other.value | abs > ns.largest %}{% set ns.largest = other.value | abs %}{% endif %}{% endfor %}
+<li class="dmui-bar{% if bar.value < 0 %} dmui-bar--negative{% endif %}">
+<span class="dmui-bar__label">{% if bar.href %}<a href="{{ bar.href }}">{{ bar.label }}</a>{% else %}{{ bar.label }}{% endif %}</span>
+<progress class="dmui-bar__track" max="100" value="{{ ((bar.value | abs) * 100 / ns.largest) | int if ns.largest else 0 }}" aria-hidden="true"></progress>
+<span class="dmui-bar__value">{{ bar.text }}</span>
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- endmacro %}

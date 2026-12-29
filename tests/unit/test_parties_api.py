@@ -26,6 +26,7 @@ from dotmac_kernel.models import (
     PartyRoleGrant,
     PartyType,
     Role,
+    RoleRight,
     Tenant,
 )
 from fastapi import FastAPI, Request
@@ -124,8 +125,46 @@ def test_get_party_as_admin_succeeds(app_client: TestClient) -> None:
 
 def test_delete_party_as_admin_succeeds(app_client: TestClient) -> None:
     created = app_client.post("/parties/people", json=_person_payload()).json()
-    resp = app_client.delete(f"/parties/{created['id']}")
+    resp = app_client.delete(
+        f"/parties/{created['id']}", headers={"If-Match": created["etag"]}
+    )
     assert resp.status_code == 204, resp.text
+
+
+def test_a_delete_of_an_outdated_party_is_refused(app_client: TestClient) -> None:
+    created = app_client.post("/parties/people", json=_person_payload()).json()
+    resp = app_client.delete(
+        f"/parties/{created['id']}", headers={"If-Match": "2000-01-01T00:00:00+00:00"}
+    )
+    assert resp.status_code == 409, resp.text
+    assert app_client.get(f"/parties/{created['id']}").status_code == 200
+
+
+@pytest.mark.parametrize("right", ["parties.party.change", "parties.party.delete"])
+def test_a_write_by_machine_asks_to_see_everybody(
+    app_client: TestClient, db: Session, tenant_row: Tenant, non_admin_person, right
+) -> None:
+    """The page asks `party.see_all` besides the write's own right; so does this."""
+    role = Role(tenant_id=tenant_row.id, slug="writer", name="Writer")
+    db.add(role)
+    db.flush()
+    db.add(RoleRight(tenant_id=tenant_row.id, role_id=role.id, code=right))
+    db.add(
+        PartyRoleGrant(
+            tenant_id=tenant_row.id, party_id=non_admin_person.id, role_id=role.id
+        )
+    )
+    db.flush()
+    app_client.app.dependency_overrides[require_user_auth] = lambda: non_admin_person
+
+    if right.endswith("change"):
+        resp = app_client.post("/parties/people", json=_person_payload())
+    else:
+        resp = app_client.delete(
+            "/parties/00000000-0000-0000-0000-000000000000",
+            headers={"If-Match": "none"},
+        )
+    assert resp.status_code == 403, resp.text
 
 
 @pytest.mark.parametrize(

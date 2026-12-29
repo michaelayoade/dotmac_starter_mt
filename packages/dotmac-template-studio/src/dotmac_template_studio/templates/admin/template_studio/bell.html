@@ -1,0 +1,2 @@
+{# The bell, for a shell to place in its top bar. Context: `unread`. #}
+<a class="dmui-button" href="{{ surface_url('my_messages') }}">Messages{% if unread %} <span>{{ unread }}</span>{% endif %}</a>

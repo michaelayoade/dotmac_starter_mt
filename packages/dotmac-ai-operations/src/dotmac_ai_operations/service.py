@@ -99,6 +99,25 @@ def create_policy(db: Session, *, tenant_id: UUID, code: str, title: str) -> AIP
     return row
 
 
+def retire_policy(
+    db: Session, *, tenant_id: UUID, policy_id: UUID, retired: bool
+) -> AIPolicy:
+    """Retired: it stays with its versions; no new version is published and no
+    operation starts under it. ``retired=False`` brings it back."""
+    row = db.scalar(
+        select(AIPolicy)
+        .where(AIPolicy.tenant_id == tenant_id, AIPolicy.id == policy_id)
+        .with_for_update()
+    )
+    if row is None:
+        raise AIOperationRefused("policy not found")
+    if row.active is not retired:
+        raise AIOperationRefused("this is not possible for this policy")
+    row.active = not retired
+    db.flush()
+    return row
+
+
 def publish_policy_version(
     db: Session,
     *,
@@ -167,6 +186,12 @@ def activate_policy_version(
     )
     if version is None:
         raise AIOperationRefused("policy version not found")
+    if not db.scalar(
+        select(AIPolicy.active).where(
+            AIPolicy.tenant_id == tenant_id, AIPolicy.id == version.policy_id
+        )
+    ):
+        raise AIOperationRefused("this policy is retired")
     for row in db.scalars(
         select(AIPolicyVersion).where(
             AIPolicyVersion.tenant_id == tenant_id,
@@ -202,6 +227,12 @@ def start_operation(
     )
     if version is None:
         raise AIOperationRefused("active policy version not found")
+    if not db.scalar(
+        select(AIPolicy.active).where(
+            AIPolicy.tenant_id == tenant_id, AIPolicy.id == version.policy_id
+        )
+    ):
+        raise AIOperationRefused("this policy is retired")
     if operation_kind not in version.allowed_operation_kinds:
         raise AIOperationRefused("operation kind is not allowed by the active policy")
     fingerprint = _digest(
@@ -838,5 +869,6 @@ __all__ = [
     "create_policy",
     "publish_policy_version",
     "record_attempt",
+    "retire_policy",
     "start_operation",
 ]

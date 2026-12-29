@@ -1,6 +1,19 @@
 # Changelog
 
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1875: a half is rounded up, by the kernel's one rule, in: _exact_amount.
+  Only new figures; none already agreed, stored or posted changes.
+
+## Unreleased
+
+- The charge list is read again from three days before the last round began, so
+  that a charge made earlier and paid later is seen; without "Read from" the
+  first read begins one hour back; "Records per run" counts (not tested).
+
 ## 0.1.0a3 — unreleased
+
+- A pending or processing charge is passed on as `capture_pending`, under its own event identity.
 
 Declared as a3, not folded into a2. a2 IS published (peeled tag
 `dotmac-connector-flutterwave-v0.1.0a2` points at commit

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-connector-smtp"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Dotmac Integrator delivery connector for SMTP submission: STARTTLS with hostname verification, operator-bound network target, classified outcomes"
 authors = ["DotMac"]
 readme = "README.md"
@@ -20,6 +20,8 @@ dotmac-integration = ">=0.1.0a20"
 
 [tool.poetry.plugins."dotmac_integration.connectors"]
 smtp = "dotmac_connector_smtp:PLUGIN"
+mail_bounces = "dotmac_connector_smtp.bounces:PLUGIN"
+zeptomail_reports = "dotmac_connector_smtp.zeptomail:PLUGIN"
 
 [build-system]
 requires = ["poetry-core"]

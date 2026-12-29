@@ -1004,3 +1004,84 @@ amendment in ADR-0020.
 - **Stands:** `.vN` versioning (a published version is never redefined) and "no
   second envelope". The Integrator capability shape of the Sub-to-ERP transport
   is left to that transport's own amendment.
+
+## Decision amendment — 2026-12-22 (§ 16 a module may use the named modules below it)
+
+**Status of this amendment:** Proposed in this change and accepted on merge.
+The owner approved, on 2026-12-22: "allow named use of the modules below them,
+and let apps take a module together with what it needs."
+
+### 16. Named, downward imports between modules
+
+- This replaces "a module imports no sibling module". A module may import a
+  module in a lower layer and call its public names in the caller's same
+  transaction. No port, adapter or assembly wiring stands between them.
+- Every permitted import is named one by one, as an `ignore_imports` line of
+  `Modules are independent of each other`: `dotmac_upper.** -> dotmac_lower`.
+  Direction is the `Modules import downward only` layers contract, which takes
+  no exceptions. Equal modules never import each other.
+- An edge also appears in the upper module's manifest `dependencies`, its
+  requirements (with the earliest lower version that has the names it uses)
+  and its release allowlist. Only names in the lower module's `__all__` are
+  used, never a table class. Module schemas stay private: no foreign key,
+  query or migration crosses them; the upper stores the id.
+- An application that installs a module installs the modules below it. Screens
+  and effects it does not want are switched off by surface selection and
+  settings. A module never behaves differently because another one merely
+  happens to be installed. Optional modules stay optional.
+- Public names of a module with a named importer are add-only.
+- Unchanged: row security, database roles, the caller owning the transaction,
+  plane separation, vendor-only modules, and § 14 (one composition package per
+  deployment composes equal modules).
+
+**Enforcement:** import-linter contracts `Modules are independent of each
+other` and `Modules import downward only`;
+`tests/architecture/test_module_edges.py`, which plants each violation in a
+temporary copy and asserts its refusal. A module name built while running is
+visible to no static check. A composition package is not an independence member:
+the same guard holds its named import list, one per package.
+`test_module_edge_floors.py` reads each lower package as it was at the claimed
+floor. `scripts/migration_gate.py` refuses an assembly that installs a module
+without its dependencies' lineages on the same planes; it checks this
+repository's assembly, and a product must run the same check on its own.
+
+## Decision amendment — 2026-12-22 (§ 17 the integration module is composed into each application)
+
+**Status of this amendment:** Proposed in this change and accepted on merge.
+Agreed by the owner on 2026-12-22 for LOCAL versions. Live servers are unchanged
+until a tested move is approved; until then the text it amends still describes
+them.
+
+This replaces 15.1, 15.2 and the companion rules of 15.4.
+
+> An application composes `dotmac-integration` and the connectors it needs as
+> ordinary modules, in its own database under row security. External calls run
+> only in tasks on the application's one task runner, never in a web request.
+> Provider credentials are sealed; only the process that makes the calls holds
+> the key to open them. Running the same module as a separate program is a
+> deployment choice and uses the same engine. One provider account belongs to
+> exactly one application (15.3 stands). Verification stays as in 15.6. Platform
+> signing keys never enter an application.
+
+What this changes elsewhere in this record:
+
+- §§ 6, 7 and 14.6: "the Integrator" means the integration module wherever it
+  runs. The prohibition on composing it in-process is withdrawn.
+- § 14.6: an ERP or Sub copy of the other's facts is read by the module in the
+  application that keeps the copy.
+- "Secret references" becomes "sealed secrets" (ADR-0009, amendment 2).
+- 15.5: the companion's host-level widening is replaced by the widenings below.
+  D12 has no companion to bootstrap. 15.7 reads "composed in Academy" where it
+  reads "Academy's companion Integrator".
+- Connectors still import only the integration SPI. Connectors stay plugins and
+  adding one still changes no business owner's code.
+
+**What gets weaker**, accepted by the owner: sealed provider passwords are in the
+application's database and backups; connector code runs in the application's
+image; there is no separate database login between application and integrator
+(nothing equal replaces it); a break-in to the web process can misuse a live
+connection, though it cannot read the password.
+
+**Not yet built.** The amendment records the decision. Until the module has its
+organisation column, its tasks on the runner and its callbacks, no application
+may claim to run it composed.

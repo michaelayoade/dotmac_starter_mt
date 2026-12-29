@@ -8,12 +8,17 @@ packages = [{ include = "dotmac_workflow_runtime", from = "src" }]
 include = [
   { path = "src/dotmac_workflow_runtime/py.typed", format = ["sdist", "wheel"] },
   { path = "src/dotmac_workflow_runtime/migrations/**/*", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_workflow_runtime/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a88"
 sqlalchemy = "^2.0"
+dotmac-template-studio = { version = "*", optional = true }
+
+[tool.poetry.extras]
+notices = ["dotmac-template-studio"]
 
 [build-system]
 requires = ["poetry-core"]

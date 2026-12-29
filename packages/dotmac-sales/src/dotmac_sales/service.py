@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
-from uuid import UUID, uuid4
+from typing import Any, Protocol, cast
+from uuid import UUID, uuid4, uuid5
 
+import sqlalchemy as sa
+from dotmac_customers import AddressUse, party_of
+from dotmac_kernel.audit_record import acting
+from dotmac_kernel.display import company_day
+from dotmac_kernel.record_numbers import give_numbers
+from dotmac_kernel.settings_resolver import resolve
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from dotmac_sales.contracts import (
-    ACCEPTED_QUOTE_DIGEST_DOMAIN_V1,
+    ACCEPTED_QUOTE_DIGEST_DOMAIN_V2,
     REASON_DISCOUNT_TOTAL_MISMATCH,
     REASON_EXPECTED_STRING,
     REASON_INVALID_ACCEPTED_AT,
@@ -23,7 +31,7 @@ from dotmac_sales.contracts import (
     REASON_NONCANONICAL_ACCEPTED_AT,
     REASON_SUBTOTAL_MISMATCH,
     REASON_TAX_TOTAL_MISMATCH,
-    AcceptedQuoteHandoffV1,
+    AcceptedQuoteHandoffV2,
     AcceptedQuoteImmutable,
     AcceptedQuoteInvariantViolation,
     AcceptedQuoteLineV1,
@@ -44,6 +52,7 @@ from dotmac_sales.contracts import (
     InvalidAcceptedQuotePayload,
     InvalidSalesTransition,
     LeadStatus,
+    LineKind,
     OwnerOutputPort,
     QuoteAcceptanceOutcome,
     QuoteLineDraft,
@@ -52,9 +61,11 @@ from dotmac_sales.contracts import (
     SalesConflict,
     SalesNotFound,
     SalesSubjectRef,
+    SalesSubjectSnapshot,
     SubjectPort,
     canonical_digest,
 )
+from dotmac_sales.handover import LINE_SOLD_EVENT, net, release_lines
 from dotmac_sales.models import (
     Lead,
     LeadOrigin,
@@ -63,9 +74,19 @@ from dotmac_sales.models import (
     Quote,
     QuoteDiscountRevision,
     QuoteLine,
+    SalesOrder,
+    SalesOrderLine,
 )
+from dotmac_sales.settings import ORDER_TAX_CATEGORY
+from dotmac_sales.stands import note_cancelled
+
+logger = logging.getLogger(__name__)
+#: What the address a lead gave is for, on the customer.
+SERVICE_ADDRESS = AddressUse("service", "Service address")
 
 MONEY = Decimal("0.01")
+_QUOTES = cast(sa.Table, Quote.__table__)
+_ORDERS = cast(sa.Table, SalesOrder.__table__)
 
 # Parser refusals a discount change can repair (stored line splits).
 _RECALCULABLE_REASONS = frozenset(
@@ -86,7 +107,7 @@ _PORT_OUTPUT_REASONS = frozenset(
         REASON_EXPECTED_STRING,
     }
 )
-ACCEPTED_QUOTE_EVENT_V1 = "sales.accepted-quote.v1"
+ACCEPTED_QUOTE_EVENT_V2 = "sales.accepted-quote.v2"
 ACCEPT_QUOTE_SCOPE_V1 = "sales.accept-quote.v1"
 
 _LEAD_TRANSITIONS = {
@@ -103,13 +124,21 @@ _LEAD_TRANSITIONS = {
     LeadStatus.LOST: frozenset(),
 }
 _QUOTE_TRANSITIONS = {
-    QuoteStatus.DRAFT: frozenset(
-        {QuoteStatus.SENT, QuoteStatus.REJECTED, QuoteStatus.EXPIRED}
+    # only a sent quote expires: the step `expire` starts there
+    QuoteStatus.DRAFT: frozenset({QuoteStatus.SENT, QuoteStatus.REJECTED}),
+    QuoteStatus.SENT: frozenset(
+        {QuoteStatus.DRAFT, QuoteStatus.REJECTED, QuoteStatus.EXPIRED}
     ),
-    QuoteStatus.SENT: frozenset({QuoteStatus.REJECTED, QuoteStatus.EXPIRED}),
     QuoteStatus.ACCEPTED: frozenset(),
     QuoteStatus.REJECTED: frozenset(),
     QuoteStatus.EXPIRED: frozenset(),
+}
+#: The declared step that reaches each status the table above allows.
+_QUOTE_STEPS = {
+    QuoteStatus.SENT: "send",
+    QuoteStatus.DRAFT: "back_to_draft",
+    QuoteStatus.REJECTED: "reject",
+    QuoteStatus.EXPIRED: "expire",
 }
 
 
@@ -145,6 +174,11 @@ class KernelOutboxOutput:
             )
         )
         db.flush()
+
+
+#: ``(db, order) -> UUID | None``: the billing account the order's charges use.
+#: Offered by the composition with billing.
+SOLD_ACCOUNT: list[Callable[[Session, SalesOrder], UUID | None]] = []
 
 
 def create_pipeline(db: Session, command: CreatePipelineCommand) -> Pipeline:
@@ -288,9 +322,16 @@ def author_quote(
         raise InvalidSalesTransition("a Quote can only be authored as draft or sent")
     if not command.lines:
         raise ValueError("a Quote requires at least one line")
-    lead = _lead(db, tenant_id=command.tenant_id, lead_id=command.lead_id)
+    if (command.lead_id is None) == (command.customer_id is None):
+        raise ValueError("a Quote is for a lead or for a customer")
+    lead = (
+        None
+        if command.lead_id is None
+        else _lead(db, tenant_id=command.tenant_id, lead_id=command.lead_id)
+    )
     subject_port.require_subject(
-        tenant_id=command.tenant_id, subject=_subject_ref(lead)
+        tenant_id=command.tenant_id,
+        subject=_subject(db, command.tenant_id, lead, command.customer_id),
     )
     actor = actor_port.require_actor(tenant_id=command.tenant_id, actor=command.actor)
     duplicate = db.execute(
@@ -304,6 +345,7 @@ def author_quote(
         id=command.quote_id,
         tenant_id=command.tenant_id,
         lead_id=command.lead_id,
+        customer_id=command.customer_id,
         status=command.status.value,
         currency=_currency(command.currency),
         subtotal=Decimal("0.00"),
@@ -315,6 +357,7 @@ def author_quote(
         tax_total=Decimal("0.00"),
         total=Decimal("0.00"),
         expires_at=command.expires_at,
+        owner_id=None if lead is None else lead.owner_id,
         notes=_optional_text(command.notes),
         authored_by_kind=actor.ref.kind,
         authored_by_opaque_id=actor.ref.opaque_id,
@@ -326,6 +369,7 @@ def author_quote(
         for position, draft in enumerate(command.lines, start=1)
     ]
     db.add(quote)
+    quote.number = give_numbers(db, command.tenant_id, _QUOTES, quote.id)["number"]
     _apply_discount(quote, command.discount)
     _recalculate(quote)
     if command.discount is not None:
@@ -415,13 +459,20 @@ def transition_quote(
         raise InvalidSalesTransition(
             f"Quote cannot transition from {current.value} to {to_status.value}"
         )
-    quote.status = to_status.value
-    now = clock.now()
-    if to_status is QuoteStatus.SENT:
-        quote.sent_at = now
-    elif to_status is QuoteStatus.REJECTED:
-        quote.rejected_at = now
-    db.flush()
+    # imported here: the manifest stands on the services
+    from dotmac_sales.manifest import module
+
+    with acting(db, module, Quote, _QUOTE_STEPS[to_status]):
+        quote.status = to_status.value
+        now = clock.now()
+        if to_status is QuoteStatus.SENT:
+            quote.sent_at = now
+            if quote.lead_id is not None:
+                lead = db.get(Lead, quote.lead_id)
+                if lead is not None and lead.tenant_id == tenant_id:
+                    lead.open_quote_id = quote.id
+        elif to_status is QuoteStatus.REJECTED:
+            quote.rejected_at = now
     return quote
 
 
@@ -442,7 +493,9 @@ def accept_quote(
     actor_port: ActorPort,
     subject_port: SubjectPort,
     output: OwnerOutputPort | None = None,
+    customers: CustomerPort | None = None,
     clock: Clock,
+    from_draft: bool = False,
 ) -> QuoteAcceptanceOutcome:
     # The idempotency engine imports the kernel transaction adapter.  Keep that
     # import on the execution path so consumers can import the module, inspect
@@ -450,6 +503,7 @@ def accept_quote(
     from dotmac_kernel.idempotency import execute_once
 
     owner_output = output or KernelOutboxOutput()
+    customer_port = customers or KernelCustomers()
 
     def operation(session: Session) -> dict[str, object]:
         quote = _quote(
@@ -457,7 +511,10 @@ def accept_quote(
         )
         if quote.status == QuoteStatus.ACCEPTED.value:
             return _stored_acceptance(quote, quote_replayed=True)
-        if quote.status not in {QuoteStatus.DRAFT.value, QuoteStatus.SENT.value}:
+        # a draft only where the caller's action says so: it was shown to
+        # the customer as it stands, and no command moves it to sent and on
+        unsent = from_draft and quote.status == QuoteStatus.DRAFT.value
+        if quote.status != QuoteStatus.SENT.value and not unsent:
             raise InvalidSalesTransition(
                 f"Quote in {quote.status!r} state cannot be accepted"
             )
@@ -472,7 +529,8 @@ def accept_quote(
             tenant_id=command.tenant_id, actor=command.actor
         )
         subject = subject_port.require_subject(
-            tenant_id=command.tenant_id, subject=_subject_ref(quote.lead)
+            tenant_id=command.tenant_id,
+            subject=_quote_subject(session, quote),
         )
         event_id = uuid4()
         unsigned = _handoff(
@@ -480,20 +538,20 @@ def accept_quote(
             event_id=event_id,
             accepted_at=now,
             actor=actor,
-            subject_label=subject.label,
+            subject=subject,
             digest="",
         )
         digest_payload = unsigned.as_payload()
         digest_payload.pop("accepted_snapshot_sha256")
         digest = canonical_digest(
-            digest_payload, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V1
+            digest_payload, domain=ACCEPTED_QUOTE_DIGEST_DOMAIN_V2
         )
         handoff = _handoff(
             quote,
             event_id=event_id,
             accepted_at=now,
             actor=actor,
-            subject_label=subject.label,
+            subject=subject,
             digest=digest,
         )
         payload = handoff.as_payload()
@@ -502,7 +560,7 @@ def accept_quote(
             # run the exact wire payload through the full parser (shape, digest
             # and semantics). A draft authored under an earlier allocation keeps
             # its stored splits until a discount change recalculates it.
-            AcceptedQuoteHandoffV1.from_payload(payload)
+            AcceptedQuoteHandoffV2.from_payload(payload)
         except InvalidAcceptedQuotePayload as exc:
             if exc.reason in _RECALCULABLE_REASONS:
                 advice = "change its discount to recalculate line amounts"
@@ -511,22 +569,39 @@ def accept_quote(
             else:
                 advice = "re-author the Quote; its stored data cannot be recalculated"
             raise AcceptedQuoteInvariantViolation(quote.id, exc.reason, advice) from exc
-        quote.status = QuoteStatus.ACCEPTED.value
-        quote.accepted_at = now
-        quote.accepted_by_kind = actor.ref.kind
-        quote.accepted_by_opaque_id = actor.ref.opaque_id
-        quote.accepted_by_label = actor.label
-        quote.accepted_event_id = event_id
-        quote.accepted_snapshot_sha256 = digest
-        quote.accepted_handoff = payload
+        # asked before the Quote is changed: once accepted it is frozen
+        customer_ref = _customer_of(
+            session, quote, actor=actor, customers=customer_port
+        )
+        quote.customer_id = customer_ref
+        if unsent:
+            quote.sent_at = now
+        # imported here: the manifest stands on the services
+        from dotmac_sales.manifest import module
+
+        step = "accept_choice" if unsent else "accept"
+        with acting(session, module, Quote, step):
+            quote.status = QuoteStatus.ACCEPTED.value
+            quote.accepted_at = now
+            quote.accepted_by_kind = actor.ref.kind
+            quote.accepted_by_opaque_id = actor.ref.opaque_id
+            quote.accepted_by_label = actor.label
+            quote.accepted_event_id = event_id
+            quote.accepted_snapshot_sha256 = digest
+            quote.accepted_handoff = payload
+        _win_and_order(session, quote, customer_ref=customer_ref)
+        by = _uuid(actor.ref.opaque_id)
+        if customer_ref is not None and by is not None:
+            carry_address(session, quote.lead, customer_ref, by)
         owner_output.stage(
             session,
             tenant_id=command.tenant_id,
-            event_type=ACCEPTED_QUOTE_EVENT_V1,
+            event_type=ACCEPTED_QUOTE_EVENT_V2,
             event_id=event_id,
             payload=payload,
             correlation_id=command.correlation_id,
         )
+        # what was sold goes to whoever delivers it once it is paid (`paid`)
         session.flush()
         return _stored_acceptance(quote, quote_replayed=False)
 
@@ -550,6 +625,297 @@ def accept_quote(
         accepted_snapshot_sha256=str(result["accepted_snapshot_sha256"]),
         replayed=outcome.replayed or bool(result.get("quote_replayed", False)),
     )
+
+
+class CustomerPort(Protocol):
+    def customer_for(
+        self, db: Session, *, tenant_id: UUID, party_id: UUID, actor: UUID
+    ) -> UUID:
+        """The customer account of a person or company, opened if there is none."""
+        ...
+
+
+class KernelCustomers:
+    """Default: the Customers module's one road."""
+
+    def customer_for(
+        self, db: Session, *, tenant_id: UUID, party_id: UUID, actor: UUID
+    ) -> UUID:
+        from dotmac_customers import customer_for_party
+        from dotmac_kernel.cache import TenantScope
+
+        return customer_for_party(
+            db, scope=TenantScope(tenant_id), actor_party_id=actor, party_id=party_id
+        )
+
+
+def _uuid(value: str) -> UUID | None:
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def lead_party(lead: Any) -> UUID | None:
+    """Whose lead it is now. Putting two people together moves ``party_id``; the
+    subject text keeps whom the lead was opened for, and is asked only where
+    there is no ``party_id``."""
+    if lead is None:
+        return None
+    if getattr(lead, "party_id", None) is not None:
+        return lead.party_id
+    return _uuid(lead.subject_opaque_id) if lead.subject_kind == "party" else None
+
+
+def _customer_of(
+    db: Session, quote: Quote, *, actor: SalesActorSnapshot, customers: CustomerPort
+) -> UUID | None:
+    """The customer a Quote is for: the one it names, else the customer of the
+    lead's person or company, opened if there is none."""
+    if quote.customer_id is not None or quote.lead is None:
+        return quote.customer_id
+    party_id = lead_party(quote.lead)
+    if party_id is None:
+        return None
+    by = _uuid(actor.ref.opaque_id)
+    if by is None:
+        raise InvalidSalesTransition("the person accepting is not known")
+    return customers.customer_for(
+        db, tenant_id=quote.tenant_id, party_id=party_id, actor=by
+    )
+
+
+def keep_source(db: Session, lead: Any, account_id: UUID, actor_id: Any) -> None:
+    """The chosen source stays with the customer; the first one stands."""
+    if lead is None or not lead.source_id or not lead.source:
+        return
+    from dotmac_customers import keep_came_by
+
+    keep_came_by(db, lead.tenant_id, account_id, lead.source)
+
+
+def carry_address(db: Session, lead: Any, account_id: UUID, actor_id: Any) -> None:
+    """The address the lead gave becomes the customer's service address, so
+    nobody types it twice for the service or the visit. Kept once: the same
+    street in the same area is not added again."""
+    if lead is None or not lead.installation_place_id:
+        return
+    street = (lead.installation_place or "").strip()
+    if not street:
+        return
+    from dotmac_customers import addresses, addresses_seen
+    from dotmac_kernel.cache import TenantScope
+
+    seen = addresses_seen(lead.tenant_id)
+    column = seen.selected_columns
+    held = db.execute(
+        seen.where(
+            column.account_id == account_id,
+            column.area_id == lead.installation_place_id,
+            column.in_use.is_(True),
+        )
+    )
+    if street.casefold() in {str(one.street).casefold() for one in held}:
+        return
+    scope = TenantScope(lead.tenant_id)
+    try:
+        with db.begin_nested():
+            row = addresses.add_address(
+                db,
+                scope=scope,
+                actor=actor_id,
+                account_id=account_id,
+                use_code=SERVICE_ADDRESS.code,
+                values=addresses.AddressValues(
+                    area_id=lead.installation_place_id, street=street
+                ),
+            )
+            if lead.installation_latitude is not None:
+                addresses.set_pin(
+                    db,
+                    scope=scope,
+                    actor=actor_id,
+                    address_id=row.id,
+                    latitude=lead.installation_latitude,
+                    longitude=lead.installation_longitude,
+                )
+    except Exception:  # the sale stands; the address is typed by hand
+        logger.exception("address not carried to the customer: lead %s", lead.id)
+
+
+def stage_lines_sold(
+    db: Session,
+    order: SalesOrder,
+    quote: Quote,
+    output: OwnerOutputPort,
+    *,
+    now: datetime,
+    correlation_id: UUID | None,
+) -> None:
+    """What was sold goes to whoever delivers it, once for each line: at the
+    acceptance, or when staff say who the customer is."""
+    order.lines_pending = False
+    for line in (one for one in order.lines if one.status != "cancelled"):
+        output.stage(
+            db,
+            tenant_id=order.tenant_id,
+            event_type=LINE_SOLD_EVENT,
+            event_id=uuid5(line.id, LINE_SOLD_EVENT),
+            payload=sold_payload(db, order, quote, line, now=now),
+            correlation_id=correlation_id,
+        )
+
+
+def sold_payload(
+    db: Session,
+    order: SalesOrder,
+    quote: Quote,
+    line: Any,
+    *,
+    now: datetime,
+) -> dict[str, object]:
+    """What is said of one sold line."""
+    account = next(
+        (found for ask in SOLD_ACCOUNT if (found := ask(db, order)) is not None), None
+    )
+    return {
+        "order_id": str(order.id),
+        "line_id": str(line.id),
+        # the one the order was paid or agreed on
+        "billing_account_id": None if account is None else str(account),
+        "customer_id": None if order.customer_ref is None else str(order.customer_ref),
+        "catalogue_ref": line.catalogue_ref,
+        "line_kind": line.line_kind,
+        "description": line.description,
+        "quantity": str(line.quantity),
+        # as agreed: after the line's share of the discount, no VAT
+        "currency": order.currency,
+        "amount": str(net(line)),
+        "discount": str(line.discount_amount),
+        "discount_periods": quote.discount_periods,
+        "tax_amount": str(line.tax_amount),
+        # what the order's invoice would be billed under
+        "tax_category": str(
+            resolve(db, ORDER_TAX_CATEGORY, tenant_id=order.tenant_id) or ""
+        ),
+        "agreed_on": company_day(db, order.tenant_id, now).isoformat(),
+        # the published price the line was agreed at, where it names one
+        "pricing_snapshot_ref": next(
+            (
+                said.pricing_snapshot_ref
+                for said in quote.lines
+                if said.position == line.position
+            ),
+            None,
+        ),
+    }
+
+
+#: ``(db, order) -> bool``: asked again when lines are about to be handed over,
+#: maybe long after the sale; True after saying so to a person. Nothing is
+#: cancelled and the price stands.
+NOT_DELIVERABLE: list[Callable[[Session, SalesOrder], bool]] = []
+
+
+def deliver(
+    db: Session,
+    order: SalesOrder,
+    quote: Quote,
+    *,
+    now: datetime,
+    overruled: bool = False,
+) -> None:
+    """A confirmed order goes to whoever delivers it: lines still to be told are
+    told once (without a customer they wait for staff to say who it is); what
+    was held for money goes on."""
+    if order.held_by is not None and not order.lines_pending:
+        release_lines(db, order)
+    elif order.lines_pending and order.customer_ref is not None:
+        if not overruled and any(no(db, order) for no in NOT_DELIVERABLE):
+            return
+        stage_lines_sold(
+            db, order, quote, KernelOutboxOutput(), now=now, correlation_id=None
+        )
+
+
+def _win_and_order(
+    db: Session, quote: Quote, *, customer_ref: UUID | None
+) -> SalesOrder:
+    """In the transaction of the acceptance: the lead, where there is one, is
+    won and the frozen quote becomes its one order. Nothing is typed again and
+    no amount becomes owed."""
+    lead = quote.lead
+    if lead is not None and lead.status != LeadStatus.WON.value:
+        lead.status = LeadStatus.WON.value
+        lead.won_at = quote.accepted_at
+        lead.lost_at = None
+    order_id = uuid4()
+    order = SalesOrder(
+        id=order_id,
+        number=give_numbers(db, quote.tenant_id, _ORDERS, order_id)["number"],
+        tenant_id=quote.tenant_id,
+        quote_id=quote.id,
+        lead_id=quote.lead_id,
+        customer_ref=customer_ref,
+        sold_by_id=quote.owner_id or (None if lead is None else lead.owner_id),
+        status="waiting_payment",
+        lines_pending=True,
+        currency=quote.currency,
+        subtotal=quote.subtotal,
+        discount_amount=quote.discount_amount,
+        tax_total=quote.tax_total,
+        total=quote.total,
+    )
+    order.lines = [
+        SalesOrderLine(
+            id=uuid4(),
+            tenant_id=quote.tenant_id,
+            position=line.position,
+            description=line.description,
+            quantity=line.quantity,
+            unit_price=line.unit_price,
+            discount_amount=line.discount_amount,
+            tax_amount=line.tax_amount,
+            amount=line.amount,
+            catalogue_ref=line.catalogue_ref,
+            line_kind=line.line_kind,
+            for_line=line.for_line,
+        )
+        for line in quote.lines
+    ]
+    db.add(order)
+    # an order that stands takes back what an earlier cancelled one left on the lead
+    note_cancelled(db, order)
+    return order
+
+
+def orders_of_customers(
+    db: Session, *, tenant_id: UUID, customer_refs: frozenset[UUID]
+) -> list[SalesOrder]:
+    """The orders of exactly these customers, oldest first."""
+    if not customer_refs:
+        return []
+    return list(
+        db.scalars(
+            select(SalesOrder)
+            .where(
+                SalesOrder.tenant_id == tenant_id,
+                SalesOrder.customer_ref.in_(customer_refs),
+            )
+            .order_by(SalesOrder.created_at, SalesOrder.id)
+        )
+    )
+
+
+def order_of_quote(db: Session, *, tenant_id: UUID, quote_id: UUID) -> SalesOrder:
+    value = db.execute(
+        select(SalesOrder).where(
+            SalesOrder.tenant_id == tenant_id, SalesOrder.quote_id == quote_id
+        )
+    ).scalar_one_or_none()
+    if value is None:
+        raise SalesNotFound("sales order not found")
+    return value
 
 
 def _pipeline(db: Session, *, tenant_id: UUID, pipeline_id: UUID) -> Pipeline:
@@ -606,6 +972,21 @@ def _subject_ref(lead: Lead) -> SalesSubjectRef:
     )
 
 
+def _subject(
+    db: Session, tenant_id: UUID, lead: Lead | None, customer_id: UUID | None
+) -> SalesSubjectRef:
+    if lead is not None:
+        return _subject_ref(lead)
+    party_id = None if customer_id is None else party_of(db, tenant_id, customer_id)
+    if party_id is None:
+        raise SalesNotFound("customer not found")
+    return SalesSubjectRef("party", str(party_id), None)
+
+
+def _quote_subject(db: Session, quote: Quote) -> SalesSubjectRef:
+    return _subject(db, quote.tenant_id, quote.lead, quote.customer_id)
+
+
 def _new_line(
     tenant_id: UUID, quote_id: UUID, position: int, draft: QuoteLineDraft
 ) -> QuoteLine:
@@ -627,6 +1008,7 @@ def _new_line(
         amount=gross,
         catalogue_ref=_optional_text(draft.catalogue_ref),
         pricing_snapshot_ref=_optional_text(draft.pricing_snapshot_ref),
+        line_kind=None if draft.line_kind is None else LineKind(draft.line_kind).value,
     )
 
 
@@ -659,7 +1041,13 @@ def _recalculate(quote: Quote) -> None:
         _money(value - reduction)
         for value, reduction in zip(gross, discounts, strict=False)
     ]
-    tax_total = _money(sum(taxable, Decimal("0")) * quote.tax_rate / Decimal("100"))
+    if quote.tax_by_hand:
+        # typed where no tax module works it out; shared over the lines
+        tax_total = _money(quote.tax_total or Decimal("0"))
+        if tax_total < 0:
+            raise ValueError("VAT cannot be negative")
+    else:
+        tax_total = _money(sum(taxable, Decimal("0")) * quote.tax_rate / Decimal("100"))
     taxes = _allocate(tax_total, taxable)
     for line, line_gross, line_discount, line_tax in zip(
         quote.lines, gross, discounts, taxes, strict=False
@@ -771,11 +1159,11 @@ def _handoff(
     event_id: UUID,
     accepted_at: datetime,
     actor: SalesActorSnapshot,
-    subject_label: str,
+    subject: SalesSubjectSnapshot,
     digest: str,
-) -> AcceptedQuoteHandoffV1:
-    return AcceptedQuoteHandoffV1(
-        schema_version=1,
+) -> AcceptedQuoteHandoffV2:
+    return AcceptedQuoteHandoffV2(
+        schema_version=2,
         event_id=event_id,
         tenant_id=quote.tenant_id,
         quote_id=quote.id,
@@ -783,11 +1171,11 @@ def _handoff(
         accepted_at=accepted_at,
         accepted_by={"kind": actor.ref.kind, "opaque_id": actor.ref.opaque_id},
         sales_subject={
-            "kind": quote.lead.subject_kind,
-            "opaque_id": quote.lead.subject_opaque_id,
-            "version": quote.lead.subject_version,
+            "kind": subject.ref.kind,
+            "opaque_id": subject.ref.opaque_id,
+            "version": subject.ref.version,
         },
-        sales_subject_label=subject_label,
+        sales_subject_label=subject.label,
         currency=quote.currency,
         subtotal=_money_string(quote.subtotal),
         discount_amount=_money_string(quote.discount_amount),
@@ -881,8 +1269,10 @@ def _comparable(value: datetime) -> datetime:
 
 
 __all__ = [
-    "ACCEPTED_QUOTE_EVENT_V1",
+    "ACCEPTED_QUOTE_EVENT_V2",
     "ACCEPT_QUOTE_SCOPE_V1",
+    "CustomerPort",
+    "KernelCustomers",
     "KernelOutboxOutput",
     "accept_quote",
     "author_quote",
@@ -891,6 +1281,7 @@ __all__ = [
     "create_lead",
     "create_pipeline",
     "create_stage",
+    "order_of_quote",
     "transition_lead",
     "transition_quote",
     "update_quote",

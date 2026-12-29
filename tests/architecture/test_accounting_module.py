@@ -57,6 +57,7 @@ def test_manifest_matches_same_change_namespace_allocation() -> None:
         "tenant_scope_catalog.v1",
         "module_database_roles.v1",
         "idempotency_ledger.v1",
+        "tenant_settings.v1",
     }
 
 
@@ -208,11 +209,8 @@ def test_accounting_names_no_producer_and_imports_no_sibling() -> None:
         "posting_settings.py",
         "posting_config.py",
         "posting_conformance.py",
-        "posting_engine.py",
-        "posting_windows.py",
-        "posting_runtime.py",
-        "posting_enable.py",
-        "posting_health.py",
+        "posting_keys.py",
+        "roles.py",
         "posting_jobs.py",
     ):
         text = (src / name).read_text(encoding="utf-8")

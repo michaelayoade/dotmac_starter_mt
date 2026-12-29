@@ -77,8 +77,9 @@ def _catalog(conn):
 def test_schema_only_retirement_preserves_historical_rows_and_catalog(
     learning_database,
 ):
-    from alembic import command
     from alembic.config import Config
+
+    from alembic import command
 
     admin_url, app_url = learning_database
     admin, app = create_engine(admin_url), create_engine(app_url)
@@ -146,7 +147,7 @@ def test_schema_only_retirement_preserves_historical_rows_and_catalog(
             # Composed DB: alembic_version also carries the kernel
             # head; lr_0007 is proven applied by the lr_0012 head
             # descending from it (and by the retired defaults above).
-            assert "lr_0012_completion_capability" in heads
+            assert "lr_0017_announcement_departments" in heads
             assert "lr_0006_delivery_support" not in heads
         with app.begin() as conn:
             _scope(conn, tenant)

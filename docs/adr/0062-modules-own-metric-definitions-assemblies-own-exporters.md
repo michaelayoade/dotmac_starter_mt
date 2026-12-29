@@ -160,3 +160,20 @@ field without anything noticing. Naming belongs where the number is derived.
 **No stable names; let the exporter map field names.** The mapping then lives in
 each assembly and drifts per deployment, which is the same failure with more
 copies.
+
+## Amendment, 2026-12-22: the kernel supplies the one optional exporter
+
+**Status of this amendment:** Proposed in this change and accepted on merge.
+
+§ 2 is changed in one point. The kernel supplies one optional exporter and
+producer (`dotmac_kernel.monitoring`); the assembly switches it on and
+configures it. Modules still get no metrics client, no `/metrics` route and no
+exporter setting, and §§ 1, 3 and 4 are unchanged.
+
+The kernel produces logs, metrics, traces, errors and health inside the app and
+opens no connection to a monitoring server. That connection is an integrator
+connector (Michael, 2026-12-22).
+
+Only the kernel may import a metrics, tracing or error-reporting client. This
+closes D1's missing guard:
+`tests/architecture/test_only_the_kernel_has_monitoring_clients.py`.

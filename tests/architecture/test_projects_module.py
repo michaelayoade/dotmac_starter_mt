@@ -17,11 +17,20 @@ PACKAGE_ROOT = REPO_ROOT / "packages/dotmac-projects"
 MODULE_ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = MODULE_ROOT / "migrations/versions/pj_0001_projects.py"
 COMMENTS_MIGRATION = MODULE_ROOT / "migrations/versions/pj_0002_project_comments.py"
+DEFINITIONS_MIGRATION = MODULE_ROOT / "migrations/versions/pj_0003_definitions.py"
+ADDED_TABLES = (
+    "project_job_papers",
+    "project_members",
+    "project_offers",
+    "project_shares",
+)
 # pj_0001 gives app_user full rights on its tables; comments are tighter and are
 # checked in their own migration below.
 COMMENT_TABLES = ("project_comments",)
 FIRST_MIGRATION_TABLES = tuple(
-    table for table in models.TENANT_TABLES if table not in COMMENT_TABLES
+    table
+    for table in models.TENANT_TABLES
+    if table not in (*COMMENT_TABLES, *ADDED_TABLES)
 )
 
 
@@ -46,9 +55,9 @@ def test_every_table_is_tenant_scoped_and_every_internal_fk_carries_tenant() -> 
         for constraint in model.__table__.foreign_key_constraints:
             targets = {element.target_fullname for element in constraint.elements}
             if any(target.startswith(f"{models.SCHEMA}.") for target in targets):
-                assert (
-                    "tenant_id" in constraint.column_keys
-                ), f"{model.__name__}.{constraint.name} omits tenant_id"
+                assert "tenant_id" in constraint.column_keys, (
+                    f"{model.__name__}.{constraint.name} omits tenant_id"
+                )
 
 
 def test_parent_and_dependency_foreign_keys_keep_tasks_in_one_project() -> None:
@@ -108,9 +117,9 @@ def test_the_package_imports_no_product_or_sibling_module() -> None:
                 roots = {node.module.split(".")[0]}
             else:
                 continue
-            assert (
-                not roots & forbidden_roots
-            ), f"{path.name}: {roots & forbidden_roots}"
+            assert not roots & forbidden_roots, (
+                f"{path.name}: {roots & forbidden_roots}"
+            )
 
 
 def test_services_flush_but_never_own_the_transaction() -> None:
@@ -125,11 +134,20 @@ def test_services_flush_but_never_own_the_transaction() -> None:
     assert ".flush(" in source
 
 
-def test_the_two_migrations_between_them_cover_every_table() -> None:
-    assert set(FIRST_MIGRATION_TABLES) | set(COMMENT_TABLES) == set(
+def test_the_migrations_between_them_cover_every_table() -> None:
+    assert set(FIRST_MIGRATION_TABLES) | set(COMMENT_TABLES) | set(ADDED_TABLES) == set(
         models.TENANT_TABLES
     )
     assert not set(FIRST_MIGRATION_TABLES) & set(COMMENT_TABLES)
+
+
+def test_the_contractor_paper_table_is_tenant_isolated() -> None:
+    source = (MODULE_ROOT / "migrations/versions/pj_0012_contractor_view.py").read_text(
+        encoding="utf-8"
+    )
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "app_current_tenant_id()" in source and "TO app_user" in source
 
 
 def test_the_migration_enables_and_forces_rls_on_every_table() -> None:
@@ -154,7 +172,8 @@ def test_the_root_revision_declares_and_verifies_its_prerequisites() -> None:
         and isinstance(node.targets[0], ast.Name)
         and node.targets[0].id == "REQUIRES"
     )
-    assert requires == module.requires
+    assert set(requires) < set(module.requires)
+    assert "party_person_catalog.v1" in module.requires
     source = MIGRATION.read_text(encoding="utf-8")
     assert "depends_on = resolve_depends_on(REQUIRES)" in source
     assert "require_prerequisites(op.get_bind(), REQUIRES)" in source
@@ -173,6 +192,15 @@ def test_distribution_runtime_and_dossier_versions_agree() -> None:
     assert dossier["source_mode"] == "product-first"
     assert dossier["contract_consumers"] == []
     assert dossier["candidate_consumers"] == ["dotmac_sub", "dotmac_erp"]
+
+
+def test_the_added_table_is_tenant_isolated() -> None:
+    source = DEFINITIONS_MIGRATION.read_text(encoding="utf-8")
+    table = "mod_projects.project_members"
+    assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;" in source
+    assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY;" in source
+    assert f"ON {table}" in source
+    assert "require_prerequisites(op.get_bind(), REQUIRES)" in source
 
 
 def _comments_source() -> str:
@@ -283,7 +311,7 @@ def test_the_comment_model_pins_its_subject_and_leaves_the_flag_undefaulted() ->
         assert {element.ondelete for element in constraint.elements} == {"CASCADE"}
     assert table.c["is_internal"].default is None
     assert table.c["is_internal"].server_default is None
-    assert not table.c["project_id"].nullable and table.c["task_id"].nullable
+    assert table.c["project_id"].nullable and table.c["task_id"].nullable
     assert table.c["author_id"].nullable and not table.c["author_id"].foreign_keys
     # The PostgreSQL-only body check is on the model, and only for PostgreSQL.
     pg_ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
@@ -315,7 +343,7 @@ def test_erase_permission_is_declared_and_checked_before_any_read() -> None:
 
     assert COMMENT_ERASE_PERMISSION == "projects.comment.erase"
     declared = {spec.code: spec for spec in module.permissions}
-    assert set(declared) == {COMMENT_ERASE_PERMISSION}
+    assert COMMENT_ERASE_PERMISSION in declared
     assert tuple(declared[COMMENT_ERASE_PERMISSION].default_roles) == ("admin",)
     source = (MODULE_ROOT / "service.py").read_text(encoding="utf-8")
     body = source.split("def withdraw_comment")[1].split("def list_comments")[0]

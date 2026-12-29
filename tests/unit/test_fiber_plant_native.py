@@ -21,3 +21,9 @@ def test_duplicates_cycles_disconnected_and_identity():
     assert continuity(edges, ["a"], ["a"]) == (["a"], [])
     assert continuity(edges, [], ["a"]) == ([], [])
     assert continuity(edges, ["a"], ["missing"]) == ([], [])
+
+
+def test_a_second_person_is_not_compulsory_for_a_plant_change() -> None:
+    from dotmac_fiber_plant.approval_link import PROCESS
+
+    assert PROCESS.default_settings.allow_own_approval is True

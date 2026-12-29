@@ -1,0 +1,120 @@
+"""Run today's Sub owner, watcher and room code over made-up steps and save the
+active rows after each step. Read-only use from the Sub checkout:
+  PYTHONPATH=<sub checkout> DATABASE_URL=postgresql+psycopg://u:p@localhost:59999/x \
+  OE_CASES_OUT=<file> python <this file>
+Three in-memory SQLite tables; made-up ids; nothing real is read."""
+from __future__ import annotations
+
+import importlib.abc
+import importlib.machinery
+import json
+import os
+import sys
+import types
+from unittest.mock import MagicMock
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.types import UserDefinedType
+
+geo = types.ModuleType("geoalchemy2")
+
+
+class Geometry(UserDefinedType):
+    cache_ok = True
+
+    def __init__(self, *a, **k):
+        pass
+
+    def get_col_spec(self, **k):
+        return "geometry"
+
+
+geo.Geometry = Geometry
+sys.modules["geoalchemy2"] = geo
+sys.modules["app.metrics"] = MagicMock()
+
+from app.models.operational_escalation import (  # noqa: E402
+    OperationalOwner,
+    OperationalRoomLink,
+    OperationalWatcher,
+)
+from app.services import operational_escalation as oe  # noqa: E402
+
+pid = lambda n: f"a0000000-0000-4000-8000-{n:012d}"  # noqa: E731
+engine = create_engine("sqlite://")
+for model in (OperationalOwner, OperationalWatcher, OperationalRoomLink):
+    model.__table__.create(engine)
+
+K = lambda **kw: kw  # noqa: E731
+CASES = [
+    ("setting the same owner twice leaves one active owner", [
+        K(op="owner", person=1), K(op="owner", person=1)]),
+    ("a new owner replaces the old one", [
+        K(op="owner", person=1), K(op="owner", person=2)]),
+    ("a team and a duty role can own", [
+        K(op="owner", team=7), K(op="owner", duty_role="duty-a")]),
+    ("a watcher added twice is one", [
+        K(op="watch", person=3), K(op="watch", person=3)]),
+    ("watchers of different kinds are separate", [
+        K(op="watch", person=3), K(op="watch", team=7), K(op="watch", duty_role="duty-a"), K(op="watch", subscriber=9)]),
+    ("a room linked twice is one", [
+        K(op="room", provider="chat", room="r1"), K(op="room", provider="chat", room="r1")]),
+    ("rooms differ by provider and id", [
+        K(op="room", provider="chat", room="r1"), K(op="room", provider="chat", room="r2"), K(op="room", provider="mail", room="r1")]),
+]
+
+
+def target(row, kind):
+    if kind == "owner":
+        key = ("person", row.person_id) if row.person_id else ("team", row.service_team_id) if row.service_team_id else ("duty_role", row.duty_role)
+    else:
+        key = (("person", row.person_id) if row.person_id else ("team", row.service_team_id) if row.service_team_id
+               else ("subscriber", row.subscriber_id) if row.subscriber_id else ("duty_role", row.duty_role))
+    return [key[0], str(key[1])]
+
+
+def snapshot(db):
+    return {
+        "owners": sorted(target(o, "owner") for o in db.query(OperationalOwner).filter_by(is_active=True)),
+        "watchers": sorted(target(w, "watcher") for w in db.query(OperationalWatcher).filter_by(is_active=True)),
+        "rooms": sorted([r.provider, r.room_id] for r in db.query(OperationalRoomLink).filter_by(is_active=True)),
+    }
+
+
+def run(steps):
+    out = []
+    with Session(engine) as db:
+        for table in (OperationalOwner, OperationalWatcher, OperationalRoomLink):
+            db.query(table).delete()
+        for step in steps:
+            op = step["op"]
+            ref = dict(entity_type="ticket", entity_id="t-1")
+            ids = {}
+            if "person" in step:
+                ids["person_id"] = pid(step["person"])
+            if "team" in step:
+                ids["service_team_id"] = pid(step["team"])
+            if "subscriber" in step:
+                ids["subscriber_id"] = pid(step["subscriber"])
+            if "duty_role" in step:
+                ids["duty_role"] = step["duty_role"]
+            if op == "owner":
+                ids.pop("subscriber_id", None)
+                oe.set_owner(db, **ref, **ids)
+            elif op == "watch":
+                oe.add_watcher(db, **ref, **ids)
+            else:
+                oe.link_room(db, **ref, provider=step["provider"], room_id=step["room"])
+            out.append(snapshot(db))
+        db.rollback()
+    return out
+
+
+doc = {
+    "origin": "made-up steps run through today's Sub code (set_owner, add_watcher, link_room); 'today' is the active owners, watchers and rooms after each step",
+    "cases": [{"name": n, "steps": s, "today": run(s)} for n, s in CASES],
+}
+with open(os.environ["OE_CASES_OUT"], "w") as handle:
+    json.dump(doc, handle, indent=1, sort_keys=True)
+print(len(CASES), "cases saved")

@@ -22,6 +22,7 @@ silent idling.
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -46,6 +47,11 @@ from dotmac_integration import (
 from dotmac_integration.conformance import FAKE_CAPABILITY, fake_plugin, fake_registry
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+from tests.record_app_key import record_app_key
+
+invoke = with_reader(invoke)
 
 
 def test_provider_evidence_belongs_to_the_outbound_ledger_only() -> None:
@@ -76,6 +82,7 @@ def db() -> Session:
         DeliveryAttempt,
     ):
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 
@@ -371,16 +378,17 @@ def test_settlement_is_one_conditional_update(db: Session, registry) -> None:
     source = inspect.getsource(dispatch.settle)
 
     assert "rowcount" in source, "the UPDATE's rowcount is what proves the claim held"
-    assert "update(DeliveryAttempt)" in source
+    assert "held = deliveries(prepared.tenant_id)" in source
+    assert source.count("update(held)") == 1
 
     # ORDERING is the property, not the absence of a read. Reloading the row
     # AFTER a guarded write is harmless — it returns this worker's own result.
     # Reading BEFORE, to decide whether to write, is the race.
-    update_at = source.index("update(DeliveryAttempt)")
+    update_at = source.index("update(held)")
     refresh_at = source.find("db.refresh(")
-    assert (
-        refresh_at == -1 or refresh_at > update_at
-    ), "settle reads before it writes; a takeover can race between the two"
+    assert refresh_at == -1 or refresh_at > update_at, (
+        "settle reads before it writes; a takeover can race between the two"
+    )
 
 
 def test_settle_refuses_after_a_takeover(db: Session, registry) -> None:
@@ -557,3 +565,18 @@ def test_retry_evidence_is_replaced_by_the_attempt_that_finally_succeeds(
 
     assert delivery.provider_status_code == 200
     assert delivery.provider_reference == "wamid.outbound-2"
+
+
+def test_a_missing_secret_is_tried_again_not_sent_for_checking(db: Session) -> None:
+    """Nothing was sent, so there is nothing to reconcile."""
+    registry = fake_registry(plugins=[fake_plugin()])
+    installation, binding = _enabled(db, registry)
+    delivery = _queued(db, installation, binding)
+    prepared = replace(
+        prepare(db, delivery, registry=registry), secret_refs={"token": "gone"}
+    )
+
+    outcome = invoke(prepared, registry=registry)
+
+    assert outcome.status is OutcomeStatus.RETRYABLE
+    assert outcome.error_code == "secret_missing"

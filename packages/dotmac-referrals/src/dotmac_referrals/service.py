@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.exceptions import BadRequestError, ConflictError
 from dotmac_kernel.messaging import enqueue_event
+from dotmac_kernel.settings_resolver import resolve
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,6 +27,14 @@ from dotmac_referrals.models import (
     ReferralConversion,
     ReferralProgramme,
     ReferralProgrammeVersion,
+    ReferralStatus,
+    RewardState,
+)
+from dotmac_referrals.settings import (
+    REWARD_AMOUNT,
+    REWARD_AUTO,
+    REWARD_CURRENCY,
+    WINDOW_DAYS,
 )
 
 REWARD_REQUESTED_EVENT = "referrals.reward.requested.v1"
@@ -34,12 +44,20 @@ class ReferralError(ValueError):
     """A referral command cannot be admitted."""
 
 
+class RefusedRule(BadRequestError, ReferralError):
+    """What was given can't be, in words for the person."""
+
+
 class NotFound(ReferralError):
     """A tenant-local referral subject does not exist."""
 
 
 class Conflict(ReferralError):
     """A stable referral identity is already used differently."""
+
+
+class Refused(ConflictError, Conflict):
+    """The state of a referral doesn't allow it, in words for the person."""
 
 
 def _aware(name: str, value: datetime) -> None:
@@ -67,7 +85,7 @@ def create_programme(
         )
     )
     if existing is not None:
-        raise Conflict(f"referral programme code {command.code!r} already exists")
+        raise Refused(f"referral programme code {command.code} already exists")
     programme = ReferralProgramme(
         tenant_id=scope.tenant_id,
         code=command.code,
@@ -111,7 +129,7 @@ def issue_code(
 ) -> ReferralCode:
     _aware("recorded_at", recorded_at)
     if command.expires_at <= recorded_at:
-        raise ReferralError("a referral code must expire after it is issued")
+        raise RefusedRule("a referral code must expire after it is issued")
     programme = db.scalar(
         select(ReferralProgramme).where(
             ReferralProgramme.tenant_id == scope.tenant_id,
@@ -133,8 +151,8 @@ def issue_code(
             and existing.expires_at == command.expires_at
         ):
             return existing
-        raise Conflict(
-            f"referral code {command.code!r} already identifies another invitation"
+        raise Refused(
+            f"referral code {command.code} already identifies another invitation"
         )
     row = ReferralCode(
         tenant_id=scope.tenant_id,
@@ -210,10 +228,12 @@ def _capture(
     if existing is not None:
         if existing.source_fingerprint != command.source_fingerprint:
             raise Conflict(
-                "a source event was replayed with different referral content"
+                "fault: a source event was replayed with different referral content"
             )
         if check_location and existing.service_location_ref != service_location_ref:
-            raise Conflict("a source event was replayed with a different location")
+            raise Conflict(
+                "fault: a source event was replayed with a different location"
+            )
         return existing
     invitation = db.scalar(
         select(ReferralCode).where(
@@ -236,7 +256,7 @@ def _capture(
         source_event_id=command.source_event_id,
         source_fingerprint=command.source_fingerprint,
         service_location_ref=service_location_ref,
-        status="attributed",
+        status=ReferralStatus.WAITING,
         attributed_at=recorded_at,
     )
     db.add(row)
@@ -264,7 +284,9 @@ def record_conversion(
             or existing.qualification_evidence_digest
             != command.qualification_evidence_digest
         ):
-            raise Conflict("a referral conversion was replayed with different evidence")
+            raise Conflict(
+                "fault: a referral conversion was replayed with different evidence"
+            )
         return existing
     referral = db.scalar(
         select(Referral).where(
@@ -282,6 +304,8 @@ def record_conversion(
     )
     if programme is None:
         raise NotFound("referral programme was not found")
+    if referral.status not in (ReferralStatus.WAITING, ReferralStatus.EXPIRED):
+        raise Refused("only a waiting or expired referral can qualify")
     reward_request_ref = f"reward:{uuid4()}"
     placeholder_outbox_id = uuid4()
     conversion = ReferralConversion(
@@ -316,9 +340,62 @@ def record_conversion(
         },
     )
     conversion.outbox_event_id = event.id
-    referral.status = "converted"
+    referral.status = ReferralStatus.QUALIFIED
+    referral.qualified_at = recorded_at
+    amount = resolve(db, REWARD_AMOUNT, tenant_id=scope.tenant_id)
+    if amount and amount > 0:
+        referral.reward_amount = amount
+        referral.reward_currency = resolve(
+            db, REWARD_CURRENCY, tenant_id=scope.tenant_id
+        )
+        referral.reward_state = (
+            RewardState.APPROVED
+            if resolve(db, REWARD_AUTO, tenant_id=scope.tenant_id)
+            else RewardState.WAITING
+        )
     db.flush()
     return conversion
+
+
+def reject_referral(
+    db: Session, *, scope: TenantScope, referral_id: UUID, reason: str
+) -> Referral:
+    """Not possible once the reward is given; an open reward is cancelled."""
+    if not reason.strip():
+        raise RefusedRule("give the reason")
+    referral = _referral(db, scope, referral_id)
+    if referral.status in (ReferralStatus.REWARDED, ReferralStatus.REJECTED):
+        raise Refused("this referral can no longer be rejected")
+    referral.status = ReferralStatus.REJECTED
+    referral.reject_reason = reason.strip()[:500]
+    if referral.reward_state != RewardState.NONE:
+        referral.reward_state = RewardState.CANCELLED
+    db.flush()
+    return referral
+
+
+def expire_referrals(db: Session, *, scope: TenantScope, at: datetime) -> int:
+    """Waiting referrals whose days are over."""
+    _aware("at", at)
+    days = resolve(db, WINDOW_DAYS, tenant_id=scope.tenant_id)
+    rows = db.scalars(
+        select(Referral).where(
+            Referral.tenant_id == scope.tenant_id,
+            Referral.status == ReferralStatus.WAITING,
+            Referral.attributed_at < at - timedelta(days=days),
+        )
+    ).all()
+    for row in rows:
+        row.status = ReferralStatus.EXPIRED
+    db.flush()
+    return len(rows)
+
+
+def _referral(db: Session, scope: TenantScope, referral_id: UUID) -> Referral:
+    row = db.get(Referral, referral_id)
+    if row is None or row.tenant_id != scope.tenant_id:
+        raise NotFound("referral was not found")
+    return row
 
 
 __all__ = [
@@ -329,6 +406,8 @@ __all__ = [
     "capture_referral",
     "capture_referral_v2",
     "create_programme",
+    "expire_referrals",
     "issue_code",
     "record_conversion",
+    "reject_referral",
 ]

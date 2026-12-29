@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-work-orders"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "DotMac Work Orders — tenant-scoped physical work execution, assignment, evidence and work logs"
 authors = ["DotMac"]
 readme = "README.md"
@@ -13,9 +13,27 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 # a85 allocates mod_workorders/wo/work_orders in the immutable namespace ledger.
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a113"
+dotmac-party = ">=0.1.0a2"
+# Only ``dotmac_work_orders.notices`` (telling people a visit moved) needs it.
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
 sqlalchemy = "^2.0"
 pydantic = "^2.9"
+dotmac-workforce = { version = ">=0.1.0a1", optional = true }
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+dotmac-ticketing = { version = ">=0.1.0a3", optional = true }
+dotmac-files = { version = ">=0.1.0a8", optional = true }
+# Only the link ``people_work_orders`` needs it.
+dotmac-people = { version = ">=0.1.0a3", optional = true }
+
+[tool.poetry.extras]
+people_work_orders = ["dotmac-people"]
+notices = ["dotmac-template-studio"]
+work_orders_workforce = ["dotmac-workforce"]
+work_orders_customers = ["dotmac-customers"]
+customers_visit_places = ["dotmac-customers"]
+work_orders_tickets = ["dotmac-customers", "dotmac-ticketing"]
+work_orders_identity_papers = ["dotmac-files"]
 
 [build-system]
 requires = ["poetry-core"]

@@ -3,6 +3,7 @@
 from dotmac_kernel.modules import ModuleManifest
 from dotmac_kernel.prerequisites import (
     MODULE_DATABASE_ROLES_V1,
+    RECORD_REMOVAL_V1,
     TENANT_SCOPE_CATALOG_V1,
 )
 
@@ -16,7 +17,11 @@ module = ModuleManifest(
     migration_prefix="ib",
     migration_branch="inbox",
     tables=TENANT_TABLES,
-    requires=(TENANT_SCOPE_CATALOG_V1.name, MODULE_DATABASE_ROLES_V1.name),
+    requires=(
+        TENANT_SCOPE_CATALOG_V1.name,
+        MODULE_DATABASE_ROLES_V1.name,
+        RECORD_REMOVAL_V1.name,
+    ),
 )
 
 __all__ = ["module"]

@@ -1,6 +1,6 @@
 """Parties' web (HTMX) surface: `/admin/parties` list/create/detail/delete/edit.
 
-Mirrors `app.features.auth.web`/`app.features.web.web`'s established shape —
+Mirrors `dotmac_staff_workspace.signin.web`/`app.features.web.web`'s established shape —
 `require_web_auth` on every route, thin wrappers (no direct DB query in this
 file; all of that lives in `app.features.parties.service`), `render()` for
 every HTML response.
@@ -14,14 +14,14 @@ route, threading `q`/`party_type`/`page` through query params — and the full
 `admin/parties/index.html` page (shell + filters + the same table, included
 once) otherwise.
 
-Create success and delete both redirect the same way `app.features.auth.web.
+Create success and delete both redirect the same way `dotmac_staff_workspace.signin.web.
 login_submit` does: a real 302 PLUS an additive `HX-Redirect` header, so a
 plain (non-htmx) client just follows the 302 and an htmx client (the
 `hx-post` forms/buttons these templates use) does a full browser navigation
 instead of trying to swap a redirect's followed body into the triggering
 element. A validation failure on create re-renders `create.html` at 200 with
 field errors — same "re-render, don't redirect" convention as
-`app.features.auth.web.login_submit`'s bad-credentials path.
+`dotmac_staff_workspace.signin.web.login_submit`'s bad-credentials path.
 
 `GET`/`POST /admin/parties/{id}/edit` (Task 5) follow the identical
 re-render-on-failure / HX-Redirect-on-success shape, but there is only ONE
@@ -38,17 +38,20 @@ Parties" section) — this router only validates, authorizes (via
 from __future__ import annotations
 
 import math
+from typing import Any
 from uuid import UUID
 
 from dotmac_kernel.deps import get_db, require_tenant
 from dotmac_kernel.exceptions import ConflictError
 from dotmac_kernel.models import Party, PartyType, Tenant
+from dotmac_kernel.record_versions import require_same, stamp
 from dotmac_kernel.templating import render
-from dotmac_kernel.web_deps import require_web_auth
+from dotmac_kernel.web_deps import require_web_auth, require_web_permission
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
+from starlette.datastructures import FormData
 
 from app.features.parties import service as parties_service
 from app.features.parties.schemas import (
@@ -111,6 +114,22 @@ def _render_create_form(
     )
 
 
+def _shown(party: Party) -> dict[str, object]:
+    """What the edit page draws: the save refuses when it is no longer so."""
+    person, org = party.person_profile, party.organization_profile
+    return {
+        "email": party.email,
+        "first_name": person.first_name if person else None,
+        "last_name": person.last_name if person else None,
+        "legal_name": org.legal_name if org else None,
+    }
+
+
+def _require_shown(db: Session, party: Party, given: str) -> None:
+    db.refresh(party, with_for_update=True)
+    require_same(stamp(_shown(party)), given)
+
+
 def _render_edit_form(
     request: Request,
     *,
@@ -126,6 +145,7 @@ def _render_edit_form(
             "active_nav": "parties",
             "page_title": f"Edit {party.display_name}",
             "party": party,
+            "seen": stamp(_shown(party)),
             "errors": errors or {},
             "form": form or {},
         },
@@ -133,7 +153,19 @@ def _render_edit_form(
     )
 
 
-@router.get("")
+def _needs(*codes: str) -> list[Any]:
+    """The door is not a right: each page asks its own."""
+    return [Depends(require_web_permission(*codes))]
+
+
+#: These pages show everybody, not only who is behind a record one may see.
+_SEE = "party.see_all"
+_READ = _needs(_SEE)
+_CHANGE = _needs("parties.party.change", _SEE)
+_DELETE = _needs("parties.party.delete", _SEE)
+
+
+@router.get("", dependencies=_READ)
 def index(
     request: Request,
     q: str | None = None,
@@ -152,6 +184,8 @@ def index(
     total_pages = max(1, math.ceil(total / PAGE_SIZE))
     context = {
         "parties": parties,
+        # each delete button carries what this list showed
+        "seen_of": {party.id: stamp(_shown(party)) for party in parties},
         "q": q or "",
         "party_type": party_type or "",
         "page": page,
@@ -164,7 +198,7 @@ def index(
     return render(request, "admin/parties/index.html", context)
 
 
-@router.get("/create")
+@router.get("/create", dependencies=_CHANGE)
 def create_form(
     request: Request,
     party_type: str = "person",
@@ -175,14 +209,21 @@ def create_form(
     return _render_create_form(request, active_tab=party_type)
 
 
-@router.post("/people", response_model=None)
-async def create_person(
+async def _read_form(request: Request) -> FormData:
+    """Read the form in a dependency so the handler itself can be a plain `def`
+    (run in a worker thread) and never block the event loop on database work."""
+    return await request.form()
+
+
+@router.post("/people", response_model=None, dependencies=_CHANGE)
+def create_person(
     request: Request,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse | RedirectResponse:
-    form_data = await request.form()
+    form_data = request_form
     raw = {
         "first_name": str(form_data.get("first_name", "")).strip(),
         "last_name": str(form_data.get("last_name", "")).strip(),
@@ -214,14 +255,15 @@ async def create_person(
     return response
 
 
-@router.post("/organizations", response_model=None)
-async def create_organization(
+@router.post("/organizations", response_model=None, dependencies=_CHANGE)
+def create_organization(
     request: Request,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse | RedirectResponse:
-    form_data = await request.form()
+    form_data = request_form
     raw = {
         "legal_name": str(form_data.get("legal_name", "")).strip(),
         "email": str(form_data.get("email", "")).strip(),
@@ -254,7 +296,7 @@ async def create_organization(
     return response
 
 
-@router.get("/{party_id}")
+@router.get("/{party_id}", dependencies=_READ)
 def detail(
     request: Request,
     party_id: UUID,
@@ -266,11 +308,16 @@ def detail(
     return render(
         request,
         "admin/parties/detail.html",
-        {"active_nav": "parties", "page_title": party.display_name, "party": party},
+        {
+            "active_nav": "parties",
+            "page_title": party.display_name,
+            "party": party,
+            "seen": stamp(_shown(party)),
+        },
     )
 
 
-@router.get("/{party_id}/edit")
+@router.get("/{party_id}/edit", dependencies=_CHANGE)
 def edit_form(
     request: Request,
     party_id: UUID,
@@ -282,16 +329,28 @@ def edit_form(
     return _render_edit_form(request, party=party)
 
 
-@router.post("/{party_id}/edit", response_model=None)
-async def edit_submit(
+@router.post("/{party_id}/edit", response_model=None, dependencies=_CHANGE)
+def edit_submit(
     request: Request,
     party_id: UUID,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
+    request_form: FormData = Depends(_read_form),
 ) -> HTMLResponse | RedirectResponse:
     party = parties_service.get_party(db, party_id)
-    form_data = await request.form()
+    form_data = request_form
+    try:
+        _require_shown(db, party, str(form_data.get("seen", "")))
+    except ConflictError as exc:
+        typed = {
+            name: str(value)
+            for name, value in form_data.items()
+            if name != "own_code"  # a code is never drawn back
+        }
+        return _render_edit_form(
+            request, party=party, errors={"_form": str(exc)}, form=typed
+        )
 
     if party.party_type == PartyType.person:
         raw = {
@@ -310,7 +369,13 @@ async def edit_submit(
                 request, party=party, errors=_field_errors(exc), form=raw
             )
         try:
-            parties_service.update_person_party(db, party_id, person_payload)
+            parties_service.update_person_party(
+                db,
+                party_id,
+                person_payload,
+                actor_party_id=auth["party"].id,
+                own_code=str(form_data.get("own_code", "")),
+            )
         except ConflictError as exc:
             return _render_edit_form(
                 request, party=party, errors={"_form": str(exc)}, form=raw
@@ -330,7 +395,11 @@ async def edit_submit(
             )
         try:
             parties_service.update_organization_party(
-                db, party_id, organization_payload
+                db,
+                party_id,
+                organization_payload,
+                actor_party_id=auth["party"].id,
+                own_code=str(form_data.get("own_code", "")),
             )
         except ConflictError as exc:
             return _render_edit_form(
@@ -343,7 +412,7 @@ async def edit_submit(
     return response
 
 
-@router.post("/{party_id}/delete", response_model=None)
+@router.post("/{party_id}/delete", response_model=None, dependencies=_DELETE)
 def delete(
     request: Request,
     party_id: UUID,
@@ -351,7 +420,13 @@ def delete(
     tenant: Tenant = Depends(require_tenant),
     auth: dict = Depends(require_web_auth),
 ) -> RedirectResponse:
-    parties_service.delete_party(db, party_id)
+    # the button carries what its page showed
+    _require_shown(
+        db,
+        parties_service.get_party(db, party_id),
+        request.query_params.get("seen", ""),
+    )
+    parties_service.delete_party(db, party_id, actor_party_id=auth["party"].id)
     response = RedirectResponse(url="/admin/parties", status_code=302)
     response.headers["HX-Redirect"] = "/admin/parties"
     return response

@@ -1,6 +1,19 @@
 # Changelog
 
+## 0.1.0a4 (unreleased)
+
+- The connection that reads the transaction list can be asked about one
+  reference (`payments.reference.status.v1`, live or test entered for that).
+- The list is read again from three days before the last round began, so that a
+  payment made earlier and paid later is seen; the first read without "Read
+  from" begins one hour back; "Records per run" counts; a round of several pages
+  is read at once (SPI 1.8). Not tested.
+
 ## 0.1.0a3 — unreleased
+
+- Answers the one reference-status capability with `state` and `paid_on`.
+
+- A transaction not yet successful carries its status in the event identity, so the later success is not refused; one under way is `capture_pending`.
 
 Narrowed to REFUNDS (Michael's decision D5, 2026-11-04). The date is filled in
 by the release record, not before it.
@@ -13,6 +26,13 @@ manifest digest an installation adopts by. Editing the a2 manifest in place
 would make one version name two contracts and leave every binding enabled
 against the a2 digest unidentifiable.
 
+- An opened dispute (`charge.dispute.create`) is delivered as an observation of
+  kind `dispute`, and its end as `dispute_ended` with how it ended, so a person
+  looks; reminders stay record-only.
+- `paystack_checkout` 0.1.0a2 also answers `payments.reference.status.v2` (mode,
+  day and reference) and asks each connection to say `live` or `test`; the
+  secret key must be of that mode.
+- A polled transaction's identity includes its status.
 - The exact a2 manifest is preserved as `SETTLEMENT_MANIFEST`, so an
   installation pinned to digest
   `73ffecb65880c6b8bf5dec78ae33839f08f44bd4adcab061915727716a906c7a` resolves to

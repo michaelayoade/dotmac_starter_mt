@@ -1,0 +1,26 @@
+{% extends "layouts/platform.html" %}
+{% from "deployment_control/_parts.html" import post, problem %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/form_fields.html" import text_field %}
+{% set page_title = "Versions" %}
+{% block platform_content %}
+{{ problem(error) }}
+{% set columns = [{"key": "app", "label": "App"}, {"key": "version", "label": "Version"}, {"key": "commit", "label": "Commit"}, {"key": "added", "label": "Added"}, {"key": "image", "label": "Image"}] %}
+{% call(item) data_table(columns, rows, label="Versions", empty_title="No versions") %}
+{% set row = item %}
+{% call data_cell("title") %}{{ row.app }}{% endcall %}
+{% call data_cell() %}{{ row.version }}{% endcall %}
+{% call data_cell() %}{{ row.commit[:12] }}{% endcall %}
+{% call data_cell() %}{{ moment(row.added_at) }}{% endcall %}
+{% call data_cell() %}{{ row.image }}{% endcall %}
+{% endcall %}
+{% call record_panel("Add version") %}
+{% call post("/platform/deployments/versions", csrf_token, command, "Add") %}
+{{ text_field("app", "App", required=true) }}
+{{ text_field("version", "Version", required=true) }}
+{{ text_field("image", "Image", required=true) }}
+{{ text_field("commit", "Commit", required=true) }}
+{% endcall %}
+{% endcall %}
+{% endblock %}

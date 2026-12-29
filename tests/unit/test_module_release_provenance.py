@@ -1801,16 +1801,6 @@ def test_an_adopted_row_must_name_the_original_run_as_its_source(provenance) -> 
 # ── GitReleaseAuthority against a real git graph ────────────────────────────
 
 
-def _git_in(path: Path, *args: str) -> str:
-    return subprocess.run(  # noqa: S603
-        ["git", *args],  # noqa: S607
-        cwd=path,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
-
-
 def _authority_repo(provenance, tmp_path: Path) -> tuple[Path, str, str]:
     """A throwaway repo holding a copy of the real release surface and a
     ledger generated from it, committed. Returns (repo, commit, digest)."""

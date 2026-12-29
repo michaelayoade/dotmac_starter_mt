@@ -21,6 +21,7 @@ from sqlalchemy.exc import DBAPIError
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+from tests.applied_revisions import recorded_and_applied
 
 _KEY = "uq_user_credentials_tenant_id_id"
 _REVISION = "0030_credential_tenant_key"
@@ -48,7 +49,8 @@ def _canonical_key(connection):
     ).one_or_none()
 
 
-def _assert_installed_key(connection):
+def _assert_installed_key(connection, composed):
+    """``composed`` is the whole script graph the database was migrated with."""
     scripts = ScriptDirectory(
         str(versions_dir().parent), version_locations=[str(versions_dir())]
     )
@@ -56,11 +58,8 @@ def _assert_installed_key(connection):
     assert len(heads) == 1
     assert _REVISION in {script.revision for script in scripts.walk_revisions()}
     assert scripts.get_revision(_REVISION).down_revision == "0029_audit_history_shape"
-    live = set(
-        connection.scalars(sa.text("SELECT version_num FROM public.alembic_version"))
-    )
-    # alembic_version records branch HEADS, not applied revision history.
-    assert heads[0] in live
+    _, applied = recorded_and_applied(connection, composed)
+    assert heads[0] in applied, f"the database has not applied {heads[0]}"
     facts = _canonical_key(connection)
     assert facts is not None
     assert tuple(facts[:8]) == (True, False, True, True, True, True, True, True)
@@ -78,12 +77,13 @@ def _assert_installed_key(connection):
 
 
 @pytest.fixture
-def credential_fk_case(identity_reference_engine):
+def credential_fk_case(identity_reference_engine, identity_reference_composition):
+    composed = identity_reference_composition.scripts
     admin_engine = identity_reference_engine
     with admin_engine.connect() as connection:
         root = connection.begin()
         try:
-            _assert_installed_key(connection)
+            _assert_installed_key(connection, composed)
             role = connection.execute(
                 sa.text(
                     "SELECT current_user, rolsuper, rolbypassrls FROM "
@@ -160,6 +160,7 @@ def credential_fk_case(identity_reference_engine):
                 probe=probe,
                 credential_oid=credential_oid,
                 timestamp=now,
+                composed=composed,
             )
         finally:
             if connection.in_transaction():
@@ -211,7 +212,7 @@ def _assert_synthetic_credential_unchanged(case):
 def _rollback_and_assert_canonical_preserved(case):
     case.root.rollback()
     with case.connection.begin():
-        _assert_installed_key(case.connection)
+        _assert_installed_key(case.connection, case.composed)
         assert (
             case.connection.scalar(
                 sa.text("SELECT 'public.user_credentials'::regclass::oid")

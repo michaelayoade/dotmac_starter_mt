@@ -104,7 +104,7 @@ def _evidence(scope, *, wht_tax="10"):
     )
     wht = replace(
         raw,
-        transaction_side="withholding",
+        transaction_side="withheld_from_us",
         components=(component,),
         prior_results=(
             TaxPriorResultReferenceEvidenceV1(

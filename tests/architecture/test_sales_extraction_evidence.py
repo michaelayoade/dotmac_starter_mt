@@ -37,7 +37,7 @@ def _boundary_errors(text: str) -> tuple[str, ...]:
             "`dotmac-sales` does not own `SalesOrder` or `SalesOrderLine` rows"
         ),
         "orders import excluded": "does not import `dotmac-orders`",
-        "versioned handoff": "`AcceptedQuoteHandoffV1`",
+        "versioned handoff": "`AcceptedQuoteHandoffV2`",
         "sub current authority": "The approved Sub SOT is the current authority",
         "crm retirement only": "CRM is a retirement source",
         "campaign exclusion": "Campaign ownership remains unverified",
@@ -81,7 +81,7 @@ def test_sales_boundary_guard_is_sensitive_to_each_required_claim() -> None:
         "Sales authority stops at an accepted quote",
         "`dotmac-sales` does not own `SalesOrder` or `SalesOrderLine` rows",
         "does not import `dotmac-orders`",
-        "`AcceptedQuoteHandoffV1`",
+        "`AcceptedQuoteHandoffV2`",
         "The approved Sub SOT is the current authority",
         "CRM is a retirement source",
         "Campaign ownership remains unverified",

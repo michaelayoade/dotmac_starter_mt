@@ -1,5 +1,323 @@
 # Changelog — dotmac-deployment-foundation
 
+## An image's facts are written while it is built (unreleased, not tested)
+
+- D-2515, D-2525: `dotmac-deploy image-facts` writes `release.json`,
+  `compose.yml` and `product.toml` (with the real heads) from an application's
+  version folders and its description, and refuses what the engine would refuse,
+  and an environment the description says and the image does not have.
+
+## After a restore: "read" belongs to one database (unreleased, not tested)
+
+- D-1887: `restore.numbers.json` says `read_for`, the tag of the one database put
+  back, instead of `read`. A restore resumed at `numbers` or `swap` shuts the
+  app and reads again. `backup-restore --replaces` reads again before its pause
+  and says not to open the replaced database again.
+- D-1888: the counters are read with `row_security = off`, so hidden rows count
+  as not read. A damaged numbers file no longer stops a restore.
+
+## After a restore: a database put back unread never counts as read (unreleased, not tested)
+
+- D-1795: in both restore roads, a database whose own last restore didn't read
+  the numbers doesn't count as read: its counters may be behind, so the app
+  jumps further.
+
+
+## A restore writes down the numbers it is about to lose (unreleased, not tested)
+
+- D-1795: a restore has a new step `numbers` after `shut`: the highest number of
+  every series of the database being replaced goes into
+  `<key folder>/web/restore.numbers.json`, so the app numbers on instead of
+  jumping. What can't be read never stops the restore.
+- `backup-restore --replaces <container>/<database>` reads them on that road
+  (refused while others are connected); its pause now gets the key folder's
+  `web`, so it counts the restore there.
+
+## Unreleased
+
+### Interrupted Compose runs (not tested)
+
+- If Compose removes a stopped one-off before explicit removal finishes,
+  cleanup counts it only after confirming its exact container ID is absent
+  within the remaining deadline.
+
+### Files outside the database backup (D-1671; not tested)
+
+- **W1:** files the database records in storage outside the machine no longer
+  leave it without a backup. The run is taken and held `files-outside:<n>`: kept,
+  stops a deploy, listed by `backup-health`.
+- **W2:** `outside_files_kept_by_provider = true` on a postgres dataset: no hold.
+- **W3:** accepted with `backup-run --accept files-outside:<n>=reason`; later runs
+  and deploys are not held for those files. One file more under any storage code
+  holds again.
+- **F2 (widening):** files added between `prepare` and its own deploy don't stop
+  that deploy, whose second backup runs with the app closed. The next run holds.
+  Every other hold stops it as before.
+- **W4:** a run held only for files elsewhere is the comparison base for the
+  shrink, row and server checks.
+- **N1:** in production the switch lifts nothing. Every environment name but
+  `dev`, `development`, `local`, `test`, `testing` and `ci` is production.
+- A database run's manifest records the files and bytes per storage code,
+  counted after the dump (`files`; the schema and the artifacts are unchanged,
+  an older manifest stays readable and says "not recorded"). The same sentence
+  is in `backup-run`, `backup-rehearse`, the deploy's backup step,
+  `backup-health` and the health page, and the restore's dry run.
+- After a person accepted the hold, `backup-run` does not say "complete" and
+  `backup-health` does not say "well" while files are in no backup of ours.
+- **F3:** a missing `storage_code` is said early: a note in `validate` and
+  `app init` where a running role has a volume, and the `backup-health` problem
+  `files-not-named` while the newest run is held for files (only `[backup]` is read
+  there).
+- **N5:** a health line with files in no backup of ours is never "working".
+- **N2:** no storage code is inside by its name. A `volume` dataset names the
+  one it holds (`storage_code` in its `[files]` table). Until it does, local
+  files too hold the run.
+- **N3:** such a volume counts only while its newest run is there, whole by
+  size, without a hold and not late; otherwise those files are outside.
+- **N4:** health without a second place lists the newest run's holds.
+
+### Central dashboard (not tested)
+
+- `monitoring-render` also writes `dotmac-apps.dashboard.json`.
+
+### Nightly backup status (not tested)
+
+- `app init` installs `dotmac-backup-status.timer`, which runs `app backup-status`
+  for every environment that has a `backup.toml`.
+
+### Settings encryption key (not tested)
+
+- `app init` makes one when the values file has none, never over one, and says
+  to keep it with the app key outside the server.
+
+### Restore mark (not tested)
+
+- Every restore (`backup-restore` and `app restore`) writes a new
+  `restore.mark` in the app's key folder before the app starts, so copying
+  between apps reads everything again.
+
+### Files in external storage (not tested)
+
+- A database run is refused when the files module records files outside the
+  machine, and so is a dataset of `kind = "object_store"`.
+
+### A new installation (not tested)
+
+- `app init` makes the database, its roles and the keys in the values file;
+  `app prepare` and `deploy` skip backup and trial on a database that holds
+  nothing; `app first-admin` makes the first administrator and prints the
+  one-time password link.
+### Monitoring (not tested)
+
+- `monitoring-render`: the server's one collector (Grafana Alloy: listed names
+  and labelled containers only) and the monitoring server's rules for health
+  lines and silence.
+
+### Files in the shared backup (not tested)
+
+- `volume` datasets with a `[backup.datasets.files]` table;
+  `backup-restore-files` restores into a new volume only.
+
+### Confirm after deploy, and three faults of `app` (not tested)
+
+- a deploy or try-again takes `confirm_seconds`; an open deploy nobody confirms
+  in that time goes back by itself (`app confirm`, `app resume`);
+- a migration still running after an interruption is waited for, with nothing
+  started beside it; the database's position is read before the preparation
+  command;
+- a lock conflict is read from the job's error output too;
+- values files of versions no longer kept are removed.
+
+### Added: deploying one app on one server (`dotmac-deploy app …`)
+
+- Containers run with `no-new-privileges`, every capability dropped (a short list
+  may be added back by a `capability` exception) and the limits in `product.toml`;
+  an app may only tighten them.
+- A report says which of `unchanged`, `changed` or `cannot_tell` (`database`), and
+  since when a restore would lose work (`restore_loses_work_since`).
+- Environments that would share a port, database, proxy file, volume or
+  container names are refused.
+- A database container run by digest is backed up like one run by tag.
+- The image's compose file is not run as it is: only a fixed list of keys and the
+  volumes declared in `product.toml`; anything else is refused by name. Values
+  are read `format: raw`. A version may not drop a volume (`volume_removed`);
+  `[volumes]` in `environment.toml` names the volumes an app already uses.
+- Once a migration job has started, a failure counts as "changed" unless nothing
+  has committed on the database server since.
+- A restore refuses connections to a database before renaming it.
+- `prepare` (with a trial on a throwaway copy without a route out), `deploy`
+  (open or closed), `go-back`, `try-again`, `restore`, `resume`, `status`,
+  `adopt`. A failed run goes back by itself.
+- `dotmac-deploy rollback` now goes back to the previous version; the command
+  that always refused, and its `--authorization` flags, are gone.
+- The image carries `/dotmac/deploy/`: `product.toml` without `[image]`,
+  `compose.yml` and `release.json` (migration order and marks).
+- `product.toml` declares `[[checks]]` (a database page, the sign-in form, one
+  background job); they are run for the new and the old version in the trial,
+  before traffic moves and after going back.
+- Free memory for a second web copy is checked before starting.
+- Orders: `[[values]]` declared by the image, an order number carried out once,
+  `source_commit` checked against label and signature. Several datasets are
+  backed up and restored together.
+- The nightly clean-up leaves every run a deploy, restore or go-back still needs
+  (`keep_backup_days`, 14). Databases a restore keeps do not stop backups; they
+  are limited in number and age. The trial network has no way out.
+- The server carries `server.toml` and one `environment.toml` per environment.
+
+### Changed: the three backup commands execute only under a signed order
+
+- `backup-run`, `backup-rehearse` and `backup-restore` need
+  `--authorization order.json` with `--execute`, signed with a key listed on the
+  server (README, "Signed orders"). **Before the first scheduled run with this
+  version, put the signers file, the revoked list and a standing order on the
+  server, or backups stop;** update the receiver on the second server too;
+- when the standing order has run out, `backup-run` carries on with an alarm and
+  nothing old is removed on either side until a new order is signed;
+- `backup-health` warns about space `--warn-nights` (default 7) ahead over all
+  datasets, and gives one figure and alarm per problem;
+- `restore()` takes the verified order as a required argument, and checks each
+  server again right before it is changed;
+- `backup-restore --list` also lists the second place with `--from-offsite`,
+  and prints each target's identifier.
+
+### Fixed: pruning removes no unnamed file through a link
+
+- `prune` names a linked run or report folder, leaves it and answers 1, and
+  keeps a link inside a run folder. It went through a linked folder and removed
+  files at its target. Links above the dataset folder work as before;
+- an old run behind a link is left as it is;
+- a rehearsal time of `Infinity` is an unreadable proof, on the server and in
+  the record read back from the second place, not a crash.
+
+### Fixed: the second place reads a command-line request the same on any Python
+
+- `backup_receiver.py serve` splits the login's root, scope and options from the
+  request before parsing. A request on the command line after `--restore` is no
+  longer refused by Python 3.12.3, and no word of a request is ever read as an
+  option, so an option written after the request is now refused;
+- abbreviated options are refused.
+
+### Changed: copies leave the server encrypted, or not at all
+
+- a dataset names `age` public keys in `offsite_recipients`; each data file is
+  encrypted as it is sent, with the operating system's `age` package. Without a
+  key or without `age` nothing is copied; the local run is kept and stays
+  unconfirmed;
+- the run's manifest is encrypted with the data. The record left readable at
+  the second place holds run, dataset, dates, hold kinds, a hashed server
+  identifier, the keys' fingerprints and each file's role, size and checksum;
+- health reports two proofs, `local-proof` (30 days) and `offsite-proof`
+  (`offsite_proof_max_age_days`, 90), instead of `unverified`;
+- `backup-rehearse` and `backup-restore --from-offsite` need `--identity-file`;
+  `--age-bin` defaults to `/usr/bin/age`;
+- the second place needs the new `backup_receiver.py` (`put-stream`). Its
+  `put` takes records only, and `prune` also removes files older than a day that
+  no record names;
+- nothing is sent unless what `age` produces begins as an encrypted file, and
+  the time limit ends everything a declared command started.
+
+### Fixed: what a restore refuses
+
+- a restore onto the database server the run was taken from;
+- on a server holding other databases, a membership or a password that would be
+  newly given to a role already there;
+- a restore that would overwrite a role's secret file;
+- a target database holding only large objects, types, schemas or publications.
+
+- a role of the run that is on the server and was not created by a restore of
+  the same product, environment and backed-up server (a restore marks the roles
+  of its run, in their comment), whatever it already holds.
+
+A restore can be repeated: the roles are applied in one transaction, every role
+of the run that lacks the mark gets it, and its own roles are not held against
+it on a server with other databases.
+
+### Fixed: two runs in one second
+
+- the second run takes the next second's name instead of failing.
+
+### Changed: the product-branch check is told the product names
+
+- `check_no_product_branch(module_paths, product_names)`: the names are a
+  required argument; none are built in, and an empty set is reported.
+
+- `backup-health` takes `--check-interval-seconds`; the status file states the
+  age at which a check is overdue, and `backup_is_well` reads it (it no longer
+  takes `max_check_age_seconds`).
+
+### Added: one dataset backup and rehearsal (`[backup]`)
+
+- `[backup]` is read on its own (`load_backup`); a dataset may declare
+  `[backup.datasets.server]`, `keep_last` and `before_deploy`.
+- `backup-run` and `backup-rehearse` (dry run unless `--execute`): globals
+  without passwords, a custom-format dump read back in full, a role and rights
+  catalogue and a manifest written last; rehearsal restores into a throwaway
+  server with no network (ADR-0071, amendment of 2026-12-22).
+- A second place reached by a declared command whose only program is
+  `backup_receiver.py` (put, list, get; nothing deletes or overwrites; checksums
+  compared there; its own `prune`; the nightly login reads nothing back, the
+  listing carries the facts the health check judges), local retention, `backup-health` and
+  `backup_is_well`. Not built: schedule printing.
+
+### Added: app keys
+
+- The manifest records `app_key_ids` (ids from `app_key_checks`, never a key).
+- A restore of a run that records keys needs `--app-image` and runs
+  `dotmac-app-key pause` before any password is set; otherwise it says the pause
+  was skipped.
+- A backup folder that overlaps an app key folder, or holds a key file, is
+  refused.
+
+### Added: MongoDB datasets (`kind = "mongodb"`)
+
+- The whole server is dumped, users included, so the archive holds their
+  password hashes. Rehearsal compares collections, indexes, users and document
+  counts with what the archive holds, and requires stored files to be complete.
+- A standalone server has no oplog: a run is not a picture of one moment. A
+  change to collections, indexes or users during a run fails it. The manifest
+  says `one_moment: false` and the run and rehearsal print it.
+- No key check for MongoDB: a sealed or encrypted value, a bare `gAAAA` token
+  included, means not restorable. Everything GenieACS stores is otherwise
+  readable in the archive, settings and device passwords included.
+- Tried with mongo 4.4 only (it needs the `mongo` shell).
+
+### From the build review
+
+- Holds: a database no dataset names, rows or size dropping, a clock that went
+  back, an unreadable manifest. Accepted only by name, with a reason and who.
+- `restorable` covers stored secrets: every text and JSON column is searched for
+  `enc:` and `sealed:v1:` values, and the app's own key check must pass.
+- `backup-restore` onto a new, empty server, with new role passwords in files.
+- `capture_before_change` for a deploy. `not_empty` is required in `[server]`.
+- Every run reports how it went to the second place, success or not; health
+  flags a failing run, little space on either side and a rehearsal's leftover.
+- Refused: tablespaces, passwords inside database objects, a root folder the
+  tool did not make.
+
+### Changed: the deploy backup step is that same capture
+
+The gzip `docker compose exec pg_dump` capture and the `pg_dump_bin` and
+`pg_dump_extra_args` parameters are removed. Files now land under
+`/var/backups/dotmac-shared/<environment>/<product>/<dataset>/`. Client mode is
+unchanged.
+
+### From the second review
+
+- `backup-restore` restores every database of a product in one run (roles once,
+  passwords last) and one alone into a server that holds others; only a database
+  that exists and is not empty is refused. `--from-offsite` restores when the
+  local runs are gone. Rehearsal takes `--from-offsite` too.
+- A held run is never called restorable or chosen by itself; `--run` names one,
+  a held one only with `--accept-held REASON`, which is written down.
+- Encrypted values are also found bare, in lists and in JSON; the app declares
+  `encrypted_columns` and any other such column is reported.
+- The second place keeps each run in its own folder, never removes the newest
+  proved run, and serves one product per key: the nightly key cannot read data;
+  restores use `<offsite setting>_RESTORE`. `--max-bytes` limits a product.
+- A run that cannot be sent no longer stops the later ones.
+- Health says "not well" before it checks, and writes its alarm rules.
+- Holds for emptied tables only in `not_empty`; "late" allows a quarter more.
+
 ## 0.4.0a2 — allocated 2026-12-09; unreleased, built once, artifact 16497413252
 
 ### Changed: every T14 guard pin is bound by E3 (E3-bind)

@@ -154,6 +154,11 @@ DISTRIBUTIONS: dict[str, Path] = {
     "dotmac-forms": (
         REPO_ROOT / "packages/dotmac-forms/src/dotmac_forms" / "migrations/versions"
     ),
+    "dotmac-support-flows": (
+        REPO_ROOT
+        / "packages/dotmac-support-flows/src/dotmac_support_flows"
+        / "migrations/versions"
+    ),
     "dotmac-workflow-runtime": (
         REPO_ROOT
         / "packages/dotmac-workflow-runtime/src/dotmac_workflow_runtime"
@@ -495,6 +500,7 @@ LINEAGE_GLOBS: dict[str, str] = {
     "dotmac-entitlement-allocation": "ea_*.py",
     "dotmac-files": "fi_*.py",
     "dotmac-forms": "fm_*.py",
+    "dotmac-support-flows": "sfl_*.py",
     "dotmac-workflow-runtime": "wr_*.py",
     "dotmac-platform-health": "ph_*.py",
     "dotmac-support-access": "sup_*.py",
@@ -577,6 +583,7 @@ TAG_PREFIXES: dict[str, str] = {
     "dotmac-entitlement-allocation": "dotmac-entitlement-allocation-v",
     "dotmac-files": "dotmac-files-v",
     "dotmac-forms": "dotmac-forms-v",
+    "dotmac-support-flows": "dotmac-support-flows-v",
     "dotmac-workflow-runtime": "dotmac-workflow-runtime-v",
     "dotmac-platform-health": "dotmac-platform-health-v",
     "dotmac-support-access": "dotmac-support-access-v",
@@ -9307,6 +9314,18 @@ RELEASED_TAGS: dict[str, tuple[str, str, dict[str, str]]] = {
         },
     ),
     # ── dotmac-projects ──
+    "dotmac-projects-v0.1.0a2": (
+        "dotmac-projects",
+        "48295058e5a0db7f0887817d17a5f7b1c823e969",
+        {
+            "pj_0001_projects.py": (
+                "0342699ea131a1128ab1b112743a56d53e3e37dd9ed4086607c31c8ad4bf19aa"
+            ),
+            "pj_0002_project_comments.py": (
+                "c6bd3b900df0398ad7fdc6b7ffd4b289511331aa4ce7941b9bf1e95e55dec5d1"
+            ),
+        },
+    ),
     "dotmac-projects-v0.1.0a1": (
         "dotmac-projects",
         "20d24703e70e4d361de2f406165df4b36cbee507",
@@ -9921,18 +9940,74 @@ GRANDFATHERED_DIVERGENCES: dict[tuple[str, str], GrandfatheredDivergence] = {
 #: example. The release lane does not wait for an open branch, which is why
 #: "released" is read from tags rather than from an intended version number.
 UNRELEASED: dict[str, frozenset[str]] = {
-    "dotmac-numbering": frozenset(),
-    # `ap_0003` shipped in a7 and is frozen. `ap_0004` pins the function
-    # search_path; still editable until `dotmac-approvals` 0.1.0a10 is tagged.
-    "dotmac-approvals": frozenset(),
+    # `nu_0003` adds the "year and month together" series setting, `nu_0004` the
+    # later formats of a used series; unpublished.
+    "dotmac-numbering": frozenset(
+        {
+            "nu_0003_join_year_month.py",
+            "nu_0004_series_formats.py",
+            "nu_0005_tenant_audit.py",
+            "nu_0006_tenant_settings.py",
+            "nu_0007_restored_for.py",
+        }
+    ),
+    # `ap_0001`..`ap_0004` are published and frozen. `ap_0005` (delegations,
+    # protected votes), `ap_0006` (processes) and `ap_0007` (authority limits)
+    # are editable until a version carrying them is tagged.
+    "dotmac-approvals": frozenset(
+        {
+            "ap_0005_delegations.py",
+            "ap_0006_processes.py",
+            "ap_0007_authority_limits.py",
+            "ap_0008_role_rights.py",
+            "ap_0009_put_aside.py",
+        }
+    ),
     # `ig_0019` adds the nullable delivery `terminal_at` retention clock.
     # `ig_0017` adds the durable PROVISION runtime tables and the SPI 1.7
     # fleet-target revision column; still editable until the protected
     # release tags the integration version that carries it.
-    "dotmac-integration": frozenset({"ig_0019_delivery_terminal_at.py"}),
+    "dotmac-integration": frozenset(
+        {
+            "ig_0019_delivery_terminal_at.py",
+            "ig_0020_sealed_inputs.py",
+            # Verifies the settings tables; unpublished.
+            "ig_0021_platform_settings.py",
+            # An organisation's connections and passwords; unpublished.
+            "ig_0022_organisation_connections.py",
+            "ig_0023_record_links.py",
+            "ig_0024_organisation_engine.py",
+            "ig_0025_flow_pause.py",
+            "ig_0026_value_checks.py",
+            "ig_0027_brought_content.py",
+            "ig_0028_outside_faults.py",
+            "ig_0029_record_telling.py",
+            "ig_0030_scheduled_telling.py",
+            "ig_0031_telling_target.py",
+            "ig_0032_telling_not_told.py",
+            "ig_0033_applied_records.py",
+            "ig_0034_source_marks.py",
+            "ig_0035_source_compared.py",
+            "ig_0036_pause_source_restored.py",
+        }
+    ),
     "dotmac-entitlement-allocation": frozenset(),
-    "dotmac-files": frozenset(),
-    "dotmac-forms": frozenset(),
+    # `fi_0003` adds file links, `fi_0004` the uploader and `fi_0005` declared
+    # uses, holds and takeover; editable until a files release tags them.
+    "dotmac-files": frozenset(
+        {
+            "fi_0003_file_links.py",
+            "fi_0004_uploader.py",
+            "fi_0005_uses_holds_takeover.py",
+            "fi_0006_platform_audit.py",
+            "fi_0007_tenant_audit.py",
+            "fi_0008_record_files.py",
+            "fi_0009_several_links.py",
+            "fi_0010_recycle_bin.py",
+        }
+    ),
+    # Forms opened to the public; unpublished.
+    "dotmac-forms": frozenset({"fm_0002_openings.py"}),
     "dotmac-workflow-runtime": frozenset(),
     # `ph_0002` snapshots each observation's freshness policy at acceptance,
     # so a later policy change cannot reclassify an unchanged observation.
@@ -9940,7 +10015,20 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-platform-health": frozenset(),
     "dotmac-support-access": frozenset(),
     "dotmac-remote-access": frozenset(),
-    "dotmac-compliance-reporting": frozenset(),
+    # `cr_0002` adds the duty calendar; unpublished.
+    "dotmac-compliance-reporting": frozenset(
+        {
+            "cr_0002_calendar.py",
+            "cr_0003_weekly_and_sent.py",
+            "cr_0004_duty_file.py",
+            "cr_0005_filing_layer_gone.py",
+            "cr_0006_sent_file_rights.py",
+            # A duty may need proof of filing; unpublished.
+            "cr_0006_proof_needed.py",
+            "cr_0007_looked_files.py",
+            "cr_0008_send_floor.py",
+        }
+    ),
     # `ao_0002` expands `ai_insights` with a typed evidence binding
     # (additive columns only, legacy `action_evidence_ref` untouched).
     # `ao_0003` gives acknowledgement attribution the identical shadowing
@@ -9955,12 +10043,54 @@ UNRELEASED: dict[str, frozenset[str]] = {
     ),
     # `pm_0007` adds append-only refund instructions and cash outcomes; still
     # editable until `dotmac-payments` 0.1.0a4 is tagged.
-    "dotmac-payments": frozenset(),
-    "dotmac-imports": frozenset(),
+    "dotmac-payments": frozenset(
+        {
+            "pm_0017_payout_books.py",
+        }
+    ),
+    # `im_0002` adds the run modes, cancelling and per-record claims; editable
+    # until an imports release tags the version that carries it.
+    # `im_0003` adds the unused headings, the original file with its checksum,
+    # the answer about the protective apostrophe, and the spreadsheet rows of a
+    # part. `im_0004` verifies the settings tables; unpublished.
+    # `im_0005` adds the choices said for a whole file, the heading row, the
+    # release of the file and the remembered matching; unpublished.
+    # `im_0006` adds saved column layouts and each row's own sheet and row.
+    "dotmac-imports": frozenset(
+        {
+            "im_0002_modes_cancel_claims.py",
+            "im_0003_run_memory.py",
+            "im_0004_tenant_settings.py",
+            "im_0005_file_choices.py",
+            "im_0006_layouts_and_places.py",
+            "im_0007_undo.py",
+            "im_0008_layout_retired.py",
+            # A take-back carried out in the worker; unpublished.
+            "im_0009_take_back_in_worker.py",
+            "im_0010_take_back_reason.py",
+        }
+    ),
     # a5's availability/transfer lineage: still editable until the
     # protected release tags it and its digest is recorded above.
-    "dotmac-inbox-operations": frozenset({"io_0004_availability_transfers.py"}),
-    "dotmac-operational-escalations": frozenset(),
+    # `io_0005` stores the escalation severity as text; editable until a tag.
+    "dotmac-inbox-operations": frozenset(
+        {
+            "io_0004_availability_transfers.py",
+            "io_0005_severity_is_text.py",
+            "io_0006_queue_members.py",
+            "io_0007_closing.py",
+        }
+    ),
+    # `oe_0002` adds the event surface (severity words as data, watchers,
+    # channel rules); still editable until the next tag.
+    "dotmac-operational-escalations": frozenset(
+        {
+            "oe_0002_event_surface.py",
+            "oe_0003_record_removal.py",
+            "oe_0004_levels.py",
+            "oe_0005_start_and_faults.py",
+        }
+    ),
     "dotmac-service-changes": frozenset(),
     # `su_0006` adds the pending_validity occurrence state.
     # `su_0004` makes a catalog_price line name and equal its published offer
@@ -9980,17 +10110,70 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # (R8 opening late items) is a15's, editable until a15 is tagged.
     # `bi_0022` (GAP-7 B1 posting projection) is a17's, editable until a17 is tagged.
     # `bi_0023` (opening guards parse large evidence once) is also a17's.
-    "dotmac-billing": frozenset(),
+    "dotmac-billing": frozenset(
+        {
+            "bi_0045_payments_for_others.py",
+            "bi_0049_payout_bookings.py",
+            "bi_0050_payment_bank_namings.py",
+        }
+    ),
     # `cl_0002` adds the per-account access hold (a3); editable until a3 is tagged.
-    "dotmac-collections": frozenset(),
+    "dotmac-collections": frozenset(
+        {
+            "cl_0005_arrangement_names.py",
+            "cl_0006_reminder_days.py",
+            "cl_0007_warning_counts.py",
+            "cl_0008_stop_promises.py",
+            "cl_0009_needs_app_restores.py",
+        }
+    ),
     "dotmac-fulfillment": frozenset(),
-    "dotmac-tax": frozenset(),
+    # The direction "withheld from us"; unpublished.
+    "dotmac-tax": frozenset(
+        {
+            "tx_0006_withheld_from_us.py",
+            "tx_0012_charged_tax_and_boxes.py",
+            "tx_0014_company_country.py",
+            "tx_0015_vat_by_total.py",
+            "tx_0016_written_at.py",
+            "tx_0017_kept_back.py",
+        }
+    ),
     "dotmac-service-catalog": frozenset(),
-    "dotmac-customers": frozenset(),
-    "dotmac-fx-policy": frozenset(),
-    "dotmac-qualification": frozenset(),
-    "dotmac-response-obligations": frozenset(),
-    "dotmac-sales": frozenset(),
+    # The verify-only revisions that prove the audit and identity effects.
+    "dotmac-customers": frozenset(
+        {
+            "cu_0002_tenant_audit.py",
+            "cu_0003_identity_admin.py",
+            "cu_0004_tenant_settings.py",
+        }
+    ),
+    "dotmac-fx-policy": frozenset({"fx_0002_tenant_settings.py"}),
+    # still editable until it is tagged.
+    "dotmac-qualification": frozenset(
+        {
+            "qu_0002_coverage.py",
+            "qu_0003_area_places.py",
+            "qu_0004_check_lock.py",
+        }
+    ),
+    # `ro_0002` is the clock rework (settings as data, rounds, snapshots, next
+    # check, the kept team and category); still editable until the next tag.
+    "dotmac-response-obligations": frozenset(
+        {"ro_0002_clock_rework.py", "ro_0003_record_removal.py"}
+    ),
+    # still editable until it is tagged.
+    "dotmac-sales": frozenset(
+        {
+            "sa_0002_sales_orders.py",
+            "sa_0003_order_payments.py",
+            "sa_0004_lead_enquiries.py",
+            "sa_0005_line_cancel.py",
+            "sa_0007_installation_line.py",
+            "sa_0034_typed_name.py",
+            "sa_0035_yes_asked_channel.py",
+        }
+    ),
     # `sap_0002` adds the source/policy version columns; still editable until
     # `dotmac-service-access-policy` 0.1.0a2 is tagged.
     "dotmac-service-access-policy": frozenset(),
@@ -9999,11 +10182,57 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # layout opt-in column; still editable until a release tags a
     # template-studio version carrying them.
     "dotmac-template-studio": frozenset(
-        {"ts_0004_html_body.py", "ts_0005_layout_slug.py"}
+        {
+            "ts_0004_html_body.py",
+            "ts_0005_layout_slug.py",
+            "ts_0006_notices.py",
+            "ts_0007_screen_messages.py",
+            "ts_0008_rule_groups.py",
+            "ts_0009_published_fixed.py",
+        }
     ),
-    "dotmac-commercial-agreements": frozenset(),
-    "dotmac-people": frozenset(),
-    "dotmac-inbox": frozenset(),
+    # still editable until it is tagged.
+    "dotmac-commercial-agreements": frozenset(
+        {"cg_0003_signed_agreements.py", "cg_0004_customer_contracts.py"}
+    ),
+    # `pe_0002` adds contracts, leave and attendance; editable until the next tag.
+    "dotmac-people": frozenset(
+        {
+            "pe_0002_staff_leave.py",
+            "pe_0003_company_calendar.py",
+            "pe_0004_planning_and_cases.py",
+            "pe_0005_notices.py",
+            "pe_0006_rota_patterns.py",
+            "pe_0007_shift_published.py",
+            "pe_0008_dates_quiet.py",
+            "pe_0009_payslip_address.py",
+            "pe_0010_lifted_suspension.py",
+            "pe_0011_case_answer.py",
+            "pe_0012_company_events.py",
+            "pe_0013_work_places.py",
+            "pe_0014_competencies.py",
+            "pe_0015_recruitment.py",
+            "pe_0016_date_runs.py",
+            "pe_0017_link_tries.py",
+            "pe_0018_leave_payouts.py",
+            "pe_0019_recruitment_offers.py",
+            "pe_0020_job_roles.py",
+            "pe_0021_recruitment_page.py",
+            "pe_0023_ending_marks.py",
+            "pe_0024_correction_times.py",
+            "pe_0025_suspension_hold.py",
+            "pe_0030_decision_withdrawn.py",
+            "pe_0031_return_day.py",
+            "pe_0032_grievances.py",
+            "pe_0033_work_mailbox.py",
+            "pe_0034_standing.py",
+            "pe_0035_employee_active.py",
+        }
+    ),
+    # `ib_0004`: customer, priority and channels; unpublished.
+    "dotmac-inbox": frozenset(
+        {"ib_0004_customer_and_channels.py", "ib_0005_replies_and_files.py"}
+    ),
     # `0032_communication_dispatches` (dispatch identity, K-3) and
     # `0033_receipts_append_only` (K-6) and `0034_receipts_platform_ro` remain
     # editable until a verified published tag carries them and their digests
@@ -10015,38 +10244,258 @@ UNRELEASED: dict[str, frozenset[str]] = {
     # `0037_definer_search_path_pg_temp` (temp-schema hardening of every kernel
     # SECURITY DEFINER path and `app_current_tenant_id()`, kernel a112) is
     # editable until a verified published tag carries it.
-    "dotmac-kernel": frozenset(),
-    "dotmac-accounting": frozenset(),
+    # `0038_outbox_relay_process` (a reclaimed lease counts as an attempt) is
+    # editable until a verified published tag carries it.
+    # `0039_role_rights` likewise.
+    # `0043_record_removal` (the one way a binned record is deleted) likewise.
+    # `0042_app_key_check` (the application key check table) likewise; it
+    # follows 0043.
+    "dotmac-kernel": frozenset(
+        {
+            "20261222_0038_outbox_relay_process.py",
+            "20261222_0039_role_rights.py",
+            "20261222_0042_app_key_check.py",
+            "20261222_0043_record_removal.py",
+            # The platform's typed claim; not yet in a published kernel.
+            "20261223_0045_platform_typed_claim.py",
+            # Secret settings hidden from a read-only login; unpublished.
+            "20261225_0048_secret_setting_rows.py",
+            # Nobody creates in schema public because everyone may; unpublished.
+            "20261226_0049_public_schema_create.py",
+            # The road's trigger function; unpublished.
+            "20261226_0052_road_only.py",
+            # The unfinished-save function; not yet in a published kernel.
+            "20261226_0053_settle_save_mark.py",
+            # Sessions, one-time links, holds and the second step; unpublished.
+            "20261226_0054_sessions.py",
+            "20261226_0055_second_step.py",
+            # Half-finished step pages; unpublished.
+            "20261226_0057_page_drafts.py",
+            # When a message's one-time link stops working; unpublished.
+            "20261226_0058_message_secret.py",
+            "20261226_0059_booking_orders.py",
+            # Company calendars and days off; unpublished.
+            "20261226_0060_company_calendar.py",
+            # A finished message keeps its text, not its link; unpublished.
+            "20261226_0061_link_sent.py",
+            # Retired roles; unpublished.
+            "20261226_0062_role_retired.py",
+            # Links to one record without an account; unpublished.
+            "20261226_0063_access_links.py",
+            # Region, the list; unpublished.
+            "20261227_0064_regions.py",
+            # Wrong tries of a code to an address; unpublished.
+            "20261226_0065_address_codes.py",
+            # Which role has which right; unpublished.
+            "20261227_0067_role_rights.py",
+            # The region a place is in; unpublished.
+            "20261227_0066_place_region.py",
+            # A step a job could not take; unpublished.
+            "20261227_0068_missing_notes.py",
+            "20261227_0069_grant_history.py",
+            # Where a signed-in device takes push messages; unpublished.
+            "20261227_0071_push_addresses.py",
+            # Reading a record's history by kind and time; unpublished.
+            "20261227_0072_audit_record_time.py",
+            "20261227_0074_hold_own_only.py",
+            # The day a company calendar was retired; unpublished.
+            "20261227_0073_calendar_retired.py",
+            "20261227_0070_module_guard_definer.py",
+            "20261227_0076_staff_outside_sign_in.py",
+            # The application a connection key is for; unpublished.
+            "20261227_0077_key_for_application.py",
+            # A customers' portal in use stays open; unpublished.
+            "20261227_0078_customer_portal_kept.py",
+            # What a load from a file queued; unpublished.
+            "20261227_0079_outbox_from_a_file.py",
+            # When a database was put back; unpublished.
+            "20261228_0080_app_restores.py",
+            # The first administrator's link, by the server's command; unpublished.
+            "20261229_0081_platform_first_link.py",
+        }
+    ),
+    # What the ticket wiring could not send; unpublished.
+    "dotmac-support-flows": frozenset({"sfl_0001_faults.py"}),
+    # `ac_0006` verifies the settings tables, `ac_0007` adds the ledger's
+    # definitions and guards, `ac_0008` ends the posting intake; unpublished.
+    "dotmac-accounting": frozenset(
+        {
+            "ac_0006_tenant_settings.py",
+            "ac_0007_ledger_definitions.py",
+            "ac_0008_intake_ends.py",
+            "ac_0009_opening_year_currency.py",
+            "ac_0010_money_checks.py",
+            "ac_0011_unsettled_payments.py",
+            "ac_0012_followed_dimensions.py",
+            "ac_0013_statement_layouts.py",
+            "ac_0014_budgets.py",
+            "ac_0015_statement_packs.py",
+            "ac_0023_total_vat.py",
+            "ac_0024_total_words.py",
+        }
+    ),
     "dotmac-analytics": frozenset(),
     "dotmac-application-directory": frozenset(),
-    "dotmac-assets": frozenset(),
-    "dotmac-banking": frozenset(),
-    "dotmac-brand-profiles": frozenset({"bp_0002_tagline.py"}),
-    "dotmac-campaigns": frozenset(),
+    # Books and vehicles, and the disposal reason's own name; unpublished.
+    "dotmac-assets": frozenset(
+        {
+            "as_0002_books_vehicles.py",
+            "as_0004_disposal_reason.py",
+            "as_0005_vehicle_fuel.py",
+            "as_0006_another_price.py",
+            # A run without books names no accounts; unpublished.
+            "as_0007_run_without_books.py",
+            # The cost as booked, kept beside the revalued one; unpublished.
+            "as_0008_booked_cost.py",
+        }
+    ),
+    # `bk_0002` refuses negative match weights; editable until the next tag.
+    "dotmac-banking": frozenset(
+        {
+            "bk_0010_customer_accounts.py",
+            # A card account holds what is owed; unpublished.
+            "bk_0011_card_accounts.py",
+            "bk_0012_confirmed_accounts.py",
+            "bk_0015_compared_until.py",
+            "bk_0002_weight_floor.py",
+            "bk_0003_payees.py",
+            "bk_0004_money_road.py",
+            "bk_0005_numbers_and_left_overs.py",
+            "bk_0006_bank_files.py",
+            "bk_0007_private_accounts.py",
+        }
+    ),
+    "dotmac-brand-profiles": frozenset(
+        {"bp_0002_tagline.py", "bp_0003_brand_versions.py"}
+    ),
+    # still editable until it is tagged.
+    "dotmac-campaigns": frozenset(
+        {"ca_0004_empty_until_planned.py", "ca_0006_sender.py"}
+    ),
     "dotmac-content": frozenset(),
-    "dotmac-documents": frozenset(),
+    "dotmac-documents": frozenset({"do_0002_library_retired.py"}),
     # `dt_0004` pins the lookup path of the six timer functions; editable until
     # `dotmac-durable-timers` 0.1.0a4 is tagged. dt_0001..dt_0003 stay frozen by
-    # the 0.1.0a3 entry.
-    "dotmac-durable-timers": frozenset(),
-    # `ex_0002` adds the claim liability lifecycle; editable until
-    # `dotmac-expenses` 0.1.0a2 is tagged.
-    "dotmac-expenses": frozenset(),
-    "dotmac-fiber-plant": frozenset(),
+    # the 0.1.0a3 entry. `dt_0005` adds the task tables; editable until the
+    # release that carries it is tagged.
+    "dotmac-durable-timers": frozenset(
+        {
+            "dt_0005_tasks.py",
+            "dt_0006_task_retry_at.py",
+            "dt_0007_job_schedule.py",
+            # The platform's runs; unpublished.
+            "dt_0008_platform_runs.py",
+            # The on_failed columns of a run; unpublished.
+            "dt_0009_task_failed_signal.py",
+            "dt_0010_requester_audience.py",
+            # A task a load from a file queued; unpublished.
+            "dt_0011_task_from_a_file.py",
+        }
+    ),
+    # `ex_0003` records the approval run of a claim; editable until the
+    # release that carries it is tagged.
+    "dotmac-expenses": frozenset(
+        {
+            "ex_0003_claim_approval_run.py",
+            "ex_0004_request_approval_run.py",
+            # Category accounts, cash advances and payee accounts; unpublished.
+            "ex_0005_advances_and_payees.py",
+            # A claim line's visit and project; unpublished.
+            "ex_0006_claim_line_work.py",
+            # A draft claim without a line; unpublished.
+            "ex_0007_draft_without_line.py",
+            "ex_0008_line_names.py",
+            # Expense requests taken out; unpublished.
+            "ex_0009_no_requests.py",
+            # A rule names a role; kept rates; refuse or warn per category;
+            # the secondary approver added to a kept process. Unpublished.
+            "ex_0010_rule_names_a_role.py",
+            "ex_0011_kept_rates.py",
+            "ex_0012_category_beyond.py",
+            "ex_0013_secondary_step.py",
+            "ex_0014_category_tax.py",
+            "ex_0015_company_cards.py",
+            "ex_0016_card_follow_ups.py",
+            "ex_0017_card_links.py",
+            "ex_0018_part_refunds.py",
+            "ex_0019_refund_parts.py",
+            # A submitted claim may come back to a draft. Unpublished.
+            "ex_0020_claim_returned.py",
+        }
+    ),
+    "dotmac-fiber-plant": frozenset(
+        {
+            "fp_0002_splitter_ports.py",
+            "fp_0003_retired.py",
+            "fp_0004_strand_names.py",
+            "fp_0005_traces_and_changes.py",
+            "fp_0006_point_capacity.py",
+            "fp_0007_port_use.py",
+            "fp_0008_designs_tests.py",
+            "fp_0009_design_for.py",
+        }
+    ),
     "dotmac-finance": frozenset(),
-    "dotmac-inventory": frozenset(),
+    # `iv_0002` replaces the reservation reference constraint with the live
+    # rule and adds who ended one; unpublished.
+    "dotmac-inventory": frozenset({"iv_0002_reservation_live_rule.py"}),
     # `ip_0002_extracted` is the additive 0.2.0a1 extraction revision (refuses
     # to run over any 0.1 template row). Still editable: no released tag
     # carries it yet; `ip_0001_ipam.py` stays byte-frozen by the 0.1.0a1 entry.
-    "dotmac-ipam": frozenset(),
-    "dotmac-licensing": frozenset(),
+    "dotmac-ipam": frozenset({"ip_0006_differences.py"}),
+    "dotmac-licensing": frozenset(
+        {"li_0002_licence_requests.py", "li_0003_installation_line.py"}
+    ),
     "dotmac-media-observations": frozenset(),
-    "dotmac-network-access": frozenset(),
-    "dotmac-network-assurance": frozenset(),
-    "dotmac-network-control": frozenset(),
-    "dotmac-network-inventory": frozenset(),
-    "dotmac-network-observability": frozenset(),
-    "dotmac-network-topology": frozenset(),
+    "dotmac-network-access": frozenset(
+        {
+            "nac_0002_logins.py",
+        }
+    ),
+    "dotmac-network-assurance": frozenset(
+        {"na_0002_outage_facts.py", "na_0003_unknown_behind.py"}
+    ),
+    "dotmac-network-control": frozenset(
+        {
+            "nc_0002_wanted_state.py",
+            "nc_0003_device_restarts.py",
+            "nc_0004_configurations.py",
+            "nc_0005_sign_in_sending.py",
+            "nc_0006_device_checks.py",
+            "nc_0007_olt_writing.py",
+            "nc_0008_home_devices.py",
+            "nc_0009_firmware_profiles.py",
+            "nc_0010_device_presets.py",
+            "nc_0011_shut_again.py",
+            "nc_0012_closing_place.py",
+            "nc_0013_message_page.py",
+            "nc_0014_sign_ins.py",
+            "nc_0015_moved_from.py",
+        }
+    ),
+    "dotmac-network-inventory": frozenset(
+        {
+            "ni_0002_site_position.py",
+            "ni_0003_retired.py",
+        }
+    ),
+    "dotmac-network-observability": frozenset(
+        {
+            "no_0002_monitoring.py",
+            "no_0006_never_answered.py",
+            "no_0003_alarm_under.py",
+            "no_0004_alarm_telling.py",
+            "no_0005_availability_periods.py",
+            "no_0007_reading_removal.py",
+        }
+    ),
+    "dotmac-network-topology": frozenset(
+        {
+            "nt_0002_suggested_feeder.py",
+            "nt_0003_link_ports.py",
+            "nt_0004_path_retired.py",
+        }
+    ),
     "dotmac-party": frozenset(),
     # `pa_0007` stamps the optional separation-of-duties policy on each supplier
     # payment (D-9); still editable until `dotmac-payables` 0.1.0a7 is tagged.
@@ -10054,36 +10503,167 @@ UNRELEASED: dict[str, frozenset[str]] = {
     "dotmac-payables": frozenset(),
     # `py_0004` adds audited liability adjustments; editable until
     # `dotmac-payroll` 0.1.0a6 is tagged.
-    "dotmac-payroll": frozenset(),
-    "dotmac-pon-access": frozenset(),
+    # `py_0005` adds payslips, loans, rates and accounts; editable until the next tag.
+    "dotmac-payroll": frozenset({"py_0005_payslips_loans.py"}),
+    "dotmac-pon-access": frozenset(
+        {
+            "pn_0002_customer_device_kinds.py",
+            "pn_0003_device_came_from.py",
+            "pn_0004_found_onts.py",
+            "pn_0005_retired.py",
+            "pn_0006_service_ended.py",
+            "pn_0007_service_kept.py",
+            "pn_0008_fibre_end.py",
+        }
+    ),
     # `po_0002` adds neutral observation retention holds; still editable until
     # `dotmac-positioning` 0.2.0a2 is tagged.
-    "dotmac-positioning": frozenset({"po_0002_observation_holds.py"}),
-    "dotmac-procurement": frozenset(),
-    # `pj_0002` adds project comments; still editable until `dotmac-projects`
-    # 0.1.0a2 is tagged. `pj_0001` stays byte-frozen by the 0.1.0a1 entry.
-    "dotmac-projects": frozenset({"pj_0002_project_comments.py"}),
+    "dotmac-positioning": frozenset(
+        {
+            "po_0002_observation_holds.py",
+            "po_0003_hold_releases.py",
+            "po_0004_unit_device_name.py",
+        }
+    ),
+    "dotmac-procurement": frozenset({"pc_0003_vendor_work.py"}),
+    # `pj_0003`: the defined records; unpublished.
+    "dotmac-projects": frozenset(
+        {
+            "pj_0003_definitions.py",
+            "pj_0005_task_about.py",
+            "pj_0006_task_sent_back.py",
+            "pj_0007_task_progress.py",
+            "pj_0008_billed_time.py",
+            "pj_0009_customer_view.py",
+            "pj_0010_member_left.py",
+            "pj_0011_project_flow.py",
+            "pj_0004_types_time_milestones.py",
+            "pj_0004_steps.py",
+        }
+    ),
     "dotmac-publishing": frozenset(),
-    "dotmac-records": frozenset(),
+    # `re_0002` adds the recycle bin tables; editable until a version is tagged.
+    "dotmac-records": frozenset({"re_0002_recycle_bin.py", "re_0003_hold_guard.py"}),
     # `rf_0002` adds the opaque service-location ref; still editable until
     # `dotmac-referrals` 0.1.0a2 is tagged.
-    "dotmac-referrals": frozenset({"rf_0002_service_location_ref.py"}),
+    "dotmac-referrals": frozenset(
+        {"rf_0002_service_location_ref.py", "rf_0003_statuses_and_reason.py"}
+    ),
     "dotmac-release-catalog": frozenset(),
-    "dotmac-reseller-management": frozenset(),
+    # still editable until it is tagged.
+    "dotmac-reseller-management": frozenset(
+        {
+            "rm_0002_requests_and_ending.py",
+            "rm_0003_request_answer.py",
+            "rm_0004_sees_leads.py",
+            "rm_0005_role_rights.py",
+            "rm_0006_request_ended.py",
+        }
+    ),
     # `so_0002` adds the opaque service-location ref; still editable until
     # `dotmac-service-orders` 0.1.0a2 is tagged.
     "dotmac-service-orders": frozenset({"so_0002_service_location_ref.py"}),
     "dotmac-sites": frozenset(),
-    "dotmac-surveys": frozenset(),
-    "dotmac-web-analytics": frozenset(),
-    "dotmac-work-orders": frozenset(),
-    "dotmac-ticketing": frozenset(),
-    "dotmac-deployment-control": frozenset(),
-    "dotmac-learning": frozenset(),
+    # `sv_0002` adds ratings (invitation subject and cycle, rating settings);
+    # still editable until the next `dotmac-surveys` tag.
+    "dotmac-surveys": frozenset(
+        {
+            "sv_0002_ratings.py",
+            "sv_0003_record_removal.py",
+            "sv_0004_sealed_link.py",
+            "sv_0005_kinds.py",
+        }
+    ),
+    # `wa_0002` names the session digest column; editable until the next tag.
+    "dotmac-web-analytics": frozenset({"wa_0002_session_digest.py"}),
+    # `wo_0002`: visits; unpublished.
+    "dotmac-work-orders": frozenset(
+        {"wo_0002_visits.py", "wo_0003_project_and_steps.py"}
+    ),
+    # `tk_0002` adds the ticket core; `tk_0003` only verifies the ledger effect;
+    # `tk_0006` to `tk_0010` are T0 (categories, reasons and settings, people,
+    # links and relations, mentions, confirmations). All editable until 0.1.0a5
+    # is tagged. `tk_0004` and `tk_0005` were removed unpublished; their numbers
+    # are retired.
+    "dotmac-ticketing": frozenset(
+        {
+            "tk_0016_record_removal.py",
+            "tk_0002_ticket_core.py",
+            "tk_0003_idempotency_ledger.py",
+            "tk_0006_categories.py",
+            "tk_0007_reasons_settings.py",
+            "tk_0008_people_links_relations.py",
+            "tk_0009_conversation.py",
+            "tk_0010_confirmations.py",
+            "tk_0011_close_count.py",
+            "tk_0012_quiet_numbers_settled.py",
+            "tk_0013_settled_never_deleted.py",
+            "tk_0014_priority_team_source.py",
+            "tk_0015_recycle_bin.py",
+            # Since when a ticket waits for an answer; unpublished.
+            "tk_0022_unanswered_since.py",
+            # Complaint classes; unpublished.
+            "tk_0023_complaint_classes.py",
+            "tk_0024_portal_reports.py",
+            "tk_0025_regulator_facts.py",
+            "tk_0026_facts.py",
+            "tk_0027_category_hours.py",
+        }
+    ),
+    # `dc_0002`..`dc_0016` were published by `dotmac_deployment_control` while
+    # it owned the name, so this repository holds no tag to record them under.
+    # They are NOT editable: `test_deployment_control_module.py` pins each to
+    # the source's blob id. `dc_0017` and
+    # `dc_0018` and `dc_0019` are new here and unreleased.
+    "dotmac-deployment-control": frozenset(
+        {
+            "dc_0002_canonical_plan_digest.py",
+            "dc_0003_execution_plan_binding.py",
+            "dc_0004_authorized_image_set.py",
+            "dc_0005_portable_authorization.py",
+            "dc_0006_observation_key_identity.py",
+            "dc_0007_signed_dispatch_envelope.py",
+            "dc_0008_recovery_grants.py",
+            "dc_0009_prestate_discriminator.py",
+            "dc_0010_attempt_settlements.py",
+            "dc_0011_attestation_registry.py",
+            "dc_0012_rehearsal_lifecycle.py",
+            "dc_0013_host_admission.py",
+            "dc_0014_rehearsal_issuer_ledger.py",
+            "dc_0015_plan_purpose.py",
+            "dc_0016_controller_key_nonreuse.py",
+            "dc_0017_servers_deployments.py",
+            "dc_0018_server_enrolments.py",
+            "dc_0019_signed_orders.py",
+        }
+    ),
+    "dotmac-learning": frozenset(
+        {
+            "lr_0013_session_attendance.py",
+            "lr_0014_announcement_withdrawn.py",
+            "lr_0015_attendance_completes.py",
+            "lr_0016_activity_retired.py",
+        }
+    ),
     # `mf_0003` adds the nullable JSON list of discharge references (C2b);
     # still editable until `dotmac-money-flows` 0.1.0a3 is tagged.
-    "dotmac-money-flows": frozenset(),
+    "dotmac-money-flows": frozenset(
+        {
+            "mf_0011_service_stop_marks.py",
+        }
+    ),
 }
+
+
+#: Packages taken out of the tree for good, with the reason. Their tags, digests
+#: and lineage stay recorded here and their names stay reserved; only the files
+#: may be absent. Nothing is dropped from a database. A package is named here by
+#: the change that removes it, never before.
+RETIRED: dict[str, str] = {}
+
+
+def _gone(distribution: str) -> bool:
+    return distribution in RETIRED and not DISTRIBUTIONS[distribution].exists()
 
 
 def _digest(path: Path) -> str:
@@ -10187,6 +10767,8 @@ def test_the_map_records_something_to_check() -> None:
 def test_no_released_migration_has_been_edited(distribution: str) -> None:
     """The guard itself. Adopters ran these bytes; the tree must still hold
     them, or a repair was made in place instead of in a new revision."""
+    if _gone(distribution):
+        return
     problems = _drift(DISTRIBUTIONS[distribution], distribution)
     assert not problems, (
         f"{distribution}: released migrations were modified:\n" + "\n".join(problems)
@@ -10226,6 +10808,529 @@ def test_two_tags_agree_unless_the_divergence_is_exactly_grandfathered() -> None
 #: Where a grandfathered divergence is written up for a human, keyed by
 #: distribution. A digest census proves WHAT diverged; only prose says what the
 #: two byte sets each meant, what was measured, and what is still owed.
+# Added on the Starter line and carried by no tagged version: free to change until
+# a release records them under its tag.
+for _distribution, _files in {
+    "dotmac-ai-operations": ("ao_0004_questions.py",),
+    "dotmac-assets": (
+        "as_0002_books_vehicles.py",
+        "as_0003_valuations.py",
+        "as_0004_disposal_reason.py",
+        "as_0005_vehicle_fuel.py",
+    ),
+    "dotmac-billing": (
+        "bi_0035_pay_back.py",
+        "bi_0034_funding_holds.py",
+        "bi_0036_invoice_drafts.py",
+        "bi_0037_bounced_money.py",
+        "bi_0038_credit_waits.py",
+        "bi_0039_approval_asks.py",
+        "bi_0040_account_closing.py",
+        "bi_0041_account_holder.py",
+        "bi_0043_account_holder_change.py",
+        "bi_0044_paid_time_waits.py",
+        "bi_0046_asset_sale_lines.py",
+        "bi_0047_account_gifts.py",
+        "bi_0048_draft_withdrawn.py",
+        "bi_0049_goodwill_holds.py",
+        "bi_0050_made_from_record.py",
+        "bi_0033_payment_payer.py",
+        "bi_0031_control_figures.py",
+        "bi_0032_credit_ticket.py",
+        "bi_0028_payment_days.py",
+        "bi_0029_another_payment.py",
+        "bi_0030_credited_line.py",
+        "bi_0024_prepaid_closed.py",
+        "bi_0025_paid_time.py",
+        "bi_0026_booking_day.py",
+        "bi_0027_daily_totals.py",
+    ),
+    "dotmac-campaigns": (
+        "ca_0005_repeating.py",
+        "ca_0006_sender.py",
+        "ca_0007_person_dates.py",
+        "ca_0008_marketing.py",
+        "ca_0009_connection.py",
+        "ca_0010_approval.py",
+        "ca_0011_approved_words.py",
+        "ca_0012_link_page.py",
+        "ca_0013_news_signups.py",
+    ),
+    "dotmac-content": ("ct_0002_posts.py", "ct_0003_approval.py"),
+    "dotmac-publishing": ("pb_0002_title.py",),
+    "dotmac-collections": (
+        "cl_0004_chasing.py",
+        "cl_0003_settlement_reversals.py",
+    ),
+    "dotmac-customers": (
+        "cu_0013_legal_public.py",
+        "cu_0005_party_contacts_addresses.py",
+        "cu_0006_closed_on.py",
+        "cu_0007_legal_pages.py",
+        "cu_0008_portal_roles.py",
+        "cu_0009_came_by_accepted_by.py",
+        "cu_0010_retention.py",
+        "cu_0011_customer_risks.py",
+        "cu_0012_offline.py",
+        "cu_0015_pays_for.py",
+        "cu_0016_place_changes.py",
+        "cu_0017_name_change.py",
+        "cu_0018_place_rough.py",
+    ),
+    "dotmac-fiber-plant": (
+        "fp_0002_splitter_ports.py",
+        "fp_0004_strand_names.py",
+        "fp_0005_traces_and_changes.py",
+        "fp_0009_design_for.py",
+    ),
+    "dotmac-files": (
+        "fi_0011_marked_for.py",
+        "fi_0012_file_places.py",
+        "fi_0013_checked.py",
+    ),
+    "dotmac-ipam": ("ip_0005_held_until.py",),
+    "dotmac-inventory": (
+        "iv_0006_returned_pieces.py",
+        "iv_0007_who_asked.py",
+        "iv_0005_levels_requests.py",
+        "iv_0003_item_categories.py",
+        "iv_0004_stock_movements.py",
+    ),
+    "dotmac-kernel": ("20261226_0050_places.py", "20261226_0051_module_states.py"),
+    "dotmac-network-access": (
+        "nac_0002_logins.py",
+        "nac_0003_off_cause.py",
+        "nac_0004_session_identity.py",
+        "nac_0005_login_moves.py",
+        "nac_0006_nas_retired.py",
+        "nac_0007_refused_sign_ins.py",
+        "nac_0008_reports_of_no_session.py",
+        "nac_0009_one_counting_connection.py",
+        "nac_0010_report_withheld.py",
+        "nac_0011_counting_at_upgrade.py",
+    ),
+    "dotmac-network-control": (
+        "nc_0003_device_restarts.py",
+        "nc_0004_configurations.py",
+        "nc_0005_sign_in_sending.py",
+        "nc_0006_device_checks.py",
+        "nc_0007_olt_writing.py",
+        "nc_0008_home_devices.py",
+        "nc_0009_firmware_profiles.py",
+        "nc_0010_device_presets.py",
+        "nc_0011_shut_again.py",
+        "nc_0012_closing_place.py",
+        "nc_0013_message_page.py",
+        "nc_0014_sign_ins.py",
+        "nc_0015_moved_from.py",
+        "nc_0002_wanted_state.py",
+    ),
+    "dotmac-network-inventory": ("ni_0002_site_position.py",),
+    "dotmac-party": (
+        "pt_0002_identity_company_contacts.py",
+        "pt_0003_died_on.py",
+        "pt_0004_identity_captures.py",
+        "pt_0005_merge_moved_rows.py",
+        "pt_0006_address_asks.py",
+    ),
+    "dotmac-payables": (
+        "pa_0010_supplier_credits.py",
+        "pa_0011_asset_lines.py",
+        "pa_0012_picked_sources.py",
+        "pa_0009_supplier_terms.py",
+        "pa_0008_bills_advances.py",
+    ),
+    "dotmac-payments": (
+        "pm_0012_ask_payer.py",
+        "pm_0009_references.py",
+        "pm_0011_reference_booking.py",
+        "pm_0013_service_types.py",
+        "pm_0014_reference_expired.py",
+        "pm_0015_not_there.py",
+        "pm_0016_payment_choices.py",
+        "pm_0017_reference_connection.py",
+        "pm_0018_account_mark.py",
+        "pm_0019_report_connection.py",
+        "pm_0020_slip_says.py",
+        "pm_0021_provider_returns.py",
+        "pm_0022_one_merchant_account.py",
+        "pm_0013_purpose_form.py",
+        "pm_0008_provider_payouts.py",
+        "pm_0009_provider_reports.py",
+        "pm_0010_payment_asks.py",
+    ),
+    "dotmac-pon-access": (
+        "pn_0003_device_came_from.py",
+        "pn_0004_found_onts.py",
+        "pn_0002_customer_device_kinds.py",
+    ),
+    "dotmac-procurement": (
+        "pc_0003_asset_lines.py",
+        "pc_0004_named_sources.py",
+        "pc_0002_goods_receipts.py",
+    ),
+    "dotmac-sales": (
+        "sa_0008_lead_follow_up.py",
+        "sa_0003_order_payments.py",
+        "sa_0004_lead_enquiries.py",
+        "sa_0006_discount_periods.py",
+        "sa_0007_line_end_day.py",
+        "sa_0007_installation_line.py",
+        "sa_0008_lead_follow_up.py",
+        "sa_0009_lead_sources.py",
+        "sa_0010_lead_address.py",
+        "sa_0010_role_rights.py",
+        "sa_0011_served_told.py",
+        "sa_0012_enquiry_origin.py",
+        "sa_0013_lead_moments.py",
+        "sa_0014_order_waits.py",
+        "sa_0015_order_held.py",
+        "sa_0016_order_fulfilled.py",
+        "sa_0017_lead_forms.py",
+        "sa_0018_measured_facts.py",
+        "sa_0019_open_quote.py",
+        "sa_0020_asked_amount.py",
+        "sa_0021_pay_link_unsent.py",
+        "sa_0022_yes_asked.py",
+        "sa_0023_order_tax_agreed.py",
+        "sa_0025_tax_waits.py",
+        "sa_0026_cancelled_before_service.py",
+        "sa_0027_yes_waiting.py",
+        "sa_0028_heard_of_us.py",
+        "sa_0029_public_source.py",
+        "sa_0030_heard_filled.py",
+        "sa_0031_portal_enquiry.py",
+    ),
+    "dotmac-service-access-policy": (
+        "sap_0003_plan_policy_link.py",
+        "sap_0004_causes_one_writer.py",
+    ),
+    "dotmac-services": (
+        "se_0002_services_and_causes.py",
+        "se_0003_outage_words.py",
+        "se_0004_former_holders.py",
+        "se_0005_put_back.py",
+        "se_0006_stop_by_hand.py",
+        "se_0007_checked_off.py",
+        "se_0008_stop_why.py",
+        "se_0009_acceptance.py",
+    ),
+    "dotmac-subscriptions": (
+        "su_0007_subscription_record.py",
+        "su_0008_discounts_paid_days.py",
+        "su_0009_movements.py",
+        "su_0010_bounce_and_asked_again.py",
+        "su_0011_agreed_last_day.py",
+        "su_0012_upgrade_taken_back.py",
+        "su_0013_charged_elsewhere.py",
+        "su_0014_handovers.py",
+        "su_0015_carried_in.py",
+        "su_0016_end_told_key.py",
+        "su_0017_coverage_check.py",
+        "su_0018_nothing_more.py",
+    ),
+    "dotmac-surveys": ("sv_0006_send_when.py", "sv_0007_shared_questionnaire.py"),
+    "dotmac-ticketing": (
+        "tk_0017_tenant_settings.py",
+        "tk_0018_customer_and_status.py",
+        "tk_0019_about.py",
+        "tk_0020_customer_text.py",
+        "tk_0021_requester_priority.py",
+    ),
+    "dotmac-workflow-runtime": (
+        "wr_0002_automations.py",
+        "wr_0003_rule_versions.py",
+        "wr_0004_ready_sets.py",
+        "wr_0005_put_away.py",
+    ),
+    "dotmac-tax": (
+        "tx_0012_charged_tax_and_boxes.py",
+        "tx_0013_customer_treatments.py",
+        "tx_0007_filing_periods.py",
+        "tx_0008_payments.py",
+        "tx_0009_return_evidence.py",
+        "tx_0010_road_payments.py",
+        "tx_0011_fiscal_positions.py",
+        "tx_0007_category_codes.py",
+    ),
+    "dotmac-brand-profiles": (
+        "bp_0004_tax_number.py",
+        "bp_0005_brand_draft.py",
+    ),
+    "dotmac-banking": (
+        "bk_0008_same_line.py",
+        "bk_0009_road_triggers.py",
+        "bk_0008_shown_on_invoices.py",
+    ),
+    "dotmac-money-flows": (
+        "mf_0010_bank_receipts.py",
+        "mf_0012_arrangement_portal.py",
+        "mf_0008_pay_back.py",
+        "mf_0009_pay_back_bounce.py",
+        "mf_0007_paid_waiting.py",
+        "mf_0004_invoice_setup.py",
+        "mf_0005_money_waiting.py",
+        # The charging switch; unpublished.
+        "mf_0006_charging_switch.py",
+        "mf_0011_service_stop_marks.py",
+        "mf_0015_goodwill_on_charge.py",
+        "mf_0016_waiting_account_link.py",
+        "mf_0017_goodwill_kept.py",
+        "mf_0018_switch_database_mark.py",
+        "mf_0019_switch_without_warning.py",
+        "mf_0020_waiting_row_rises.py",
+    ),
+    "dotmac-remote-access": (
+        "ra_0002_bounded_words.py",
+        "ra_0003_confirmed_states.py",
+        "ra_0004_why_not_shut.py",
+    ),
+    "dotmac-service-changes": (
+        "sch_0002_requests_with_a_price.py",
+        "sch_0003_role_rights.py",
+        "sch_0003_typed_moves.py",
+        "sch_0004_add_on_requests.py",
+        "sch_0005_move_coverage.py",
+    ),
+    "dotmac-network-observability": (
+        "no_0002_monitoring.py",
+        "no_0003_alarm_under.py",
+    ),
+    "dotmac-inbox": (
+        "ib_0006_web_chat.py",
+        "ib_0007_advert_ref.py",
+        "ib_0008_conversation_moves.py",
+        "ib_0009_outcome.py",
+        "ib_0010_saved_steps.py",
+        "ib_0011_facts.py",
+        "ib_0012_stars.py",
+    ),
+    "dotmac-accounting": (
+        "ac_0016_control_figures.py",
+        "ac_0016_journal_repeats.py",
+        "ac_0017_month_left_open.py",
+        "ac_0018_month_signatures.py",
+        "ac_0019_percentage_lines.py",
+        "ac_0020_budget_approvals.py",
+        "ac_0021_month_checks_asked.py",
+    ),
+    "dotmac-payroll": (
+        "py_0009_paid_outside_bank.py",
+        "py_0010_leave_paid.py",
+        "py_0011_own_loans.py",
+        "py_0012_run_checked.py",
+        "py_0013_month_figures.py",
+        "py_0014_write_offs_undone.py",
+        "py_0015_payslip_terms.py",
+        "py_0016_pay_differences.py",
+        "py_0017_pay_take_backs.py",
+        "py_0018_pay_corrections_done.py",
+        "py_0019_paid_by_hand.py",
+        "py_0020_paid_by_hand_back.py",
+        "py_0021_told_by_hand.py",
+        "py_0006_payments.py",
+        "py_0007_loan_created.py",
+        "py_0008_road_payments.py",
+    ),
+    "dotmac-fx-policy": (
+        "fx_0003_who_recorded.py",
+        "fx_0004_books_source_kept.py",
+    ),
+    "dotmac-people": ("pe_0006_rota_patterns.py",),
+    "dotmac-records": (
+        "re_0005_own_fields.py",
+        "re_0007_company_needs.py",
+        "re_0006_mentions.py",
+        "re_0006_mentions.py",
+        "re_0007_company_needs.py",
+        "re_0004_comments.py",
+        "re_0008_list_retired.py",
+        "re_0009_hold_guard_all.py",
+    ),
+    "dotmac-work-orders": (
+        "wo_0004_signoff.py",
+        "wo_0005_held.py",
+        "wo_0006_first_agreed.py",
+        "wo_0007_day.py",
+        "wo_0008_material_back.py",
+        "wo_0009_visit_payee.py",
+        "wo_0010_visit_payee_key.py",
+    ),
+    "dotmac-compliance-reporting": ("cr_0003_weekly_and_sent.py",),
+    "dotmac-commercial-agreements": ("cg_0005_contract_wordings.py",),
+}.items():
+    UNRELEASED[_distribution] = UNRELEASED.get(_distribution, frozenset()) | set(_files)
+
+# Joined with the people pieces and the fourth money join; unpublished.
+for _distribution, _file in (
+    ("dotmac-banking", "bk_0013_claim_note.py"),
+    ("dotmac-banking", "bk_0014_turned_down.py"),
+    ("dotmac-forms", "fm_0003_form_retired.py"),
+    ("dotmac-forms", "fm_0004_agreed_channels.py"),
+    ("dotmac-fx-policy", "fx_0005_rate_type_retired.py"),
+    ("dotmac-kernel", "20261227_0075_history_seals.py"),
+    ("dotmac-money-flows", "mf_0014_bank_part_order.py"),
+    ("dotmac-people", "pe_0022_number_changes.py"),
+    ("dotmac-projects", "pj_0010_member_left.py"),
+    ("dotmac-sales", "sa_0033_order_account.py"),
+    ("dotmac-web-analytics", "wa_0003_property_retired.py"),
+    ("dotmac-workforce", "wf_0005_skill_offers.py"),
+    ("dotmac-reporting", "rp_0017_layout_retired.py"),
+    ("dotmac-network-control", "nc_0016_peers_profiles.py"),
+    ("dotmac-network-control", "nc_0017_paired_change.py"),
+    ("dotmac-accounting", "ac_0022_refused_entry.py"),
+    ("dotmac-accounting", "ac_0025_month_left_open_right.py"),
+    ("dotmac-customers", "cu_0019_payer_named.py"),
+    ("dotmac-customers", "cu_0020_asked_by.py"),
+    ("dotmac-subscriptions", "su_0011_buy_ahead.py"),
+    ("dotmac-learning", "lr_0017_announcement_departments.py"),
+    ("dotmac-learning", "lr_0018_lesson_bin.py"),
+    ("dotmac-learning", "lr_0019_company_keys.py"),
+    ("dotmac-people", "pe_0026_did_not_start.py"),
+    ("dotmac-people", "pe_0027_staff_share.py"),
+    ("dotmac-staff-workspace", "sw_0001_staff_feed.py"),
+    ("dotmac-customers", "cu_0019_closed_unused.py"),
+    ("dotmac-customers", "cu_0021_paying_for.py"),
+    ("dotmac-customers", "cu_0022_deletion_asked.py"),
+    ("dotmac-sales", "sa_0032_plan_choice.py"),
+    ("dotmac-people", "pe_0028_staff_share_department.py"),
+    ("dotmac-staff-workspace", "sw_0002_staff_department.py"),
+    ("dotmac-projects", "pj_0012_contractor_view.py"),
+    ("dotmac-projects", "pj_0013_contractor_key.py"),
+    ("dotmac-work-orders", "wo_0011_review_follow_up.py"),
+    ("dotmac-money-flows", "mf_0021_asked_after_restore.py"),
+    ("dotmac-billing", "bi_0051_invoice_replaces.py"),
+    ("dotmac-billing", "bi_0052_provider_returns.py"),
+    ("dotmac-billing", "bi_0053_invoice_setup.py"),
+    ("dotmac-accounting", "ac_0031_withholding_check_moved.py"),
+    ("dotmac-money-flows", "mf_0022_invoice_setup_to_billing.py"),
+):
+    UNRELEASED[_distribution] = UNRELEASED.get(_distribution, frozenset()) | {_file}
+
+# Buying's price differences, asset pieces and typed price credits; unpublished.
+for _distribution, _file in (
+    ("dotmac-inventory", "iv_0007_who_asked.py"),
+    ("dotmac-inventory", "iv_0008_price_differences.py"),
+    ("dotmac-inventory", "iv_0009_place_holders.py"),
+    ("dotmac-inventory", "iv_0010_count_approval.py"),
+    ("dotmac-inventory", "iv_0011_transit_store.py"),
+    ("dotmac-inventory", "iv_0012_count_second_person.py"),
+    ("dotmac-inventory", "iv_0013_refused_draft.py"),
+    ("dotmac-inventory", "iv_0014_used_for_a_sold_line.py"),
+    ("dotmac-pon-access", "pn_0009_whose_and_due_back.py"),
+    ("dotmac-pon-access", "pn_0010_said_and_charged.py"),
+    ("dotmac-pon-access", "pn_0011_retired_devices.py"),
+    ("dotmac-network-topology", "nt_0005_reported_links.py"),
+    ("dotmac-network-control", "nc_0018_login_moves.py"),
+    ("dotmac-network-control", "nc_0019_call_ins.py"),
+    ("dotmac-network-control", "nc_0020_custody_events.py"),
+    ("dotmac-network-control", "nc_0021_own_values.py"),
+    ("dotmac-network-control", "nc_0022_sending_connection.py"),
+    ("dotmac-compliance-reporting", "cr_0010_regulator_categories.py"),
+    ("dotmac-projects", "pj_0014_target_days.py"),
+    ("dotmac-inventory", "iv_0016_group_accounts.py"),
+    ("dotmac-inventory", "iv_0015_stock_between_apps.py"),
+    ("dotmac-inventory", "iv_0017_other_stock_usable.py"),
+    ("dotmac-compliance-reporting", "cr_0007_figures_between_apps.py"),
+    ("dotmac-compliance-reporting", "cr_0008_figures_current_and_said.py"),
+    ("dotmac-compliance-reporting", "cr_0009_headcount.py"),
+    ("dotmac-people", "pe_0029_return_group.py"),
+    ("dotmac-payables", "pa_0011_asset_lines.py"),
+    ("dotmac-payables", "pa_0012_picked_sources.py"),
+    ("dotmac-payables", "pa_0013_credit_bill_line.py"),
+    ("dotmac-procurement", "pc_0003_asset_lines.py"),
+    ("dotmac-procurement", "pc_0004_named_sources.py"),
+    ("dotmac-procurement", "pc_0005_asset_pieces.py"),
+    ("dotmac-procurement", "pc_0006_quote_goods.py"),
+    ("dotmac-procurement", "pc_0007_receipt_rate.py"),
+    ("dotmac-procurement", "pc_0008_low_stock.py"),
+    ("dotmac-procurement", "pc_0009_material_releases.py"),
+    ("dotmac-procurement", "pc_0010_return_approval.py"),
+    ("dotmac-procurement", "pc_0011_evaluation_rounds.py"),
+    ("dotmac-procurement", "pc_0012_supplier_contracts.py"),
+    ("dotmac-procurement", "pc_0013_line_project.py"),
+    ("dotmac-procurement", "pc_0014_receipt_intake_account.py"),
+    ("dotmac-assets", "as_0009_incidents_bookings.py"),
+    ("dotmac-assets", "as_0010_handouts.py"),
+    ("dotmac-assets", "as_0011_written_off_is_no_state.py"),
+    ("dotmac-assets", "as_0012_value_history.py"),
+    ("dotmac-assets", "as_0013_book_kinds.py"),
+    ("dotmac-assets", "as_0014_further_books_hold.py"),
+    ("dotmac-assets", "as_0015_disposal_catches_up.py"),
+    ("dotmac-assets", "as_0016_book_openings.py"),
+    ("dotmac-assets", "as_0017_sale_invoice.py"),
+    ("dotmac-assets", "as_0018_term_retired.py"),
+    ("dotmac-assets", "as_0018_yearly_method.py"),
+    ("dotmac-assets", "as_0019_running_books.py"),
+    ("dotmac-assets", "as_0020_positions_from.py"),
+    ("dotmac-assets", "as_0020_value_in_use.py"),
+    ("dotmac-assets", "as_0021_years_and_confirming.py"),
+    ("dotmac-assets", "as_0022_told_cost.py"),
+    ("dotmac-payables", "pa_0014_rate_reason.py"),
+    ("dotmac-payables", "pa_0015_order_prices.py"),
+    ("dotmac-payables", "pa_0016_tax_on_bills.py"),
+    ("dotmac-document-rendering", "dr_0003_source.py"),
+    ("dotmac-document-rendering", "dr_0004_layout.py"),
+    ("dotmac-payables", "pa_0017_refunds.py"),
+    ("dotmac-payables", "pa_0018_supplier_flow.py"),
+    ("dotmac-payables", "pa_0019_advance_withholding.py"),
+    ("dotmac-payables", "pa_0020_advance_tax_release.py"),
+    ("dotmac-payables", "pa_0021_visit_billing.py"),
+    ("dotmac-payables", "pa_0022_needs_invoice.py"),
+    ("dotmac-payables", "pa_0023_known_and_answered.py"),
+    ("dotmac-payables", "pa_0024_received_visits.py"),
+    ("dotmac-payables", "pa_0025_said_paid.py"),
+    ("dotmac-payables", "pa_0026_numbers_by_year.py"),
+    ("dotmac-accounting", "ac_0026_opening_words.py"),
+    ("dotmac-payables", "pa_0027_contractor_work.py"),
+    ("dotmac-payables", "pa_0028_contractor_received.py"),
+    ("dotmac-payables", "pa_0029_kept_press.py"),
+    ("dotmac-payables", "pa_0032_contractor_former.py"),
+):
+    UNRELEASED[_distribution] = UNRELEASED.get(_distribution, frozenset()) | {_file}
+
+# Claims and contractors' invoices between two applications; unpublished.
+for _distribution, _file in (
+    ("dotmac-expenses", "ex_0021_claims_paid_elsewhere.py"),
+    ("dotmac-payables", "pa_0030_contractor_invoices.py"),
+    ("dotmac-payables", "pa_0031_contractor_own_invoice.py"),
+    ("dotmac-payables", "pa_0033_own_visit_copies.py"),
+    ("dotmac-payables", "pa_0034_what_was_answered.py"),
+    ("dotmac-payables", "pa_0035_what_a_step_says.py"),
+    ("dotmac-payables", "pa_0036_reference_once.py"),
+    ("dotmac-expenses", "ex_0022_other_work.py"),
+    ("dotmac-inventory", "iv_0018_other_work.py"),
+    ("dotmac-expenses", "ex_0023_paid_twice.py"),
+    ("dotmac-expenses", "ex_0024_same_receipt.py"),
+):
+    UNRELEASED[_distribution] = UNRELEASED.get(_distribution, frozenset()) | {_file}
+
+# Requests to another application's store; unpublished.
+UNRELEASED["dotmac-inventory"] = UNRELEASED.get("dotmac-inventory", frozenset()) | {
+    "iv_0019_store_requests.py",
+    "iv_0020_store_requests_between.py",
+    "iv_0021_store_request_answers.py",
+    "iv_0022_store_request_withdrawal.py",
+}
+
+# The project on a purchase request; unpublished.
+UNRELEASED["dotmac-procurement"] = UNRELEASED.get("dotmac-procurement", frozenset()) | {
+    "pc_0017_request_project.py"
+}
+
+# The number a journal or an order had before; unpublished.
+for _distribution, _file in (
+    ("dotmac-accounting", "ac_0027_journal_old_number.py"),
+    ("dotmac-procurement", "pc_0018_order_old_number.py"),
+    # Who asked to void a draft journal; unpublished.
+    ("dotmac-accounting", "ac_0028_journal_void_asked.py"),
+    ("dotmac-accounting", "ac_0029_total_amounts.py"),
+    ("dotmac-accounting", "ac_0030_totals_after_restore.py"),
+    ("dotmac-accounting", "ac_0032_total_counts.py"),
+    ("dotmac-accounting", "ac_0033_journal_once.py"),
+):
+    UNRELEASED[_distribution] = UNRELEASED.get(_distribution, frozenset()) | {_file}
+
 DIVERGENCE_INVENTORIES: dict[str, Path] = {
     "dotmac-approvals": (
         REPO_ROOT / "docs/inventories/approvals-released-migration-divergence.md"
@@ -10280,6 +11385,8 @@ def test_every_migration_is_either_released_or_declared_unreleased(
     from it in the same commit that edits it. Neither is possible if the union
     must equal the directory exactly.
     """
+    if _gone(distribution):
+        return
     versions = DISTRIBUTIONS[distribution]
     on_disk = {path.name for path in versions.glob(LINEAGE_GLOBS[distribution])}
     assert on_disk, f"{distribution}: no migration matched its lineage glob"
@@ -10310,7 +11417,7 @@ def test_every_migration_is_either_released_or_declared_unreleased(
 
 @dataclass(frozen=True)
 class FrozenReleaseCoordinate:
-    """One published release this repository can no longer reproduce."""
+    """One published release this repository no longer publishes."""
 
     distribution: str
     version: str
@@ -10384,6 +11491,53 @@ FROZEN_RELEASE_COORDINATES: tuple[FrozenReleaseCoordinate, ...] = (
             "repository that owns the name"
         ),
     ),
+    # Not a move: the module was retired from active composition (Michael,
+    # 2026-12-27). Its released step stays in the tree at the released path.
+    FrozenReleaseCoordinate(
+        distribution="dotmac-service-catalog",
+        version="0.1.0a1",
+        tag="dotmac-service-catalog-v0.1.0a1",
+        commit="f91253d5e193918507e9f2e0768a76aefe5bbce0",
+        artifacts={
+            "sc_0001_technical_catalog.py": (
+                "7fc940ad1ddb48adb2fec31201756b48b48fae90b466fc2aca1d0901eb0c6547"
+            ),
+        },
+        reason=(
+            "retired: out of the module release allowlist, so this repository "
+            "no longer publishes the name; databases that ran sc_0001 keep it"
+        ),
+    ),
+    FrozenReleaseCoordinate(
+        distribution="dotmac-finance",
+        version="0.1.0a1",
+        tag="dotmac-finance-v0.1.0a1",
+        commit="20d24703e70e4d361de2f406165df4b36cbee507",
+        artifacts={
+            "fn_0001_asset_accounting.py": (
+                "1f503d5056eabbcde45954152f250b631ee43b488d7f4d29056b69042f4c1c79"
+            ),
+        },
+        reason=(
+            "retired: out of the module release allowlist, so this repository "
+            "no longer publishes the name; databases that ran fn_0001 keep it"
+        ),
+    ),
+    FrozenReleaseCoordinate(
+        distribution="dotmac-finance",
+        version="0.2.0a1",
+        tag="dotmac-finance-v0.2.0a1",
+        commit="e0c96d95aa03c1c4578715bccab2741cb6cb45ae",
+        artifacts={
+            "fn_0001_asset_accounting.py": (
+                "1f503d5056eabbcde45954152f250b631ee43b488d7f4d29056b69042f4c1c79"
+            ),
+        },
+        reason=(
+            "retired: out of the module release allowlist, so this repository "
+            "no longer publishes the name; databases that ran fn_0001 keep it"
+        ),
+    ),
 )
 
 #: How many frozen coordinates a human has reviewed and accepted.
@@ -10394,7 +11548,7 @@ FROZEN_RELEASE_COORDINATES: tuple[FrozenReleaseCoordinate, ...] = (
 #: number is lowered — a quietly shrinking exception list stops describing what
 #: is actually exempt, and the next reader cannot tell "repaired" from
 #: "deleted".
-REVIEWED_FROZEN_COORDINATES = 2
+REVIEWED_FROZEN_COORDINATES = 5
 
 
 def test_a_frozen_coordinate_is_exact_and_still_frozen() -> None:

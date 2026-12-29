@@ -89,6 +89,7 @@ from dotmac_collections.service import (
     AccessHoldIgnored,
     ArrangementLifecycleCommandV1,
     ArrangementSettlementReceiptV1,
+    ArrangementStandingV1,
     ArrangementWriteResult,
     AssessmentBlocked,
     AssessmentNoCase,
@@ -123,6 +124,8 @@ from dotmac_collections.service import (
     StepDueIgnored,
     StepDueResult,
     StepRequestWritten,
+    arrangement_subjects,
+    arrangements_of,
     get_collection_case,
     get_collection_subject_state,
     republish_subject_state,
@@ -150,6 +153,9 @@ from dotmac_collections.timers import (
 __version__ = "0.1.0a4"
 
 __all__ = [
+    "ArrangementStandingV1",
+    "arrangement_subjects",
+    "arrangements_of",
     "ACCESS_HOLD_DUE_EVENT_TYPE",
     "AccessHoldBlocked",
     "AccessHoldDueResult",

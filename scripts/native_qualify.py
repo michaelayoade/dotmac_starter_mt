@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DECIMAL_MODULES = {"dotmac_inventory", "dotmac_finance", "dotmac_surveys"}
+DECIMAL_MODULES = {"dotmac_inventory", "dotmac_surveys"}
 
 
 def run(*arguments: str, cwd: Path = ROOT) -> None:

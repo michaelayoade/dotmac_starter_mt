@@ -64,12 +64,13 @@ real foreign keys, generated into the product's own migration:
 ```python
 from dotmac_ticketing import link_tenant_subject
 
+
 def upgrade() -> None:
     link_tenant_subject(
         table_name="sub_ticket_subscriber",
         subject_table="subscribers",
         subject_column="subscriber_id",
-        on_delete_subject="RESTRICT",   # required — no safe default
+        on_delete_subject="RESTRICT",  # required — no safe default
     )
 ```
 
@@ -84,6 +85,7 @@ same way:
 
 ```python
 from dotmac_ticketing import link_platform_subject
+
 
 def upgrade() -> None:
     link_platform_subject(
@@ -102,6 +104,51 @@ which is what isolates that plane.
 `mod_tkt.platform_tickets`, so this module's lineage must run before any product
 migration that calls either helper.
 
+## Categories, reasons and settings
+
+One category list, up to two levels, as tenant data (`categories.py`). A
+category can name the links a ticket of it needs, as **groups**: kinds in the
+same group are alternatives (one is enough), a kind alone in its group is
+required. Until groups are set, any one needed kind is enough (the `any_of`
+column defaults to 1, so all kinds of a category start in one group). Hours are
+not stored here: saving a category tells the `categories` port with the
+category's id and its hours, and the wiring writes them to the clock module.
+Reasons are tenant rows over the code-declared ones; settings are one typed row
+per tenant, read through `settings.read_settings` (the defaults when there is
+no row).
+
+## What the application must do
+
+- **Reads check no rights.** `comments_for`, `comment_history` and
+  `list_ticket_changes` return what the caller asks for: the application decides
+  who may ask (staff for notes and history, a requester only for public comments
+  through `customer.py`).
+- **A hook failure is not to be swallowed.** The observers, the recorder and the
+  guard run inside the caller's save. If one raises, the caller must roll back;
+  catching the error and committing would keep a change the hook never saw.
+- **Imported numbers.** After an import, start the application's number port above
+  the highest imported number; an imported number already in use is refused by
+  name (`number_taken`).
+- **The timer run** (`settle_due`) never waits for a ticket another save holds: it
+  leaves it asked, counts it in `SettleRun.skipped` and the next run takes it.
+  Run it again; do not treat `skipped` as a failure.
+- **`withdraw_confirmation` returns `None`** when nothing is waiting (the customer
+  already answered, or it was withdrawn): check for `None` before reading
+  `.state`.
+- **Statuses and channel in use** are tenant settings (`disabled_statuses`,
+  `default_channel`; read the statuses that can be chosen with
+  `settings.statuses_in_use`). A switched-off status cannot be chosen, but its
+  tickets stay visible and can be moved out; `settings.REQUIRED_STATUSES` cannot be
+  switched off. `reasons.reason_labels` gives a short label per reason, renamable
+  per tenant with `TicketSettings.reason_labels`. `relations.same_requester` says
+  whether two tickets have the same requester. A bulk status change takes one
+  reason, checked per ticket (`bad_reason`).
+- **Quiet tickets** stay quiet: `quiet` is stored on the ticket and carried by
+  every later change and event.
+- **Going down a revision** (`tk_0006` to `tk_0012`) is refused while the data it
+  made exists (categories, removed comments, mentions, confirmations and so on);
+  empty it on purpose first.
+
 ## Status
 
 `0.1.0a1` ships the lifecycle, the vocabulary registry, four tables across two
@@ -119,3 +166,28 @@ Organization-to-Tenant gate as a hard prerequisite. The vendor control plane is
 cutover 2 — greenfield, no rows to migrate. Plan:
 `docs/superpowers/plans/2026-08-13-ticketing-erp-vendor-cp-adoption.md` in the
 starter.
+
+## People, links, relations, bulk, duplicates and automation (T2)
+
+- `people.py`: one main assignee (the ticket's own `assigned_to_id`) and any
+  number of people in the roles the application declares; undeclared roles are
+  refused. `links.py`: links of the kinds the module holds; kinds the
+  application holds are changed there. `relations.py`: `relate` and `unrelate`
+  (related, duplicate; every removal leaves a history line) and `merge`, which
+  locks both tickets in id order, moves comments, mentions, files, people and
+  links keeping one of each, and marks the source merged.
+- A command that changes nothing writes nothing: no version, no history line,
+  no audit line, no event, no observer call.
+- `priority_source` and `team_source` (`chosen`, `category`, `default`) say who
+  set them. Only a priority or team nobody chose follows a change of category.
+  Imports and existing rows count as chosen.
+- `bulk.py`: `preview_bulk` writes nothing and returns a key; `apply_bulk`
+  recomputes it and refuses if anything moved, then applies ticket by ticket
+  with a result per ticket (done, or skipped with a code). The core opens no
+  savepoint: pass `each` to run every ticket in the application's own unit.
+- `duplicates.py`: scoring with the tenant's weights and thresholds; link kinds
+  can be exclusive (a different value rules the ticket out) or need a similar
+  title.
+- `automation.py`: the triggers (events and their payload fields) and actions
+  (commands and their typed inputs) a rule may use, and what Sub has that this
+  does not.

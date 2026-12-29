@@ -24,12 +24,15 @@ introduced it — not a general escape hatch.
 
 from __future__ import annotations
 
+import os
 import pathlib
+import subprocess
+import sys
 
 from dotmac_kernel.settings_resolver import all_specs
 
 # Import for the side effect: registers custom_fields/max_per_entity,
-# branding/ui_branding, audit/retention_days into the registry this test reads.
+# the kernel's audit settings into the registry this test reads.
 from dotmac_settings_admin import specs as _settings_spec  # noqa: F401
 
 # The settings-admin package declares/seeds/serves every key of its own specs; its
@@ -49,10 +52,7 @@ _EXCLUDED_FILES = {
 }
 
 # Burn-down allowlist — do NOT add to this without a task/plan reference in
-# the comment; a new orphan should get a real consumer instead. EMPTY as of
-# plan 2b Task 2: `ui_branding` is now consumed by
-# `dotmac_kernel.branding.load_branding` (`resolve_value(db, SettingDomain.branding,
-# "ui_branding", ...)`).
+# the comment; a new orphan should get a real consumer instead. EMPTY.
 _ALLOWED_ORPHAN_SETTINGS: set[str] = set()
 
 
@@ -111,7 +111,10 @@ _MODULE_SPEC_CONSTANTS = {"require_separate_publisher": "REQUIRE_SEPARATE_PUBLIS
 
 def _find_orphans() -> set[str]:
     corpus = _reader_corpus(_repo_root())
-    keys = {spec.key for spec in all_specs()}
+    # The kernel `wording` domain holds one row per module's words and per list's
+    # values and columns. They are read by a derived key (`words_key(module)`),
+    # never a literal, by `dotmac_kernel.wording` for every one of them.
+    keys = {spec.key for spec in all_specs() if str(spec.domain) != "wording"}
     return {
         key
         for key in keys
@@ -121,8 +124,31 @@ def _find_orphans() -> set[str]:
     }
 
 
+def _orphans_in_a_new_process() -> set[str]:
+    """The registry is process-wide: specs another test registered belong to
+    modules this scan does not read, and must not decide the result."""
+    done = subprocess.run(  # noqa: S603 -- this interpreter, fixed script
+        [sys.executable, "-c", _PROBE],
+        cwd=_repo_root(),
+        env=os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-4000:]
+    return set(done.stdout.splitlines()[-1].split()[1:])
+
+
+_PROBE = """
+import sys
+sys.path.insert(0, "tests/architecture")
+from test_no_orphan_settings import _find_orphans
+print("orphans", *sorted(_find_orphans()))
+"""
+
+
 def test_no_new_orphan_settings() -> None:
-    orphans = _find_orphans()
+    orphans = _orphans_in_a_new_process()
     new_orphans = orphans - _ALLOWED_ORPHAN_SETTINGS
     assert not new_orphans, (
         "Registered setting(s) with no reader (dead control): "

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ast
 import inspect
+import re
 from pathlib import Path
 
+import pytest
 from dotmac_kernel.namespaces import MIGRATION_OWNER_LEDGER, PAYABLES_MIGRATION_OWNER
-from dotmac_payables import models, service
+from dotmac_kernel.record_secrets import Secret
+from dotmac_payables import models, records, service
 from dotmac_payables.manifest import module
 
 ROOT = Path(inspect.getfile(service)).parent
@@ -18,6 +21,8 @@ FIFTH_MIGRATION = ROOT / "migrations/versions/pa_0005_reversal_settled_history.p
 FOURTH_MIGRATION = ROOT / "migrations/versions/pa_0004_supplier_payments.py"
 # Tables created by a later revision carry their own RLS/immutability tests.
 _LATER_MIGRATION_TABLES = {
+    "supplier_offers",
+    "supplier_shares",
     "historical_invoice_receipts",
     "supplier_payments",
     "supplier_payment_allocations",
@@ -31,6 +36,23 @@ _LATER_MIGRATION_TABLES = {
     "historical_credit_settlements",
     "credit_note_tax_splits",
     "credit_application_tax_releases",
+    "supplier_advance_tax_releases",
+    "supplier_bank_accounts",
+    "supplier_bills",
+    "supplier_bill_lines",
+    "supplier_advances",
+    "supplier_advance_uses",
+    "supplier_payment_sheets",
+    "supplier_payment_sheet_lines",
+    "supplier_visits",
+    "supplier_visit_bills",
+    "contractor_money",
+    "contractor_work",
+    "contractor_work_shares",
+    "contractor_received",
+    "contractor_unknown",
+    "contractor_answer_shares",
+    "contractor_former_recipients",
 }
 SECOND_MIGRATION = ROOT / "migrations/versions/pa_0002_optional_supplier_doc.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -86,7 +108,30 @@ def test_payables_contains_no_payment_execution_or_cross_domain_foreign_keys() -
     assert "dotmac_accounting" not in combined
     assert "httpx" not in combined
     assert "requests" not in combined
-    assert "bank_account" not in combined
+    # Payables pays nothing itself and holds no company bank account: the only
+    # accounts it knows are its suppliers'.
+    assert not re.findall(r"(?<!supplier_)bank_account", combined)
+    number = records.SupplierBankAccount.__table__.c.number_secret_sealed
+    assert isinstance(number.type, Secret)
+    assert "payables.supplier_bank_account.show" in str(number.info)
+
+
+@pytest.mark.parametrize(
+    ("package", "link"),
+    [("dotmac_banking", "bank_link.py"), ("dotmac_tax", "tax_link.py")],
+)
+def test_banking_and_tax_are_named_in_their_link_only(package: str, link: str) -> None:
+    """Every other file asks through the contract, and each link takes only what
+    the other module publishes."""
+    names = {
+        path.name: re.findall(
+            rf"^\s*(?:from|import) ({package}[\w.]*)",
+            path.read_text(encoding="utf-8"),
+            re.M,
+        )
+        for path in ROOT.rglob("*.py")
+    }
+    assert {name: found for name, found in names.items() if found} == {link: [package]}
 
 
 def test_service_owns_no_session_or_transaction() -> None:
@@ -140,7 +185,7 @@ def test_payables_lineage_loads_as_one_alembic_head() -> None:
     config.set_main_option("script_location", str(ROOT / "migrations"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["pa_0007_separation_policy"]
+    assert scripts.get_heads() == ["pa_0036_reference_once"]
     assert scripts.get_bases() == ["pa_0001_payables"]
 
 

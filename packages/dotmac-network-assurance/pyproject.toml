@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-network-assurance"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Tenant network incident, impact, maintenance and SLA-evidence owner"
 authors = ["DotMac"]
 readme = "README.md"
@@ -10,7 +10,14 @@ include = [{ path = "src/dotmac_network_assurance/py.typed", format = ["sdist", 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a83"
+dotmac-template-studio = ">=0.2.0a5"
 sqlalchemy = "^2.0"
+dotmac-ticketing = { version = ">=0.1.0a5", optional = true }
+dotmac-work-orders = { version = ">=0.1.0a2", optional = true }
+
+[tool.poetry.extras]
+network_assurance_tickets = ["dotmac-ticketing"]
+network_assurance_visits = ["dotmac-work-orders"]
 
 [build-system]
 requires = ["poetry-core"]

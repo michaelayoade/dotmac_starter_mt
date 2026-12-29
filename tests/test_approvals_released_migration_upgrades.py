@@ -14,7 +14,7 @@ import os
 import shutil
 import subprocess
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -198,26 +198,34 @@ def test_each_released_approvals_shape_upgrades_without_rewriting_history(
 ) -> None:
     import dotmac_kernel.prerequisites as prerequisites
 
-    import app.migration_bindings as assembly_bindings
     from alembic import command
+    from app import assembly as reference
 
     historical = tmp_path / "historical_approvals"
     historical.mkdir()
     (historical / "ap_0001_approvals.py").write_bytes(_released_source(case))
 
-    full_bindings = tuple(assembly_bindings.ASSEMBLY_PREREQUISITE_BINDINGS)
+    full_bindings = tuple(reference.assembly.prerequisite_bindings)
     bindings = tuple(
         binding
         for binding in full_bindings
         if case.tenant_binding or binding.prerequisite != "tenant_scope_catalog.v1"
     )
-    monkeypatch.setattr(assembly_bindings, "ASSEMBLY_PREREQUISITE_BINDINGS", bindings)
+    # alembic/env.py installs the bindings of the assembly it composes
+    monkeypatch.setattr(
+        reference,
+        "assembly",
+        replace(reference.assembly, prerequisite_bindings=bindings),
+    )
 
     # a2 used the removed `optional=` graph API. This compatibility adapter is
     # fixture machinery only: it reconstructs that release's exact semantics
     # (include the optional edge iff bound) without altering the tagged bytes.
     if case.tag.endswith("a2"):
         current_resolver = prerequisites.resolve_depends_on
+        # the adapter's own list: `is_bound` is a current step's question, and
+        # env.py refuses one asked about a capability with no owner
+        bound = {binding.prerequisite for binding in bindings}
 
         def historical_resolver(
             names: tuple[str, ...],
@@ -225,9 +233,7 @@ def test_each_released_approvals_shape_upgrades_without_rewriting_history(
             optional: tuple[str, ...] = (),
             **kwargs: Any,
         ) -> tuple[str, ...]:
-            selected = tuple(names) + tuple(
-                name for name in optional if prerequisites.is_bound(name)
-            )
+            selected = tuple(names) + tuple(name for name in optional if name in bound)
             return current_resolver(selected, **kwargs)
 
         monkeypatch.setattr(prerequisites, "resolve_depends_on", historical_resolver)
@@ -256,7 +262,7 @@ def test_each_released_approvals_shape_upgrades_without_rewriting_history(
         engine = create_engine(admin_url)
         with engine.connect() as conn:
             heads = set(conn.execute(text("SELECT version_num FROM alembic_version")))
-            assert ("ap_0004_definer_pg_temp",) in heads
+            assert ("ap_0009_put_aside",) in heads
             for table in TENANT_TABLES:
                 exists = conn.execute(
                     text("SELECT to_regclass(:table) IS NOT NULL"),

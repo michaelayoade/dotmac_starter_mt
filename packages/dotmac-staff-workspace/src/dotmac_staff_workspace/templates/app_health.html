@@ -1,0 +1,29 @@
+{# Every declared health line. Context: `sections` (title, action, lines of facts and ref). #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts, record_actions %}
+{% block admin_content %}
+{% call page_frame(title) %}
+{% for section in sections %}
+{% call record_panel(section.title) %}
+<div data-section="{{ section.code }}">
+{% if section.page %}{% call record_actions() %}<a class="dmui-button" href="{{ section.page }}">{{ open }}</a>{% endcall %}{% endif %}
+{% if section.elsewhere %}{{ record_facts(section.elsewhere) }}{% endif %}
+{% for line in section.lines %}
+{{ record_facts(line.facts) }}
+{% if section.action and line.ref %}
+{% call record_actions() %}
+<form method="post" action="{{ mark_url }}" data-once>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="section" value="{{ section.code }}">
+<input type="hidden" name="ref" value="{{ line.ref }}">
+<button type="submit" class="dmui-button">{{ section.action }}</button>
+</form>
+{% endcall %}
+{% endif %}
+{% endfor %}
+</div>
+{% endcall %}
+{% endfor %}
+{% endcall %}
+{% endblock %}

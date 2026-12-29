@@ -17,7 +17,9 @@
  * Native forms are covered independently by a hidden `csrf_token` field.
  */
 (function () {
-    var COOKIE_NAMES = ['__Host-csrf_token', 'csrf_token'];
+    // An app with its own cookie name says so on the script tag.
+    var own = document.currentScript && document.currentScript.getAttribute('data-cookie');
+    var COOKIE_NAMES = own ? [own] : ['__Host-csrf_token', 'csrf_token'];
     var HEADER_NAME = 'X-CSRF-Token';
 
     function getCsrfToken() {

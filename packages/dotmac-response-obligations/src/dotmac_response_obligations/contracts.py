@@ -23,7 +23,7 @@ lets four domains share one clock.
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
@@ -57,6 +57,26 @@ class ClockStatus(enum.StrEnum):
     MET = "MET"
     BREACHED = "BREACHED"
     CANCELLED = "CANCELLED"
+    # Measured, with no target to meet or miss: only the running time is kept.
+    ENDED = "ENDED"
+
+
+LIVE_STATUSES = (ClockStatus.RUNNING, ClockStatus.PAUSED)
+FINAL_STATUSES = (
+    ClockStatus.MET,
+    ClockStatus.BREACHED,
+    ClockStatus.ENDED,
+    ClockStatus.CANCELLED,
+)
+
+# The steps a policy's `match_order` may name, in the order a default policy
+# tries them. `typed` is the due time a person typed (it is not a target row);
+# the others are `match_kind` values of a target row.
+MATCH_STEPS = ("typed", "subcategory", "category", "team", "priority", "default")
+DEFAULT_MATCH_ORDER = MATCH_STEPS
+TARGET_MATCH_KINDS = MATCH_STEPS[1:]
+
+DUE_SOURCES = ("target", "typed", "changed", "imported")
 
 
 class ObservationKind(enum.StrEnum):
@@ -82,24 +102,93 @@ class RegisterPolicy:
 
 
 @dataclass(frozen=True, slots=True)
-class SetTarget:
-    """One promise: this kind of response, at this priority, within this long.
+class Subject:
+    """What a clock measures: an open type and the owner's own reference.
 
-    `priority` is nullable and a NULL row is the DEFAULT that applies when no
-    priority-specific row matches — the source's shape, kept because it lets a
-    desk state "4 hours, except urgent which is 30 minutes" in two rows rather
-    than one row per priority forever.
+    Two subjects with the same reference and different types are different
+    subjects (a ticket and a task may share a number).
+    """
+
+    subject_type: str
+    subject_reference: str
+
+
+@dataclass(frozen=True, slots=True)
+class CategorySelection:
+    """One value chosen in one category list (one level or two).
+
+    The list code and the codes are the owner's data; the module only compares
+    them, after the same trimming and lower-casing on both sides.
+    """
+
+    list_code: str
+    category_code: str
+    subcategory_code: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ClockFacts:
+    """What the owner knows about the subject, for choosing a target.
+
+    `due_at` is a due time a person typed. It is a fact for the match, not a
+    target: see `StartClock` and the policy's `match_order`.
+    """
+
+    priority: str | None = None
+    team: str | None = None
+    categories: tuple[CategorySelection, ...] = ()
+    due_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SavePolicy:
+    """Create (no `expected_version`) or change (with it) a policy, by code.
+
+    The defaults are the module's; an application loads its own values as data.
+    """
+
+    code: str
+    name: str
+    subject_type: str
+    active: bool = True
+    match_order: tuple[str, ...] = DEFAULT_MATCH_ORDER
+    warning_seconds: int | None = None
+    measure_without_target: bool = False
+    retarget_on_change: bool = False
+    first_response_enabled: bool = False
+    typed_due_past_counts: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SetTarget:
+    """One promise: this kind of response, for this match, within this long.
+
+    `match_kind` is one of `subcategory`, `category`, `team`, `priority`,
+    `default`. `subcategory` and `category` need `list_code` and `match_ref`
+    (the code in that list); `team` and `priority` need `match_ref`;
+    `default` takes neither. `no_target=True` (with no seconds) stops the
+    search at this step and means "no promise".
+
+    The older shape still works: with `match_kind` left empty a `priority`
+    means a `priority` row and no priority means the `default` row, so a
+    desk can state "4 hours, except urgent which is 30 minutes" in two rows.
 
     `warning_seconds` is measured back from the due instant, not forward from
-    the start: a warning is "you have this long left", and expressing it from
-    the start silently changes meaning every time the target moves.
+    the start: a warning is "you have this long left".
+
+    Setting an existing match again retires the old row and adds a new one;
+    clocks that already run keep what they were promised.
     """
 
     policy_id: UUID
     kind: ObligationKind
-    target_seconds: int
+    target_seconds: int | None = None
     priority: str | None = None
     warning_seconds: int | None = None
+    match_kind: str | None = None
+    list_code: str | None = None
+    match_ref: str | None = None
+    no_target: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +206,10 @@ class StartClock:
     started_at: datetime
     dedup_key: str
     priority: str | None = None
+    facts: ClockFacts = field(default_factory=ClockFacts)
+    # A due time a person typed. It wins in round 1 and, in a later round,
+    # counts only while it is still ahead of the round's start.
+    due_at: datetime | None = None
 
 
 class PauseReason(enum.StrEnum):
@@ -177,19 +270,6 @@ class CancelClock:
 
 
 @dataclass(frozen=True, slots=True)
-class SweepDueClocks:
-    """Record every threshold crossed up to `observed_at`.
-
-    Bounded by `limit` and driven by the assembly's timer, never a rescan loop:
-    the index is (tenant, status, due_at), so the sweep reads the front of the
-    queue rather than the table.
-    """
-
-    observed_at: datetime
-    limit: int = 100
-
-
-@dataclass(frozen=True, slots=True)
 class EscalationRequested:
     """What a product forwards to `dotmac-operational-escalations`.
 
@@ -208,30 +288,233 @@ class EscalationRequested:
     dedup_key: str
     due_at: datetime
     observed_at: datetime
+    round: int = 1
+    due_revision: int = 0
 
 
 @dataclass(frozen=True, slots=True)
-class SweptObligations:
+class DueRun:
+    """What one bounded run recorded, and when to look next."""
+
     warned: tuple[UUID, ...]
-    breached: tuple[UUID, ...]
+    late: tuple[UUID, ...]
     escalation_requests: tuple[EscalationRequested, ...]
+    next_check_at: datetime | None
+    failed: tuple[UUID, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ClockView:
+    """A clock as the module answers for it: plain values, no session.
+
+    `late` is a fact about a live (or finished) clock, not a state:
+    `breached_at` is set once the due time passed without a finish.
+    `escalations` holds only the requests the command that returned this
+    view created (an empty tuple otherwise).
+    """
+
+    id: UUID
+    policy_id: UUID
+    subject_type: str
+    subject_reference: str
+    kind: ObligationKind
+    round: int
+    status: ClockStatus
+    priority: str | None
+    target_id: UUID | None
+    target_seconds: int | None
+    warning_seconds: int | None
+    due_source: str | None
+    started_at: datetime
+    due_at: datetime | None
+    warn_at: datetime | None
+    due_revision: int
+    paused_at: datetime | None
+    total_paused_seconds: int
+    settled_at: datetime | None
+    settlement_reason: str | None
+    breached_at: datetime | None
+    next_check_at: datetime | None
+    escalations: tuple[EscalationRequested, ...] = ()
+    team_ref: str | None = None
+    category_ref: str | None = None
+    facts_kept_at: datetime | None = None
+
+    @property
+    def late(self) -> bool:
+        return self.breached_at is not None
+
+    @property
+    def live(self) -> bool:
+        return self.status in LIVE_STATUSES
+
+    @property
+    def subject(self) -> Subject:
+        return Subject(self.subject_type, self.subject_reference)
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedPause:
+    reason: str
+    paused_at: datetime
+    resumed_at: datetime | None = None
+    actor_reference: str | None = None
+    note: str | None = None
+    resumed_by_settlement: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedObservation:
+    kind: ObservationKind
+    due_at: datetime
+    observed_at: datetime
+    due_revision: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ImportClock:
+    """A clock from another system, with its own id, dates, waits and
+    observations, written as given. Repeating it returns the same id."""
+
+    id: UUID
+    policy_code: str
+    subject_reference: str
+    kind: ObligationKind
+    status: ClockStatus
+    started_at: datetime
+    round: int = 1
+    due_at: datetime | None = None
+    warn_at: datetime | None = None
+    priority: str | None = None
+    due_source: str | None = None
+    target_seconds: int | None = None
+    warning_seconds: int | None = None
+    due_revision: int = 0
+    settled_at: datetime | None = None
+    settlement_reason: str | None = None
+    breached_at: datetime | None = None
+    team_ref: str | None = None
+    category_ref: str | None = None
+    #: When the facts (team, category, priority) were kept. Left empty, a clock
+    #: that brings a team or category is marked with its settled_at (else its
+    #: started_at); one that brings none stays unmarked, as an old row.
+    facts_kept_at: datetime | None = None
+    pauses: tuple[ImportedPause, ...] = ()
+    observations: tuple[ImportedObservation, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    limit: int = 50
+    offset: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LateFilter:
+    """Clocks that are late. By default only the ones still open."""
+
+    subject_type: str | None = None
+    kind: ObligationKind | None = None
+    policy_id: UUID | None = None
+    priority: str | None = None
+    late_since: datetime | None = None
+    late_before: datetime | None = None
+    include_finished: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class LatePage:
+    items: tuple[ClockView, ...]
+    total: int
+
+
+@dataclass(frozen=True, slots=True)
+class Period:
+    """Clocks that settled in [start, end)."""
+
+    start: datetime
+    end: datetime
+    subject_type: str | None = None
+    kind: ObligationKind | None = None
+
+
+RESULT_GROUPS = ("kind", "subject_type", "priority", "policy", "team", "category")
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyRef:
+    """What another module needs to know of a stored policy."""
+
+    policy_id: UUID
+    retarget_on_change: bool
+    #: An inactive policy takes no new clock and holds no due date.
+    active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ResultRow:
+    group: str | None
+    met: int
+    breached: int
+    ended: int
+    cancelled: int
+    #: For results grouped by team, category or priority: whether the clocks of
+    #: this row had their facts kept (False: old rows, where a report falls back
+    #: to the ticket). None for other groupings.
+    facts_kept: bool | None = None
+
+    @property
+    def total(self) -> int:
+        return self.met + self.breached + self.ended + self.cancelled
+
+
+def stop_code(status: str, reason: str | None = None) -> str:
+    """`status` or `status:reason`. The longer code is looked up first, so a
+    status can stop the clock while one reason under it does not."""
+    status = " ".join(str(status).strip().lower().split())
+    if not status:
+        raise ValueError("a stop code needs a status")
+    if reason is None or not str(reason).strip():
+        return status
+    return f"{status}:{' '.join(str(reason).strip().lower().split())}"
 
 
 __all__ = [
     "CancelClock",
+    "CategorySelection",
+    "ClockFacts",
     "ClockStatus",
+    "ClockView",
     "CompleteClock",
     "Conflict",
+    "DEFAULT_MATCH_ORDER",
+    "DUE_SOURCES",
+    "DueRun",
     "EscalationRequested",
+    "FINAL_STATUSES",
+    "PolicyRef",
+    "ImportClock",
+    "ImportedObservation",
+    "ImportedPause",
+    "LIVE_STATUSES",
+    "LateFilter",
+    "LatePage",
+    "MATCH_STEPS",
     "ObligationKind",
     "ObservationKind",
+    "Page",
     "PauseClock",
     "PauseReason",
+    "Period",
+    "RESULT_GROUPS",
     "RegisterPolicy",
     "ResponseObligationError",
+    "ResultRow",
     "ResumeClock",
+    "SavePolicy",
     "SetTarget",
     "StartClock",
-    "SweepDueClocks",
-    "SweptObligations",
+    "Subject",
+    "TARGET_MATCH_KINDS",
+    "stop_code",
 ]

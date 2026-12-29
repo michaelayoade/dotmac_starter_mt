@@ -12,6 +12,7 @@ This skeleton uses `os.getenv("TEST_DATABASE_URL")` — set it before running te
 from __future__ import annotations
 
 import os
+import sys
 
 # Must run before any `app.`/`dotmac_kernel.` import anywhere in the test
 # session. `dotmac_kernel.config` constructs `settings = Settings()` at import
@@ -26,6 +27,10 @@ if os.getenv("TEST_DATABASE_URL"):
     os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
 if os.getenv("TEST_PLATFORM_DATABASE_URL"):
     os.environ["PLATFORM_DATABASE_URL"] = os.environ["TEST_PLATFORM_DATABASE_URL"]
+# The suite's own address for links, by the setting an installation uses.
+# Without one nothing that carries a link goes out.
+os.environ.setdefault("BRAND_APP_URL", "http://testserver")
+
 # Well-formed placeholder with an unroutable port so a bare `pytest tests`
 # collects hermetically (engine builds, never connects) and any accidental
 # connection fails fast. The autouse `_set_database_url` fixture below still
@@ -35,17 +40,41 @@ os.environ.setdefault(
 )
 
 from collections.abc import Generator, Iterator
+from pathlib import Path
 
 import pytest
+from dotmac_kernel.config import settings as _kernel_settings
+from dotmac_kernel.contributions import ContributionError
+from dotmac_kernel.module_choice import assume_released_when_unread
+from dotmac_kernel.monitoring.database import uninstall_database_metrics
+from dotmac_kernel.monitoring.errors import uninstall_error_reports
+from dotmac_kernel.monitoring.events import uninstall_relay_metrics
+from dotmac_kernel.monitoring.logs import uninstall_logging
+from dotmac_kernel.monitoring.outbound import enable_outbound_metrics
+from dotmac_kernel.monitoring.tracing import uninstall_tracing
+from dotmac_kernel.monitoring.workers import uninstall_worker_monitoring
 from dotmac_kernel.source_applications import (
     SourceApplicationRegistry,
     clear_host_application,
     install_host_application,
     install_source_applications,
 )
+from dotmac_kernel.testing import case_results
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
+
+# No database here, so no module choice to lose.
+assume_released_when_unread()
+
+from tests.identity_run import LOCAL_NOTICE, local_mode, require_identity_run
+
+# The kernel counts an unstated environment as production; the suite states its
+# own. On `settings`, not in `os.environ`: the API documentation policy reads the
+# variable itself, and the recorded route inventory is taken with it unset.
+_kernel_settings.environment = _kernel_settings.environment or "test"
+# The suite makes many organisations, so it says so: the default is one.
+_kernel_settings.tenancy = os.environ.get("TENANCY", "multi")
 
 #: What the test fleet is allowed to attribute things to. Named here rather
 #: than per-test because attribution is now a precondition of writing an audit
@@ -80,6 +109,84 @@ def _default_attribution() -> Iterator[None]:
     clear_host_application()
 
 
+@pytest.fixture(autouse=True)
+def _payment_purposes(monkeypatch) -> None:
+    """Most money tests build no application: give ``payments.purposes`` what
+    its owners contribute. With contributions installed, those are what count."""
+    purposes = sys.modules.get("dotmac_payments.purposes")
+    if purposes is None:
+        return
+    real = purposes.contributed
+
+    def contributed() -> tuple[object, ...]:
+        try:
+            return real()
+        except ContributionError:
+            settle = sys.modules.get("dotmac_money_flows.settle")
+            own = () if settle is None else settle.PURPOSES
+            return (purposes.PURCHASE_FUNDING, *own)
+
+    monkeypatch.setattr(purposes, "contributed", contributed)
+
+
+@pytest.fixture(autouse=True)
+def _subscription_money(monkeypatch) -> None:
+    """Money tests build no application: give subscriptions' two money points
+    what money flows and billing contribute. With contributions installed, those
+    are what count."""
+    money = sys.modules.get("dotmac_subscriptions.money")
+    if money is None:
+        return
+    giver, checks = money._giver, money._checks
+
+    def with_giver() -> object:
+        try:
+            return giver()
+        except ContributionError:
+            from dotmac_subscriptions.manifest import MONEY
+
+            return MONEY
+
+    def with_checks() -> tuple[object, ...]:
+        try:
+            return checks()
+        except ContributionError:
+            from dotmac_billing.account_closing import closed_why
+            from dotmac_kernel.contributions import Check
+
+            return (Check("billing", closed_why),)
+
+    monkeypatch.setattr(money, "_giver", with_giver)
+    monkeypatch.setattr(money, "_checks", with_checks)
+
+
+@pytest.fixture(autouse=True)
+def _service_stops(monkeypatch) -> None:
+    """Money tests build no application: give money-flows' two service signals
+    the link's message. With the link installed, the installed one counts;
+    ``test_service_stops_link`` finds it without this."""
+    flows = sys.modules.get("dotmac_money_flows.funded_charge")
+    if flows is None:
+        return
+    real = flows.followers
+
+    def followers(on: str) -> tuple[object, ...]:
+        found = real(on)
+        if found or on not in (
+            "money_flows.service_unpaid",
+            "money_flows.service_paid",
+        ):
+            return found
+        from dotmac_money_flows.service_stops_link import send
+
+        def message(ctx, **said):
+            send(ctx.db, ctx.tenant_id, **said)
+
+        return (message,)
+
+    monkeypatch.setattr(flows, "followers", followers)
+
+
 @pytest.fixture(scope="session")
 def admin_engine():
     url = os.getenv("TEST_MIGRATION_DATABASE_URL") or os.getenv("TEST_DATABASE_URL")
@@ -89,6 +196,18 @@ def admin_engine():
     engine = create_engine(url, future=True, hide_parameters=True, echo=False)
     yield engine
     engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _production_answer(monkeypatch) -> None:
+    """Most money tests build no application: keep the answer a start would
+    keep from ENVIRONMENT. Without it a process counts as production."""
+    from dotmac_kernel import config
+
+    kept = config.resolve_production(None, attached=False)
+    monkeypatch.setattr(config, "_production", [kept])
+    monkeypatch.setattr(config, "_mail", [])  # silent about its mail: shut
+    monkeypatch.setattr(config, "_not_production", [])
 
 
 @pytest.fixture(autouse=True)
@@ -177,6 +296,17 @@ def tenant_b(admin_session: Session):
     yield t
     admin_session.execute(text("DELETE FROM tenants WHERE id = :id"), {"id": str(t.id)})
     admin_session.commit()
+
+
+@pytest.fixture
+def kept_catalogues() -> Iterator[None]:
+    """For a fixture that installs its own registries or templates. The app is
+    built first: its own install would otherwise be undone with the test's."""
+    import app.main  # noqa: F401
+    from tests.process_catalogues import restored_process_catalogues
+
+    with restored_process_catalogues():
+        yield
 
 
 @pytest.fixture
@@ -358,20 +488,31 @@ def open_registration(admin_session: Session, tenant) -> None:
     admin_session.commit()
 
 
+def pytest_report_header():
+    return LOCAL_NOTICE if local_mode() else None
+
+
+# -- what each case proved, for the relationship register ---------------------
+# Only with DOTMAC_CASE_RESULTS=<file>: the process writes its part at the end.
+def pytest_sessionfinish(session, exitstatus):
+    if path := os.environ.get(case_results.PATH_VARIABLE):
+        case_results.write(Path(path), Path(__file__).resolve().parents[1])
+
+
+def pytest_terminal_summary(terminalreporter):
+    if local_mode():
+        terminalreporter.write_line(LOCAL_NOTICE)
+
+
 @pytest.fixture(scope="session")
 def identity_reference_url():
-    """Require the exact run-owned hosted reference DSN before any connection."""
+    """Require the exact run-owned reference DSN before any connection."""
     import re
 
     from sqlalchemy.engine import make_url
 
-    assert os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
-    run, attempt = (
-        os.environ.get("GITHUB_RUN_ID", ""),
-        os.environ.get("GITHUB_RUN_ATTEMPT", ""),
-    )
-    assert re.fullmatch(r"[0-9]+", run) and re.fullmatch(r"[0-9]+", attempt)
-    assert os.environ.get("COMPOSE_PROJECT_NAME") == f"starter-identity-{run}-{attempt}"
+    suffix, project = require_identity_run()
+    assert os.environ.get("COMPOSE_PROJECT_NAME") == project
     raw = os.environ.get("IDENTITY_REFERENCE_DATABASE_URL")
     assert raw, "Hosted identity reference configuration required"
     url = make_url(raw)
@@ -379,7 +520,7 @@ def identity_reference_url():
     assert re.fullmatch(r"[0-9]{1,5}", port) and 0 < int(port) < 65536
     names = []
     for kind in ("REFERENCE", "GRAPH", "INSTALLED"):
-        name = f"starter_identity_{kind.lower()}_{run}_{attempt}"
+        name = f"starter_identity_{kind.lower()}_{suffix}"
         assert len(name) <= 63
         assert os.environ.get(f"IDENTITY_{kind}_DB_NAME") == name
         raw_other = os.environ[f"IDENTITY_{kind}_DATABASE_URL"]
@@ -441,6 +582,8 @@ def identity_reference_composition():
     from pathlib import Path
     from types import MappingProxyType, SimpleNamespace
 
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
     from dotmac_kernel.migrations import versions_dir
     from dotmac_kernel.migrations.gate import run_gate, version_locations_from_ini
     from dotmac_kernel.modules import ModuleRegistry
@@ -453,8 +596,6 @@ def identity_reference_composition():
         installed_bindings,
     )
 
-    from alembic.config import Config
-    from alembic.script import ScriptDirectory
     from app.assembly import assembly
     from app.migration_bindings import ASSEMBLY_PREREQUISITE_BINDINGS
 
@@ -509,6 +650,7 @@ def identity_reference_composition():
             bindings=bindings,
             modules=assembly.modules,
             heads=heads,
+            scripts=scripts,
             report=report,
         )
     finally:
@@ -583,9 +725,9 @@ def identity_app_user_switch(identity_reference_engine, identity_reference_url):
                 ("app_admin", True, False, True),
                 ("app_user", True, False, False),
             )
-            assert (
-                connection.scalar(text(membership)) == 0
-            ), "Unexpected pre-existing role membership"
+            assert connection.scalar(text(membership)) == 0, (
+                "Unexpected pre-existing role membership"
+            )
             connection.execute(
                 text(
                     "GRANT app_user TO app_admin WITH SET TRUE, INHERIT FALSE, "
@@ -647,3 +789,16 @@ def identity_app_user_switch(identity_reference_engine, identity_reference_url):
             raise
         finally:
             engine.dispose()
+
+
+@pytest.fixture(autouse=True)
+def _log_set_up_is_undone():
+    """The kernel's log set-up is process-wide; no test hands it to the next."""
+    yield
+    uninstall_logging()
+    uninstall_worker_monitoring()
+    uninstall_database_metrics()
+    uninstall_relay_metrics()
+    enable_outbound_metrics(False)
+    uninstall_tracing()
+    uninstall_error_reports()

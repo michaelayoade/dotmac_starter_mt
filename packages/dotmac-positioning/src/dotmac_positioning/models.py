@@ -6,8 +6,11 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.write_rules import never_deleted
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -21,7 +24,7 @@ from sqlalchemy import (
     Uuid,
 )
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 SCHEMA = module_schema("pos")
 _JSON_VARIANT = sa.JSON(none_as_null=True).with_variant(
@@ -48,6 +51,13 @@ class TrackedUnit(Base, TimestampMixin):
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = _tenant_id()
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    #: the reference of the device last assigned to it, at its source: the only
+    #: name this module knows it by
+    device_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: removed with the unit by the ORM, so that each removal is in the history
+    collection_grants: Mapped[list[CollectionGrant]] = relationship(
+        cascade="all, delete"
+    )
 
 
 class SourceIdentity(Base, TimestampMixin):
@@ -262,6 +272,31 @@ class ObservationHold(Base, TimestampMixin):
     placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ObservationHoldRelease(Base):
+    """That a hold was let go: when, by whom and why. No key to the
+    observation, which may be cleaned up by its own rule. Never changed."""
+
+    __tablename__ = "observation_hold_releases"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_observation_hold_releases_id"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = _tenant_id()
+    observation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    hold_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    released_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    released_by: Mapped[str] = mapped_column(String(160), nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False)
+
+
+never_deleted("observation_hold_releases", "that a retention hold was let go")
+
+
 class CurrentPosition(Base, TimestampMixin):
     __tablename__ = "current_positions"
     __table_args__ = (
@@ -456,12 +491,70 @@ TENANT_MODELS = (
     CollectionGrant,
     PositionObservation,
     ObservationHold,
+    ObservationHoldRelease,
     CurrentPosition,
     Geofence,
     GeofenceState,
     GeofenceFact,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in TENANT_MODELS)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+# No page shows it: assets shows positions from the observations only.
+table_words.say(
+    CurrentPosition,
+    written_by=(
+        "dotmac_positioning.service:create_tracked_unit",
+        "dotmac_positioning.service:_apply_current_observation",
+        "dotmac_positioning.service:rebuild_current_position",
+        "dotmac_positioning.service:_forget_current",
+    ),
+    shown=False,
+)
+
+# A vehicle's page shows the last position and today's trips (assets.tracking,
+# by get_trail), where assets tracks the unit.
+table_words.say(
+    PositionObservation,
+    read=("assets.vehicle_position.read",),
+    written_by=(
+        "dotmac_positioning.service:_record_one",
+        "dotmac_positioning.service:prune_observations",
+    ),
+    sees=table_words.STAFF,
+)
+
+table_words.say(
+    SourceAssignment,
+    written_by=(
+        "dotmac_positioning.service:assign_source",
+        "dotmac_positioning.service:unassign_source",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    ObservationHold,
+    written_by=(
+        "dotmac_positioning.service:place_observation_hold",
+        "dotmac_positioning.service:release_observation_hold",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    GeofenceState,
+    written_by=("dotmac_positioning.service:_evaluate_selected_geofences",),
+    shown=False,
+)
+
+table_words.say(
+    GeofenceFact,
+    written_by=("dotmac_positioning.service:_evaluate_selected_geofences",),
+    shown=False,
+)
 
 __all__ = [
     "SCHEMA",
@@ -473,8 +566,48 @@ __all__ = [
     "GeofenceFact",
     "GeofenceState",
     "ObservationHold",
+    "ObservationHoldRelease",
     "PositionObservation",
     "SourceAssignment",
     "SourceIdentity",
     "TrackedUnit",
 ]
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        GeofenceState,
+        "last_observation_id",
+        reference(
+            "Position report",
+            why=(
+                "The position report that last decided this, which may since have been "
+                "cleared away; no database key."
+            ),
+        ),
+    ),
+    (
+        ObservationHoldRelease,
+        "observation_id",
+        reference(
+            "Position report",
+            why=(
+                "The position report the hold was on, kept after the report is cleared "
+                "away; no database key."
+            ),
+        ),
+    ),
+    (
+        PositionObservation,
+        "client_observation_id",
+        reference(
+            "Sent as",
+            why=(
+                "The id the source gave this report, so that a repeat is taken once; "
+                "it names no record."
+            ),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

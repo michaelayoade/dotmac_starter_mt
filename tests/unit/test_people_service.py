@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 import pytest
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.models import Party, PartyPerson, PartyType, Tenant
+from dotmac_kernel.settings_models import DomainSetting
 from dotmac_people.contracts import (
     ActivateEmploymentType,
     AssignmentType,
@@ -31,6 +32,7 @@ from dotmac_people.contracts import (
     VacancyRoutingPolicy,
 )
 from dotmac_people.models import TENANT_TABLES, Employee, EmploymentType, Position
+from dotmac_people.queries import leader_to_ask, line_above, team_of
 from dotmac_people.service import (
     activate_employment_type,
     assign_position,
@@ -40,19 +42,18 @@ from dotmac_people.service import (
     create_employment_type,
     create_position,
     deactivate_employment_type,
+    employee_for_person,
     employment_type_fingerprint,
     end_assignment,
     list_employment_types,
+    person_for_employee,
     position_is_vacant,
     read_employment_type,
     reconcile_employment_type,
     register_employment_type,
     rehire_employee,
     require_active_employment_type,
-    resolve_approval_chain,
     resolve_department_head,
-    resolve_direct_reports,
-    resolve_manager,
     revise_employment_type,
     search_employees,
 )
@@ -65,11 +66,16 @@ PERSON_A = uuid.uuid4()
 
 
 @pytest.fixture
-def db() -> Iterator[Session]:
+def db(monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    # The event types are installed by an application, not by this test.
+    monkeypatch.setattr(
+        "dotmac_people.service.enqueue_event", lambda *args, **kwargs: None
+    )
     engine = create_engine(
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_people": None}},
     )
+    DomainSetting.__table__.create(engine)  # the company's zone
     Tenant.__table__.create(engine)
     Party.__table__.create(engine)
     PartyPerson.__table__.create(engine)
@@ -107,7 +113,6 @@ def _employee(db: Session, *, code: str = "emp-001") -> Employee:
             party_id=PERSON_A,
             employee_code=code,
             date_of_joining=date(2026, 1, 1),
-            status=EmployeeStatus.ACTIVE,
         ),
     )
 
@@ -305,7 +310,6 @@ def test_vacant_position_rolls_manager_resolution_up_and_reports_down(
             party_id=report_party,
             employee_code="report",
             date_of_joining=date(2026, 1, 1),
-            status=EmployeeStatus.ACTIVE,
         ),
     )
     top = create_position(
@@ -343,18 +347,12 @@ def test_vacant_position_rolls_manager_resolution_up_and_reports_down(
             start_date=date(2026, 1, 1),
         ),
     )
-    manager_result = resolve_manager(
-        db, scope=scope, employee_id=report.id, as_of=date(2026, 2, 1)
-    )
-    assert manager_result.employee_ids == (manager.id,)
-    direct = resolve_direct_reports(
-        db, scope=scope, manager_employee_id=manager.id, as_of=date(2026, 2, 1)
-    )
-    assert direct.employee_ids == (report.id,)
-    approval_chain = resolve_approval_chain(
-        db, scope=scope, employee_id=report.id, as_of=date(2026, 2, 1)
-    )
-    assert approval_chain.employee_ids == (manager.id,)
+    day = date(2026, 2, 1)
+    above = line_above(db, TENANT_A, report.id, day)
+    assert [one.employee_id for one in above] == [manager.id]
+    asked = leader_to_ask(db, TENANT_A, report.id, day)
+    assert asked is not None and asked.employee_id == manager.id
+    assert db.scalars(team_of(manager.party_id, day)).all() == [report.id]
 
     end_assignment(
         db,
@@ -363,9 +361,7 @@ def test_vacant_position_rolls_manager_resolution_up_and_reports_down(
         end_date=date(2026, 1, 31),
     )
     top.vacancy_routing_policy = VacancyRoutingPolicy.BLOCK
-    assert not resolve_manager(
-        db, scope=scope, employee_id=report.id, as_of=date(2026, 2, 1)
-    ).employee_ids
+    assert line_above(db, TENANT_A, report.id, date(2026, 2, 1)) == ()
 
 
 def test_department_head_and_person_backed_search_are_derived_not_copied(
@@ -740,3 +736,104 @@ def test_employment_type_fingerprint_binds_scope_identity_state_and_typed_absenc
         description=None,
         is_active=True,
     )
+
+
+def test_the_manager_answer_goes_from_person_to_person_on_a_date(
+    db: Session,
+) -> None:
+    scope = TenantScope(TENANT_A)
+    boss_party = uuid.uuid4()
+    db.add_all(
+        [
+            Party(
+                id=boss_party,
+                tenant_id=TENANT_A,
+                party_type=PartyType.person,
+                display_name="Grace",
+            ),
+            PartyPerson(party_id=boss_party, first_name="Grace", last_name="H"),
+        ]
+    )
+    db.flush()
+    report = _employee(db)
+    boss = create_employee(
+        db,
+        scope=scope,
+        command=CreateEmployee(
+            party_id=boss_party,
+            employee_code="boss",
+            date_of_joining=date(2026, 1, 1),
+        ),
+    )
+    top = create_position(db, scope=scope, command=CreatePosition("top", "Top"))
+    leaf = create_position(
+        db, scope=scope, command=CreatePosition("leaf", "Leaf", parent_id=top.id)
+    )
+    for person, position in ((boss, top), (report, leaf)):
+        assign_position(
+            db,
+            scope=scope,
+            command=PositionAssignmentCommand(
+                employee_id=person.id,
+                position_id=position.id,
+                assignment_type=AssignmentType.PRIMARY,
+                start_date=date(2026, 2, 1),
+            ),
+        )
+
+    def manager(as_of: date, who=PERSON_A, tenant=TENANT_A):
+        mine = employee_for_person(db, scope=TenantScope(tenant), party_id=who)
+        if mine is None:
+            return None
+        found = leader_to_ask(db, tenant, mine.employee_id, as_of)
+        return None if found is None else found.party_id
+
+    assert manager(date(2026, 3, 1)) == boss_party
+    assert manager(date(2026, 1, 15)) is None
+    assert manager(date(2026, 3, 1), tenant=TENANT_B) is None
+    assert manager(date(2026, 3, 1), who=uuid.uuid4()) is None
+    found = leader_to_ask(db, TENANT_A, report.id, date(2026, 3, 1))
+    assert found is not None and found.party_id == boss_party and found.active
+
+    report.status = EmployeeStatus.SUSPENDED
+    db.flush()
+    mine = employee_for_person(db, scope=scope, party_id=PERSON_A)
+    assert mine is not None and not mine.active
+    assert person_for_employee(db, scope=scope, employee_id=report.id) == mine
+    other = TenantScope(TENANT_B)
+    assert employee_for_person(db, scope=other, party_id=PERSON_A) is None
+    assert person_for_employee(db, scope=other, employee_id=report.id) is None
+    boss.status = EmployeeStatus.RESIGNED
+    db.flush()
+    assert manager(date(2026, 3, 1)) is None
+
+
+def test_somebody_who_left_takes_no_position_beyond_their_last_day(
+    db: Session,
+) -> None:
+    employee = _employee(db)
+    scope = TenantScope(TENANT_A)
+    position = create_position(
+        db, scope=scope, command=CreatePosition(code="gone", name="Gone")
+    )
+    employee.status = EmployeeStatus.RESIGNED
+    employee.date_of_leaving = date(2026, 3, 31)
+    db.flush()
+
+    def hold(until: date | None) -> None:
+        assign_position(
+            db,
+            scope=scope,
+            command=PositionAssignmentCommand(
+                employee_id=employee.id,
+                position_id=position.id,
+                assignment_type=AssignmentType.PRIMARY,
+                start_date=date(2026, 1, 1),
+                end_date=until,
+            ),
+        )
+
+    for after in (None, date(2026, 4, 1)):
+        with pytest.raises(InvalidLifecycle, match="last day is 31 March 2026"):
+            hold(after)
+    hold(date(2026, 3, 31))  # what they held until then is history

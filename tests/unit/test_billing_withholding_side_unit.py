@@ -1,4 +1,4 @@
-"""Expected-withholding evidence must carry the Tax ``withholding`` side (a16).
+"""Expected-withholding evidence must carry the Tax ``withheld_from_us`` side (a16).
 
 Only new writes are refused. Stored evidence keeps decoding, and the shared
 validators are deliberately not tightened.
@@ -25,6 +25,7 @@ from dotmac_billing.service import _jsonable
 from dotmac_billing.tax_evidence import validate_invoice_tax_evidence
 from dotmac_kernel.cache import PlatformScope, TenantScope
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.testing.stand_ins import stand_in
 
 from tests import test_billing_isolation as billing
 from tests import test_billing_public_invoice_authoring as authoring
@@ -57,7 +58,7 @@ def _rated(scope, evidence):
 
 def test_fixture_defaults_to_the_withholding_side_for_withholding_purpose():
     scope = TenantScope(uuid4())
-    assert _wht(scope).determination.transaction_side == "withholding"
+    assert _wht(scope).determination.transaction_side == "withheld_from_us"
     assert fixtures._evidence(scope).determination.transaction_side == "output"
 
 
@@ -70,7 +71,9 @@ def test_helper_refuses_a_non_withholding_side_only_for_withholding_purpose():
     assert refused.value.code == CODE
 
 
-@pytest.mark.parametrize("side", ["output", "input", "liability", "sale"])
+@pytest.mark.parametrize(
+    "side", ["output", "input", "liability", "sale", "withholding"]
+)
 def test_intake_refuses_expected_withholding_on_a_vat_side(side):
     scope = TenantScope(uuid4())
     command = _rated(scope, _wht(scope, side))
@@ -92,11 +95,13 @@ def test_shared_validator_is_not_tightened_so_stored_rows_still_decode():
     )
 
 
-@pytest.mark.parametrize("side", ["sale", "output", "input", "liability"])
+@pytest.mark.parametrize(
+    "side", ["sale", "output", "input", "liability", "withholding"]
+)
 def test_discharge_refuses_a_non_withholding_side(side):
     scope = TenantScope(uuid4())
     command = billing._withholding_command(uuid4(), uuid4(), scope=scope)
-    assert command.tax_evidence.transaction_side == "withholding"
+    assert command.tax_evidence.transaction_side == "withheld_from_us"
     bad = replace(
         command, tax_evidence=replace(command.tax_evidence, transaction_side=side)
     )
@@ -136,8 +141,14 @@ def test_issue_time_freeze_fails_closed_on_stored_wrong_side(monkeypatch):
         currency="NGN",
         minor_units=2,
     )
-    monkeypatch.setattr(service, "_one", lambda *a, **k: obligation)
-    monkeypatch.setattr(service, "_decode_tax_evidence", lambda *a, **k: (stored,))
+    monkeypatch.setattr(
+        service, "_one", stand_in(service._one, lambda *a, **k: obligation)
+    )
+    monkeypatch.setattr(
+        service,
+        "_decode_tax_evidence",
+        stand_in(service._decode_tax_evidence, lambda *a, **k: (stored,)),
+    )
     document = SimpleNamespace(document_kind="invoice", id=uuid4())
     with pytest.raises(BillingRuleViolation) as refused:
         service._freeze_withholding_components(
@@ -297,7 +308,7 @@ def _v2_wrong_side(scope, side):
     return (pair[0], wht)
 
 
-@pytest.mark.parametrize("side", ["output", "input", "liability"])
+@pytest.mark.parametrize("side", ["output", "input", "liability", "withholding"])
 def test_v3_intake_refuses_expected_withholding_on_another_side(side):
     scope = TenantScope(uuid4())
     tax = _v2_wrong_side(scope, side)
@@ -323,7 +334,7 @@ def test_v2_discharge_evidence_refuses_a_non_withholding_side():
     good = dependency._discharge_evidence(
         scope, account, invoice, dependency._evidence(scope)[1]
     )
-    assert good.transaction_side == "withholding"
+    assert good.transaction_side == "withheld_from_us"
     service._require_withholding_command(
         scope=scope, command=replace(base, tax_evidence=good)
     )
@@ -356,14 +367,24 @@ def test_issue_precheck_refuses_stored_wrong_side_before_any_write(monkeypatch):
         currency="NGN",
         minor_units=2,
     )
-    monkeypatch.setattr(service, "_one", lambda *a, **k: obligation)
+    monkeypatch.setattr(
+        service, "_one", stand_in(service._one, lambda *a, **k: obligation)
+    )
     document = SimpleNamespace(document_kind="invoice", id=uuid4())
     args = {"scope": scope, "plane": service._models(scope), "document": document}
     monkeypatch.setattr(
-        service, "_decode_tax_evidence", lambda *a, **k: (_wht(scope, "output"),)
+        service,
+        "_decode_tax_evidence",
+        stand_in(
+            service._decode_tax_evidence, lambda *a, **k: (_wht(scope, "output"),)
+        ),
     )
     with pytest.raises(BillingRuleViolation) as refused:
         service._require_stored_withholding_sides(Db(), **args)
     assert refused.value.code == CODE
-    monkeypatch.setattr(service, "_decode_tax_evidence", lambda *a, **k: (_wht(scope),))
+    monkeypatch.setattr(
+        service,
+        "_decode_tax_evidence",
+        stand_in(service._decode_tax_evidence, lambda *a, **k: (_wht(scope),)),
+    )
     service._require_stored_withholding_sides(Db(), **args)

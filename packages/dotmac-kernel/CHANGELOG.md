@@ -1,10 +1,2182 @@
 # Changelog — dotmac-kernel
 
+## A field added inside a request's lines (unreleased, not tested)
+
+- D-2558: `at_default_left_out` holds for every class a command's value holds, so a
+  request of before `Line.as_settled`, sent again, is the same request.
+
+## The accounts a settled document used (unreleased, not tested)
+
+- `booked_accounts`: the account each role line of a booked document went to, by
+  role and keys, equal amounts included. None where it can't be told.
+- `Line.as_settled`: the line asks for the account its `settles` document used,
+  whatever its role is set to today. Without the word nothing changes.
+- `kept_lines` reads the lines of a kept entry.
+
+## A module's own account for a role hears the line's keys (unreleased, not tested)
+
+- `RoleAccount` takes a third argument, the line's keys, so that a record of the
+  module (an expense category) can name the account. Every function given to
+  `declare_role_account` must take it.
+
+## What was taken back before it was sent (unreleased, not tested)
+
+- D-2505: `ended_before_sent` gives what was kept and taken back again before it
+  went anywhere, for books that begin here; `kept_not_sent`, which totals to other
+  applications go by, still leaves it out. A module with its own list gives them by
+  a third argument of `keeps_own`. A `KeptOrder` says when it was entered and when
+  its taking back was.
+
+## A need holds while its owner adds a column (unreleased, not run)
+
+- D-2580: the checks of `outbox_relay.v1`, `tenant_scope_catalog.v1`,
+  `idempotency_ledger.v1`, `platform_audit_log.v1`, `tenant_audit_log.v1`,
+  `tenant_settings.v1` and `tenant_feature_flags.v1` refused any column more than
+  the promise names, so 0079 (`from_a_file`) stopped every module that came after
+  it. A later column passes when it may be empty or fills itself; one that every
+  writer by the promise would fail on is refused. Missing columns, types,
+  lengths, defaults, keys, checks, row security and rights are as exact as before.
+
+## What a deployment asks of an application (unreleased, not tested)
+
+- D-2515: `python -m dotmac_kernel.migrations.release_facts <alembic.ini>` prints
+  the order of its versions; a step that leaves the previous version able to run
+  says `previous_version_can_run = True`, and silence means no.
+  `python -m dotmac_kernel.deploy_checks` makes the page checks of a deploy.
+
+## An application names itself before its modules' points (unreleased, not tested)
+
+- D-2502: `create_app` installs the host application before the modules'
+  contributions, as the job runner does, so a point may use the name.
+
+## Every program of an application says its name by one rule (unreleased, not tested)
+
+- D-2540: `source_applications.declare_application` is the web start's own rule
+  (`SOURCE_APPLICATION`, else the assembly's name), now also for a server
+  command, through `declare_command_application`. That one refuses, before its
+  first statement, a command that can't be named. What the web start records is
+  unchanged.
+- `app_factory.prepare_command`: what a server command needs of its application
+  before its first session (name, history words, rights, setting defaults, its
+  own database). `scripts/command_application.py` refuses a program that writes
+  history and never says its name.
+- D-2546: `dotmac-app-key` follows the same rule: `SOURCE_APPLICATION`, else the
+  composition named with `--load`, else `DOTMAC_APP_NAME`.
+- D-2544: `confirm-restore` and `detach-copy` no longer stop at a waiting message
+  where the application's short name holds a dash.
+- D-2564: `removal.composition_refusal`: why a composition and a database don't
+  belong together, both ways, for a command without a start check.
+- D-2562: a key file that isn't text is refused in words, like any other
+  unusable one.
+
+## Open work holds the link that ends it (unreleased, not tested)
+
+- D-2518, D-2520: `OpenWork(ended_by=...)` names the point whose givers end it.
+  While such a row stands they are not switched off alone, and a start that
+  leaves the module on leaves them on with it.
+
+## A record with a checksum is published whole (unreleased, not tested)
+
+- D-2477: a declaration says what a record's checksum covers (`sealed`); a list
+  that leaves a word of it out is refused when the application starts.
+
+## An amount's currency is a Currency (unreleased, not tested)
+
+- D-2469: `Money` given a currency code as text says so (`MoneyError`), where it
+  ended in an AttributeError. Nothing is looked up or converted.
+
+## A question may open with what a module answers (unreleased, not tested)
+
+- An action's `start` may give `(ctx, record)` for a value, and may name the
+  reason box (`why`) of an action that asks one. Only the form's presser sees it.
+
+## A link may say what it lets out of the modules it joins (unreleased, not tested)
+
+- D-2286: `lets_see` of a link names fields of its own records or of a module it
+  joins. Every earlier refusal holds, and a joined module that holds staff's pay
+  lets nothing out. A module that is no link still names only its own.
+
+## Rules stay off the ways to pay (unreleased, not tested)
+
+- No rule writes a table whose name holds `payment_choice`
+  (`invoice_payment_choices` is billing's now).
+
+## Three more words for who sees (unreleased, not tested)
+
+- `shown` also takes `asker:<name>,<name>`, `outsider:<kind>,...` (alone or after the
+  askers with `;`) and `entry_right`. Several askers and an outsider are checked
+  at start; `entry_right` needs a point whose `names` says a right. A single
+  asker's name must now be written `module.name` (no wildcard). They grant
+  nothing.
+
+## No published list without a restore mark (unreleased, not tested)
+
+- D-2406: `app_keys.feed_state` and `file_mark`. `publish_router` uses
+  `feed_state` where no module bound a mark, so an application without
+  Integration sends its mark and serves no list before a restore is confirmed.
+  Its changes and summary answer 503 also where `restore.mark` can't be read.
+- "After a restore" on App health says so. `publish` and `ensure` write no mark
+  for an existing installation: `pause`, then `confirm-restore`, does.
+- D-2415: `confirm-restore --apply` of a real restore always writes a new
+  `restore.mark`, so a restore by hand is noticed by the applications reading
+  the lists. A precaution keeps its mark.
+
+## A forgotten migration binding stops the migration (unreleased, not tested)
+
+- `prerequisites.refuse_no_bindings` and `refuse_unbound_partners`, called by
+  `alembic/env.py`; `is_bound` remembers what it was asked;
+  `PrerequisiteSpec.owner` names the module that supplies an effect.
+
+## `one_time_links.still_fits` (unreleased, not tested)
+
+- Asked again behind the person's lock, so of two password links used at once
+  one works.
+
+## `0081_platform_first_link`: platform_api may make a password link (unreleased, not tested)
+
+- Widens the `platform_api` login: SELECT, INSERT and UPDATE of `superseded_at`
+  and `updated_at` on `public.one_time_links`, so the first administrator can be
+  made on PostgreSQL. No DELETE; it cannot use a link up.
+
+## The kernel's own migration bindings (unreleased, not tested)
+
+- `prerequisites.KERNEL_LINEAGE_BINDINGS`: moved unchanged from the reference
+  application.
+
+## A worked-out preview may name the records it is about (unreleased, not tested)
+
+- `lists.Worked.bound`: ids sealed with what was shown, never shown. A press
+  answered about other records shows the new answer and saves nothing. Empty
+  by default, so every other preview's seal is as before.
+
+## A field added to a command later keeps old keys (unreleased, not tested)
+
+- A value class may name `at_default_left_out`: those fields are not part of a request's fingerprint while at their default.
+
+## A right command is not refused for a helper's type (unreleased, not tested)
+
+- Only the declaration's own parts name the input's class; a helper's goes to "not
+  seen". The refusal names the function and says what to do.
+
+## A name lock taken late is never waited for (unreleased, not tested)
+
+- A command under no root that runs after rows are held tries its name and
+  refuses when it is held.
+
+## A command that can't work is refused when it is declared (unreleased, not tested)
+
+- D-2144 to D-2146: `Command` refuses a part that asks for the session with no
+  root and no `no_root`, a reversal or `needs_reason` whose input lacks `day` or
+  `reason`, a column the record lacks, and job-only with person-only. An app
+  with such a command no longer loads (`command_reading`).
+
+## A lock of one's own is no way round a root (unreleased, not tested)
+
+- D-2187: `scripts/command_guards.py` finds a `no_root` command writing a table that
+  a rooted command writes.
+
+## An empty lock does not pass (unreleased, not tested)
+
+- D-2187: `NoRoot.keys` is read once, and `rows` needs a row, not only a model.
+
+## A command without a root may say what it locks and read (unreleased, not tested)
+
+- **Widening** of the road's guard: `Command.no_root = NoRoot(reason, keys=,
+  rows=)` gives such a command `Locked.session()`. Refused beside a root,
+  without a reason or without a lock. Every other command without a root is
+  refused as before. `keys` are advisory transaction locks per company, taken
+  before any row, also by `run_together` (D-2144, D-2145).
+
+## Left-out records are not read as nothing (unreleased, not tested)
+
+- D-1970: `module_choice.left_out_holding` tells a release that left a module
+  out from a module never here; `OpenWork.named_by` names the first five open
+  rows in the refusals. Without the module's row in the database (never
+  recorded by an upgrade), its schema being there counts as kept.
+
+## Test kit: work over several transactions can be cut (unreleased, not tested)
+
+- `testing.money_checks.broken_between` cuts a job after a transaction, or at a
+  write of one, with `Cut`, which no `except Exception` catches.
+
+## Test kit: the money comparison reads every money module (unreleased, not tested)
+
+- `testing.money_checks.money_rows` compares the schema of every module that
+  says it keeps money, not a list of eight (`money_schemas`).
+
+## A field that checks whoever saves its page (unreleased, not tested)
+
+- `SettingsField.guards`: changed with `settings_admin.manage`, not the page's
+  right (D-2032). Not together with `manage` or `shown="system"`.
+
+## A stand-in's refusal cannot be swallowed (unreleased, not tested)
+
+- D-1926: `CalledWrongly` is a `BaseException`, no longer an `AssertionError`.
+
+## A mistyped running status is refused (unreleased, not tested)
+
+- D-1910: also for a kind without steps, where the status column names its
+  values. **Narrowing:** such a kind no longer loads.
+
+## Test kit: the name of a throwaway copy is the kernel's (unreleased, not tested)
+
+- `app_keys`: `CLONE_PREFIX`, `CLONE_NAME` and `throwaway_name(name)`. The kit's
+  template databases take the pattern from there.
+
+## Test kit: the relationship cases ask what is declared (unreleased, not tested)
+
+- A refused target must name the column or one of its keys. The counter-proof
+  drops the key in an undone transaction and lets the checks of the save pass;
+  it must then stop on the case's own verdict.
+- A removal is expected as the column declares it: the record stays, goes with
+  the other, or has its link emptied.
+- An entry, check or report whose name holds a dot reaches its own cases, not
+  the cases of a module's added fields. Cases that only read a declaration back
+  are `:declared-on` and `:declared-off`.
+- A guard that is still asked while its module is off, and a handler declared
+  `even_off`, are not faulted for it.
+- `before_drop` runs before a filled test database is dropped.
+
+## Test kit: cases that could pass, and no more (unreleased, not tested)
+
+- Relationship cases make their records as the kind cases do. A list whose
+  column New doesn't offer has no case.
+- The server's owner tries a removal in a transaction that is undone.
+  `never_removed` names a table a trigger lets no row of go; `removal_unjudged`
+  says why a removal has no case.
+- A counter-proof takes a key only from a throwaway test database
+  (`CLONE_PREFIX`), and only with the owner said by `use_owner`: no variable of
+  the environment is read.
+- A list proves `list`, not G3.
+- `testing.compositions`: a link listed as a module brings what it joins.
+
+## Test kit: what a run proves about relationships (unreleased, not tested)
+
+- `testing.case_results`: with `DOTMAC_CASE_RESULTS=<file>` a run writes one
+  entry per relationship case. `own_case` declares a module's own case as an
+  object.
+
+## The set list of the test kit (unreleased, not tested)
+
+- `testing.compositions`: `does_not_apply` marks a set with something left out that always stays on. `not_runnable` and `places` are gone: every set is made from the application's own expressions, so a manifest needs no file of its own.
+
+## A stand-in's refusal cannot be swallowed (unreleased, not tested)
+
+- D-1926: `CalledWrongly` is a `BaseException`, no longer an `AssertionError`.
+
+## A mistyped running status is refused (unreleased, not tested)
+
+- D-1910: also for a kind without steps, where the status column names its
+  values. **Narrowing:** such a kind no longer loads.
+
+## Record buttons take the id they are handed (unreleased, not tested)
+
+- D-1907: these ended in an error at every press: set a place's region and join two regions. No check, right or amount changes.
+
+## A changed password can be told (unreleased, not tested)
+
+- The account notice "The password of your account was changed".
+
+## Moving a sign-in address asks your own code (unreleased, not tested)
+
+- D-789: the person and company edit page has the box "Your authenticator code", needed only where the address is one somebody signs in with. NARROWING: who manages users needs a code of their own; without a second step set up they cannot move such an address. Unused links of that person end with the move.
+
+## Record buttons take the id they are handed (unreleased, not tested)
+
+- D-1907: these ended in an error at every press: set a place's region and join two regions. No check, right or amount changes.
+
+## What makes these records (unreleased, not tested)
+
+- `booking_order` and `machine_credential` declare `made_by=`; `staff_sign_in_connection` and
+  `company_domain` say in words what makes them. The domain's ending no longer says
+  it is set at installation (D-1934).
+  Declarations only: no right, road or write changes.
+
+## A maker the register can't name is said by hand (unreleased, not tested)
+
+- `kind()` takes `made_note=`: refused beside `made_by=` and when only spaces.
+  It permits nothing; nothing at run time reads it.
+- The lifecycle register takes a function for `made_by=` that is only handed on,
+  and a method whose class is made or handed on (a widening of that check).
+
+## The role says what makes it (unreleased, not tested)
+
+- `access_admin.role` declares `made_by=`: the five kernel functions that
+  build a role. A declaration only: no New, no right and no road changes.
+
+## A stand-in in a test keeps the real signature (unreleased, not tested)
+
+- `dotmac_kernel.testing.stand_ins.stand_in(real, answer)`: a case's own body,
+  refusing every call the real function would refuse (`CalledWrongly`).
+
+## confirm-restore names the numbering answer (unreleased, not tested)
+
+- D-1902: where the last numbers weren't read, the dry run says that Document
+  numbering is answered first, and no longer that each series jumps by itself.
+
+## After a restore: the table of restores is declared and its writes are seen (unreleased, not tested)
+
+- `app_restores` says what writes it and when its rows go (`table_words.say`).
+  The server command writes it through its own session (`command_session`), so
+  the write rules see it. Same rows, same transaction.
+
+## After a restore: numbers count as read only for the database they were read for (unreleased, not tested)
+
+- D-1887: a pause trusts `restore.numbers.json` only where its `read_for` is this
+  database's tag.
+
+## After a restore: the confirm says when to move a series by hand (unreleased, not tested)
+
+- D-1795: where the numbers weren't read, `confirm-restore` says to move a
+  series first if more documents went out since the backup than the jump.
+
+## What was restored is kept (unreleased, not tested)
+
+- D-1795, D-1666: table `app_restores` (step 0080): a row per restore with the
+  backup's time, the pause, the confirm, the highest numbers the restore tool
+  read, and how often that backup was put back. `app_keys.last_restore`,
+  `restores`, `restore_numbers`, `platform_restore_numbers`; prerequisite
+  `app_restores.v1`. A pause over data that wasn't put back says so in its mark
+  and leaves no row, and `pause` says so. `detach-copy` empties the table. The
+  confirm's dry run names what isn't known and says whether document numbers
+  go on or jump.
+
+## The request open for who holds it is listed (unreleased, not tested)
+
+- D-1891: where an audience's own declaration names whose a record is by a column that is no parent, that decides; who sees the parent says nothing more. Only `customers.place_change` is declared so. WIDENING: an installer and our own technician see the number and status of the request open for them, and may say what is wrong; never the customer or the address. NARROWING: none.
+
+## Refused addresses, redirects and a settable wait (unreleased, not tested)
+
+- The wait before the relay closes an event nobody listens to is the setting
+  `relay.unheard_event_wait_days` (1 to 365, one by default), beside the
+  retention on the platform's Modules page. Widening: it can be changed;
+  never below one day.
+- The export catalogue names `NOBODY`, `close_unheard` and
+  `unheard_event_types`, added with the change before.
+
+## Calls the type check could not follow, and presses (unreleased, not tested)
+
+- The kind kit looks for the create route among API routes. No change.
+- The worker's metrics server says the types wsgiref gives it. No change.
+- The relay asks a transport whether it takes held events before it gives it one; one that can't fails as before (deferred and counted).
+- A versioned list's totals ask the reader the class the list chose it by. No change.
+- `existing` says it takes a model class and returns that class. No change.
+- The database error cleaner asks an error for `diag` by its type; without it the text is cut to class and state, as before.
+- `GuardedReader`, `FiguringReader`, `FilteringReader` (datasets). `read_data` of data whose reader can't say who may read it gives nothing (it ended in an error). A box of another audience is checked against what the data itself declares, also with a hand-written reader. Narrowing and widening of rights: none.
+- `audited` and `copy_of` say they take a declarative model. No change.
+- A mark on a route function is written into its `__dict__`; read as before. No change.
+- The `Ledger` protocol says `posting_day`, which accounting already gave; `OrderKeeper.book` takes it too. Widening: the keeper accepts it. Narrowing: none.
+
+## A changed password can be told (unreleased, not tested)
+
+- The account notice "The password of your account was changed".
+
+## Moving a sign-in address asks your own code (unreleased, not tested)
+
+- D-789: the person and company edit page has the box "Your authenticator code", needed only where the address is one somebody signs in with. NARROWING: who manages users needs a code of their own; without a second step set up they cannot move such an address. Unused links of that person end with the move.
+
+## The request open for who holds it is listed (unreleased, not tested)
+
+- D-1891: where an audience's own declaration names whose a record is by a column that is no parent, that decides; who sees the parent says nothing more. Only `customers.place_change` is declared so. WIDENING: an installer and our own technician see the number and status of the request open for them, and may say what is wrong; never the customer or the address. NARROWING: none.
+
+## A right password is no try (unreleased, not tested)
+
+- A right password clears the account's tries from that address (sign-in page,
+  API, portals, platform). WIDENING: only wrong tries add up to a wait there.
+  The budget from all addresses still counts every try.
+
+## The role says what makes it (unreleased, not tested)
+
+- `access_admin.role` declares `made_by=`: the five kernel functions that
+  build a role. A declaration only: no New, no right and no road changes.
+
+## Links of page templates are checked (unreleased, not tested)
+
+- `scripts/template_routes.py`: every link and form of a page template, and every address written in a module, leads to a route that is there, with its arguments and method. Four templates that no page draws any more (`admin/rbac/`), with links to pages that are gone, are taken out. No page changes.
+
+## The relay closes events nobody listens to (unreleased, not tested)
+
+- D-1893: a pending event of a declared type that no installed module (running
+  or switched off), nor the application, hears and no consumer claims is closed
+  a day after it is due: status `dead`, `closed: nobody listens to this`. The
+  row is kept and isn't counted as left by a person. Narrowing: a listener that
+  comes later gets no old events; a module that needs the past fills itself in.
+  Listened, claimed and undeclared types wait as before. The platform outbox is
+  not touched.
+
+## Events nobody listens to no longer show a stopped relay (unreleased, not tested)
+
+- D-1892: the health page's "waiting" line and the relay's oldest-pending age
+  leave out declared event types that no running module nor the application
+  hears and no consumer claims. Narrowing: those are no longer counted or
+  alarmed. Listened, claimed and undeclared types count as before.
+
+## Fact-following statuses retain running work (unreleased, not tested)
+
+- D-1459: moved_by_facts accepts running statuses, preserving module-removal
+  protection for fact-following kinds. The default remains empty.
+
+## A filled role or job can be changed (unreleased, not tested)
+
+- D-1853: on a change form a choice whose list comes from the box itself (the
+  roles; the other application's job) was left out once it held something.
+  Widening: a policy rule's role and a material request's job of the other
+  application can be changed and taken out again. A role that no longer exists,
+  and the job without a connection or for anyone but staff, stay kept as before.
+  Narrowing: none.
+
+## No file button where a file would hold no column (unreleased, not tested)
+
+- D-1858: a declared list none of whose columns is marked for a file has no Export (168 of them, over data with no field marked for a file). NARROWING: the button and its route, which only ever answered "this file would hold no column". Which should have a file is their owner's, by marking fields.
+
+## A link to another module's record finds it (unreleased, not tested)
+
+- D-1850: a link declared before its module was imported said `module.kind` and showed nothing; looked up it finds that kind's data. WIDENING: those links, and the boxes of the same references, show and offer what the person's own rights give of billing accounts, invoices and payment arrangements.
+
+## Lists open for who holds only the narrower right (unreleased, not tested)
+
+- D-1855: an owner's `own` and `barred` condition may ask a sub-question or a `WITH` (a tree of records); what stands inside is still walked, so written SQL stays refused. Fields, filters and joins are as strict. People and companies, doubles, appraisals, goals, plans and scorecards were refused to everybody without the see-all right.
+- D-1856: `replace` and `current_date` are known row functions, everywhere; a bank statement's lines were refused without the right to private payments.
+
+## A customer's choice box names records by their words (unreleased, not tested)
+
+- D-1848: for who isn't staff a record is named, and searched by name, by the title fields given to them; a title with a field that stays with staff (an address's area) no longer refuses the box. With none given it is refused as before. WIDENING: those boxes open, without the field. Staff unchanged.
+
+## A filter by keys may name its values (unreleased, not tested)
+
+- `among(choices=)`: the values it takes, offered and kept in the audit line as a fixed list's are.
+
+## Addresses, place changes and quote lines are no longer empty outside (unreleased, not tested)
+
+- D-1843: for who isn't staff a parent record is seen through the data objects shown to their audience, at least one, not through staff's own lists too. WIDENING: a customer reads their addresses, their changes of place and the lines of their quote, and may add under those two records. A change of place for installers and own staff stays empty: it is theirs by holding it, which no declaration can say yet.
+
+## The list under a record a person is shown (unreleased, not tested)
+
+- D-1847: `DatasetQuery.under`: for who isn't staff, the records whose own declared parent is that record. The reader takes the column from the declaration; it is no field, filter or order of the question, and the parent must be one they see. WIDENING: the portal's record pages draw the lists under them.
+
+## A name of data nobody declares is refused (unreleased, not tested)
+
+- D-1799: `read_data` asks on the list road, and `read_data` and `seen_records`
+  raise for a name its running module doesn't declare.
+
+## A printed day is the company's (unreleased, not tested)
+
+- D-1880, D-1881: a day printed or taken from a stored moment is the company's
+  (was world time). Ahead of world time, from 23:00 to 00:00 world time, it now
+  says the next day. Files and records already made stay as they are.
+- `report_totals` fills the company's day and zone before it runs.
+
+## After the money reading of the company's day (unreleased, not tested)
+
+- A condition of open work takes no value (`OpenWork` refuses a bound name).
+- Money tables and open rows are counted as before the company-day change.
+- `company_day` reads a moment without a zone as world time.
+- A dataset field may use `timezone` (a moment's day in the company's zone). The
+  inventory movement list does since the company-day change, and the example
+  application did not start without this. A widening: one value per row.
+
+## A list asks the company's day (unreleased, not tested)
+
+- D-1874: `company_today()` and `company_zone_name()` for conditions and columns
+  built with no session; the dataset reader fills them (`for_company`, also for
+  a statement a module runs itself). Unfilled, a statement does not run.
+  Nothing is set per database session.
+- Wider: `timezone` is among the row functions a declaration may use.
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: _condition, _open_in,
+  _over, _sealed, _today, find, money_checks.py, retired_name, run. In a
+  company ahead of world time, between midnight and one o'clock: a date of
+  today is taken where it was refused as later than today (wider), and what
+  ended yesterday counts as ended (narrower). Stored moments and days already
+  stored stay as they are.
+- D-1875: a half is rounded up, by the kernel's one rule, in: day_rate. Only
+  new figures; none already agreed, stored or posted changes.
+
+## The portal's lists and record pages open (unreleased, not tested)
+
+- D-1797: a question of anyone but staff that names no road is held field by
+  field to what is given to them, not refused. A list may be ordered by a field
+  they are not given; its value stays a fingerprint in the cursor, and no other
+  order by such a field is taken. Staff roads are unchanged.
+
+## Health says which files the backup does not hold (unreleased, not tested)
+
+- D-1671: the backups section shows the backup tool's sentence on files.
+- **N5:** a dataset with files in no backup of ours is never shown as working.
+- A status file without `files`, from an older checker, reads as before.
+
+## Actions that always ended in an error (unreleased, not tested)
+
+- D-1810: security notices read a held address by its name.
+- D-1811: a preview that lists changed fields no longer ends in an error.
+
+## The net under the needs reads a step's report mark (unreleased, not tested)
+
+- D-1808: the net asked a declared action for a mark only the module's `Step`
+  has. The error was caught, so during every such press no write rule was
+  listed. The net skips a report's own run only, never a person's press of the
+  same step.
+
+## Change forms draw again; an action shows what it says (unreleased, not tested)
+
+- D-1809: every record's change form ended in an error. The line that draws an
+  action's `shows` stood in the change form; it now stands in the action's form,
+  where those lines appear for the first time.
+
+## Health says which files the backup does not hold (unreleased, not tested)
+
+- D-1671: the backups section shows the backup tool's sentence on files.
+- **N5:** a dataset with files in no backup of ours is never shown as working.
+- A status file without `files`, from an older checker, reads as before.
+
+## A confirm lifts only the pause it saw (unreleased, not tested)
+
+- A pause begun while `confirm-restore --apply` runs is refused, not lifted.
+
+## A confirm that saves twice records what the first save ended (unreleased, not tested)
+
+- A new audit action `app_key.restore_settled` with the numbers and answers;
+  `app_key.restore_confirmed` says `lifted`.
+
+## After a restore, links taken back are named (unreleased, not tested)
+
+- The confirm and App health say that links to one record which were taken back
+  work again.
+
+## A pause that came in a backup is not this database's (unreleased, not tested)
+
+- D-1624: the pause mark names its database. On another one `pause` and
+  `ensure` begin a new pause and `confirm-restore` refuses until then.
+
+## A confirm never leaves the restore mark ahead of the database (unreleased, not tested)
+
+- `confirm-restore --apply` commits before it writes `restore.mark`; if the file
+  can't be written the application stays paused and the command is run again.
+
+## The restore commands take any application name of ours (unreleased, not tested)
+
+- D-1653: a hyphen is an underscore in the audit; a name the audit can't take
+  is refused in words before anything is written.
+
+## After a restore, bank files taken since the backup are named (unreleased, not tested)
+
+- D-1628: App health and the `confirm-restore` dry run say they are not known.
+
+## Sentences at the load of a file (unreleased, not tested)
+
+- `resource(file_notes=...)`, empty by default.
+
+## What a file must give is a need (unreleased, not tested)
+
+- `must(name, at="file")`; `needs.file_fields`. `resource(file_needs=)` is gone (never released).
+
+## A document ends by its own step (unreleased, not tested)
+
+- `taken_back.ended_by_step`; `TakenBack.draft` and `.step`.
+
+## A take-back gives its reason (unreleased, not tested)
+
+- `TakenBack.back` takes the reason the person typed.
+
+## A moment still to come is ordinary work (unreleased, not tested)
+
+- `file_origin.planned_for_later`; `ScheduledRule.right`.
+
+## A whole document from a file (unreleased, not tested)
+
+- `whole_file` may answer `FileTaken` (what the document is made as); `resource(..., file_asks=)` are questions only a file answers.
+- A file must give what the kind says it needs (`must(..., at="file")`).
+
+- `resource(..., whole_file=)` with `FileRefusal`: what a record and its lines show only together, asked before an import saves them.
+
+## A record from a file starts nothing by itself (unreleased, not tested)
+
+- D-1669: `file_origin`; the outbox row keeps the mark (`from_a_file`, step `0079_outbox_from_a_file`) and the relay gives it back to what delivers.
+- `automation_port.scheduled_rules` / `offer_scheduled_rules` replace `rules_on`: a load asks only about rules that run by the clock.
+- A held event's delivery carries the mark too.
+
+## A record box not shown keeps what it holds (unreleased, not tested)
+
+- D-1744: `run_action(kept=)`; the API, imports and automations pass none.
+
+## A change shown before it is done never reads a stored reference (unreleased, not tested)
+
+- D-1759: a record named by a computed column is headed by that name.
+
+## A record named by a computed column, refused and searched (unreleased, not tested)
+
+The "retired" refusal says that column as the person reads it;
+`query_dataset(named_search=)` and `resource(named_search=)`.
+
+## A computed column may name a record (unreleased, not tested)
+
+`resource(named_as=)`, `Dataset.shown_as`: chips, boxes, the record's heading
+and an outsider's choice of account say that column; the title stays for order
+and search (D-1743).
+
+## A field that names a questionnaire (unreleased, not tested)
+
+`record_forms.chosen_questionnaire(model, column)`: its box is a choice of the
+declared questionnaires (`RecordFormsRoad.listed`); `questionnaire_exists(code)`
+is for the owner's own check.
+
+## Who may answer a questionnaire about a record (unreleased, not tested)
+
+D-1791. `outside_forms=` is now `asked_forms={audience: AskedOf(statuses, of,
+again=False)}`, and `STAFF` may be asked. `asked_about`, `answer_form` and
+`staff_context` take staff the portal's road; `RecordFormsRoad` gains
+`sent(ctx, key)`. A record that takes no answers now, or has been answered, is
+refused with a sentence; the same person's repeated press is "saved".
+
+## Every record page has a link (unreleased, not tested)
+
+D-1762: a resource says its page's address whether or not its kind has a map,
+and the start names a record page that has none.
+
+## The kit says the word of a refused import row (unreleased, not tested)
+
+- D-1812: it read a `code` a refused row does not have.
+
+## The test kit makes a record of more kinds (unreleased, not tested)
+
+- `testing.samples`: `make_record(..., by_maker=True)` makes each link with that
+  kind's own rights (off unless asked); `way_of` and `cannot_make` say how a
+  kind is made; new `new_is`, `new_by`, `press_new`, `own_person`,
+  `kit_sample`, `head_of`; `rights_of_kind` lives here.
+- `testing.kind_conformance`: change cases use any box that takes another value;
+  a road starts at the status the made record has; the locked action case no
+  longer stops with a TypeError.
+- `testing.kind_conformance`: a `screen_only` kind is asked for no API road and
+  has a case that it serves none; in the other-organisation case the press and
+  the row rule are reached, and only the product's own refusals count.
+- `testing.samples`: new `born_apart`, for a line its head's New does not make.
+
+## The test kit presses a job's step as the job (unreleased, not tested)
+
+- `testing.kind_conformance`: a `job_only` step is taken by the module's job
+  that declares its right; a person is asserted to be neither offered it nor
+  let through. New `PermissionCatalogue.jobs_holding`.
+
+## A record with an empty box can be changed (unreleased, not tested)
+
+- D-1793: a change form no longer demands a text whose own first value is
+  nothing (`""`). Emptied, `""` is written, as New already allows.
+- `text(..., kept_filled=True)`: New may leave it to whatever fills it, a change
+  doesn't empty it, on any road. `must()` is judged as before.
+- Widening: the holders of a kind's change right may empty accounting layout
+  `pack`, statement line `from_code` and `to_code`, lesson `part` and `body_md`,
+  watched device `interfaces`, lead field match `form_ref`, return layout
+  `taxpayer_ref` (still needed where `filing_every` is set), the ticket
+  settings' four return words, and complaint class group code and name.
+
+## A step taken inside another command (unreleased, not tested)
+
+- A job's step another command takes can say so: `action(..., job_only=True,
+  inside=("package.module:function",))`. It gives no right and opens no road; the
+  lifecycle register checks the name and lists it (D-1789, part; not tested).
+
+## The installation says where its own mail goes (unreleased, not tested)
+
+- `OWN_MAIL_REACHES_NOBODY` (`yes` or `no`), read by `resolve_own_mail`: refused
+  in production; `ProductAssemblySpec.own_mail_reaches_nobody` is `bool | None`
+  and True there opens nothing for a whole app.
+- `parts_disagree()`: something said not production while the process counts as
+  production (D-1573).
+- `outward` names the application's own mail in `said_test` when it is said.
+
+## Mail ended by a restore or a copy is erased too (unreleased, not tested)
+
+- D-1575: `confirm-restore` and `detach-copy` end waiting messages through
+  `settle_dispatch`, so each has its end time.
+
+## An action of the list may make no record (unreleased, not tested)
+
+`record_kind.action(opens=False)`: only with `on="list"` and without `how=`.
+
+## Nobody could be reached (unreleased, not tested)
+
+`notice_road.notice_unreached_since`: when the first message under a key prefix
+failed, where none was handed over or still waits.
+
+## One answer to "does this reach real people" (unreleased, not tested)
+
+- N2: `channels.outward(db, tenant)`: connections and the application's own
+  mail. `ProductAssemblySpec.own_mail_reaches_nobody` (silence: it reaches).
+- Of several parts the strictest answer wins: production, and mail.
+
+## Waiting mail after a restore or a copy (unreleased, not tested)
+
+- D-1555: `confirm-restore` and `detach-copy` end messages still waiting
+  (dead, `communication.dispatch.outcome_unknown`).
+
+## No invitation to a shut portal; step 0078 and the stored default (unreleased, not tested)
+
+- `portal_auth.invite` refuses `portal_shut`.
+- `0078_customer_portal_kept` removes the platform row "open" an earlier start stored, and writes
+  nothing where the platform says shut.
+
+## A menu entry may follow a setting (unreleased, not tested)
+
+- `WebNavItem.shown_when`: a yes/no setting; off for the company, the entry is not shown.
+
+## All outside portals start shut (unreleased, not tested)
+
+- The customers' portal default is off. Step `0078_customer_portal_kept` writes "open" for each
+  organisation with an active customer sign-in and no choice of its own.
+
+## What another module's box may choose (unreleased, not tested)
+
+- `data(elsewhere=)` and `resource(elsewhere=)`: a condition on the data's own table for boxes of other modules' records; `barred` is asked there with no right held. `DatasetQuery.chooses_for` says whose box asks.
+
+## A form writer never writes the status (unreleased, not tested)
+
+`audit_record.write_fields(model, row, values)`: a form's values onto a record,
+refused where they name its status. In place of a loop of `setattr`.
+
+## A column a form asks and no page reads out (unreleased, not tested)
+
+- `doctype_resource.resource(..., form_only=)`: the column is on no list or
+  record page, also not by picking it; forms and filters keep it (D-1634).
+
+## A module names the surface of its record pages (unreleased, not tested)
+
+- `module_manifest(..., resource_surface=)`, "staff" where it is not said.
+
+## A setting chosen from a list asked of the database (unreleased, not tested)
+
+`SettingSpec.choices`: the settings page draws the choice; `write_check` is what
+refuses a value.
+
+## Ending things at a switch-off (unreleased, not tested)
+
+- `module_choice.on_switching_off` is called by the Modules page once the choice
+  is saved; a failure is logged and refuses nothing. The page says what a
+  switched-off module still owes (D-1613).
+
+## Where a message's text goes (unreleased, not tested)
+
+`channels.text_place` and `install_text_place`: whether a text is sent as written,
+on one line of a template, or not at all.
+
+## The sample kit makes up no id and no choice of a live list (unreleased, not tested)
+
+`testing.samples.values_for` typed "Sample n" into a `reference` and into a box
+that chooses from a live list (a job of the other application), which a save
+refuses. Such a box now stays empty where it is optional and takes what the
+form opens with; where it is required, `NoSample` says so: a walk or a sample
+gives it. Test support only (D-1642, D-1643).
+
+## A test expects a refusal by its sentence (unreleased, not tested)
+
+`testing.commands.refused_saying(words)`: test support only (D-1619).
+
+## A stored file that is not there (unreleased, not tested)
+
+- `RecordFilesRoad.not_here`; a published file that is not there answers 503 (D-1670).
+- Setting `FILES_RESTORED_COPY_DIR`: a restored copy of the file storage, empty by default.
+
+## A form writer never writes the status (unreleased, not tested)
+
+`audit_record.write_fields(model, row, values)`: a form's values onto a record,
+refused where they name its status. In place of a loop of `setattr`.
+
+## A saved setting is never taken for a stored default (unreleased, not tested)
+
+- A creating history line with no person, reason or request gets the reason "saved without a named person or reason".
+- The Modules page's one-save-at-a-time lock no longer needs a stored row (PostgreSQL advisory lock).
+
+## Since when a setting has held (unreleased, not tested)
+
+- `settings_resolver.holds_since`: the last history line that changed what holds, a changed default's line included (D-1667). Given-up messages read it.
+- `setting_default_changes.default_changed`: a migration step says what a changed default does to installations that run; `scripts/setting_defaults.py` with `docs/setting_defaults.json` finds one without it. A step run again writes its line once.
+
+## Data that says it holds no money (unreleased, not tested)
+
+`datasets.Dataset.holds_no_money`, off unless said; refused beside an amount (D-1717).
+
+## A box that names a record works on every road (unreleased, not tested)
+
+- D-1711: `create_app` installs the register of kinds
+  (`records.install_record_register`); `run_target` and the bulk runner use it
+  when their caller passes none. None installed: refused, as before. Only two
+  boxes are of kind "record" among declared forms' roads ("New customer"'s area,
+  the portal invite's person); every other is a choice and never needed it.
+- D-1723: `api_context` asks the person's read of each installed kind, so a
+  file's line that names a record is no longer refused for everybody.
+- A retired record is refused by name on these roads too, as on the page.
+- `deps.authorized_codes`: many rights with the person's rights read once;
+  `authorize_party` asks it with one.
+
+## Who says which connections reach real people (unreleased, not tested)
+
+`channels.install_outward` / `outward_reader`: the integrator tells the kernel,
+so that no module imports it for this.
+
+## Whether this process is production, kept at start (unreleased, not tested)
+
+D-1541: `config.keep_production` (`create_app`) and `config.in_production()`; a
+process that kept none is production. The raw `ENVIRONMENT` word is not asked.
+
+## A connection key names its application (unreleased, not tested)
+
+- `machine_credentials.for_application` (step `0077_key_for_application`); `authenticate_machine` answers with that name and `MachinePrincipal.named`.
+- A published list with `rows_for` or `left_out` now refuses (403) a key that names no application, on its changes, summary and files. Before, it answered such a key with nothing, or with everything.
+- The rights a key for a connection may carry are those the composed routes declare (`machine_auth.key_rights`), no longer any right with a certain ending.
+
+- Only enabled modules give a key its rights; installed ones are all checked.
+
+## A rewording changes the name of a tax and nothing else (unreleased, not tested)
+
+`booking.worded` refuses an owner's rewording of a kept entry that changes
+anything but the value of a `tax_code_id` key.
+
+## Where a message's text goes (unreleased, not tested)
+
+`channels.text_place` and `install_text_place`: whether a text is sent as written,
+on one line of a template, or not at all.
+
+## A kept entry is worded again (unreleased, not tested)
+
+`booking.rewords(owner, fn)` and `booking.worded(...)`: the module that made an
+entry words it again when it is read later.
+
+## A calculation takes no row lock (unreleased, not tested)
+
+D-1496: `action_preview.work_out` takes `FOR UPDATE`/`FOR SHARE` off the statements of a
+calculation; PostgreSQL refused them in its read-only savepoint. A command locks its own rows before
+`confirm_worked`, as before.
+
+## Further records for a composed part (unreleased, not tested)
+
+`doctype_resource.with_resources(module, ...)`: records only some applications
+compose, on the module's own staff pages.
+
+## A block's reason only grows stronger (unreleased, not tested)
+
+- `consent.suppress` replaces a weaker reason whatever the scope (D-1474). A
+  block then set by hand takes that hand's `created_by` and time; what stood
+  before is kept in its note. A marketing-only row widened to a full block takes
+  the `created_by` and time of who blocks it now (not tested). Where a hand's
+  block had been lifted, it takes the new reason too and keeps the hand's in the
+  note (not tested).
+
+## A day question may open with today (unreleased, not tested)
+
+`doctype.TODAY` in `start=`.
+
+## The API looks up what the pages do (unreleased, not tested)
+
+- D-1476: a record's API also asks which right reads each kind of record, so a
+  request is not refused that the page's form accepts. Nobody gains a right.
+
+## A record's own history has a right of its own (unreleased, not tested)
+
+- D-1468: `history_rights.TRAIL_RIGHT` is `audit_history.read_record`; a record's History
+  section asks it. The History page, its file and a signature's evidence keep
+  `audit_history.read`.
+
+## Rights a page looks up (unreleased, not tested)
+
+- D-1462: a reference said as `module.kind` before its module was imported also reads the kind's data (the ticket's invoice box).
+- D-1462: a question that names a record by its kind alone (`party`) reads the kind's data, so its box is offered; the start check names a box whose record is no data at all.
+- D-1453: the start check also reads the lists no resource covers, follows a `can` handed on, and judges by `page_codes`, which the workspace looks up with.
+- D-1457: `private_records.private_rights()`: what a page that asks about private records looks up.
+- D-1448: `record_kind(asks_rights=)` and `list_of(asks_rights=)`: codes a page looks up beside its own, so a command there isn't refused to who holds them (not tested).
+
 All notable changes to the `dotmac-kernel` distribution. This package follows
 [Semantic Versioning](https://semver.org); see `COMPATIBILITY.md` for the
 public-surface stability policy. Pre-1.0 (`0.x`, incl. this alpha) the surface is
 still settling — a `0.MINOR` bump may carry breaking changes, each called out
 here.
+
+## The files a published list sends (unreleased, not tested)
+
+`RecordFilesRoad.sendable` and `.sent_read`.
+
+## A page of one's own (unreleased, not tested)
+
+- `dotmac_kernel.own_pages`: `OwnPage`, `OwnLine`, `OwnTick` for the portal's
+  point `portal.own_page` (not tested).
+
+## A hidden value another audience gives (unreleased, not tested)
+
+- `OwnSecret` may say whether it is offered, why it is closed, what is held,
+  a tick, and typed twice; `put` answering False tells nothing.
+
+## Messages something waits for (unreleased, not tested)
+
+- `NoticeDeclaration.may_opt_out` (D-1417; not tested).
+## A move nobody presses names who makes it (unreleased, not tested)
+
+**Breaking:** `moved_by_facts` needs `movers=`: for each status a move leads to, the functions that write it, as `package.module:function`. The status reader lists a write of such a status made anywhere else (D-1372).
+
+## Jobs of the other application (unreleased, not tested)
+
+- `other_work`: the port, what may be found, the seal of an answer and the form box of a job of another application (D-1361). `rate_limit.shared_over_limit`.
+
+## The files a published list sends (unreleased, not tested)
+
+`RecordFilesRoad.sendable` and `.sent_read`.
+
+## What an action takes before its record (unreleased, not tested)
+
+`record_actions.carried_by(..., first=)`: called before anything locks the record,
+by the generated action and by `carry_out`; `record_actions.take_first` (D-1319).
+
+## Our own technicians read why a step is refused (unreleased, not tested)
+
+- **Widens, by name:** in the technician portal, an active person holding the Staff role
+  reads a refused step's own sentence. Contractors, former colleagues, customers and
+  resellers read the plain word, as before (D-1460).
+
+## A stranger reads no reasons (unreleased, not tested)
+
+On a declared open page an uncaught `ConflictError` or `BadRequestError` is
+answered "That could not be done." with the code `conflict` or `bad_request`.
+
+## The error class says who is spoken to (unreleased, not tested)
+
+D-1356: `exceptions.SAID_TO_PEOPLE` names the refusals whose message a person
+reads; steps, lists and forms read that one list. No behaviour changes.
+
+D-1357: `str()` of a `LocalizedText` gives its words, not the program's text.
+
+## What an action takes before its record (unreleased, not tested)
+
+`record_actions.carried_by(..., first=)`: called before anything locks the record,
+by the generated action and by `carry_out`; `record_actions.take_first` (D-1319).
+
+## The customers' switches in two parts (unreleased, not tested)
+
+The page "What people outside can do" shows what a signed-in customer may send
+apart from the rest: one section had grown past 20 settings and the app did not
+start. No switch, right or value changes.
+
+## Wrong names stop the start (unreleased, not tested)
+
+- `declared_names`; `ExtensionPoint(names=)`; `ModuleManifest(signals=)`: a
+  followed signal must be declared by its owner. A record kind, right, data,
+  signal, event or table that does not exist stops the start, all of them said
+  at once.
+- `doctype_resource.resource_named` raises on a wrong name.
+- `person_now.holders` raises on a right that no module declares, instead of
+  saying nobody holds it.
+- A guard of a record's files (`files.record_access`) names the record they
+  hang under; the second name of a kind whose page takes files stops the start.
+- A command's own history line is written under the table's full name, so it
+  is on the record's page again.
+- `clear_by_key` asks `write_check` with the value that will hold, as a save
+  does.
+
+## A status nobody presses (unreleased, not tested)
+
+`doctype.moved_by_facts(column, why, start=, moves=)`: a lifecycle without
+actions. A record born in another status, or a change not declared, is refused
+on every road; no command is asked and no right is added.
+
+## The status of a kind with steps and no history (unreleased, not tested)
+
+Judged on every road like a recorded one, and nothing is written about it: a
+bare write, a birth in a later status and an `update()` or statement naming the
+status are refused (`guard_steps`, `status_judged`). Inside `acting` only the
+declared step passes, also where a command holds the table open.
+A need asked at a step still holds in the status the job's own step also gives
+(D-1279).
+
+## A file with a published record (unreleased, not tested)
+
+`ResourceScopes.file_read`, `SentFile` and `ResourceDeclaration.files` /
+`file_bytes`: a list may name files, told only to a key with the file scope, and
+answers each at `GET /api/v1/{resource}/{record_id}/files/{file_id}` (at most
+20 MB, with its SHA-256). A list that declares none is as before.
+
+## A refusal is said, not "something failed" (unreleased, not tested)
+
+D-1330: an action with a kind (a record's own action or create form among them) says its owner's `ConflictError` or `BadRequestError` sentence, on one record and over many; before, it ended as an unexpected error. Faults stay a reference number.
+
+## The test kit offers a day only where the page asks one (unreleased, not tested)
+
+`testing.samples.record_action_boxes`: `day` only for a step that reverses; a step that books takes today.
+
+## A file with a published record (unreleased, not tested)
+
+`ResourceScopes.file_read`, `SentFile` and `ResourceDeclaration.files` /
+`file_bytes`: a list may name files, told only to a key with the file scope, and
+answers each at `GET /api/v1/{resource}/{record_id}/files/{file_id}` (at most
+20 MB, with its SHA-256). A list that declares none is as before.
+
+## The point that fills a row's right (unreleased, not tested)
+
+- A kind with `row_right` can name the one point that fills it (`row_right_from`);
+  the start check then asks nothing of its module's other points (not tested).
+
+## Private records on other roads (unreleased, not tested)
+
+`private_records`: one question for other roads, may this viewer know this record;
+`query_dataset(known_only=)`; `pointing_at` answers one marker and no count where a
+hidden record points; a refused removal then says to ask a super administrator.
+
+## A merge gives nobody access (unreleased, not tested)
+
+`portal_auth.access_lacked`; `merge_access` no longer moves a working sign-in and
+returns the ids it changed. `party_held` sees more person column names.
+
+## Areas on the map (unreleased, not tested)
+
+## Areas on the map (unreleased, not tested)
+
+- `doctype.map_area`: a kept area (pieces of points) drawn as a map layer.
+
+## A module may refuse how long its link lasts (unreleased, not tested)
+
+- `LinkPurpose(lasts_check=...)`: the save check of the purpose's days setting.
+
+## Areas on the map (unreleased, not tested)
+
+- `doctype.map_area`: a kept area (pieces of points) drawn as a map layer.
+
+## A portal question can be answered and taken back (unreleased, not tested)
+
+- The role pack check says every sort of finding at once: a pack that doesn't fit no longer hides the others. What applying refuses is unchanged (not tested).
+- `access_links`: `reference_fact` / `reference_of` / `live_reference` (the
+  presser's reference also answers); `take_back(..., asked=True)`.
+- `portal_auth.numbered_by`, `numbers_of`;
+  `record_actions.give_if_shown`.
+
+## Whether a ledger account was ever used (unreleased, not tested)
+
+`booking.account_used`, `booking.account_name`, asked of the ledger.
+
+## The comparison with the ledger (unreleased, not tested)
+
+`booking.ledger_balance`, `booking.ledger_account_for`, `LedgerBalance`, `Compared` (D-612).
+
+## Every published list sends the restore mark (unreleased, not tested)
+
+- `resource_api.bind_feed_mark`: `publish_router` without a mark of its own uses
+  the bound one, so a hand-made list stops after a restore like the others.
+- Each published list's read scope must be a declared right that is not
+  sensitive, or the app does not start: no key could carry it (D-665).
+
+## The one currency of a ledger account (unreleased, not tested)
+
+`booking.account_currency`, asked of the ledger.
+
+## Private records on other roads (unreleased, not tested)
+
+`private_records`: one question for other roads, may this viewer know this record;
+`query_dataset(known_only=)`; `pointing_at` answers one marker and no count where a
+hidden record points; a refused removal then says to ask a super administrator.
+
+## A second sign-in step needs more than the password (unreleased, not tested)
+
+- Staff sign-in through another provider: `staff_sign_in` (switch per connection, links, readiness), sessions say how they began, only staff may install a provider; migration 0076.
+- Setting one up also takes a code mailed to the sign-in address
+  (`second_factor.mail_code`) or an administrator's code; a portal's own page no
+  longer takes the password alone. `portal_second_factor.confirm` always asks it.
+- `account_notices`: the owner is told when a step is set up, replaced or taken
+  off, and when a sign-in address changes; removed addresses still hear for
+  `account_old_address_notice_days`.
+- `portal_auth.give_access` refuses to move an existing sign-in to another
+  address (`OtherAddress`) unless `move=True`.
+- `record_kind.action(confirm_self=True)`.
+
+## The one currency of a ledger account (unreleased, not tested)
+
+`booking.account_currency`, asked of the ledger.
+
+## No comment on a private record is shown outside staff (unreleased, not tested)
+
+## What waits can name its last day (unreleased, not tested)
+
+`shown_to(waits_until=...)`.
+
+## A record class holds no `__x__` value nothing reads (unreleased, not tested)
+
+`Record` and `existing()` refuse one at import, naming class and attribute.
+
+## The one currency of a ledger account (unreleased, not tested)
+
+`booking.account_currency`, asked of the ledger.
+
+## A record's action can ask the presser's own code (unreleased, not tested)
+
+`record_kind.action(confirm_self=True)`.
+
+## A suspension told by another application (unreleased, not tested)
+
+`access_holds.place(..., source_suspension=True)` with no acting person also
+holds a Super administrator; the last one is still refused.
+
+## A month that takes no entry (unreleased, not tested)
+
+`booking.MonthRefused`, a `LedgerRefusal`: another day may take the entry.
+
+## Accounts that are never revalued (unreleased, not tested)
+
+`booking.declare_unrevalued_accounts` / `unrevalued_accounts`: a module names
+clearing accounts whose foreign figures are no foreign money.
+
+## A published list can name what it no longer sends (unreleased, not tested)
+
+`ResourceDeclaration.left_out`: ids the summary names and the reader leaves out
+of its comparison.
+
+## A card's holder sees their own lines (unreleased, not tested)
+
+- A record kind can ask further rights of whoever opens its files (`resource(file_rights=...)`; D-949; not tested).
+- A save the database ended for another's sake (deadlock, lock not free) answers 409 "Someone else is changing this. Try again." on every page and API (D-1058, not tested).
+- A module may offer a step or a create form only while it applies (`Step(offered=)`, `resource(creates_when=)`) (not tested).
+- `declare_role_account` and `account_class` beside the ledger (not tested).
+- `choice(offered=)`: a value nothing composed can carry is left off forms and not taken there (not tested).
+- `clearing_refusal` and `bank_ledger_account_refs` (the unreleased
+  `account_currency` is gone).
+- `expenses.card_line` in `OWN_KINDS`; its holder may say what it was for, that it was private, or dispute it.
+
+## Card ledger accounts (unreleased, not tested)
+
+- `booking.card_ledger_accounts` and `declare_card_ledger_accounts`.
+
+## The history of settings is never cleared (unreleased, not tested)
+
+- `ends=removed_only("when")`: a record removed under a condition is no longer said to be kept (not tested).
+- **Removed:** `settings_resolver.prune_setting_history`. It deleted the record of who changed a setting, with no
+  minimum; nothing in the platform called it.
+
+## A late lock under the root; another module told in the same save (unreleased, not tested)
+
+## A command that follows another module's command (unreleased, not tested)
+
+- `commands.Because`, `Command.consequence` and `ModuleManifest.consequences`: inside a command's `then`, a command its
+  module names may run for somebody without its right, where the second command's own module agrees from its locked rows.
+  Nothing follows further, and the audit line says which command it followed.
+
+## A company may stop taking what outsiders send (unreleased, not tested)
+
+- `resource(sends_when=)`: asked before a record of another audience is offered or made (`create_own`, the portal).
+
+## One list of channels (unreleased, not tested)
+
+- `dotmac_kernel.channels`: connectors declare channels, the integrator lists connections, the contact module says
+  where a person is reached. `OutboundMessage.connection` / `create_dispatch(connection_id=)` pin a chosen connection.
+
+## A late lock under the root; another module told in the same save (unreleased, not tested)
+
+- `command_guard.hold_under_root(db, rows)`: a command with a root locks rows of its own declared tables late.
+- `command_guard.told(db, module, writer)`: inside a command, the open money tables of `module` that name `writer`, and
+  no others, may be written; from here on a table's `writers` is read.
+
+## One list of channels (unreleased, not tested)
+
+- `dotmac_kernel.channels`: connectors declare channels, the integrator lists connections, the contact module says
+  where a person is reached. `OutboundMessage.connection` / `create_dispatch(connection_id=)` pin a chosen connection.
+
+## A coded link's choice (unreleased, not tested)
+
+- `LinkAct` choices, and an act as the record's own person through the ground `access_link.visit`.
+- `LinkPurpose.enquiry_address` and `hours`; a code to a phone number goes by SMS.
+
+## Map page type (not tested)
+
+- Prerequisite `road_only.v1`: a module migration that closes a table orders itself after `0052_road_only` through it.
+- Test kit: a case for every `follows=` cause (`caused`, `caused_cases`) and for a decision's vote (`vote_case`); a question gets an answer of its own kind (date, number, first choice, record); `press` for recipes; the kit's person is answered their rights by the context, on commands as on the API.
+- `testing.kind_conformance`: each step is pressed on page and API with status, audit line and entry checked; from-statuses are walked; `StatusByAction` is red under its own name (`answers`, `stepped_kinds`).
+- `day(..., ends=True)`: a record with that day is not offered in any picker.
+
+- An optional reference (`reference(of=)`) may be filtered by its id, so a
+  record page can list and open what names it; still never searched or sorted.
+- `page_types.MapPage` and `MapLayer`: a declared page of records with a place on the map.
+
+## Retired roles, sign-in limits (unreleased, not tested)
+
+- `Role.retired_at` (migration `0062_role_retired`): a retired role is given by no road.
+  The upgrade adds one empty-able column and changes no row. Going back drops it
+  and forgets which roles were retired, so they can be given again: note them
+  first.
+- `signin_limits`: sign-in tries and the wait are company settings with a floor; `account_attempt_wait(..., tries=, seconds=)` only makes the limit stricter.
+
+## A secret part of a message; a round-the-clock calendar (unreleased, not tested)
+
+- `shown_to(fields=)` may name a computed column of the resource.
+- One switch per kind of outsider (`portal_open_*`, `portal_switch`): shut, the
+  portal answers 404, open sessions too. Customers on, the others off.
+- `resource(barred=)`: rows the staff never see, whatever rights they hold.
+- `kind(staff_money=)`, `ModuleManifest(holds_staff_money=)`: kinds with staff's
+  pay are in no automation (`outward_resources`). `resource(barred_why=)`.
+- `open_pages`: every other route a module opens without sign-in is declared,
+  counted, bounded and kept uncached; the start refuses one that is not.
+- `shown_to(through=named_by("module.kind", account=, record=|column=, while_=,
+  as_text=, held_by=, signed_in=))`: an audience sees a record through a row that names it, on every
+  road, only while the row holds. A row that can't end, names no account or
+  no declared link is refused; where rows name the record the audience only
+  sees it.
+- `public_page_over_limit`: the limits of a page anybody may open, counted
+  across processes; refused when they can't be counted.
+- `create_dispatch(..., secret=...)`: the part named `{secret}` is stored sealed and put in when the message is sent, replaced by "link sent" once it is finished (migration `0061_link_sent`). Password and invitation links use it: an app without the app key can't send them.
+- `work_calendar.calendar_for(..., "always")` counts every hour of every day.
+
+## Unreleased
+
+- `module_choice.on_switching_on`: what a module sets right in the press that
+  switches modules on, as `on_switching_off` for those switched off. Not tested.
+
+- Test kit: a required record box composed into a select gets a made record, as a record box does (not tested).
+- Test kit: `samples.kit_sample(rights=)` adds rights for its kind only, and `samples.unsaved()` says when nothing is saved (not tested).
+- The start refuses to let out a field whose name looks private, or is a phone or an address, unless its table declares it harmless. (not tested)
+- Test kit: a step taken on a cause asks the audit line only of a kind that keeps a history; the status and the refused cause are asked of every kind (D-1280; not tested).
+- Test kit: a press with a box the page does not offer, or without one it needs, is refused in words (`samples.NotOffered`; D-1258; not tested).
+- ``shown_to(..., account="id", owned_by=column)``: a record shown by its own id
+  still says whose it is (not tested).
+- One answer to "is this retired", for choice lists and writes: a record retired by a word is not offered (D-853; not tested).
+- `booking.Entry` has `may_post_later`. (not tested)
+- The books are not switched off or on while a module with its own list of kept orders runs (until K1 to K3; not tested).
+- A key for a connection between apps (`CONNECTION_KEY_APPLICATION`) does not end with its maker and opens no route as a person. (not tested)
+- A person may change the amount of their own draft cash advance on their own page (`OWN_ACTIONS`; decided 2026-12-27; not tested).
+
+- ``shown_to(..., account="id", owned_by=column)``: a record shown by its own id
+  still says whose it is (not tested).
+- An insert or update of many rows run through the session refuses a retired record a person handed in, as a single row does (not tested).
+- A step that stops, withdraws or takes back asks the person who presses it why (page, API, import), unless its `no_reason=` says why not; code, jobs and rules that press give none (not tested).
+- One answer to "is this retired", for choice lists and writes: a record retired by a word is not offered (D-853; not tested).
+- `choice(offered_for=)`: a value offered by the company's say (not tested).
+- `booking.Entry` has `may_post_later`. (not tested)
+- The books are not switched off or on while a module with its own list of kept orders runs (until K1 to K3; not tested).
+- A taking back with its own entry follows what it takes back into this app's books (K1; not tested).
+- A key for a connection between apps (`CONNECTION_KEY_APPLICATION`) does not end with its maker and opens no route as a person. (not tested)
+- A key for a connection between apps (`CONNECTION_KEY_APPLICATION`) does not end with its maker and opens no route as a person. (not tested)
+- `booking.Entry` has `may_post_later`. (not tested)
+- A taking back with its own entry follows what it takes back into this app's books (K1; not tested).
+- A taking back with its own entry follows what it takes back into this app's books (K1; not tested).
+- The books are not switched off or on while a module with its own list of kept orders runs (until K1 to K3; not tested).
+- A record named after the one it reads under gets a data code of its own (`accounting.budget_approval` was a second `accounting.budget`, and the app did not start).
+- A published resource may say which rows a caller is told of (`rows_for`). (not tested)
+- "Switch on" and "Switch off" now ask the record's check and needs, as a change
+  of the form does. `resource()` takes `check=` (the module's own refusal, on
+  every road) and `always_off=`.
+- A declared action's `sets` asks the record's check, except where the action
+  is `even_off`, a reversal or ends the record. `assets.vehicle`
+  `change_registration` now says a taken plate at the field.
+
+- A kept taking back says where what it takes back stands (`KeptOrder.here`); such a one goes in no daily total (not tested).
+- A document the books booked and taken back while they are away is kept, and reversed once they are back (not tested).
+- Needs: `kind(must=(must(...),))` and `dotmac_kernel.needs.missing` say what is
+  needed beyond the database, on making, changing and every wired step; an
+  action's `optional=` now covers `sets=`, so a field it writes is needed unless
+  named. `Incomplete`, `lists.SaidRefusal`, `dotmac_kernel.conditions` (moved
+  from workflow-runtime) (not tested).
+- A step code presses with something missing raises `Incomplete`;
+  `action(even_off=True)` goes on and says so in its history (not tested).
+- `dotmac_kernel.still_missing`: one list of what records lack; migration
+  `0068_missing_notes` keeps the step a job could not take (not tested).
+- `shown_to(..., seen=, seen_in=)`: the portal keeps when that audience first
+  opened a record; `sealed=` names actions refused if the record or its lines
+  no longer say what was shown (not tested).
+- `Kind(unrecorded=)`: fields the history names as changed and never holds.
+- `allow_own_location(request)`: one page may ask the browser for the location;
+  every other response still blocks it (not tested).
+- `doctype_resource.kept_references`: the optional records a list's rows keep
+  the names of, so a page can link them (not tested).
+- A button on every record is for the modules named in `EVERY_RECORD_MODULES`;
+  buttons stand in the relationship register as `button` (not tested).
+- Data knows which of its fields are free text (not tested).
+- `action(warns=)`: what confirming does (not tested).
+
+- `doctype_resource.kept_references`: the optional records a list's rows keep
+  the names of, so a page can link them (not tested).
+- `ModuleManifest.record_buttons`: a module's button on another module's record
+  page, under that action's own right (not tested).
+- `record_numbers.series_rule` and `give_one`: one number of a declared series,
+  in the asker's own save (not tested).
+- `shown_to(creates=, named=)`: another audience sends a new record; the owner
+  comes from the sign-in, so many per hour (not tested).
+- `work_calendar`: the company's calendars (working days and hours, one
+  default) and dated days off; migration `0060_company_calendar`.
+- `Kind(unrecorded=)`: fields the history names as changed and never holds.
+- `allow_own_location(request)`: one page may ask the browser for the location;
+  every other response still blocks it (not tested).
+
+- A hidden value may be given by another audience (`shown_to(secrets=)`, `give_secret`): Set or Not set and a new value, never the old one (not tested).
+- A contribution may go to a `works_with` module; `Check` and `Partner` are the entries for two modules that may not import each other (not tested).
+- A hidden value may be given by another audience (`shown_to(secrets=)`, `give_secret`): Set or Not set and a new value, never the old one (not tested).
+- A contribution may go to a `works_with` module; `Check` and `Partner` are the entries for two modules that may not import each other (not tested).
+- `work_calendar`: the company's calendars (working days and hours, one
+  default) and dated days off; migration `0060_company_calendar`.
+- `display.currency`: the company's currency, beside its time zone
+  (`company_currency`).
+
+- `read_data` reads another module's data as the person may; `listed_currencies`;
+  an action with `when=` is shown and run only while it is on.
+
+- `existing()` keeps a number's rule; a link to another module's record names its
+  data; `resource(more=...)` adds record actions; `record_files` is where a portal
+  asks for files.
+- A hidden value may be given by another audience (`shown_to(secrets=)`, `give_secret`): Set or Not set and a new value, never the old one (not tested).
+- A contribution may go to a `works_with` module; `Check` and `Partner` are the entries for two modules that may not import each other (not tested).
+- `Kind(unrecorded=)`: fields the history names as changed and never holds.
+- `allow_own_location(request)`: one page may ask the browser for the location;
+  every other response still blocks it (not tested).
+
+- `position` and `path` fields; a kind with one answers `map.json` behind its read right; places have a map point (not tested).
+- `regions.Region` (`0064_regions`, prerequisite `regions.v1`): our own parts of the working area; rights `region.read` and `region:write` (not tested).
+- `places_web.places_modules()`: list and form of Place and Region from their definitions, administrators to start, and `Join into another region` with a preview of what moves; `module_manifest` owns no table of a kernel kind (not tested).
+- `Kind(unrecorded=)`: fields the history names as changed and never holds.
+- `allow_own_location(request)`: one page may ask the browser for the location;
+  every other response still blocks it (not tested).
+- A hidden value may be given by another audience (`shown_to(secrets=)`, `give_secret`): Set or Not set and a new value, never the old one (not tested).
+- A contribution may go to a `works_with` module; `Check` and `Partner` are the entries for two modules that may not import each other (not tested).
+- `Kind(unrecorded=)`: fields the history names as changed and never holds.
+- `allow_own_location(request)`: one page may ask the browser for the location;
+  every other response still blocks it (not tested).
+- `position` and `path` fields; a kind with one answers `map.json` behind its read right; places have a map point (not tested).
+
+## Sealed signing keys (unreleased, not tested)
+
+- `signing_key`: a signer-only key and the approver check.
+
+## Module choice (unreleased, not tested)
+
+- `stays_on` on a manifest, `module_choice.compose` and the choice on
+  the platform Modules page.
+
+## First restore mark (unreleased, not tested)
+
+- `dotmac-app-key create` writes `web/restore.mark` when there is none.
+
+## Addresses for a published resource (unreleased, not tested)
+
+- `booking.OrderKeeper`: the ledger of an application without accounting keeps
+  what is to be booked (table `booking_orders`, step 0059).
+  `kept_not_sent`/`mark_sent` read and mark every kept list; `keeps_own` is for
+  a module with its own.
+- `resource_api.publish_router` serves a declaration's changes and summary with
+  the headers a reader needs, and only the fields offered to the caller
+  (`open_fields`: marked for the API, not private, no right of their own). The
+  header names and `feed_path` live here now. It also serves a health address
+  and the publisher's restore mark.
+
+## Error reports through the connections page (unreleased, not tested)
+
+- `MONITORING_ERRORS_DSN` is gone. The address and key are a connection; the
+  integrator writes them to `errors_address_file`, read at start, and an
+  installed sender (entry point `dotmac_kernel.error_senders`) sends. A bad
+  value no longer stops a start.
+
+## One-time links and codes in messages (unreleased, not tested)
+
+- `create_dispatch(..., secret_until=...)`: the text is erased once the message is
+  sent or given up, and nothing is sent after that moment
+  (`delivery_dispatch.expire_secrets`, migration `0058_message_secret`).
+
+## Callback addresses in error reports (unreleased, not tested)
+
+- What follows a prefix given to `hide_path_below` is hidden in error reports and
+  scrubbed text too, not only in request and access log lines.
+
+## Erasing old message text (unreleased, not tested)
+
+- `delivery_dispatch.redact_dispatches` empties the address and text of finished
+  messages older than a given time.
+
+## Health figures (unreleased, not tested)
+
+- `HealthSection.page` and `.alarm`; with metrics on, `app_health_lines{section,state,alarm}`
+  and the time of reading, counts only.
+
+## 0.1.0a115 — unreleased
+
+- Banking has lock rank 600.
+- Settings: `settings_resolver.write_owned` writes a setting that names an owning
+  command (`SettingSpec.owned_by`). It refuses another command, an unregistered
+  setting and a missing person or reason.
+- Resource API: the change list is fenced by unfinished saves of any login.
+  `stamping_trigger_ddl` now marks each save, migration `0053_settle_save_mark`
+  adds `public.dotmac_oldest_unfinished_save()` (EXECUTE for `app_user` and
+  `platform_api`), and `settle_bound` uses it; the `pg_stat_activity` view is no
+  longer read. A complete list now has `ChangesPage.fence`
+  `complete` (was `pg_stat_activity`). On a standby the resource is refused. Upgrading: replace
+  each published table's trigger (`drop_stamping_trigger_ddl` then
+  `stamping_trigger_ddl`, one transaction) or its resource is refused.
+- Command road: a command may name one `root`, locked first, after which its
+  rule reads through `Locked.session` (`commands.root_problems` for a module's
+  test); `more_bookings` books further documents in the same save
+  (`Booking.of`); a booking `Line` may name a `role` instead of an account.
+  Lock ranks for subscriptions, payments, billing, collections, money flows and
+  accounting.
+- `audit_record.acting`: the module that owns a kind with steps moves its status
+  in its own service, inside a money command and by a declared action.
+- `booking.Entry.rate`, and `Ledger.not_booked`: a refused booking that may wait
+  is reported to the ledger.
+- Money guard: only `commands` starts a command; a failed save leaves nothing
+  counted as checked; `command_guard.starting_states` refuses a new record in a
+  later state; an insert that updates on conflict is a change;
+  `stray_functions` lists database functions the app may run and no module named.
+- A list action locks its record `FOR NO KEY UPDATE`.
+- Command road repairs: `run_together` saves all or none; a held record answers
+  `busy` and a repeatable run is tried again; a record made in a save can be
+  moved in it; `money.exact_amount` takes an amount as it is or refuses.
+- A command books in its own save through `dotmac_kernel.booking`: the
+  application binds a `Ledger`; a booking must happen or may wait; the answer
+  says `in_books` apart from the state. A command may be for a person only, need
+  a reason, and say why it cannot be done (`commands.why_not`). The audit line
+  keeps the request key, the reason and the booking's reference.
+- `middleware.observability.hide_path_below(prefix)`: what follows a prefix
+  that holds a key is not logged, in the request line or a server access log.
+- A kind with steps and no money works from its definition alone: names, rights,
+  history words and lock order come from it. `doctype.children_of` names what is
+  part of a record.
+- A command locks a record's lines, links with details and this module's added
+  fields with the record, and looks them up again after the locks.
+- `record_actions`: the actions of a record kind become commands on the road,
+  with one reversal rule for every kind that posts, and `offers` says why an
+  action cannot be done now. A kind with steps changes its status by these only,
+  on every road; a command may also write such a record's table when it holds no
+  money.
+- `purge_list_keys` is public, for an app that runs no relay.
+- Forms keep what was typed after a refusal, an error or a repeat send
+  (`AlreadySent`); after a colleague's change only touched boxes are kept. A form
+  field reads type, heading and choices from its column (`field(type=None)`). A
+  NUL character is refused at its box.
+- Record kinds pick linked records (`record=`) with the person's rights, search them
+  on the choices road, and keep what a person may not see. Money is held to its
+  currency's decimals. `ActionSpec.held`, `list_of(picks=)`.
+- Record kinds: `action()` for other actions, in the one command shape; every
+  question is passed and checked; what a command returns is checked; `start=`
+  refuses a secret or wrong-type setting; an enum is chosen by value.
+- Change forms pass the command only what the person changed (`ActionSpec.untouched`,
+  "Nothing changed"), with typed values and a typed record id.
+- An action with a kind shows only the refusal words it declared; any other is a
+  referenced failure. A command must list its words in `refusals=`.
+- A record kind's create form, offered by right, opening with column defaults and the
+  settings named in `form(start=)`. `ActionSpec.start` (list actions). `record_kind`'s
+  list heading is `heading=` (the data's `title` names a record).
+- A record kind's change form: offered fields per person and record, typed values to
+  one command, the version check with the colleague's change. `ActionSpec.offered`;
+  `asked_fields` and `clean_action_values` take the record id.
+- `record_kind`: a marked data object, a name, an address and its create and change
+  commands, unfolded into the list declarations. What could not work does not start.
+- A declared list passes the asker's audience to its data; only staff pages and the test kit name one.
+- The relay removes expired repeat-protection rows of list actions; bulk rows now end too.
+- The derived version uses the one organisation condition, so `THIS_ORGANISATION` works.
+- Audit lines written while a list action runs carry its audience.
+- The general 500 page shows the reference number that is in the log.
+- A `hard` action runs only on the counts its preview showed (`counted_seal`,
+  `CountsChanged`). `ActionSpec.refusals` declares a command's words;
+  `DomainError` takes a `refusal` code.
+- Kinds of list action (`ActionSpec.how`): look, show a secret (refused for
+  now), help, change and hard, each with fixed confirm, reason, recording, limit
+  and version rules. A kinded action shows a person only declared words or a
+  reference number, and writes the audit line `list.action`.
+- An action's `permission` may name several rights; all of them are needed.
+- `derived_version`: a keyed version of the fields a person may change and the
+  state fields, tied to organisation, kind, record and person; never a secret.
+- The repeat protection of an action is keyed and expires
+  (`lists/request_key_hours`). A command that commits or rolls back is refused,
+  for every action. Screens draw no reason that is not a declared word.
+- `exceptions.ReferencedError`: a 500 that carries its reference number.
+- `list_export.ExportJob`: a scheduled job as the one who exports, checked
+  against what the runner claimed (`audit_record.claimed_run` /
+  `claimed_job`), never against a name a handler sets with `job_actor`; refused
+  in a web request or on a session with a person.
+- `dotmac_kernel.runner_rights`: the rights of a limited login as one written
+  list; a helper writes the grants and row fences in the app's migration, and a
+  check compares the list with PostgreSQL's catalogue as that login.
+- `0049_public_schema_create` takes CREATE on schema public from everyone.
+- `export_dataset`: related fields (`<link>.<field>`, only with read and export
+  right of the related data) and further `parts` in one file (a sheet each, or
+  CSV blocks). `Dataset(lines_of=LinesOf(...))` with `DatasetQuery.owners`
+  exports records together with exactly their lines.
+- `export_dataset`: a layout's lines above the table may stand
+  `{organisation}`, `{month}`, `{month_short}`, `{month_year}` or `{period}`;
+  never over a field carried exactly, and a period it cannot name refuses.
+- `field_values`: one value read by its type (`read_value`, `Formats`,
+  `ValueRefused`), strictly and without guessing, for forms and files alike.
+  A number with thousands separators never begins with 0.
+- `money` lists the whole of ISO 4217 (published 2026-09-17). `currency()` now
+  answers 0, 3 or 4 decimals where it answered 2 (for example XOF, KWD, CLF).
+- A data object's column may say it is the record's state (`state`) and which
+  values a new record may start with (`starts`).
+- `money.registered_currency`: input can be checked without a guess.
+- `dotmac_kernel.list_of`: a list declared once from its data, with columns,
+  filters and tabs asked for per request, and its file through
+  `ProductAssemblySpec.list_export_road` (default `kernel_export_road`).
+- A declared list refuses a private field as sort, order, filter, search or
+  tab, at start and at each request. `query_dataset` itself is unchanged.
+- `dataset_query.related` with `through`: filter by a reference one or two
+  declared relationships away (`EXISTS`, the organisation on every step, every
+  right on the way), by a set of at most 500 ids or `none`.
+  `FilterSpec.many` takes several offered values.
+- `dataset_query.counted`: how many related records each record has, by the
+  related data's own right.
+- `dotmac_kernel.testing.list_conformance`: the checks every declared list
+  passes.
+- `migrations.start_check`: an image's entry point runs `run` in front of its
+  command. A web, worker or scheduler process (`dotmac_durable_timers.run`
+  included) starts only on a database at exactly the image's revisions;
+  `EXIT_WRONG_REVISIONS` says that this was the reason.
+- Audit lines written by hand hide a named value at any depth, also when the
+  whole line is one field entry. More names are sensitive: network and
+  second-factor credentials, `nuban`, bank account, pay and position names. A
+  yes, no, nothing or empty text stays as it is, and `credential_id` and
+  `credential_version` are stored: they only say which credential.
+- `upgrade_check`: what a caller prints (`report`, `describe_error`) carries
+  rules, counts, error types and constraint names; records and full error text
+  go to a private file (`listing`, `full_error`, `write_private`).
+  `claim_upgrade` takes the upgrade lock, refuses while another login is
+  connected and sets the transaction's time limits.
+- `dotmac_kernel.migrations.upgrade_check`: an application lists the questions
+  (one query per thing a new revision refuses on); `check` asks them read-only,
+  each with a time limit, and returns every finding at once. `coverage_gaps`
+  names the new revisions that could refuse and are neither asked about nor
+  explained. `autocommit_revisions` and `lock_room` answer whether an upgrade
+  can be one transaction.
+- `read_list` and `all_records` refuse a viewer without the data's permission,
+  before anything is read. A list leaves out the fields the viewer may not see
+  (`ListReading.columns` names the others). `all_records` takes the list's
+  filters and answers yes only when every id is a record the viewer reads. A
+  private field's value is not carried in a page cursor, only a keyed
+  fingerprint of it: a changed value starts the list again. A record's key
+  stands in cursors and links, so it must be meaningless. A `one_of` condition
+  that reads an undeclared column is refused at start. A refused filter value
+  is not written into the audit line.
+- The export gate opens its own savepoints with
+  `dotmac_kernel.transactions.conflict_savepoint`, so it runs inside a host's
+  command boundary that admits only that release. A limit that cannot be read
+  now logs the failure's class and code.
+  `display.load_display` opens the same savepoint for an installed display
+  source, so a data-object export works there too.
+- Command road. Kernel migration `0052_road_only` adds `public.dotmac_road_only()`;
+  `command_guard.road_table_statements` closes a table to all but its commands
+  and migrations. `commands.run_together` runs several commands in one save
+  (locks first, one order); a second `run_command` that needs new locks raises
+  `LockOrderError`. A platform table is refused as a road table, a module with
+  commands needs a lock rank at start, and 4 and 4.00 are one request.
+- The road limits how long a command waits for a lock, runs a statement and
+  sits idle holding records (settings `command_road.lock_wait_seconds` 5,
+  `statement_seconds` 30, `idle_seconds` 60).
+- Job rights come from a runner only: `audit_record.job_run`. `job_actor` names
+  what is recorded and gives no right. A job and a task with one name and
+  different rights are refused.
+- Database error texts keep no row values. New `dotmac_kernel.database_errors`:
+  `install_database_error_cleaning()` (one listener on SQLAlchemy's `Engine`
+  class) and `clean_database_error()` for a driver used directly. The log
+  set-ups (`install_logging`, `install_redaction`) call it, so a process that
+  has one of them has it. The text is the server's primary message and the
+  PL/pgSQL function and line: DETAIL and HINT are gone, bound values are hidden,
+  and quoted text stays only where it names a part of the schema. Code that
+  read values or quoted text from an error's message must read `diag`.
+- `scrub_text` cuts a database DETAIL to the end of the text, not of its line.
+- A locked read gives the row as it is now. New `dotmac_kernel.locked_reads`:
+  `install_fresh_locked_reads()` (one listener on `Session`), installed where
+  the database error cleaning is. With unsaved changes to a class the read
+  loads, and autoflush off, the read behaves as before and logs the class and
+  the place; `refuse_unsaved_locked_reads()` raises instead, for tests. Locks on
+  columns only, Core and text statements are unchanged. New app check finding
+  `start-up:locked-reads-not-fresh`.
+- `display.install_display_source`: an app that keeps its settings elsewhere
+  says where the time zone and date formats come from (data exports, approvals
+  and durable timers then ask it).
+- Breaking: `SourceFilter.reads` has no default; a hand-written filter states the
+  other declared fields it reads, `()` for none.
+- List cursors are refused when `SESSION_HASH_SECRET` is unset, empty or blank,
+  and production start-up refuses an empty or blank one as it does the default.
+- `query_dataset` takes only SQL functions listed as giving one value per row
+  (`dataset_query.allow_row_function` adds one; never a name that gives several
+  rows, an aggregate or a window function), and refuses columns of no declared
+  table and whole rows.
+- A computed field of a `query_dataset` reads only declared columns. It reads a
+  protected one only when it declares the same permission itself, and private if
+  the column is; a field marked over open columns is refused.
+- A join may not read a permission-bound column; it may read a private one, and
+  what it compares with that column is private too.
+  `dataset_query.protect` declares a column the list does not offer. Refused too:
+  a protected column in a join condition; `count`, `sum`, `min`, `max` and any
+  subquery in a field; `prefix_with`, `suffix_with` and hints.
+- Every list read and export of a `query_dataset` refuses without
+  `SESSION_HASH_SECRET`, naming it (`ReaderNotConfigured`).
+### For the apps
+
+- A period counts days of the `display`/`timezone` setting, and UTC where an app
+  registers no such setting. ERP and Sub must register it with their own zone
+  (code that builds a `DatasetQuery` itself passes `zone`), and each tests that
+  its zone reaches the reader.
+
+### Changes
+- Exports: a key field may use `0.00;[Red]0.00` (a negative amount is refused)
+  and `dd/mm/yyyy;@`.
+- Exports: `0.00;[Red]0.00` takes no negative amount in any column. A workbook's
+  heading lines wrap and widen no column past 30 or past a chosen width; a
+  chosen width gives way only to a file kind's data.
+- Exports: `ExportResult.content_sha256` is the digest of a CSV, or of a
+  workbook's sheet; `export_dataset` takes `expected_content_sha256` and refuses
+  other content with the same count and totals. An Excel format that rounds a
+  key amount is refused also where the layout computes the column.
+- A file kind's workbook column widens to its longest value.
+- Exports: `LayoutColumn.type` says what a rule gives, and
+  `dataset_export.preview_layout` writes a layout from the fields' examples.
+  `ExportResult.totals` sums each amount by currency, `export_dataset` takes
+  `expected` (the count and totals shown) and refuses if they differ, and
+  `LayoutColumn.kept_by_excel` writes digits as `="..."`.
+- `dataset_query.query_dataset`: a `Dataset` with its reader from one declared
+  query (rights choice, outer joins on unique keys, forward cursor). A
+  `SourceFilter` may list its only `values` and states what it `reads`; a
+  filter's value is audited only if nothing it reads is private.
+  `DatasetQuery.moment` fixes "now" for a question. No migration.
+- The default export limit (`lists/export_row_limit`) is 100,000 rows.
+- The command road (`commands`): one command on locked records, its right and
+  person taken from the session, the same answer twice. A saving hook
+  (`command_guard`) for money tables; manifests state `lock_order`,
+  `money_tables` and `commands`. Jobs and tasks may declare `permissions`.
+  `ConflictError` carries a `code` into the 409 answer.
+
+## 0.1.0a114 — unreleased
+
+`dotmac-reporting` is not in this package set: neither app uses it yet. Its
+data-object changes and `rp_0008_export_note` come in the next set, with file
+layouts (1b), when ERP's export job needs them.
+
+- A period counts days of the app's zone (`DatasetQuery.zone`), each end on its
+  own, and a reversed period is refused.
+- A workbook text that looks like an Excel escape reads back as written.
+- Exports: `list_export.export_rendered_file` puts a PDF the app renders through
+  the gate: the export right, the caller's full row count against `max_rows` and
+  the export limit before anything is rendered (`ExportPdfTooLarge`, which names
+  the CSV only when there is one that would take the rows), and an audit line
+  with `format` `pdf`. The renderer returns the rows it printed; another number
+  than the one counted is `ExportChanged`. A renderer that raises leaves an entry
+  `failed` in the caller's transaction, which the caller commits to keep.
+- Exports: `export_list` refuses with `ExportChanged` when the list gives fewer
+  or more rows than it counted, instead of writing what came.
+- `TaskSpec.on_failed` (another task of the module, taking `jobs.RunFailed`, queued
+  when a run ends for good without success) and `TaskSpec.cancel` (`"run"` or
+  `"owner"`). A wrong `on_failed` is refused when the module is declared: the
+  target must retry any failure (`retry_on=(Exception,)`) and declare
+  `cancel="owner"`, so that a signal is not lost by one error or a click.
+- Migrations: `moved_dependencies` compares what each revision waits for with an
+  assembly's checked-in record. A binding that moves under a revision databases
+  already hold makes Alembic skip the provider's newer revisions; the reference
+  assembly now refuses that, and proves each bound revision supplies its effect.
+- Settings: kernel migration `0048_secret_setting_rows` adds a restrictive row
+  policy: a role without table-level `UPDATE` on `public.domain_settings` sees
+  no row with `is_secret`. `tenant_settings.v1` accepts the published policies
+  with or without it; `tenant_settings_secret_rows.v1` (bind to `0048`) says it
+  is there. The migration and the check must be installed together: an older
+  check refuses the new policy.
+- Settings: overwriting a setting writes its spec's secret mark onto the row.
+- Monitoring: `monitoring.scrub.install_redaction()` for an app that keeps its
+  own log set-up, called first in web, worker, beat and scripts: every record
+  and uncaught error loses outside addresses' paths, keys, tokens, e-mail
+  addresses, account numbers and phone numbers, and `httpx`, `httpcore`, `requests` and
+  `urllib3` write warnings only. `scrub_event` does the same for an error
+  reporter and drops queries and fragments. The redactor's list of sensitive
+  names, which both use, gains `auth` (whole name or last word), `iban`, `nuban`,
+  account-number words and access-key spellings. A database error's statement is
+  kept, without what is quoted in it, and long hex values are read only when
+  named as a fingerprint. No migration.
+- Exports: data objects. `Dataset` gains an export right, a fixed order and label ids, `SourceColumn` a label id and an example,
+  `ColumnType` `DATE`. New `dotmac_kernel.dataset_export.export_dataset` with
+  `ExportLayout`: both rights and the right of every field, one snapshot, exact
+  fields once and alone, CSV and Excel read back, and layout, version and file
+  hash on the audit line. A column catalogue may name its data object
+  (`dataset`); a column that differs from it stops the start.
+  `SourceColumn.private`: a personal or sensitive field, never chosen by
+  default, in `export_dataset` and reporting's export. A column named for a
+  secret is refused.
+- Data-object exports: Excel's limits hold for Excel only (a list writes what Excel
+  cannot hold as text, a file kind refuses); an exact field takes only a format that
+  shows it whole and a plain-digit amount; a filter's value is audited only when it
+  is a field that is not private or `SourceFilter.recorded` says so.
+- Lists: **breaking**: `ExportAudit` takes `actor_id` (the signed-in account)
+  in place of `actor`. The export audit line records the account only; it no
+  longer records the account's id as the person's.
+- A database restored with `pg_dump` and `pg_restore` passes the setting history
+  check of `tenant_settings.v1` and the party type check of the identity
+  provisioning catalogue. PostgreSQL prints those rules differently after a
+  restore; both printed forms are accepted and no other rule.
+- Exports: rows and cells of a fixed workbook carry their address (`r`).
+
+## 0.1.0a113 — unreleased
+
+- Tests: `dotmac_kernel.testing.file_answers.FileAnswers` shows that every file
+  a running app answers with came through the export gate.
+- Exports: rows and cells of a fixed workbook carry their address (`r`).
+- Exports: `original_cell` still takes the apostrophe off a spaced phone number
+  marked by an earlier file or another writer.
+- Exports: in a fixed workbook an empty cell keeps the number format its column
+  states.
+- Exports: `export_fixed_file(line_breaks=...)` names the columns, by number,
+  whose cells may hold a line break. Elsewhere it stays refused.
+- Exports: `export_fixed_workbook(column_widths=...)`: `"auto"` as before, `None`
+  writes no column width, or one width per column.
+- Exports: any failure while an app's rows are read or written is a refusal with
+  its audit line. The person sees the writers' or the gate's own words, else a
+  fixed sentence; the log holds the error's type only, never a value.
+- Exports: a fixed bank or authority layout refuses a line with too few columns
+  (give an empty cell as `None`), unless it is declared `list_export.ShortLine`
+  (a title, a blank line).
+- Exports: a phone number such as `+234 801 234 5678` (a plus sign, then only
+  digits and single spaces, ending in a digit) is no longer marked as a formula.
+- Exports: a row without a declared column now refuses the file (CSV and Excel),
+  naming the column; before, the column was written blank. A key present with
+  `None` is still blank. A status column may come from its own key or its code.
+  `write_csv` raises `ExportRefused` for a missing key.
+- Exports: `list_export.original_cell` is the reverse of `safe_cell`: a cell of a
+  list export comes back exactly. Not for fixed layouts, which carry no mark.
+- Exports: an app hands the gate its row limit with
+  `list_export.install_export_limit` (default: the Kernel setting); no usable
+  limit refuses the export, and reading it cannot spoil the transaction. `export_fixed_workbook` writes a bank's or an
+  authority's Excel layout. `tabular.template_bytes` writes an empty import
+  template (headings and at most one example), which needs no gate.
+- Exports (third review): the export functions of `list_export` no longer take an
+  `audit` argument; the gate writes the Kernel action `list.export` itself
+  (`record_export`, for a route that refuses earlier). A fixed file refuses
+  non-finite amounts and line-break or byte-order characters, naming the row and
+  column. List cells lose control characters, and a formula sign behind unseen
+  characters or written full-width is neutralised. In Excel each cell is what its
+  value is: text stays text, whatever the column's type. A number of 12 digits
+  or more with no format of its own is shown in full. `export_fixed_file` takes
+  `kinds`, one per column, and refuses "NaN" and infinity written as text in a
+  number or amount column; a kind that is not a `ColumnType` is refused before a
+  row is read. Every Excel column is sized to its longest value or heading (at
+  most 60), unless the sheet states a width.
+- Jobs of the platform: `claim_platform_batch_by_type`, the prerequisite
+  `platform_outbox_typed_claim.v1` with migration `0045_platform_typed_claim`
+  (EXECUTE for `platform_outbox_dispatcher` only), `platform_worker.run_once_by_type`, and a terminal delivery is dead at once. `JobSpec.mode`.
+- What `0045` lets `platform_outbox_dispatcher` do: lease pending platform outbox
+  rows of the event types it names, a subset of what it could already lease.
+  `claim_outbox_batch` and `claim_platform_outbox_batch` no longer return
+  families listed in `claimed_event_prefixes` (written by migrations through
+  `migrations.claimed_families`; prerequisite `outbox_kept_families.v1`).
+- Upgrading to `0045`: stop an app's own outbox relay before migrating.
+- `WebSurfaceContribution.fragments`: the GET routes that answer with a part of a
+  page and so declare no `WebPage`.
+- An error page is drawn in one of four worker threads kept for it, so a menu that
+  waits for the database holds up no other visitor.
+- A page's script (`HX-Request`) without a sign-in gets 401 with the code
+  `signed_out`, not the redirect that htmx would follow into the open page; so
+  does a form it sends after the person signed out.
+- `wording.audit_words`: a module names its audit actions, record types and
+  fields in its manifest's `words`; the change history shows those names.
+  `testing.audit_words.unnamed_audit_actions` lists the declared actions without
+  one, for an app's own test of the modules it mounts.
+- Error pages draw one shared part, `errors/_refusal.html`; an app with a menu
+  puts its own `errors/_layout.html` in front.
+- `migrations.verify.DECLARED_REMOVAL_FUNCTIONS` publishes the one function that
+  deletes from tables named at run time, with the lists it reads;
+  `verify_record_removal` now refuses a body that is not the published one.
+- A settings page may place a setting that exists because of the module's own
+  contribution to another module's extension point.
+- `record_removal_tables` and `record_removal_guards` are declared as
+  platform-wide catalogue tables (`models_platform`).
+- `ProductAssemblySpec.platform_web_modules` (default empty): the modules whose
+  pages may enter `/platform`, the page counterpart of `platform_api_modules`.
+  Each such route needs the operator sign-in, a changing route the form-token
+  check, and a fixed first segment neither the kernel nor another module uses.
+  A listed module that is not composed stops the start. `attach_modules` refuses
+  a prefix under `/platform`.
+- `SignedInPerson.display`: the time zone and date formats the app shows this
+  person; Starter's pages in that app use them. `display.zone_named` reads a zone
+  by name, or UTC.
+- `fonts.css` names its files relative to itself, so they load in an attached part.
+
+- Readiness compares the migration heads of `ProductAssemblySpec.migration_config`
+  with `alembic_version`: a missing head is 503 `database is behind` with the
+  module names; a database ahead is not an error. The shared migration
+  environment grants the runtime logins SELECT on `alembic_version`.
+- Health page: at most `health_max_connections` (2) app connections; wrong data
+  from a section, or a time more than `health_clock_tolerance_seconds` ahead, is
+  "not known"; the backup limit comes from the checker's status file
+  (`backup_status_max_age_seconds` is gone).
+- `config.Settings.files_storage_dir` (`FILES_STORAGE_DIR`, default `var/files`).
+- `testing.surface_conformance`: a module that declares lists or records is
+  checked with stand-in page handlers, so it boots without the staff workspace.
+- `dotmac_kernel.tabular`: the CSV and Excel writer, moved from
+  `dotmac-reporting` (which now uses it). Separator, byte-order mark, several
+  tables in one CSV (`csv_sections`); `csv_chunks` and `xlsx_chunks` need
+  `row_limit`, and a CSV stream that stops early ends with an incomplete mark.
+- `list_export.export_list`: `file_format` (`csv`, `xlsx`), `delimiter`, `bom`;
+  a refusal is audited too; `filename`. Prepared files go through the same
+  gate: `export_workbook`, `export_csv_sections`, and `export_fixed_file` for
+  layouts an outside party fixed.
+- `list_export.safe_cell`: a lone `-` and text that is only a plain signed number
+  are no longer marked (`is_plain_number` says which); formula text behind spaces, apostrophes or a byte-order
+  mark is marked; a string enum is written as its value.
+
+### Recorded changes
+
+`dotmac_kernel.audit_columns.audited` declares a table's private and harmless
+columns; `dotmac_kernel.audit_record` writes one audit line per row created,
+changed or deleted through the ORM, in the same transaction, and refuses every
+other write of a recorded table. The sign-in guards name the actor
+(`set_audit_actor`); a running job is the actor where no person is
+(`job_actor`, `install_celery_job_actor`). Four Kernel audit actions:
+`record.created`, `record.changed`, `record.deleted`, `record.migrated`.
+
+- ORM `update()`/`delete()` statements are recorded row by row, up to the new
+  setting `audit/bulk_row_limit` (5,000); `as_one_line` records one line.
+- `dotmac_kernel.migrations.environment.run_online_migrations`: an app's
+  `env.py` runs migrations through it, so that they may write recorded tables
+  (one line each, `recording_migrations`); the app check asks for it.
+- Start-up refuses a recorded table that a database cascade could change unseen.
+- A private primary key or a differing second declaration is refused; custom
+  column types are private, encrypting ones always.
+
+- `dotmac_kernel.map_settings`: the `map.*` settings (background, start
+  position, layers, colours, refresh and day playback) and the platform
+  setting `map.file_directory` (`MAP_FILE_DIRECTORY`).
+- `dotmac_kernel.map_files`: every tenant web facet serves `maps/<name>.pmtiles`
+  from that folder, behind the facet's own sign-in.
+- Floor of `dotmac-integration` and
+  `dotmac-staff-workspace`: `dotmac_kernel.app_health`, `.monitoring`,
+  `.logging.setup_logging` as now installed, `ModuleManifest.health_sections`,
+  `public_probes` and `readiness_checks`.
+- Extra `tracing` needs OpenTelemetry 1.28.0 / instrumentation 0.49b0 or later:
+  earlier ones import `pkg_resources` from setuptools.
+- Health page: working, not working or not known (never working by default);
+  each part has its own time limit; backups are read from the checker's status
+  file; installation parts follow the declared `TENANCY` (nobody sees them
+  where it is not declared); the audit line of a mark keeps what was marked.
+- Monitoring never changes what it measures: every metric call is caught,
+  counted (`monitoring_metric_errors_total`) and forgotten; pool numbers are
+  read when asked for, not at checkout.
+- A relay inside a job records its passes and, at the end of each run, the age
+  of the oldest waiting event, zero included. Parked events are still written by
+  `relay_process.report_backlog`. Every job's run counts start at zero.
+- `dotmac_kernel.monitoring` (first part): `setup_monitoring`,
+  `MonitoringSettings`, one redactor and a JSON formatter with a field
+  allow-list. Nothing changes until an assembly calls `setup_monitoring`, except:
+  an inbound `x-request-id` must now be a short plain id (`valid_request_id`),
+  and the request log record carries the route template as `route`.
+- **Behaviour change:** `setup_logging` (and so `create_app`) now installs the
+  same closed-by-default set-up. Text arguments are not filled in, a message
+  built with an f-string or held in a variable is not shown. The standard
+  console and file handlers are ignored; any other handler is refused
+  (`LogHandlerRefused`) unless wrapped in `closed_handler`, which hands it the
+  finished line only. Call the set-up first in each entry point (worker
+  processes included): earlier output is not checked. The settings are read
+  once; a change needs a restart.
+- Monitoring M2: request metrics by route template, a protected `/metrics`
+  (extra `dotmac-kernel[metrics]`, off by default), `/health/live` and
+  `/health/ready` with named checks (off until
+  `MONITORING_HEALTH_ENABLED`; refused at the start if the app has those paths), and
+  `app_build_info`.
+- Health is on by default. `/health/live` and `/health/ready` say only ok or
+  failed; ready includes the columns sign-in reads (`ModuleManifest.
+  readiness_checks`; the login module declares its own). Modules declare
+  public probes (`public_probes`) with a reason. An app with its own route at
+  one of those paths is refused at the start.
+- The scrape token is `METRICS_TOKEN`. Without it `/metrics` answers only a
+  loopback connection to a loopback host name with no proxy header.
+- Log lines are queued and never block the app; drops are counted. A date in a
+  message argument is hidden; a declared field may show one.
+- An id field holds only a UUID or `<declared record type>:<id>`
+  (`MONITORING_LOG_RECORD_TYPES`); a bare number is hidden.
+- Log lines never carry a network address: `client_address` becomes
+  `network_code`, a short code keyed from the session hash secret. `account_id`
+  and `person_id` are fields. The platform console has a read-only Monitoring
+  screen.
+- Monitoring M3: a Celery job's lines carry its task and the correlation id of
+  whoever queued it; runs and durations are counted by task and status. A
+  worker or relay serves its numbers on `MONITORING_WORKER_METRICS_PORT` (no
+  port by default; bound to `MONITORING_WORKER_METRICS_ADDRESS`, 127.0.0.1),
+  under the same rule as `/metrics`. Web processes time database transactions
+  (slow after `MONITORING_SLOW_TRANSACTION_SECONDS`, 30) and count unhandled
+  exceptions; every process reports pool use; the relay reports dead letters,
+  parked events, the oldest pending event, its last pass and failed passes.
+  Lines that could not be written are `loki_logs_dropped_total`. Tenant labels
+  follow `MONITORING_METRICS_TENANT_LABELS`.
+- Parked events are a counter (`outbox_relay_parked_total`, raised at each look
+  while any wait) and the present number is `outbox_relay_parked_events`. The
+  oldest pending age counts from when the event was written. Job durations have
+  their own buckets (`MONITORING_JOB_BUCKETS`, up to an hour). A dropped engine
+  is no longer kept by the pool figures, and the worker's port prints nothing
+  but the type of an error.
+- Monitoring M4: error reports to a Sentry-compatible service
+  (`MONITORING_ERRORS_DSN`, extra `errors`) and OpenTelemetry traces
+  (`MONITORING_TRACING_ENABLED`, extra `tracing`), both off by default. A report
+  holds the exception type, its places and the ids of the work; spans keep a
+  fixed set of attributes, SQL only as a fingerprint.
+- Calls to outside providers are `integration_requests_total{provider,status}`
+  (`monitoring.outbound`); the integrator counts delivery, poll, query and
+  provisioning calls. A relay pass inside a job is counted like the relay
+  process's own.
+- `ModuleManifest.health_sections` (`dotmac_kernel.app_health`): the lines a
+  module puts on the administrator's health page. Installation-wide sections are
+  shown only where the installation holds one organisation.
+
+Source after the published and tagged `0.1.0a112`. Allocates no version and
+proves no publication; protected release authorization remains required.
+
+Source marker `0.1.0a113+dev`. No version is allocated here; the release needs
+its own authorization. Prepared with Michael's go of 2026-12-19; merge and
+release each still need theirs. The changes below ride in the same release.
+
+No version is allocated here.
+
+### Signed-in person port and `attach_modules`
+
+- `ProductAssemblySpec.person_source` (`dotmac_kernel.signed_in`): an app's own
+  sign-in answers every kernel guard. With one bound, kernel cookies and tokens
+  are refused, a changing API call needs a Bearer header, read-only people may
+  only read, and start-up refuses a changing route with no form-token check or
+  header-only guard. Empty: nothing changes.
+- `PermissionSpec.sensitive`: never picked up by an "everything" person.
+- Audience: `WebFacetMount.accepted_audiences` and
+  `ProductAssemblySpec.api_audiences` (at most one) say whose sign-in opens a
+  surface. A person of another audience, or of none, is refused; a surface that
+  says nothing accepts nobody.
+- `dotmac_kernel.attach.attach_modules(app, spec)`: module screens under one
+  prefix in an app that builds its own FastAPI.
+- A sign-in URL that already has a query gets `&next=`.
+
+### Signed-in person port: closed after review
+
+- **Changed for every app:** an unstated or unknown environment is production.
+  State it with `ProductAssemblySpec.environment` or `ENVIRONMENT`
+  (`dev`/`development`/`local` or `test`/`testing`/`ci` relax; `staging` and a
+  typo now count as production, where they only warned before).
+- `attach_modules` needs a `person_source`, `CSRF_ENABLED=true` and a
+  `CSRF_SECRET` of its own; only `spec.environment` (not the app's
+  `ENVIRONMENT`) can make it non-production. It runs once per app.
+- With a `person_source`, every route needs a sign-in guard or an entry in
+  `ProductAssemblySpec.unguarded_routes`; websockets are refused. An attached
+  part allows only GET and HEAD there.
+- An attached part refuses operator facets, operator guards and the operator
+  API document (`operator_console=True` admits them), and facet login or entry
+  routes. The app's own routes may not use the kernel's sign-in guards.
+- App routes that could answer under the prefix are found on every supported
+  FastAPI, or the start is refused. `is_attached_path` for the app's exemption.
+  The attached part has its own `request.state`.
+- `PersonSource` now declares `cookie_names`, is passed `audiences` in
+  `identify` and `sign_in_url`, and may give `rate_limit_subject`. It is asked
+  before the module's session opens. Every API call needs a Bearer header.
+  Flags and permissions must be exactly typed; `on_behalf_of` needs
+  `read_only`.
+
+### One main key per application
+
+- New `dotmac_kernel.app_keys` and the `dotmac-app-key` command: `create`,
+  `export`, `import`, `rotate`, `rewrite`, `retire`, `check`. `start_check`
+  refuses to start a web or worker process whose key is missing or wrong.
+- `settings_crypto`: a derived app key becomes the active settings key (older
+  keys stay readable), and a SEALED form (`seal_secret`, `open_secret`, HPKE,
+  RFC 9180) that only the holder of the private half can open.
+- Migration `0042_app_key_check` adds `app_key_checks` (id, check value, public
+  half; no key material). `app_user` and `platform_api` may read it.
+- Key life: `export` is verified and recorded; `rewrite`/`retire` need it.
+  `forget-keys`, `reset-lost`, `pause`, `confirm-restore`, `detach-copy`,
+  `publish`. Key folders per role, named by app and installation. Secret
+  settings under an app key are bound to their row. `DOTMAC_APP_NAME` is
+  required once a key exists, and the image no longer runs as root.
+
+### Module pages inside an app that still has its own
+
+- `dotmac_kernel.host_app`: `host_request`, the app's own request behind an
+  attached one, and `module_links`, the module pages a person may open, for the
+  app's own menu. The staff page itself takes the app's menu links with
+  `dotmac_staff_workspace.install_app_page`; no markup of the app reaches it, so
+  it keeps Starter's Content-Security-Policy.
+- **Form tokens follow the sign-in, not its cookie**, when a `PersonSource`
+  answers with `session_ref`: a form stays valid while the app renews its
+  cookies, and stops at the next sign-in. An answer that leads to the sign-in no
+  longer replaces the token a browser already holds, in any app.
+- `exceptions.StartRefused`: the one exception whose text the log writes. A
+  start that fails is logged as such with its cause.
+- **Attached with `TENANCY=single`, the one organisation is used whatever the
+  Host header says**: the app answers for its host names. `create_app` is
+  unchanged.
+- An attached production start no longer asks for `PLATFORM_DATABASE_URL`, nor,
+  with `TENANCY=single`, for `PLATFORM_ROOT_DOMAIN`. Every secret is still
+  required.
+- Routes an app adds while it starts are checked against the prefix too.
+- An attached part sends its security headers with an unhandled 500 as well, and
+  `url_for` in the app no longer finds an attached API route by its bare name.
+- Attaching installs the process's audit actions from the assembly. An app that
+  registers actions of its own puts them in the assembly, as a manifest.
+- **A form belongs to the sign-in that opened it.** A form token in the body must
+  come from the present sign-in, also when a script sends the present token in
+  the header: a form left open in one tab is refused after another person signed
+  in in the other. Its age does not matter then.
+- `require_web_permission(code, *also)` needs every code named, and
+  `web_deps.page_date` gives a page its date in the organisation's time zone.
+- Every error answer carries its code in `X-Error-Code`.
+- `module_links(request)` asks the `PersonSource` itself, so an app's own menu
+  offers what the pages allow at that moment, and reads capabilities.
+- An attached part does not start with `SECURITY_HEADERS_ENABLED` off.
+- **Attaching leaves the app's log set-up alone.** Only the lines of Starter's own
+  loggers are redacted; they reach the app's handlers as finished text. The root
+  and server loggers, exception hooks and error reporting stay the app's, and so
+  does their redaction. The text of an exception in Starter's part never travels
+  through the app's log. `create_app` is unchanged.
+
+### Migrations
+
+- `remove_record`, `declare_removal`, `declare_subject_rows` and `record_removal.v1` (migration 0043): the one way a binned record and its rows are deleted; the module that owns the bin answers whether it may go (entry, date, holds); the function writes the removal's one audit line.
+- The settings verifier accepts the history table without its actor foreign key, which `0039` drops.
+- `ActionSpec.counted` and `counts`: a confirmation that states its numbers.
+- `0039_role_rights`: `domain_setting_history.changed_by_party_id` no longer
+  references `parties`, so an app's own person can save a setting.
+- `0038_outbox_relay_process`: the typed claim charges an attempt when it takes
+  over an expired lease, and looks each wanted type up in the type index
+  instead of sorting the whole due backlog. No new grant.
+
+### Added
+
+- `JobOutcome` moved to `dotmac_kernel.jobs` (durable timers re-exports it), so a
+  module can declare a job without importing the runner.
+- Child tables follow a deleted record (`ChildTable`, `add_follow_policy`), and
+  setting the tenant closes the recycle bin's setting.
+- `recycle_bin.any_row_including_deleted`: yes or no whether a statement finds a row, deleted ones included.
+- `recycle_bin.RemovalBlocked` (a handler refuses a removal) and `awaits_removal`
+  (a row is in the bin and can return).
+- `ModuleManifest.plane_notices`: what an application gives up by installing a
+  module on a plane, logged when the application is composed.
+- `dotmac_kernel.recycle_bin`: deletion marks, the record type contract, start
+  checks and delete/restore helpers. PostgreSQL row policies hide deleted rows;
+  `dotmac_kernel.migrations.recycle_bin.add_deletion_marks` creates columns and
+  policy together. Tenant tables only.
+- Route page declarations: `WebPage` and `WebSurfaceContribution.pages`.
+  `WebNavItem.label` may be `None` to derive the label from the page, and a
+  route that declares a page must not also pass `page_title` to `render()`
+  (it is injected from `SurfaceContext.page`). Registration refuses a page for
+  a missing or non-GET route, a duplicate page, a label-less nav item with no
+  page, a nav label on a declared page, and a duplicate title within a facet.
+  New exports: `WebPage`, `ResolvedWebPage`.
+- `dotmac_kernel.status_vocabulary` and `ModuleManifest.status_vocabularies`:
+  manifest-owned status code to label and tone, built by `create_app` onto
+  `app.state` and read through the `status_of` template global. An undeclared
+  stored value raises; a plain `Enum` raises `TypeError`; `None` maps to the
+  vocabulary's `absent` state when it declares one, otherwise to the
+  kernel-owned neutral `unknown`, and the stored string `"unknown"` always maps
+  to that same `unknown` state.
+- `check_surface_conformance(..., template_dirs=...)` for surface templates that
+  reference a composed component namespace.
+- `messaging.handlers` (`EventHandlerRegistry`, `HandlerTransport`) and
+  `messaging.relay_process`, the relay an application runs beside itself. It
+  claims only registered event types, one at a time, and leaves the rest
+  pending. `config.RelaySettings` (`OUTBOX_RELAY_*`). As `app_user`, on a
+  separate thread, it counts parked events per tenant and purges its own expired
+  completion records, never one whose event is still pending or claimed.
+- `child_process`: a fresh interpreter in its own process group with declared
+  environment, framed messages, deadlines, an optional Linux memory limit, and
+  no life beyond its parent.
+- `datasets`: the declaration of an exportable, reportable list of records
+  (moved from `dotmac-reporting`, which still exports the names).
+- `ModuleManifest.datasets` and `installed_datasets()`.
+- `ModuleManifest.settings_exempt` was declared twice; one declaration remains.
+- `contributions`: module-declared extension points and contributions,
+  checked at composition, and `ModuleManifest.event_handlers`, which the relay
+  merges with the application's own.
+- `TaskSpec` and `Backoff` (`jobs`), `ModuleManifest.tasks` and
+  `claimed_event_prefixes`; `JobSpec.lane`, `hard_limit_seconds`, `pausable`.
+- `ModuleManifest.claimed_event_types`: event types the module's own consumer
+  claims. The relay refuses a handler for one.
+- `config.SettingsError`: a bad process setting refuses naming the setting and
+  what is expected, never the value (it was a pydantic error carrying it).
+- `relay_process` refuses to start when it cannot learn the tenants.
+- `Settings.outbox_strict_event_types` (default off): refuse to enqueue an
+  event type no manifest declares. Off logs a warning.
+- Prerequisite `tenant_settings.v1` (`TENANT_SETTINGS_V1`,
+  `verify_tenant_settings`) for `domain_settings` and
+  `domain_setting_history`. It proves the
+  storage only, not the registered setting specs.
+- `require_append_only_login()` (`dotmac_kernel.migrations.verify`), to call at
+  start: the connected login can add audit rows and no role it can reach can
+  change or delete them, including through the set-aside history table,
+  tenant deletion or ownership of the schema.
+  `require_append_only_login_or_exit()` is the worker and relay form.
+- `dotmac_kernel.tenancy.resolve_single_tenant()` returns the one tenant's id
+  and slug and binds them, or raises `SingleTenantError`. Usable without
+  `create_app`; accepts the caller's own session. `bound_single_tenant()` reads
+  the binding.
+
+### Changed (request sessions)
+
+- **Request sessions commit before the response starts.** On supported FastAPI versions, a kernel request session opened by a route dependency commits what was written before the response starts. Work done while a response body is being produced is committed at the end of the request and is not covered.
+  One routed call uses one session per database role. A new
+  module `dotmac_kernel.request_sessions` serves `db.get_db`, `db.get_platform_db`,
+  `deps.get_db` and `deps.get_platform_db`. A failed commit gives an error and no
+  success status, cookie or redirect. Background tasks run after the commit.
+  - `get_platform_db` gains an optional `connection: HTTPConnection = None`
+    parameter that FastAPI injects; zero-argument calls still work.
+  - **Narrowed:** FastAPI 0.118 to 0.120 are refused (range `>=0.111,<0.141,
+    !=0.118.*,!=0.119.*,!=0.120.*`). `create_app` also refuses a kernel session
+    declared with `scope="function"`, a server-sent-events route that takes a
+    kernel session directly, a `frontend(...)` route behind a kernel session, a
+    route that takes `DatabaseRuntime.request_session` or
+    `platform_request_session` as its dependency, and an application `yield`
+    dependency that opens a request session without the helper (best effort).
+  - A cancel during the commit is raised after the commit has ended; the session
+    is never touched from two threads. A session opened outside a routed call is
+    its own session and is not shared with the route.
+  - **Widened (small):** while the request is open, after a handler's own commit
+    or rollback, later statements see the request's own tenant instead of nothing;
+    a guard and a route of one call share one session where they used two. After
+    the request ended nothing re-applies the tenant.
+  - **Not covered:** writes made by a generator endpoint or inside a streamed body.
+  - A start-up probe runs in the lifespan and is exposed as
+    `dotmac_kernel.testing.run_save_timing_probe` for adopters' CI.
+  - New dependency declaration: `anyio`.
+- **The event loop stays free while a request waits on the database.** The tenant
+  lookup runs in a worker thread with its own limiter (`TENANT_LOOKUP_CONCURRENCY`,
+  default 8), `/health` is `async def`, and the platform pages' form handlers are
+  plain functions.
+
+### Changed
+
+- **`dotmac_kernel.db` under a strict database binding serves only
+  `conflict_savepoint` (a loosening of one refusal; ADR-0066 amendment).**
+  After `bind_database_runtime(..., required=True)`, `import dotmac_kernel.db`
+  no longer raises: it builds no engine, claims nothing, needs no
+  `DATABASE_URL`, and exposes `conflict_savepoint` (the same object as
+  `dotmac_kernel.transactions.conflict_savepoint`). Every other public name
+  (`engine`, `runtime`, `get_db`, `get_platform_db`, the sessions,
+  `SessionLocal`, `PlatformSessionLocal`, and the rest) raises the strict
+  binding `RuntimeError` when asked for, by attribute, `from` import or star
+  import. This lets the 31 Starter packages that import `conflict_savepoint`
+  from `dotmac_kernel.db` inside a function run in a strictly bound app (ERP
+  v2, thin Sub) without a release each; the lasting fix is still to import it
+  from `dotmac_kernel.transactions` (minimum kernel a98).
+  - **Weakened:** a bare `import dotmac_kernel.db` in a strict app no longer
+    raises. Two consequences: a mistaken `kdb.engine` inside a function is found
+    when that function first runs, not when the file is imported; and
+    `"dotmac_kernel.db" in sys.modules` no longer proves no engine exists (check
+    that `engine`/`runtime` are refused). A strict app still can never build or obtain the kernel's engines;
+    the import and a strict bind still contend for one lock and exactly one
+    wins, in either order. A strict bind after the reference form loaded still
+    refuses; a module loaded in the strict form never hands out an engine later
+    (including across `importlib.reload`).
+  - **Unchanged:** with no strict binding the module is exactly as before:
+    engines are built eagerly, the slot is claimed, and the import still costs
+    a parseable `DATABASE_URL` (the two import guards are untouched).
+  - `session_runtime._claim_reference_runtime_import` (private) now returns
+    `False` instead of raising when a strict binding is sealed; the refusal text
+    moved to `_refuse_reference_runtime(name)` and names only the requested
+    attribute, never a DSN. `__all__` and the public-export catalogue are
+    unchanged.
+  - **Shipped tooling change:** `dotmac_kernel.public_exports._source_exports`
+    (the public-export parser, packaged with the kernel) now also credits names
+    bound in the body of a module-level `if` whose condition is a call (the
+    atomic claim) and whose `else` defines a module `__getattr__` (directly or
+    under `if not TYPE_CHECKING:`). Nothing else is credited: a name bound only
+    in the `else`, an `if` with no such `else`, or an `if` whose condition is
+    not a call (`TYPE_CHECKING`, `typing.TYPE_CHECKING`, `False`, a version
+    test) is still refused. The `dotmac_kernel.db` catalogue entry is
+    byte-identical.
+- A delivered event keeps its claimed `attempts` (it was reset to 0).
+  `record_success` takes `attempts`, default 0, on both planes.
+- The relay worker does not run an event whose claimed `attempts` has reached
+  `max_attempts`: it settles it `sent` if every handler had completed, leaves it
+  leased while one is running, and dead-letters it otherwise.
+- A consumer of the typed claim with `batch_size` above 1 charges every leased
+  row it did not finish when its process dies; claim one at a time.
+- The unfiltered and platform claims are unchanged: an event that kills their
+  worker is still redelivered without limit.
+- `scripts/run_relay.py` now starts `relay_process` and needs `--assembly`.
+- **`TENANCY=single` with an unreadable database now refuses startup in
+  production** (a warning elsewhere), instead of starting unchecked. A restart
+  during a database outage fails until the database is back.
 
 ## 0.1.0a112 — Release inventory
 
@@ -624,7 +2796,6 @@ authorization and independently verified artifacts remain required.
   physical release; body-phase, clean-pending-entry and root-identity refusals
   are unchanged. Hosted evidence landed with #907 (unit 18,556 and
   integration 4,033 green on `22d3bdf6`, requalified unchanged at `df905bf5`).
-
 
 ### 2026-10-19 source amendment: historical identity comparison
 
@@ -1260,7 +3431,6 @@ separately.
   never have been enforced, so no valid assembly's contract changes.
 
 ### Notes on the capability artifact grammar
-
 
 - **No new dependency.** Both modules are stdlib plus
   `dotmac_kernel.product_manifest`; neither imports `jsonschema`, an ORM, or a
@@ -2853,6 +5023,7 @@ This is a namespace allocation, not an object-storage kernel facility. The
 provider, validation, metadata and reconciliation behaviour lives in the
 optional module. `0.1.0a47` remains allocated to the in-flight monetary
 coverage work; this change does not reuse it.
+
 ## 0.1.0a52 — 2026-08-13
 
 No Python API or template-context change.
@@ -2963,6 +5134,7 @@ built on a wrong wire format (ADR-0021 §6).
 
 `0.1.0a42` is taken by the in-flight audit-actor change on another branch; this
 release took `a46` rather than race it.
+
 ## 0.1.0a45 — 2026-08-12
 
 Allocates `mod_ealloc` for `dotmac-entitlement-allocation`, the fourth
@@ -2990,6 +5162,7 @@ true, and a module cannot be registered by a kernel that predates its row
 (`NamespaceRegistry.from_manifests` raises `UnallocatedNamespaceError`).
 
 No behaviour change. Nothing else in the kernel's surface moved.
+
 ## 0.1.0a42 — 2026-08-12
 
 Gives the audit trail its real actor. `actor_party_id` was the only actor
@@ -3524,6 +5697,7 @@ new JSON-stored type needs no schema change.
 - `json`'s `to_storage` now rejects a value the column cannot serialise,
   instead of letting the write fail at flush as a driver error naming a column.
   A value that was previously accepted here always failed a moment later.
+
 ## 0.1.0a26 — 2026-08-09
 
 ADR-0013: a module declares the question, the deployment declares the answer.
@@ -4202,7 +6376,6 @@ URL.
 
 ## 0.1.0a12 — 2026-08-06
 
-
 Twelfth alpha. Adds **per-module Postgres schema namespaces and registered
 Alembic migration prefixes** — D1 of the white-label foundation programme
 (ADR-0006 § "Decision amendment — 2026-08-02"), the last blocker for stateful
@@ -4300,7 +6473,6 @@ existing revision id is unchanged.
   unchanged.
 
 ## 0.1.0a11 — 2026-08-06
-
 
 > **Amended 2026-08-03.** `active_audit_actions()` no longer defaults to an
 > empty registry. NOT INSTALLED and INSTALLED-AND-EMPTY are now different
@@ -4401,7 +6573,6 @@ stays `0012`.
 
 ## 0.1.0a10 — 2026-08-06
 
-
 Tenth alpha. Adds the **module manifest and registry** — step 2 of the module
 control-plane program (`docs/superpowers/reviews/2026-07-18-module-control-plane-directive.md`,
 authorized by ADR-0003 and constrained by ADR-0006). No migration; the kernel
@@ -4476,7 +6647,6 @@ head stays `0012`.
   floor.
 
 ## 0.1.0a9 — 2026-08-03
-
 
 Ninth alpha. Adds the **applied-state envelope** — the structure a deployment
 signs to prove WHO is reporting what it has applied, unblocking the WS8
@@ -4568,7 +6738,6 @@ production-readiness gate (ADR-0007). No migration; the kernel head stays
 
 ## 0.1.0a8 — 2026-08-02
 
-
 Eighth alpha. Adds the **receiver-applied-state contract** — the cross-plane
 value object a deployment uses to report what it is actually running. No
 migration; the kernel head stays `0012`.
@@ -4653,7 +6822,6 @@ migration; the kernel head stays `0012`.
 
 ## 0.1.0a7 — 2026-08-01
 
-
 Seventh alpha. Adds **WS8 signed-licence verification** — the kernel slice of
 signed/versioned licence delivery (design brief:
 `docs/superpowers/reviews/2026-08-01-ws8-signed-licence-design.md`). The kernel
@@ -4696,7 +6864,6 @@ receiver owns its durable applied/revocation state).
 
 ## 0.1.0a6 — 2026-07-31
 
-
 Sixth alpha. Adds the **platform outbox + platform relay** — the tenant-free peer
 of the tenant outbox/relay, so a platform-scoped owner (e.g. a vendor
 ContractService) can emit a durable control-plane event ATOMICALLY with its state
@@ -4732,7 +6899,6 @@ combined with the tenant table. Advances the kernel migration head to `0012`.
   with one active claim per lease; consumers dedupe via `process_once_platform`.
 
 ## 0.1.0a5 — 2026-07-31
-
 
 Fifth alpha. Completes **WS3 slice 2 — the outbox relay**: the leasing
 schema + `outbox_dispatcher` security boundary (SECURITY DEFINER claim/settle,
@@ -4788,7 +6954,6 @@ explainable evaluator). Advances the kernel migration head to `0010`.
 
 ## 0.1.0a3 — 2026-07-31
 
-
 Third alpha. Adds the WS1 capability catalogue + deployment-profile registry
 (pure in-memory contracts). Additive over `0.1.0a2` — no breaking changes, no new
 migrations (the kernel head stays `0009`).
@@ -4814,7 +6979,6 @@ migrations (the kernel head stays `0009`).
     `ModuleManifest` expansion.
 
 ## 0.1.0a2 — 2026-07-30
-
 
 Second alpha. Adds exact money/FX value objects and platform-scoped audit +
 idempotency primitives, corrects the vendored font weights, and advances the
@@ -4865,7 +7029,6 @@ to the `0.1.0a1` public surface.
   `assembly@base` (branch-aware) rather than `kernel@head`.
 
 ## 0.1.0a1 — 2026-07-30
-
 
 First published release — the **alpha** of the DotMac platform kernel extracted
 from the reference assembly (`dotmac_starter_mt`). `pip install --pre

@@ -25,12 +25,15 @@ HEALTH_CAPABILITY_ID: Final = "integration.provider.health.v1"
 DEVICE_CAPABILITY_ID: Final = "fleet.tracking.device.read.v1"
 LATEST_POSITION_CAPABILITY_ID: Final = "fleet.tracking.position.latest.v1"
 HISTORY_CAPABILITY_ID: Final = "fleet.tracking.position.history.v1"
+#: The general "positions of a tracked vehicle" read; the history read.
+POSITIONS_CAPABILITY_ID: Final = "vehicle.tracking.positions.v1"
 CAPABILITY_IDS: Final = frozenset(
     {
         HEALTH_CAPABILITY_ID,
         DEVICE_CAPABILITY_ID,
         LATEST_POSITION_CAPABILITY_ID,
         HISTORY_CAPABILITY_ID,
+        POSITIONS_CAPABILITY_ID,
     }
 )
 

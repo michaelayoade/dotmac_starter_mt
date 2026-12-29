@@ -1,0 +1,100 @@
+{# One layout. Context: words, error, error_at, error_column, code, name, existing, spec, above,
+   target, rows, fields, filters, file_types, empty_rules, dates, date_fields, numeric, formats,
+   blank_columns, text_example, preview, amounts, words_first, previewed, changes, save_url,
+   publish_url, back_url. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/repeatable_rows.html" import repeatable_rows %}
+{% from "dotmac_ui/components/data_table.html" import data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, textarea_field, select_field, checkbox_field, shown_when, disclosure, form_actions %}
+
+{% block admin_content %}
+{% call page_frame(name or words.new_layout, back_href=back_url, back_label=words.layouts, quiet_title=true) %}
+{% macro mark(at) %}{% if at == error_at %}<span id="problem"></span>{% endif %}{% endmacro %}
+{% macro said(at) %}{{ error if at == error_at else "" }}{% endmacro %}
+{% macro column(row, index) %}
+{% set at = "col-" ~ index ~ "-" %}
+{% set failed = index == error_column %}
+<div class="dmui-repeat__fields">
+{% if failed %}<p id="problem" class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{{ text_field(at ~ "name", words.heading, value=(row.name if row else "")) }}
+{{ select_field(at ~ "choice", words.field, fields, value=(row.choice if row else ""), blank_label=words.no_field) }}
+{% call disclosure(words.edit, note=(row.summary if row else ""), open=failed, kind="column") %}
+{{ select_field(at ~ "fallback", words.or_field, fields, value=(row.fallback if row else ""), blank_label=words.no_field) }}
+{{ text_field(at ~ "text", words.fixed_text, value=(row.text if row else ""), placeholder=text_example) }}
+{{ checkbox_field(at ~ "line", words.line_number, checked=(row.line if row else false)) }}
+{{ select_field(at ~ "empty", words.empty_rule, empty_rules, value=(row.get("empty", "yes") if row else "yes")) }}
+{% if numeric %}{% call shown_when([at ~ "choice=" ~ numeric | join("|")]) %}{{ text_field(at ~ "decimals", words.decimals, value=(row.get("decimals", "") if row else "")) }}{% endcall %}{% endif %}
+{% if date_fields %}{% call shown_when([at ~ "choice=" ~ date_fields | join("|")]) %}{{ select_field(at ~ "date", words.date_pattern, dates, value=(row.get("date", "") if row else ""), blank_label="") }}{% endcall %}{% endif %}
+{{ text_field(at ~ "zeros", words.zeros, value=(row.get("zeros", "") if row else "")) }}
+{{ text_field(at ~ "max_length", words.max_length, value=(row.get("max_length", "") if row else "")) }}
+{{ text_field(at ~ "without", words.without, value=(row.get("without", "") if row else "")) }}
+{{ checkbox_field(at ~ "capitals", words.capitals, checked=(row.get("capitals") if row else false)) }}
+{% call shown_when(["file_type=xlsx"]) %}
+{{ select_field(at ~ "excel_format", words.number_format, formats, value=(row.get("excel_format", "") if row else ""), blank_label="") }}
+{{ text_field(at ~ "width", words.width, value=(row.get("width", "") if row else "")) }}
+{% endcall %}
+{% call shown_when(["file_type=csv"]) %}{{ checkbox_field(at ~ "excel_text", words.excel_text, checked=(row.get("excel_text") if row else false)) }}{% endcall %}
+{% endcall %}
+</div>
+{% endmacro %}
+{% if error and not error_at %}<p id="problem" class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+<form class="dmui-form" method="post" action="{{ save_url }}#problem">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="data" value="{{ target.code }}">
+<input type="hidden" name="existing" value="{{ 'true' if existing else '' }}">
+{% if existing %}<input type="hidden" name="seen" value="{{ seen }}">{% endif %}
+{% if existing %}<input type="hidden" name="code" value="{{ code }}">{% else %}{{ mark("code") }}{{ text_field("code", words.layout_code, value=code, required=true, error=said("code")) }}{% endif %}
+{{ mark("name") }}{{ text_field("name", words.layout_name, value=name, required=true, error=said("name")) }}
+<p>{{ words.layout_data }}: {{ target.label }}</p>
+{{ select_field("file_type", words.layout_file_type, file_types, value=spec.get("file_type", "csv")) }}
+{% call shown_when(["file_type=csv"]) %}{{ mark("delimiter") }}{{ text_field("delimiter", words.layout_delimiter, value=spec.get("delimiter", ","), error=said("delimiter")) }}{% endcall %}
+{{ checkbox_field("heading", words.layout_heading, checked=spec.get("heading", true)) }}
+{{ mark("above") }}{{ textarea_field("above", words.layout_above, value=above, error=said("above"), rows=2, placeholder=words.example_above) }}
+{% call shown_when(["file_type=xlsx"]) %}{{ mark("sheet_name") }}{{ text_field("sheet_name", words.layout_sheet_name, value=spec.get("sheet_name", ""), error=said("sheet_name")) }}{% endcall %}
+{{ mark("filename") }}{{ text_field("filename", words.layout_filename, value=spec.get("filename", ""), error=said("filename")) }}
+{% call disclosure(words.unprotected, open=(spec.get("as_given_reason") or error_at == "as_given_reason")) %}
+{{ mark("as_given_reason") }}{{ text_field("as_given_reason", words.layout_as_given_reason, value=spec.get("as_given_reason", ""), error=said("as_given_reason")) }}
+{% endcall %}
+{% if filters %}
+{% call record_panel(words.layout_filters) %}
+{% for item in filters %}{% set f = "f." ~ item.name %}{{ mark(f) }}{% if item.options %}{{ select_field(f, item.label, item.options, value=item.value, blank_label="", error=said(f)) }}{% else %}{{ text_field(f, item.label, value=item.value, error=said(f)) }}{% endif %}{% endfor %}
+{% endcall %}
+{% endif %}
+{% call record_panel(words.columns) %}
+{% if error_at == "columns" %}<p id="problem" class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% set row_words = {"add": words.add_column, "remove": words.remove, "move_up": words.move_up, "move_down": words.move_down, "row_added": words.row_added, "row_removed": words.row_removed, "row_moved": words.row_moved} %}
+{% call(row, index) repeatable_rows("col", rows, row_words, min_rows=1, blank_rows=blank_columns, numbered=true) %}{{ column(row, index) }}{% endcall %}
+{# Without script there is no button to add a column: one empty one stands in. #}
+<noscript><ol class="dmui-repeat__rows"><li class="dmui-repeat__row">{{ column(none, (rows | length) + blank_columns) }}</li></ol></noscript>
+{% endcall %}
+{{ form_actions(words.save, secondary_submit={"name": "preview", "value": "true", "label": words.preview}) }}
+</form>
+{% if preview is not none %}
+{% call record_panel(words.preview) %}
+<div class="dmui-table-wrap dmui-table-wrap--rows"><table class="dmui-table"><tbody>
+{% for line in preview %}{% set data = loop.index0 >= words_first %}<tr class="dmui-table__row">{% for cell in line %}{% call data_cell("end" if data and loop.index0 in amounts else "") %}{{ cell }}{% endcall %}{% endfor %}</tr>{% endfor %}
+</tbody></table></div>
+<ul>{% for change in changes %}<li>{{ change }}</li>{% endfor %}</ul>
+<form method="post" action="{{ publish_url }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="code" value="{{ code }}">
+<input type="hidden" name="previewed" value="{{ previewed }}">
+<button type="submit" class="dmui-button">{{ words.publish }}</button>
+</form>
+{% endcall %}
+{% endif %}
+{% if existing %}
+<form method="post" action="{{ retire_url }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="code" value="{{ code }}">
+<input type="hidden" name="retired" value="{{ 'false' if retired else 'true' }}">
+<button type="submit" class="dmui-button">{{ words.bring_back if retired else words.retire }}</button>
+</form>
+{% endif %}
+{% endcall %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_asset_url('/static/dotmac-ui/js/form-parts.js') }}" defer></script>
+{% endblock %}

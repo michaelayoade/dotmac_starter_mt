@@ -8,6 +8,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
+from dotmac_kernel.keeping_times import removal_held
 from dotmac_kernel.transactions import conflict_savepoint
 from sqlalchemy import delete, func, select
 from sqlalchemy.engine import CursorResult
@@ -314,6 +315,14 @@ def reserve_address(
             raise IpamConflict(
                 "address is actively assigned", code="ipam.address_assigned"
             )
+        # asked under the lock, on the address as read: a device never takes
+        # over a hold somebody else made
+        if (
+            command.kind is ReservationKind.DEVICE
+            and row.is_reserved
+            and row.device_ref != command.device_ref
+        ):
+            raise IpamConflict("address is already reserved")
     row.pool_id = pool.id
     row.is_reserved = True
     row.notes = command.notes
@@ -481,6 +490,8 @@ def prune_utilization(
     db: Session, *, tenant_id: UUID, command: PruneUtilization
 ) -> int:
     """Delete snapshots older than ``cutoff`` (Sub retention is 400 days)."""
+    if removal_held(db, tenant_id):  # a legal hold
+        return 0
     result = db.execute(
         delete(IpPoolUtilizationSnapshot)
         .where(
@@ -656,6 +667,22 @@ def live_pool_counts(db: Session, *, tenant_id: UUID, pool_id: UUID) -> tuple[in
         or 0
     )
     return used, total
+
+
+@command
+def note_address(
+    db: Session, *, tenant_id: UUID, address_id: UUID, notes: str | None
+) -> None:
+    """The note on an address. Who holds it changes through the allocator."""
+    row = db.scalar(
+        select(IPv4Address)
+        .where(IPv4Address.tenant_id == tenant_id, IPv4Address.id == address_id)
+        .with_for_update()
+    )
+    if row is None:
+        raise IpamError("address not found")
+    row.notes = notes
+    db.flush()
 
 
 __all__ = [

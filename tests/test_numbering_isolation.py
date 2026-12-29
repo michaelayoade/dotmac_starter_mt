@@ -24,6 +24,7 @@ import os
 import threading
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -32,11 +33,15 @@ from dotmac_kernel.cache import PlatformScope, TenantScope
 from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from dotmac_numbering import (
+    DocumentNumbers,
     NumberingError,
     SeriesConfiguration,
     advance_to_at_least,
     allocate,
     configure_series,
+    ensure_series,
+    format_number,
+    numbering_findings,
     preview,
 )
 from dotmac_numbering.models import AllocationReceipt, NumberSeries, SeriesRepair
@@ -1693,3 +1698,705 @@ def test_the_ledger_prerequisite_refuses_a_provider_missing_one_effect(
     with _bound_prerequisites(), _broken(admin_url, statement) as conn:
         with pytest.raises(PrerequisiteNotSatisfiedError, match=expected):
             verify_idempotency_ledger(conn)
+
+
+def test_ensure_series_never_overwrites_one_created_meanwhile(scratch):
+    """Two sessions ensure the same code; the loser waits for the winner's
+    insert and takes the winner's definition."""
+    admin_url, _app, _platform = scratch
+    (tenant_id, _) = _make_tenants(admin_url)
+    scope = TenantScope(tenant_id)
+    theirs = SeriesConfiguration(series_code="ensured", prefix="THEIRS")
+    ours = SeriesConfiguration(series_code="ensured", prefix="OURS")
+    seen: list[str] = []
+
+    def second() -> None:
+        with _session(admin_url, tenant_id) as session:
+            seen.append(ensure_series(session, scope=scope, configuration=ours).prefix)
+            session.commit()
+
+    with _session(admin_url, tenant_id) as session:
+        ensure_series(session, scope=scope, configuration=theirs)
+        thread = threading.Thread(target=second)
+        thread.start()
+        thread.join(timeout=1.0)
+        assert thread.is_alive()
+        session.commit()
+    thread.join(timeout=30)
+    assert seen == ["THEIRS"]
+
+
+# ── Numbers that are already on documents ───────────────────────────────────
+
+
+@pytest.mark.parametrize("plane", ["tenant", "platform"])
+def test_used_numbers_are_passed_over_recorded_and_replayed(scratch, plane):
+    admin_url, user_url, platform_url = scratch
+    if plane == "tenant":
+        tenant = _make_tenants(admin_url)[0]
+        scope, session = TenantScope(tenant), _session(user_url, tenant)
+        table = "mod_numbering.series_repairs"
+    else:
+        scope, session = PlatformScope(), _session(platform_url)
+        table = "mod_numbering.platform_series_repairs"
+    on_documents = {"INV-000001", "INV-000002", "INV-000003"}
+    asked: list[str] = []
+
+    def is_used(number: str) -> bool:
+        asked.append(number)
+        return number in on_documents
+
+    def take(key: str):
+        return allocate(
+            session,
+            scope=scope,
+            series_code="invoice",
+            reference_date=JAN,
+            idempotency_key=key,
+            allocated_by="billing",
+            is_used=is_used,
+        )
+
+    with session:
+        _configure(session, scope)
+        first = take("one")
+        assert (first.formatted_number, first.value) == ("INV-000004", 4)
+        asked.clear()
+        again = take("one")
+        assert (again.formatted_number, again.replayed) == ("INV-000004", True)
+        assert asked == []
+        assert take("two").formatted_number == "INV-000005"
+        session.commit()
+    with create_engine(admin_url).connect() as conn:
+        columns = "previous_next_value, new_next_value, proven_minimum, reason"
+        rows = conn.execute(
+            text(f"SELECT {columns}, repaired_by FROM {table}")  # noqa: S608
+        ).all()
+    assert len(rows) == 1
+    assert tuple(rows[0][:3]) == (1, 4, 3)
+    assert "INV-000001 to INV-000003" in rows[0][3]
+    assert rows[0][4] == "billing"
+
+
+def test_a_large_gap_is_bounded_and_highest_used_crosses_it(scratch):
+    admin_url, user_url, _ = scratch
+    tenant = _make_tenants(admin_url)[0]
+    scope = TenantScope(tenant)
+    asked: list[str] = []
+
+    def is_used(number: str) -> bool:
+        asked.append(number)
+        return int(number.rsplit("-", 1)[1]) <= 5000
+
+    with _session(user_url, tenant) as session:
+        _configure(session, scope)
+        request: dict[str, object] = {
+            "scope": scope,
+            "series_code": "invoice",
+            "reference_date": JAN,
+            "idempotency_key": "gap",
+            "is_used": is_used,
+        }
+        with pytest.raises(NumberingError) as refused:
+            allocate(session, max_skips=20, **request)
+        assert refused.value.code == "numbering.too_many_used_numbers"
+        assert len(asked) == 21
+        assert (
+            preview(session, scope=scope, series_code="invoice", reference_date=JAN)
+            == "INV-000001"
+        )
+        assert session.scalar(select(SeriesRepair.id)) is None
+
+        asked.clear()
+        periods: list[str] = []
+
+        def highest(period_key: str) -> int:
+            periods.append(period_key)
+            return 5000
+
+        # The same key is still unspent after the refusal.
+        issued = allocate(session, highest_used=highest, max_skips=20, **request)
+        assert (issued.value, issued.replayed) == (5001, False)
+        assert asked == ["INV-000001", "INV-005001"]
+        assert periods == [issued.period_key]
+        session.commit()
+
+
+def test_highest_used_alone_moves_on_and_a_free_counter_never_asks_it(scratch):
+    admin_url, user_url, _ = scratch
+    tenant = _make_tenants(admin_url)[0]
+    scope = TenantScope(tenant)
+
+    def not_asked(period_key: str) -> int:
+        raise AssertionError(period_key)
+
+    with _session(user_url, tenant) as session:
+        _configure(session, scope)
+
+        def take(key: str, **kw):
+            return allocate(
+                session,
+                scope=scope,
+                series_code="invoice",
+                reference_date=JAN,
+                idempotency_key=key,
+                **kw,
+            )
+
+        free = take("a", is_used=lambda number: False, highest_used=not_asked)
+        assert free.value == 1
+        assert take("b", highest_used=40).value == 41
+        # A stale highest value never moves the counter back.
+        assert take("c", highest_used=3).value == 42
+        assert take("d").value == 43
+        with pytest.raises(NumberingError) as refused:
+            take("e", highest_used=-1)
+        assert refused.value.code == "numbering.invalid_highest_used"
+        session.commit()
+
+
+def test_two_callers_past_used_numbers_take_different_numbers(scratch):
+    admin_url, user_url, _ = scratch
+    tenant = _make_tenants(admin_url)[0]
+    scope = TenantScope(tenant)
+    with _session(user_url, tenant) as session:
+        _configure(session, scope)
+        session.commit()
+    barrier = threading.Barrier(2)
+    issued: list[int] = []
+    failures: list[BaseException] = []
+
+    def is_used(number: str) -> bool:
+        return int(number.rsplit("-", 1)[1]) <= 25
+
+    def worker(key: str) -> None:
+        try:
+            with _session(user_url, tenant) as session:
+                session.execute(text("SELECT 1"))
+                barrier.wait(timeout=30)
+                result = allocate(
+                    session,
+                    scope=scope,
+                    series_code="invoice",
+                    reference_date=JAN,
+                    idempotency_key=key,
+                    is_used=is_used,
+                )
+                session.commit()
+                issued.append(result.value)
+        except BaseException as exc:
+            failures.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(k,)) for k in ("x", "y")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not failures, failures
+    assert sorted(issued) == [26, 27]
+
+
+@pytest.mark.parametrize("plane", ["tenant", "platform"])
+def test_year_and_month_together_freezes_once_a_number_is_given(scratch, plane) -> None:
+    admin_url, app_url, platform_url = scratch
+    if plane == "tenant":
+        tenant, _ = _make_tenants(admin_url)
+        scope, url = TenantScope(tenant), app_url
+    else:
+        scope, url = PlatformScope(), platform_url
+    engine = (
+        _tenant_engine(url, scope.tenant_id)
+        if plane == "tenant"
+        else create_engine(url)
+    )
+
+    base = {
+        "series_code": "expense",
+        "prefix": "EXP",
+        "min_digits": 4,
+        "include_year": True,
+        "include_month": True,
+        "reset_policy": "monthly",
+    }
+    joined = SeriesConfiguration(**base, join_year_month=True)
+    flip = text(
+        "UPDATE mod_numbering.number_series SET join_year_month = 0"
+        if plane == "tenant"
+        else "UPDATE mod_numbering.platform_number_series SET join_year_month = 0"
+    )
+    with Session(engine) as db:
+        configure_series(db, scope=scope, configuration=SeriesConfiguration(**base))
+        # Unused: the setting may still change.
+        configure_series(db, scope=scope, configuration=joined)
+        given = allocate(
+            db,
+            scope=scope,
+            series_code="expense",
+            reference_date=date(2026, 12, 4),
+            idempotency_key="one",
+        ).formatted_number
+        assert given == "EXP-202612-0001"
+        with pytest.raises(NumberingError):
+            configure_series(db, scope=scope, configuration=SeriesConfiguration(**base))
+        with pytest.raises(DBAPIError, match="frozen"), db.begin_nested():
+            db.execute(flip)
+    engine.dispose()
+
+
+# ── Numbers already on documents, asked in blocks ───────────────────────────
+
+_USED = text(
+    "SELECT DISTINCT (regexp_match(number, :pattern))[1]::bigint AS value "
+    "FROM public.app_documents "
+    "WHERE starts_with(number, :head) AND number ~ :pattern "
+    "AND (regexp_match(number, :pattern))[1]::bigint >= :start "
+    "ORDER BY value LIMIT :limit"
+)
+
+
+def _documents(series_code: str, **kwargs) -> DocumentNumbers:
+    """An application's declaration over one made-up document table."""
+
+    def used_values(db, scope, query):
+        return list(
+            db.scalars(
+                _USED,
+                {
+                    "pattern": query.pattern,
+                    "head": query.head,
+                    "start": query.start,
+                    "limit": query.limit,
+                },
+            )
+        )
+
+    def numbers(db, scope, head):
+        return db.scalars(
+            text(
+                "SELECT number FROM public.app_documents "
+                "WHERE starts_with(number, :head)"
+            ),
+            {"head": head},
+        )
+
+    return DocumentNumbers(series_code, used_values, numbers, **kwargs)
+
+
+def _document_table(admin_url: str, numbers: list[str]) -> None:
+    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+    with engine.connect() as conn:
+        conn.execute(text("CREATE TABLE public.app_documents (number text NOT NULL)"))
+        conn.execute(text("GRANT SELECT, INSERT ON public.app_documents TO app_user"))
+        conn.execute(
+            text("INSERT INTO public.app_documents (number) VALUES (:n)"),
+            [{"n": number} for number in numbers],
+        )
+    engine.dispose()
+
+
+def _take(db: Session, scope, documents, *, key: str, on: date = JAN) -> str:
+    return allocate(
+        db,
+        scope=scope,
+        series_code=documents.series_code,
+        reference_date=on,
+        idempotency_key=key,
+        documents=documents,
+    ).formatted_number
+
+
+def test_a_block_of_1500_used_numbers_is_passed_and_preview_says_the_same(
+    scratch,
+) -> None:
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    _document_table(admin_url, [f"PROJ-{n:04d}" for n in range(1, 1501)])
+    documents = _documents("project")
+    engine = _tenant_engine(app_url, tenant)
+    with Session(engine) as db:
+        configure_series(
+            db,
+            scope=scope,
+            configuration=SeriesConfiguration("project", prefix="PROJ", min_digits=4),
+        )
+        db.commit()
+
+        shown = preview(
+            db,
+            scope=scope,
+            series_code="project",
+            reference_date=JAN,
+            documents=documents,
+        )
+        assert shown == "PROJ-1501"
+        assert not db.new and not db.dirty
+        for table in ("series_counters", "allocation_receipts", "series_repairs"):
+            count = f"SELECT count(*) FROM mod_numbering.{table}"  # noqa: S608
+            assert db.scalar(text(count)) == 0
+
+        assert _take(db, scope, documents, key="one") == shown
+        [repair] = db.scalars(select(SeriesRepair))
+        assert (repair.previous_next_value, repair.new_next_value) == (1, 1501)
+        assert "1500 already on documents" in repair.reason
+        db.commit()
+    engine.dispose()
+
+
+def test_the_first_gap_is_taken_and_one_high_number_causes_no_jump(scratch) -> None:
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    _document_table(
+        admin_url,
+        [
+            "EXP-202601-0001",
+            "EXP-202601-0002",
+            "EXP-202601-0004",
+            "EXP-202601-900000",
+            "EXP-202512-0003",
+            "EXP-202601-abc",
+        ],
+    )
+    # A series that does not exist yet answers from the declared default.
+    documents = _documents(
+        "expense",
+        default=SeriesConfiguration(
+            "expense",
+            prefix="EXP",
+            min_digits=4,
+            include_year=True,
+            include_month=True,
+            join_year_month=True,
+            reset_policy="monthly",
+        ),
+    )
+    engine = _tenant_engine(app_url, tenant)
+    with Session(engine) as db:
+
+        def shown() -> str:
+            return preview(
+                db,
+                scope=scope,
+                series_code="expense",
+                reference_date=JAN,
+                documents=documents,
+            )
+
+        assert shown() == "EXP-202601-0003"
+        ensure_series(db, scope=scope, configuration=documents.default)
+        assert _take(db, scope, documents, key="a") == "EXP-202601-0003"
+        assert shown() == "EXP-202601-0005"
+        assert _take(db, scope, documents, key="b") == "EXP-202601-0005"
+        # is_used still has its say after the declaration has had its own.
+        taken = allocate(
+            db,
+            scope=scope,
+            series_code="expense",
+            reference_date=JAN,
+            idempotency_key="c",
+            documents=documents,
+            is_used=lambda number: number.endswith("0006"),
+        )
+        assert taken.formatted_number == "EXP-202601-0007"
+    engine.dispose()
+
+
+def test_two_allocations_at_once_pass_a_block_and_get_two_numbers(scratch) -> None:
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    _document_table(admin_url, [f"PROJ-{n:04d}" for n in range(1, 1501)])
+    documents = _documents("project")
+    engine = _tenant_engine(app_url, tenant)
+    with Session(engine) as db:
+        configure_series(
+            db,
+            scope=scope,
+            configuration=SeriesConfiguration("project", prefix="PROJ", min_digits=4),
+        )
+        db.commit()
+
+    barrier = threading.Barrier(2)
+    given: list[str] = []
+    errors: list[BaseException] = []
+
+    def one(key: str) -> None:
+        try:
+            with Session(engine) as db:
+                barrier.wait(timeout=30)
+                number = _take(db, scope, documents, key=key)
+                db.execute(
+                    text("INSERT INTO public.app_documents (number) VALUES (:n)"),
+                    {"n": number},
+                )
+                db.commit()
+                given.append(number)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=one, args=(key,)) for key in ("a", "b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    engine.dispose()
+
+    assert not errors, errors
+    assert sorted(given) == ["PROJ-1501", "PROJ-1502"]
+
+
+def _by_text(series_code: str, **kwargs) -> DocumentNumbers:
+    """``_documents``, also answering which exact numbers are on a document."""
+
+    def taken(db, scope, numbers):
+        return db.scalars(
+            text("SELECT number FROM public.app_documents WHERE number = ANY(:n)"),
+            {"n": list(numbers)},
+        )
+
+    return replace(_documents(series_code, **kwargs), taken=taken)
+
+
+def _never_asked(*args):
+    raise AssertionError("asked the wrong way for this format")
+
+
+@pytest.mark.parametrize(
+    "format_",
+    [
+        {"min_digits": 4},
+        {"min_digits": 5, "suffix": "NG"},
+        {"min_digits": 4, "include_year": True, "reset_policy": "yearly"},
+        {
+            "min_digits": 4,
+            "include_year": True,
+            "include_month": True,
+            "join_year_month": True,
+            "reset_policy": "monthly",
+        },
+    ],
+    ids=["running", "suffix", "yearly", "monthly"],
+)
+def test_asked_by_text_the_numbers_are_the_same(scratch, format_) -> None:
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    series = SeriesConfiguration("project", prefix="PROJ", **format_)
+    # A gap, wider spellings, a long run and one value far ahead.
+    stored = [
+        format_number(
+            replace(series, min_digits=series.min_digits + value % 3),
+            value=value,
+            reference_date=JAN,
+        )
+        for value in [1, 2, *range(4, 1300), 999_999]
+    ]
+    _document_table(admin_url, stored)
+    before = _documents("project")
+    after = replace(_by_text("project"), used_values=_never_asked)
+    engine = _tenant_engine(app_url, tenant)
+    with Session(engine) as db:
+        configure_series(db, scope=scope, configuration=series)
+        db.commit()
+
+        def give(documents) -> list[str]:
+            given = [_take(db, scope, documents, key=f"k{index}") for index in range(3)]
+            db.rollback()
+            return given
+
+        expected = give(before)
+        assert give(after) == expected
+        assert [
+            preview(
+                db,
+                scope=scope,
+                series_code="project",
+                reference_date=JAN,
+                documents=documents,
+            )
+            for documents in (before, after)
+        ] == [expected[0], expected[0]]
+    engine.dispose()
+
+
+def test_a_year_that_does_not_restart_the_counter_is_read_as_before(scratch) -> None:
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    _document_table(admin_url, ["PROJ-2019-0001", "PROJ-2206-0002"])
+    documents = replace(_documents("project"), taken=_never_asked)
+    with _session(app_url, tenant) as db:
+        configure_series(
+            db,
+            scope=scope,
+            configuration=SeriesConfiguration(
+                "project", prefix="PROJ", min_digits=4, include_year=True
+            ),
+        )
+        assert _take(db, scope, documents, key="a") == "PROJ-2026-0003"
+
+
+def test_two_allocations_at_once_asked_by_text_get_two_numbers(scratch) -> None:
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    _document_table(admin_url, [f"PROJ-{n:04d}" for n in range(1, 1501)])
+    documents = _by_text("project")
+    engine = _tenant_engine(app_url, tenant)
+    with Session(engine) as db:
+        configure_series(
+            db,
+            scope=scope,
+            configuration=SeriesConfiguration("project", prefix="PROJ", min_digits=4),
+        )
+        db.commit()
+
+    barrier = threading.Barrier(2)
+    given: list[str] = []
+    errors: list[BaseException] = []
+
+    def some(name: str) -> None:
+        try:
+            barrier.wait(timeout=30)
+            for index in range(20):
+                with Session(engine) as db:
+                    number = _take(db, scope, documents, key=f"{name}{index}")
+                    db.execute(
+                        text("INSERT INTO public.app_documents (number) VALUES (:n)"),
+                        {"n": number},
+                    )
+                    db.commit()
+                    given.append(number)
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=some, args=(name,)) for name in ("a", "b")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    engine.dispose()
+
+    assert not errors, errors
+    assert sorted(given) == [f"PROJ-{n}" for n in range(1501, 1541)]
+
+
+def test_the_report_lists_duplicates_and_unreadable_numbers_and_reads_only(
+    scratch,
+) -> None:
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    _document_table(
+        admin_url,
+        [
+            "INV-0001",
+            "INV-00001",
+            "INV-0002",
+            "INV-0002",
+            "INV-0003",
+            "INV-7",
+            "INV-old",
+            "CN-0001",
+        ],
+    )
+    documents = _documents(
+        "invoice", default=SeriesConfiguration("invoice", prefix="INV", min_digits=4)
+    )
+    engine = _tenant_engine(app_url, tenant)
+    with Session(engine) as db:
+        db.execute(text("SET TRANSACTION READ ONLY"))
+        found = numbering_findings(db, scope=scope, documents=[documents])
+
+    assert [(f.kind, f.period_key, f.numbers) for f in found] == [
+        ("duplicate", "*", ("INV-00001", "INV-0001")),
+        ("duplicate", "*", ("INV-0002", "INV-0002")),
+        ("unreadable", "", ("INV-7", "INV-old")),
+    ]
+    engine.dispose()
+
+
+def test_with_is_used_the_documents_are_asked_only_past_a_used_number(scratch):
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    asked: list[int] = []
+    on_documents = [2, 3, 4]
+
+    def used_values(db, scope, query):
+        asked.append(query.start)
+        return [v for v in on_documents if v >= query.start][: query.limit]
+
+    documents = DocumentNumbers("quote", used_values, lambda *a: [])
+    with _session(app_url, tenant) as db:
+        configure_series(
+            db, scope=scope, configuration=SeriesConfiguration("quote", prefix="Q")
+        )
+
+        def take(key):
+            return allocate(
+                db,
+                scope=scope,
+                series_code="quote",
+                reference_date=JAN,
+                idempotency_key=key,
+                documents=documents,
+                is_used=lambda n: int(n.rsplit("-", 1)[1]) in on_documents,
+            ).formatted_number
+
+        first = take("a")
+        assert first.endswith("000001") and asked == []
+        assert take("b").endswith("000005") and asked == [2]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [[3, 2], [2, 2], [1, 3]],
+    ids=["descending", "repeated", "below-start"],
+)
+def test_an_answer_that_is_not_what_was_asked_is_refused(scratch, answer):
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    documents = DocumentNumbers("quote", lambda *a: answer, lambda *a: [])
+    with _session(app_url, tenant) as db:
+        configure_series(
+            db,
+            scope=scope,
+            configuration=SeriesConfiguration("quote", prefix="Q", start_value=2),
+        )
+        with pytest.raises(NumberingError) as refused:
+            _take(db, scope, documents, key="a")
+        assert refused.value.code == "numbering.unusable_document_answer"
+
+
+def test_a_limit_ignored_by_the_app_is_refused(scratch):
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    documents = DocumentNumbers("quote", lambda *a: list(range(1, 3001)), lambda *a: [])
+    with _session(app_url, tenant) as db:
+        configure_series(
+            db, scope=scope, configuration=SeriesConfiguration("quote", prefix="Q")
+        )
+        with pytest.raises(NumberingError) as refused:
+            _take(db, scope, documents, key="a")
+        assert refused.value.code == "numbering.unusable_document_answer"
+
+
+def test_the_findings_name_a_missing_series_and_go_on(scratch):
+    admin_url, app_url, _ = scratch
+    tenant, _ = _make_tenants(admin_url)
+    scope = TenantScope(tenant)
+    missing = DocumentNumbers("absent", lambda *a: [], lambda *a: [])
+    present = DocumentNumbers("quote", lambda *a: [], lambda *a: ["Q-x"])
+    with _session(app_url, tenant) as db:
+        configure_series(
+            db, scope=scope, configuration=SeriesConfiguration("quote", prefix="Q")
+        )
+        found = numbering_findings(db, scope=scope, documents=[missing, present])
+    assert [(f.series_code, f.kind) for f in found] == [
+        ("absent", "not_configured"),
+        ("quote", "unreadable"),
+    ]

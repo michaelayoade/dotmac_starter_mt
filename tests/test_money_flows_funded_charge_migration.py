@@ -372,6 +372,8 @@ _DISCHARGE_PARAMS = {
             {},
             "withdrawn",
         ),
+        # mf_0020: an unpaid waiting charge of a service, its version alone
+        ("pending", "state = 'pending', version = version + 1", {}, "pending"),
         (
             "attention_required",
             "reason_code = 'billing_conflict', version = version + 1",
@@ -422,8 +424,24 @@ def test_every_allowed_transition_edge_succeeds(
     "source, assignments, message",
     [
         # pending never loops or goes backwards
-        ("pending", "state = 'pending', version = version + 1", "not allowed"),
-        ("pending", "actor_ref = 'x', version = version + 1", "not allowed"),
+        ("pending", "actor_ref = 'x', version = version + 1", "only becomes paid"),
+        (
+            "pending",
+            "policy_version = 'p2', version = version + 1",
+            "only becomes paid",
+        ),
+        (
+            "pending",
+            "definition_version = 'd2', version = version + 1",
+            "only becomes paid",
+        ),
+        (
+            "pending",
+            "funding_settlement_id = '00000000-0000-0000-0000-00000000000e', "
+            "version = version + 1",
+            "only becomes paid",
+        ),
+        ("pending", "version = version + 2", "version must"),
         # version must advance by exactly one
         (
             "pending",
@@ -684,5 +702,29 @@ def test_charge_ref_is_bounded_in_bytes_not_characters(migrated) -> None:
             with app.begin() as connection:
                 _as_tenant(connection, tenant)
                 _insert(connection, tenant, "pending", charge=over)
+    finally:
+        app.dispose()
+
+
+def test_a_paid_charge_and_one_without_a_service_do_not_rise_alone(migrated) -> None:
+    admin_url, app_url = migrated
+    tenant = _tenant(admin_url)
+    app = create_engine(app_url)
+    try:
+        paid = _make(app, tenant, "pending")
+        _update(
+            app,
+            tenant,
+            paid,
+            "paid_from = now(), hold_id = :h, version = version + 1",
+            h=uuid.uuid4(),
+        )
+        with app.begin() as connection:
+            _as_tenant(connection, tenant)
+            bare = _insert(connection, tenant, "pending", service=None)
+        for row, at in ((paid, 1), (bare, 0)):
+            with pytest.raises(DBAPIError, match="only becomes paid"):
+                _update(app, tenant, row, "version = version + 1")
+            assert _row(app, tenant, row)["version"] == at
     finally:
         app.dispose()

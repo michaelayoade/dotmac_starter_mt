@@ -10,7 +10,7 @@
     "`test_module_version_sync.py` proves a module's three version surfaces",
     "AGREE. It cannot prove the agreed version was PUBLISHED. `dotmac-integration`",
     "reads 0.1.0a2 on all three surfaces and the version-identity guard passes,",
-    "while the newest tag is dotmac-integration-v0.1.0a1 \u2014 internal consistency",
+    "while the newest tag is dotmac-integration-v0.1.0a1 — internal consistency",
     "candidate construction and verified publication are different questions;",
     "this ledger owns only the last. A consumer reading the repository, the changelog or",
     "docs/MODULE_CATALOG.md and pinning ==0.1.0a2 gets a resolver error.",
@@ -29,10 +29,10 @@
     "was that the allowlist row was the wrong half, and it was removed rather",
     "than the module published. Two states this file must keep distinct:",
     "",
-    "  * INTENDED \u2014 the distribution is meant to be unpublished right now.",
+    "  * INTENDED — the distribution is meant to be unpublished right now.",
     "    The row records the decision so",
     "    the next reader does not undo it by dispatching a release.",
-    "  * OUTSTANDING \u2014 a version is genuinely owed to consumers. The row",
+    "  * OUTSTANDING — a version is genuinely owed to consumers. The row",
     "    records evidence a decision still needs. Two worked examples have now",
     "    passed through and been removed on release: `dotmac-integration`",
     "    0.1.0a2 (released as a3) and `dotmac-kernel` 0.1.0a67. A row that",
@@ -44,7 +44,7 @@
     "",
     "## Two directions, both failures",
     "",
-    "A distribution entering this state without a row fails \u2014 that is a version",
+    "A distribution entering this state without a row fails — that is a version",
     "silently promised to consumers. A row whose distribution has since been",
     "published ALSO fails and must be removed in the same change as the release,",
     "because a ledger that only grows stops describing anything (ADR-0018).",
@@ -54,19 +54,14 @@
     "The release workflows write a tag only after `verify-registry` has",
     "installed the exact published version from the private index and registered",
     "its manifest, so a tag is this repository's own assertion that a version is",
-    "installable \u2014 stronger than 'an upload succeeded'. The index is not queried",
+    "installable — stronger than 'an upload succeeded'. The index is not queried",
     "directly: that needs an authenticated URL, which makes the check",
     "un-runnable at PR time and offline, and a gate that cannot run is not a",
     "gate. The stated cost is that a publication whose tag step failed reads",
-    "here as unpublished \u2014 which is exactly the state",
+    "here as unpublished — which is exactly the state",
     "`recover-module-release.yml` exists to repair, so reporting it is correct."
   ],
   "unpublished": {
-    "dotmac-access-admin": {
-      "declared": "0.1.0a1",
-      "reason": "Unpublished stateless access-administration module (users, roles, grants, leaver revoke) awaiting architect review R3, the Wave 0 release train and the protected release lifecycle; source only, not publication or adoption evidence.",
-      "state": "never-published"
-    },
     "dotmac-ai-operations": {
       "declared": "0.1.0a2",
       "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a1 IS published and tagged (dotmac-ai-operations-v0.1.0a1). 0.1.0a2 adds the stateless advisory-protocol contracts (AIAdvisoryInvocation/AIAdvisoryResult/AIActionProposal/AIActionDecision/AIExecutionObservation/AICapabilityExposureRef) and hardens capability-id/digest binding, so src/ no longer matches the bytes that the a1 tag names and a bare 0.1.0a1 would make one version name two importable surfaces. Remove this row only after an authorized 0.1.0a2 publication is tagged from the exact protected revision; allocation is not publication.",
@@ -76,6 +71,11 @@
       "declared": "0.1.0a1",
       "reason": "INTENDED UNTIL A REAL PRODUCT PILOT. The provider-neutral contract, four flow proofs and architecture boundary are complete, but the stateless-adapter release lane deliberately requires one exact-SHA destination-owned receiver before publication. This package is therefore not allowlisted and cannot be dispatched. Remove this row only with the pilot evidence and the reviewed adapter-lane entry; do not treat its source tests as adoption or edit the declared version down.",
       "state": "never-published"
+    },
+    "dotmac-approvals": {
+      "declared": "0.1.0a11",
+      "reason": "Unpublished source successor, numbered in the tree so dotmac-expenses can name the lowest version that has what it imports. Not publication or adoption evidence. Remove only with the reviewed release record that publishes it.",
+      "state": "declared-unpublished"
     },
     "dotmac-brand-profiles": {
       "declared": "0.1.0a1+dev",
@@ -117,6 +117,11 @@
       "reason": "DECLARED BY THE APPROVED-TEMPLATE CATALOGUE SLICE, NOT YET RELEASED. a3 IS published (peeled tag dotmac-connector-whatsapp-v0.1.0a3 -> 70459efd468dd2dcc9e31693b9910b04fec21447), so the catalogue capability, the required waba_id on messaging.send.v1 and the attachment gates could not be added to a3 in place without one version number naming two contracts; the exact a3 manifest is preserved as DELIVERY_MANIFEST for adoption. It is NOT to be repaired by editing the version down: remove this row only when the connector release workflow installs, verifies and tags 0.1.0a4, and never merge an Integrator pin before that tag exists.",
       "state": "declared-unpublished"
     },
+    "dotmac-customers": {
+      "declared": "0.1.0a4",
+      "state": "declared-unpublished",
+      "reason": "SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a3 is the last published version (the party lookup and the two account status race fixes); this tree is the version after it. 0.1.0a4 adds the staff screens, the audited commands and the two DDL-free revisions cu_0002_tenant_audit and cu_0003_identity_admin that verify the audit and identity effects (the released cu_0001 bytes are unchanged). Local source only: not publication or adoption evidence."
+    },
     "dotmac-deploy-agent": {
       "declared": "0.1.0a1",
       "reason": "INTENDED UNTIL THE WP6 SECURITY REVIEW AND A SIGNED AGENT BUILD. The product-neutral deploy launcher (build-once generic deploy design, WP3) is source and tests only: it is not allowlisted in any release lane, has no signed build, and nothing is enrolled or enabled by it. Remove this row only with the oracle-backed record of an authorized publication, never by editing the declared version down.",
@@ -131,6 +136,11 @@
       "declared": "0.1.0a2",
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. Released a1 remains unchanged. Candidate a2 adds separate Billing-shaped V2 rendering with honest recorded provenance, shared Kernel a103 canonical encoding and strict in-memory PDF validation. Hosted acceptance, authorized publication and install-back verification precede product qualification; no Sub pin, official-artifact authority or financial writer activation changes here.",
       "state": "declared-unpublished"
+    },
+    "dotmac-durable-timers": {
+      "declared": "0.1.0a6",
+      "state": "declared-unpublished",
+      "reason": "Unpublished source successor to 0.1.0a5, numbered in the tree so dotmac-reporting can name the lowest version that has what it imports. Not publication or adoption evidence. Remove only with the reviewed release record that publishes it."
     },
     "dotmac-files": {
       "declared": "0.1.0a8",
@@ -148,18 +158,33 @@
       "state": "declared-unpublished"
     },
     "dotmac-integration": {
-      "declared": "0.1.0a22",
-      "reason": "ALLOCATED SUCCESSOR, NOT YET PUBLISHED. 0.1.0a22 carries the DELIVERY crash-safety, terminal-state retention and DELIVERY network-target fixes; published 0.1.0a21 (tag dotmac-integration-v0.1.0a21) remains immutable. This gap is NOT to be repaired by editing the version down. Remove this row in the a22 release-record change after the protected release-module run tags dotmac-integration-v0.1.0a22 from the exact merged revision and records its verification; allocation is not publication.",
+      "declared": "0.1.0a23",
+      "reason": "ALLOCATED SUCCESSOR, NOT YET PUBLISHED. 0.1.0a23 adds the change-list page reader, the checked connection and the per-job poll handler (SPI 1.8) on top of the never published 0.1.0a22, which carries the DELIVERY crash-safety, terminal-state retention and DELIVERY network-target fixes; published 0.1.0a21 (tag dotmac-integration-v0.1.0a21) remains immutable. This gap is NOT to be repaired by editing the version down. Remove this row in the a23 release-record change after the protected release-module run tags dotmac-integration-v0.1.0a23 from the exact merged revision and records its verification; allocation is not publication.",
       "state": "declared-unpublished"
+    },
+    "dotmac-kernel": {
+      "declared": "0.1.0a115+dev",
+      "reason": "Unpublished source successor to verified 0.1.0a112; no allocation. It adds the route page declarations (WebPage, WebSurfaceContribution.pages, page_title injection) and the status vocabulary registry (StatusVocabularySpec, status_of template global). Under a strict database binding, importing dotmac_kernel.db builds no engine, claims nothing and serves only conflict_savepoint, and every other name refuses; with no strict binding the module is unchanged (eager engines, atomic claim). What is weakened: in a strict app a bare import of dotmac_kernel.db no longer raises. A strict app still can never build or obtain the kernel's engines (ADR-0066 amendment 2026-12-19). Preparation only: Michael's go covers preparing this change, while its merge and the a113 release each need their own go. This row records source awaiting the protected Kernel release lifecycle and is not publication or adoption evidence. Remove only with the independently reviewed release record that publishes the next kernel version. Since then, unpublished too: a114 and a115, each described in packages/dotmac-kernel/CHANGELOG.md.",
+      "state": "declared-unpublished"
+    },
+    "dotmac-numbering": {
+      "declared": "0.1.0a8",
+      "reason": "Unpublished source successors: a5 so dotmac-expenses can name the lowest version that has what it imports, a6 allocate passing over used numbers, a7 the year-and-month-together series setting (nu_0003), a8 the series pages and later formats of a used series (nu_0004). Not publication or adoption evidence. Remove only with the reviewed release record that publishes it.",
+      "state": "declared-unpublished"
+    },
+    "dotmac-performance": {
+      "declared": "0.1.0a1",
+      "reason": "DECLARED, NEVER PUBLISHED. New module, approved by the owner; not released before the platform is finished. The release-allowlist row only says how the package would be built (ERP is the intended adopter). Remove this row only in the a1 release record.",
+      "state": "never-published"
+    },
+    "dotmac-portal": {
+      "declared": "0.1.0a1",
+      "reason": "New package, not yet published: nothing is published until the platform is finished, and the owner decides on release. This row records the state only and grants no release, adoption or deployment authority.",
+      "state": "never-published"
     },
     "dotmac-positioning": {
       "declared": "0.2.0a2",
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. 0.2.0a1 is the last published and tagged version (dotmac-positioning-v0.2.0a1) and its released po_0001 bytes are unchanged. 0.2.0a2 adds po_0002_observation_holds: neutral retention holds on observations, honoured by prune_observations, so a product-owned decision can pin evidence under an opaque reference without positioning learning what the reference means. No subject, address or business data enters positioning (ADR-0039). Hosted acceptance, authorized publication and install-back verification precede any adopter pin; this row authorizes no tag, adoption or production migration. Remove this row only through an oracle-backed release record for an authorized exact 0.2.0a2 publication, never by editing the declared version down.",
-      "state": "declared-unpublished"
-    },
-    "dotmac-projects": {
-      "declared": "0.1.0a2",
-      "reason": "ALLOCATED DEVELOPMENT VERSION, NOT YET PUBLISHED. 0.1.0a1 is published and tagged (dotmac-projects-v0.1.0a1) and its pj_0001 migration bytes remain unchanged. 0.1.0a2 adds project_comments through the additive pj_0002 migration: comments on a project or one of its tasks, never edited, withdrawn once, with a trigger and a four-column UPDATE grant. The ownership change is covered by the ADR-0051 amendment accepted 2026-12-19 (register v3342); merge and release each need their own go. Hosted acceptance, an authorized publication and install-back verification precede any adopter pin; this row authorizes no tag, adoption or production migration. Remove this row only through an oracle-backed release record for an authorized exact 0.1.0a2 publication, never by editing the declared version down.",
       "state": "declared-unpublished"
     },
     "dotmac-qualification": {
@@ -171,6 +196,11 @@
       "declared": "0.1.0a2",
       "reason": "ALLOCATED SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a1 is the last published and tagged version (dotmac-referrals-v0.1.0a1) and its released rf_0001 bytes are unchanged. 0.1.0a2 adds rf_0002_service_location_ref and referral capture V2, which may carry an opaque service-location ref; V1 is unchanged. The module holds the opaque token only, never coordinates or address text (ADR-0039). Hosted acceptance, authorized publication and install-back verification precede any adopter pin; this row authorizes no tag, adoption or production migration. Remove this row only through an oracle-backed release record for an authorized exact 0.1.0a2 publication, never by editing the declared version down.",
       "state": "declared-unpublished"
+    },
+    "dotmac-reporting": {
+      "declared": "0.1.0a1",
+      "reason": "New package, not yet published: nothing is published until the platform is finished, and the owner decides on release. This row records the state only and grants no release, adoption or deployment authority.",
+      "state": "never-published"
     },
     "dotmac-runner-transport": {
       "declared": "0.1.0a2",
@@ -192,14 +222,34 @@
       "reason": "Unpublished source for the Wave 0 release train (stateless settings-admin module, lane C); no release requested. This row records source only and is not publication or adoption evidence. Remove it only through the independently verified release record, never by editing the declared version down.",
       "state": "never-published"
     },
+    "dotmac-staff-workspace": {
+      "declared": "0.1.0a1",
+      "state": "never-published",
+      "reason": "Unpublished staff side over dotmac-ui: sign-in with the second step (kept to made-up data until the owner lifts that limit), users and roles, shell, menu, search and Quick View; stage-1 local source for Sub v2. Awaiting review and the protected release lifecycle; source only, not publication or adoption evidence."
+    },
     "dotmac-subscriptions": {
       "declared": "0.1.0a4",
       "reason": "DECLARED BY THE CATALOG-PRICE AND PERIOD-EXCLUSION SLICE (S1/S2), NOT YET RELEASED. a3 IS published (peeled tag dotmac-subscriptions-v0.1.0a3). a4 adds su_0004 (a catalog_price contract line names and equals its published offer price: nullable price_key, composite FK, INSERT trigger), su_0005 (a coverage-overlap trigger: one contract line is never charged twice for an instant) and su_0006 (a pending_validity occurrence state resolved only by an owner-evidence command). It adds ContractLineInput.price_key, which catalog-priced lines must now supply (breaking). No adopter pins a4. Remove this row in the a4 release-record change; never by editing the declared version down.",
       "state": "declared-unpublished"
     },
+    "dotmac-support-flows": {
+      "declared": "0.1.0a1",
+      "reason": "New package, not yet published: nothing is published until the platform is finished, and the owner decides on release. This row records the state only and grants no release, adoption or deployment authority.",
+      "state": "never-published"
+    },
     "dotmac-template-studio": {
       "declared": "0.2.0a6+dev",
       "reason": "Unpublished source successor to verified 0.2.0a6. It adds context v2 declarations, save-time revision validation, a part-aware renderer and logic-less sections as library code only: no migration, no new dependency, no html column. This row records source awaiting a separately authorized allocation and verified publication record; it is not publication or adoption evidence and grants no release, adoption or deployment authority. Remove only with the independently verified release record.",
+      "state": "declared-unpublished"
+    },
+    "dotmac-ticketing": {
+      "declared": "0.1.0a5",
+      "state": "declared-unpublished",
+      "reason": "SOURCE CANDIDATE, NOT YET PUBLISHED. 0.1.0a4 is the last tagged version. 0.1.0a5 splits the core (kernel a107) from the staff ticket screens and the field API, and adds tk_0002_ticket_core and the DDL-free tk_0003_idempotency_ledger that verifies the ledger effect. Local source only: not publication or adoption evidence."
+    },
+    "dotmac-ui": {
+      "declared": "0.1.0a10",
+      "reason": "Unpublished source successor to verified 0.1.0a9, numbered in the tree so dependants can lock it. It adds the status_badge component and its compiled classes; no allocation. This row records source awaiting a separately authorized allocation and verified publication record and is not publication or adoption evidence. Remove only with the independently reviewed release record that publishes the next dotmac-ui version.",
       "state": "declared-unpublished"
     },
     "dotmac-usage": {
