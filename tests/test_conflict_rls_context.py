@@ -30,6 +30,9 @@ as every other canary in this directory).
 
 from __future__ import annotations
 
+import re
+
+import pytest
 from dotmac_kernel.middleware.csrf import CSRF_HEADER
 from dotmac_kernel.models import Role
 from fastapi.testclient import TestClient
@@ -37,6 +40,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tests.conftest import client_for, provision_owner
+from tests.own_code_stand_in import stand_in
 
 # The browser CSRF bridge lives in ONE place — `web_login` logs in through
 # the real (now CSRF-protected) login form and hands back a token issued
@@ -121,18 +125,28 @@ def test_duplicate_email_edit_re_renders_with_tenant_context_intact(
     assert "Beta" in detail_resp.text
 
 
+def hidden_fields(page: str) -> dict[str, str]:
+    """What a shared list form carries unseen: the version and the one-time key."""
+    return dict(
+        re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', page)
+    )
+
+
 def test_duplicate_role_grant_re_renders_with_grants_list_populated(
-    app_client: TestClient, tenant_a, admin_session: Session
+    app_client: TestClient,
+    tenant_a,
+    admin_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """(b) Web duplicate role-grant conflict — access-admin.
+    """(b) Web duplicate role-grant conflict, on the users list's action.
 
     Granting the same role to the same user twice must raise
-    `ConflictError("Role already assigned")`, and the web handler must
-    re-render the user page at 200 with that error AND the user still
-    populated (non-empty) — proving the follow-up reads (a fresh query, not a
-    re-load of an already-loaded object) still saw tenant data after the
-    conflict, i.e. RLS tenant context was not wiped.
+    `ConflictError("Role already assigned")`, and the person must be told,
+    with the role still listed after it, proving the follow-up reads (a fresh
+    query, not a re-load of an already-loaded object) still saw tenant data
+    after the conflict, i.e. RLS tenant context was not wiped.
     """
+    stand_in(monkeypatch)
     a = client_for(app_client, tenant_a.slug)
     admin_email = "conflict-rbac-admin@tenant-a.example.com"
     provision_owner(admin_session, tenant_a, admin_email)
@@ -165,30 +179,31 @@ def test_duplicate_role_grant_re_renders_with_grants_list_populated(
     assert role is not None
     role_id = str(role.id)
 
-    first_grant = a.post(
-        f"/admin/access/{party_id}/grants",
-        data={"role_id": role_id},
-        headers={CSRF_HEADER: csrf},
-        follow_redirects=False,
-    )
+    give = f"/admin/lists/access_admin.users/form/give_role/{party_id}"
+
+    def press():
+        page = a.get(give)
+        assert page.status_code == 200, page.text[:2000]
+
+        return a.post(
+            give,
+            data={**hidden_fields(page.text), "role": role_id, "own_code": "1"},
+            headers={CSRF_HEADER: csrf},
+            follow_redirects=True,
+        )
+
+    first_grant = press()
     assert first_grant.status_code == 200, first_grant.text
 
     # Grant the SAME role to the SAME party again -> IntegrityError ->
     # ConflictError("Role already assigned").
-    dup_grant = a.post(
-        f"/admin/access/{party_id}/grants",
-        data={"role_id": role_id},
-        headers={CSRF_HEADER: csrf},
-        follow_redirects=False,
-    )
+    dup_grant = press()
 
-    assert dup_grant.status_code == 200, (
-        "expected a 200 re-render with a form error (RLS tenant context "
-        f"must survive the conflict), got {dup_grant.status_code}: "
-        f"{dup_grant.text[:2000]}"
-    )
+    assert dup_grant.status_code < 500, dup_grant.text[:2000]
     assert "Role already assigned" in dup_grant.text
-    # The user page (FRESH queries, run after the conflict) must still show
-    # tenant data — proves the reads did not run under a context-less session.
-    assert "manager" in dup_grant.text
-    assert "Grant Target" in dup_grant.text
+    # FRESH queries, run after the conflict, must still show tenant data: the
+    # reads did not run under a context-less session.
+    held = a.get(f"/admin/access/grants?person={party_id}")
+    assert held.status_code == 200
+    assert "manager" in held.text
+    assert "Grant Target" in held.text

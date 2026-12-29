@@ -245,17 +245,29 @@ def _seed_two_tenants(admin_url: str) -> tuple[uuid.UUID, uuid.UUID]:
                     ),
                     {"id": tenant_id, "slug": slug, "name": slug.split("-")[0].title()},
                 )
+                profile_id = uuid.uuid4()
                 conn.execute(
                     text(
                         "INSERT INTO mod_brand.brand_profiles ("
-                        " id, tenant_id, scope_type, profile_code, display_name,"
+                        " id, tenant_id, scope_type, profile_code,"
                         " status, record_version"
-                        ") VALUES (:id, :tenant_id, 'tenant', 'default', :name,"
+                        ") VALUES (:id, :tenant_id, 'tenant', 'default',"
                         " 'active', 1)"
+                    ),
+                    {"id": profile_id, "tenant_id": tenant_id},
+                )
+                conn.execute(
+                    text(
+                        "INSERT INTO mod_brand.brand_profile_versions ("
+                        " id, tenant_id, profile_id, version, started_at,"
+                        " saved_by, status, display_name"
+                        ") VALUES (:id, :tenant_id, :profile_id, 1, now(),"
+                        " 'seed', 'active', :name)"
                     ),
                     {
                         "id": uuid.uuid4(),
                         "tenant_id": tenant_id,
+                        "profile_id": profile_id,
                         "name": f"{slug.split('-')[0].title()} Brand",
                     },
                 )
@@ -268,7 +280,7 @@ def _seed_two_tenants(admin_url: str) -> tuple[uuid.UUID, uuid.UUID]:
 
 
 class TestTheTenantPlaneIsIsolatedByRls:
-    def test_tagline_online_write_is_tenant_isolated(self, both_planes) -> None:
+    def test_a_brand_version_online_write_is_tenant_isolated(self, both_planes) -> None:
         admin_url, _, app_user_url = both_planes
         alpha, bravo = _seed_two_tenants(admin_url)
         engine = create_engine(app_user_url)
@@ -278,35 +290,31 @@ class TestTheTenantPlaneIsIsolatedByRls:
                     text("SELECT set_config('app.current_tenant', :t, true)"),
                     {"t": str(alpha)},
                 )
-                assert (
-                    conn.execute(
-                        text(
-                            "UPDATE mod_brand.brand_profiles "
-                            "SET tagline = 'Alpha copy' WHERE tenant_id = :t"
-                        ),
-                        {"t": alpha},
-                    ).rowcount
-                    == 1
-                )
-                assert (
-                    conn.execute(
-                        text(
-                            "UPDATE mod_brand.brand_profiles SET tagline = 'leak' "
-                            "WHERE tenant_id = :t"
-                        ),
-                        {"t": bravo},
-                    ).rowcount
-                    == 0
+                profile = conn.execute(
+                    text("SELECT id FROM mod_brand.brand_profiles")
+                ).scalar_one()
+                conn.execute(
+                    text(
+                        "INSERT INTO mod_brand.brand_profile_versions ("
+                        " id, tenant_id, profile_id, version, started_at,"
+                        " saved_by, status, display_name, tagline"
+                        ") VALUES (:id, :t, :p, 2, now(), 'alice', 'active',"
+                        " 'Alpha Brand', 'Alpha copy')"
+                    ),
+                    {"id": uuid.uuid4(), "t": alpha, "p": profile},
                 )
                 assert conn.execute(
-                    text("SELECT tagline FROM mod_brand.brand_profiles")
-                ).scalars().all() == ["Alpha copy"]
+                    text(
+                        "SELECT tagline FROM mod_brand.brand_profile_versions "
+                        "ORDER BY version"
+                    )
+                ).scalars().all() == [None, "Alpha copy"]
                 conn.execute(
                     text("SELECT set_config('app.current_tenant', :t, true)"),
                     {"t": str(bravo)},
                 )
                 assert conn.execute(
-                    text("SELECT tagline FROM mod_brand.brand_profiles")
+                    text("SELECT tagline FROM mod_brand.brand_profile_versions")
                 ).scalars().all() == [None]
         finally:
             engine.dispose()
@@ -392,9 +400,9 @@ class TestTheTenantPlaneIsIsolatedByRls:
                         text(
                             "INSERT INTO mod_brand.brand_profiles ("
                             " id, tenant_id, scope_type, profile_code,"
-                            " display_name, status, record_version"
+                            " status, record_version"
                             ") VALUES (:id, :other, 'tenant', 'sneaky',"
-                            " 'Injected', 'active', 1)"
+                            " 'active', 1)"
                         ),
                         {"id": uuid.uuid4(), "other": bravo},
                     )
@@ -663,9 +671,9 @@ class TestTheConstraintsHoldWithoutTheService:
                 conn.execute(
                     text(
                         "INSERT INTO mod_brand.brand_profiles ("
-                        " id, tenant_id, scope_type, profile_code, display_name,"
+                        " id, tenant_id, scope_type, profile_code,"
                         " status, record_version"
-                        ") VALUES (:id, :t, 'tenant', 'default', 'Duplicate',"
+                        ") VALUES (:id, :t, 'tenant', 'default',"
                         " 'active', 1)"
                     ),
                     {"id": uuid.uuid4(), "t": alpha},
@@ -745,8 +753,7 @@ class TestTheConstraintsHoldWithoutTheService:
             with engine.begin() as conn, pytest.raises(DBAPIError):
                 conn.execute(
                     text(
-                        "DELETE FROM mod_brand.platform_brand_profiles "
-                        "WHERE id = :id"
+                        "DELETE FROM mod_brand.platform_brand_profiles WHERE id = :id"
                     ),
                     {"id": profile_id},
                 )

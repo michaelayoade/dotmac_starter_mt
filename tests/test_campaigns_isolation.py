@@ -47,6 +47,7 @@ from dotmac_campaigns.models import (
     CampaignRecipientStop,
 )
 from dotmac_kernel.consent import register_marketing_categories, suppress
+from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.migrations.catalog import audit_live_schemas
 from dotmac_kernel.namespaces import NamespaceRegistry
 from sqlalchemy import create_engine, func, select, text
@@ -77,6 +78,17 @@ def _url_for(base_url: str, dbname: str, *, user: str | None = None) -> str:
         host = userhost.rpartition("@")[2]
         scheme_userhost = f"{scheme}://{user}@{host}"
     return f"{scheme_userhost}/{dbname}"
+
+
+@pytest.fixture(autouse=True)
+def said_yes(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+    """Stands in for Party's record of consent; the refusal has its own test."""
+    answer = {"yes": True}
+    monkeypatch.setattr(
+        "dotmac_campaigns.service.agreed_to_marketing",
+        lambda *args: answer["yes"],
+    )
+    return answer
 
 
 @pytest.fixture
@@ -533,7 +545,7 @@ def test_changed_replay_conflicts_on_postgres(
             recorded_at=NOW,
         )
         assert replay.id == first.id
-        with pytest.raises(Exception, match="different request"):
+        with pytest.raises(IdempotencyConflict, match="different request"):
             create_campaign(
                 db,
                 tenant_id=tenant,

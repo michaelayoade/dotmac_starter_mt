@@ -1,0 +1,42 @@
+{
+ "about": "A few real entries of the Nigerian places list: codes and paths only. The list gives the path COARSEST first.",
+ "places": [
+  {
+   "code": "NG",
+   "kind": "country",
+   "parent": null,
+   "path": [
+    "NG"
+   ]
+  },
+  {
+   "code": "NG-LA",
+   "kind": "state",
+   "parent": "NG",
+   "path": [
+    "NG",
+    "NG-LA"
+   ]
+  },
+  {
+   "code": "NG-LA-AGEGE",
+   "kind": "lga",
+   "parent": "NG-LA",
+   "path": [
+    "NG",
+    "NG-LA",
+    "NG-LA-AGEGE"
+   ]
+  },
+  {
+   "code": "NG-LA-AJEROMI-IFELODUN",
+   "kind": "lga",
+   "parent": "NG-LA",
+   "path": [
+    "NG",
+    "NG-LA",
+    "NG-LA-AJEROMI-IFELODUN"
+   ]
+  }
+ ]
+}

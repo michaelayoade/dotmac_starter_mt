@@ -53,10 +53,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from datetime import UTC, datetime
+from typing import Any, Final, Literal
 from uuid import UUID
 
 from dotmac_kernel.audit import write_platform_audit_event
+from dotmac_kernel.contributions import (
+    ContributionError,
+    active_contributions,
+    held_by,
+)
 from dotmac_kernel.fingerprints import fingerprint_of
 from dotmac_kernel.idempotency import execute_once, execute_once_platform
 from sqlalchemy import select
@@ -64,8 +70,12 @@ from sqlalchemy.orm import Session
 
 from dotmac_brand_profiles.brand_values import validate_brand_values
 from dotmac_brand_profiles.models import (
+    LEGAL_FIELDS,
     LOCKABLE_FIELDS,
+    RETIRED_TENANT_FIELDS,
+    VERSION_VALUE_COLUMNS,
     BrandProfile,
+    BrandProfileVersion,
     PlatformBrandHostBinding,
     PlatformBrandProfile,
     ProfileStatus,
@@ -73,9 +83,33 @@ from dotmac_brand_profiles.models import (
 from dotmac_brand_profiles.ports import (
     BrandProfileError,
     HostBindingRefusedError,
+    LegalValues,
+    LockedFieldError,
     ProfileFields,
     ProfileRefusedError,
+    StaleVersionError,
     UnknownLockedFieldError,
+)
+
+#: Fields a tenant-plane save may clear (return to the broader level). The name
+#: and the legal pair are never cleared: a brand always has a name, and a legal
+#: identity is whole or absent.
+TENANT_CLEARABLE_FIELDS: frozenset[str] = frozenset(
+    {
+        "tagline",
+        "product_name",
+        "primary_hex",
+        "accent_hex",
+        "logo_file_ref",
+        "dark_logo_file_ref",
+        "icon_file_ref",
+        "support_email",
+        "support_phone",
+        "support_url",
+        "tax_number",
+        "sender_email",
+        "sender_name",
+    }
 )
 
 #: ONE audit action, and only on the platform plane.
@@ -132,7 +166,7 @@ class ResolvedBrand:
 # ── Field mechanics ─────────────────────────────────────────────────────────
 
 
-def _values_of(row: BrandProfile | PlatformBrandProfile) -> dict[str, Any]:
+def _values_of(row: BrandProfileVersion | PlatformBrandProfile) -> dict[str, Any]:
     """Only the fields that participate in precedence.
 
     Restricted to `LOCKABLE_FIELDS` on purpose: `id`, `status` and
@@ -155,7 +189,9 @@ def _require_lockable(fields: Sequence[str]) -> tuple[str, ...]:
 
 
 def _prepare_fields(
-    fields: ProfileFields, clear_fields: tuple[Literal["tagline"], ...]
+    fields: ProfileFields,
+    clear_fields: tuple[str, ...],
+    clearable: frozenset[str] = frozenset({"tagline"}),
 ) -> dict[str, Any]:
     """Validate the entire edit before entering the idempotency ledger.
 
@@ -163,9 +199,11 @@ def _prepare_fields(
     Text is retained exactly, including empty strings and whitespace.
     """
     if not isinstance(clear_fields, tuple) or any(
-        field != "tagline" for field in clear_fields
+        not isinstance(field, str) or field not in clearable for field in clear_fields
     ):
-        raise ProfileRefusedError("clear_fields may only name tagline")
+        raise ProfileRefusedError(
+            "clear_fields may only name " + ", ".join(sorted(clearable))
+        )
     if len(clear_fields) != len(set(clear_fields)):
         raise ProfileRefusedError("clear_fields cannot contain duplicate names")
     payload = fields.as_dict()
@@ -175,8 +213,9 @@ def _prepare_fields(
             raise ProfileRefusedError(
                 "tagline must be a string of at most 255 characters"
             )
-        if "tagline" in clear_fields:
-            raise ProfileRefusedError("tagline cannot be set and cleared together")
+    both = sorted(set(payload) & set(clear_fields))
+    if both:
+        raise ProfileRefusedError(f"{both[0]} cannot be set and cleared together")
     validate_brand_values(payload)
     for field in clear_fields:
         payload[field] = None
@@ -184,37 +223,46 @@ def _prepare_fields(
 
 
 def resolve(
-    layers: Sequence[tuple[str, BrandProfile | PlatformBrandProfile]],
+    layers: Sequence[tuple[str, BrandProfileVersion | PlatformBrandProfile]],
+    *,
+    include_legal: bool = False,
 ) -> ResolvedBrand:
-    """Merge an ordered chain of `(scope_type, profile)`, highest precedence FIRST.
+    """Merge an ordered chain of `(level, profile)`, NARROWEST first.
 
-    The caller supplies the order, because the scope vocabulary belongs to the
-    product (ADR-0008) — Sub's is `organization, reseller, platform` and another
-    product's will differ. This module owns the MECHANICS: first non-null wins,
-    a locked field cannot be overridden by anything later in the chain, and every
-    resolved field records which layer supplied it.
+    Each field is decided separately: the first non-null value wins, except where
+    a level has LOCKED the field. A lock beats precedence at every level: if a
+    broader level locks a field, narrower levels cannot supply it; if several
+    levels lock it, the BROADEST wins. (The earlier rule let a narrow level's lock
+    bind only the levels below it, so a reseller's value could beat the tenant's
+    own locked one.) A locking level with no value of its own leaves the field to
+    the levels broader than it.
 
-    "First wins" rather than "last wins" because the caller reads the chain in
-    precedence order, and a merge that silently reversed it would be correct
-    exactly half the time and wrong invisibly the other half.
+    Legal identity is not merged: a legal name and address are read by level and
+    always whole (`legal_values`). `include_legal` is only for a single layer
+    (the platform host path), where no mixing is possible.
     """
+    chain = list(layers)
+    if include_legal and len(chain) > 1:
+        raise ValueError("legal fields cannot be merged across levels")
+    skip = frozenset() if include_legal else LEGAL_FIELDS
+
+    holder: dict[str, int] = {}
+    for index, (_, profile) in enumerate(chain):
+        for field in set(profile.locked_fields or ()) & LOCKABLE_FIELDS:
+            holder[field] = index  # later is broader: the broadest holder wins
+
     values: dict[str, Any] = {}
     sources: dict[str, str] = {}
-    locked: set[str] = set()
-
-    for scope_type, profile in layers:
-        profile_locks = set(profile.locked_fields or ())
+    for index, (level, profile) in enumerate(chain):
         for field, value in _values_of(profile).items():
-            if field in values:
-                # Already supplied by a higher-precedence layer.
+            if field in skip or field in values:
                 continue
+            if field in holder and index < holder[field]:
+                continue  # narrower than the level that locked it
             values[field] = value
-            sources[field] = scope_type
-        # A lock declared by THIS layer binds every layer below it. Recorded
-        # after the merge above so a layer can both supply and pin a field.
-        locked |= profile_locks & LOCKABLE_FIELDS
+            sources[field] = level
 
-    return ResolvedBrand(values=values, sources=sources, locked=frozenset(locked))
+    return ResolvedBrand(values=values, sources=sources, locked=frozenset(holder))
 
 
 def resolvable_by(resolved: ResolvedBrand, *, scope_type: str) -> frozenset[str]:
@@ -230,6 +278,158 @@ def resolvable_by(resolved: ResolvedBrand, *, scope_type: str) -> frozenset[str]
 # ── Tenant plane ────────────────────────────────────────────────────────────
 
 
+Scope = tuple[str, UUID | None]
+
+
+def _utc(moment: datetime) -> datetime:
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+def _require_person(saved_by: str) -> str:
+    if not isinstance(saved_by, str) or not saved_by.strip():
+        raise ProfileRefusedError("a brand save must name the person who made it")
+    return saved_by
+
+
+def _current_version(
+    session: Session, head: BrandProfile
+) -> BrandProfileVersion | None:
+    return session.execute(
+        select(BrandProfileVersion).where(
+            BrandProfileVersion.profile_id == head.id,
+            BrandProfileVersion.version == head.record_version,
+        )
+    ).scalar_one_or_none()
+
+
+def _scope_clause(
+    tenant_id: UUID, scope_type: str, scope_id: UUID | None
+) -> tuple[Any, ...]:
+    return (
+        BrandProfile.tenant_id == tenant_id,
+        BrandProfile.scope_type == scope_type,
+        BrandProfile.scope_id == scope_id
+        if scope_id is not None
+        else BrandProfile.scope_id.is_(None),
+    )
+
+
+def _refuse_locked(
+    session: Session,
+    tenant_id: UUID,
+    above: Sequence[Scope],
+    wanted: set[str],
+) -> None:
+    """Refuse a save that supplies a field a broader level has locked.
+
+    `above` is the caller's chain of broader levels, BROADEST first, so the level
+    named in the refusal is the broadest holder. A lock on either legal field
+    locks the pair.
+    """
+    for level, scope_id in above:
+        head = session.execute(
+            select(BrandProfile).where(
+                *_scope_clause(tenant_id, level, scope_id),
+                BrandProfile.status == ProfileStatus.ACTIVE.value,
+            )
+        ).scalar_one_or_none()
+        if head is None:
+            continue
+        version = _current_version(session, head)
+        locks = set(version.locked_fields or ()) if version else set()
+        if locks & LEGAL_FIELDS:
+            locks |= LEGAL_FIELDS
+        hit = sorted(wanted & locks)
+        if hit:
+            raise LockedFieldError(field=hit[0], level=level)
+
+
+def _refuse_second_active(
+    session: Session, tenant_id: UUID, scope_type: str, scope_id: UUID | None
+) -> None:
+    other = session.execute(
+        select(BrandProfile.id).where(
+            *_scope_clause(tenant_id, scope_type, scope_id),
+            BrandProfile.status == ProfileStatus.ACTIVE.value,
+        )
+    ).first()
+    if other is not None:
+        raise ProfileRefusedError(
+            "this scope already has an active brand profile; retire it first"
+        )
+
+
+DETAILS_IN_USE_POINT: Final = "brand_profiles.details_in_use"
+
+
+def _keep_what_is_used(
+    session: Session,
+    head: BrandProfile,
+    values: Mapping[str, Any],
+    status: str,
+    previous: BrandProfileVersion | None,
+) -> None:
+    """A company's legal identity and tax number can't be taken away while
+    another module needs them: its partner's ``in_use(db, tenant_id)``."""
+    if head.tenant_id is None or previous is None or not previous.legal_name:
+        return
+    retired = status == ProfileStatus.RETIRED.value
+    if not (retired or (previous.tax_number and not values.get("tax_number"))):
+        return
+    try:
+        found = active_contributions(DETAILS_IN_USE_POINT)
+    except ContributionError:
+        return
+    for entry in found:
+        if entry.target.in_use(session, head.tenant_id):  # type: ignore[attr-defined]
+            who = held_by(DETAILS_IN_USE_POINT, entry)
+            raise ProfileRefusedError(
+                "Invoices are being made with these details. Switch charging off "
+                f"first. {who}".strip()
+            )
+
+
+def _write_version(
+    session: Session,
+    head: BrandProfile,
+    *,
+    values: Mapping[str, Any],
+    locks: Sequence[str],
+    status: str,
+    saved_by: str,
+    reason: str | None,
+    previous: BrandProfileVersion | None,
+) -> BrandProfileVersion:
+    """Append the next complete version. The start time is the clock's: never
+    earlier than the previous version, never chosen by the caller."""
+    _keep_what_is_used(session, head, values, status, previous)
+    started = datetime.now(UTC)
+    if previous is not None:
+        started = max(started, _utc(previous.started_at))
+    head.record_version = (previous.version + 1) if previous is not None else 1
+    head.status = status
+    row = BrandProfileVersion(
+        tenant_id=head.tenant_id,
+        profile_id=head.id,
+        version=head.record_version,
+        started_at=started,
+        saved_by=saved_by,
+        reason=reason,
+        status=status,
+        locked_fields=list(locks),
+        **{column: values.get(column) for column in VERSION_VALUE_COLUMNS},
+    )
+    session.add(row)
+    session.flush()
+    return row
+
+
+def _values_from(version: BrandProfileVersion) -> dict[str, Any]:
+    return {column: getattr(version, column) for column in VERSION_VALUE_COLUMNS}
+
+
 @dataclass(frozen=True, slots=True)
 class UpsertTenantProfileCommand:
     command_id: str
@@ -237,50 +437,106 @@ class UpsertTenantProfileCommand:
     scope_type: str
     profile_code: str
     fields: ProfileFields
+    #: The person saving. Required: every version records who made it.
+    saved_by: str
     scope_id: UUID | None = None
     lock: Sequence[str] = ()
-    clear_fields: tuple[Literal["tagline"], ...] = ()
+    clear_fields: tuple[str, ...] = ()
+    #: A brand page saves live: a NEW profile starts active instead of draft.
+    activate_on_create: bool = False
+    #: The version the person opened. Required to change an existing profile; a
+    #: second tab holding an older number is refused (`StaleVersionError`).
+    expected_version: int | None = None
+    reason: str | None = None
+    #: The broader levels this scope sits under, BROADEST first, as
+    #: `(level, scope_id)`. Used only to refuse a save a broader lock forbids.
+    above: Sequence[Scope] = ()
 
 
 def upsert_tenant_profile(db: Session, command: UpsertTenantProfileCommand) -> UUID:
-    """Create or update a tenant-plane profile, as `DRAFT` on first write.
+    """Create or change a tenant-plane profile by appending a version.
 
-    Draft first, always: a profile becomes resolvable only by an explicit
-    activation. Creating straight to active would put a half-entered brand in
-    front of customers the moment someone opened the form.
+    A new profile starts as `DRAFT`: it becomes resolvable only by an explicit
+    activation. The change takes effect at once; there are no future dates and no
+    back-dating.
     """
+    saved_by = _require_person(command.saved_by)
     locks = _require_lockable(tuple(command.lock))
-    payload = _prepare_fields(command.fields, command.clear_fields)
+    payload = _prepare_fields(
+        command.fields, command.clear_fields, TENANT_CLEARABLE_FIELDS
+    )
+    retired = sorted(set(payload) & RETIRED_TENANT_FIELDS)
+    if retired:
+        raise ProfileRefusedError(
+            f"{', '.join(retired)} are display settings now, not brand values"
+        )
 
     def handler(session: Session) -> Mapping[str, object]:
-        row = session.execute(
-            select(BrandProfile).where(
+        head = session.execute(
+            select(BrandProfile)
+            .where(
                 BrandProfile.tenant_id == command.tenant_id,
                 BrandProfile.profile_code == command.profile_code,
             )
+            .with_for_update()
         ).scalar_one_or_none()
-        created = row is None
-        if row is None:
-            row = BrandProfile(
+        wanted = set(payload)
+        if wanted & LEGAL_FIELDS:
+            wanted |= LEGAL_FIELDS
+        _refuse_locked(session, command.tenant_id, command.above, wanted)
+        created = head is None
+        if head is None:
+            if command.expected_version is not None:
+                raise StaleVersionError(expected=command.expected_version, current=0)
+            head = BrandProfile(
                 tenant_id=command.tenant_id,
                 scope_type=command.scope_type,
                 scope_id=command.scope_id,
                 profile_code=command.profile_code,
-                display_name=str(payload.get("display_name") or command.profile_code),
                 status=ProfileStatus.DRAFT.value,
                 record_version=1,
             )
-            session.add(row)
+            if command.activate_on_create:
+                _refuse_second_active(
+                    session, command.tenant_id, command.scope_type, command.scope_id
+                )
+                head.status = ProfileStatus.ACTIVE.value
+            session.add(head)
+            session.flush()
+            previous = None
+            values: dict[str, Any] = {
+                "display_name": str(payload.get("display_name") or command.profile_code)
+            }
         else:
-            row.record_version += 1
-        for field, value in payload.items():
-            setattr(row, field, value)
-        row.locked_fields = list(locks)
-        session.flush()
-        # No audit write here — see the note on AUDIT_ACTION_PLATFORM above.
-        # `created` is returned so the caller's own audit can say which it was
-        # without a second query.
-        return {"id": str(row.id), "created": created}
+            if (head.scope_type, head.scope_id) != (
+                command.scope_type,
+                command.scope_id,
+            ):
+                raise ProfileRefusedError(
+                    f"brand profile {command.profile_code!r} belongs to another scope"
+                )
+            if command.expected_version != head.record_version:
+                raise StaleVersionError(
+                    expected=command.expected_version, current=head.record_version
+                )
+            previous = _current_version(session, head)
+            if previous is None:
+                raise ProfileRefusedError("the current brand version is missing")
+            values = _values_from(previous)
+        values.update(payload)
+        version = _write_version(
+            session,
+            head,
+            values=values,
+            locks=locks,
+            status=head.status,
+            saved_by=saved_by,
+            reason=command.reason,
+            previous=previous,
+        )
+        # No audit write here: see the note on AUDIT_ACTION_PLATFORM. The version
+        # row IS the record of who changed what and when.
+        return {"id": str(head.id), "created": created, "version": version.version}
 
     outcome = execute_once(
         db,
@@ -297,30 +553,73 @@ def upsert_tenant_profile(db: Session, command: UpsertTenantProfileCommand) -> U
                 "fields": payload,
                 "lock": locks,
                 "clear_fields": command.clear_fields,
+                "activate_on_create": command.activate_on_create,
+                "saved_by": saved_by,
+                "expected_version": command.expected_version,
+                "reason": command.reason,
+                "above": [list(item) for item in command.above],
             }
         ),
     )
     return UUID(str(outcome.result["id"]))
 
 
-def activate_tenant_profile(
-    db: Session, *, command_id: str, tenant_id: UUID, profile_id: UUID
+def _change_state(
+    db: Session,
+    *,
+    command_id: str,
+    tenant_id: UUID,
+    profile_id: UUID,
+    status: str,
+    saved_by: str,
+    expected_version: int,
+    reason: str | None,
 ) -> None:
-    """`draft | retired → active`. The only way a profile becomes resolvable."""
+    person = _require_person(saved_by)
 
     def handler(session: Session) -> Mapping[str, object]:
-        row = session.get(BrandProfile, profile_id)
-        if row is None:
+        head = session.execute(
+            select(BrandProfile)
+            .where(BrandProfile.id == profile_id, BrandProfile.tenant_id == tenant_id)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if head is None:
             raise ProfileRefusedError(f"brand profile {profile_id} not found")
-        if not row.display_name:
-            raise ProfileRefusedError(
-                f"brand profile {row.profile_code!r} has no display name; a brand "
-                "with nothing to show is not activatable"
+        if expected_version != head.record_version:
+            raise StaleVersionError(
+                expected=expected_version, current=head.record_version
             )
-        row.status = ProfileStatus.ACTIVE.value
-        row.record_version += 1
-        session.flush()
-        return {"id": str(row.id)}
+        previous = _current_version(session, head)
+        if previous is None:
+            raise ProfileRefusedError("the current brand version is missing")
+        if status == ProfileStatus.ACTIVE.value:
+            if not previous.display_name:
+                raise ProfileRefusedError(
+                    f"brand profile {head.profile_code!r} has no display name; a "
+                    "brand with nothing to show is not activatable"
+                )
+            other = session.execute(
+                select(BrandProfile.id).where(
+                    *_scope_clause(tenant_id, head.scope_type, head.scope_id),
+                    BrandProfile.status == ProfileStatus.ACTIVE.value,
+                    BrandProfile.id != head.id,
+                )
+            ).first()
+            if other is not None:
+                raise ProfileRefusedError(
+                    "this scope already has an active brand profile; retire it first"
+                )
+        _write_version(
+            session,
+            head,
+            values=_values_from(previous),
+            locks=previous.locked_fields or (),
+            status=status,
+            saved_by=person,
+            reason=reason,
+            previous=previous,
+        )
+        return {"id": str(head.id)}
 
     execute_once(
         db,
@@ -331,30 +630,231 @@ def activate_tenant_profile(
     )
 
 
-def resolve_for_tenant(
-    db: Session, *, tenant_id: UUID, chain: Sequence[tuple[str, UUID | None]]
-) -> ResolvedBrand:
-    """Resolve a tenant's brand over an ordered scope chain, highest first.
+def activate_tenant_profile(
+    db: Session,
+    *,
+    command_id: str,
+    tenant_id: UUID,
+    profile_id: UUID,
+    saved_by: str,
+    expected_version: int,
+    reason: str | None = None,
+) -> None:
+    """`draft | retired -> active`: the only way a profile becomes resolvable.
+    One active profile per scope; the database enforces it too."""
+    _change_state(
+        db,
+        command_id=command_id,
+        tenant_id=tenant_id,
+        profile_id=profile_id,
+        status=ProfileStatus.ACTIVE.value,
+        saved_by=saved_by,
+        expected_version=expected_version,
+        reason=reason,
+    )
 
-    `chain` is `[(scope_type, scope_id), ...]` — the caller's own hierarchy. Only
-    ACTIVE profiles participate: a draft is not yet a brand and a retired one is
-    history.
+
+def retire_tenant_profile(
+    db: Session,
+    *,
+    command_id: str,
+    tenant_id: UUID,
+    profile_id: UUID,
+    saved_by: str,
+    expected_version: int,
+    reason: str | None = None,
+) -> None:
+    """`active -> retired`. Kept for history, never resolved again."""
+    _change_state(
+        db,
+        command_id=command_id,
+        tenant_id=tenant_id,
+        profile_id=profile_id,
+        status=ProfileStatus.RETIRED.value,
+        saved_by=saved_by,
+        expected_version=expected_version,
+        reason=reason,
+    )
+
+
+def restore_tenant_profile_version(
+    db: Session,
+    *,
+    command_id: str,
+    tenant_id: UUID,
+    profile_id: UUID,
+    version: int,
+    expected_version: int,
+    saved_by: str,
+    reason: str | None = None,
+    above: Sequence[Scope] = (),
+) -> None:
+    """Make a NEW version from an old one. History is never rewritten; a field
+    that a broader level has locked since then is refused like any other save."""
+    person = _require_person(saved_by)
+
+    def handler(session: Session) -> Mapping[str, object]:
+        head = session.execute(
+            select(BrandProfile)
+            .where(BrandProfile.id == profile_id, BrandProfile.tenant_id == tenant_id)
+            .with_for_update()
+        ).scalar_one_or_none()
+        if head is None:
+            raise ProfileRefusedError(f"brand profile {profile_id} not found")
+        if expected_version != head.record_version:
+            raise StaleVersionError(
+                expected=expected_version, current=head.record_version
+            )
+        old = session.execute(
+            select(BrandProfileVersion).where(
+                BrandProfileVersion.profile_id == head.id,
+                BrandProfileVersion.version == version,
+            )
+        ).scalar_one_or_none()
+        if old is None:
+            raise ProfileRefusedError(f"brand version {version} not found")
+        previous = _current_version(session, head)
+        if previous is None:
+            raise ProfileRefusedError("the current brand version is missing")
+        restored = _values_from(old)
+        current = _values_from(previous)
+        if not restored.get("legal_name"):
+            # An old version without a legal identity never blanks the current one.
+            for name in LEGAL_FIELDS:
+                if name in restored:
+                    restored[name] = current[name]
+        changed = {name for name in restored if restored[name] != current[name]}
+        if changed & LEGAL_FIELDS:
+            changed |= LEGAL_FIELDS
+        _refuse_locked(session, tenant_id, above, changed)
+        _write_version(
+            session,
+            head,
+            values=restored,
+            locks=previous.locked_fields or (),  # the CURRENT locks, not the old ones
+            status=head.status,
+            saved_by=person,
+            reason=reason or f"restored from version {version}",
+            previous=previous,
+        )
+        return {"id": str(head.id)}
+
+    execute_once(
+        db,
+        tenant_id=tenant_id,
+        scope=SCOPE_UPSERT_TENANT,
+        key=command_id,
+        operation=handler,
+    )
+
+
+def get_version(
+    db: Session, *, tenant_id: UUID, profile_id: UUID, version: int
+) -> BrandProfileVersion | None:
+    return db.execute(
+        select(BrandProfileVersion).where(
+            BrandProfileVersion.tenant_id == tenant_id,
+            BrandProfileVersion.profile_id == profile_id,
+            BrandProfileVersion.version == version,
+        )
+    ).scalar_one_or_none()
+
+
+def list_versions(
+    db: Session, *, tenant_id: UUID, profile_id: UUID
+) -> list[BrandProfileVersion]:
+    """Newest first."""
+    return list(
+        db.execute(
+            select(BrandProfileVersion)
+            .where(
+                BrandProfileVersion.tenant_id == tenant_id,
+                BrandProfileVersion.profile_id == profile_id,
+            )
+            .order_by(BrandProfileVersion.version.desc())
+        ).scalars()
+    )
+
+
+def _version_in_force(
+    db: Session, head: BrandProfile, as_of: datetime | None
+) -> BrandProfileVersion | None:
+    if as_of is None:
+        return _current_version(db, head)
+    moment = _utc(as_of)
+    return db.execute(
+        select(BrandProfileVersion)
+        .where(
+            BrandProfileVersion.profile_id == head.id,
+            BrandProfileVersion.started_at <= moment,
+        )
+        .order_by(BrandProfileVersion.version.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+def _active_versions_at(
+    db: Session,
+    tenant_id: UUID,
+    scope_type: str,
+    scope_id: UUID | None,
+    as_of: datetime | None,
+) -> list[BrandProfileVersion]:
+    statement = select(BrandProfile).where(
+        *_scope_clause(tenant_id, scope_type, scope_id)
+    )
+    if as_of is None:
+        statement = statement.where(BrandProfile.status == ProfileStatus.ACTIVE.value)
+    found = []
+    for head in db.execute(statement.order_by(BrandProfile.profile_code)).scalars():
+        version = _version_in_force(db, head, as_of)
+        if version is not None and version.status == ProfileStatus.ACTIVE.value:
+            found.append(version)
+    return found
+
+
+def resolve_for_tenant(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    chain: Sequence[Scope],
+    as_of: datetime | None = None,
+) -> ResolvedBrand:
+    """Resolve a tenant's brand over a scope chain, NARROWEST first.
+
+    Only ACTIVE profiles take part. `as_of` asks what was in force at that
+    moment (a document keeps its identity): each profile is read at the version
+    that had started by then, and counts only if that version was active.
     """
-    layers: list[tuple[str, BrandProfile | PlatformBrandProfile]] = []
+    layers: list[tuple[str, BrandProfileVersion | PlatformBrandProfile]] = []
     for scope_type, scope_id in chain:
-        statement = select(BrandProfile).where(
-            BrandProfile.tenant_id == tenant_id,
-            BrandProfile.scope_type == scope_type,
-            BrandProfile.status == ProfileStatus.ACTIVE.value,
-        )
-        statement = statement.where(
-            BrandProfile.scope_id == scope_id
-            if scope_id is not None
-            else BrandProfile.scope_id.is_(None)
-        )
-        for row in db.execute(statement).scalars():
-            layers.append((scope_type, row))
+        for version in _active_versions_at(db, tenant_id, scope_type, scope_id, as_of):
+            layers.append((scope_type, version))
     return resolve(layers)
+
+
+def legal_values(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    scope_type: str,
+    scope_id: UUID | None = None,
+    as_of: datetime | None = None,
+) -> LegalValues | None:
+    """The legal identity held AT one level, whole, or `None`. Never a mix of
+    levels, and never inherited: a level without its own pair answers `None`."""
+    for version in _active_versions_at(db, tenant_id, scope_type, scope_id, as_of):
+        name = (version.legal_name or "").strip()
+        address = version.legal_address
+        if name and address:
+            return LegalValues(
+                legal_name=name,
+                legal_address=dict(address),
+                tax_number=(version.tax_number or "").strip(),
+                level=scope_type,
+                version=version.version,
+            )
+    return None
 
 
 # ── Platform plane ──────────────────────────────────────────────────────────
@@ -537,7 +1037,7 @@ def resolve_by_host(db: Session, host: str) -> ResolvedBrand | None:
     profile = db.get(PlatformBrandProfile, binding.profile_id)
     if profile is None or profile.status != ProfileStatus.ACTIVE.value:
         return None
-    return resolve([("platform", profile)])
+    return resolve([("platform", profile)], include_legal=True)
 
 
 def get_platform_profile(db: Session, profile_code: str) -> PlatformBrandProfile | None:

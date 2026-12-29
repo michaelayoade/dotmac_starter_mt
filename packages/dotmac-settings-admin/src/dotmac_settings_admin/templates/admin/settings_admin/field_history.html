@@ -1,0 +1,28 @@
+{# History of one setting. Context: words, nav_groups, filters, entries, can_restore, back_href, restore_href(entry). #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+
+{% block admin_content %}
+{% call page_frame(heading, back_href=back_href, back_label=words.back) %}
+{% call settings_frame(nav_groups, search_url, query, filters, words, current) %}
+{% if notice %}<p class="dmui-field__error" role="alert">{{ notice }}</p>{% endif %}
+{% call(row) data_table([{"key": "when", "label": words.when}, {"key": "by", "label": words.by}, {"key": "reason", "label": words.reason}, {"key": "before", "label": words.before}, {"key": "after", "label": words.after}, {"key": "restore", "label": words.restore}], entries, label=words.history_title) %}
+<td class="dmui-table__cell">{{ row.when | local_datetime }}</td>
+<td class="dmui-table__cell">{{ row.by }}</td>
+<td class="dmui-table__cell">{{ row.reason }}</td>
+<td class="dmui-table__cell">{{ row.before if row.before is not none else "" }}</td>
+<td class="dmui-table__cell">{{ row.after if row.after is not none else "" }}</td>
+<td class="dmui-table__cell">
+{% if can_restore and row.restorable %}
+<form method="post" action="{{ restore_href(row) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button type="submit" class="dmui-button">{{ words.restore }}</button></form>
+{% endif %}
+</td>
+{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_asset_url('/static/dotmac-ui/js/settings.js') }}" defer></script>{% endblock %}

@@ -1,0 +1,34 @@
+schema_version = 1
+package = "dotmac-posting-contracts"
+# Held data: no ModuleManifest, lineage, namespace, persistence or network.
+classification = "stateless-contract-catalogue"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+
+owner = "The posting definitions one Dotmac application reads another's financial facts by: per owner of roles the role names, their mapping and required keys, account classes and VAT mark, the version each came with and a fingerprint of every released version; and the words of the daily total's message."
+
+contract = "catalogue_data() of an owner returns typed data (CatalogueData) that Accounting's RoleCatalogue.from_data parses; read_daily_total turns a received message into a typed value. A released role never changes and none is removed. Data only: no table, page, setting, manifest, network or import of the kernel, an application or a module; no account is ever named."
+
+source_repositories = ["dotmac_starter_mt", "dotmac_erp", "dotmac_sub"]
+source_revisions = [
+  "dotmac_starter_mt:3fb1c5469e",
+]
+source_paths = [
+  "dotmac_starter_mt:docs/inventories/posting-contract-sources.md",
+]
+preserved_tests = [
+  "dotmac_starter_mt:tests/test_billing_posting_conformance.py",
+  "dotmac_starter_mt:tests/unit/test_posting_contracts.py",
+]
+
+contract_consumers = []
+candidate_consumers = ["dotmac_erp", "dotmac_sub"]
+
+inventory_evidence = [
+  "docs/inventories/posting-contract-sources.md",
+]
+
+first_cutover = "ERP reads Sub's daily totals by role with this package and without the Billing module. This dossier authorizes no release or deployment."
+shadow_and_drift = "Proof is the fingerprint of each released version and the cases that compose the books without Billing. No side-by-side running."
+local_copy_retirement = "The catalogue left dotmac-billing in the same change: no copy and no second name."
+next_action = "A release form for this package, before Billing's and Accounting's wheels."

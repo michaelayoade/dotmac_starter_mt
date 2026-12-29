@@ -46,10 +46,22 @@ def test_registry_declares_and_owns_actions() -> None:
     assert reg.is_declared("role.grant")
     assert reg.owner("role.grant") == "rbac"
     assert reg.actions() == {
+        "list.export",
         "identity.history_imported",
         "credential.password.assigned",
         "communication.dispatch.requeued",
         "communication.dispatch.outcome_unknown",
+        "kernel.health.marked",
+        "record.follow_up_not_done",
+        "record.created",
+        "record.changed",
+        "record.deleted",
+        "record.migrated",
+        "app_key.secrets_written",
+        "app_key.lost_reset",
+        "app_key.restore_confirmed",
+        "app_key.restore_settled",
+        "list.action",
         "role.create",
         "role.grant",
         "invoice.issue",
@@ -61,10 +73,22 @@ def test_registry_declares_and_owns_actions() -> None:
 def test_empty_manifests_compose_the_kernel_action() -> None:
     reg = AuditActionRegistry.from_manifests(())
     assert reg.actions() == {
+        "list.export",
         "identity.history_imported",
         "credential.password.assigned",
         "communication.dispatch.requeued",
         "communication.dispatch.outcome_unknown",
+        "kernel.health.marked",
+        "record.follow_up_not_done",
+        "record.created",
+        "record.changed",
+        "record.deleted",
+        "record.migrated",
+        "app_key.secrets_written",
+        "app_key.lost_reset",
+        "app_key.restore_confirmed",
+        "app_key.restore_settled",
+        "list.action",
     }
     assert reg.owner("credential.password.assigned") == "kernel"
     reg.require("credential.password.assigned")
@@ -94,10 +118,22 @@ def test_kernel_declaration_is_an_actual_feature_manifest(
     assert isinstance(manifest, FeatureManifest)
     assert manifest.name == "kernel"
     assert manifest.audit_actions == (
+        "list.export",
         "identity.history_imported",
         "credential.password.assigned",
         "communication.dispatch.requeued",
         "communication.dispatch.outcome_unknown",
+        "kernel.health.marked",
+        "record.follow_up_not_done",
+        "record.created",
+        "record.changed",
+        "record.deleted",
+        "record.migrated",
+        "app_key.secrets_written",
+        "app_key.lost_reset",
+        "app_key.restore_confirmed",
+        "app_key.restore_settled",
+        "list.action",
     )
     assert reg.actions() == set(manifest.audit_actions)
     assert reg.owner("identity.history_imported") == manifest.name
@@ -117,10 +153,22 @@ def test_composition_derives_ownership_and_reservation_from_the_manifest(
     ) -> FeatureManifest:
         assert name == "kernel"
         assert audit_actions == (
+            "list.export",
             "identity.history_imported",
             "credential.password.assigned",
             "communication.dispatch.requeued",
             "communication.dispatch.outcome_unknown",
+            "kernel.health.marked",
+            "record.follow_up_not_done",
+            "record.created",
+            "record.changed",
+            "record.deleted",
+            "record.migrated",
+            "app_key.secrets_written",
+            "app_key.lost_reset",
+            "app_key.restore_confirmed",
+            "app_key.restore_settled",
+            "list.action",
         )
         return declaration
 
@@ -136,10 +184,22 @@ def test_generator_manifests_compose_kernel_and_ordinary_owners() -> None:
     manifests = (_m(name, action) for name, action in [("academy", "academy.event")])
     reg = AuditActionRegistry.from_manifests(manifests)
     assert reg.actions() == {
+        "list.export",
         "identity.history_imported",
         "credential.password.assigned",
         "communication.dispatch.requeued",
         "communication.dispatch.outcome_unknown",
+        "kernel.health.marked",
+        "record.follow_up_not_done",
+        "record.created",
+        "record.changed",
+        "record.deleted",
+        "record.migrated",
+        "app_key.secrets_written",
+        "app_key.lost_reset",
+        "app_key.restore_confirmed",
+        "app_key.restore_settled",
+        "list.action",
         "academy.event",
     }
     assert reg.owner("identity.history_imported") == "kernel"

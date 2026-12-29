@@ -11,9 +11,11 @@
 - Built-in media types: `text/html`; `application/pdf` when a local `PdfEngine`
   is explicitly supplied.
 
-The package has no persistence plane and composes unchanged in tenant and
-platform contexts. Scope affects the surrounding transaction and storage
-owners, not the semantic projection digest.
+The renderers compose unchanged in tenant and platform contexts. Scope affects
+the surrounding transaction and storage owners, not the semantic projection
+digest. The module's one table, the issued-document register, is tenant-plane
+only, so composing the module needs the tenant catalogue and a kernel of
+`0.1.0a113` or later.
 
 Template codes and versions are immutable identifiers. Assemblies may add new
 template artifacts and profile bindings, but must never change an existing

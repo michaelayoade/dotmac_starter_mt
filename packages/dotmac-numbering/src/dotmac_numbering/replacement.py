@@ -32,6 +32,7 @@ from dotmac_numbering.service import (
     SeriesRow,
     _error,
     _find_series,
+    _in_effect,
     _models,
     _require_series,
     _tenant_filter,
@@ -137,6 +138,7 @@ def _configuration(series: SeriesRow) -> SeriesConfiguration:
         include_month=bool(series.include_month),
         reset_policy=series.reset_policy,
         start_value=series.start_value,
+        join_year_month=bool(series.join_year_month),
     )
 
 
@@ -178,7 +180,9 @@ def _ensure_domain(db: Session, scope: Scope, domain: CollisionDomain) -> None:
 
 
 def read_series(db: Session, *, scope: Scope, series_code: str) -> SeriesDefinition:
-    """Read persisted configuration without autoflush or identity-map contamination."""
+    """Read persisted configuration without autoflush or identity-map contamination.
+
+    The format the series began with; `format_on` answers for a date."""
     model, *_ = _models(scope)
     names = [field.name for field in fields(SeriesConfiguration)]
     stmt = select(
@@ -205,6 +209,7 @@ def read_series(db: Session, *, scope: Scope, series_code: str) -> SeriesDefinit
             include_month=bool(row["include_month"]),
             reset_policy=row["reset_policy"],
             start_value=row["start_value"],
+            join_year_month=bool(row["join_year_month"]),
         )
         domain = None
         if row["domain_code"] is not None:
@@ -282,6 +287,7 @@ def _create_series(
     values.update(id=uuid4(), domain_code=domain.code, strict_identity=True)
     values["include_year"] = int(configuration.include_year)
     values["include_month"] = int(configuration.include_month)
+    values["join_year_month"] = int(configuration.join_year_month)
     if isinstance(scope, TenantScope):
         values["tenant_id"] = scope.tenant_id
     db.execute(pg_insert(model).values(**values).on_conflict_do_nothing())
@@ -347,7 +353,8 @@ def read_period_state(
         )
     with db.no_autoflush:
         definition = read_series(db, scope=scope, series_code=series_code)
-        period = period_for(reference_date, definition.configuration.reset_policy)
+        look, _ = _in_effect(db, scope, definition.configuration, reference_date)
+        period = period_for(reference_date, look.reset_policy)
         _, counter_model, receipt_model, _ = _models(scope)
         counter_stmt = select(counter_model.next_value).where(
             counter_model.series_code == series_code, counter_model.period_key == period
@@ -384,9 +391,7 @@ def read_period_state(
         return PeriodState(
             series_code,
             period,
-            definition.configuration.start_value
-            if counter_value is None
-            else counter_value,
+            look.start_value if counter_value is None else counter_value,
             counter_value is not None,
             last,
         )

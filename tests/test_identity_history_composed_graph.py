@@ -32,6 +32,8 @@ from sqlalchemy.engine import make_url
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from tests.identity_run import require_identity_run
+from tests.test_migration_split_rehearsals import KERNEL_HEAD
 
 
 def test_real_installed_kernel_learning_and_partial_assembly_replay(
@@ -42,7 +44,7 @@ def test_real_installed_kernel_learning_and_partial_assembly_replay(
     from dotmac_learning.manifest import module
     from dotmac_learning.migrations import versions_dir as learning_versions
 
-    assert os.environ.get("CI") == "true", "whole-graph replay is hosted CI only"
+    require_identity_run()
     url = os.environ.get("IDENTITY_GRAPH_DATABASE_URL")
     assert url, "CI must provision a separate empty IDENTITY_GRAPH_DATABASE_URL"
     target = make_url(url)
@@ -66,7 +68,7 @@ def test_real_installed_kernel_learning_and_partial_assembly_replay(
     }
     # This containing Kernel head supplies all four effects through genuine
     # ancestry, including 106's audit effect and the new credential tenant key.
-    head = "0037_definer_search_path_pg_temp"
+    head = KERNEL_HEAD
     bindings = tuple(
         PrerequisiteBinding(name, head, "kernel") for name in module.requires
     )
@@ -154,6 +156,8 @@ def test_real_installed_kernel_learning_and_partial_assembly_replay(
                 assert applied[-1][0] == "lr_0011_lab_result_capability"
                 command.upgrade(cfg, "lr_0012_completion_capability")
                 assert applied[-1][0] == "lr_0012_completion_capability"
+                command.upgrade(cfg, "lr_0017_announcement_departments")
+                assert applied[-1][0] == "lr_0017_announcement_departments"
                 expected_applied = {
                     script.revision for script in scripts.walk_revisions()
                 } - {"a002_later"}

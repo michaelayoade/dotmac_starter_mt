@@ -214,7 +214,7 @@ class NiraDeliveryHandler:
             )
         try:
             frame = self._frame(operation, request.payload, cltrid)
-        except OperationContractError as exc:
+        except (OperationContractError, frames.FrameValueError) as exc:
             return Outcome(status=OutcomeStatus.TERMINAL, error_code=str(exc))
         result_operation = (
             "domain_transfer_query"

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import FrozenInstanceError
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -16,8 +18,6 @@ from dotmac_assets import (
     AssignmentEnd,
     AssignmentStatus,
     AssignmentTransfer,
-    DisposalApprove,
-    DisposalComplete,
     DisposalMethod,
     DisposalRequest,
     DisposalStatus,
@@ -25,10 +25,7 @@ from dotmac_assets import (
     MaintenanceKind,
     MaintenanceSchedule,
     MaintenanceStatus,
-    StaleState,
-    approve_disposal,
     assign_asset,
-    complete_disposal,
     complete_maintenance,
     create_asset,
     create_asset_snapshot,
@@ -38,7 +35,6 @@ from dotmac_assets import (
     schedule_maintenance,
     start_maintenance,
     transfer_asset,
-    transition_asset_state,
 )
 from dotmac_assets.models import (
     Asset,
@@ -47,6 +43,12 @@ from dotmac_assets.models import (
     AssetLifecycleEvent,
     AssetMaintenance,
 )
+from dotmac_kernel.audit_record import (
+    StatusByAction,
+    _steps_by_action,
+    set_audit_person,
+)
+from dotmac_kernel.exceptions import ForbiddenError
 from dotmac_kernel.models import Base, Tenant
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -75,6 +77,22 @@ def db() -> Session:
     finally:
         session.close()
         engine.dispose()
+
+
+@contextmanager
+def _as_action():
+    """What an action opens while it runs: a status is written by an action only,
+    so the services under an action are exercised inside this."""
+    with _steps_by_action(
+        [Asset.__table__, AssetMaintenance.__table__, AssetDisposal.__table__]
+    ):
+        yield
+
+
+def _put_in(db: Session, asset: Asset, state: AssetState) -> None:
+    with _as_action():
+        asset.state = state.value
+        db.flush()
 
 
 def _tenant(db: Session) -> Tenant:
@@ -154,6 +172,7 @@ def test_asset_rejects_a_future_acquisition_date(db: Session) -> None:
         )
 
 
+@_as_action()
 def test_assignment_has_one_active_owner_and_transfer_preserves_history(
     db: Session,
 ) -> None:
@@ -205,6 +224,7 @@ def test_assignment_has_one_active_owner_and_transfer_preserves_history(
     assert asset.state == AssetState.IN_SERVICE.value
 
 
+@_as_action()
 def test_returning_custody_does_not_erase_the_assignment(db: Session) -> None:
     tenant = _tenant(db)
     asset = _asset(db, tenant.id)
@@ -237,6 +257,7 @@ def test_returning_custody_does_not_erase_the_assignment(db: Session) -> None:
     assert db.get(AssetAssignment, assignment.id) is assignment
 
 
+@_as_action()
 def test_assignment_transfer_uses_the_atomic_transfer_command(db: Session) -> None:
     tenant = _tenant(db)
     asset = _asset(db, tenant.id)
@@ -291,19 +312,13 @@ def test_location_move_changes_only_the_opaque_location_projection(
     assert event.new_location_id == destination
 
 
+@_as_action()
 def test_maintenance_owns_status_and_temporarily_takes_asset_out_of_service(
     db: Session,
 ) -> None:
     tenant = _tenant(db)
     asset = _asset(db, tenant.id)
-    transition_asset_state(
-        db,
-        tenant_id=tenant.id,
-        asset_id=asset.id,
-        expected=AssetState.REGISTERED,
-        requested=AssetState.IN_SERVICE,
-        actor_id=uuid4(),
-    )
+    _put_in(db, asset, AssetState.IN_SERVICE)
     maintenance = schedule_maintenance(
         db,
         tenant_id=tenant.id,
@@ -343,17 +358,11 @@ def test_maintenance_owns_status_and_temporarily_takes_asset_out_of_service(
     assert asset.state == AssetState.IN_SERVICE.value
 
 
+@_as_action()
 def test_only_one_maintenance_record_can_be_in_progress(db: Session) -> None:
     tenant = _tenant(db)
     asset = _asset(db, tenant.id)
-    transition_asset_state(
-        db,
-        tenant_id=tenant.id,
-        asset_id=asset.id,
-        expected=AssetState.REGISTERED,
-        requested=AssetState.IN_SERVICE,
-        actor_id=uuid4(),
-    )
+    _put_in(db, asset, AssetState.IN_SERVICE)
     first = schedule_maintenance(
         db,
         tenant_id=tenant.id,
@@ -392,61 +401,70 @@ def test_only_one_maintenance_record_can_be_in_progress(db: Session) -> None:
         )
 
 
-def test_disposal_requires_retirement_approval_and_separation_of_duties(
-    db: Session,
+def _signed_in(db: Session, tenant_id) -> object:
+    person = SimpleNamespace(id=uuid4(), audience="staff")
+    set_audit_person(
+        db,
+        person_id=person.id,
+        name="Test Person",
+        tenant_id=tenant_id,
+        signed_in=person,
+    )
+    return person
+
+
+def _disposal(asset_id) -> DisposalRequest:
+    return DisposalRequest(
+        asset_id=asset_id,
+        method=DisposalMethod.SCRAP,
+        requested_on=date(2026, 8, 21),
+        reason="Beyond economic repair",
+    )
+
+
+@pytest.mark.parametrize(
+    "state",
+    [AssetState.REGISTERED, AssetState.IN_STORE, AssetState.UNDER_REPAIR],
+)
+def test_no_disposal_from_not_in_use_in_store_or_under_repair(
+    db: Session, state: AssetState
 ) -> None:
     tenant = _tenant(db)
     asset = _asset(db, tenant.id)
-    requester = uuid4()
-    approver = uuid4()
-    transition_asset_state(
-        db,
-        tenant_id=tenant.id,
-        asset_id=asset.id,
-        expected=AssetState.REGISTERED,
-        requested=AssetState.RETIRED,
-        actor_id=requester,
-    )
-    disposal = request_disposal(
-        db,
-        tenant_id=tenant.id,
-        request=DisposalRequest(
-            asset_id=asset.id,
-            method=DisposalMethod.SCRAP,
-            requested_on=date(2026, 8, 21),
-            reason="Beyond economic repair",
-            actor_id=requester,
-        ),
-    )
-
-    approve_disposal(
-        db,
-        tenant_id=tenant.id,
-        request=DisposalApprove(
-            disposal_id=disposal.id,
-            expected=DisposalStatus.REQUESTED,
-            actor_id=approver,
-            approved_at=datetime(2026, 8, 21, 12, tzinfo=UTC),
-        ),
-    )
-    completed = complete_disposal(
-        db,
-        tenant_id=tenant.id,
-        request=DisposalComplete(
-            disposal_id=disposal.id,
-            expected=DisposalStatus.APPROVED,
-            disposed_on=date(2026, 8, 22),
-            actor_id=approver,
-            external_finance_ref="erp-journal:opaque-42",
-        ),
-    )
-
-    assert completed.status == DisposalStatus.COMPLETED.value
-    assert asset.state == AssetState.DISPOSED.value
-    assert completed.external_finance_ref == "erp-journal:opaque-42"
+    _put_in(db, asset, state)
+    _signed_in(db, tenant.id)
+    with pytest.raises(AssetConflict, match="cannot be disposed"):
+        request_disposal(
+            db, tenant_id=tenant.id, request=_disposal(asset.id)
+        )
 
 
-def test_retirement_refuses_active_custody_and_stale_commands(db: Session) -> None:
+def test_a_requested_disposal_leaves_the_asset_as_it_is(db: Session) -> None:
+    tenant = _tenant(db)
+    asset = _asset(db, tenant.id)
+    _put_in(db, asset, AssetState.IN_SERVICE)
+    person = _signed_in(db, tenant.id)
+    row = request_disposal(
+        db, tenant_id=tenant.id, request=_disposal(asset.id)
+    )
+    assert row.status == DisposalStatus.REQUESTED.value
+    assert row.requested_by_id == person.id
+    assert asset.state == AssetState.IN_SERVICE.value
+
+
+def test_a_status_is_written_by_an_action_only(db: Session) -> None:
+    """D-271: no road retires or disposes of an asset past its actions."""
+    tenant = _tenant(db)
+    asset = _asset(db, tenant.id)
+    for state in (AssetState.RETIRED, AssetState.DISPOSED):
+        with pytest.raises(StatusByAction):
+            asset.state = state.value
+            db.flush()
+        db.rollback()
+
+
+@_as_action()
+def test_disposal_refuses_active_custody(db: Session) -> None:
     tenant = _tenant(db)
     asset = _asset(db, tenant.id)
     assign_asset(
@@ -459,23 +477,16 @@ def test_retirement_refuses_active_custody_and_stale_commands(db: Session) -> No
             actor_id=uuid4(),
         ),
     )
-
+    _signed_in(db, tenant.id)
     with pytest.raises(AssetConflict, match="active assignment"):
-        transition_asset_state(
-            db,
-            tenant_id=tenant.id,
-            asset_id=asset.id,
-            expected=AssetState.IN_SERVICE,
-            requested=AssetState.RETIRED,
-            actor_id=uuid4(),
+        request_disposal(
+            db, tenant_id=tenant.id, request=_disposal(asset.id)
         )
 
-    with pytest.raises(StaleState):
-        transition_asset_state(
-            db,
-            tenant_id=tenant.id,
-            asset_id=asset.id,
-            expected=AssetState.REGISTERED,
-            requested=AssetState.OUT_OF_SERVICE,
-            actor_id=uuid4(),
-        )
+
+def test_nobody_signed_in_asks_no_disposal(db: Session) -> None:
+    tenant = _tenant(db)
+    asset = _asset(db, tenant.id)
+    _put_in(db, asset, AssetState.IN_SERVICE)
+    with pytest.raises(ForbiddenError):
+        request_disposal(db, tenant_id=tenant.id, request=_disposal(asset.id))

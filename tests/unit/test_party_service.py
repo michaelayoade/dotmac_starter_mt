@@ -20,29 +20,21 @@ from dotmac_party.contracts import (
     AssignPartyRole,
     ContactConsentStatus,
     ContactVerificationStatus,
-    CreatePartyMembership,
-    MembershipStatus,
     PartyConflict,
     PartyInvariantError,
     PartyNotFound,
     RecordExternalReference,
-    RelatePartyRoles,
-    RelationshipStatus,
     RoleStatus,
 )
 from dotmac_party.models import TENANT_TABLES
 from dotmac_party.service import (
     add_contact_point,
     assign_role,
-    create_membership,
     record_external_reference,
-    relate_roles,
     set_contact_active,
     set_contact_consent,
     set_contact_verification,
     set_primary_contact,
-    transition_membership,
-    transition_relationship,
     transition_role,
 )
 from dotmac_party.vocabulary import (
@@ -179,89 +171,6 @@ def test_customer_and_contact_are_concurrent_roles_not_identity_tables(
     assert customer.role_type == "customer"
 
 
-def test_relationships_connect_exact_capacities_not_ambiguous_parties(
-    db: Session, vocabulary: PartyVocabularyRegistry
-) -> None:
-    scope = TenantScope(TENANT_A)
-    contact = assign_role(
-        db,
-        scope=scope,
-        vocabulary=vocabulary,
-        command=AssignPartyRole(PERSON_A, "contact", status=RoleStatus.ACTIVE),
-    )
-    customer = assign_role(
-        db,
-        scope=scope,
-        vocabulary=vocabulary,
-        command=AssignPartyRole(ORGANIZATION_A, "customer", status=RoleStatus.ACTIVE),
-    )
-    relationship = relate_roles(
-        db,
-        scope=scope,
-        vocabulary=vocabulary,
-        command=RelatePartyRoles(
-            contact.id,
-            customer.id,
-            "billing_contact_for",
-            status=RelationshipStatus.ACTIVE,
-        ),
-    )
-    assert relationship.subject_role_id == contact.id
-    assert relationship.object_role_id == customer.id
-
-    with pytest.raises(PartyInvariantError, match="subject role type"):
-        relate_roles(
-            db,
-            scope=scope,
-            vocabulary=vocabulary,
-            command=RelatePartyRoles(
-                customer.id,
-                contact.id,
-                "billing_contact_for",
-            ),
-        )
-
-
-def test_membership_is_separate_from_relationship_and_validates_party_subtypes(
-    db: Session, vocabulary: PartyVocabularyRegistry
-) -> None:
-    membership = create_membership(
-        db,
-        scope=TenantScope(TENANT_A),
-        vocabulary=vocabulary,
-        command=CreatePartyMembership(
-            PERSON_A,
-            ORGANIZATION_A,
-            "admin",
-            access_scope={"accounts": ["read"]},
-        ),
-    )
-    assert membership.access_scope == {"accounts": ["read"]}
-
-    with pytest.raises(PartyInvariantError, match="undeclared access-scope"):
-        create_membership(
-            db,
-            scope=TenantScope(TENANT_A),
-            vocabulary=vocabulary,
-            command=CreatePartyMembership(
-                PERSON_B,
-                ORGANIZATION_A,
-                "admin",
-                access_scope={"billing": ["write"]},
-            ),
-        )
-
-    with pytest.raises(PartyInvariantError, match="Person Party"):
-        create_membership(
-            db,
-            scope=TenantScope(TENANT_A),
-            vocabulary=vocabulary,
-            command=CreatePartyMembership(
-                ORGANIZATION_A, ORGANIZATION_A, "admin", access_scope={}
-            ),
-        )
-
-
 def test_shared_contact_value_is_not_identity_and_consent_is_separate(
     db: Session, vocabulary: PartyVocabularyRegistry
 ) -> None:
@@ -390,80 +299,6 @@ def test_ended_role_cannot_be_reactivated(
             scope=TenantScope(TENANT_A),
             role_id=role.id,
             status=RoleStatus.ACTIVE,
-        )
-
-
-def test_relationship_and_membership_lifecycles_are_owned_and_terminal(
-    db: Session, vocabulary: PartyVocabularyRegistry
-) -> None:
-    scope = TenantScope(TENANT_A)
-    contact = assign_role(
-        db,
-        scope=scope,
-        vocabulary=vocabulary,
-        command=AssignPartyRole(PERSON_A, "contact", status=RoleStatus.ACTIVE),
-    )
-    customer = assign_role(
-        db,
-        scope=scope,
-        vocabulary=vocabulary,
-        command=AssignPartyRole(ORGANIZATION_A, "customer", status=RoleStatus.ACTIVE),
-    )
-    relationship = relate_roles(
-        db,
-        scope=scope,
-        vocabulary=vocabulary,
-        command=RelatePartyRoles(
-            contact.id,
-            customer.id,
-            "billing_contact_for",
-            status=RelationshipStatus.PENDING,
-        ),
-    )
-    transition_relationship(
-        db,
-        scope=scope,
-        relationship_id=relationship.id,
-        status=RelationshipStatus.ACTIVE,
-    )
-    transition_relationship(
-        db,
-        scope=scope,
-        relationship_id=relationship.id,
-        status=RelationshipStatus.ENDED,
-    )
-    with pytest.raises(PartyInvariantError, match="terminal"):
-        transition_relationship(
-            db,
-            scope=scope,
-            relationship_id=relationship.id,
-            status=RelationshipStatus.ACTIVE,
-        )
-
-    membership = create_membership(
-        db,
-        scope=scope,
-        vocabulary=vocabulary,
-        command=CreatePartyMembership(PERSON_A, ORGANIZATION_A, "admin"),
-    )
-    transition_membership(
-        db,
-        scope=scope,
-        membership_id=membership.id,
-        status=MembershipStatus.ACTIVE,
-    )
-    transition_membership(
-        db,
-        scope=scope,
-        membership_id=membership.id,
-        status=MembershipStatus.ENDED,
-    )
-    with pytest.raises(PartyInvariantError, match="terminal"):
-        transition_membership(
-            db,
-            scope=scope,
-            membership_id=membership.id,
-            status=MembershipStatus.ACTIVE,
         )
 
 

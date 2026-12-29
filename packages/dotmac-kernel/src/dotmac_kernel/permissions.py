@@ -53,8 +53,8 @@ Import-safe: pure data over the manifests; no engine, no I/O, no FastAPI.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Final
 
 from dotmac_kernel.route_metadata import PERMISSION_CODE_ATTR
 
@@ -74,6 +74,28 @@ class UndeclaredPermissionError(KeyError):
     """A permission code was referenced that no installed module declares."""
 
 
+#: The stored role whose holders have every right, without rows. There is no
+#: other "everything": a right added by a later version or module is theirs at
+#: once. Only rights the program or an outsider uses are left out.
+SUPER_ROLE: Final = "super_administrator"
+SUPER_ROLE_NAME: Final = "Super administrator"
+#: Audiences that are not staff (`web_surfaces`).
+OUTSIDER_AUDIENCES: Final = ("customer", "reseller", "installer", "visitor")
+#: Given with a staff account and ending with it.
+STAFF_ROLE: Final = "staff"
+STAFF_ROLE_NAME: Final = "Staff"
+
+
+#: A word of a ``PermissionSpec`` that the declaration did not say.
+_UNSAID: Final[Any] = object()
+
+
+LEVELS: Final = ("see", "do", "approve", "set_up", "out", "in")
+#: Only endings that can mean nothing else. Who may approve, pay or set up is
+#: said by the module, never guessed from a name.
+_LEVEL_OF_ENDING: Final = {"read": "see", "export": "out", "import": "in"}
+
+
 @dataclass(frozen=True)
 class PermissionSpec:
     """One permission a module declares it OWNS.
@@ -85,22 +107,90 @@ class PermissionSpec:
     product-owned catalogue; an operator-only permission is valid in a
     ``PermissionPlan`` profile, but is not yet expressible through this legacy
     request-time field.
+
+    ``held_by_nobody=True`` is the word for a right no role except Super
+    administrator has until somebody gives it: its only default role is the
+    right's own code, and it is sensitive, so neither an administrator nor an
+    "everything" grant picks it up.
+
+    ``audience`` says whose right it is. A right of an outsider (a customer, a
+    reseller, an installer, a website visitor) is no staff right but being one:
+    it is the only kind Super administrator does not have.
     """
 
     code: str
     description: str = ""
-    default_roles: Sequence[str] = ("admin",)
+    default_roles: Sequence[str] = _UNSAID  # not said: ("admin",)
+    # The module's suggestion: an "everything" grant never picks this code up;
+    # somebody has to give it by name.
+    sensitive: bool = _UNSAID  # not said: False
+    #: Rights this one also gives: who may change a kind may also open its page.
+    opens: Sequence[str] = ()
+    #: Nobody has it until it is given by name.
+    held_by_nobody: bool = False
+    #: The audience whose right it is.
+    audience: str = "staff"
+    #: What holding it lets a person do, for role packs. Unsaid: told only by
+    #: the last word of the code, and otherwise no level at all, so that no
+    #: pack gives it by area (``level_of``).
+    level: str = ""
+    #: Opens an app or the person's own work. It stays under a suspension, so
+    #: that they reach what is their own; every page behind still asks its right.
+    #: Only such a right may say it: ``….access``, staff's, not sensitive, giving
+    #: no other right, and no record's right to change.
+    way_in: bool = False
+
+    @property
+    def nobodys(self) -> bool:
+        """No role starts with it: said by ``held_by_nobody``, or the older way,
+        by naming the right itself as its only start."""
+        return self.held_by_nobody or tuple(self.default_roles) == (self.code,)
+
+    @property
+    def outsiders(self) -> bool:
+        return self.audience in OUTSIDER_AUDIENCES
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "opens", tuple(self.opens))
+        if self.level and self.level not in LEVELS:
+            raise ValueError(f"permission {self.code!r}: unknown level {self.level!r}")
         if not self.code:
             raise ValueError("permission spec requires a non-empty `code`")
-        roles = tuple(self.default_roles)
+        roles = self.default_roles
+        sensitive = self.sensitive
+        if self.held_by_nobody:
+            # the same two values are let through, so a copy of the spec is made
+            if (roles is not _UNSAID and tuple(roles) != (self.code,)) or (
+                sensitive is not _UNSAID and not sensitive
+            ):
+                raise ValueError(
+                    f"permission {self.code!r} is held by nobody: it takes no "
+                    "`default_roles` and is always sensitive"
+                )
+            roles, sensitive = (self.code,), True
+        roles = ("admin",) if roles is _UNSAID else tuple(roles)
+        object.__setattr__(
+            self, "sensitive", False if sensitive is _UNSAID else sensitive
+        )
         if not roles:
             raise ValueError(
                 f"permission {self.code!r} declares no `default_roles` — a "
                 "permission no role can hold makes its routes unreachable"
             )
         object.__setattr__(self, "default_roles", roles)
+        if self.way_in and (
+            not self.code.endswith(".access")
+            or self.audience != "staff"
+            or self.sensitive
+            or self.opens
+            or self.held_by_nobody
+            or self.level not in ("", "see")
+        ):
+            raise ValueError(
+                f"permission {self.code!r} may not say `way_in`: only a right that "
+                "opens an app or a person's own work does (`….access`, staff's, "
+                "not sensitive, opening no other right)"
+            )
 
 
 class PermissionCatalogue:
@@ -112,9 +202,23 @@ class PermissionCatalogue:
     duplicate declaration.
     """
 
-    __slots__ = ("_owner_by_code", "_spec_by_code")
+    __slots__ = (
+        "_job_acts_for",
+        "_job_person",
+        "_job_rights",
+        "_openers",
+        "_owner_by_code",
+        "_spec_by_code",
+        "_start_roles",
+    )
 
-    def __init__(self, declarations: Iterable[tuple[str, PermissionSpec]]) -> None:
+    def __init__(
+        self,
+        declarations: Iterable[tuple[str, PermissionSpec]],
+        job_rights: Iterable[tuple[str, Iterable[str]]] = (),
+        job_acts_for: Iterable[tuple[str, str]] = (),
+        job_person: Iterable[tuple[str, str]] = (),
+    ) -> None:
         """`declarations` is (owning module code, spec) pairs. Construction IS
         validation: a code declared by two different modules raises here."""
         owner_by_code: dict[str, str] = {}
@@ -128,16 +232,134 @@ class PermissionCatalogue:
                 )
             owner_by_code[spec.code] = owner
             spec_by_code[spec.code] = spec
+        # Before "opens" adds roles: what a new role of that name takes.
+        self._start_roles = {
+            code: tuple(spec.default_roles) for code, spec in spec_by_code.items()
+        }
+        openers: dict[str, set[str]] = {}
+        for code, spec in list(spec_by_code.items()):
+            for target in spec.opens:
+                opened = spec_by_code.get(target)
+                if opened is None or owner_by_code[target] != owner_by_code[code]:
+                    raise UndeclaredPermissionError(
+                        f"{code!r} opens {target!r}, which its module does not declare"
+                    )
+                if spec.sensitive or opened.sensitive or opened.opens:
+                    raise ValueError(
+                        f"{code!r} may not open {target!r}: neither is sensitive, "
+                        "and an opened right opens nothing"
+                    )
+                openers.setdefault(target, set()).add(code)
+                held = dict.fromkeys((*opened.default_roles, *spec.default_roles))
+                spec_by_code[target] = replace(opened, default_roles=tuple(held))
+        self._openers = {code: tuple(sorted(by)) for code, by in openers.items()}
         self._owner_by_code = owner_by_code
         self._spec_by_code = spec_by_code
+        self._job_rights = {name: frozenset(codes) for name, codes in job_rights}
+        self._job_acts_for = dict(job_acts_for)
+        self._job_person = dict(job_person)
+        for name, codes in self._job_rights.items():
+            if unknown := sorted(codes - set(spec_by_code)):
+                raise UndeclaredPermissionError(
+                    f"job {name!r} names undeclared permissions: {unknown}"
+                )
 
     @classmethod
-    def from_manifests(cls, manifests: Iterable[AnyManifest]) -> PermissionCatalogue:
+    def from_manifests(
+        cls,
+        manifests: Iterable[AnyManifest],
+        kernel: Iterable[PermissionSpec] = (),
+    ) -> PermissionCatalogue:
+        """``kernel`` are the rights of the kernel's own record kinds."""
+        installed = tuple(manifests)
+        named: dict[str, set[tuple[frozenset[str], str, str]]] = {}
+        for manifest in installed:
+            for work in (
+                *getattr(manifest, "jobs", ()),
+                *getattr(manifest, "tasks", ()),
+            ):
+                name = f"{manifest.name}.{work.code}"
+                rights = frozenset(work.permissions)
+                said = (rights, work.acts_for, work.stored_person)
+                named.setdefault(name, set()).add(said)
+        if twice := sorted(name for name, rights in named.items() if len(rights) > 1):
+            raise DuplicatePermissionError(
+                "a job and a task share a name and differ in their rights: "
+                f"{', '.join(twice)}; a run is known by its name alone"
+            )
         return cls(
-            (manifest.name, spec)
-            for manifest in manifests
-            for spec in manifest.permissions
+            (
+                *(("kernel", spec) for spec in kernel),
+                *(
+                    (manifest.name, spec)
+                    for manifest in installed
+                    for spec in manifest.permissions
+                ),
+            ),
+            (
+                (f"{manifest.name}.{work.code}", work.permissions)
+                for manifest in installed
+                for work in (
+                    *getattr(manifest, "jobs", ()),
+                    *getattr(manifest, "tasks", ()),
+                )
+                if work.permissions
+            ),
+            (
+                (f"{manifest.name}.{work.code}", work.acts_for)
+                for manifest in installed
+                for work in (
+                    *getattr(manifest, "jobs", ()),
+                    *getattr(manifest, "tasks", ()),
+                )
+                if work.acts_for
+            ),
+            (
+                (f"{manifest.name}.{work.code}", work.stored_person)
+                for manifest in installed
+                for work in (
+                    *getattr(manifest, "jobs", ()),
+                    *getattr(manifest, "tasks", ()),
+                )
+                if work.stored_person
+            ),
         )
+
+    def start_codes(self, role: str) -> frozenset[str]:
+        """The rights a role named ``role`` starts with. A right that another
+        one opens is not listed for the opener's roles: holding the opener gives
+        it."""
+        return frozenset(
+            code
+            for code, roles in self._start_roles.items()
+            # an outsider's right starts only with the role of its own name
+            if role in roles
+            and (code == role or not self._spec_by_code[code].outsiders)
+        )
+
+    def declared_role_slugs(self) -> frozenset[str]:
+        """Every role name some right starts with: names no company may take."""
+        return frozenset(r for roles in self._start_roles.values() for r in roles)
+
+    def job_rights(self, name: str) -> frozenset[str]:
+        """What the job or task named ``module.code`` declares it acts with."""
+        return self._job_rights.get(name, frozenset())
+
+    def jobs_holding(self, code: str) -> tuple[str, ...]:
+        """The jobs and tasks, as ``module.code``, that act with right ``code``."""
+        return tuple(sorted(n for n, held in self._job_rights.items() if code in held))
+
+    def job_acts_for(self, name: str) -> str:
+        """Whose person the job or task ``name`` may act as; empty: nobody's."""
+        return self._job_acts_for.get(name, "")
+
+    def job_person_column(self, name: str) -> str:
+        """The column naming the person ``name`` acts for, where it is stored."""
+        return self._job_person.get(name, "")
+
+    def openers(self, code: str) -> tuple[str, ...]:
+        """The rights whose holder also holds ``code``."""
+        return self._openers.get(code, ())
 
     def is_declared(self, code: str) -> bool:
         """True iff some installed module declares `code`."""
@@ -205,11 +427,24 @@ def active_permissions() -> PermissionCatalogue:
 
 
 __all__ = [
-    "DuplicatePermissionError",
     "PERMISSION_CODE_ATTR",
+    "OUTSIDER_AUDIENCES",
+    "STAFF_ROLE",
+    "STAFF_ROLE_NAME",
+    "SUPER_ROLE",
+    "SUPER_ROLE_NAME",
+    "DuplicatePermissionError",
     "PermissionCatalogue",
     "PermissionSpec",
     "UndeclaredPermissionError",
     "active_permissions",
     "install_permissions",
 ]
+
+
+def level_of(spec: PermissionSpec) -> str:
+    """The level of a right; empty when nobody has said it."""
+    if spec.level:
+        return spec.level
+    ending = spec.code.replace(":", ".").rsplit(".", 1)[-1]
+    return _LEVEL_OF_ENDING.get(ending, "")

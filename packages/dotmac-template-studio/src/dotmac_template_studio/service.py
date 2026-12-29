@@ -59,6 +59,8 @@ from uuid import UUID
 
 from dotmac_kernel.exceptions import BadRequestError, ConflictError, NotFoundError
 from dotmac_kernel.flag_models import resolve_flag
+from dotmac_kernel.settings_models import SettingDomain
+from dotmac_kernel.settings_resolver import get_spec
 from dotmac_kernel.settings_resolver import resolve as resolve_setting
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -94,7 +96,11 @@ from dotmac_template_studio.rendering import (
     render as _render,
 )
 from dotmac_template_studio.sections import TemplateSyntaxError
-from dotmac_template_studio.settings import REQUIRE_SEPARATE_PUBLISHER
+from dotmac_template_studio.settings import (
+    GROUP_THOUSANDS,
+    REQUIRE_SEPARATE_PUBLISHER,
+)
+from dotmac_template_studio.typed import ValueFormats, format_values
 from dotmac_template_studio.validation import check_revision, validate_revision
 
 # Double-brace tokens, for save-time REJECTION only. Never rendered.
@@ -180,6 +186,16 @@ def list_templates(
     if channel is not None:
         stmt = stmt.where(Template.channel == channel)
     return list(db.execute(stmt.order_by(Template.slug, Template.channel)).scalars())
+
+
+def hold_template(db: Session, tenant_id: UUID, template_id: UUID) -> None:
+    """Lock the template: saving and publishing its versions wait for each
+    other."""
+    db.execute(
+        select(Template.id)
+        .where(Template.id == template_id, Template.tenant_id == tenant_id)
+        .with_for_update()
+    )
 
 
 def get_template(db: Session, tenant_id: UUID, template_id: UUID) -> Template:
@@ -294,11 +310,26 @@ def update_template(
     return template
 
 
-def delete_template(db: Session, tenant_id: UUID, template_id: UUID) -> None:
+def was_published(db: Session, tenant_id: UUID, template_id: UUID) -> bool:
+    return any(
+        item.published_at is not None
+        for item in list_versions(db, tenant_id, template_id)
+    )
+
+
+def delete_template(db: Session, tenant_id: UUID, template_id: UUID) -> bool:
+    """Removes a template. One that ever had a published version is switched off
+    instead and keeps its versions: what was made with one stays readable.
+    True where it was switched off."""
+    hold_template(db, tenant_id, template_id)
     template = get_template(db, tenant_id, template_id)
+    if was_published(db, tenant_id, template_id):
+        update_template(db, tenant_id, template_id, is_active=False)
+        return True
     _refuse_if_layout_in_use(db, tenant_id, template, "deleted")
     db.delete(template)
     db.flush()
+    return False
 
 
 # ── Versions ────────────────────────────────────────────────────────────────
@@ -541,6 +572,35 @@ def get_published(
     return get_version(db, tenant_id, template_id, template.published_version)
 
 
+def published_words(db: Session, tenant_id: UUID, slug: str, channel: str) -> str:
+    """Which words a reader would receive today: the published version of the
+    template and of the layout around it. Empty when there is no such template.
+    A module that had something approved keeps this and compares."""
+    try:
+        template = get_by_slug(db, tenant_id, slug, channel)
+        published = get_published(db, tenant_id, template.id)
+        layout = ""
+        if published is not None and published.layout_slug:
+            around = get_by_slug(db, tenant_id, published.layout_slug, LAYOUT_CHANNEL)
+            layout = str(around.published_version)
+    except NotFoundError:
+        return ""
+    return f"{template.published_version}/{layout}"
+
+
+def published_text(db: Session, tenant_id: UUID, slug: str, channel: str) -> str:
+    """The published subject and text as written, placeholders and all, for
+    somebody who approves them. Empty when there is none."""
+    try:
+        template = get_by_slug(db, tenant_id, slug, channel)
+        published = get_published(db, tenant_id, template.id)
+    except NotFoundError:
+        return ""
+    if published is None:
+        return ""
+    return "\n".join(part for part in (published.subject, published.body) if part)
+
+
 def list_published_revisions(
     db: Session, tenant_id: UUID
 ) -> list[tuple[Template, TemplateVersion]]:
@@ -585,6 +645,7 @@ def create_version(
     stored — an unsendable revision never reaches the database, so it can never
     be published by someone who did not author it.
     """
+    hold_template(db, tenant_id, template_id)
     template = get_template(db, tenant_id, template_id)
     layout_slug = layout_slug or None
     _check_layout_opt_in(db, tenant_id, template, layout_slug)
@@ -641,6 +702,7 @@ def update_version(
     Editing published content is a new version, which is what `create_version`
     is for.
     """
+    hold_template(db, tenant_id, template_id)
     template = get_template(db, tenant_id, template_id)
     revision = get_version(db, tenant_id, template_id, version)
     if revision.published_at is not None:
@@ -687,6 +749,25 @@ def maker_checker_enabled(db: Session, tenant_id: UUID) -> bool:
     return resolve_setting(db, REQUIRE_SEPARATE_PUBLISHER, tenant_id=tenant_id) is True
 
 
+def value_formats(db: Session, tenant_id: UUID) -> ValueFormats:
+    """The organisation's display settings and this module's number grouping."""
+    defaults = ValueFormats()
+
+    def display(key: str, fallback: str) -> str:
+        try:
+            spec = get_spec(SettingDomain.display, key)
+        except KeyError:  # no module in this assembly declares it
+            return fallback
+        return str(resolve_setting(db, spec, tenant_id=tenant_id))
+
+    return ValueFormats(
+        date_format=display("date_format", defaults.date_format),
+        datetime_format=display("datetime_format", defaults.datetime_format),
+        timezone=display("timezone", defaults.timezone),
+        group_thousands=resolve_setting(db, GROUP_THOUSANDS, tenant_id=tenant_id),
+    )
+
+
 def publish_version(
     db: Session,
     tenant_id: UUID,
@@ -709,6 +790,7 @@ def publish_version(
     be published (or restored). `actor_party_id=None`
     is an in-process system caller with no author to match (seeding).
     """
+    hold_template(db, tenant_id, template_id)
     template = get_template(db, tenant_id, template_id)
     revision = get_version(db, tenant_id, template_id, version)
     if (
@@ -779,12 +861,12 @@ def restore_version(
     was never published (that is a first publish, with its own checks) and the
     one already live.
     """
+    hold_template(db, tenant_id, template_id)
     template = get_template(db, tenant_id, template_id)
     revision = get_version(db, tenant_id, template_id, version)
     if revision.published_at is None:
         raise ConflictError(
-            f"version {version} was never published; publish it instead of "
-            "restoring it"
+            f"version {version} was never published; publish it instead of restoring it"
         )
     previous = template.published_version
     if previous == version:
@@ -810,6 +892,39 @@ def render_preview(
     """
     template = get_template(db, tenant_id, template_id)
     revision = get_version(db, tenant_id, template_id, version)
+    return _render_sample(db, tenant_id, template, revision)
+
+
+def render_values(
+    db: Session,
+    tenant_id: UUID,
+    template_id: UUID,
+    *,
+    body: str,
+    subject: str | None,
+    html_body: str | None,
+    layout_slug: str | None,
+) -> RenderedTemplate:
+    """What a version with these values would look like, checked as a save
+    checks it. Reads only."""
+    template = get_template(db, tenant_id, template_id)
+    context = get_context(template.context)
+    _check_layout_opt_in(db, tenant_id, template, layout_slug)
+    check_revision(
+        context, subject=subject, text=body, html=html_body, kind_hint="version"
+    )
+    stored = _stored_html(html_body, context, subject=subject, body=body)
+    _check_fragment_for_layout(layout_slug, stored)
+    revision = TemplateVersion(
+        tenant_id=tenant_id,
+        template_id=template_id,
+        version=0,
+        subject=subject,
+        body=body,
+        html_body=stored,
+        layout_slug=layout_slug,
+        variables=extract_variables(body, subject, stored),
+    )
     return _render_sample(db, tenant_id, template, revision)
 
 
@@ -960,6 +1075,17 @@ class RenderedTemplate:
     layout_slug: str | None = None
     layout_version: int | None = None
     layout_revision_id: UUID | None = None
+    # The template and its published version these parts come from.
+    slug: str = ""
+    revision_version: int = 0
+
+    @property
+    def ref(self) -> str:
+        """What was drawn, as an issued document keeps it."""
+        said = f"{self.slug}@{self.revision_version}"
+        if self.layout_slug:
+            said += f" in {self.layout_slug}@{self.layout_version}"
+        return said[:200]
 
 
 def render_published_parts(
@@ -994,6 +1120,9 @@ def render_published_parts(
     # subject now also refuses CR/LF in its result (header injection).
     context = get_context(template.context)
     try:
+        values = format_values(
+            values, context.types, context.lists, value_formats(db, tenant_id)
+        )
         subject = (
             render_part(
                 revision.subject, values, "subject", context=context, strict=strict
@@ -1023,6 +1152,27 @@ def render_published_parts(
             layout_slug=revision.layout_slug if used else None,
             layout_version=used.version if used else None,
             layout_revision_id=used.id if used else None,
+            slug=slug,
+            revision_version=revision.version,
         )
     except (MissingTemplateValueError, RenderRefusedError, TemplateSyntaxError) as exc:
         raise BadRequestError(str(exc)) from exc
+
+
+def render_starting_text(
+    db: Session,
+    tenant_id: UUID,
+    context_name: str,
+    subject: str,
+    body: str,
+    values: Mapping[str, Any],
+) -> RenderedTemplate:
+    """A module's shipped text, rendered as a published template would be."""
+    context = get_context(context_name)
+    values = format_values(
+        values, context.types, context.lists, value_formats(db, tenant_id)
+    )
+    return RenderedTemplate(
+        subject=render_part(subject, values, "subject", context=context, strict=True),
+        text=render_part(body, values, "text", context=context, strict=True),
+    )

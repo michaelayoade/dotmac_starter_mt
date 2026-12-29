@@ -1,0 +1,132 @@
+"""Run today's Sub project and task clock code over made-up steps and save what
+it did. Read-only use from the Sub checkout:
+  PYTHONPATH=<sub checkout> DATABASE_URL=postgresql+psycopg://u:p@localhost:59999/x \
+  RO_CASES_OUT=<file> python <this file>
+Only `_sync_project_sla_clock` / `_sync_task_sla_clock` run, on two in-memory
+SQLite tables; the project and task are plain objects with made-up values.
+Modules that are not installed here (storage, metrics) are stubbed; they play
+no part in the clock rules."""
+from __future__ import annotations
+
+import importlib.abc
+import importlib.machinery
+import json
+import os
+import sys
+import types
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.types import UserDefinedType
+
+geo = types.ModuleType("geoalchemy2")
+
+
+class Geometry(UserDefinedType):
+    cache_ok = True
+
+    def __init__(self, *a, **k):
+        pass
+
+    def get_col_spec(self, **k):
+        return "geometry"
+
+
+geo.Geometry = Geometry
+sys.modules["geoalchemy2"] = geo
+sys.modules["app.metrics"] = MagicMock()
+
+
+class _Stub(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, name, path, target=None):
+        if name.split(".")[0] in {"urllib3", "boto3", "botocore", "prometheus_client", "minio", "PIL", "redis", "celery", "requests", "httpx"}:
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+
+    def create_module(self, spec):
+        mod = MagicMock()
+        mod.__path__ = []
+        mod.__spec__ = spec
+        mod.__name__ = spec.name
+        return mod
+
+    def exec_module(self, module):
+        pass
+
+
+sys.meta_path.append(_Stub())
+
+from app.models.ticket_workflow import SlaClock, SlaPolicy  # noqa: E402
+from app.services import projects as pr  # noqa: E402
+
+BASE = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+at = lambda h: BASE + timedelta(hours=h)  # noqa: E731
+engine = create_engine("sqlite://")
+SlaPolicy.__table__.create(engine)
+SlaClock.__table__.create(engine)
+
+CASES = [
+    ("no due time, no clock", [dict(h=0, op="set", due_h=None)]),
+    ("a due time starts a running clock", [dict(h=0, op="set", due_h=200)]),
+    ("editing the due time moves the clock", [dict(h=0, op="set", due_h=200), dict(h=5, op="set", due_h=260)]),
+    ("a late clock whose due time moves ahead runs again", [dict(h=0, op="set", due_h=10), dict(h=13, op="set", due_h=40)]),
+    ("completed in time", [dict(h=0, op="set", due_h=10), dict(h=9, op="finish")]),
+    ("completed after the due time", [dict(h=0, op="set", due_h=10), dict(h=19, op="finish")]),
+    ("a reopened one gets a new clock", [dict(h=0, op="set", due_h=10), dict(h=9, op="finish"), dict(h=20, op="reopen", due_h=60)]),
+    ("a reopened one whose typed due time is already past", [dict(h=0, op="set", due_h=10), dict(h=9, op="finish"), dict(h=20, op="reopen", due_h=15)]),
+]
+
+
+def hours(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return (value - BASE) / timedelta(hours=1)
+
+
+def run(kind, steps):
+    with Session(engine) as db:
+        db.query(SlaClock).delete()
+        db.query(SlaPolicy).delete()
+        obj = SimpleNamespace(
+            id=uuid.uuid4(), due_at=None, status="active" if kind == "project" else "todo",
+            start_at=at(0), created_at=at(0), completed_at=None,
+            project_type="install", priority="normal",
+        )
+        sync = pr._sync_project_sla_clock if kind == "project" else pr._sync_task_sla_clock
+        done = "completed" if kind == "project" else "done"
+        live = "active" if kind == "project" else "todo"
+        out = []
+        for step in steps:
+            if step["op"] == "set":
+                obj.due_at = None if step["due_h"] is None else at(step["due_h"])
+            elif step["op"] == "finish":
+                obj.status, obj.completed_at = done, at(step["h"])
+            elif step["op"] == "reopen":
+                obj.status, obj.completed_at, obj.due_at = live, None, at(step["due_h"])
+                obj.start_at = obj.created_at = at(step["h"])
+            sync(db, obj)
+            clocks = db.query(SlaClock).order_by(SlaClock.created_at, SlaClock.id).all()
+            out.append([
+                {"status": c.status, "due_h": hours(c.due_at), "started_h": hours(c.started_at),
+                 "completed_h": hours(c.completed_at)} for c in clocks
+            ])
+        db.rollback()
+    return out
+
+
+doc = {
+    "origin": "made-up steps run through today's Sub project and task clock code (_sync_project_sla_clock, _sync_task_sla_clock); 'today' is the clock rows after each step",
+    "cases": [
+        {"name": name, "steps": steps, "kind": kind, "today": run(kind, steps)}
+        for kind in ("project", "task")
+        for name, steps in CASES
+    ],
+}
+with open(os.environ["RO_CASES_OUT"], "w") as handle:
+    json.dump(doc, handle, indent=1, sort_keys=True)
+print(len(doc["cases"]), "cases saved")

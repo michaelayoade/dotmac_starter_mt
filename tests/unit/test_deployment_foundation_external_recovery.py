@@ -898,6 +898,76 @@ ALLOWED_ENUMERATION: dict[tuple[str, str, str], str] = {
     ("launcher.py", "_package_digest", ".rglob"): (
         "hashes the facility's own .py files to digest the installed package"
     ),
+    ("dataset_backup.py", "_capture", ".iterdir"): (
+        "lists one dataset's backup folder to remove its own `.part` files. The "
+        "module imports only `.errors` and `.spec`, so it cannot reach a receipt"
+    ),
+    ("dataset_backup.py", "_capture", ".glob"): (
+        "refuses a name already taken in that folder. The "
+        "module imports only `.errors` and `.spec`, so it cannot reach a receipt"
+    ),
+    ("dataset_backup.py", "_scan", ".glob"): (
+        "reads this facility's own backup manifests. The "
+        "module imports only `.errors` and `.spec`, so it cannot reach a receipt"
+    ),
+    ("dataset_backup.py", "_private_folders", ".iterdir"): (
+        "asks only whether a root is empty. The "
+        "module imports only `.errors` and `.spec`, so it cannot reach a receipt"
+    ),
+    ("dataset_backup.py", "_refuse_key_folder", ".rglob"): (
+        "refuses a backup root that holds an app key file; names are matched, "
+        "nothing is read. The module imports only `.errors` and `.spec`, so it "
+        "cannot reach a receipt"
+    ),
+    ("dataset_backup.py", "_discard", ".glob"): (
+        "removes a failed run's own files by its stem. The "
+        "module imports only `.errors` and `.spec`, so it cannot reach a receipt"
+    ),
+    ("backup_receiver.py", "_orders_reports", ".glob"): (
+        "lists one dataset's attempt reports to read when its signed backup "
+        "order ends; the receiver imports nothing of this package"
+    ),
+    ("backup_receiver.py", "_run_times", ".glob"): (
+        "reads when one dataset's runs say they were made, so that a clock turned "
+        "back removes nothing; the receiver imports nothing of this package"
+    ),
+    ("dataset_rehearsal.py", "_has_keys", ".rglob"): (
+        "asks only whether the app's own key folder holds a file; nothing is "
+        "read, and the folder is one a person named"
+    ),
+    ("backup_offsite.py", "apply_retention", ".glob"): (
+        "removes an expired run's own files by stem; the module imports no "
+        "recovery contract"
+    ),
+    ("backup_receiver.py", "_files", ".iterdir"): (
+        "standard-library-only far side: names files for the backup login"
+    ),
+    ("backup_receiver.py", "_proved", ".glob"): (
+        "standard-library-only far side: a run's own rehearsal records"
+    ),
+    ("backup_receiver.py", "_used", ".rglob"): (
+        "standard-library-only far side: sizes under one product's folder"
+    ),
+    ("backup_receiver.py", "prune", ".glob"): (
+        "standard-library-only far side: its own runs and their records"
+    ),
+    ("backup_receiver.py", "_named", ".glob"): (
+        "standard-library-only far side: reads one run's own records and returns "
+        "only the file names they list, so that those files are kept"
+    ),
+    ("backup_receiver.py", "_unnamed", ".iterdir"): (
+        "standard-library-only far side: the run folders under one product's "
+        "folder; returns only those that could not be gone through"
+    ),
+    ("backup_receiver.py", "_unnamed_in", ".iterdir"): (
+        "standard-library-only far side: removes a run's own day-old files that "
+        "no record names; a `.json` record is never removed"
+    ),
+    ("backup_health.py", "_local_proof", ".glob"): (
+        "reads a local run's rehearsal records and returns only the run, outcome "
+        "and time. Nothing the module imports, directly or through others, is "
+        "the recovery receipt contract"
+    ),
     ("target_identity_guard.py", "scan_tree", ".rglob"): (
         "walks a CALLER-SUPPLIED root comparing address literals against the "
         "embedded-target ledger. It cannot reach a receipt in three independent "

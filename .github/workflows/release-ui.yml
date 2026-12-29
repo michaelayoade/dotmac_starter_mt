@@ -110,6 +110,25 @@ jobs:
             "dotmac_ui/static/dotmac-ui/manifest.json" \
             "dotmac_ui/templates/dotmac_ui/components/empty_state.html" \
             "dotmac_ui/templates/dotmac_ui/components/map_frame.html" \
+            "dotmac_ui/templates/dotmac_ui/components/map_view.html" \
+            "dotmac_ui/templates/dotmac_ui/components/map_playback.html" \
+            "dotmac_ui/templates/dotmac_ui/components/list_tabs.html" \
+            "dotmac_ui/templates/dotmac_ui/components/change_preview.html" \
+            "dotmac_ui/templates/dotmac_ui/components/actions.html" \
+            "dotmac_ui/templates/dotmac_ui/components/brand_mark.html" \
+            "dotmac_ui/templates/dotmac_ui/components/figures.html" \
+            "dotmac_ui/templates/dotmac_ui/components/filter_advanced.html" \
+            "dotmac_ui/templates/dotmac_ui/components/list_empty.html" \
+            "dotmac_ui/templates/dotmac_ui/components/list_refresh.html" \
+            "dotmac_ui/templates/dotmac_ui/components/list_toolbar.html" \
+            "dotmac_ui/templates/dotmac_ui/components/message_host.html" \
+            "dotmac_ui/templates/dotmac_ui/components/preformatted_text.html" \
+            "dotmac_ui/templates/dotmac_ui/components/preview_frame.html" \
+            "dotmac_ui/templates/dotmac_ui/components/repeatable_rows.html" \
+            "dotmac_ui/templates/dotmac_ui/components/match_names.html" \
+            "dotmac_ui/templates/dotmac_ui/components/settings_parts.html" \
+            "dotmac_ui/templates/dotmac_ui/components/step_list.html" \
+            "dotmac_ui/templates/dotmac_ui/components/value_list.html" \
             "dotmac_ui/templates/dotmac_ui/components/dashboard_grid.html" \
             "dotmac_ui/templates/dotmac_ui/components/dashboard_panel.html" \
             "dotmac_ui/templates/dotmac_ui/components/metric_card.html" \
@@ -117,6 +136,22 @@ jobs:
             "dotmac_ui/templates/dotmac_ui/components/dashboard_line_chart.html" \
             "dotmac_ui/templates/dotmac_ui/components/notification_toast.html" \
             "dotmac_ui/templates/dotmac_ui/components/status_badge.html" \
+            "dotmac_ui/templates/dotmac_ui/components/page_frame.html" \
+            "dotmac_ui/templates/dotmac_ui/components/workspace_menu.html" \
+            "dotmac_ui/templates/dotmac_ui/components/filter_form.html" \
+            "dotmac_ui/templates/dotmac_ui/components/data_table.html" \
+            "dotmac_ui/templates/dotmac_ui/components/pagination.html" \
+            "dotmac_ui/templates/dotmac_ui/components/entity_link.html" \
+            "dotmac_ui/templates/dotmac_ui/components/relation_panel.html" \
+            "dotmac_ui/templates/dotmac_ui/components/quick_view.html" \
+            "dotmac_ui/templates/dotmac_ui/components/form_fields.html" \
+            "dotmac_ui/templates/dotmac_ui/components/shell_parts.html" \
+            "dotmac_ui/templates/dotmac_ui/components/record_layout.html" \
+            "dotmac_ui/templates/dotmac_ui/components/login_card.html" \
+            "dotmac_ui/static/dotmac-ui/js/quick-view.js" \
+            "dotmac_ui/static/dotmac-ui/js/filter-form.js" \
+            "dotmac_ui/static/dotmac-ui/js/workspace-menu.js" \
+            "dotmac_ui/static/dotmac-ui/js/nav-search.js" \
             "dotmac_ui/py.typed" ; do
             grep -q "${required}" <<<"${CONTENTS}" \
               || { echo "::error::wheel is missing ${required}"; exit 1; }

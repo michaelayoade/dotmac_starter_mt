@@ -26,7 +26,7 @@ from collections.abc import Generator
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 
 # The schema is spelled LITERALLY in the SQL below, not interpolated: a
@@ -410,3 +410,118 @@ def test_layout_slug_in_tenant_a_is_invisible_and_unwritable_by_tenant_b(
             text("DELETE FROM mod_tstudio.templates WHERE id = :id"), {"id": str(tid)}
         )
         admin_session.commit()
+
+
+# ── Notice tables (ts_0006) ──────────────────────────────────────────────────
+
+_NOTICE_ROWS = {
+    "notice_rules": (
+        "(id, tenant_id, notice_code, enabled, channels, audiences, roles, "
+        "may_opt_out) VALUES (:id, :tenant_id, 'a.b', true, '{}'::jsonb, "
+        "'[]'::jsonb, '[]'::jsonb, true)"
+    ),
+    "notice_opt_outs": (
+        "(id, tenant_id, party_id, notice_code, channel) "
+        "VALUES (:id, :tenant_id, :id, 'a.b', 'email')"
+    ),
+    "notice_messages": (
+        "(id, tenant_id, notice_code, dedupe_key, party_id, channel, status) "
+        "VALUES (:id, :tenant_id, 'a.b', 'k', :id, 'email', 'queued')"
+    ),
+}
+
+
+@pytest.mark.parametrize("table", sorted(_NOTICE_ROWS))
+def test_notice_rows_of_one_tenant_are_closed_to_another(
+    table: str,
+    admin_session: Session,
+    tenant_a,
+    tenant_b,
+    tenant_sessionmaker: sessionmaker[Session],
+) -> None:
+    insert = text(f"INSERT INTO mod_tstudio.{table} {_NOTICE_ROWS[table]}")
+    a = _as_tenant(tenant_sessionmaker, tenant_a.id)
+    try:
+        a.execute(insert, {"id": str(uuid.uuid4()), "tenant_id": str(tenant_a.id)})
+        a.commit()
+    finally:
+        a.close()
+
+    count = text(f"SELECT count(*) FROM mod_tstudio.{table}")  # noqa: S608
+    b = _as_tenant(tenant_sessionmaker, tenant_b.id)
+    try:
+        assert b.execute(count).scalar_one() == 0
+        delete = text(f"DELETE FROM mod_tstudio.{table}")  # noqa: S608
+        assert b.execute(delete).rowcount == 0
+        with pytest.raises(ProgrammingError, match="row-level security"):
+            b.execute(insert, {"id": str(uuid.uuid4()), "tenant_id": str(tenant_a.id)})
+    finally:
+        b.rollback()
+        b.close()
+
+    a2 = _as_tenant(tenant_sessionmaker, tenant_a.id)
+    try:
+        assert a2.execute(count).scalar_one() == 1
+    finally:
+        a2.close()
+
+
+def test_raise_notice_queues_a_kernel_dispatch_as_the_application_role(
+    admin_session: Session,
+    tenant_a,
+    tenant_sessionmaker: sessionmaker[Session],
+) -> None:
+    """The grants a raise needs: module tables and the kernel's dispatch and
+    outbox tables, all as `app_user` under the tenant's row security."""
+    from dotmac_kernel.models import Party
+    from dotmac_template_studio import NoticeType, raise_notice, service
+
+    notice = NoticeType(
+        code="proof.sent",
+        label="Proof",
+        variables=("ref",),
+        audiences=("requester",),
+    )
+    a = _as_tenant(tenant_sessionmaker, tenant_a.id)
+    try:
+        person = Party(
+            tenant_id=tenant_a.id,
+            party_type="person",
+            display_name="P",
+            email=f"p-{uuid.uuid4().hex[:8]}@example.test",
+        )
+        a.add(person)
+        a.flush()
+        from dotmac_template_studio.notices import register_notice_contexts
+
+        register_notice_contexts((notice,))
+        template = service.create_template(
+            a,
+            tenant_a.id,
+            slug="proof-sent",
+            channel="email",
+            context=notice.code,
+            name="Proof",
+        )
+        version = service.create_version(
+            a, tenant_a.id, template.id, body="Ref {ref}", subject="Proof"
+        )
+        service.publish_version(
+            a, tenant_a.id, template.id, version.version, actor_party_id=None
+        )
+        kwargs = {
+            "key": "one",
+            "values": {"ref": "R-1"},
+            "audiences": {"requester": [person.id]},
+        }
+        assert raise_notice(a, tenant_a.id, notice, **kwargs) == 1
+        assert raise_notice(a, tenant_a.id, notice, **kwargs) == 0
+        for counted in (
+            "SELECT count(*) FROM public.communication_dispatches",
+            "SELECT count(*) FROM public.outbox_events "
+            "WHERE event_type = 'delivery.dispatch.v1'",
+        ):
+            assert a.execute(text(counted)).scalar_one() == 1
+    finally:
+        a.rollback()
+        a.close()

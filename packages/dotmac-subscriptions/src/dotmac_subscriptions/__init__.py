@@ -1,5 +1,7 @@
 """Published surface of the reusable Dotmac subscriptions module."""
 
+from typing import TYPE_CHECKING
+
 from dotmac_subscriptions.cadence import (
     BillingCadence,
     CadenceAlignment,
@@ -15,6 +17,7 @@ from dotmac_subscriptions.cadence import (
     rate_units_in,
     service_period,
 )
+from dotmac_subscriptions.charging_on import charging_on
 from dotmac_subscriptions.commands import (
     ApprovalPolicySnapshot,
     ApproveBillingArrangementCommand,
@@ -91,7 +94,6 @@ from dotmac_subscriptions.linking import (
     link_tenant_contract_subject,
     link_tenant_offer_subject,
 )
-from dotmac_subscriptions.manifest import module
 from dotmac_subscriptions.migrations import versions_dir
 from dotmac_subscriptions.service import (
     OfferCatalogItem,
@@ -113,6 +115,7 @@ from dotmac_subscriptions.service import (
     unacknowledged_outputs,
     withdraw_offer_version,
 )
+from dotmac_subscriptions.speeds import Speeds, speeds_of
 from dotmac_subscriptions.treatments import (
     approve_billing_arrangement,
     billing_arrangements_for_line,
@@ -139,9 +142,26 @@ from dotmac_subscriptions.vocabulary import (
     SubscriptionVocabularyRegistry,
 )
 
+if TYPE_CHECKING:
+    from dotmac_subscriptions.manifest import module
+
+
+def __getattr__(name: str) -> object:
+    """The charging composition, read when asked for: it needs billing and money
+    flows, and `charged_elsewhere` is composed without either."""
+    if name == "module":
+        from dotmac_subscriptions.manifest import module
+
+        return module
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __version__ = "0.1.0a4"
 
 __all__ = [
+    "FIXED_RATING_POLICY_VERSION",
+    "PORTED_BILLING_TREATMENT_REASONS",
+    "PORTED_REASON_OWNER",
     "ApprovalPolicySnapshot",
     "ApproveBillingArrangementCommand",
     "BillingArrangementDecision",
@@ -160,8 +180,6 @@ __all__ = [
     "ContractVersionResult",
     "ContractVersionState",
     "DurableTimerPort",
-    "OwnerEvidencePort",
-    "OwnerEvidenceVerdict",
     "EndContractVersionCommand",
     "EndContractVersionResult",
     "EndOfMonthRule",
@@ -171,7 +189,6 @@ __all__ = [
     "FakeEntitlementProjectionPublisher",
     "FakeNonCashGrantPublisher",
     "FakeRatedObligationPublisher",
-    "FIXED_RATING_POLICY_VERSION",
     "GenerateRecurringChargeCommand",
     "Interval",
     "IntervalUnit",
@@ -183,15 +200,15 @@ __all__ = [
     "OccurrenceValidityHold",
     "OccurrenceValidityOutcome",
     "OccurrenceValidityResult",
-    "OfferPriceInput",
-    "OfferPricingMode",
-    "OfferState",
     "OfferCatalogItem",
     "OfferCatalogPage",
     "OfferCatalogPrice",
+    "OfferPriceInput",
+    "OfferPricingMode",
+    "OfferState",
     "OfferVersionSnapshot",
-    "PORTED_BILLING_TREATMENT_REASONS",
-    "PORTED_REASON_OWNER",
+    "OwnerEvidencePort",
+    "OwnerEvidenceVerdict",
     "PreviewBillingArrangementCommand",
     "ProrationPolicy",
     "PublishOfferVersionCommand",
@@ -205,6 +222,7 @@ __all__ = [
     "RecordSubscriptionContractVersionCommand",
     "ResolveOccurrenceValidityCommand",
     "RevokeBillingArrangementCommand",
+    "Speeds",
     "StageResult",
     "SubscriptionConflictError",
     "SubscriptionDataError",
@@ -222,17 +240,18 @@ __all__ = [
     "cadence_of",
     "canonical_decimal",
     "canonical_instant",
+    "charging_on",
     "effective_version_at",
     "end_contract_version",
-    "entitlement_projections_for_version",
     "entitlement_projection_fingerprint",
+    "entitlement_projections_for_version",
     "generate_recurring_charge",
-    "list_effective_offers",
     "invoice_period",
     "link_platform_contract_subject",
     "link_platform_offer_subject",
     "link_tenant_contract_subject",
     "link_tenant_offer_subject",
+    "list_effective_offers",
     "module",
     "non_cash_grant_idempotency_key",
     "non_cash_grants_for_line",
@@ -256,7 +275,8 @@ __all__ = [
     "resolve_occurrence_validity",
     "revoke_billing_arrangement",
     "service_period",
+    "speeds_of",
     "unacknowledged_outputs",
-    "withdraw_offer_version",
     "versions_dir",
+    "withdraw_offer_version",
 ]

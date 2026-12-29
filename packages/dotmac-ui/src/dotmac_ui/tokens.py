@@ -467,6 +467,20 @@ def _build_tokens() -> tuple[DesignToken, ...]:
         "modal or mobile navigation layer from page content. Apply opacity "
         "at the scrim element; it is not a content surface.",
     )
+    add(
+        "surface-sidebar",
+        "surface",
+        "var(--dmui-color-semantic-neutral-900)",
+        "The dark navigation rail of a staff shell.",
+        dark="var(--dmui-color-semantic-neutral-950)",
+    )
+    add(
+        "surface-sidebar-active",
+        "surface",
+        "var(--dmui-color-semantic-neutral-800)",
+        "The current or hovered row on `surface-sidebar`.",
+        dark="var(--dmui-color-semantic-neutral-900)",
+    )
 
     # ── text ────────────────────────────────────────────────────────────────
     add(
@@ -497,6 +511,18 @@ def _build_tokens() -> tuple[DesignToken, ...]:
         "The faintest text role. It is text, so it is still held to 4.5:1 — "
         "this is the floor, not a licence to go lighter.",
         dark="var(--dmui-color-semantic-neutral-400)",
+    )
+    add(
+        "text-sidebar",
+        "text",
+        "var(--dmui-color-semantic-neutral-100)",
+        "Text on `surface-sidebar`.",
+    )
+    add(
+        "text-sidebar-muted",
+        "text",
+        "var(--dmui-color-semantic-neutral-400)",
+        "Secondary text on `surface-sidebar`.",
     )
     add(
         "text-inverted",
@@ -530,6 +556,13 @@ def _build_tokens() -> tuple[DesignToken, ...]:
         "A border that carries meaning (a control's boundary). Non-text UI "
         "component: 3:1 against its surface.",
         dark="var(--dmui-color-semantic-neutral-500)",
+    )
+    add(
+        "border-sidebar",
+        "border",
+        "var(--dmui-color-semantic-neutral-800)",
+        "A divider on `surface-sidebar`.",
+        dark="var(--dmui-color-semantic-neutral-900)",
     )
     add(
         "border-focus",

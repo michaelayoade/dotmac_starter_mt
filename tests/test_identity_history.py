@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import quoted_name
 
 from alembic.script import ScriptDirectory
+from tests.applied_revisions import recorded_and_applied
 
 
 class LockedSource:
@@ -1062,13 +1063,17 @@ def _assert_reference_catalog(case):
         if manifest.code in {"template_studio", "ticketing"}:
             schema = manifest.migration_owner().db_schema
             actual = set(sa.inspect(case.connection).get_table_names(schema=schema))
-            assert set(manifest.tables) | set(manifest.platform_tables) <= actual
-    heads = frozenset(
-        case.connection.scalars(
-            sa.text("SELECT version_num FROM public.alembic_version")
-        )
-    )
-    assert heads == reference.heads
+            # The assembly's plane selection decides what exists (ADR-0028): a
+            # module composed for one plane has none of the other's tables.
+            assert set(manifest.tables) <= namespaces.declared_tables(schema)
+            expected = namespaces.expected_tables(schema)
+            assert expected and expected <= actual
+            if not namespaces.platform_plane_installed(schema):
+                assert not set(manifest.platform_tables) & actual
+    heads, applied = recorded_and_applied(case.connection, reference.scripts)
+    # A head another revision depends on is applied but has no row of its own,
+    # so: every row is a head, and the rows reach every head.
+    assert heads <= reference.heads <= applied
     for table in history._TARGETS:
         history._relation_fact(case.connection, "public", table.name)
     column = next(

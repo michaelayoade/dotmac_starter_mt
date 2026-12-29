@@ -27,8 +27,18 @@ python-package = "dotmac_imports"
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a56"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-files = ">=0.1.0a8"
+xlrd = { version = ">=2.0.1,<2.1", optional = true }
+dotmac-ui = ">=0.1.0a10"
 sqlalchemy = "^2.0"
+# Only the link ``imports_standard_host`` needs it.
+dotmac-durable-timers = { version = ">=0.1.0a6", optional = true }
+
+[tool.poetry.extras]
+# Reading old-format (.xls) workbooks; without it they are refused.
+xls = ["xlrd"]
+imports_standard_host = ["dotmac-durable-timers"]
 
 [build-system]
 requires = ["poetry-core==2.2.1", "maturin==1.14.1"]

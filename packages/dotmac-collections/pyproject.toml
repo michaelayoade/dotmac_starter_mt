@@ -14,6 +14,15 @@ include = [
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a89"
 sqlalchemy = "^2.0"
+dotmac-billing = { version = ">=0.1.0a16", optional = true }
+dotmac-payments = { version = ">=0.1.0a1", optional = true }
+dotmac-money-flows = { version = ">=0.1.0a5", optional = true }
+
+[tool.poetry.extras]
+collections_billing = ["dotmac-billing"]
+collections_billing_customers = ["dotmac-billing"]
+collections_billing_portal = ["dotmac-money-flows", "dotmac-billing"]
+collections_payments = ["dotmac-payments"]
 
 [build-system]
 requires = ["poetry-core"]

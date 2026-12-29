@@ -1,0 +1,6 @@
+{% extends "portal_signin/_document.html" %}
+{% block content %}
+<p class="dmui-login__label">Recovery codes, shown once</p>
+<ul>{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+<p><a class="dmui-login__button" href="{{ next_url }}">Continue</a></p>
+{% endblock %}

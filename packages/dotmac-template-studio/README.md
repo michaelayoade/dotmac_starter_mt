@@ -64,6 +64,20 @@ Two rules do the work:
 Validating against the *union* of every context would pass both and reproduce the
 original bug, which is why a template names one context and is held to it.
 
+## Typed variables and brand
+
+The module that sends declares its context and may type its variables:
+
+```python
+RenderContext(name="claim", variables=("total", "due"),
+              types={"total": "decimal", "due": "date"})
+```
+
+Typed values are passed as Python values and written using the organisation's
+`display` date, time and zone settings and `group_thousands`; another type is
+refused. Untyped variables are text. An assembly with no brand source of its own
+composes `layout.configure_brand(settings_brand())`.
+
 ## Installing it in an assembly
 
 Four edits, and no more:
@@ -109,14 +123,44 @@ Do **not** import `dotmac_template_studio.models` and query it. The tables are a
 implementation detail behind `service`; reaching past it re-creates the
 parallel-writer problem the source-of-truth standard exists to prevent.
 
+## Notices
+
+```python
+CLAIM_DECIDED = NoticeType(
+    code="claims.decided",
+    label="Claim decided",
+    variables=("claim",),
+    audiences=("requester",),
+)
+module = ModuleManifest(
+    code="claims",
+    dependencies=("template_studio",),
+    contributions=(Contribution(NOTICE_POINT, CLAIM_DECIDED),),
+)
+
+raise_notice(db, tenant_id, CLAIM_DECIDED, key=f"claim:{claim.id}",
+             values={"claim": claim.number},
+             audiences={"requester": [claim.party_id]})
+```
+
+`raise_notice` works in the caller's transaction and never commits. Each message
+becomes a kernel dispatch. Sending needs, outside this module:
+
+- the outbox relay running `dotmac_kernel.delivery_relay.DispatchRelayTransport`;
+- a `DeliveryProvider` per channel, declaring the message features and headers it
+  honours (`html`, `attachments`), from the integrator's connector;
+- asynchronous receipts reported with `dotmac_kernel.delivery.record_receipt`,
+  with the dispatch id;
+- an `AttachmentResolverRegistry` entry per attachment kind, from the file owner;
+- for a channel other than email, a `NoticeChannel` that finds the address.
+
 ## Two things worth knowing if you are writing the next module
 
-1. **Its admin screens style themselves with `var(--dmui-*)` tokens, not utility
-   classes.** A consuming assembly's Tailwind build cannot see inside an
-   installed package, so any utility class used only in a module's templates is
-   purged from the compiled CSS — the screen renders unstyled in production while
-   looking fine in a dev build that scanned more. Tokens are a published
-   contract; the host's utility classes are its private build output.
+1. **Its admin screens draw with `dotmac-ui`'s shared components** (page frame,
+   record panels and facts, data table, form fields, status badge). They carry no
+   utility classes and no inline styles, because a consuming assembly's Tailwind
+   build cannot see inside an installed package. The assembly composes
+   `dotmac_ui.template_dir()` and its stylesheet.
 2. **It is held to the assembly's governance, not a weaker one.** The
    thin-wrapper, route-guard, web-import, template-convention, timestamp-filter
    and service-typing checks all walk this package. A module is the

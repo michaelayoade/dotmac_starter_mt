@@ -11,6 +11,7 @@
 
 {% block admin_content %}
 <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+    {% if counts.parties is not none %}
     <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 flex items-center gap-4">
         <div class="h-10 w-10 rounded-lg bg-primary-50 dark:bg-primary-900/20 flex items-center justify-center text-primary-600 dark:text-primary-400">
             {{ icon("user") }}
@@ -20,6 +21,8 @@
             <p class="text-sm text-slate-500 dark:text-slate-400">Parties</p>
         </div>
     </div>
+    {% endif %}
+    {% if counts.roles is not none %}
     <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 flex items-center gap-4">
         <div class="h-10 w-10 rounded-lg bg-accent-50 dark:bg-accent-900/20 flex items-center justify-center text-accent-600 dark:text-accent-400">
             {{ icon("key") }}
@@ -29,6 +32,8 @@
             <p class="text-sm text-slate-500 dark:text-slate-400">Roles</p>
         </div>
     </div>
+    {% endif %}
+    {% if counts.active_sessions is not none %}
     <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-5 flex items-center gap-4">
         <div class="h-10 w-10 rounded-lg bg-green-50 dark:bg-green-900/20 flex items-center justify-center text-green-600 dark:text-green-400">
             {{ icon("check") }}
@@ -38,6 +43,7 @@
             <p class="text-sm text-slate-500 dark:text-slate-400">Active sessions</p>
         </div>
     </div>
+    {% endif %}
 </div>
 
 <div class="mt-8 bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 p-6">

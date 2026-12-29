@@ -1,131 +1,127 @@
-"""Desired deployment intent, rollout, acknowledgement and reconciliation.
+"""Environments, servers and deployments: the one writer of `mod_deploy`.
 
-Two source modes, recorded honestly (ADR-0057 § 3):
+Receives a `Session`; only `add` and `flush` (hard rule 8). Every change writes
+a platform audit event and an outbox fact in the caller's transaction.
 
-- The **receipt half** ports the Vendor V6 admission design — the attempt/receipt
-  pair, the claim/proof separation, the stable-verdict rule — from branches that
-  were never merged and never deployed. A tested reference, not production code.
-- The **plan/rollout half** is greenfield, with the absence of any source
-  evidenced across every branch, stash, dangling object and reflog of the Vendor
-  repository plus seven other repositories.
+Two kinds of caller. An OPERATOR command carries a `command_id` and is applied
+at most once. A SERVER report carries no command id: it is identified by the
+order it answers, so a repeated report changes nothing and a contradicting one
+is refused. The adapter authenticates a report's signature (ADR-0007) and
+passes the proven `server_id` in as a value; nothing here trusts a server's own
+claim about who it is.
 
-## The three rules this module exists to hold
-
-**1. What is dispatched is a PLAN, and a plan is frozen.** A rollout names a plan
-by id; the intent handed to the Integrator carries the plan's digest. Nothing
-reads the target's *current* desired state at dispatch time — otherwise editing
-the desired state mid-rollout would silently change what is being deployed, and
-the approval would be for something else.
-
-**2. A claim is never a proof.** An observation's authoritative identity is the
-one the caller resolved from the SIGNED key (ADR-0007 § 4). What the report says
-about itself is stored beside it as evidence and is never promoted.
-
-**3. Every arrival is recorded, including the ones that fail.** An unknown key, a
-malformed envelope or a bad signature against a known key is exactly the evidence
-an operator needs. A fail-closed system that discards them silently is the worst
-of both — closed AND blind.
-
-## What this module never does
-
-- **Talk to a provider.** No SSH, Kubernetes, cloud or panel client; no webhook
-  verification; no endpoint, credential reference, transport name or retry
-  policy. It emits a provider-neutral `DeliveryIntent` and the Integrator owns
-  everything after that (ADR-0024, hard rule 28).
-- **Verify a signature.** `dotmac_kernel.licensing.verify_applied_state` owns
-  that (ADR-0007); the caller runs it and passes the result in. Re-implementing
-  it here would be a second verifier that could disagree with the first.
-- **Decide what a deployment may run.** That is `dotmac-licensing`. This module
-  records a `licence_ref` and never inspects it.
-- **Interpret a deployment spec.** `spec` is opaque. Interpreting it would make
-  this module a second authority on what a deployment IS, which belongs to the
-  product's deployment profile (ADR-0003).
-
-## Transaction authority (hard rule 8)
-
-Receives a `Session`; only `add` and `flush`. Never commits, never rolls back,
-never constructs a session.
+Locks are always taken server, then environment, then deployment.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
-import json
+import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, Final
 from uuid import UUID
 
 from dotmac_kernel.audit import write_platform_audit_event
 from dotmac_kernel.messaging import enqueue_platform_event, process_once_platform
+from dotmac_kernel.models_platform import PlatformAdmin
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from dotmac_deployment_control import facts
+from dotmac_deployment_control.images import (
+    authorized_image_set,
+    image_set_from_payload,
+    image_set_payload,
+)
 from dotmac_deployment_control.models import (
-    TERMINAL_ROLLOUT_STATUSES,
-    AttemptOutcome,
-    CredentialStatus,
-    DeploymentPlan,
+    ACTIVE_DEPLOYMENT_STATUSES,
+    Deployment,
+    DeploymentStatus,
+    DeploymentStep,
     DeploymentTarget,
-    EligibilityAtReceipt,
-    ObservationAttempt,
-    ObservationDisposition,
-    ObservationReceipt,
-    PlanStatus,
-    Rollout,
-    RolloutAttempt,
-    RolloutStatus,
-    SignatureStatus,
-    TargetCredential,
+    Operation,
+    Server,
+    ServerStatus,
+    StepState,
     TargetStatus,
 )
 from dotmac_deployment_control.ports import (
-    ApprovalEvidence,
-    ApprovalRefusedError,
-    DeliveryIntent,
+    SECOND_STEP_ACTIONS,
+    DeploymentControlError,
+    DeploymentInProgressError,
     DesiredDeployment,
     ExpectedStateError,
-    ObservationRefusedError,
-    ObservedState,
-    PlanRefusedError,
+    ReportRefusedError,
+    SecondPersonRequiredError,
+    SecondStepRequiredError,
     TransitionRefusedError,
 )
 
-#: The audit actions this module declares and writes. Four, split by SUBJECT
-#: rather than by verb: a target's own standing, a credential's standing, a plan
-#: or rollout decision, and an inbound observation. An operator reading an audit
-#: trail is asking "what changed — the fleet's intent, a deployment's identity,
-#: or what a deployment told us?", and those are genuinely different questions.
 AUDIT_ACTION_TARGET: str = "deployment.target.changed"
-AUDIT_ACTION_CREDENTIAL: str = "deployment.credential.changed"
-AUDIT_ACTION_ROLLOUT: str = "deployment.rollout.changed"
-AUDIT_ACTION_OBSERVATION: str = "deployment.observation.recorded"
-
-#: Idempotency scopes name the OPERATION, never an HTTP route (ADR-0014).
-SCOPE_REGISTER_TARGET = "deployment.register_target"
-SCOPE_SET_DESIRED = "deployment.set_desired_state"
-SCOPE_SUSPEND_TARGET = "deployment.suspend_target"
-SCOPE_DECOMMISSION_TARGET = "deployment.decommission_target"
-SCOPE_ENROL_CREDENTIAL = "deployment.enrol_credential"
-SCOPE_ACTIVATE_CREDENTIAL = "deployment.activate_credential"
-SCOPE_REVOKE_CREDENTIAL = "deployment.revoke_credential"
-SCOPE_PROPOSE_PLAN = "deployment.propose_plan"
-SCOPE_APPROVE_PLAN = "deployment.approve_plan"
-SCOPE_CANCEL_PLAN = "deployment.cancel_plan"
-SCOPE_REQUEST_ROLLOUT = "deployment.request_rollout"
-SCOPE_DISPATCH = "deployment.dispatch_attempt"
-SCOPE_SETTLE = "deployment.settle_attempt"
-SCOPE_CANCEL_ROLLOUT = "deployment.cancel_rollout"
-SCOPE_OBSERVE = "deployment.record_observation"
+AUDIT_ACTION_SERVER: str = "deployment.server.changed"
+AUDIT_ACTION_DEPLOYMENT: str = "deployment.deployment.changed"
 
 _ENTITY_TARGET = "deployment_target"
-_ENTITY_CREDENTIAL = "target_credential"
-_ENTITY_PLAN = "deployment_plan"
-_ENTITY_ROLLOUT = "rollout"
-_ENTITY_OBSERVATION = "deployment_observation"
+_ENTITY_SERVER = "deployment_server"
+_ENTITY_DEPLOYMENT = "deployment"
+
+#: How long a server has to take an order up, and how long a successful prepare
+#: stays good. Both are defaults an assembly overrides from its own settings.
+DEFAULT_ORDER_LIFETIME: Final[timedelta] = timedelta(minutes=15)
+DEFAULT_PREPARE_VALIDITY: Final[timedelta] = timedelta(hours=24)
+
+_IMAGE = re.compile(r"\A[a-z0-9][a-z0-9._:/-]*@sha256:[0-9a-f]{64}\Z")
+_CODE = re.compile(r"\A[a-z][a-z0-9_.-]{0,59}\Z")
+_BACKUP_REF = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}\Z")
+_SERVER_NAME = re.compile(r"\A[a-z0-9][a-z0-9.-]{0,119}\Z")
+#: What a server calls an environment; the same rule in engine and agent.
+_ENVIRONMENT_NAME = re.compile(r"\A[a-z][a-z0-9-]{0,31}\Z")
+_VALUE_NAME = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]{0,127}\Z")
+_COMMIT = re.compile(r"\A[0-9a-f]{40}\Z")
+_PREPARE_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+_AGENT_VERSION = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.+_-]{0,59}\Z")
+
+_DATABASE_STATES: Final[tuple[str, ...]] = ("unchanged", "changed", "cannot_tell")
+_MOST_CONFIRM_MINUTES: Final = 1440
+
+_RESULTS: Final[frozenset[str]] = frozenset(
+    {
+        DeploymentStatus.SUCCEEDED.value,
+        DeploymentStatus.FAILED_UNCHANGED.value,
+        DeploymentStatus.WENT_BACK.value,
+        DeploymentStatus.NEEDS_CHOICE.value,
+        DeploymentStatus.ABANDONED.value,
+        DeploymentStatus.REFUSED.value,
+    }
+)
+#: Orders that put an image in place.
+_DEPLOYS: Final[tuple[str, ...]] = (
+    Operation.DEPLOY.value,
+    Operation.TRY_AGAIN.value,
+)
+_CHANGES_IMAGE: Final[tuple[str, ...]] = (
+    *_DEPLOYS,
+    Operation.GO_BACK.value,
+    Operation.RESTORE.value,
+)
+#: Proposed with no image and no commit.
+_NO_IMAGE: Final[tuple[str, ...]] = (
+    Operation.REPORT.value,
+    Operation.BACK_UP.value,
+    Operation.REHEARSE_BACKUP.value,
+)
+#: These never change a database.
+_DATABASE_KEPT: Final[tuple[str, ...]] = (
+    *_NO_IMAGE,
+    Operation.PREPARE.value,
+    Operation.CONFIRM.value,
+    Operation.UPDATE_AGENT.value,
+)
 
 
 # ── Commands ────────────────────────────────────────────────────────────────
@@ -143,8 +139,6 @@ class RegisterTargetCommand:
 
 @dataclass(frozen=True, slots=True)
 class SetDesiredStateCommand:
-    """Declare what a target should converge on. Bumps `desired_revision`."""
-
     command_id: str
     target_id: UUID
     desired: DesiredDeployment
@@ -156,196 +150,265 @@ class SetDesiredStateCommand:
 class TargetTransitionCommand:
     command_id: str
     target_id: UUID
-    reason: str | None = None
     expected_status: str | None = None
     expected_version: int | None = None
+    reason: str | None = None
     actor_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class EnrolCredentialCommand:
-    """Register a target's own PUBLIC verification key.
-
-    `public_key_fingerprint` is supplied by the caller because computing it means
-    decoding base64, and the caller has already done that to validate the key.
-    The module checks that it is present and unique; it never holds private
-    material and never generates a key.
-    """
+class SetEnvironmentRulesCommand:
+    """The two choices of an environment."""
 
     command_id: str
     target_id: UUID
-    key_id: str
-    public_key_b64: str
-    public_key_fingerprint: str
-    enrollment_authority: str
+    second_person: bool
+    confirm_minutes: int
+    expected_version: int
     actor_ref: str | None = None
+    second_step_done: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class CredentialTransitionCommand:
+class RegisterServerCommand:
     command_id: str
-    credential_id: UUID
-    reason: str | None = None
-    at: datetime | None = None
+    name: str
+    actor_ref: str | None = None
+    second_step_done: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmServerCommand:
+    """A person compared the short number and accepted the agent's key."""
+
+    command_id: str
+    server_id: UUID
+    public_key: str
+    expected_version: int
+    actor_ref: str | None = None
+    second_step_done: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RemoveServerCommand:
+    command_id: str
+    server_id: UUID
+    expected_version: int
+    reason: str
+    actor_ref: str | None = None
+    second_step_done: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AssignServerCommand:
+    command_id: str
+    target_id: UUID
+    server_id: UUID
+    expected_version: int
+    actor_ref: str | None = None
+    second_step_done: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ProposeDeploymentCommand:
+    command_id: str
+    target_id: UUID
+    operation: str
+    image: str | None = None
+    actor_ref: str | None = None
+    #: The commit the image is built from; prepare and deploy only.
+    source_commit: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GoBackCommand:
+    command_id: str
+    target_id: UUID
     actor_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class ProposePlanCommand:
-    """Freeze the target's CURRENT desired state into an immutable plan."""
+class RestoreCommand:
+    """Restore the backup a deploy took. Work since then is lost, so the person
+    types the environment's name."""
+
+    command_id: str
+    deployment_id: UUID
+    confirm_environment: str
+    actor_ref: str | None = None
+    #: Why the newer work is given up; required, and kept in the audit.
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentCommand:
+    command_id: str
+    deployment_id: UUID
+    expected_version: int
+    actor_ref: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class StartDeploymentCommand:
+    command_id: str
+    deployment_id: UUID
+    expected_version: int
+    actor_ref: str | None = None
+    second_step_done: bool = False
+    order_lifetime: timedelta = DEFAULT_ORDER_LIFETIME
+    prepare_validity: timedelta = DEFAULT_PREPARE_VALIDITY
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmDeploymentCommand:
+    """A person says the newest deploy works."""
 
     command_id: str
     target_id: UUID
-    requires_approval: bool = True
-    approval_policy_code: str | None = None
-    approval_policy_version: int | None = None
     actor_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class ApprovePlanCommand:
+class UpdateAgentCommand:
     command_id: str
-    plan_id: UUID
-    evidence: ApprovalEvidence
-    expected_version: int | None = None
+    server_id: UUID
+    image: str
+    source_commit: str
     actor_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class RequestRolloutCommand:
-    """Decide to converge a target on an APPROVED (or approval-exempt) plan."""
+class TryAgainCommand:
+    """Try a closed deploy again that stopped and asks for a choice."""
 
     command_id: str
-    rollout_ref: str
-    plan_id: UUID
-    reason: str | None = None
+    target_id: UUID
     actor_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class SettleAttemptCommand:
-    """Record what an attempt turned into.
-
-    `outcome` drives the rollout's own status: a succeeded attempt succeeds the
-    rollout, a failed or timed-out one leaves the rollout open for a retry until
-    an operator moves it to manual repair. The rollout is deliberately NOT failed
-    by one attempt — that would make a transient transport error look like a
-    deployment decision.
-    """
+class AbandonCommand:
+    """Give up on a running order whose server will not report its end."""
 
     command_id: str
-    rollout_id: UUID
-    attempt_no: int
-    outcome: str
-    integrator_ref: str | None = None
-    error_code: str | None = None
-    detail: str | None = None
-    settled_at: datetime | None = None
+    deployment_id: UUID
+    expected_version: int
+    reason: str
     actor_ref: str | None = None
+    second_step_done: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class RolloutTransitionCommand:
-    command_id: str
-    rollout_id: UUID
-    reason: str | None = None
-    expected_status: str | None = None
-    expected_version: int | None = None
-    actor_ref: str | None = None
+class StepReport:
+    #: Proven by the adapter from the report's signature.
+    server_id: UUID
+    order_number: int
+    step: str
+    state: str
+    time: datetime
 
 
 @dataclass(frozen=True, slots=True)
-class RecordObservationCommand:
-    """Admit (or refuse, and record) one inbound observation."""
+class FinishReport:
+    server_id: UUID
+    order_number: int
+    result: str
+    database_changed: bool = False
+    #: What runs when the order ends, open or closed. Required unless the order
+    #: was refused or abandoned.
+    running_image: str | None = None
+    #: Why, for a refused order only.
+    code: str | None = None
+    backup_ref: str | None = None
+    backup_time: datetime | None = None
+    reopened_at: datetime | None = None
+    prepare_id: str | None = None
+    closes_app: bool | None = None
+    measured: Mapping[str, float] | None = None
+    free_space: int | None = None
+    #: `unchanged`, `changed` or `cannot_tell`; empty follows `database_changed`.
+    database: str = ""
+    #: The time of the backup a restore would use.
+    restore_loses_work_since: datetime | None = None
+    #: A successful deploy the server still waits to have confirmed.
+    confirm_by: datetime | None = None
 
-    command_id: str
-    observed: ObservedState
-    received_at: datetime
-    actor_ref: str | None = None
-
-
-# ── Digests ─────────────────────────────────────────────────────────────────
-
-
-def plan_snapshot(target: DeploymentTarget) -> dict[str, Any]:
-    """The canonical frozen snapshot of a target's desired state.
-
-    Deterministic by construction: `json.dumps(sort_keys=True)` at digest time,
-    and every value here is either a scalar or the caller's own spec mapping. A
-    digest over a dict whose iteration order is insertion order would change when
-    the same plan was rebuilt in a different order, silently invalidating an
-    approval nobody changed.
-    """
-    return {
-        "target_ref": target.target_ref,
-        "product_code": target.product_code,
-        "environment": target.environment,
-        "release_ref": target.desired_release_ref,
-        "licence_ref": target.licence_ref,
-        "brand_profile_ref": target.brand_profile_ref,
-        "desired_revision": target.desired_revision,
-        "spec": dict(target.desired_spec or {}),
-    }
+    @property
+    def database_state(self) -> str:
+        return self.database or ("changed" if self.database_changed else "unchanged")
 
 
-def snapshot_digest(snapshot: Mapping[str, Any]) -> str:
-    """SHA-256 over the canonical JSON encoding of a plan snapshot."""
-    canonical = json.dumps(snapshot, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+@dataclass(frozen=True, slots=True)
+class ContactReport:
+    server_id: UUID
+    agent_version: str
+    free_disk: int
+    free_memory: int
+    #: Environment name to the image running there.
+    running: Mapping[str, str]
+    #: Environment name to its backup check's result, where the server has one.
+    backups: Mapping[str, Any] | None = None
 
 
-def spec_digest(spec: Mapping[str, Any]) -> str:
-    """SHA-256 over a deployment spec alone.
-
-    Separate from `snapshot_digest` because a target reports what it is RUNNING,
-    not which plan produced it — it has no way to know the plan's identity. So
-    the comparable value on both sides is the spec's own digest.
-    """
-    canonical = json.dumps(dict(spec), sort_keys=True, separators=(",", ":"))
-    return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
+# ── Helpers ─────────────────────────────────────────────────────────────────
 
 
-# ── Internals ───────────────────────────────────────────────────────────────
+def _control_now() -> datetime:
+    return datetime.now(UTC)
 
 
-def _load_target(session: Session, target_id: UUID) -> DeploymentTarget:
-    row = session.get(DeploymentTarget, target_id)
-    if row is None:
-        raise TransitionRefusedError(f"deployment target {target_id} not found")
-    return row
+def _as_utc(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def _load_plan(session: Session, plan_id: UUID) -> DeploymentPlan:
-    row = session.get(DeploymentPlan, plan_id)
-    if row is None:
-        raise TransitionRefusedError(f"deployment plan {plan_id} not found")
-    return row
+def _require_match(pattern: re.Pattern[str], value: str, what: str) -> str:
+    if not pattern.fullmatch(value):
+        raise DeploymentControlError(f"{what} is not in the accepted form")
+    return value
 
 
-def _load_rollout(session: Session, rollout_id: UUID) -> Rollout:
-    row = session.get(Rollout, rollout_id)
-    if row is None:
-        raise TransitionRefusedError(f"rollout {rollout_id} not found")
-    return row
+def _require_image(value: str | None) -> str:
+    if value is None or len(value) > 500 or not _IMAGE.fullmatch(value):
+        raise DeploymentControlError(
+            "an image is `repository@sha256:<64 lowercase hex>`; a tag is not "
+            "an identity"
+        )
+    return value
 
 
-def _require_expected(
-    subject_ref: str,
-    *,
-    status: str,
-    version: int,
-    expected_status: str | None,
-    expected_version: int | None,
-) -> None:
-    status_ok = expected_status is None or status == expected_status
-    version_ok = expected_version is None or version == expected_version
-    if not (status_ok and version_ok):
-        raise ExpectedStateError(
-            subject_ref,
-            expected_status=expected_status,
-            actual_status=status,
-            expected_version=expected_version,
-            actual_version=version,
+def _require_actor(actor_ref: str | None, what: str) -> None:
+    if actor_ref is None or not actor_ref.strip():
+        raise DeploymentControlError(f"{what} names the person who did it")
+
+
+def _require_second_step(action: str, done: bool) -> None:
+    if done is not True:
+        raise SecondStepRequiredError(
+            f"{action!r} needs the second sign-in step, and the caller did not "
+            "say it was done"
+        )
+
+
+def _require_values(values: Mapping[str, Any]) -> None:
+    """Values are named texts of one line. Which names a server accepts, and
+    that none is a secret, is the image's and the server's to say."""
+    for name, value in values.items():
+        if not isinstance(name, str) or not _VALUE_NAME.fullmatch(name):
+            raise DeploymentControlError("a value has a plain name")
+        if not isinstance(value, str) or any(
+            unicodedata.category(c)[0] == "C" or c in "\u2028\u2029" for c in value
+        ):
+            raise DeploymentControlError(
+                f"value {name!r} must be a text without line breaks or control "
+                "characters"
+            )
+
+
+def _require_environment_name(target: DeploymentTarget) -> None:
+    if not _ENVIRONMENT_NAME.fullmatch(target.target_ref):
+        raise TransitionRefusedError(
+            f"target {target.target_ref!r} cannot be named in an order: 1 to 32 "
+            "small letters, digits and hyphens, starting with a letter"
         )
 
 
@@ -359,17 +422,7 @@ def _audit_and_emit(
     actor_ref: str | None,
     details: Mapping[str, Any],
 ) -> None:
-    """The atomic consequence: a platform audit record AND an outbox fact.
-
-    Both in the caller's transaction, or neither. A state change without the fact
-    leaves the Integrator permanently unaware of an intent; a fact without the
-    audit leaves an operator unable to say who caused it.
-
-    `actor_ref` is a string and the kernel wants a `UUID | None`. It is parsed
-    rather than cast: an actor reference that is not a platform admin id is
-    recorded in the details and the audit actor is left null, which is honest
-    about who the kernel's audit trail can attribute to.
-    """
+    """A platform audit record AND an outbox fact, in the caller's transaction."""
     actor_admin_id: UUID | None = None
     payload = dict(details)
     if actor_ref:
@@ -393,6 +446,104 @@ def _audit_and_emit(
     )
 
 
+def _lock_target(db: Session, target_id: UUID) -> DeploymentTarget:
+    row = db.execute(
+        select(DeploymentTarget)
+        .where(DeploymentTarget.id == target_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if row is None:
+        raise TransitionRefusedError(f"deployment target {target_id} not found")
+    return row
+
+
+def _lock_server(db: Session, server_id: UUID) -> Server:
+    row = db.execute(
+        select(Server)
+        .where(Server.id == server_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if row is None:
+        raise TransitionRefusedError(f"server {server_id} not found")
+    return row
+
+
+def _lock_deployment(db: Session, deployment_id: UUID) -> Deployment:
+    row = db.execute(
+        select(Deployment)
+        .where(Deployment.id == deployment_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if row is None:
+        raise TransitionRefusedError(f"deployment {deployment_id} not found")
+    return row
+
+
+def _require_version(
+    subject: str, *, status: str, version: int, expected: int | None
+) -> None:
+    if expected is not None and version != expected:
+        raise ExpectedStateError(
+            subject,
+            expected_status=None,
+            actual_status=status,
+            expected_version=expected,
+            actual_version=version,
+        )
+
+
+def _require_active_server(server: Server) -> None:
+    if server.status != ServerStatus.ACTIVE.value:
+        raise TransitionRefusedError(
+            f"server {server.name!r} is {server.status!r}; only an active "
+            "server takes orders"
+        )
+
+
+def _active_deployment(db: Session, target_id: UUID) -> Deployment | None:
+    return db.execute(
+        select(Deployment).where(
+            Deployment.target_id == target_id,
+            Deployment.status.in_(ACTIVE_DEPLOYMENT_STATUSES),
+        )
+    ).scalar_one_or_none()
+
+
+def _history_rows(db: Session, target_id: UUID, server_id: UUID) -> list[Deployment]:
+    """Ordered deployments of an environment on a server, newest first."""
+    return list(
+        db.execute(
+            select(Deployment)
+            .where(
+                Deployment.target_id == target_id,
+                Deployment.server_id == server_id,
+                Deployment.order_number.is_not(None),
+            )
+            .order_by(Deployment.ordered_at.desc(), Deployment.order_number.desc())
+        ).scalars()
+    )
+
+
+def running_image(db: Session, target_id: UUID) -> str | None:
+    """What the environment's current server last said it is on, or `None`."""
+    target = db.get(DeploymentTarget, target_id)
+    if target is None or target.server_id is None:
+        return None
+    for row in _history_rows(db, target_id, target.server_id):
+        if row.finished_at is None:
+            continue
+        # An order that asks for a choice may leave the app closed.
+        if row.running_image is not None or row.status == DeploymentStatus.NEEDS_CHOICE:
+            return row.running_image
+    return None
+
+
+# ── Views ───────────────────────────────────────────────────────────────────
+
+
 def _target_view(row: DeploymentTarget) -> facts.TargetView:
     return facts.TargetView(
         id=row.id,
@@ -402,68 +553,398 @@ def _target_view(row: DeploymentTarget) -> facts.TargetView:
         environment=row.environment,
         status=row.status,
         record_version=row.record_version,
+        server_id=row.server_id,
         desired_release_ref=row.desired_release_ref,
         desired_revision=row.desired_revision,
         licence_ref=row.licence_ref,
         brand_profile_ref=row.brand_profile_ref,
-        observed_release_ref=row.observed_release_ref,
-        observed_spec_digest=row.observed_spec_digest,
-        observed_revision=row.observed_revision,
-        last_observed_at=row.last_observed_at,
         desired_spec=dict(row.desired_spec or {}),
-    )
-
-
-def _plan_view(row: DeploymentPlan) -> facts.PlanView:
-    return facts.PlanView(
-        id=row.id,
-        target_id=row.target_id,
-        sequence=row.sequence,
-        status=row.status,
-        desired_revision=row.desired_revision,
-        record_version=row.record_version,
-        plan_digest=row.plan_digest,
-        requires_approval=row.requires_approval,
-        approval_policy_code=row.approval_policy_code,
-        approval_policy_version=row.approval_policy_version,
-        approval_decision_ref=row.approval_decision_ref,
-        approved_at=row.approved_at,
-        superseded_by_id=row.superseded_by_id,
-        snapshot=dict(row.snapshot or {}),
-    )
-
-
-def _rollout_view(row: Rollout) -> facts.RolloutView:
-    return facts.RolloutView(
-        id=row.id,
-        rollout_ref=row.rollout_ref,
-        target_id=row.target_id,
-        plan_id=row.plan_id,
-        status=row.status,
-        record_version=row.record_version,
-        reason=row.reason,
-        completed_at=row.completed_at,
-        attempts=tuple(
-            facts.AttemptView(
-                attempt_no=attempt.attempt_no,
-                outcome=attempt.outcome,
-                integrator_ref=attempt.integrator_ref,
-                error_code=attempt.error_code,
-                detail=attempt.detail,
-                dispatched_at=attempt.dispatched_at,
-                settled_at=attempt.settled_at,
-            )
-            for attempt in row.attempts
+        desired_images=image_set_from_payload(
+            row.desired_images, where=f"target {row.id} desired images"
         ),
+        second_person=row.second_person,
+        confirm_minutes=row.confirm_minutes,
     )
 
 
-# ── Targets ─────────────────────────────────────────────────────────────────
+def _server_view(row: Server) -> facts.ServerView:
+    return facts.ServerView(
+        id=row.id,
+        name=row.name,
+        status=row.status,
+        record_version=row.record_version,
+        last_order_number=row.last_order_number,
+        public_key=row.public_key,
+        key_fingerprint=row.key_fingerprint,
+        last_contact_at=row.last_contact_at,
+        agent_version=row.agent_version,
+        free_disk_bytes=row.free_disk_bytes,
+        free_memory_bytes=row.free_memory_bytes,
+        running_images=row.running_images,
+        backup_state=row.backup_state,
+        backup_reported_at=row.backup_reported_at,
+    )
+
+
+def _deployment_view(
+    row: Deployment, steps: tuple[facts.StepView, ...] = ()
+) -> facts.DeploymentView:
+    return facts.DeploymentView(
+        id=row.id,
+        target_id=row.target_id,
+        server_id=row.server_id,
+        operation=row.operation,
+        status=row.status,
+        record_version=row.record_version,
+        order_number=row.order_number,
+        image=row.image,
+        expected_running_image=row.expected_running_image,
+        desired_revision=row.desired_revision,
+        source_deployment_id=row.source_deployment_id,
+        closes_app=row.closes_app,
+        source_commit=row.source_commit,
+        prepare_id=row.prepare_id,
+        database_changed=row.database_changed,
+        backup_ref=row.backup_ref,
+        backup_at=row.backup_at,
+        reopened_at=row.reopened_at,
+        measured=row.measured,
+        free_bytes=row.free_bytes,
+        running_image=row.running_image,
+        result_code=row.result_code,
+        requested_by=row.requested_by,
+        ordered_by=row.ordered_by,
+        ordered_at=row.ordered_at,
+        not_after=row.not_after,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        steps=steps,
+        sent_at=row.sent_at,
+        database_state=row.database_state,
+        restore_loses_work_since=row.restore_loses_work_since,
+        confirm_seconds=row.confirm_seconds,
+        confirm_by=row.confirm_by,
+        confirmed_at=row.confirmed_at,
+        signed_at=row.signed_at,
+    )
+
+
+def _steps(db: Session, deployment_id: UUID) -> tuple[facts.StepView, ...]:
+    return tuple(
+        facts.StepView(name=row.name, state=row.state, reported_at=row.reported_at)
+        for row in db.execute(
+            select(DeploymentStep)
+            .where(DeploymentStep.deployment_id == deployment_id)
+            .order_by(DeploymentStep.reported_at, DeploymentStep.created_at)
+        ).scalars()
+    )
+
+
+def get_target(db: Session, target_id: UUID) -> facts.TargetView | None:
+    row = db.get(DeploymentTarget, target_id)
+    return None if row is None else _target_view(row)
+
+
+def list_targets(
+    db: Session, filter: facts.TargetFilter | None = None
+) -> facts.TargetPage:
+    """One page of environments, ordered by `target_ref`."""
+    criteria = filter if filter is not None else facts.TargetFilter()
+    conditions = []
+    if criteria.product_code is not None:
+        conditions.append(DeploymentTarget.product_code == criteria.product_code)
+    if criteria.environment is not None:
+        conditions.append(DeploymentTarget.environment == criteria.environment)
+    if criteria.status is not None:
+        conditions.append(DeploymentTarget.status == criteria.status)
+    total = db.execute(
+        select(func.count()).select_from(DeploymentTarget).where(*conditions)
+    ).scalar_one()
+    rows = db.execute(
+        select(DeploymentTarget)
+        .where(*conditions)
+        .order_by(DeploymentTarget.target_ref)
+        .offset((criteria.page - 1) * criteria.page_size)
+        .limit(criteria.page_size)
+    ).scalars()
+    return facts.TargetPage(
+        targets=tuple(_target_view(row) for row in rows),
+        total=int(total),
+        page=criteria.page,
+        page_size=criteria.page_size,
+    )
+
+
+def get_server(db: Session, server_id: UUID) -> facts.ServerView | None:
+    row = db.get(Server, server_id)
+    return None if row is None else _server_view(row)
+
+
+def list_servers(db: Session) -> tuple[facts.ServerView, ...]:
+    return tuple(
+        _server_view(row)
+        for row in db.execute(select(Server).order_by(Server.name)).scalars()
+    )
+
+
+def get_deployment(db: Session, deployment_id: UUID) -> facts.DeploymentView | None:
+    row = db.get(Deployment, deployment_id)
+    return None if row is None else _deployment_view(row, _steps(db, row.id))
+
+
+def history(
+    db: Session, target_id: UUID, *, limit: int = 50
+) -> tuple[facts.DeploymentView, ...]:
+    """An environment's deployments with their steps, newest first."""
+    rows = db.execute(
+        select(Deployment)
+        .where(Deployment.target_id == target_id)
+        .order_by(
+            func.coalesce(Deployment.ordered_at, Deployment.created_at).desc(),
+            Deployment.order_number.desc(),
+        )
+        .limit(max(1, min(limit, 200)))
+    ).scalars()
+    return tuple(_deployment_view(row, _steps(db, row.id)) for row in rows)
+
+
+def _order(db: Session, row: Deployment) -> facts.DeploymentOrderV1:
+    target = None if row.target_id is None else db.get(DeploymentTarget, row.target_id)
+    assert row.order_number is not None
+    assert row.ordered_at is not None and row.not_after is not None
+    operation = row.operation
+    deploys = operation in _DEPLOYS
+    puts_values = deploys or operation == Operation.PREPARE
+    puts_image = puts_values or operation == Operation.UPDATE_AGENT
+    return facts.DeploymentOrderV1(
+        server_id=row.server_id,
+        order_number=row.order_number,
+        deployment_id=None if target is None else row.id,
+        environment="" if target is None else target.target_ref,
+        operation=operation,
+        # Going back and restoring name no image: the server returns to what it
+        # recorded.
+        image=row.image if puts_image else None,
+        source_commit=row.source_commit if puts_image else None,
+        expected_running_image=row.expected_running_image,
+        desired_revision=row.desired_revision,
+        values=dict(row.desired_spec) if puts_values else {},
+        prepare_id=row.prepare_id if deploys else None,
+        closes_app=row.closes_app if deploys else None,
+        backup_ref=row.backup_ref if operation == Operation.RESTORE else None,
+        confirm_seconds=(row.confirm_seconds or 0) if deploys else None,
+        issued_at=_as_utc(row.ordered_at),
+        not_after=_as_utc(row.not_after),
+    )
+
+
+def pending_orders(db: Session, server_id: UUID) -> tuple[facts.DeploymentOrderV1, ...]:
+    """Hand out the orders a server may still take up, lowest number first.
+    What has been handed out can no longer be withdrawn."""
+    server = db.get(Server, server_id)
+    if server is None or server.status != ServerStatus.ACTIVE.value:
+        return ()
+    now = _control_now()
+    rows = db.execute(
+        select(Deployment)
+        .where(
+            Deployment.server_id == server_id,
+            Deployment.status == DeploymentStatus.ORDERED.value,
+        )
+        .order_by(Deployment.order_number)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalars()
+    open_rows = [
+        row
+        for row in rows
+        if row.not_after is not None and _as_utc(row.not_after) > now
+    ]
+    for row in open_rows:
+        row.sent_at = row.sent_at or now
+    db.flush()
+    return tuple(_order(db, row) for row in open_rows)
+
+
+# ── Signing ─────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovedOrder:
+    id: UUID
+    order: facts.DeploymentOrderV1
+    requested_by: str | None
+    ordered_by: str | None
+    second_person: bool
+
+
+def unsigned_orders(db: Session) -> tuple[ApprovedOrder, ...]:
+    """Approved, still open and not signed, oldest number first; locked."""
+    now = _control_now()
+    rows = db.execute(
+        select(Deployment)
+        .where(
+            Deployment.status == DeploymentStatus.ORDERED.value,
+            Deployment.signature.is_(None),
+        )
+        .order_by(Deployment.order_number)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalars()
+    found = []
+    for row in rows:
+        if row.not_after is None or _as_utc(row.not_after) <= now:
+            continue
+        target = (
+            None if row.target_id is None else db.get(DeploymentTarget, row.target_id)
+        )
+        found.append(
+            ApprovedOrder(
+                row.id,
+                _order(db, row),
+                row.requested_by,
+                row.ordered_by,
+                bool(target and target.second_person),
+            )
+        )
+    return tuple(found)
+
+
+def signed_since(db: Session, moment: datetime) -> int:
+    return int(
+        db.execute(
+            select(func.count())
+            .select_from(Deployment)
+            .where(Deployment.signed_at >= moment)
+        ).scalar_one()
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SignedSummary:
+    """What operators are told about one signed order. Value names, no values."""
+
+    id: UUID
+    order_number: int
+    operation: str
+    target: str
+    from_image: str | None
+    to_image: str | None
+    value_names: tuple[str, ...]
+    asked_by: str
+    approved_by: str
+
+    def text(self) -> str:
+        lines = [f"{self.operation} on {self.target}, order {self.order_number}"]
+        if self.to_image:
+            lines.append(f"version: {self.from_image or 'not known'}")
+            lines.append(f"becomes: {self.to_image}")
+        if self.value_names:
+            lines.append("values: " + ", ".join(self.value_names))
+        lines.append(f"asked by {self.asked_by}, approved by {self.approved_by}")
+        return "\n".join(lines)
+
+
+def _operator(db: Session, ref: str | None) -> str:
+    try:
+        admin = db.get(PlatformAdmin, UUID((ref or "").rsplit(":", 1)[-1]))
+    except ValueError:
+        admin = None
+    return admin.email if admin else (ref or "nobody")
+
+
+def signed_summaries(db: Session, since: datetime) -> tuple[SignedSummary, ...]:
+    rows = db.execute(
+        select(Deployment)
+        .where(Deployment.signed_at >= since)
+        .order_by(Deployment.signed_at)
+    ).scalars()
+    found = []
+    for row in rows:
+        order = _order(db, row)
+        server = db.get(Server, row.server_id)
+        name = "" if server is None else server.name
+        found.append(
+            SignedSummary(
+                row.id,
+                order.order_number,
+                order.operation,
+                f"{order.environment} on {name}" if order.environment else name,
+                order.expected_running_image,
+                order.image,
+                tuple(sorted(order.values)),
+                _operator(db, row.requested_by),
+                _operator(db, row.ordered_by),
+            )
+        )
+    return tuple(found)
+
+
+def record_signature(
+    db: Session, deployment_id: UUID, payload: str, signature: str
+) -> None:
+    row = _lock_deployment(db, deployment_id)
+    if row.status != DeploymentStatus.ORDERED or row.signature is not None:
+        raise TransitionRefusedError("only an unsigned open order is signed")
+    row.signed_payload, row.signature = payload, signature
+    row.signed_at = _control_now()
+    db.flush()
+    # Audit only: the order was already announced when it was approved.
+    write_platform_audit_event(
+        db,
+        actor_admin_id=None,
+        action=AUDIT_ACTION_DEPLOYMENT,
+        entity_type=_ENTITY_DEPLOYMENT,
+        entity_id=str(row.id),
+        details={"actor_ref": "signer", "signed_order_number": row.order_number},
+    )
+
+
+def refuse_unsigned(db: Session, deployment_id: UUID, reason: str) -> None:
+    """An approval the signer does not accept ends the order."""
+    _close(
+        db,
+        _lock_deployment(db, deployment_id),
+        DeploymentStatus.CANCELLED,
+        event_type=facts.DEPLOYMENT_CANCELLED_V1,
+        actor_ref="signer",
+        reason=f"not signed: {reason}",
+    )
+
+
+def signed_envelopes(db: Session, server_id: UUID) -> tuple[dict[str, str], ...]:
+    """What a server is handed: only what the signer signed."""
+    server = db.get(Server, server_id)
+    if server is None or server.status != ServerStatus.ACTIVE.value:
+        return ()
+    now = _control_now()
+    rows = db.execute(
+        select(Deployment)
+        .where(
+            Deployment.server_id == server_id,
+            Deployment.status == DeploymentStatus.ORDERED.value,
+            Deployment.signature.is_not(None),
+        )
+        .order_by(Deployment.order_number)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalars()
+    found = []
+    for row in rows:
+        if row.not_after is None or _as_utc(row.not_after) <= now:
+            continue
+        row.sent_at = row.sent_at or now
+        found.append(
+            {"payload": row.signed_payload or "", "signature": row.signature or ""}
+        )
+    db.flush()
+    return tuple(found)
+
+
+# ── Environments ────────────────────────────────────────────────────────────
 
 
 def register_target(db: Session, command: RegisterTargetCommand) -> facts.TargetView:
-    """Record a deployment this control plane is responsible for."""
-
     def handler(session: Session) -> Mapping[str, object]:
         existing = session.execute(
             select(DeploymentTarget).where(
@@ -502,39 +983,39 @@ def register_target(db: Session, command: RegisterTargetCommand) -> facts.Target
     outcome = process_once_platform(
         db,
         command_id=command.command_id,
-        command_type=SCOPE_REGISTER_TARGET,
+        command_type="deployment.register_target",
         handler=handler,
     )
-    return _target_view(_load_target(db, UUID(str(outcome.result["id"]))))
+    row = db.get(DeploymentTarget, UUID(str(outcome.result["id"])))
+    assert row is not None
+    return _target_view(row)
 
 
 def set_desired_state(db: Session, command: SetDesiredStateCommand) -> facts.TargetView:
-    """Declare what a target should converge on, bumping `desired_revision`.
-
-    Bumping unconditionally — even when the values happen to match — is
-    deliberate. The revision records that a DECISION was taken, and an operator
-    re-declaring the same state after an incident wants a plan they can approve,
-    not a silent no-op that leaves the fleet exactly as it was.
-    """
+    """Declare what an environment should converge on. The revision always
+    rises: a proposal made before this is stale."""
 
     def handler(session: Session) -> Mapping[str, object]:
-        row = _load_target(session, command.target_id)
-        _require_expected(
+        row = _lock_target(session, command.target_id)
+        _require_version(
             row.target_ref,
             status=row.status,
             version=row.record_version,
-            expected_status=None,
-            expected_version=command.expected_version,
+            expected=command.expected_version,
         )
         if row.status == TargetStatus.DECOMMISSIONED.value:
-            raise TransitionRefusedError(
-                f"target {row.target_ref} is decommissioned; a desired state for "
-                "a retired deployment would be an intent nothing can converge on"
-            )
+            raise TransitionRefusedError(f"target {row.target_ref} is decommissioned")
+        _require_values(command.desired.spec)
         row.desired_release_ref = command.desired.release_ref
         row.desired_spec = dict(command.desired.spec)
         row.licence_ref = command.desired.licence_ref
         row.brand_profile_ref = command.desired.brand_profile_ref
+        row.desired_images = image_set_payload(
+            authorized_image_set(
+                command.desired.images,
+                where=f"desired state for target {row.target_ref}",
+            )
+        )
         row.desired_revision += 1
         if row.status == TargetStatus.REGISTERED.value:
             row.status = TargetStatus.ACTIVE.value
@@ -553,6 +1034,9 @@ def set_desired_state(db: Session, command: SetDesiredStateCommand) -> facts.Tar
                 "licence_ref": row.licence_ref,
                 "brand_profile_ref": row.brand_profile_ref,
                 "desired_revision": row.desired_revision,
+                "authorized_image_count": (
+                    None if row.desired_images is None else len(row.desired_images)
+                ),
             },
         )
         return {"id": str(row.id)}
@@ -560,34 +1044,44 @@ def set_desired_state(db: Session, command: SetDesiredStateCommand) -> facts.Tar
     process_once_platform(
         db,
         command_id=command.command_id,
-        command_type=SCOPE_SET_DESIRED,
+        command_type="deployment.set_desired_state",
         handler=handler,
     )
-    return _target_view(_load_target(db, command.target_id))
+    row = db.get(DeploymentTarget, command.target_id)
+    assert row is not None
+    return _target_view(row)
 
 
 def suspend_target(db: Session, command: TargetTransitionCommand) -> facts.TargetView:
-    """Exclude a target from rollouts without forgetting it."""
     return _target_transition(
         db,
         command,
-        scope=SCOPE_SUSPEND_TARGET,
+        scope="deployment.suspend_target",
         allowed=frozenset({TargetStatus.ACTIVE.value}),
         to=TargetStatus.SUSPENDED,
         event_type=facts.TARGET_SUSPENDED_V1,
     )
 
 
-def decommission_target(
-    db: Session, command: TargetTransitionCommand
-) -> facts.TargetView:
-    """Retire a target. Terminal, and it keeps every plan, rollout and
-    observation it had — a decommissioned deployment is exactly the one whose
-    history an audit asks about."""
+def resume_target(db: Session, command: TargetTransitionCommand) -> facts.TargetView:
     return _target_transition(
         db,
         command,
-        scope=SCOPE_DECOMMISSION_TARGET,
+        scope="deployment.resume_target",
+        allowed=frozenset({TargetStatus.SUSPENDED.value}),
+        to=TargetStatus.ACTIVE,
+        event_type=facts.TARGET_RESUMED_V1,
+    )
+
+
+def decommission_target(
+    db: Session, command: TargetTransitionCommand
+) -> facts.TargetView:
+    """Retire an environment. Terminal; its history is kept."""
+    return _target_transition(
+        db,
+        command,
+        scope="deployment.decommission_target",
         allowed=frozenset(
             {
                 TargetStatus.REGISTERED.value,
@@ -610,19 +1104,33 @@ def _target_transition(
     event_type: str,
 ) -> facts.TargetView:
     def handler(session: Session) -> Mapping[str, object]:
-        row = _load_target(session, command.target_id)
-        _require_expected(
+        row = _lock_target(session, command.target_id)
+        _require_version(
             row.target_ref,
             status=row.status,
             version=row.record_version,
-            expected_status=command.expected_status,
-            expected_version=command.expected_version,
+            expected=command.expected_version,
         )
+        if command.expected_status not in (None, row.status):
+            raise ExpectedStateError(
+                row.target_ref,
+                expected_status=command.expected_status,
+                actual_status=row.status,
+                expected_version=command.expected_version,
+                actual_version=row.record_version,
+            )
         if row.status not in allowed:
             raise TransitionRefusedError(
                 f"target {row.target_ref} is {row.status!r}; this transition "
                 f"requires one of {sorted(allowed)}"
             )
+        if to is TargetStatus.DECOMMISSIONED:
+            active = _active_deployment(session, row.id)
+            if active is not None:
+                assert active.order_number is not None
+                raise DeploymentInProgressError(
+                    row.target_ref, active.id, active.order_number
+                )
         previous = row.status
         row.status = to.value
         row.record_version += 1
@@ -646,352 +1154,276 @@ def _target_transition(
     process_once_platform(
         db, command_id=command.command_id, command_type=scope, handler=handler
     )
-    return _target_view(_load_target(db, command.target_id))
+    row = db.get(DeploymentTarget, command.target_id)
+    assert row is not None
+    return _target_view(row)
 
 
-# ── Credentials ─────────────────────────────────────────────────────────────
+# ── Servers ─────────────────────────────────────────────────────────────────
 
 
-def enrol_credential(db: Session, command: EnrolCredentialCommand) -> UUID:
-    """Register a target's own PUBLIC verification key, as `PENDING`.
-
-    `PENDING` rather than `ACTIVE`, and the difference is the whole point: an
-    enrolled key is a claim that someone registered it, and only a proven
-    possession makes it admit reports (ADR-0007). Enrolling straight to active
-    would let anyone who can call the enrollment endpoint impersonate a
-    deployment.
-    """
-
-    def handler(session: Session) -> Mapping[str, object]:
-        target = _load_target(session, command.target_id)
-        existing = session.execute(
-            select(TargetCredential).where(TargetCredential.key_id == command.key_id)
-        ).scalar_one_or_none()
-        if existing is not None:
-            return {"id": str(existing.id)}
-        if not command.public_key_fingerprint:
-            raise TransitionRefusedError(
-                "a credential needs a fingerprint over the DECODED key bytes; "
-                "base64 text is not canonical and two spellings of one key would "
-                "each enrol separately"
-            )
-        row = TargetCredential(
-            target_id=target.id,
-            key_id=command.key_id,
-            public_key_b64=command.public_key_b64,
-            public_key_fingerprint=command.public_key_fingerprint,
-            status=CredentialStatus.PENDING.value,
-            enrollment_authority=command.enrollment_authority,
-        )
-        session.add(row)
-        session.flush()
-        _audit_and_emit(
-            session,
-            action=AUDIT_ACTION_CREDENTIAL,
-            event_type=facts.CREDENTIAL_ENROLLED_V1,
-            entity_type=_ENTITY_CREDENTIAL,
-            entity_id=str(row.id),
-            actor_ref=command.actor_ref,
-            details={
-                "target_ref": target.target_ref,
-                "key_id": row.key_id,
-                "fingerprint": row.public_key_fingerprint,
-                "enrollment_authority": row.enrollment_authority,
-            },
-        )
-        return {"id": str(row.id)}
-
-    outcome = process_once_platform(
-        db,
-        command_id=command.command_id,
-        command_type=SCOPE_ENROL_CREDENTIAL,
-        handler=handler,
-    )
-    return UUID(str(outcome.result["id"]))
+def _server_result(db: Session, server_id: UUID) -> facts.ServerView:
+    row = db.get(Server, server_id)
+    assert row is not None
+    return _server_view(row)
 
 
-def activate_credential(db: Session, command: CredentialTransitionCommand) -> None:
-    """Admit a credential from `at` onwards, after possession was proven.
-
-    The caller proves possession with `dotmac_kernel.licensing.verify_possession`
-    (ADR-0007) and calls this. The proof is not re-run here — the kernel owns it,
-    and a second implementation could disagree with the first.
-    """
+def register_server(db: Session, command: RegisterServerCommand) -> facts.ServerView:
+    _require_second_step("server.register", command.second_step_done)
+    name = _require_match(_SERVER_NAME, command.name, "a server name")
 
     def handler(session: Session) -> Mapping[str, object]:
-        row = session.get(TargetCredential, command.credential_id)
-        if row is None:
-            raise TransitionRefusedError(
-                f"credential {command.credential_id} not found"
+        if session.execute(
+            select(Server.id).where(
+                Server.name == name, Server.status != ServerStatus.REMOVED.value
             )
-        if row.status != CredentialStatus.PENDING.value:
-            raise TransitionRefusedError(
-                f"credential {row.key_id} is {row.status!r}; only a pending "
-                "credential can be activated"
-            )
-        row.status = CredentialStatus.ACTIVE.value
-        row.activated_at = command.at or datetime.now(UTC)
-        session.flush()
-        _audit_and_emit(
-            session,
-            action=AUDIT_ACTION_CREDENTIAL,
-            event_type=facts.CREDENTIAL_ACTIVATED_V1,
-            entity_type=_ENTITY_CREDENTIAL,
-            entity_id=str(row.id),
-            actor_ref=command.actor_ref,
-            details={"key_id": row.key_id, "activated_at": str(row.activated_at)},
-        )
-        return {"id": str(row.id)}
-
-    process_once_platform(
-        db,
-        command_id=command.command_id,
-        command_type=SCOPE_ACTIVATE_CREDENTIAL,
-        handler=handler,
-    )
-
-
-def revoke_credential(db: Session, command: CredentialTransitionCommand) -> None:
-    """Stop a credential admitting reports, from `at` onwards.
-
-    Reports it admitted BEFORE `at` stay admitted. Revocation is not
-    retroactive, because retroactively un-admitting a report would rewrite a
-    decision that was correct when it was made — and the observation attempts
-    that recorded it are append-only precisely so that history survives.
-    """
-
-    def handler(session: Session) -> Mapping[str, object]:
-        row = session.get(TargetCredential, command.credential_id)
-        if row is None:
-            raise TransitionRefusedError(
-                f"credential {command.credential_id} not found"
-            )
-        if row.status == CredentialStatus.REVOKED.value:
-            return {"id": str(row.id)}
-        row.status = CredentialStatus.REVOKED.value
-        row.revoked_at = command.at or datetime.now(UTC)
-        row.revocation_reason = command.reason
-        session.flush()
-        _audit_and_emit(
-            session,
-            action=AUDIT_ACTION_CREDENTIAL,
-            event_type=facts.CREDENTIAL_REVOKED_V1,
-            entity_type=_ENTITY_CREDENTIAL,
-            entity_id=str(row.id),
-            actor_ref=command.actor_ref,
-            details={"key_id": row.key_id, "reason": command.reason},
-        )
-        return {"id": str(row.id)}
-
-    process_once_platform(
-        db,
-        command_id=command.command_id,
-        command_type=SCOPE_REVOKE_CREDENTIAL,
-        handler=handler,
-    )
-
-
-def credential_is_eligible(
-    db: Session, key_id: str, *, at: datetime
-) -> tuple[bool, str | None]:
-    """Was this credential admitted at `at`? Returns `(eligible, target_ref)`.
-
-    The timeline predicate, evaluated against the stored window rather than the
-    current status, so a report that arrived while a credential was live stays
-    evaluable after it is rotated out. Eligibility is `[activated_at, retired_at)`
-    and `[activated_at, revoked_at)` — half-open, so the instant of revocation is
-    already outside.
-    """
-    row = db.execute(
-        select(TargetCredential).where(TargetCredential.key_id == key_id)
-    ).scalar_one_or_none()
-    if row is None or row.activated_at is None:
-        return False, None
-    target = db.get(DeploymentTarget, row.target_id)
-    target_ref = target.target_ref if target is not None else None
-    activated = _as_utc(row.activated_at)
-    if at < activated:
-        return False, target_ref
-    for closed_at in (row.retired_at, row.revoked_at):
-        if closed_at is not None and at >= _as_utc(closed_at):
-            return False, target_ref
-    return True, target_ref
-
-
-def _as_utc(value: datetime) -> datetime:
-    """Normalise a stored timestamp to aware UTC.
-
-    The columns are `timezone=True`, but a dialect without a tz-aware type
-    returns them naive and comparing across the two raises. Stored instants are
-    UTC by construction.
-    """
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
-# ── Plans ───────────────────────────────────────────────────────────────────
-
-
-def propose_plan(db: Session, command: ProposePlanCommand) -> facts.PlanView:
-    """Freeze the target's CURRENT desired state into an immutable plan.
-
-    Freezing at proposal — rather than reading the desired state at dispatch —
-    is what makes an approval mean something. Between approval and rollout the
-    desired state may change many times; the plan does not.
-    """
-
-    def handler(session: Session) -> Mapping[str, object]:
-        target = _load_target(session, command.target_id)
-        if target.status != TargetStatus.ACTIVE.value:
-            raise PlanRefusedError(
-                f"target {target.target_ref} is {target.status!r}; only an active "
-                "target can be planned for"
-            )
-        if not target.desired_release_ref:
-            raise PlanRefusedError(
-                f"target {target.target_ref} has no desired release; a plan with "
-                "nothing to converge on is not a plan"
-            )
-        if command.requires_approval and not command.approval_policy_code:
-            raise PlanRefusedError(
-                "a plan that requires approval must name the policy it will be "
-                "approved under, so the decision stays explainable after the "
-                "policy changes"
-            )
-
-        highest = session.execute(
-            select(func.max(DeploymentPlan.sequence)).where(
-                DeploymentPlan.target_id == target.id
-            )
-        ).scalar()
-        sequence = int(highest or 0) + 1
-
-        snapshot = plan_snapshot(target)
-        row = DeploymentPlan(
-            target_id=target.id,
-            sequence=sequence,
-            status=PlanStatus.PROPOSED.value,
-            snapshot=snapshot,
-            desired_revision=target.desired_revision,
-            plan_digest=snapshot_digest(snapshot),
-            requires_approval=command.requires_approval,
-            approval_policy_code=command.approval_policy_code,
-            approval_policy_version=command.approval_policy_version,
+        ).first():
+            raise TransitionRefusedError(f"a server named {name!r} already exists")
+        # A machine added again still remembers the last number it accepted, so
+        # a new record starts above every number any server has been given.
+        floor = session.execute(select(func.max(Server.last_order_number))).scalar()
+        row = Server(
+            name=name,
+            status=ServerStatus.PENDING.value,
+            last_order_number=int(floor or 0),
             record_version=1,
         )
         session.add(row)
         session.flush()
-
-        # Supersede any earlier plan still awaiting a decision. Leaving two
-        # proposed plans for one target would let an operator approve the older
-        # one and roll out state that has since been replaced.
-        stale = (
-            session.execute(
-                select(DeploymentPlan).where(
-                    DeploymentPlan.target_id == target.id,
-                    DeploymentPlan.id != row.id,
-                    DeploymentPlan.status.in_(
-                        (PlanStatus.DRAFT.value, PlanStatus.PROPOSED.value)
-                    ),
-                )
-            )
-            .scalars()
-            .all()
-        )
-        for plan in stale:
-            plan.status = PlanStatus.SUPERSEDED.value
-            plan.superseded_by_id = row.id
-            plan.record_version += 1
-        session.flush()
-
         _audit_and_emit(
             session,
-            action=AUDIT_ACTION_ROLLOUT,
-            event_type=facts.PLAN_PROPOSED_V1,
-            entity_type=_ENTITY_PLAN,
+            action=AUDIT_ACTION_SERVER,
+            event_type=facts.SERVER_REGISTERED_V1,
+            entity_type=_ENTITY_SERVER,
             entity_id=str(row.id),
             actor_ref=command.actor_ref,
-            details={
-                "target_ref": target.target_ref,
-                "sequence": row.sequence,
-                "plan_digest": row.plan_digest,
-                "desired_revision": row.desired_revision,
-                "requires_approval": row.requires_approval,
-                "superseded": [str(plan.id) for plan in stale],
-            },
+            details={"name": name},
         )
         return {"id": str(row.id)}
 
     outcome = process_once_platform(
         db,
         command_id=command.command_id,
-        command_type=SCOPE_PROPOSE_PLAN,
+        command_type="deployment.register_server",
         handler=handler,
     )
-    return _plan_view(_load_plan(db, UUID(str(outcome.result["id"]))))
+    return _server_result(db, UUID(str(outcome.result["id"])))
 
 
-def approve_plan(db: Session, command: ApprovePlanCommand) -> facts.PlanView:
-    """`proposed → approved`, on evidence bound to the plan digest.
-
-    ADR-0026 § 2's binding, applied where the blast radius is other people's
-    running systems: change the plan and the digest changes, so a prior approval
-    is **stale rather than transferable**.
-    """
+def confirm_server(db: Session, command: ConfirmServerCommand) -> facts.ServerView:
+    _require_second_step("server.confirm", command.second_step_done)
+    try:
+        raw = base64.b64decode(command.public_key, validate=True)
+    except (binascii.Error, ValueError):
+        raise DeploymentControlError("a public key is base64") from None
+    if not raw or len(command.public_key) > 512:
+        raise DeploymentControlError("a public key is 1 to 512 base64 characters")
+    fingerprint = f"sha256:{hashlib.sha256(raw).hexdigest()}"
 
     def handler(session: Session) -> Mapping[str, object]:
-        row = _load_plan(session, command.plan_id)
-        _require_expected(
-            f"plan {row.id}",
+        row = _lock_server(session, command.server_id)
+        _require_version(
+            row.name,
             status=row.status,
             version=row.record_version,
-            expected_status=PlanStatus.PROPOSED.value,
-            expected_version=command.expected_version,
+            expected=command.expected_version,
         )
-        if not row.requires_approval:
-            raise ApprovalRefusedError(
-                f"plan {row.id} does not require approval; approving it would "
-                "record a decision nothing asked for"
+        if row.status != ServerStatus.PENDING.value:
+            raise TransitionRefusedError(
+                f"server {row.name!r} is {row.status!r}; only a pending server "
+                "is confirmed"
             )
-        if not row.plan_digest:
-            raise ApprovalRefusedError(
-                f"plan {row.id} has no frozen digest; propose it before supplying "
-                "approval evidence"
+        if session.execute(
+            select(Server.id).where(Server.key_fingerprint == fingerprint)
+        ).first():
+            raise TransitionRefusedError(
+                "this key already belongs to a server record; an agent makes a "
+                "new key when it is added again"
             )
-        if command.evidence.content_digest != row.plan_digest:
-            raise ApprovalRefusedError(
-                f"approval evidence binds to digest "
-                f"{command.evidence.content_digest!r} but plan {row.id} froze "
-                f"{row.plan_digest!r}; the plan changed after approval, so a new "
-                "approval is required"
-            )
-        if command.evidence.policy_code != (row.approval_policy_code or ""):
-            raise ApprovalRefusedError(
-                f"approval evidence names policy {command.evidence.policy_code!r} "
-                f"but plan {row.id} was proposed under {row.approval_policy_code!r}"
-            )
-        if command.evidence.policy_version != row.approval_policy_version:
-            raise ApprovalRefusedError(
-                f"approval evidence names policy version "
-                f"{command.evidence.policy_version} but plan {row.id} was proposed "
-                f"under {row.approval_policy_version}"
-            )
-        row.approval_decision_ref = command.evidence.decision_ref
-        row.approved_at = command.evidence.decided_at
-        row.status = PlanStatus.APPROVED.value
+        row.public_key = command.public_key
+        row.key_fingerprint = fingerprint
+        row.status = ServerStatus.ACTIVE.value
         row.record_version += 1
         session.flush()
         _audit_and_emit(
             session,
-            action=AUDIT_ACTION_ROLLOUT,
-            event_type=facts.PLAN_APPROVED_V1,
-            entity_type=_ENTITY_PLAN,
+            action=AUDIT_ACTION_SERVER,
+            event_type=facts.SERVER_CONFIRMED_V1,
+            entity_type=_ENTITY_SERVER,
+            entity_id=str(row.id),
+            actor_ref=command.actor_ref,
+            details={"name": row.name, "key_fingerprint": fingerprint},
+        )
+        return {"id": str(row.id)}
+
+    process_once_platform(
+        db,
+        command_id=command.command_id,
+        command_type="deployment.confirm_server",
+        handler=handler,
+    )
+    return _server_result(db, command.server_id)
+
+
+def _close(
+    db: Session,
+    row: Deployment,
+    status: DeploymentStatus,
+    *,
+    event_type: str,
+    actor_ref: str | None,
+    reason: str | None = None,
+) -> None:
+    row.status = status.value
+    row.record_version += 1
+    if status is not DeploymentStatus.EXPIRED:
+        row.finished_at = _control_now()
+    db.flush()
+    _audit_and_emit(
+        db,
+        action=AUDIT_ACTION_DEPLOYMENT,
+        event_type=event_type,
+        entity_type=_ENTITY_DEPLOYMENT,
+        entity_id=str(row.id),
+        actor_ref=actor_ref,
+        details={
+            "status": row.status,
+            "order_number": row.order_number,
+            **({} if reason is None else {"reason": reason}),
+        },
+    )
+
+
+def _cancel_proposals(db: Session, *conditions: Any, actor_ref: str | None) -> None:
+    for proposal in db.execute(
+        select(Deployment)
+        .where(Deployment.status == DeploymentStatus.PROPOSED.value, *conditions)
+        .with_for_update()
+    ).scalars():
+        _close(
+            db,
+            proposal,
+            DeploymentStatus.CANCELLED,
+            event_type=facts.DEPLOYMENT_CANCELLED_V1,
+            actor_ref=actor_ref,
+        )
+
+
+def remove_server(db: Session, command: RemoveServerCommand) -> facts.ServerView:
+    """Stop trusting a server. Its active orders are abandoned: it can no longer
+    report, so this is also the way out for a server that is lost. An order
+    already running there is not stopped."""
+    _require_second_step("server.remove", command.second_step_done)
+    _require_actor(command.actor_ref, "removing a server")
+
+    def handler(session: Session) -> Mapping[str, object]:
+        row = _lock_server(session, command.server_id)
+        _require_version(
+            row.name,
+            status=row.status,
+            version=row.record_version,
+            expected=command.expected_version,
+        )
+        if row.status == ServerStatus.REMOVED.value:
+            raise TransitionRefusedError(f"server {row.name!r} is already removed")
+        targets = session.execute(
+            select(DeploymentTarget)
+            .where(DeploymentTarget.server_id == row.id)
+            .order_by(DeploymentTarget.id)
+            .with_for_update()
+        ).scalars()
+        for target in targets:
+            target.server_id = None
+            target.record_version += 1
+            _audit_and_emit(
+                session,
+                action=AUDIT_ACTION_TARGET,
+                event_type=facts.TARGET_SERVER_ASSIGNED_V1,
+                entity_type=_ENTITY_TARGET,
+                entity_id=str(target.id),
+                actor_ref=command.actor_ref,
+                details={"from_server_id": str(row.id), "server_id": None},
+            )
+        for active in session.execute(
+            select(Deployment)
+            .where(
+                Deployment.server_id == row.id,
+                Deployment.status.in_(ACTIVE_DEPLOYMENT_STATUSES),
+            )
+            .with_for_update()
+        ).scalars():
+            _close(
+                session,
+                active,
+                DeploymentStatus.ABANDONED,
+                event_type=facts.DEPLOYMENT_ABANDONED_V1,
+                actor_ref=command.actor_ref,
+            )
+        _cancel_proposals(
+            session, Deployment.server_id == row.id, actor_ref=command.actor_ref
+        )
+        row.status = ServerStatus.REMOVED.value
+        row.record_version += 1
+        session.flush()
+        _audit_and_emit(
+            session,
+            action=AUDIT_ACTION_SERVER,
+            event_type=facts.SERVER_REMOVED_V1,
+            entity_type=_ENTITY_SERVER,
+            entity_id=str(row.id),
+            actor_ref=command.actor_ref,
+            details={"name": row.name, "reason": command.reason},
+        )
+        return {"id": str(row.id)}
+
+    process_once_platform(
+        db,
+        command_id=command.command_id,
+        command_type="deployment.remove_server",
+        handler=handler,
+    )
+    return _server_result(db, command.server_id)
+
+
+def assign_server(db: Session, command: AssignServerCommand) -> facts.TargetView:
+    _require_second_step("server.assign", command.second_step_done)
+
+    def handler(session: Session) -> Mapping[str, object]:
+        server = _lock_server(session, command.server_id)
+        _require_active_server(server)
+        row = _lock_target(session, command.target_id)
+        _require_version(
+            row.target_ref,
+            status=row.status,
+            version=row.record_version,
+            expected=command.expected_version,
+        )
+        if row.status == TargetStatus.DECOMMISSIONED.value:
+            raise TransitionRefusedError(f"target {row.target_ref} is decommissioned")
+        active = _active_deployment(session, row.id)
+        if active is not None:
+            assert active.order_number is not None
+            raise DeploymentInProgressError(
+                row.target_ref, active.id, active.order_number
+            )
+        _require_environment_name(row)
+        previous = row.server_id
+        row.server_id = server.id
+        row.record_version += 1
+        session.flush()
+        _cancel_proposals(
+            session, Deployment.target_id == row.id, actor_ref=command.actor_ref
+        )
+        _audit_and_emit(
+            session,
+            action=AUDIT_ACTION_TARGET,
+            event_type=facts.TARGET_SERVER_ASSIGNED_V1,
+            entity_type=_ENTITY_TARGET,
             entity_id=str(row.id),
             actor_ref=command.actor_ref,
             details={
-                "plan_digest": row.plan_digest,
-                "policy_code": command.evidence.policy_code,
-                "policy_version": command.evidence.policy_version,
-                "decision_ref": command.evidence.decision_ref,
+                "from_server_id": None if previous is None else str(previous),
+                "server_id": str(server.id),
             },
         )
         return {"id": str(row.id)}
@@ -999,111 +1431,539 @@ def approve_plan(db: Session, command: ApprovePlanCommand) -> facts.PlanView:
     process_once_platform(
         db,
         command_id=command.command_id,
-        command_type=SCOPE_APPROVE_PLAN,
+        command_type="deployment.assign_server",
         handler=handler,
     )
-    return _plan_view(_load_plan(db, command.plan_id))
+    row = db.get(DeploymentTarget, command.target_id)
+    assert row is not None
+    return _target_view(row)
 
 
-def cancel_plan(
-    db: Session,
-    *,
-    command_id: str,
-    plan_id: UUID,
-    reason: str | None = None,
-    actor_ref: str | None = None,
-) -> facts.PlanView:
-    """`draft | proposed | approved → cancelled`, before any rollout exists."""
+# ── Deployments ─────────────────────────────────────────────────────────────
+
+
+def _proposable(db: Session, target: DeploymentTarget, operation: str) -> Server:
+    allowed = {TargetStatus.ACTIVE.value}
+    if operation == Operation.REPORT:
+        allowed |= {TargetStatus.REGISTERED.value, TargetStatus.SUSPENDED.value}
+    if target.status not in allowed:
+        raise TransitionRefusedError(
+            f"target {target.target_ref} is {target.status!r}; {operation!r} "
+            f"needs one of {sorted(allowed)}"
+        )
+    if target.server_id is None:
+        raise TransitionRefusedError(f"target {target.target_ref} has no server")
+    server = db.get(Server, target.server_id)
+    assert server is not None
+    _require_active_server(server)
+    return server
+
+
+def set_environment_rules(
+    db: Session, command: SetEnvironmentRulesCommand
+) -> facts.TargetView:
+    """Whether a second person gives the go, and whether a deploy is confirmed."""
+    _require_second_step("environment.rules", command.second_step_done)
+    _require_actor(command.actor_ref, "changing an environment's rules")
+    minutes = command.confirm_minutes
+    if type(minutes) is not int or not 0 <= minutes <= _MOST_CONFIRM_MINUTES:
+        raise DeploymentControlError(
+            f"minutes to confirm are 0 to {_MOST_CONFIRM_MINUTES}"
+        )
 
     def handler(session: Session) -> Mapping[str, object]:
-        row = _load_plan(session, plan_id)
-        if row.status in {PlanStatus.SUPERSEDED.value, PlanStatus.CANCELLED.value}:
-            raise TransitionRefusedError(
-                f"plan {row.id} is {row.status!r} and cannot be cancelled"
-            )
-        used = session.execute(
-            select(Rollout.id).where(Rollout.plan_id == row.id).limit(1)
-        ).scalar_one_or_none()
-        if used is not None:
-            raise TransitionRefusedError(
-                f"plan {row.id} already has a rollout; cancel the rollout, not the "
-                "plan it was approved as — a cancelled plan with a live rollout "
-                "would leave the rollout referencing a decision nobody stands by"
-            )
-        row.status = PlanStatus.CANCELLED.value
+        row = _lock_target(session, command.target_id)
+        _require_version(
+            row.target_ref,
+            status=row.status,
+            version=row.record_version,
+            expected=command.expected_version,
+        )
+        row.second_person = command.second_person is True
+        row.confirm_minutes = minutes
         row.record_version += 1
         session.flush()
         _audit_and_emit(
             session,
-            action=AUDIT_ACTION_ROLLOUT,
-            event_type=facts.PLAN_CANCELLED_V1,
-            entity_type=_ENTITY_PLAN,
+            action=AUDIT_ACTION_TARGET,
+            event_type=facts.TARGET_RULES_SET_V1,
+            entity_type=_ENTITY_TARGET,
             entity_id=str(row.id),
-            actor_ref=actor_ref,
-            details={"reason": reason},
+            actor_ref=command.actor_ref,
+            details={
+                "second_person": row.second_person,
+                "confirm_minutes": row.confirm_minutes,
+            },
         )
         return {"id": str(row.id)}
 
     process_once_platform(
-        db, command_id=command_id, command_type=SCOPE_CANCEL_PLAN, handler=handler
+        db,
+        command_id=command.command_id,
+        command_type="deployment.set_environment_rules",
+        handler=handler,
     )
-    return _plan_view(_load_plan(db, plan_id))
+    found = get_target(db, command.target_id)
+    assert found is not None
+    return found
 
 
-# ── Rollouts ────────────────────────────────────────────────────────────────
+def _known_running(db: Session, target: DeploymentTarget) -> str:
+    running = running_image(db, target.id)
+    if running is None:
+        raise TransitionRefusedError(
+            f"the version running on {target.target_ref} is not known; send a "
+            "report order first"
+        )
+    return running
 
 
-def request_rollout(db: Session, command: RequestRolloutCommand) -> facts.RolloutView:
-    """Decide to converge a target on a plan. No transport happens here."""
+def _changers(db: Session, target_id: UUID, server_id: UUID) -> list[Deployment]:
+    """Orders that may have changed what runs or the database, newest first.
+    Left out: what never started, what failed and said it changed nothing, and a
+    repeat of the running image that changed nothing either."""
+    found = []
+    for row in db.execute(
+        select(Deployment)
+        .where(
+            Deployment.target_id == target_id,
+            Deployment.server_id == server_id,
+            Deployment.operation.in_(_CHANGES_IMAGE),
+            Deployment.order_number.is_not(None),
+        )
+        .order_by(Deployment.order_number.desc())
+    ).scalars():
+        if row.status in (DeploymentStatus.REFUSED, DeploymentStatus.CANCELLED):
+            continue
+        if row.status == DeploymentStatus.EXPIRED and row.started_at is None:
+            continue
+        if row.database_changed is False and row.status in (
+            DeploymentStatus.FAILED_UNCHANGED,
+            DeploymentStatus.WENT_BACK,
+            DeploymentStatus.NEEDS_CHOICE,
+        ):
+            continue
+        if (
+            row.database_changed is False
+            and row.status == DeploymentStatus.SUCCEEDED
+            and row.image == row.expected_running_image
+        ):
+            continue
+        found.append(row)
+    return found
+
+
+def _awaiting_choice(
+    db: Session, target_id: UUID, server_id: UUID
+) -> Deployment | None:
+    changers = _changers(db, target_id, server_id)
+    if changers and changers[0].status == DeploymentStatus.NEEDS_CHOICE:
+        return changers[0]
+    return None
+
+
+def _require_no_open_choice(db: Session, target: DeploymentTarget) -> None:
+    assert target.server_id is not None
+    if _awaiting_choice(db, target.id, target.server_id) is not None:
+        raise TransitionRefusedError(
+            f"the last deploy of {target.target_ref} waits for a choice: try it "
+            "again or restore"
+        )
+
+
+def _serving(db: Session, target: DeploymentTarget) -> str | None:
+    """What an order expects to find serving: nothing while a choice is open."""
+    assert target.server_id is not None
+    if _awaiting_choice(db, target.id, target.server_id) is not None:
+        return None
+    return _known_running(db, target)
+
+
+def _go_back_source(db: Session, target: DeploymentTarget, running: str) -> Deployment:
+    """The deploy that brought the running image in, if it can be undone: it
+    must be the newest order that may have changed the database."""
+    assert target.server_id is not None
+    changers = _changers(db, target.id, target.server_id)
+    newest = changers[0] if changers else None
+    if (
+        newest is None
+        or newest.operation not in _DEPLOYS
+        or newest.status != DeploymentStatus.SUCCEEDED
+        or newest.image != running
+        or newest.expected_running_image == running
+    ):
+        raise TransitionRefusedError(
+            "there is no previous version that was tried on this database"
+        )
+    if newest.closes_app is not False:
+        raise TransitionRefusedError(
+            "the previous version cannot run on the changed database; restore "
+            "the backup instead"
+        )
+    return newest
+
+
+def _version_before(db: Session, deploy: Deployment) -> str | None:
+    """What ran before a deploy. A repeat of a stopped one found nothing serving,
+    so the first attempt says."""
+    row: Deployment | None = deploy
+    while row is not None and row.expected_running_image is None:
+        row = (
+            db.get(Deployment, row.source_deployment_id)
+            if row.operation == Operation.TRY_AGAIN and row.source_deployment_id
+            else None
+        )
+    return None if row is None else row.expected_running_image
+
+
+def _require_restorable(
+    db: Session, target: DeploymentTarget, source: Deployment
+) -> None:
+    """Only the newest backup, taken by a closed deploy, while nothing but an
+    unsuccessful restore of it has changed the database since."""
+    assert target.server_id is not None
+    newest = db.execute(
+        select(Deployment.id)
+        .where(
+            Deployment.target_id == target.id,
+            Deployment.server_id == target.server_id,
+            Deployment.operation.in_(_DEPLOYS),
+            Deployment.backup_ref.is_not(None),
+        )
+        .order_by(Deployment.order_number.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    assert source.order_number is not None
+    untouched = all(
+        row.operation == Operation.RESTORE
+        and row.source_deployment_id == source.id
+        and row.status != DeploymentStatus.SUCCEEDED
+        for row in _changers(db, target.id, target.server_id)
+        if row.order_number is not None and row.order_number > source.order_number
+    )
+    if (
+        newest != source.id
+        or not untouched
+        or _version_before(db, source) is None
+        or not (
+            source.status == DeploymentStatus.NEEDS_CHOICE
+            or (
+                source.status == DeploymentStatus.SUCCEEDED
+                and source.closes_app is True
+            )
+        )
+    ):
+        raise TransitionRefusedError(
+            "only the backup of the newest closed deploy can be restored, and "
+            "only while nothing else has changed the database"
+        )
+
+
+def _add_proposal(
+    session: Session,
+    target: DeploymentTarget,
+    server: Server,
+    *,
+    operation: str,
+    image: str | None,
+    expected: str | None,
+    actor_ref: str | None,
+    source: Deployment | None = None,
+    source_commit: str | None = None,
+) -> Mapping[str, object]:
+    repeat = source if operation == Operation.TRY_AGAIN else None
+    row = Deployment(
+        target_id=target.id,
+        server_id=server.id,
+        operation=operation,
+        status=DeploymentStatus.PROPOSED.value,
+        image=image,
+        expected_running_image=expected,
+        desired_revision=target.desired_revision,
+        desired_spec=dict(target.desired_spec or {}),
+        source_deployment_id=None if source is None else source.id,
+        backup_ref=(
+            source.backup_ref
+            if source is not None and operation == Operation.RESTORE
+            else None
+        ),
+        source_commit=source_commit,
+        prepare_id=None if repeat is None else repeat.prepare_id,
+        closes_app=None if repeat is None else repeat.closes_app,
+        requested_by=actor_ref,
+        record_version=1,
+    )
+    session.add(row)
+    session.flush()
+    _audit_and_emit(
+        session,
+        action=AUDIT_ACTION_DEPLOYMENT,
+        event_type=facts.DEPLOYMENT_PROPOSED_V1,
+        entity_type=_ENTITY_DEPLOYMENT,
+        entity_id=str(row.id),
+        actor_ref=actor_ref,
+        details={
+            "target_ref": target.target_ref,
+            "operation": operation,
+            "image": image,
+            "expected_running_image": expected,
+            "desired_revision": target.desired_revision,
+        },
+    )
+    return {"id": str(row.id)}
+
+
+def _active_like(db: Session, row: Deployment) -> Deployment | None:
+    """The active order that shares this one's place: its environment, or its
+    server's agent."""
+    if row.target_id is not None:
+        return _active_deployment(db, row.target_id)
+    return db.execute(
+        select(Deployment).where(
+            Deployment.server_id == row.server_id,
+            Deployment.target_id.is_(None),
+            Deployment.status.in_(ACTIVE_DEPLOYMENT_STATUSES),
+        )
+    ).scalar_one_or_none()
+
+
+def _make_room(
+    db: Session,
+    row: Deployment,
+    name: str,
+    *,
+    now: datetime,
+    actor_ref: str | None,
+) -> None:
+    """An agent update runs alone on its server, an app order alone on its
+    environment. An active order nobody took up in time is ended here."""
+    others = db.execute(
+        select(Deployment).where(
+            Deployment.server_id == row.server_id,
+            Deployment.status.in_(ACTIVE_DEPLOYMENT_STATUSES),
+        )
+    ).scalars()
+    blocking = [
+        other
+        for other in others
+        if row.target_id is None
+        or other.target_id is None
+        or other.target_id == row.target_id
+    ]
+    moved = _active_like(db, row)
+    if moved is not None and moved not in blocking:
+        blocking.append(moved)
+    for active in blocking:
+        assert active.order_number is not None
+        if not _untaken(active, now):
+            raise DeploymentInProgressError(name, active.id, active.order_number)
+        _close(
+            db,
+            active,
+            DeploymentStatus.EXPIRED,
+            event_type=facts.DEPLOYMENT_EXPIRED_V1,
+            actor_ref=actor_ref,
+        )
+
+
+def _deployment_result(db: Session, deployment_id: UUID) -> facts.DeploymentView:
+    view = get_deployment(db, deployment_id)
+    assert view is not None
+    return view
+
+
+def _require_commit(value: str | None) -> str:
+    if value is None or not _COMMIT.fullmatch(value):
+        raise DeploymentControlError("name the commit the image is built from")
+    return value
+
+
+def propose_deployment(
+    db: Session, command: ProposeDeploymentCommand
+) -> facts.DeploymentView:
+    """Write down an order that needs no earlier one. Nothing is sent yet."""
+    operation = command.operation
+    if operation not in (*_NO_IMAGE, Operation.PREPARE, Operation.DEPLOY):
+        raise DeploymentControlError(
+            "propose takes report, prepare, deploy, back_up or rehearse_backup; "
+            "the others have their own commands"
+        )
+    if operation in _NO_IMAGE:
+        if command.image is not None:
+            raise DeploymentControlError(f"a {operation} order names no image")
+        if command.source_commit is not None:
+            raise DeploymentControlError(f"a {operation} order names no commit")
+    else:
+        _require_image(command.image)
+        _require_commit(command.source_commit)
 
     def handler(session: Session) -> Mapping[str, object]:
-        existing = session.execute(
-            select(Rollout).where(Rollout.rollout_ref == command.rollout_ref)
-        ).scalar_one_or_none()
-        if existing is not None:
-            return {"id": str(existing.id)}
-        plan = _load_plan(session, command.plan_id)
-        if plan.requires_approval and plan.status != PlanStatus.APPROVED.value:
-            raise ApprovalRefusedError(
-                f"plan {plan.id} is {plan.status!r} and requires approval; a "
-                "rollout of an unapproved sensitive plan is the one thing the "
-                "approval gate exists to prevent"
-            )
-        if not plan.requires_approval and plan.status not in {
-            PlanStatus.PROPOSED.value,
-            PlanStatus.APPROVED.value,
-        }:
+        target = _lock_target(session, command.target_id)
+        server = _proposable(session, target, operation)
+        expected = None
+        if operation != Operation.REPORT:
+            _require_no_open_choice(session, target)
+            expected = _known_running(session, target)
+        return _add_proposal(
+            session,
+            target,
+            server,
+            operation=str(Operation(operation)),
+            image=command.image,
+            expected=expected,
+            actor_ref=command.actor_ref,
+            source_commit=command.source_commit,
+        )
+
+    outcome = process_once_platform(
+        db,
+        command_id=command.command_id,
+        command_type="deployment.propose",
+        handler=handler,
+    )
+    return _deployment_result(db, UUID(str(outcome.result["id"])))
+
+
+def go_back(db: Session, command: GoBackCommand) -> facts.DeploymentView:
+    """Propose a return to the recorded previous version."""
+
+    def handler(session: Session) -> Mapping[str, object]:
+        target = _lock_target(session, command.target_id)
+        server = _proposable(session, target, Operation.GO_BACK.value)
+        running = _known_running(session, target)
+        source = _go_back_source(session, target, running)
+        return _add_proposal(
+            session,
+            target,
+            server,
+            operation=Operation.GO_BACK.value,
+            image=source.expected_running_image,
+            expected=running,
+            actor_ref=command.actor_ref,
+            source=source,
+        )
+
+    outcome = process_once_platform(
+        db,
+        command_id=command.command_id,
+        command_type="deployment.go_back",
+        handler=handler,
+    )
+    return _deployment_result(db, UUID(str(outcome.result["id"])))
+
+
+def try_again(db: Session, command: TryAgainCommand) -> facts.DeploymentView:
+    """Propose the stopped closed deploy once more, with today's values."""
+
+    def handler(session: Session) -> Mapping[str, object]:
+        target = _lock_target(session, command.target_id)
+        server = _proposable(session, target, Operation.TRY_AGAIN.value)
+        source = _awaiting_choice(session, target.id, server.id)
+        if source is None or source.operation not in _DEPLOYS:
             raise TransitionRefusedError(
-                f"plan {plan.id} is {plan.status!r} and cannot be rolled out"
+                "only a deploy that asks for a choice can be tried again"
             )
-        target = _load_target(session, plan.target_id)
-        if target.status != TargetStatus.ACTIVE.value:
-            raise TransitionRefusedError(
-                f"target {target.target_ref} is {target.status!r}; a suspended or "
-                "decommissioned target is deliberately excluded from rollouts"
-            )
-        row = Rollout(
-            rollout_ref=command.rollout_ref,
-            target_id=target.id,
-            plan_id=plan.id,
-            status=RolloutStatus.REQUESTED.value,
-            reason=command.reason,
+        return _add_proposal(
+            session,
+            target,
+            server,
+            operation=Operation.TRY_AGAIN.value,
+            image=source.image,
+            # The app is closed: nothing serves.
+            expected=None,
+            actor_ref=command.actor_ref,
+            source=source,
+            source_commit=source.source_commit,
+        )
+
+    outcome = process_once_platform(
+        db,
+        command_id=command.command_id,
+        command_type="deployment.try_again",
+        handler=handler,
+    )
+    return _deployment_result(db, UUID(str(outcome.result["id"])))
+
+
+def confirm_deployment(
+    db: Session, command: ConfirmDeploymentCommand
+) -> facts.DeploymentView:
+    """Propose telling the server that the newest deploy works."""
+    _require_actor(command.actor_ref, "a confirmation")
+
+    def handler(session: Session) -> Mapping[str, object]:
+        target = _lock_target(session, command.target_id)
+        server = _proposable(session, target, Operation.CONFIRM.value)
+        running = _known_running(session, target)
+        return _add_proposal(
+            session,
+            target,
+            server,
+            operation=Operation.CONFIRM.value,
+            image=None,
+            expected=running,
+            actor_ref=command.actor_ref,
+            source=_confirmable(session, target, running),
+        )
+
+    outcome = process_once_platform(
+        db,
+        command_id=command.command_id,
+        command_type="deployment.confirm",
+        handler=handler,
+    )
+    return _deployment_result(db, UUID(str(outcome.result["id"])))
+
+
+def _confirmable(db: Session, target: DeploymentTarget, running: str) -> Deployment:
+    assert target.server_id is not None
+    changers = _changers(db, target.id, target.server_id)
+    if (
+        not changers
+        or changers[0].operation not in _DEPLOYS
+        or changers[0].status != DeploymentStatus.SUCCEEDED
+        or changers[0].image != running
+        or changers[0].confirm_by is None
+        or changers[0].confirmed_at is not None
+    ):
+        raise TransitionRefusedError("there is no newest deploy to confirm")
+    return changers[0]
+
+
+def update_agent(db: Session, command: UpdateAgentCommand) -> facts.DeploymentView:
+    """Propose replacing the agent on a server. Never together with an app."""
+    _require_actor(command.actor_ref, "an agent update")
+    _require_image(command.image)
+    _require_commit(command.source_commit)
+
+    def handler(session: Session) -> Mapping[str, object]:
+        server = _lock_server(session, command.server_id)
+        _require_active_server(server)
+        row = Deployment(
+            target_id=None,
+            server_id=server.id,
+            operation=Operation.UPDATE_AGENT.value,
+            status=DeploymentStatus.PROPOSED.value,
+            image=command.image,
+            source_commit=command.source_commit,
+            desired_revision=0,
+            desired_spec={},
+            requested_by=command.actor_ref,
             record_version=1,
         )
         session.add(row)
         session.flush()
         _audit_and_emit(
             session,
-            action=AUDIT_ACTION_ROLLOUT,
-            event_type=facts.ROLLOUT_REQUESTED_V1,
-            entity_type=_ENTITY_ROLLOUT,
+            action=AUDIT_ACTION_DEPLOYMENT,
+            event_type=facts.DEPLOYMENT_PROPOSED_V1,
+            entity_type=_ENTITY_DEPLOYMENT,
             entity_id=str(row.id),
             actor_ref=command.actor_ref,
             details={
-                "rollout_ref": row.rollout_ref,
-                "target_ref": target.target_ref,
-                "plan_id": str(plan.id),
-                "plan_digest": plan.plan_digest,
+                "server_id": str(server.id),
+                "operation": row.operation,
+                "image": row.image,
             },
         )
         return {"id": str(row.id)}
@@ -1111,719 +1971,817 @@ def request_rollout(db: Session, command: RequestRolloutCommand) -> facts.Rollou
     outcome = process_once_platform(
         db,
         command_id=command.command_id,
-        command_type=SCOPE_REQUEST_ROLLOUT,
+        command_type="deployment.update_agent",
         handler=handler,
     )
-    return _rollout_view(_load_rollout(db, UUID(str(outcome.result["id"]))))
+    return _deployment_result(db, UUID(str(outcome.result["id"])))
 
 
-def dispatch_attempt(
-    db: Session,
-    *,
-    command_id: str,
-    rollout_id: UUID,
-    at: datetime | None = None,
-    actor_ref: str | None = None,
-) -> DeliveryIntent:
-    """Open the next attempt and return the provider-neutral delivery intent.
-
-    Returns the intent rather than sending it. Sending is the Integrator's, and a
-    module that both decided and delivered would be the second transport
-    authority ADR-0024 exists to prevent.
-
-    Retry and redrive are the same operation: calling this again on an open
-    rollout opens attempt N+1. There is no separate `retry()` with different
-    rules, because a retry that took a different path from the first attempt is
-    a retry that has not been tested.
-    """
+def restore(db: Session, command: RestoreCommand) -> facts.DeploymentView:
+    """Propose restoring the backup a deploy took, on the version before it."""
+    _require_actor(command.actor_ref, "a restore")
+    if not command.reason.strip():
+        raise DeploymentControlError("say why the newer work is given up")
 
     def handler(session: Session) -> Mapping[str, object]:
-        rollout = _load_rollout(session, rollout_id)
-        if rollout.status in TERMINAL_ROLLOUT_STATUSES:
+        source = session.get(Deployment, command.deployment_id)
+        if source is None:
             raise TransitionRefusedError(
-                f"rollout {rollout.rollout_ref} is {rollout.status!r}; a settled "
-                "rollout is not retried, a new one is requested"
+                f"deployment {command.deployment_id} not found"
             )
-        pending = session.execute(
-            select(RolloutAttempt).where(
-                RolloutAttempt.rollout_id == rollout.id,
-                RolloutAttempt.outcome == AttemptOutcome.PENDING.value,
-            )
-        ).scalar_one_or_none()
-        if pending is not None:
+        if source.target_id is None:
+            raise TransitionRefusedError("an agent update is not restored")
+        target = _lock_target(session, source.target_id)
+        server = _proposable(session, target, Operation.RESTORE.value)
+        if command.confirm_environment != target.target_ref:
             raise TransitionRefusedError(
-                f"rollout {rollout.rollout_ref} already has attempt "
-                f"{pending.attempt_no} in flight; settle it before dispatching "
-                "another, or two deliveries race to converge one target"
+                "restoring loses newer work: type the environment's name exactly"
             )
-        highest = session.execute(
-            select(func.max(RolloutAttempt.attempt_no)).where(
-                RolloutAttempt.rollout_id == rollout.id
-            )
-        ).scalar()
-        attempt_no = int(highest or 0) + 1
-        attempt = RolloutAttempt(
-            rollout_id=rollout.id,
-            attempt_no=attempt_no,
-            outcome=AttemptOutcome.PENDING.value,
-            dispatched_at=at or datetime.now(UTC),
-        )
-        session.add(attempt)
-        if rollout.status == RolloutStatus.REQUESTED.value:
-            rollout.status = RolloutStatus.DISPATCHED.value
-            rollout.record_version += 1
-        session.flush()
-
-        plan = _load_plan(session, rollout.plan_id)
-        target = _load_target(session, rollout.target_id)
-        _audit_and_emit(
+        _require_restorable(session, target, source)
+        write_platform_audit_event(
             session,
-            action=AUDIT_ACTION_ROLLOUT,
-            event_type=facts.INTENT_DISPATCHED_V1,
-            entity_type=_ENTITY_ROLLOUT,
-            entity_id=str(rollout.id),
-            actor_ref=actor_ref,
+            actor_admin_id=None,
+            action=AUDIT_ACTION_DEPLOYMENT,
+            entity_type=_ENTITY_TARGET,
+            entity_id=str(target.id),
             details={
-                "rollout_ref": rollout.rollout_ref,
-                "target_ref": target.target_ref,
-                "attempt_no": attempt_no,
-                "plan_digest": plan.plan_digest,
-                "release_ref": (plan.snapshot or {}).get("release_ref"),
+                "restore_asked_by": command.actor_ref,
+                "reason": command.reason.strip(),
+                "source_deployment_id": str(source.id),
             },
         )
-        return {"attempt_no": attempt_no}
+        return _add_proposal(
+            session,
+            target,
+            server,
+            operation=Operation.RESTORE.value,
+            image=_version_before(session, source),
+            expected=_serving(session, target),
+            actor_ref=command.actor_ref,
+            source=source,
+        )
 
     outcome = process_once_platform(
-        db, command_id=command_id, command_type=SCOPE_DISPATCH, handler=handler
+        db,
+        command_id=command.command_id,
+        command_type="deployment.restore",
+        handler=handler,
     )
-    rollout = _load_rollout(db, rollout_id)
-    plan = _load_plan(db, rollout.plan_id)
-    target = _load_target(db, rollout.target_id)
-    snapshot = plan.snapshot or {}
-    return DeliveryIntent(
-        rollout_ref=rollout.rollout_ref,
-        target_ref=target.target_ref,
-        release_ref=str(snapshot.get("release_ref") or ""),
-        plan_digest=plan.plan_digest or "",
-        attempt_no=int(str(outcome.result["attempt_no"])),
-        spec=dict(snapshot.get("spec") or {}),
-        licence_ref=snapshot.get("licence_ref"),
-        brand_profile_ref=snapshot.get("brand_profile_ref"),
+    return _deployment_result(db, UUID(str(outcome.result["id"])))
+
+
+def _valid_prepare(
+    db: Session, row: Deployment, *, validity: timedelta, now: datetime
+) -> Deployment:
+    prepared = db.execute(
+        select(Deployment)
+        .where(
+            Deployment.target_id == row.target_id,
+            Deployment.server_id == row.server_id,
+            Deployment.operation == Operation.PREPARE.value,
+            Deployment.image == row.image,
+            Deployment.order_number.is_not(None),
+        )
+        .order_by(Deployment.order_number.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    ended = prepared is not None and any(
+        later.order_number is not None
+        and prepared.order_number is not None
+        and later.order_number > prepared.order_number
+        and later.status not in (DeploymentStatus.REFUSED, DeploymentStatus.CANCELLED)
+        and not (later.status == DeploymentStatus.EXPIRED and later.started_at is None)
+        for later in db.execute(
+            select(Deployment).where(
+                Deployment.target_id == row.target_id,
+                Deployment.operation.in_(_CHANGES_IMAGE),
+                Deployment.order_number.is_not(None),
+            )
+        ).scalars()
     )
+    if (
+        prepared is None
+        or ended
+        or prepared.status != DeploymentStatus.SUCCEEDED
+        or prepared.finished_at is None
+        or _as_utc(prepared.finished_at) < now - validity
+        or prepared.expected_running_image != row.expected_running_image
+        or prepared.desired_revision != row.desired_revision
+        or prepared.source_commit != row.source_commit
+    ):
+        raise TransitionRefusedError(
+            "prepare this image first: the last prepare must have succeeded "
+            "recently, with nothing deployed since, on the same running "
+            "version and values"
+        )
+    return prepared
 
 
-def settle_attempt(db: Session, command: SettleAttemptCommand) -> facts.RolloutView:
-    """Record what an attempt turned into, and move the rollout if it settled it.
+def _require_still_true(
+    db: Session,
+    row: Deployment,
+    server: Server,
+    target: DeploymentTarget,
+    *,
+    validity: timedelta,
+    now: datetime,
+) -> None:
+    """What was proposed for an environment still holds at the press."""
+    if _proposable(db, target, row.operation).id != row.server_id:
+        raise TransitionRefusedError("the environment moved to another server")
+    _require_environment_name(target)
+    if row.operation != Operation.REPORT and row.expected_running_image != _serving(
+        db, target
+    ):
+        raise TransitionRefusedError(
+            "the running version changed since this was proposed"
+        )
+    if row.operation in (
+        Operation.PREPARE,
+        Operation.DEPLOY,
+        Operation.BACK_UP,
+        Operation.REHEARSE_BACKUP,
+    ):
+        _require_no_open_choice(db, target)
+    if row.operation in (*_DEPLOYS, Operation.PREPARE):
+        if target.desired_revision != row.desired_revision:
+            raise TransitionRefusedError("the values changed since this was proposed")
+        _require_values(row.desired_spec)
+    if row.operation == Operation.DEPLOY:
+        prepared = _valid_prepare(db, row, validity=validity, now=now)
+        row.closes_app = prepared.closes_app
+        row.prepare_id = prepared.prepare_id
+    elif row.source_deployment_id:
+        source = db.get(Deployment, row.source_deployment_id)
+        assert source is not None
+        if row.operation == Operation.RESTORE:
+            _require_restorable(db, target, source)
+            return
+        if row.operation == Operation.GO_BACK:
+            found = _go_back_source(db, target, _known_running(db, target))
+        elif row.operation == Operation.CONFIRM:
+            found = _confirmable(db, target, _known_running(db, target))
+        else:
+            choice = _awaiting_choice(db, target.id, server.id)
+            if choice is None:
+                raise TransitionRefusedError("that deploy no longer asks for a choice")
+            found = choice
+        if found.id != source.id:
+            raise TransitionRefusedError(
+                "something else was deployed since this was proposed"
+            )
 
-    A SUCCEEDED attempt succeeds the rollout. A FAILED or TIMED_OUT one leaves
-    the rollout open, deliberately: one failed attempt is not a failed rollout,
-    and treating it as one turns every transient transport error into a
-    deployment decision an operator has to undo.
-    """
+
+def start_deployment(
+    db: Session, command: StartDeploymentCommand
+) -> facts.DeploymentView:
+    """`proposed → ordered`: number the order, after checking that what was
+    proposed is still true. This press is the approval."""
+    _require_actor(command.actor_ref, "a start")
 
     def handler(session: Session) -> Mapping[str, object]:
-        rollout = _load_rollout(session, command.rollout_id)
-        attempt = session.execute(
-            select(RolloutAttempt).where(
-                RolloutAttempt.rollout_id == rollout.id,
-                RolloutAttempt.attempt_no == command.attempt_no,
-            )
-        ).scalar_one_or_none()
-        if attempt is None:
+        located = session.get(Deployment, command.deployment_id)
+        if located is None:
             raise TransitionRefusedError(
-                f"rollout {rollout.rollout_ref} has no attempt " f"{command.attempt_no}"
+                f"deployment {command.deployment_id} not found"
             )
-        if attempt.outcome != AttemptOutcome.PENDING.value:
+        server = _lock_server(session, located.server_id)
+        target = (
+            None
+            if located.target_id is None
+            else _lock_target(session, located.target_id)
+        )
+        row = _lock_deployment(session, command.deployment_id)
+        _require_version(
+            f"deployment {row.id}",
+            status=row.status,
+            version=row.record_version,
+            expected=command.expected_version,
+        )
+        if row.status != DeploymentStatus.PROPOSED:
             raise TransitionRefusedError(
-                f"attempt {command.attempt_no} of rollout {rollout.rollout_ref} "
-                f"already settled as {attempt.outcome!r}; an attempt records what "
-                "happened once"
+                f"deployment {row.id} is {row.status!r}; only a proposed one "
+                "is started"
             )
-        if command.outcome not in {
-            AttemptOutcome.SUCCEEDED.value,
-            AttemptOutcome.FAILED.value,
-            AttemptOutcome.TIMED_OUT.value,
-            AttemptOutcome.CANCELLED.value,
-        }:
-            raise TransitionRefusedError(
-                f"{command.outcome!r} is not a settled attempt outcome"
+        if row.operation in SECOND_STEP_ACTIONS:
+            _require_second_step(row.operation, command.second_step_done)
+            if (
+                target is not None
+                and target.second_person
+                and row.requested_by in (None, command.actor_ref)
+            ):
+                raise SecondPersonRequiredError(
+                    f"{target.target_ref} wants the go from someone other than "
+                    "the person who asked"
+                )
+        now = _control_now()
+        _make_room(
+            session,
+            row,
+            server.name if target is None else target.target_ref,
+            now=now,
+            actor_ref=command.actor_ref,
+        )
+        if target is None:
+            _require_active_server(server)
+        else:
+            _require_still_true(
+                session,
+                row,
+                server,
+                target,
+                validity=command.prepare_validity,
+                now=now,
             )
-        attempt.outcome = command.outcome
-        attempt.integrator_ref = command.integrator_ref
-        attempt.error_code = command.error_code
-        attempt.detail = command.detail
-        attempt.settled_at = command.settled_at or datetime.now(UTC)
-
-        event_type = facts.ROLLOUT_FAILED_V1
-        if command.outcome == AttemptOutcome.SUCCEEDED.value:
-            rollout.status = RolloutStatus.SUCCEEDED.value
-            rollout.completed_at = attempt.settled_at
-            rollout.record_version += 1
-            event_type = facts.ROLLOUT_SUCCEEDED_V1
-        elif command.outcome == AttemptOutcome.TIMED_OUT.value:
-            rollout.status = RolloutStatus.TIMED_OUT.value
-            rollout.record_version += 1
-            event_type = facts.ROLLOUT_TIMED_OUT_V1
-        elif command.outcome == AttemptOutcome.FAILED.value:
-            rollout.status = RolloutStatus.FAILED.value
-            rollout.record_version += 1
+        # Never below the clock: after a restore of this database the counter is
+        # old, and a server must not be given a number it has already seen.
+        server.last_order_number = max(
+            server.last_order_number + 1, int(now.timestamp())
+        )
+        row.order_number = server.last_order_number
+        if target is not None and row.operation in _DEPLOYS:
+            row.confirm_seconds = target.confirm_minutes * 60
+        row.status = DeploymentStatus.ORDERED.value
+        row.ordered_at = now
+        row.not_after = now + command.order_lifetime
+        row.ordered_by = command.actor_ref
+        row.record_version += 1
         session.flush()
-
         _audit_and_emit(
             session,
-            action=AUDIT_ACTION_ROLLOUT,
-            event_type=event_type,
-            entity_type=_ENTITY_ROLLOUT,
-            entity_id=str(rollout.id),
+            action=AUDIT_ACTION_DEPLOYMENT,
+            event_type=facts.DEPLOYMENT_ORDERED_V1,
+            entity_type=_ENTITY_DEPLOYMENT,
+            entity_id=str(row.id),
             actor_ref=command.actor_ref,
             details={
-                "rollout_ref": rollout.rollout_ref,
-                "attempt_no": command.attempt_no,
-                "outcome": command.outcome,
-                "error_code": command.error_code,
-                "status": rollout.status,
-                "integrator_ref": command.integrator_ref,
+                "target_ref": None if target is None else target.target_ref,
+                "server_id": str(server.id),
+                "order_number": row.order_number,
+                "operation": row.operation,
+                "image": row.image,
             },
         )
-        return {"id": str(rollout.id)}
+        return {"id": str(row.id)}
 
     process_once_platform(
         db,
         command_id=command.command_id,
-        command_type=SCOPE_SETTLE,
+        command_type="deployment.start",
         handler=handler,
     )
-    return _rollout_view(_load_rollout(db, command.rollout_id))
+    return _deployment_result(db, command.deployment_id)
 
 
-def cancel_rollout(db: Session, command: RolloutTransitionCommand) -> facts.RolloutView:
-    """Withdraw a rollout before it completes."""
-    return _rollout_transition(
-        db,
-        command,
-        scope=SCOPE_CANCEL_ROLLOUT,
-        to=RolloutStatus.CANCELLED,
-        event_type=facts.ROLLOUT_CANCELLED_V1,
-        settle=True,
+def _untaken(row: Deployment, now: datetime) -> bool:
+    return (
+        row.status == DeploymentStatus.ORDERED
+        and row.not_after is not None
+        and _as_utc(row.not_after) < now
     )
 
 
-def require_manual_repair(
-    db: Session, command: RolloutTransitionCommand
-) -> facts.RolloutView:
-    """Stop automated convergence and hand the rollout to a human.
+def expire_overdue(db: Session, *, actor_ref: str | None = None) -> int:
+    """For a worker: end every order no server took up in time."""
+    now = _control_now()
+    ended = 0
+    for row in db.execute(
+        select(Deployment)
+        .where(Deployment.status == DeploymentStatus.ORDERED.value)
+        .with_for_update(skip_locked=True)
+    ).scalars():
+        if _untaken(row, now):
+            _close(
+                db,
+                row,
+                DeploymentStatus.EXPIRED,
+                event_type=facts.DEPLOYMENT_EXPIRED_V1,
+                actor_ref=actor_ref,
+            )
+            ended += 1
+    return ended
 
-    Distinct from `cancel`: a cancelled rollout is not wanted, a repairing one is
-    wanted and stuck. An operator's queue must be able to tell them apart, and a
-    model with only `cancelled` forces the operator to choose between abandoning
-    the intent and leaving a rollout that looks healthy retrying forever.
-    """
-    return _rollout_transition(
+
+def abandon_deployment(db: Session, command: AbandonCommand) -> facts.DeploymentView:
+    """End one running order by hand. What the server did is not known."""
+    _require_second_step("abandon", command.second_step_done)
+    _require_actor(command.actor_ref, "abandoning an order")
+    if not command.reason.strip():
+        raise DeploymentControlError("say why the order is abandoned")
+
+    def handler(session: Session) -> Mapping[str, object]:
+        row = _lock_deployment(session, command.deployment_id)
+        _require_version(
+            f"deployment {row.id}",
+            status=row.status,
+            version=row.record_version,
+            expected=command.expected_version,
+        )
+        if row.status != DeploymentStatus.RUNNING:
+            raise TransitionRefusedError(
+                f"deployment {row.id} is {row.status!r}; only a running order "
+                "is abandoned"
+            )
+        _close(
+            session,
+            row,
+            DeploymentStatus.ABANDONED,
+            event_type=facts.DEPLOYMENT_ABANDONED_V1,
+            actor_ref=command.actor_ref,
+            reason=command.reason,
+        )
+        return {"id": str(row.id)}
+
+    process_once_platform(
         db,
-        command,
-        scope="deployment.require_manual_repair",
-        to=RolloutStatus.MANUAL_REPAIR,
-        event_type=facts.ROLLOUT_MANUAL_REPAIR_V1,
-        settle=False,
+        command_id=command.command_id,
+        command_type="deployment.abandon",
+        handler=handler,
     )
+    return _deployment_result(db, command.deployment_id)
 
 
-def _rollout_transition(
+def _end_unstarted(
     db: Session,
-    command: RolloutTransitionCommand,
+    command: DeploymentCommand,
     *,
     scope: str,
-    to: RolloutStatus,
+    required: DeploymentStatus,
+    to: DeploymentStatus,
     event_type: str,
-    settle: bool,
-) -> facts.RolloutView:
+) -> facts.DeploymentView:
     def handler(session: Session) -> Mapping[str, object]:
-        row = _load_rollout(session, command.rollout_id)
-        _require_expected(
-            row.rollout_ref,
+        row = _lock_deployment(session, command.deployment_id)
+        _require_version(
+            f"deployment {row.id}",
             status=row.status,
             version=row.record_version,
-            expected_status=command.expected_status,
-            expected_version=command.expected_version,
+            expected=command.expected_version,
         )
-        if row.status in TERMINAL_ROLLOUT_STATUSES:
+        if row.status != required:
             raise TransitionRefusedError(
-                f"rollout {row.rollout_ref} is {row.status!r} and is settled"
+                f"deployment {row.id} is {row.status!r}, not {required.value!r}"
             )
-        previous = row.status
-        row.status = to.value
-        row.reason = command.reason
-        if settle:
-            row.completed_at = datetime.now(UTC)
-        row.record_version += 1
-        # Any in-flight attempt goes with the decision: leaving one PENDING would
-        # block the next dispatch forever on a rollout nobody is waiting for.
-        for attempt in row.attempts:
-            if attempt.outcome == AttemptOutcome.PENDING.value and settle:
-                attempt.outcome = AttemptOutcome.CANCELLED.value
-                attempt.settled_at = row.completed_at
-        session.flush()
-        _audit_and_emit(
-            session,
-            action=AUDIT_ACTION_ROLLOUT,
-            event_type=event_type,
-            entity_type=_ENTITY_ROLLOUT,
-            entity_id=str(row.id),
-            actor_ref=command.actor_ref,
-            details={
-                "rollout_ref": row.rollout_ref,
-                "from_status": previous,
-                "to_status": row.status,
-                "reason": command.reason,
-            },
-        )
+        if to is DeploymentStatus.EXPIRED:
+            assert row.not_after is not None
+            if _control_now() <= _as_utc(row.not_after):
+                raise TransitionRefusedError(
+                    f"deployment {row.id} can still be taken up by its server"
+                )
+        _close(session, row, to, event_type=event_type, actor_ref=command.actor_ref)
         return {"id": str(row.id)}
 
     process_once_platform(
         db, command_id=command.command_id, command_type=scope, handler=handler
     )
-    return _rollout_view(_load_rollout(db, command.rollout_id))
+    return _deployment_result(db, command.deployment_id)
 
 
-# ── Observations ────────────────────────────────────────────────────────────
+def cancel_deployment(db: Session, command: DeploymentCommand) -> facts.DeploymentView:
+    """Drop a proposal. An ordered deployment cannot be called back."""
+    return _end_unstarted(
+        db,
+        command,
+        scope="deployment.cancel",
+        required=DeploymentStatus.PROPOSED,
+        to=DeploymentStatus.CANCELLED,
+        event_type=facts.DEPLOYMENT_CANCELLED_V1,
+    )
 
 
-def record_observation(
-    db: Session, command: RecordObservationCommand
-) -> facts.ObservationVerdict:
-    """Record one arrival, whatever happens to it, and update state if admitted.
-
-    **Every path writes an attempt row.** Unknown key, bad signature, ineligible
-    credential, contradicted claim, unknown target, replay, conflict — all of
-    them. A fail-closed system that discards the failures silently is closed AND
-    blind, and the failures are exactly what an operator needs when a deployment
-    stops reporting.
-
-    **Only `valid` + `eligible` + a matching target can change anything.** A
-    valid-but-ineligible arrival is recorded, attributable, and activates
-    nothing.
-
-    **A replay returns the ORIGINAL verdict verbatim.** Recomputing could yield a
-    different answer against changed target state for bytes the deployment sent
-    once, which would make an at-least-once transport look like a state change.
-    """
-    observed = command.observed
-    if command.received_at.tzinfo is None:
-        raise ObservationRefusedError(
-            "received_at must be timezone-aware; an eligibility decision against "
-            "a naive instant is not reproducible"
-        )
+def withdraw_deployment(
+    db: Session, command: DeploymentCommand
+) -> facts.DeploymentView:
+    """Take an order back: a proposal, or one no server has been handed yet.
+    Once handed out it may already run, and the server says how it ends."""
+    _require_actor(command.actor_ref, "withdrawing an order")
 
     def handler(session: Session) -> Mapping[str, object]:
-        attempt = ObservationAttempt(
-            received_at=command.received_at,
-            raw_body=observed.raw_body,
-            raw_body_truncated=observed.raw_body_truncated,
-            raw_body_digest=observed.raw_body_digest,
-            signature_status=observed.signature_status,
-            eligibility_at_receipt=EligibilityAtReceipt.NOT_APPLICABLE.value,
-            key_id=observed.key_id,
-            claimed_target_ref=observed.claimed_target_ref,
-            report_id=observed.report_id,
-            disposition=ObservationDisposition.MALFORMED.value,
+        row = _lock_deployment(session, command.deployment_id)
+        _require_version(
+            f"deployment {row.id}",
+            status=row.status,
+            version=row.record_version,
+            expected=command.expected_version,
         )
-
-        # ── Nothing authenticated: record and stop. ─────────────────────────
-        if observed.signature_status != SignatureStatus.VALID.value:
-            attempt.disposition = (
-                ObservationDisposition.UNKNOWN_KEY.value
-                if observed.signature_status == SignatureStatus.UNRESOLVED.value
-                else ObservationDisposition.BAD_SIGNATURE.value
+        unsent = row.status == DeploymentStatus.ORDERED and row.sent_at is None
+        if row.status != DeploymentStatus.PROPOSED and not unsent:
+            raise TransitionRefusedError(
+                "the server already has this order; it will say how it ends"
             )
-            session.add(attempt)
-            session.flush()
-            return _observation_result(session, attempt, command, changed=False)
-
-        # A valid signature MUST have produced an identity. A caller that passes
-        # `valid` without one has defeated the claim/proof split, and the CHECK
-        # constraint would refuse the row anyway — this raises the clearer error.
-        if not observed.authenticated_target_ref:
-            raise ObservationRefusedError(
-                "a valid signature must resolve to an authenticated target; "
-                "passing the report's own claim here would make deployment "
-                "binding decorative"
-            )
-        attempt.authenticated_target_ref = observed.authenticated_target_ref
-
-        eligible, credential_target = credential_is_eligible(
-            session, observed.key_id or "", at=command.received_at
-        )
-        attempt.eligibility_at_receipt = (
-            EligibilityAtReceipt.ELIGIBLE.value
-            if eligible
-            else EligibilityAtReceipt.NOT_ELIGIBLE.value
-        )
-        if not eligible:
-            attempt.disposition = ObservationDisposition.NOT_ELIGIBLE.value
-            session.add(attempt)
-            session.flush()
-            return _observation_result(session, attempt, command, changed=False)
-
-        # ── The claim, compared against the proof. ──────────────────────────
-        if (
-            observed.claimed_target_ref
-            and observed.claimed_target_ref != observed.authenticated_target_ref
-        ):
-            attempt.disposition = ObservationDisposition.TARGET_MISMATCH.value
-            session.add(attempt)
-            session.flush()
-            return _observation_result(session, attempt, command, changed=False)
-
-        target = session.execute(
-            select(DeploymentTarget).where(
-                DeploymentTarget.target_ref == observed.authenticated_target_ref
-            )
-        ).scalar_one_or_none()
-        if target is None or target.target_ref != credential_target:
-            attempt.disposition = ObservationDisposition.UNKNOWN_TARGET.value
-            session.add(attempt)
-            session.flush()
-            return _observation_result(session, attempt, command, changed=False)
-
-        # ── Idempotency, against the canonical receipt. ─────────────────────
-        receipt = session.execute(
-            select(ObservationReceipt).where(
-                ObservationReceipt.authenticated_target_ref
-                == observed.authenticated_target_ref,
-                ObservationReceipt.report_id == observed.report_id,
-            )
-        ).scalar_one_or_none()
-        if receipt is not None:
-            return _replay_observation(session, attempt, command, receipt)
-
-        # The lookup above is an optimisation, never concurrency control. Two
-        # real first arrivals can both observe no receipt. Establish the
-        # canonical row inside its own SAVEPOINT so the unique constraint picks
-        # one winner without aborting the caller's transaction; the loser can
-        # then retain its attempt and return the winner's stable verdict.
-        #
-        # Imported at use-time so importing this independently releasable module
-        # does not construct the kernel's configured database runtime.
-        from dotmac_kernel.db import conflict_savepoint
-
-        try:
-            with conflict_savepoint(session):
-                receipt = ObservationReceipt(
-                    authenticated_target_ref=observed.authenticated_target_ref,
-                    report_id=observed.report_id,
-                    payload=observed.raw_body,
-                    payload_digest=observed.raw_body_digest,
-                    key_id=observed.key_id or "",
-                    first_received_at=command.received_at,
-                    original_verdict=ObservationDisposition.ACCEPTED.value,
-                    observed_release_ref=observed.observed_release_ref,
-                    observed_spec_digest=observed.observed_spec_digest,
-                )
-                session.add(receipt)
-                session.flush()
-        except IntegrityError:
-            receipt = session.execute(
-                select(ObservationReceipt).where(
-                    ObservationReceipt.authenticated_target_ref
-                    == observed.authenticated_target_ref,
-                    ObservationReceipt.report_id == observed.report_id,
-                )
-            ).scalar_one_or_none()
-            if receipt is None:
-                # The flush failed for something other than the canonical-key
-                # race. Do not launder a real persistence defect into a replay.
-                raise
-            return _replay_observation(session, attempt, command, receipt)
-
-        attempt.disposition = ObservationDisposition.ACCEPTED.value
-        attempt.receipt_id = receipt.id
-        session.add(attempt)
-
-        target.observed_release_ref = observed.observed_release_ref
-        target.observed_spec_digest = observed.observed_spec_digest
-        target.last_observed_at = observed.reported_at
-        target.observed_revision = _revision_for_observation(session, target, observed)
-        target.record_version += 1
-        session.flush()
-
-        return _observation_result(
+        _close(
             session,
-            attempt,
-            command,
-            changed=True,
-            verdict=ObservationDisposition.ACCEPTED.value,
-            target=target,
+            row,
+            DeploymentStatus.CANCELLED,
+            event_type=facts.DEPLOYMENT_CANCELLED_V1,
+            actor_ref=command.actor_ref,
         )
+        return {"id": str(row.id)}
 
-    outcome = process_once_platform(
+    process_once_platform(
         db,
         command_id=command.command_id,
-        command_type=SCOPE_OBSERVE,
+        command_type="deployment.withdraw",
         handler=handler,
     )
-    result = outcome.result
-    return facts.ObservationVerdict(
-        disposition=str(result["disposition"]),
-        changed_state=bool(result["changed_state"]),
-        attempt_id=UUID(str(result["attempt_id"])),
-        receipt_id=(
-            UUID(str(result["receipt_id"])) if result.get("receipt_id") else None
-        ),
-        verdict=(str(result["verdict"]) if result.get("verdict") else None),
-    )
+    return _deployment_result(db, command.deployment_id)
 
 
-def _replay_observation(
-    session: Session,
-    attempt: ObservationAttempt,
-    command: RecordObservationCommand,
-    receipt: ObservationReceipt,
-) -> Mapping[str, object]:
-    """Retain a losing/repeated arrival and return the first verdict verbatim."""
-    same_bytes = receipt.payload_digest == command.observed.raw_body_digest
-    attempt.disposition = (
-        ObservationDisposition.IDEMPOTENT_REPLAY.value
-        if same_bytes
-        else ObservationDisposition.CONFLICT.value
-    )
-    attempt.receipt_id = receipt.id
-    session.add(attempt)
-    session.flush()
-    return _observation_result(
-        session,
-        attempt,
+def expire_deployment(db: Session, command: DeploymentCommand) -> facts.DeploymentView:
+    """Release an environment whose order no server took up in time. A report
+    that arrives later is still recorded."""
+    return _end_unstarted(
+        db,
         command,
-        changed=False,
-        verdict=receipt.original_verdict,
+        scope="deployment.expire",
+        required=DeploymentStatus.ORDERED,
+        to=DeploymentStatus.EXPIRED,
+        event_type=facts.DEPLOYMENT_EXPIRED_V1,
     )
 
 
-def _revision_for_observation(
-    session: Session, target: DeploymentTarget, observed: ObservedState
-) -> int | None:
-    """Which desired revision does the observed state correspond to?
-
-    Resolved by matching the observed spec digest against the digests of this
-    target's plans, newest first. Deliberately NOT "the current desired
-    revision": a target reports what it is RUNNING, and assuming that equals what
-    was most recently asked for is precisely the assumption that makes drift
-    undetectable.
-
-    Returns `None` when the observed state matches no plan this control plane
-    produced — which is itself a finding, and a truthful one.
-    """
-    if not observed.observed_spec_digest:
-        return None
-    plans = (
-        session.execute(
-            select(DeploymentPlan)
-            .where(DeploymentPlan.target_id == target.id)
-            .order_by(DeploymentPlan.sequence.desc())
-        )
-        .scalars()
-        .all()
-    )
-    for plan in plans:
-        snapshot = plan.snapshot or {}
-        if spec_digest(snapshot.get("spec") or {}) == observed.observed_spec_digest:
-            return plan.desired_revision
-    return None
+# ── Server reports ──────────────────────────────────────────────────────────
 
 
-def _observation_result(
-    session: Session,
-    attempt: ObservationAttempt,
-    command: RecordObservationCommand,
-    *,
-    changed: bool,
-    verdict: str | None = None,
-    target: DeploymentTarget | None = None,
-) -> Mapping[str, object]:
-    """Audit, emit, and shape the handler's return value.
-
-    One helper for every path so that no disposition can be reached without an
-    audit record — a `return` added later inside a branch would otherwise be a
-    silently unaudited outcome.
-    """
-    details: dict[str, Any] = {
-        "report_id": command.observed.report_id,
-        "disposition": attempt.disposition,
-        "signature_status": attempt.signature_status,
-        "eligibility": attempt.eligibility_at_receipt,
-        "authenticated_target_ref": attempt.authenticated_target_ref,
-        "claimed_target_ref": attempt.claimed_target_ref,
-        "key_id": attempt.key_id,
-        "changed_state": changed,
-    }
-    _audit_and_emit(
-        session,
-        action=AUDIT_ACTION_OBSERVATION,
-        event_type=facts.OBSERVATION_RECORDED_V1,
-        entity_type=_ENTITY_OBSERVATION,
-        entity_id=str(attempt.id),
-        actor_ref=command.actor_ref,
-        details=details,
-    )
-    if changed and target is not None:
-        report = drift(session, target.id)
-        if report is not None and report.drifted:
-            _audit_and_emit(
-                session,
-                action=AUDIT_ACTION_OBSERVATION,
-                event_type=facts.DRIFT_DETECTED_V1,
-                entity_type=_ENTITY_TARGET,
-                entity_id=str(target.id),
-                actor_ref=command.actor_ref,
-                details={
-                    "target_ref": report.target_ref,
-                    "rolled_out_release_ref": report.rolled_out_release_ref,
-                    "rolled_out_revision": report.rolled_out_revision,
-                    "observed_release_ref": report.observed_release_ref,
-                    "observed_revision": report.observed_revision,
-                },
-            )
-    return {
-        "disposition": attempt.disposition,
-        "changed_state": changed,
-        "attempt_id": str(attempt.id),
-        "receipt_id": str(attempt.receipt_id) if attempt.receipt_id else None,
-        "verdict": verdict,
-    }
-
-
-# ── Reconciliation ──────────────────────────────────────────────────────────
-
-
-def drift(db: Session, target_id: UUID) -> facts.DriftReport | None:
-    """Compute the difference between what was rolled out and what is observed.
-
-    Computed on demand and never cached — a cached flag would have to be
-    invalidated by every desired-state edit, every observation and every rollout,
-    which is three writers for one derived value.
-
-    Compared against the plan that was actually ROLLED OUT, not the target's
-    current desired state. Otherwise every desired-state edit would make every
-    deployed target look instantly drifted, and the signal would be worthless
-    within a week.
-    """
-    target = db.get(DeploymentTarget, target_id)
-    if target is None:
-        return None
-    succeeded = db.execute(
-        select(Rollout)
+def _reported_deployment(
+    db: Session, *, server_id: UUID, order_number: int
+) -> Deployment:
+    """The deployment a proven server may report on, locked. The number is the
+    server's own, so nothing of another server can be named."""
+    row = db.execute(
+        select(Deployment)
         .where(
-            Rollout.target_id == target.id,
-            Rollout.status == RolloutStatus.SUCCEEDED.value,
+            Deployment.server_id == server_id,
+            Deployment.order_number == order_number,
         )
-        .order_by(Rollout.completed_at.desc())
-        .limit(1)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
-    rolled_out_release: str | None = None
-    rolled_out_revision: int | None = None
-    if succeeded is not None:
-        plan = db.get(DeploymentPlan, succeeded.plan_id)
-        if plan is not None:
-            rolled_out_release = str((plan.snapshot or {}).get("release_ref") or "")
-            rolled_out_revision = plan.desired_revision
-    return facts.DriftReport(
-        target_ref=target.target_ref,
-        rolled_out_release_ref=rolled_out_release,
-        rolled_out_revision=rolled_out_revision,
-        observed_release_ref=target.observed_release_ref,
-        observed_revision=target.observed_revision,
-        last_observed_at=target.last_observed_at,
+    # Read after the lock, so a removal that held it is seen.
+    status = db.execute(
+        select(Server.status).where(Server.id == server_id)
+    ).scalar_one_or_none()
+    if status != ServerStatus.ACTIVE.value:
+        raise ReportRefusedError("reports are accepted from active servers only")
+    if row is None:
+        raise ReportRefusedError("this server has no such order")
+    return row
+
+
+def report_step(db: Session, report: StepReport) -> facts.DeploymentView:
+    """Append one step. Late and out-of-order steps are kept; the same step in
+    the same state twice is one."""
+    if not _CODE.fullmatch(report.step):
+        raise ReportRefusedError("that is not a step name")
+    if report.state not in set(StepState):
+        raise ReportRefusedError("that is not a step state")
+    row = _reported_deployment(
+        db, server_id=report.server_id, order_number=report.order_number
     )
-
-
-# ── Reads ───────────────────────────────────────────────────────────────────
-
-
-def get_target(db: Session, target_id: UUID) -> facts.TargetView | None:
-    row = db.get(DeploymentTarget, target_id)
-    return _target_view(row) if row is not None else None
-
-
-def get_plan(db: Session, plan_id: UUID) -> facts.PlanView | None:
-    row = db.get(DeploymentPlan, plan_id)
-    return _plan_view(row) if row is not None else None
-
-
-def get_rollout(db: Session, rollout_id: UUID) -> facts.RolloutView | None:
-    row = db.get(Rollout, rollout_id)
-    return _rollout_view(row) if row is not None else None
-
-
-def observation_attempts(
-    db: Session, *, target_ref: str | None = None
-) -> tuple[ObservationAttempt, ...]:
-    """The append-only arrival log, oldest first.
-
-    Returns rows rather than views deliberately: this is a triage surface, and an
-    operator asking "what arrived and what happened to it" wants every column,
-    including the ones a normal caller has no business reading.
-    """
-    statement = select(ObservationAttempt).order_by(ObservationAttempt.received_at)
-    if target_ref is not None:
-        statement = statement.where(
-            ObservationAttempt.authenticated_target_ref == target_ref
+    existing = db.execute(
+        select(DeploymentStep.id).where(
+            DeploymentStep.deployment_id == row.id,
+            DeploymentStep.name == report.step,
+            DeploymentStep.state == report.state,
         )
-    return tuple(db.execute(statement).scalars().all())
+    ).first()
+    if existing is not None:
+        return _deployment_result(db, row.id)
+    db.add(
+        DeploymentStep(
+            deployment_id=row.id,
+            name=report.step,
+            state=report.state,
+            reported_at=report.time,
+        )
+    )
+    revived = row.status == DeploymentStatus.EXPIRED and _active_like(db, row) is None
+    if row.status == DeploymentStatus.ORDERED or revived:
+        row.status = DeploymentStatus.RUNNING.value
+        row.started_at = row.started_at or _control_now()
+        row.record_version += 1
+    elif row.status == DeploymentStatus.EXPIRED and row.started_at is None:
+        # Another order is active too: keep both visible.
+        row.started_at = _control_now()
+        row.record_version += 1
+    db.flush()
+    _audit_and_emit(
+        db,
+        action=AUDIT_ACTION_DEPLOYMENT,
+        event_type=facts.DEPLOYMENT_STEP_V1,
+        entity_type=_ENTITY_DEPLOYMENT,
+        entity_id=str(row.id),
+        actor_ref=f"server:{report.server_id}",
+        details={
+            "order_number": row.order_number,
+            "name": report.step,
+            "state": report.state,
+        },
+    )
+    return _deployment_result(db, row.id)
 
 
-__all__ = [
-    "AUDIT_ACTION_CREDENTIAL",
-    "AUDIT_ACTION_OBSERVATION",
-    "AUDIT_ACTION_ROLLOUT",
-    "AUDIT_ACTION_TARGET",
-    "SCOPE_ACTIVATE_CREDENTIAL",
-    "SCOPE_APPROVE_PLAN",
-    "SCOPE_CANCEL_PLAN",
-    "SCOPE_CANCEL_ROLLOUT",
-    "SCOPE_DECOMMISSION_TARGET",
-    "SCOPE_DISPATCH",
-    "SCOPE_ENROL_CREDENTIAL",
-    "SCOPE_OBSERVE",
-    "SCOPE_PROPOSE_PLAN",
-    "SCOPE_REGISTER_TARGET",
-    "SCOPE_REQUEST_ROLLOUT",
-    "SCOPE_REVOKE_CREDENTIAL",
-    "SCOPE_SETTLE",
-    "SCOPE_SET_DESIRED",
-    "SCOPE_SUSPEND_TARGET",
-    "ApprovePlanCommand",
-    "CredentialTransitionCommand",
-    "EnrolCredentialCommand",
-    "ProposePlanCommand",
-    "RecordObservationCommand",
-    "RegisterTargetCommand",
-    "RequestRolloutCommand",
-    "RolloutTransitionCommand",
-    "SetDesiredStateCommand",
-    "SettleAttemptCommand",
-    "TargetTransitionCommand",
-    "activate_credential",
-    "approve_plan",
-    "cancel_plan",
-    "cancel_rollout",
-    "credential_is_eligible",
-    "decommission_target",
-    "dispatch_attempt",
-    "drift",
-    "enrol_credential",
-    "get_plan",
-    "get_rollout",
-    "get_target",
-    "observation_attempts",
-    "plan_snapshot",
-    "propose_plan",
-    "record_observation",
-    "register_target",
-    "request_rollout",
-    "require_manual_repair",
-    "revoke_credential",
-    "set_desired_state",
-    "settle_attempt",
-    "snapshot_digest",
-    "spec_digest",
-    "suspend_target",
-]
+_PREPARE_ONLY = ("prepare_id", "closes_app", "measured", "free_space")
+
+
+def _check_finish(row: Deployment, report: FinishReport) -> None:
+    result, operation = report.result, row.operation
+    state = report.database_state
+    if state not in _DATABASE_STATES or (state != "unchanged") != bool(
+        report.database_changed
+    ):
+        raise ReportRefusedError("the two answers about the database disagree")
+    if report.restore_loses_work_since is not None and (
+        result == DeploymentStatus.REFUSED or operation not in _CHANGES_IMAGE
+    ):
+        raise ReportRefusedError("that order leaves no restore to speak of")
+    if report.confirm_by is not None and not (
+        operation in _DEPLOYS
+        and row.confirm_seconds
+        and (
+            result == DeploymentStatus.SUCCEEDED
+            or (result == DeploymentStatus.WENT_BACK and row.confirm_by is not None)
+        )
+    ):
+        raise ReportRefusedError("that order waits for no confirmation")
+    if result == DeploymentStatus.REFUSED:
+        if report.code is None or not _CODE.fullmatch(report.code):
+            raise ReportRefusedError("a refused order says why, with a code")
+        if report.database_changed or any(
+            getattr(report, name) is not None
+            for name in (
+                "running_image",
+                "backup_ref",
+                "backup_time",
+                "reopened_at",
+                *_PREPARE_ONLY,
+            )
+        ):
+            raise ReportRefusedError("a refused order did nothing and reports nothing")
+        return
+    if report.code is not None:
+        raise ReportRefusedError("only a refused order carries a code")
+    if operation != Operation.PREPARE and any(
+        getattr(report, name) is not None for name in _PREPARE_ONLY
+    ):
+        raise ReportRefusedError("only a prepare reports what it measured")
+    if report.database_changed and operation in _DATABASE_KEPT:
+        raise ReportRefusedError("that order changes no database")
+    takes_backup = operation in (*_DEPLOYS, Operation.BACK_UP)
+    if not takes_backup and (report.backup_ref or report.backup_time):
+        raise ReportRefusedError("that order takes no backup")
+    if report.reopened_at is not None and operation not in (
+        *_DEPLOYS,
+        Operation.RESTORE,
+    ):
+        raise ReportRefusedError("that order closes nothing")
+    if report.backup_ref is not None and not _BACKUP_REF.fullmatch(report.backup_ref):
+        raise ReportRefusedError("that is not a backup reference")
+    back = (DeploymentStatus.FAILED_UNCHANGED, DeploymentStatus.WENT_BACK)
+    # Nothing may be serving: the app is closed, or what ran before is not known.
+    may_be_silent = result in (
+        DeploymentStatus.ABANDONED,
+        DeploymentStatus.NEEDS_CHOICE,
+    ) or (result in back and row.expected_running_image is None)
+    running = (
+        None
+        if report.running_image is None and may_be_silent
+        else _require_reported_image(report.running_image)
+    )
+    if result == DeploymentStatus.ABANDONED:
+        return
+    puts_image = operation in (*_CHANGES_IMAGE, Operation.UPDATE_AGENT)
+    if result == DeploymentStatus.SUCCEEDED and puts_image and running != row.image:
+        raise ReportRefusedError(
+            "a successful change must report the ordered image as running"
+        )
+    if result in back and row.expected_running_image not in (None, running):
+        raise ReportRefusedError("a failed order leaves the version it started from")
+    if result == DeploymentStatus.FAILED_UNCHANGED and report.database_changed:
+        raise ReportRefusedError("unchanged means the database too")
+    if result == DeploymentStatus.WENT_BACK and operation not in (
+        *_DEPLOYS,
+        Operation.GO_BACK,
+        Operation.UPDATE_AGENT,
+    ):
+        raise ReportRefusedError("only a deploy, go-back or agent update goes back")
+    if result == DeploymentStatus.NEEDS_CHOICE:
+        if operation == Operation.RESTORE:
+            return
+        if (
+            operation not in _DEPLOYS
+            or not report.database_changed
+            or row.closes_app is not True
+            or running not in (None, row.expected_running_image)
+        ):
+            raise ReportRefusedError(
+                "only a closed deploy that changed the database asks for a choice"
+            )
+    if operation == Operation.PREPARE and result == DeploymentStatus.SUCCEEDED:
+        if report.closes_app is None or report.prepare_id is None:
+            raise ReportRefusedError(
+                "a successful prepare names itself and says whether the app closes"
+            )
+        if not _PREPARE_ID.fullmatch(report.prepare_id):
+            raise ReportRefusedError("that is not a prepare id")
+
+
+def _require_reported_image(value: str | None) -> str:
+    try:
+        return _require_image(value)
+    except DeploymentControlError as exc:
+        raise ReportRefusedError(str(exc)) from None
+
+
+def _finished_facts(report: FinishReport) -> dict[str, Any]:
+    """The report as the row's columns, which is also how a repeat is compared."""
+    return {
+        "status": report.result,
+        "database_changed": report.database_changed,
+        "running_image": report.running_image,
+        "result_code": report.code,
+        "backup_ref": report.backup_ref,
+        "backup_at": report.backup_time,
+        "reopened_at": report.reopened_at,
+        "prepare_id": report.prepare_id,
+        "closes_app": report.closes_app,
+        "measured": None if report.measured is None else dict(report.measured),
+        "free_bytes": report.free_space,
+        "database_state": report.database_state,
+        "restore_loses_work_since": report.restore_loses_work_since,
+        "confirm_by": report.confirm_by,
+    }
+
+
+def _same(stored: Any, reported: Any) -> bool:
+    if isinstance(stored, datetime) and isinstance(reported, datetime):
+        return _as_utc(stored) == _as_utc(reported)
+    return bool(stored == reported)
+
+
+def finish_deployment(db: Session, report: FinishReport) -> facts.DeploymentView:
+    """Record how an order ended. The same report again changes nothing."""
+    if report.result not in _RESULTS:
+        raise ReportRefusedError("that is not a result a server reports")
+    row = _reported_deployment(
+        db, server_id=report.server_id, order_number=report.order_number
+    )
+    _check_finish(row, report)
+    values = _finished_facts(report)
+    # A deploy row already carries what was shown to the person; only the
+    # server's own answers are written.
+    if row.operation != Operation.PREPARE:
+        del values["prepare_id"], values["closes_app"]
+    if row.operation == Operation.RESTORE:
+        del values["backup_ref"]
+
+    if (
+        row.status == DeploymentStatus.SUCCEEDED
+        and report.result == DeploymentStatus.WENT_BACK
+        and row.confirm_by is not None
+        and row.confirmed_at is None
+    ):
+        return _went_back_unconfirmed(db, row, report, values)
+    if row.status in _RESULTS:
+        if not all(_same(getattr(row, k), v) for k, v in values.items()):
+            raise ReportRefusedError(f"deployment {row.id} already ended differently")
+        return _deployment_result(db, row.id)
+    if row.status not in (
+        *ACTIVE_DEPLOYMENT_STATUSES,
+        DeploymentStatus.EXPIRED.value,
+    ):
+        raise ReportRefusedError(f"deployment {row.id} is {row.status!r}")
+    if report.result == DeploymentStatus.REFUSED and row.status not in (
+        DeploymentStatus.ORDERED,
+        DeploymentStatus.EXPIRED,
+    ):
+        raise ReportRefusedError("an order that has started cannot be refused")
+
+    for name, value in values.items():
+        setattr(row, name, value)
+    row.finished_at = _control_now()
+    row.record_version += 1
+    if (
+        row.operation == Operation.CONFIRM
+        and report.result == DeploymentStatus.SUCCEEDED
+        and row.source_deployment_id is not None
+    ):
+        source = _lock_deployment(db, row.source_deployment_id)
+        if source.confirmed_at is None:
+            source.confirmed_at = row.finished_at
+            source.record_version += 1
+    db.flush()
+    _audit_and_emit(
+        db,
+        action=AUDIT_ACTION_DEPLOYMENT,
+        event_type=facts.DEPLOYMENT_FINISHED_V1,
+        entity_type=_ENTITY_DEPLOYMENT,
+        entity_id=str(row.id),
+        actor_ref=f"server:{report.server_id}",
+        details={
+            "order_number": row.order_number,
+            "status": row.status,
+            "running_image": row.running_image,
+            "database_changed": row.database_changed,
+            "result_code": row.result_code,
+        },
+    )
+    return _deployment_result(db, row.id)
+
+
+def _went_back_unconfirmed(
+    db: Session, row: Deployment, report: FinishReport, values: Mapping[str, Any]
+) -> facts.DeploymentView:
+    """The second report of one deploy: nobody confirmed it in time. Only what
+    serves and how it ended change."""
+    moved = ("status", "running_image")
+    if not all(
+        _same(getattr(row, name), value)
+        for name, value in values.items()
+        if name not in moved
+    ):
+        raise ReportRefusedError(f"deployment {row.id} already ended differently")
+    row.status = DeploymentStatus.WENT_BACK.value
+    row.running_image = report.running_image
+    row.record_version += 1
+    db.flush()
+    _audit_and_emit(
+        db,
+        action=AUDIT_ACTION_DEPLOYMENT,
+        event_type=facts.DEPLOYMENT_FINISHED_V1,
+        entity_type=_ENTITY_DEPLOYMENT,
+        entity_id=str(row.id),
+        actor_ref=f"server:{report.server_id}",
+        details={
+            "order_number": row.order_number,
+            "status": row.status,
+            "running_image": row.running_image,
+            "result_code": "unconfirmed",
+        },
+    )
+    return _deployment_result(db, row.id)
+
+
+_PLAIN = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+
+
+def _backup_reports(said: Mapping[str, Any]) -> dict[str, Any]:
+    """Names, short codes and times only; anything else is refused."""
+    kept: dict[str, Any] = {}
+    for environment, found in said.items():
+        try:
+            if not _ENVIRONMENT_NAME.fullmatch(environment):
+                raise ValueError
+            datasets = {
+                str(name): [str(code) for code in codes]
+                for name, codes in found["datasets"].items()
+            }
+            words = [*datasets, *(c for codes in datasets.values() for c in codes)]
+            if len(words) > 200 or not all(_PLAIN.fullmatch(w) for w in words):
+                raise ValueError
+            kept[environment] = {
+                "checked_at": int(found["checked_at_epoch"]),
+                "datasets": datasets,
+            }
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise ReportRefusedError("that is not a backup report") from None
+    return kept
+
+
+def record_server_contact(db: Session, report: ContactReport) -> facts.ServerView:
+    """What the agent says every few seconds. Kept, and audited only when the
+    agent's version changes."""
+    if not _AGENT_VERSION.fullmatch(report.agent_version):
+        raise ReportRefusedError("that is not an agent version")
+    if min(report.free_disk, report.free_memory) < 0:
+        raise ReportRefusedError("free space is not negative")
+    running: dict[str, str] = {}
+    for name, image in report.running.items():
+        if not _ENVIRONMENT_NAME.fullmatch(name):
+            raise ReportRefusedError("that is not an environment name")
+        running[name] = _require_reported_image(image)
+    backups = _backup_reports(report.backups or {})
+    row = _lock_server(db, report.server_id)
+    if row.status != ServerStatus.ACTIVE.value:
+        raise ReportRefusedError("reports are accepted from active servers only")
+    if backups:
+        row.backup_state = {**(row.backup_state or {}), **backups}
+        row.backup_reported_at = _control_now()
+    changed = row.agent_version != report.agent_version
+    row.last_contact_at = _control_now()
+    row.agent_version = report.agent_version
+    row.free_disk_bytes = report.free_disk
+    row.free_memory_bytes = report.free_memory
+    row.running_images = running
+    db.flush()
+    if changed:
+        _audit_and_emit(
+            db,
+            action=AUDIT_ACTION_SERVER,
+            event_type=facts.SERVER_AGENT_CHANGED_V1,
+            entity_type=_ENTITY_SERVER,
+            entity_id=str(row.id),
+            actor_ref=f"server:{row.id}",
+            details={"agent_version": report.agent_version},
+        )
+    return _server_view(row)

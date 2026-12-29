@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>{% block title %}Sign in · {{ brand.name if brand and brand.name else "Portal" }}{% endblock %}</title>
+    {% for href in extra_stylesheets %}<link rel="stylesheet" href="{{ href }}">
+    {% endfor %}
+</head>
+<body>
+<main class="dmui-login">
+<div class="dmui-login__card">
+<h1 class="dmui-login__title">{{ brand.name if brand and brand.name else "Portal" }}</h1>
+{% block content %}{% endblock %}
+</div>
+</main>
+</body>
+</html>

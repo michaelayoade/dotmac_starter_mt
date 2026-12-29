@@ -60,7 +60,8 @@ def _distributions() -> list[tuple[str, str]]:
         for entry in packages:
             include = entry.get("include")
             if include:
-                found.append((package_dir.name, include))
+                # a single-file module "x.py" is imported as "x"
+                found.append((package_dir.name, include.removesuffix(".py")))
     return found
 
 

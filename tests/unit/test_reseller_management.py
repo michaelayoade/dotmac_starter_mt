@@ -7,7 +7,9 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 
 import pytest
+from dotmac_customers.models import CustomerAccount
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.lists import ListContext
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.models import Base, Tenant
 from dotmac_reseller_management import (
@@ -21,14 +23,24 @@ from dotmac_reseller_management import (
     bind_customer_account,
     bind_member,
     create_account,
+    customers_of_member,
+    end_member_binding,
     publish_authority,
+    require_own_customer,
+    service,
     set_parent,
     transition_account,
 )
-from dotmac_reseller_management.models import ALL_MODELS, ResellerAccount
-from dotmac_reseller_management.service import Conflict, InvalidTransition
-from sqlalchemy import create_engine, select
+from dotmac_reseller_management.models import (
+    ALL_MODELS,
+    ResellerAccount,
+    ResellerRequest,
+)
+from dotmac_reseller_management.service import Conflict, InvalidTransition, NotFound
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
+
+from tests.past_the_orm import write_past_the_orm
 
 TENANT_A = uuid.uuid4()
 TENANT_B = uuid.uuid4()
@@ -40,7 +52,11 @@ def db() -> Iterator[Session]:
     engine = create_engine(
         "sqlite:///:memory:",
         execution_options={
-            "schema_translate_map": {"public": None, "mod_reseller": None}
+            "schema_translate_map": {
+                "public": None,
+                "mod_reseller": None,
+                "mod_customers": None,
+            }
         },
     )
     Base.metadata.create_all(
@@ -49,6 +65,7 @@ def db() -> Iterator[Session]:
             Tenant.__table__,
             OutboxEvent.__table__,
             *(model.__table__ for model in ALL_MODELS),
+            CustomerAccount.__table__,
         ),
     )
     with Session(engine) as session:
@@ -251,3 +268,244 @@ def test_contract_refuses_ambient_identity_and_unknown_status() -> None:
             target_status="deleted",
             evidence_ref="case:1",
         )
+
+
+def test_a_resellers_person_reaches_only_that_resellers_customers(
+    db: Session,
+) -> None:
+    scope = TenantScope(TENANT_A)
+    own = _account(db, scope=scope, code="OWN")
+    other = _account(db, scope=scope, code="OTHER")
+    for account in (own, other):
+        service.give_everything(
+            db,
+            scope=scope,
+            account_id=account.id,
+            evidence_ref="may-do:1",
+            recorded_at=NOW,
+        )
+    bind_member(
+        db,
+        scope=scope,
+        command=BindMember(own.id, "party-person:1", "membership:1"),
+        recorded_at=NOW,
+    )
+    for account, ref in ((own, "customer:mine"), (other, "customer:theirs")):
+        bind_customer_account(
+            db,
+            scope=scope,
+            command=BindCustomerAccount(account.id, ref, f"assignment:{ref}"),
+            recorded_at=NOW,
+        )
+    mine = customers_of_member(db, scope=scope, member_ref="party-person:1")
+    assert mine == {"customer:mine"}
+    assert not customers_of_member(db, scope=scope, member_ref="party-person:2")
+    with pytest.raises(NotFound):
+        require_own_customer(
+            db,
+            scope=scope,
+            member_ref="party-person:1",
+            customer_account_ref="customer:theirs",
+        )
+    transition_account(
+        db,
+        scope=scope,
+        command=ChangeStatus(own.id, "suspended", "case:suspend"),
+        recorded_at=NOW,
+    )
+    assert not customers_of_member(db, scope=scope, member_ref="party-person:1")
+
+
+def test_a_reseller_with_no_may_do_list_sees_no_customer(db: Session) -> None:
+    scope = TenantScope(TENANT_A)
+    account = _account(db, scope=scope, code="UNSAID")
+    bind_member(
+        db,
+        scope=scope,
+        command=BindMember(account.id, "party-person:9", "membership:9"),
+        recorded_at=NOW,
+    )
+    bind_customer_account(
+        db,
+        scope=scope,
+        command=BindCustomerAccount(account.id, "customer:9", "assignment:9"),
+        recorded_at=NOW,
+    )
+    assert not customers_of_member(db, scope=scope, member_ref="party-person:9")
+    service.give_everything(
+        db,
+        scope=scope,
+        account_id=account.id,
+        evidence_ref="may-do:9",
+        recorded_at=NOW,
+    )
+    assert customers_of_member(db, scope=scope, member_ref="party-person:9")
+
+
+def test_an_ended_binding_reaches_nothing_and_cannot_be_ended_twice(
+    db: Session,
+) -> None:
+    scope = TenantScope(TENANT_A)
+    account = create_account(
+        db,
+        scope=scope,
+        command=CreateResellerAccount("ENDS", "Ends", "party-role:ends"),
+        recorded_at=NOW,
+    )
+    bind_member(
+        db,
+        scope=scope,
+        command=BindMember(account.id, "person:leaving", "evidence:1"),
+        recorded_at=NOW,
+    )
+    bind_customer_account(
+        db,
+        scope=scope,
+        command=BindCustomerAccount(account.id, "customer:1", "evidence:2"),
+        recorded_at=NOW,
+    )
+    end_member_binding(
+        db,
+        scope=scope,
+        member_ref="person:leaving",
+        evidence_ref="evidence:3",
+        ended_at=NOW,
+    )
+    assert customers_of_member(db, scope=scope, member_ref="person:leaving") == set()
+    with pytest.raises(NotFound):
+        end_member_binding(
+            db,
+            scope=scope,
+            member_ref="person:leaving",
+            evidence_ref="evidence:4",
+            ended_at=NOW,
+        )
+
+
+def test_a_reseller_persons_accounts_are_their_reseller_and_its_customers(
+    db: Session,
+) -> None:
+    assert db.execute(service.accounts_of_person(uuid.uuid4())).all() == []
+
+
+def test_a_removed_member_reaches_nothing_on_the_next_read(db: Session) -> None:
+    """The portal asks for the accounts on every request, so an open session
+    loses them with the binding."""
+    scope = TenantScope(TENANT_A)
+    person = uuid.uuid4()
+    account = create_account(
+        db,
+        scope=scope,
+        command=CreateResellerAccount("NEXT", "Next", "party-role:next"),
+        recorded_at=NOW,
+    )
+    bind_member(
+        db,
+        scope=scope,
+        command=BindMember(account.id, str(person), "evidence:1"),
+        recorded_at=NOW,
+    )
+    assert db.execute(service.accounts_of_person(person)).all()
+    end_member_binding(
+        db,
+        scope=scope,
+        member_ref=str(person),
+        evidence_ref="evidence:2",
+        ended_at=NOW,
+    )
+    assert not db.execute(service.accounts_of_person(person)).all()
+
+
+def test_a_portal_request_never_names_its_reseller_status_or_coverage() -> None:
+    from dotmac_reseller_management.definitions import REQUEST
+
+    (said,) = REQUEST.model.__kind__.shown
+    assert REQUEST.sent_by is not None and said.account == "account_id"
+    assert not set(said.creates) & {"account_id", "status", "coverage", "staff_note"}
+
+
+def test_a_reseller_names_only_their_own_customer(db: Session) -> None:
+    with pytest.raises(NotFound):
+        service.own_customer_by_number(
+            db,
+            scope=TenantScope(TENANT_A),
+            account_id=uuid.uuid4(),
+            number="C-0001",
+        )
+
+
+def test_a_closed_customer_is_left_out_of_every_reseller_road() -> None:
+    said = str(service.accounts_of_person(uuid.uuid4()))
+    assert "status" in said.split("UNION", 1)[1]
+
+
+def test_nothing_leads_out_of_an_ended_request() -> None:
+    from dotmac_reseller_management.definitions import REQUEST
+    from dotmac_reseller_management.models import RequestStatus
+
+    for step in REQUEST.model.__kind__.lifecycle.actions:
+        assert RequestStatus.ENDED not in step.from_states
+    assert not hasattr(service, "requests_of_member")
+
+
+def test_moving_a_customer_away_ends_what_was_still_open(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-1931, D-1944: the press that ends the link, with the status guard of the
+    loaded definitions. SQLite builds the table from the model: the database's
+    own check is proved in `tests/test_reseller_move_pg.py`."""
+    from dotmac_reseller_management.definitions import CUSTOMER_LINK
+
+    # the company's day is read from settings, which this fixture has not
+    monkeypatch.setattr(service, "company_day", lambda *_: NOW.date())
+    scope = TenantScope(TENANT_A)
+    account = _account(db, scope=scope, code="MOVE")
+    link = bind_customer_account(
+        db,
+        scope=scope,
+        command=BindCustomerAccount(account.id, "customer:moved", "assignment:1"),
+        recorded_at=NOW,
+    )
+    held = {
+        status: ResellerRequest(
+            tenant_id=TENANT_A,
+            number=f"RR-{status}",
+            account_id=account.id,
+            sent_by_ref="party-person:1",
+            customer_account_ref="customer:moved",
+        )
+        for status in ("new", "reviewing", "scheduled", "completed", "rejected")
+    }
+    db.add_all(held.values())
+    db.flush()
+    for status, row in held.items():  # where each stood before the move
+        write_past_the_orm(
+            db,
+            update(ResellerRequest)
+            .where(ResellerRequest.id == row.id)
+            .values(status=status),
+        )
+        db.expire(row)
+    CUSTOMER_LINK.kind.declared.spec.action("end").command(
+        ListContext(db, TENANT_A, None, "staff-1", NOW, audience="staff"),
+        str(link.id),
+        {"why": "moved"},
+        "",
+    )
+    db.expire_all()
+    assert {was: row.status for was, row in held.items()} == {
+        "new": "ended",
+        "reviewing": "ended",
+        "scheduled": "ended",
+        "completed": "completed",
+        "rejected": "rejected",
+    }
+    assert held["new"].ended_on == NOW.date()
+    assert held["new"].ended_why == service.ENDED_MOVED
+
+
+def test_the_move_of_a_request_is_offered_to_nobody() -> None:
+    from dotmac_reseller_management.definitions import REQUEST
+
+    (step,) = (a for a in REQUEST.model.__kind__.lifecycle.actions if a.to == "ended")
+    assert step.job_only and step.follows == ("link_ended",)

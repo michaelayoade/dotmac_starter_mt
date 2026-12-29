@@ -37,6 +37,7 @@ A3_UNCARRIED_COLUMNS = {
         "is_final",
         "min_attempt_interval_seconds",
         "bank_version_id",
+        "retired_on",
     },
     "certificates": {"expires_at"},
     "course_prerequisites": {"condition_kind", "params", "group_key", "origin"},

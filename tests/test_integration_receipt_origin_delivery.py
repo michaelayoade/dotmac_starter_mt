@@ -28,6 +28,7 @@ from dotmac_integration.receipt_delivery import (
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from tests.integration_secret_rows import list_stored
 from tests.test_integration_isolation import (  # noqa: F401
     _installed_capability_registry,
     migrated_scratch,
@@ -157,12 +158,13 @@ def test_real_claim_retains_recorded_origin_across_configuration_rotation(
     )
     with Session(engine) as db, db.begin():
         installation = db.get(installation_type, installation_id)
+        list_stored(db, installation, "signing-key")
         put_config_revision(
             db,
             installation,
             registry=registry,
             config={"variant": "rotated"},
-            secret_refs={"signing": "bao://kv/signing"},
+            secret_refs={"signing": "signing-key"},
         )
         _reenable(db, installation, registry)
         rotated = prepare_ingress(db, endpoint=address(key), registry=registry)

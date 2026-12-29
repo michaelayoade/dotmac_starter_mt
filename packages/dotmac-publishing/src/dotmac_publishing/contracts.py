@@ -10,6 +10,7 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
+from dotmac_kernel.exceptions import ConflictError
 from sqlalchemy.orm import Session
 
 from dotmac_publishing.lifecycle import DeliveryState, PublicationState
@@ -29,6 +30,10 @@ class NotFound(PublishingError):
 
 class Conflict(PublishingError):
     """A request or receipt identity conflicts with prior content."""
+
+
+class Refused(ConflictError, Conflict):
+    """The publication's state doesn't allow it, in words for the person."""
 
 
 class StaleTimer(PublishingError):

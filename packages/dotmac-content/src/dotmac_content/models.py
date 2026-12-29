@@ -7,6 +7,8 @@ from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -22,7 +24,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from dotmac_content.lifecycle import ContentItemState, ContentPlanStatus
 
@@ -62,6 +64,8 @@ class ContentPlan(Base, TimestampMixin):
     starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by_ref: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    #: The database removes these with the plan; the history has to see it.
+    items: Mapped[list[ContentItem]] = relationship(cascade="all, delete-orphan")
 
 
 class ContentItem(Base, TimestampMixin):
@@ -77,6 +81,7 @@ class ContentItem(Base, TimestampMixin):
         Index("ix_content_items_tenant_plan", "tenant_id", "content_plan_id"),
         Index("ix_content_items_tenant_state", "tenant_id", "state"),
         Index("ix_content_items_tenant_planned", "tenant_id", "planned_for"),
+        Index("ix_content_items_tenant_campaign", "tenant_id", "campaign_id"),
         schema_table_args(SCHEMA),
     )
 
@@ -84,7 +89,13 @@ class ContentItem(Base, TimestampMixin):
     tenant_id: Mapped[UUID] = mapped_column(
         Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
     )
-    content_plan_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    #: Empty for a post that is of no plan.
+    content_plan_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    #: A campaign of the module that keeps them, and its name as it was.
+    campaign_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    campaign_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: The approval asked for this post, where approval is switched on.
+    approval_run_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     state: Mapped[ContentItemState] = mapped_column(
@@ -103,6 +114,7 @@ class ContentItem(Base, TimestampMixin):
         DateTime(timezone=True), nullable=True
     )
     created_by_ref: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    variants: Mapped[list[ContentVariant]] = relationship(cascade="all, delete-orphan")
 
 
 class ContentVariant(Base, TimestampMixin):
@@ -168,7 +180,9 @@ class ContentPlanCreative(Base, TimestampMixin):
         Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
     )
     content_plan_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    file_ref: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    file_ref: Mapped[UUID] = mapped_column(
+        Uuid(), nullable=False, info={"file_reference": True}
+    )
     role: Mapped[str] = mapped_column(String(80), nullable=False)
     caption: Mapped[str | None] = mapped_column(Text, nullable=True)
     alt_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -207,7 +221,9 @@ class ContentItemCreative(Base, TimestampMixin):
         Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
     )
     content_item_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
-    file_ref: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    file_ref: Mapped[UUID] = mapped_column(
+        Uuid(), nullable=False, info={"file_reference": True}
+    )
     role: Mapped[str] = mapped_column(String(80), nullable=False)
     caption: Mapped[str | None] = mapped_column(Text, nullable=True)
     alt_text: Mapped[str | None] = mapped_column(String(500), nullable=True)
@@ -233,6 +249,50 @@ def metadata_table(table_name: str) -> sa.Table:
     """Return one declared table for assembly and catalogue gates."""
     return _TABLE_BY_NAME[table_name]
 
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    ContentItemCreative,
+    written_by=("dotmac_content.service:attach_item_creative",),
+    shown=False,
+)
+
+table_words.say(
+    ContentPlanCreative,
+    written_by=("dotmac_content.service:attach_plan_creative",),
+    shown=False,
+)
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        ContentItemCreative,
+        "file_ref",
+        reference(
+            "File",
+            why="The stored file or other asset the post uses.",
+        ),
+    ),
+    (
+        ContentItem,
+        "approval_run_id",
+        reference(
+            "Approval",
+            why="The approval asked for this post, where approval is switched on.",
+        ),
+    ),
+    (
+        ContentPlanCreative,
+        "file_ref",
+        reference(
+            "File",
+            why="The stored file or other asset the planned post uses.",
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)
 
 __all__ = [
     "CONTENT_MODELS",

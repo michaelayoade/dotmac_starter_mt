@@ -7,16 +7,20 @@ remain outside the completion aggregate.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base as KernelBase
 from dotmac_kernel.models import Party, PartyPerson, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -30,7 +34,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 SCHEMA = module_schema("learning")
 
@@ -124,6 +128,13 @@ class Course(KernelBase, TimestampMixin):
     certificate_auto_issue: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    #: Whether confirmed attendance completes it although it has activities.
+    attendance_completes: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    skill_id: Mapped[UUID | None] = reference(
+        "Skill earned", why="a skill of whoever keeps skills"
+    )
     certificate_validity_days: Mapped[int | None] = mapped_column(Integer)
 
 
@@ -148,13 +159,21 @@ class Activity(KernelBase, TimestampMixin):
     )
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    course_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    course_id: Mapped[UUID] = reference(
+        "Course", why="history: stays after the course changes"
+    )
     chapter_number: Mapped[int | None] = mapped_column(Integer)
     type: Mapped[str] = mapped_column(String(16), nullable=False)
-    bank_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    bank_id: Mapped[UUID | None] = reference(
+        "Question bank", why="a question bank of this module, kept as history"
+    )
     # Published bank version this activity serves (logical reference, like
     # bank_id); set only by explicit repoint or backfill, never by publish.
-    bank_version_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    bank_version_id: Mapped[UUID | None] = reference(
+        "Bank version", why="a version used then, kept as history"
+    )
+    #: The day it was retired: nobody new takes it; who started may finish.
+    retired_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     pass_threshold: Mapped[float] = mapped_column(
         Float, nullable=False, server_default="0.0"
@@ -216,7 +235,9 @@ class Submission(KernelBase, TimestampMixin):
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
     activity_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-    person_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    person_id: Mapped[UUID] = reference(
+        "Person", why="a person in Party; kept as history"
+    )
     answers: Mapped[dict[str, object]] = mapped_column(
         JSONB().with_variant(JSON(), "sqlite"), nullable=False, default=dict
     )
@@ -284,7 +305,9 @@ class CourseCompletion(KernelBase, TimestampMixin):
     )
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    person_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    person_id: Mapped[UUID] = reference(
+        "Person", why="a person in Party; kept as history"
+    )
     course_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="in_progress"
@@ -324,12 +347,18 @@ class Certificate(KernelBase, TimestampMixin):
     )
     id: Mapped[UUID] = uuid_pk()
     tenant_id: Mapped[UUID] = tenant_id_column()
-    person_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    person_id: Mapped[UUID] = reference(
+        "Person", why="a person in Party; kept as history"
+    )
     course_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     serial: Mapped[str] = mapped_column(String(32), nullable=False)
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Expiry stamped at issue from the course validity (HM-04); NULL = never.
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+# The database removes these with a course; said here so that history sees it.
+Course.certificates = relationship(Certificate, cascade="all, delete-orphan")
 
 
 class LearningEvent(KernelBase, TimestampMixin):
@@ -377,12 +406,14 @@ class LearningEvent(KernelBase, TimestampMixin):
         nullable=False,
     )
     person_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-    course_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    course_id: Mapped[UUID | None] = reference(
+        "Course", why="history: stays after the course changes"
+    )
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     # The event's primary subject (chapter, activity, submission, session or
     # course id depending on kind); extra facts go in ``detail``.
-    subject_id: Mapped[UUID | None] = mapped_column(
-        PG_UUID(as_uuid=True), nullable=True
+    subject_id: Mapped[UUID | None] = reference(
+        "Subject", why="any kind of record, named by the event"
     )
     detail: Mapped[dict[str, object]] = mapped_column(
         JSONB().with_variant(JSON(), "sqlite"), nullable=False, default=dict
@@ -402,6 +433,55 @@ TENANT_MODELS = (
     LearningEvent,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in TENANT_MODELS)
+
+
+table_words.say(
+    Submission,
+    written_by=(
+        "dotmac_learning.results:_append_submission",
+        "dotmac_learning.results:record_lab_result",
+        "dotmac_learning.transfer:import_snapshot",
+        "dotmac_learning.curriculum_transfer:import_snapshot_v2",
+        "dotmac_learning.participation_transfer:import_snapshot_v3",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    Score,
+    written_by=(
+        "dotmac_learning.results:_append_score",
+        "dotmac_learning.results:override_score",
+        "dotmac_learning.results:record_lab_result",
+        "dotmac_learning.transfer:import_snapshot",
+        "dotmac_learning.curriculum_transfer:import_snapshot_v2",
+        "dotmac_learning.participation_transfer:import_snapshot_v3",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
+# written by the database's own recompute, which these two call
+table_words.say(
+    CourseCompletion,
+    written_by=(
+        "dotmac_learning.completion:recompute_completion",
+        "dotmac_learning.results:record_lab_result",
+        "dotmac_learning.transfer:import_snapshot",
+        "dotmac_learning.curriculum_transfer:import_snapshot_v2",
+        "dotmac_learning.participation_transfer:import_snapshot_v3",
+        "dotmac_learning.assessment_transfer:import_snapshot_v4",
+        "dotmac_learning.delivery_transfer:import_snapshot_v5",
+        "dotmac_learning.bank_transfer:import_snapshot_v6",
+    ),
+    shown=False,
+)
+
 
 __all__ = [
     "ASSESSMENT_MODES",
@@ -428,3 +508,11 @@ __all__ = [
     "TENANT_MODELS",
     "TENANT_TABLES",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(Certificate.person_id, ignored("their learning as it happened"))
+says(CourseCompletion.person_id, ignored("their learning as it happened"))
+says(LearningEvent.person_id, ignored("their learning as it happened"))
+says(LearningEvent.subject_id, ignored("another record, not a person"))
+says(Submission.person_id, ignored("their learning as it happened"))

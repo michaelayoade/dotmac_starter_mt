@@ -79,6 +79,11 @@ class DeliveryError(ValueError):
     """A malformed receipt — never a delivery outcome."""
 
 
+#: A hold because outside work waits on this database: never counted, so a
+#: pause of any length dead-letters nothing.
+DEFERRED_OUTSIDE_PAUSED = "outside_paused"
+
+
 class DeliveryDeferred(Exception):
     """The send was HELD, not attempted and not failed (ADR-0006 § 5, K-4).
 

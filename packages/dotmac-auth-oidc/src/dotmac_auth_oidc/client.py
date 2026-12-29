@@ -43,7 +43,6 @@ from dotmac_auth_oidc.state import (
 )
 from dotmac_auth_oidc.transport import (
     DEFAULT_TIMEOUT_SECONDS,
-    HttpxTransport,
     Transport,
 )
 
@@ -184,7 +183,7 @@ class OIDCClient:
         config: RelyingPartyConfig,
         *,
         state_store: StateStore | PerRequestStateStore,
-        transport: Transport | None = None,
+        transport: Transport,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         leeway: int = DEFAULT_LEEWAY_SECONDS,
     ) -> None:
@@ -200,7 +199,7 @@ class OIDCClient:
         self._leeway = leeway
         self._cache = ProviderCache(
             config.issuer,
-            transport=transport or HttpxTransport(),
+            transport=transport,
             discovery_override=config.discovery_url,
             timeout=timeout,
         )
@@ -234,6 +233,7 @@ class OIDCClient:
         return_to: str = "/",
         ttl_seconds: int = DEFAULT_STATE_TTL_SECONDS,
         state_store: StateStore | None = None,
+        prompt: str = "",
     ) -> AuthorizationRedirect:
         """Build the authorization redirect and store the ceremony server-side.
 
@@ -250,6 +250,8 @@ class OIDCClient:
         database satisfies that as long as the write is committed by the
         consumer's own transaction, which is exactly why it is passed in rather
         than held.
+
+        ``prompt="login"`` asks the provider to sign the person in afresh.
         """
         store = self._resolve_store(state_store)
         pkce = generate_pkce()
@@ -274,6 +276,7 @@ class OIDCClient:
                 "nonce": state.nonce,
                 "code_challenge": pkce.challenge,
                 "code_challenge_method": pkce.method,
+                **({"prompt": prompt} if prompt else {}),
             }
         )
         separator = "&" if "?" in metadata.authorization_endpoint else "?"

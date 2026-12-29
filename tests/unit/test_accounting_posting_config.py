@@ -53,6 +53,8 @@ from dotmac_accounting.service import (
     post_journal,
 )
 from dotmac_kernel import settings_resolver as sr
+from dotmac_kernel.audit import AuditEvent
+from dotmac_kernel.audit_record import set_audit_actor
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.models import Tenant
@@ -92,6 +94,8 @@ def db() -> Iterator[Session]:
         execution_options={"schema_translate_map": {"mod_accounting": None}},
     )
     Tenant.__table__.create(engine)
+    # the ledger's records are audited: every change says who made it
+    AuditEvent.__table__.create(engine)
     IdempotencyRecord.__table__.create(engine)
     DomainSetting.__table__.create(engine)
     DomainSettingHistory.__table__.create(engine)
@@ -99,13 +103,16 @@ def db() -> Iterator[Session]:
         models.metadata_table(table_name).create(engine)
     install_setting_domains(SettingDomainRegistry([("accounting", str(DOMAIN))]))
     specs = posting_setting_specs(["billing"])
+    # some are registered on import: the registry is left as it was found
+    found = dict(sr._REGISTRY)
     sr.register_specs(specs)
     with Session(engine) as session:
+        set_audit_actor(session, actor_type="user", actor_id=str(uuid.uuid4()))
         session.add(Tenant(id=TENANT, slug="alpha", name="Alpha"))
         session.flush()
         yield session
-    for spec in specs:  # the registry is process-global: leave it as found
-        del sr._REGISTRY[(spec.domain, spec.key)]
+    sr._REGISTRY.clear()  # the registry is process-global: leave it as found
+    sr._REGISTRY.update(found)
     engine.dispose()
 
 

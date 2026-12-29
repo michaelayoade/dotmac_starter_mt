@@ -28,11 +28,15 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import os
 import re
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 MARKER = re.compile(r"ip-literal-ok:\s*\S")
 

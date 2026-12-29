@@ -33,11 +33,12 @@ from dotmac_connector_traccar.query import (
     HEALTH_CAPABILITY_ID,
     HISTORY_CAPABILITY_ID,
     LATEST_POSITION_CAPABILITY_ID,
+    POSITIONS_CAPABILITY_ID,
     TraccarRequestHandler,
 )
 
 CONNECTOR_KEY: Final = "traccar"
-VERSION: Final = "0.1.0a1"
+VERSION: Final = "0.1.0a2"
 
 CONTRACT_DIGESTS: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -52,6 +53,9 @@ CONTRACT_DIGESTS: Final[Mapping[str, str]] = MappingProxyType(
         ),
         HISTORY_CAPABILITY_ID: (
             "028f65a0b79dc81309e0fa794d74d3d1ab7ee70f0ac5cebd23148a3d08802cbb"
+        ),
+        POSITIONS_CAPABILITY_ID: (
+            "35c4915151009199ca8631457f6cb18c9955a85ffd0464e232efb940c59a7300"
         ),
     }
 )
@@ -81,30 +85,42 @@ CONFIG_SCHEMA: Final[dict[str, object]] = {
     },
 }
 
-MANIFEST: Final = ConnectorManifest(
-    connector_key=CONNECTOR_KEY,
-    version=VERSION,
-    spi_range=SpiRange.parse(">=1.6,<2.0"),
-    capabilities=tuple(
-        CapabilityDeclaration(
-            capability_id=capability_id,
-            config_schema=CONFIG_SCHEMA,
-            modes=frozenset({ConnectorMode.REQUEST}),
-            claims_contract_digest=CONTRACT_DIGESTS[capability_id],
-        )
-        for capability_id in sorted(CONTRACT_DIGESTS)
-    ),
-    secret_bindings=(
-        SecretBindingDeclaration(
-            name=SERVICE_EMAIL,
-            description="Traccar service identity email, materialized at runtime.",
+
+def _manifest(version: str, capabilities: tuple[str, ...]) -> ConnectorManifest:
+    return ConnectorManifest(
+        connector_key=CONNECTOR_KEY,
+        version=version,
+        spi_range=SpiRange.parse(">=1.6,<2.0"),
+        capabilities=tuple(
+            CapabilityDeclaration(
+                capability_id=capability_id,
+                config_schema=CONFIG_SCHEMA,
+                modes=frozenset({ConnectorMode.REQUEST}),
+                claims_contract_digest=CONTRACT_DIGESTS[capability_id],
+            )
+            for capability_id in capabilities
         ),
-        SecretBindingDeclaration(
-            name=SERVICE_PASSWORD_BINDING,
-            description="Traccar service identity password, materialized at runtime.",
+        secret_bindings=(
+            SecretBindingDeclaration(
+                name=SERVICE_EMAIL,
+                description="Traccar service identity email, materialized at runtime.",
+            ),
+            SecretBindingDeclaration(
+                name=SERVICE_PASSWORD_BINDING,
+                description=(
+                    "Traccar service identity password, materialized at runtime."
+                ),
+            ),
         ),
-    ),
-    egress=EgressDeclaration(hosts=("traccar",)),
+        egress=EgressDeclaration(hosts=("traccar",)),
+    )
+
+
+MANIFEST: Final = _manifest(VERSION, tuple(sorted(CONTRACT_DIGESTS)))
+#: As released. A released manifest is kept word for word.
+_A1: Final = _manifest(
+    "0.1.0a1",
+    tuple(sorted(set(CONTRACT_DIGESTS) - {POSITIONS_CAPABILITY_ID})),
 )
 
 
@@ -112,8 +128,9 @@ class TraccarPlugin:
     """One connector plugin with connection-isolated ephemeral sessions."""
 
     manifest: ConnectorManifest = MANIFEST
-    historical_manifests: tuple[ConnectorManifest, ...] = ()
+    historical_manifests: tuple[ConnectorManifest, ...] = (_A1,)
     modes: frozenset[ConnectorMode] = frozenset({ConnectorMode.REQUEST})
+    test_question = (HEALTH_CAPABILITY_ID, {})
 
     def __init__(self, transport: httpx.BaseTransport | None = None) -> None:
         self._handler = TraccarRequestHandler(TraccarSessionPool(transport=transport))

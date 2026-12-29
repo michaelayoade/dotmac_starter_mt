@@ -39,7 +39,9 @@
 
     <!-- CSRF header bridge — see static/js/csrf.js. Native forms carry the
          same signed proof in a hidden csrf_token field. -->
-    <script src="{{ static_asset_url('/static/js/csrf.js') }}"></script>
+    {# A non-default form-token cookie (an attached app) is named to the script. #}
+    {% set _csrf = request.state.csrf_cookie_name|default("") if request is defined else "" %}
+    <script src="{{ static_asset_url('/static/js/csrf.js') }}"{% if _csrf and _csrf not in ("csrf_token", "__Host-csrf_token") %} data-cookie="{{ _csrf }}"{% endif %}></script>
 
     {% block body %}
     {% block content %}{% endblock %}

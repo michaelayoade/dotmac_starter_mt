@@ -76,7 +76,8 @@ EarmarkChange = (
 class CorrectSettlementEarmarkV1:
     """Exact financial correction with separately injected verification.
 
-    A qualified refund consumes still-held receipt capacity first. Authorized
+    A qualified refund consumes free receipt money first and still-held
+    capacity only for what is beyond it. Authorized
     foreign reallocation releases moved held capacity while retaining original
     targets. Neither operation edits the original whole-receipt claim.
     """

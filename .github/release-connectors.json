@@ -166,6 +166,113 @@
     "package_dir_prefix": "packages/dotmac-connector-"
   },
   "connectors": {
+    "dotmac-connector-genieacs": {
+      "$comment": [
+        "Held: release_enabled is false. Local build of the device connectors."
+      ],
+      "package_dir": "packages/dotmac-connector-genieacs",
+      "release_enabled": false,
+      "import_name": "dotmac_connector_genieacs",
+      "plugin_attr": "PLUGIN",
+      "connector_key": "genieacs",
+      "spi_range": ">=1.7,<2.0",
+      "integration_floor": "0.1.0a20",
+      "tag_prefix": "dotmac-connector-genieacs-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_connector_genieacs/__init__.py",
+          "dotmac_connector_genieacs/client.py",
+          "dotmac_connector_genieacs/operations.py",
+          "dotmac_connector_genieacs/plugin.py",
+          "dotmac_connector_genieacs/queries.py",
+          "dotmac_connector_genieacs/scripts.py",
+          "dotmac_connector_genieacs/py.typed"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-integration",
+          "httpx",
+          "python"
+        ]
+      }
+    },
+    "dotmac-connector-olt-cli": {
+      "$comment": [
+        "Held: release_enabled is false. Local build of the device connectors."
+      ],
+      "package_dir": "packages/dotmac-connector-olt-cli",
+      "release_enabled": false,
+      "import_name": "dotmac_connector_olt_cli",
+      "plugin_attr": "PLUGIN",
+      "connector_key": "olt_cli",
+      "spi_range": ">=1.7,<2.0",
+      "integration_floor": "0.1.0a20",
+      "tag_prefix": "dotmac-connector-olt-cli-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_connector_olt_cli/__init__.py",
+          "dotmac_connector_olt_cli/plugin.py",
+          "dotmac_connector_olt_cli/transport.py",
+          "dotmac_connector_olt_cli/py.typed"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-integration",
+          "dotmac-device-cli",
+          "paramiko",
+          "python"
+        ]
+      }
+    },
+    "dotmac-connector-routeros": {
+      "$comment": [
+        "Held: release_enabled is false. Local build of the device connectors."
+      ],
+      "package_dir": "packages/dotmac-connector-routeros",
+      "release_enabled": false,
+      "import_name": "dotmac_connector_routeros",
+      "plugin_attr": "PLUGIN",
+      "connector_key": "routeros",
+      "spi_range": ">=1.7,<2.0",
+      "integration_floor": "0.1.0a20",
+      "tag_prefix": "dotmac-connector-routeros-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_connector_routeros/__init__.py",
+          "dotmac_connector_routeros/changes.py",
+          "dotmac_connector_routeros/connection.py",
+          "dotmac_connector_routeros/errors.py",
+          "dotmac_connector_routeros/export.py",
+          "dotmac_connector_routeros/plugin.py",
+          "dotmac_connector_routeros/py.typed",
+          "dotmac_connector_routeros/queries.py",
+          "dotmac_connector_routeros/resources.py",
+          "dotmac_connector_routeros/tls.py",
+          "dotmac_connector_routeros/wire.py"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-integration",
+          "paramiko",
+          "python"
+        ]
+      }
+    },
     "dotmac-connector-freeradius": {
       "$comment": [
         "FreeRADIUS SQL projection (radcheck/radreply/radusergroup),",
@@ -201,7 +308,6 @@
           "dotmac_connector_freeradius/coa.py",
           "dotmac_connector_freeradius/config.py",
           "dotmac_connector_freeradius/database.py",
-          "dotmac_connector_freeradius/fetch.py",
           "dotmac_connector_freeradius/plugin.py",
           "dotmac_connector_freeradius/polling.py",
           "dotmac_connector_freeradius/ports.py",
@@ -705,6 +811,40 @@
         "allowed_requires": [
           "dotmac-integration",
           "httpx",
+          "python"
+        ]
+      }
+    },
+    "dotmac-connector-app-feed": {
+      "$comment": [
+        "Reads another Dotmac application's change list, one page per poll, for",
+        "the organisation's own connection page. Listed so that it is held to the",
+        "same contract as every connector; held back from publication."
+      ],
+      "package_dir": "packages/dotmac-connector-app-feed",
+      "release_enabled": false,
+      "import_name": "dotmac_connector_app_feed",
+      "plugin_attr": "PLUGIN",
+      "connector_key": "app_feed",
+      "spi_range": ">=1.8,<2.0",
+      "integration_floor": "0.1.0a23",
+      "tag_prefix": "dotmac-connector-app-feed-v",
+      "wheel_contents": {
+        "required": [
+          "dotmac_connector_app_feed/__init__.py",
+          "dotmac_connector_app_feed/client.py",
+          "dotmac_connector_app_feed/plugin.py",
+          "dotmac_connector_app_feed/py.typed",
+          "dotmac_connector_app_feed/search.py"
+        ],
+        "forbidden_prefixes": [
+          "app/",
+          "tests/",
+          "alembic/",
+          "scripts/"
+        ],
+        "allowed_requires": [
+          "dotmac-integration",
           "python"
         ]
       }

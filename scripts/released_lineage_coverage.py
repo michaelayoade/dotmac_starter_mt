@@ -26,11 +26,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
 import tomllib
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE = REPO_ROOT / "tests/architecture/test_released_migrations.py"
@@ -53,8 +57,29 @@ def covered() -> frozenset[str]:
     return frozenset(re.findall(r'"(dotmac-[a-z0-9-]+)"\s*:', source[start:end]))
 
 
+def tag_ships_a_migration(tag: str, package: pathlib.Path) -> bool:
+    """Whether that release holds a migration file of this package.
+
+    A tag cut while the package was stateless published no migration bytes, so
+    there is nothing yet for the released-migrations gate to freeze.
+    """
+    listed = subprocess.run(  # noqa: S603 — fixed git argv, no shell
+        ["git", "ls-tree", "-r", "--name-only", tag, "--", str(package)],  # noqa: S607
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return any(
+        "/migrations/versions/" in path
+        and path.endswith(".py")
+        and not path.endswith("/__init__.py")
+        for path in listed.stdout.splitlines()
+    )
+
+
 def released_lineages() -> list[str]:
-    """Distributions that have a migration lineage AND at least one release tag."""
+    """Distributions with a migration lineage that a release tag has shipped."""
 
     known = tags()
     found: list[str] = []
@@ -71,7 +96,11 @@ def released_lineages() -> list[str]:
         ]
         if not versions:
             continue
-        if any(tag.startswith(f"{name}-v") for tag in known):
+        if any(
+            tag.startswith(f"{name}-v")
+            and tag_ships_a_migration(tag, pyproject.parent.relative_to(REPO_ROOT))
+            for tag in known
+        ):
             found.append(name)
     return sorted(found)
 

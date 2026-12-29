@@ -1,3 +1,7 @@
+# RETIRED 2026-12-27 (README.md). No development obligation: no adopter, no
+# cutover, no retirement of a product's writer is owed to this module. The text
+# below is the dated record of its extraction. The universe of packages still
+# reads this dossier, because the folder keeps the released migration step.
 schema_version = 1
 package = "dotmac-service-catalog"
 classification = "optional-module"
@@ -24,18 +28,15 @@ preserved_tests = [
   "dotmac_sub:tests/test_catalog_services.py",
   "dotmac_sub:tests/test_connection_type_provisioning.py",
   "dotmac_sub:tests/test_radius_committed_rate.py",
-  "dotmac_starter_mt:tests/unit/test_service_catalog_service.py",
-  "dotmac_starter_mt:tests/architecture/test_service_catalog_module.py",
-  "dotmac_starter_mt:tests/test_service_catalog_isolation.py",
 ]
 contract_consumers = []
-candidate_consumers = ["dotmac_sub"]
+candidate_consumers = []
 composition_boundary = "Each adopter pins the package and composes the sc lineage locally. Products hold offers and prices and reference catalogue ids opaquely; Qualification consumes declared inputs through a typed API, never a sibling import."
 inventory_evidence = ["docs/inventories/isp-essential-domain-sources.md"]
 first_cutover = "Sub remains catalogue writer through backfill and read-only shadow; a separately authorized zero-drift cutover makes this module the technical catalogue owner."
 shadow_and_drift = "Compare stable specification/family identity, effective version, source evidence, characteristic type/value/requiredness, and eligibility-input declarations. Commercial fields are excluded rather than shadowed."
 local_copy_retirement = "After cutover, reduce Sub technical catalogue writers and fallback readers to zero while leaving offer/price/contract ownership in the product commercial domain."
-next_action = "Complete the first-release Observer proof, publish the exact package, then compose it in Sub for versioned technical-catalogue backfill and shadow comparison."
+next_action = "None: retired 2026-12-27. Reconsider only when a real consumer needs technical specifications with versions of their own."
 [[product_writers]]
 product = "dotmac_erp"
 writer_state = "inventory_only"

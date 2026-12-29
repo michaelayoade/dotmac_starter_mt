@@ -1,0 +1,52 @@
+schema_version = 1
+package = "dotmac-connector-olt-cli"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+owner = "OLT CLI transport for fixed reads: SSH login with a configured host key, one session per request under the device-cli slot limit, and refusal of any device outside the installation's bound network targets before any I/O"
+contract = "Implement dotmac-integration SPI >=1.7,<2.0 for connector key olt_cli. REQUEST capabilities olt.ont.list.v1, olt.ont.read.v1, olt.ont.discovered.v1, olt.profile.list.v1 and olt.config.export.v1 (the export goes only to a host-supplied sealed store). Command text and parsing stay in dotmac-device-cli. A reply that may be cut short is never reported as an empty or shorter result. Own no table, queue, retry, device list or business decision, and expose no command text."
+source_repositories = ["dotmac_sub", "dotmac_erp", "dotmac_starter_mt"]
+source_revisions = [
+  "dotmac_sub:7bd1db385ffb7a1fc40be94cc8986f38dce5c079",
+  "dotmac_starter_mt:a1ff4c904b62714b0112e74b5d0a44f72b678855",
+  "dotmac_erp:ed49df940601f7a7fea56efa3c70e3be1496ab5f",
+]
+source_paths = [
+  "dotmac_sub:app/services/network/olt_ssh.py",
+  "dotmac_sub:app/services/network/olt_ssh_session.py",
+  "dotmac_sub:app/services/network/olt_ssh_diagnostics.py",
+  "dotmac_sub:app/services/network/olt_ssh_ont/autofind.py",
+]
+preserved_tests = [
+  "dotmac_starter_mt:packages/dotmac-connector-olt-cli/tests/test_reads.py",
+  "dotmac_starter_mt:packages/dotmac-connector-olt-cli/tests/test_transport.py",
+  "dotmac_starter_mt:tests/architecture/test_device_connector_boundary.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_sub", "dotmac_integrator"]
+inventory_evidence = [
+  "docs/inventories/device-connector-sources.md",
+]
+first_cutover = "After the integration engine can run REQUEST reads and supplies the lock store, Sub moves its OLT reads. This dossier authorizes none of that."
+shadow_and_drift = "Proof is Sub replaying its private recordings through the pinned readers, then a preview against one device. No side-by-side sending."
+local_copy_retirement = "Sub deletes the read paths of app/services/network/olt_ssh*.py and olt_protocol_adapters.py in the change that moves each caller; the files go with the OLT changes slice."
+next_action = "Replay real recordings in Sub; release stays disabled."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "7bd1db385ffb7a1fc40be94cc8986f38dce5c079"
+evidence_paths = [
+  "app/services/network/olt_ssh.py",
+  "app/services/network/olt_ssh_session.py",
+  "app/services/network/olt_ssh_diagnostics.py",
+  "app/services/network/olt_ssh_ont/autofind.py",
+]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "ed49df940601f7a7fea56efa3c70e3be1496ab5f"
+evidence_paths = ["pyproject.toml"]

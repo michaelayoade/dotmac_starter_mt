@@ -1,0 +1,16 @@
+{
+  "pages": ["/list", "/tickets", "/home", "/settings", "/settings/hub", "/parts", "/parts?state=filters", "/parts?state=columns", "/parts?state=rowmenu", "/form"],
+  "home": "/home",
+  "hub": "/settings/hub",
+  "settingsPages": ["/settings", "/settings/hub"],
+  "logo": "/parts",
+  "form": "/form",
+  "lists": [
+    {"path": "/list", "required": "name", "defaults": ["Name", "Account", "Status", "Segment", "Created"],
+     "tab": ["status", "active", "Suspended", "suspended"], "filter": ["segment", "home", "biz"], "search": ["a", "e"],
+     "sort": ["account", "created", "Created"], "columns": ["name,account,created", "created"]},
+    {"path": "/tickets", "required": "id", "defaults": ["Ticket", "Subject", "Status", "Assignee", "Created"],
+     "tab": ["status", "closed", "Pending", "pending"], "filter": ["assignee", "me", "none"], "search": ["a", "e"],
+     "sort": ["created", "id", "Ticket"], "columns": ["id,subject,created", "created"]}
+  ]
+}

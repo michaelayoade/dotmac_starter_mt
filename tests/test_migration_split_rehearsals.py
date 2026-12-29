@@ -17,12 +17,14 @@ composition and branch labels under test are exactly the ones shipped.
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from dotmac_kernel.monitoring.logs import closed_handler
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
@@ -32,7 +34,7 @@ from sqlalchemy.exc import DBAPIError
 #: revision had to edit all eight. Every use meant 'the kernel head' — the
 #: surrounding comments say so — and none was a historical pin, which is what
 #: makes collapsing them safe rather than merely tidier.
-KERNEL_HEAD = "0037_definer_search_path_pg_temp"
+KERNEL_HEAD = "0082_keys_name_the_company"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = (
     REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
@@ -221,7 +223,7 @@ def test_rehearsal_2_fresh_reference_assembly(scratch_db: str) -> None:
     # both heads would appear").
     assert _versions(scratch_db) == {
         KERNEL_HEAD,
-        "a004_backfill_capability_grants",
+        "a005_report_audit_retention",
     }
     # RLS + grants correct: FORCE RLS on, the isolation policy present, and
     # app_user holds DML (a proxy for the full contract the migration verifies).
@@ -287,7 +289,7 @@ def test_rehearsal_3_existing_v08_adoption(scratch_db: str) -> None:
     _upgrade(scratch_db, "heads")
     assert _versions(scratch_db) == {
         KERNEL_HEAD,
-        "a004_backfill_capability_grants",
+        "a005_report_audit_retention",
     }
     # Data survived untouched.
     assert _q(scratch_db, "SELECT count(*) FROM custom_field_definitions") == 1
@@ -368,7 +370,7 @@ def test_rehearsal_5_destructive_downgrade_guard(scratch_db: str, monkeypatch) -
     assert _table_exists(scratch_db, "custom_field_definitions")
     assert _table_exists(scratch_db, "tenant_applied_licences")
     assert _table_exists(scratch_db, "tenant_revocation_lists")
-    assert "a004_backfill_capability_grants" in _versions(scratch_db)
+    assert "a005_report_audit_retention" in _versions(scratch_db)
 
     # Licence drops authorized alone: a001 still refuses; the CF table survives.
     monkeypatch.setenv("DOTMAC_ALLOW_DESTRUCTIVE_LICENCE_DOWNGRADE", "1")
@@ -394,7 +396,7 @@ def test_rehearsal_5_destructive_downgrade_guard(scratch_db: str, monkeypatch) -
 def test_rehearsal_6_runtime_rollback(scratch_db: str) -> None:
     # New code deployed: the assembly head (a002, subsuming a001) recorded.
     _upgrade(scratch_db, "heads")
-    assert "a004_backfill_capability_grants" in _versions(scratch_db)
+    assert "a005_report_audit_retention" in _versions(scratch_db)
 
     # NEGATIVE CONTROL: the old v0.8 migrator (kernel-only version_locations,
     # no assembly scripts) run against this database — reproduces the real
@@ -435,14 +437,21 @@ def test_rehearsal_7_expected_heads_per_lineage() -> None:
     script = ScriptDirectory.from_config(cfg)
 
     heads = set(script.get_heads())
-    # Four lineages now: the two grandfathered host owners plus the two
-    # installed stateful MODULES (ADR-0006 M1 and M2). One head per owner is
-    # the invariant — a second head inside ONE lineage would be the real defect.
+    # One head per installed lineage: the two host owners and each stateful
+    # module — a second head inside ONE lineage would be the real defect.
     assert heads == {
         KERNEL_HEAD,
-        "a004_backfill_capability_grants",
-        "ts_0005_layout_slug",
-        "tk_0001_tickets",
+        "a005_report_audit_retention",
+        "bp_0005_brand_draft",
+        "cu_0022_deletion_asked",
+        "dt_0010_requester_audience",
+        "fi_0012_file_places",
+        "nu_0007_restored_for",
+        "pt_0006_address_asks",
+        "re_0009_hold_guard_all",
+        "sw_0002_staff_department",
+        "tk_0027_category_hours",
+        "ts_0009_published_fixed",
     }, f"unexpected head set: {heads}"
 
     # Each head carries the expected branch label.
@@ -457,9 +466,49 @@ def test_rehearsal_7_expected_heads_per_lineage() -> None:
     module_head = script.get_revision("template_studio@head")
     ticketing_head = script.get_revision("ticketing@head")
     assert kernel_head.revision == KERNEL_HEAD
-    assert assembly_head.revision == "a004_backfill_capability_grants"
-    assert module_head.revision == "ts_0005_layout_slug"
-    assert ticketing_head.revision == "tk_0001_tickets"
+    assert assembly_head.revision == "a005_report_audit_retention"
+    assert module_head.revision == "ts_0009_published_fixed"
+    assert ticketing_head.revision == "tk_0027_category_hours"
+
+
+def test_a_stored_audit_retention_value_is_reported_and_left(scratch_db: str) -> None:
+    """The setting is gone; a deployment that had set it is told, once per value."""
+    _upgrade(scratch_db, "a004_backfill_capability_grants")
+    _upgrade(scratch_db, "kernel@head")
+    eng = create_engine(scratch_db)
+    with eng.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO domain_settings "
+                "(id, domain, key, value_type, value_text, is_secret, is_active, "
+                " created_at, updated_at) "
+                "VALUES (gen_random_uuid(), 'audit', 'retention_days', 'integer', "
+                "'90', false, true, now(), now())"
+            )
+        )
+    eng.dispose()
+
+    said: list[str] = []
+    kept = logging.Handler()
+    kept.emit = lambda record: said.append(record.getMessage())  # type: ignore[method-assign]
+    handler = closed_handler(kept)
+    log = logging.getLogger("alembic.runtime.migration")
+    log.addHandler(handler)
+    try:
+        _upgrade(scratch_db, "heads")
+    finally:
+        log.removeHandler(handler)
+
+    reports = [line for line in said if "audit.retention_days" in line]
+    assert len(reports) == 1, said
+    assert (
+        "organisation None (None: the platform default), scope None, days 90"
+        in (reports[0])
+    )
+    assert (
+        _q(scratch_db, "SELECT value_text FROM domain_settings WHERE domain='audit'")
+        == "90"
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

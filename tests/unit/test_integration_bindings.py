@@ -37,6 +37,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
 OTHER_CAPABILITY = "ticket.observation.v1"
 
 
@@ -51,6 +53,7 @@ def db() -> Session:
     )
     ConnectorInstallation.__table__.create(engine)
     CapabilityBinding.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 

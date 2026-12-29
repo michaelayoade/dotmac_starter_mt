@@ -6,18 +6,23 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.namespaces import module_schema
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,6 +55,19 @@ class Incident(Base):
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolution_code: Mapped[str | None] = mapped_column(String(120))
     resolution_summary: Mapped[str | None] = mapped_column(Text)
+    # what is measured later, kept when it happens; detected_at is when it was
+    # seen and resolved_at when it was solved
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: Customers behind it when it was first worked out; empty: nobody could say.
+    customers_hit: Mapped[int | None] = mapped_column(Integer)
+    #: What no customer could be found behind: not known, which is not none.
+    unknown_behind: Mapped[str | None] = mapped_column(String(400))
+    #: It fell in planned work on something it touches.
+    planned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
+    cause: Mapped[str | None] = mapped_column(String(200))
 
 
 class IncidentEvent(Base):
@@ -207,6 +225,25 @@ ALL_MODELS = (
     SlaEvidence,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    IncidentEvent,
+    written_by=("dotmac_network_assurance.service:_event",),
+    shown=False,
+)
+
+table_words.say(
+    NotificationEvidence,
+    written_by=(
+        "dotmac_network_assurance.service:record_notification_evidence",
+        "dotmac_network_assurance.hit:note_told",
+    ),
+    shown=False,
+)
+
 __all__ = [
     "ALL_MODELS",
     "Impact",
@@ -218,3 +255,9 @@ __all__ = [
     "SlaEvidence",
     "TENANT_TABLES",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(Impact.subject_ref, ignored("a service or a device, not a person"))
+says(NotificationEvidence.subject_ref, ignored("a service or a device, not a person"))
+says(SlaEvidence.subject_ref, ignored("a service or a device, not a person"))

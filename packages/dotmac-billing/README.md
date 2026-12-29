@@ -549,7 +549,7 @@ Billing states each accounting fact's economic meaning, never an account. In the
 fact's own transaction `_post_group` writes one **posting consequence**
 (`posting_consequences`, outbox type `billing.posting.consequence.v1`), an
 instance of accounting's `accounting.posting.consequence.v1` with `owner =
-billing`: role lines (`posting_catalogue.catalogue_data()`, published as data) in
+billing`: role lines (`dotmac_posting_contracts.billing.catalogue_data()`, data) in
 signed integer minor units under structural keys (`revenue_class`, `tax_code_id`
 else `treatment_code`, `destination` else `source`, `document_issued_on` on tax
 lines). Accounting alone maps roles to accounts, chooses the period and applies

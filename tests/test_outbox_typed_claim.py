@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import re
 import uuid
 from collections.abc import Generator
 
@@ -170,6 +171,71 @@ def test_the_sql_function_claims_nothing_for_a_null_or_empty_array(
             conn.commit()
             assert eid not in {r.id for r in rows}
     assert _status(admin_session, eid) == ("pending", None)
+
+
+def test_never_more_than_the_batch_and_the_oldest_first(
+    admin_session: Session, tenant_a, dispatcher_engine: Engine, cleanup
+) -> None:
+    a, b = (f"typed.{n}.{uuid.uuid4().hex}" for n in "ab")
+    ids = [_seed(admin_session, tenant_a.id, (a, b)[n % 2]) for n in range(7)]
+    stale = _seed(admin_session, tenant_a.id, a, stale=True)
+    with Session(dispatcher_engine) as db:
+        got = claim_batch_by_type(
+            db,
+            worker_id="typed-w5",
+            policy=RelayPolicy(batch_size=3),
+            event_types=(a, b, a),
+        )
+        db.commit()
+    assert {c.id for c in got} <= {*ids, stale}
+    assert len(got) == 3
+    admin_session.rollback()
+    ages = admin_session.execute(
+        text(
+            "SELECT id FROM outbox_events WHERE event_type IN (:a, :b) "
+            "ORDER BY available_at LIMIT 3"
+        ),
+        {"a": a, "b": b},
+    ).scalars()
+    assert {c.id for c in got} == set(ages)
+
+
+def test_a_reclaimed_lease_adds_one_attempt(
+    admin_session: Session, tenant_a, dispatcher_engine: Engine, cleanup
+) -> None:
+    mine = f"typed.mine.{uuid.uuid4().hex}"
+    pending = _seed(admin_session, tenant_a.id, mine)
+    stale = _seed(admin_session, tenant_a.id, mine, stale=True)
+    with Session(dispatcher_engine) as db:
+        got = claim_batch_by_type(db, worker_id="typed-w6", event_types=(mine,))
+        db.commit()
+    assert {c.id: c.attempts for c in got} == {pending: 0, stale: 1}
+
+
+def test_the_claim_looks_each_type_up_in_the_index(admin_session: Session) -> None:
+    body = admin_session.execute(
+        text("SELECT prosrc FROM pg_proc WHERE oid = to_regprocedure(:s)"), {"s": SIG}
+    ).scalar_one()
+    for number, name in enumerate(
+        ("p_worker", "p_batch", "p_stale_seconds", "p_event_types"), start=1
+    ):
+        body = body.replace(name, f"${number}")
+    connection = admin_session.connection()
+    connection.exec_driver_sql("SET LOCAL enable_seqscan = off")
+    connection.exec_driver_sql(
+        f"PREPARE typed_claim_plan(text, int, int, text[]) AS {body.rstrip(' ;\n')}"
+    )
+    try:
+        plan = "\n".join(
+            connection.exec_driver_sql(
+                "EXPLAIN EXECUTE typed_claim_plan('w', 10, 300, ARRAY['a.b', 'c.d'])"
+            ).scalars()
+        )
+    finally:
+        connection.exec_driver_sql("DEALLOCATE typed_claim_plan")
+        admin_session.rollback()
+    assert "using ix_outbox_events_type_available" in plan
+    assert re.search(r"Index Cond: .*event_type\)?::text = .*available_at <=", plan), plan
 
 
 def test_the_grant_reaches_the_dispatcher_only(admin_session: Session) -> None:

@@ -11,6 +11,10 @@ include = [{ path = "src/dotmac_network_control/py.typed", format = ["sdist", "w
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a83"
 sqlalchemy = "^2.0"
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+
+[tool.poetry.extras]
+network_control_sending = ["dotmac-integration"]
 
 [build-system]
 requires = ["poetry-core"]

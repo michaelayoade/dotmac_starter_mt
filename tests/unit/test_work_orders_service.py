@@ -18,7 +18,6 @@ from dotmac_work_orders import (
     Event,
     ExecutionEvent,
     OpenWorkLogConflict,
-    RecordWorkLog,
     Status,
     UnassignWorkOrder,
     UpdateWorkOrder,
@@ -27,7 +26,6 @@ from dotmac_work_orders import (
     apply_execution_event,
     assign_work_order,
     create_work_order,
-    record_worklog,
     unassign_work_order,
     update_work_order,
 )
@@ -39,7 +37,7 @@ from dotmac_work_orders.models import (
     WorkOrderNote,
     WorkOrderWorkLog,
 )
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.orm import Session
 
 TENANT = uuid.uuid4()
@@ -332,7 +330,7 @@ def test_pause_closes_the_open_worklog_with_nonnegative_minutes(db: Session) -> 
     assert log.minutes >= 30
 
 
-def test_note_and_manual_worklog_replays_are_fingerprint_exact(db: Session) -> None:
+def test_note_replays_are_fingerprint_exact(db: Session) -> None:
     row = _create(db)
     note_id = uuid.uuid4()
     note = AddNote(
@@ -352,24 +350,31 @@ def test_note_and_manual_worklog_replays_are_fingerprint_exact(db: Session) -> N
             command=note.model_copy(update={"internal": False}),
         )
 
-    started = datetime.now(UTC) - timedelta(hours=1)
-    log_id = uuid.uuid4()
-    log = RecordWorkLog(
-        actor_id=ACTOR,
-        started_at=started,
-        ended_at=started + timedelta(minutes=45),
-        client_worklog_id=log_id,
-    )
-    assert (
-        record_worklog(db, tenant_id=TENANT, work_order_id=row.id, command=log).id
-        == record_worklog(db, tenant_id=TENANT, work_order_id=row.id, command=log).id
-    )
-    with pytest.raises(CommandConflict):
-        record_worklog(
-            db,
-            tenant_id=TENANT,
-            work_order_id=row.id,
-            command=log.model_copy(
-                update={"ended_at": started + timedelta(minutes=50)}
-            ),
-        )
+
+_AGREED = datetime(2030, 1, 2, 9, tzinfo=UTC)
+
+
+def _wall(moment: datetime | None) -> datetime | None:
+    return None if moment is None else moment.replace(tzinfo=None)
+
+
+def test_the_first_agreed_time_stays(db: Session) -> None:
+    row = _create(db)  # agreed already, with no time yet
+    row.scheduled_start = _AGREED
+    db.commit()
+    row.scheduled_start = _AGREED + timedelta(days=3)
+    db.commit()
+    assert _wall(row.first_agreed_start) == _wall(_AGREED)
+
+
+def test_a_visit_from_before_that_is_moved_keeps_it_not_known(db: Session) -> None:
+    row = _create(db)
+    row.scheduled_start = _AGREED
+    db.commit()
+    db.execute(update(WorkOrder).values(first_agreed_start=None))  # as before
+    db.commit()
+    row.title = "Saved again"
+    db.commit()
+    row.scheduled_start = _AGREED + timedelta(days=3)
+    db.commit()
+    assert row.first_agreed_start is None

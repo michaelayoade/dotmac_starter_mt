@@ -62,6 +62,7 @@ from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -425,3 +426,20 @@ __all__ = [
     "AgreementLine",
     "AgreementStatus",
 ]
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        Agreement,
+        "agreement_family_id",
+        reference(
+            "Agreement",
+            why=(
+                "The lasting name all versions of one agreement share; no "
+                "record of its own."
+            ),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

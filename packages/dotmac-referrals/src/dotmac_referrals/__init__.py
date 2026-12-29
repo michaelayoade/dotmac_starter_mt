@@ -18,8 +18,10 @@ from dotmac_referrals.service import (
     capture_referral,
     capture_referral_v2,
     create_programme,
+    expire_referrals,
     issue_code,
     record_conversion,
+    reject_referral,
 )
 
 __version__ = "0.1.0a2"
@@ -41,6 +43,8 @@ __all__ = [
     "create_programme",
     "issue_code",
     "module",
+    "expire_referrals",
     "record_conversion",
+    "reject_referral",
     "versions_dir",
 ]

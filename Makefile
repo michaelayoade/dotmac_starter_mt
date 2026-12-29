@@ -56,6 +56,10 @@ migration-gate: ## Composed migration gate (ADR-0006 D1): revisions/prefixes/bra
 ALLOCATION_BASE ?= origin/main
 allocation-gate: ## Serialized allocation (ADR-0006 D1): a module's ledger row must be merged BEFORE its source
 	poetry run python scripts/check_allocation_serialized.py --base $(ALLOCATION_BASE)
+import-gate: ## No module import against the rule that the base revision didn't have
+	poetry run python scripts/import_rule.py --base $(ALLOCATION_BASE)
+	poetry run python scripts/module_edges.py --base $(ALLOCATION_BASE)
+	poetry run python scripts/unseen_writes.py --base $(ALLOCATION_BASE)
 FLEET_ROOT ?= ..
 fleet-matrix: ## Re-measure the ERP/CRM/Sub duplication baseline (needs the fleet beside this checkout; not in `check`)
 	poetry run python scripts/fleet_decomposition_sweep.py --fleet-root $(FLEET_ROOT) --check
@@ -144,6 +148,14 @@ comms-writer-baseline: ## Regenerate the Starter product-writer backlog (commit 
 	poetry run python scripts/comms_writer_ratchet.py --write-backlog --config tests/architecture/comms_writer_ratchet_config.json --backlog tests/architecture/comms_writer_backlog_starter.json
 module-catalog-check: ## Fail if the committed module catalogue is stale
 	poetry run python scripts/module_catalog.py --check
+relationships: ## Regenerate the relationship register and its figures (imports the app)
+	poetry run python scripts/module_catalog.py --relationships
+relationships-check: ## Fail if the register is older than the code, or a difference has no word
+	DATABASE_URL=$${DATABASE_URL:-postgresql+psycopg://x:x@127.0.0.1:1/x} \
+	PLATFORM_DATABASE_URL=$${PLATFORM_DATABASE_URL:-postgresql+psycopg://x:x@127.0.0.1:1/x} \
+	TRUSTED_PROXY_NETWORKS=$${TRUSTED_PROXY_NETWORKS:-192.0.2.1/32} \
+	poetry run python scripts/module_catalog.py --relationships --check
+	poetry run python scripts/capability_items.py
 native-check: ## Verify generated native build hooks and pinned inputs
 	python3 scripts/sync_native_builds.py --check
 poetry-lock-check: ## Exact Poetry pin + committed root lock (never regenerates)
@@ -151,7 +163,7 @@ poetry-lock-check: ## Exact Poetry pin + committed root lock (never regenerates)
 	poetry check --lock
 format-check: ## Formatting is a gate, not a recipe line — CI runs it as its own job
 	poetry run ruff format --check .
-check: poetry-lock-check lint lint-imports type-check security migration-gate ui-check module-catalog-check native-check manifest-digest-check product-writer-check comms-writer-check rehearsal-status-check deployment-check format-check ## Lock + lint + types + security + migration composition + generated catalogues + published manifest digests + design-system assets + deployment descriptor
+check: poetry-lock-check lint lint-imports type-check security migration-gate ui-check module-catalog-check relationships-check native-check manifest-digest-check product-writer-check comms-writer-check rehearsal-status-check deployment-check format-check ## Lock + lint + types + security + migration composition + generated catalogues + published manifest digests + design-system assets + deployment descriptor
 
 ##@ Testing
 test-unit: ## Fast SQLite unit + architecture tests
@@ -160,6 +172,7 @@ test-unit: ## Fast SQLite unit + architecture tests
 # console-document-policy CI job; all other compatibility modules stay collected.
 test-integration: ## Postgres RLS tests (needs test-db-up)
 	@test "$$CI" = true && test -n "$$IDENTITY_GRAPH_DATABASE_URL" && test -n "$$IDENTITY_REFERENCE_DATABASE_URL" || { echo "Hosted identity graph configuration required" >&2; exit 1; }
+	TEST_DB_CONTAINER=$$(docker compose -f docker-compose.test.yml ps -q | head -n 1) \
 	TEST_DATABASE_URL=postgresql+psycopg://$(TEST_DB_USER):$(TEST_DB_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
 	TEST_PLATFORM_DATABASE_URL=postgresql+psycopg://$(TEST_DB_PLATFORM_USER):$(TEST_DB_PLATFORM_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
 	TEST_MIGRATION_DATABASE_URL=postgresql+psycopg://$(TEST_DB_ADMIN_USER):$(TEST_DB_ADMIN_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
@@ -177,6 +190,16 @@ test-db-up: ## Start disposable test Postgres (TEST_DB_PORT, default 5433) and m
 	MIGRATION_DATABASE_URL=postgresql+psycopg://$(TEST_DB_ADMIN_USER):$(TEST_DB_ADMIN_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
 	DATABASE_URL=postgresql+psycopg://$(TEST_DB_ADMIN_USER):$(TEST_DB_ADMIN_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/$(TEST_DB_NAME) \
 	poetry run alembic upgrade heads
+# Every module's tables, owned by app_admin, for tests/test_compositions_work.py.
+# The URLs are handed to the later steps of the job only when all of it worked.
+test-composition-db: ## A migrated database for the composition walks (CI, after test-db-up)
+	docker compose -f docker-compose.test.yml exec -T postgres createdb -U postgres -O app_admin composition
+	docker compose -f docker-compose.test.yml exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d composition -c "ALTER SCHEMA public OWNER TO app_admin; GRANT USAGE ON SCHEMA public TO app_user"
+	MIGRATION_DATABASE_URL=postgresql+psycopg://app_admin@$(TEST_DB_HOST):$(TEST_DB_PORT)/composition \
+	DATABASE_URL=postgresql+psycopg://app_admin@$(TEST_DB_HOST):$(TEST_DB_PORT)/composition \
+	poetry run alembic -c app/example/alembic.ini upgrade heads
+	echo "TEST_COMPOSITION_DATABASE_URL=postgresql+psycopg://$(TEST_DB_ADMIN_USER):$(TEST_DB_ADMIN_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/composition" >> "$$GITHUB_ENV"
+	echo "TEST_COMPOSITION_APP_DATABASE_URL=postgresql+psycopg://$(TEST_DB_USER):$(TEST_DB_PASSWORD)@$(TEST_DB_HOST):$(TEST_DB_PORT)/composition" >> "$$GITHUB_ENV"
 test-db-down: ## Stop test Postgres
 	TEST_DB_PORT=$(TEST_DB_PORT) TEST_DB_ADMIN_USER=$(TEST_DB_ADMIN_USER) TEST_DB_ADMIN_PASSWORD=$(TEST_DB_ADMIN_PASSWORD) TEST_DB_NAME=$(TEST_DB_NAME) \
 	docker compose -f docker-compose.test.yml down -v
@@ -209,6 +232,9 @@ test-identity-db-create:
 	test "$$(docker compose -f docker-compose.test.yml exec -T postgres psql -X -U postgres -d "$$TEST_DB_NAME" -Atc "SELECT current_user = 'postgres' AND EXISTS (SELECT FROM pg_roles WHERE rolname='app_admin' AND rolcanlogin AND rolbypassrls AND NOT rolsuper)")" = t; \
 	test "$$(docker compose -f docker-compose.test.yml exec -T postgres psql -X -U postgres -d "$$TEST_DB_NAME" -Atc "SELECT count(*) FROM pg_database WHERE datname='$$IDENTITY_TEST_DB_NAME'")" = 0; \
 	docker compose -f docker-compose.test.yml exec -T postgres createdb -U postgres --template=template0 --owner=app_admin "$$IDENTITY_TEST_DB_NAME"
+
+test-identity-local: ## Identity database tests on own containers (NOT hosted evidence)
+	bash scripts/identity_local_tests.sh
 
 test-identity-reference-db-create:
 	@IDENTITY_TEST_DB_NAME="$$IDENTITY_REFERENCE_DB_NAME" $(MAKE) test-identity-db-create
@@ -273,6 +299,12 @@ ui-build: ## Regenerate the dotmac-ui compiled assets from the token source (com
 ui-check: ## Fail if the committed dotmac-ui assets are stale
 	poetry run python -m dotmac_ui.build --check
 
+ui-browser-check: ## Every shared-UI browser check on an app's pages: make ui-browser-check [BASE=http://host:port] [CONFIG=pages.json] [ONLY=links,default] [PYTHON=path/to/python]
+	UI_CHECK_PYTHON="$(or $(PYTHON),python3)" node packages/dotmac-ui/tests/browser/ui-browser-check.cjs $(if $(BASE),--base $(BASE)) $(if $(CONFIG),--config $(CONFIG)) $(if $(ONLY),--only $(ONLY))
+
+ui-showcase: ## Local showcase of the shared UI parts on 127.0.0.1:8007 (made-up data)
+	poetry run python -m tools.ui_showcase.server
+
 ##@ Docker
 docker-build: ## Build local dev image (IMAGE_NAME, IMAGE_TAG, APP_PORT overridable)
 	docker build --build-arg APP_PORT=$(APP_PORT) -t $(IMAGE_NAME):$(IMAGE_TAG) .
@@ -286,9 +318,9 @@ bump-version: ## Bump semver: make bump-version part=patch|minor|major
 deploy: ## Deploy tag: make deploy TAG=sha-abc123
 	IMAGE_NAME=$(IMAGE_NAME) APP_PORT=$(APP_PORT) ./scripts/deploy.sh $(TAG)
 
-.PHONY: help lint lint-imports format type-check security migration-gate fleet-matrix fleet-facts poetry-lock-check check test test-unit \
+.PHONY: help import-gate lint lint-imports format type-check security migration-gate fleet-matrix fleet-facts poetry-lock-check check test test-unit \
 	test-integration test-cov test-db-up test-db-down test-identity-db-create test-identity-reference-db-create test-identity-reference-db-migrate test-identity-graph-db-create test-identity-installed-db-create test-learning-pair-db-create migrate migrate-new dev \
-	css-build css-watch ui-build ui-check palette-baseline published-source-drift-baseline released-lineage-coverage-baseline facet-nav-baseline connector-baseline connector-ratchet \
+	css-build css-watch ui-build ui-check ui-browser-check ui-showcase palette-baseline published-source-drift-baseline released-lineage-coverage-baseline facet-nav-baseline connector-baseline connector-ratchet \
 	credential-baseline credential-ratchet \
 	executor-retirement-check executor-retirement-baseline executor-retirement-receipt \
 	publication-check publication-baseline module-catalog module-catalog-check \

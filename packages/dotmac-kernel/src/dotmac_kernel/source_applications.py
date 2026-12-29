@@ -45,7 +45,10 @@ Same asymmetry, and the same reason, as
 nothing has a WIRING problem, and telling it "that application is not declared"
 sends the reader to the wrong file. The two states stay separately answerable.
 
-Import-safe: pure data, no engine, no I/O.
+`declare_application` is the one rule that fills both, for the web start and for
+every server command.
+
+Import-safe: no engine, no I/O; the settings are read when it is called.
 """
 
 from __future__ import annotations
@@ -168,8 +171,9 @@ _host_application: str | None = None
 def install_source_applications(registry: SourceApplicationRegistry) -> None:
     """Install the process-active registry of accepted source applications.
 
-    Called by `create_app`. A worker, task, CLI or test that builds no app must
-    call this itself, exactly as it must call `install_audit_actions`.
+    Called by `declare_application`, which `create_app` and every server
+    command use. A test that builds no app must call this itself,
+    exactly as it must call `install_audit_actions`.
     """
     global _active_registry
     _active_registry = registry
@@ -243,6 +247,62 @@ def host_application_or_none() -> str | None:
     return _host_application
 
 
+def _named_code(name: str) -> str | None:
+    """An assembly's name as a code. `ProductAssemblySpec.name` is prose-ish by
+    contract, and `api-only-probe` differs from a code only in punctuation: it
+    is still this application naming itself. None when it can't be made into
+    one; nothing is invented in its place."""
+    candidate = re.sub(r"[^a-z0-9_]+", "_", name.strip().lower()).strip("_")
+    try:
+        return validate_source_application(candidate)
+    except InvalidSourceApplicationError:
+        return None
+
+
+def declare_application(name: str) -> str | None:
+    """Say which application this process is, by the one rule every program of
+    an installation follows: `SOURCE_APPLICATION`, else the assembly's own
+    ``name``. Installs the accepted peers too (`ACCEPTED_SOURCE_APPLICATIONS`);
+    the host's own code is always among them.
+
+    A configured code is never reshaped: a typo there is refused here, not
+    turned into a different application's name. None: neither gives a usable
+    code, no host is installed and an unattributed write is refused as before.
+    """
+    from dotmac_kernel.config import settings
+
+    configured = settings.source_application.strip()
+    host = validate_source_application(configured) if configured else _named_code(name)
+    accepted = set(settings.accepted_source_application_set)
+    if host is not None:
+        accepted.add(host)
+    install_source_applications(SourceApplicationRegistry(accepted))
+    if host is not None:
+        install_host_application(host)
+    return host
+
+
+def declare_command_application(name: str) -> str:
+    """`declare_application` for a server command, before its first statement:
+    without a name it does nothing at all. ``name`` is that of the assembly the
+    command was given, empty when it was given none. The refusal never repeats
+    a value from the environment."""
+    try:
+        host = declare_application(name)
+    except InvalidSourceApplicationError:
+        raise HostApplicationNotInstalledError(
+            "SOURCE_APPLICATION or ACCEPTED_SOURCE_APPLICATIONS is not a name the "
+            "history can hold: lowercase letters, digits and underscores, starting "
+            "with a letter, 2-64 characters"
+        ) from None
+    if host is None:
+        raise HostApplicationNotInstalledError(
+            "the history must say which application this is: name its composition "
+            "with --assembly, or set SOURCE_APPLICATION"
+        )
+    return host
+
+
 __all__ = [
     "SOURCE_APPLICATION_MAX_LENGTH",
     "HostApplicationNotInstalledError",
@@ -253,6 +313,8 @@ __all__ = [
     "active_host_application",
     "active_source_applications",
     "clear_host_application",
+    "declare_application",
+    "declare_command_application",
     "host_application_or_none",
     "install_host_application",
     "install_source_applications",

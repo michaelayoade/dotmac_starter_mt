@@ -1,0 +1,36 @@
+{# Repeatable rows. Drawing only: the caller draws one row's fields.
+   {% call(row, index) repeatable_rows(name, rows, words, min_rows=0, max_rows=0, blank_rows=0) %}
+       ...fields named name ~ "-" ~ index ~ "-field" (ids "f-" ~ name ~ "-" ~ index ~ "-field")...
+   {% endcall %}
+   numbered: each row shows its place. A row with several fields wraps them in class="dmui-repeat__fields"; a disclosure
+   in it takes its own line while open.
+   rows: the saved rows (any sequence); blank_rows: extra empty rows to draw (what a page needs
+   without script). row is none for a blank row and for the template row (index "__index__").
+   words: add, remove, move_up, move_down, row_added, row_removed, row_moved.
+   Without script the rows are plain rows and an empty row is ignored by the server. form-parts.js
+   shows the buttons, adds and removes rows within min_rows and max_rows (0 means no maximum),
+   renumbers names and ids, keeps focus and announces each change politely. #}
+{% macro _controls(words) -%}
+<span class="dmui-repeat__controls">
+<button type="button" class="dmui-button" data-repeat-up hidden aria-label="{{ words.move_up }}">↑</button>
+<button type="button" class="dmui-button" data-repeat-down hidden aria-label="{{ words.move_down }}">↓</button>
+<button type="button" class="dmui-button" data-repeat-remove hidden>{{ words.remove }}</button>
+</span>
+{%- endmacro %}
+{% macro _blank(row, index) -%}{%- endmacro %}
+{% macro repeatable_rows(name, rows, words, min_rows=0, max_rows=0, blank_rows=0, numbered=false) -%}
+{%- set caller_fn = caller if caller is defined else _blank %}
+<div class="dmui-repeat{% if numbered %} dmui-repeat--numbered{% endif %}" data-repeat data-repeat-name="{{ name }}" data-min="{{ min_rows }}" data-max="{{ max_rows }}" data-word-added="{{ words.row_added }}" data-word-removed="{{ words.row_removed }}" data-word-moved="{{ words.row_moved }}">
+<ol class="dmui-repeat__rows" data-repeat-rows>
+{%- for row in rows %}
+<li class="dmui-repeat__row" data-repeat-row>{{ caller_fn(row, loop.index0) }}{{ _controls(words) }}</li>
+{%- endfor %}
+{%- for extra in range(blank_rows) %}
+<li class="dmui-repeat__row" data-repeat-row>{{ caller_fn(none, (rows | length) + extra) }}{{ _controls(words) }}</li>
+{%- endfor %}
+</ol>
+<template data-repeat-template><li class="dmui-repeat__row" data-repeat-row>{{ caller_fn(none, "__index__") }}{{ _controls(words) }}</li></template>
+<button type="button" class="dmui-button" data-repeat-add hidden>{{ words.add }}</button>
+<p class="dmui-repeat__status" role="status" aria-live="polite" data-repeat-status></p>
+</div>
+{%- endmacro %}

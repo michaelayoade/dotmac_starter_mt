@@ -12,42 +12,44 @@ from uuid import UUID
 
 from dotmac_kernel.audit import write_audit_event
 from dotmac_kernel.deps import (
+    authorize_party,
     get_db,
     require_capability,
     require_permission,
     require_tenant,
 )
+from dotmac_kernel.errors import ForbiddenError
+from dotmac_kernel.exceptions import BadRequestError
 from dotmac_kernel.models import Party, Tenant
-from fastapi import APIRouter, Depends, Query, status
+from dotmac_kernel.record_versions import comparison, require_seen
+from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from dotmac_template_studio import service
+from dotmac_template_studio import channel_choice, service
 from dotmac_template_studio.models import Template, TemplateVersion
 from dotmac_template_studio.schemas import (
+    PublishRequest,
     RenderRequest,
     RenderResult,
     TemplateCreate,
     TemplateRead,
     TemplateUpdate,
+    VersionComparison,
     VersionCreate,
     VersionRead,
     VersionUpdate,
 )
+from dotmac_template_studio.web import VERSIONED
 
 router = APIRouter(
     prefix="/template-studio",
     tags=["template-studio"],
-    # Two independent decisions, both required. The capability gates the
-    # FEATURE for the tenant (router level, once); the per-route
-    # `require_permission` gates the ACTION for the actor. An entitled tenant's
-    # viewer still cannot publish, and a permitted admin in an un-entitled
-    # tenant still gets nothing.
-    dependencies=[
-        Depends(require_tenant),
-        Depends(require_capability("template_studio.use")),
-    ],
+    dependencies=[Depends(require_tenant)],
 )
+# A licence may stop new use, never reading or closing off what is there: only a
+# new template or version asks it.
+_NEW = [Depends(require_capability("template_studio.use"))]
 
 
 @router.get("/templates", response_model=list[TemplateRead])
@@ -61,7 +63,10 @@ def list_templates(
 
 
 @router.post(
-    "/templates", response_model=TemplateRead, status_code=status.HTTP_201_CREATED
+    "/templates",
+    response_model=TemplateRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=_NEW,
 )
 def create_template(
     payload: TemplateCreate,
@@ -69,6 +74,10 @@ def create_template(
     tenant: Tenant = Depends(require_tenant),
     actor: Party = Depends(require_permission("template_studio.templates.manage")),
 ) -> Template:
+    if payload.channel not in channel_choice.offered(db, tenant.id):
+        raise BadRequestError(
+            f"channel {payload.channel!r} has no connection that is set up"
+        )
     template = service.create_template(
         db,
         tenant.id,
@@ -113,7 +122,10 @@ def update_template(
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     actor: Party = Depends(require_permission("template_studio.templates.manage")),
+    if_match: str = Header(),
 ) -> Template:
+    service.hold_template(db, tenant.id, template_id)
+    require_seen(db, service.get_template(db, tenant.id, template_id), if_match)
     template = service.update_template(
         db,
         tenant.id,
@@ -146,20 +158,30 @@ def delete_template(
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     actor: Party = Depends(require_permission("template_studio.templates.manage")),
+    if_match: str = Header(),
 ) -> None:
+    service.hold_template(db, tenant.id, template_id)
     template = service.get_template(db, tenant.id, template_id)
+    require_seen(db, template, if_match)
     slug, channel = template.slug, template.channel
-    service.delete_template(db, tenant.id, template_id)
+    # Switching a published template off takes what is in force out of use.
+    if service.was_published(db, tenant.id, template_id) and not authorize_party(
+        db, tenant=tenant, party=actor, code="template_studio.templates.publish"
+    ):
+        raise ForbiddenError("This template was published: publishing right needed")
+    off = service.delete_template(db, tenant.id, template_id)
     write_audit_event(
         db,
         tenant_id=tenant.id,
         actor_party_id=actor.id,
         actor_type="user",
         actor_id=str(actor.id),
-        action="template_studio.template.delete",
+        action="template_studio.template.update"
+        if off
+        else "template_studio.template.delete",
         entity_type="template",
         entity_id=str(template_id),
-        details={"slug": slug, "channel": channel},
+        details={"slug": slug, "channel": channel, "switched_off": off},
     )
 
 
@@ -180,6 +202,7 @@ def list_versions(
     "/templates/{template_id}/versions",
     response_model=VersionRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=_NEW,
 )
 def create_version(
     template_id: UUID,
@@ -220,7 +243,10 @@ def update_version(
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     actor: Party = Depends(require_permission("template_studio.templates.manage")),
+    if_match: str = Header(),
 ) -> TemplateVersion:
+    service.hold_template(db, tenant.id, template_id)
+    require_seen(db, service.get_version(db, tenant.id, template_id, version), if_match)
     # An omitted `html_body` keeps the html part; an explicit null removes it.
     html_args: dict[str, str | None] = (
         {"html_body": payload.html_body}
@@ -252,16 +278,40 @@ def update_version(
     return revision
 
 
+@router.get(
+    "/templates/{template_id}/versions/{version}/comparison",
+    response_model=VersionComparison,
+)
+def compare_version(
+    template_id: UUID,
+    version: int,
+    db: Session = Depends(get_db),
+    tenant: Tenant = Depends(require_tenant),
+    _: Party = Depends(require_permission("template_studio.templates.publish")),
+) -> VersionComparison:
+    """What publishing would change; ``seen`` goes back with the publish."""
+    seen, parts = comparison(VERSIONED, db, tenant.id, template_id, version)
+    return VersionComparison(seen=seen, parts=parts)
+
+
 @router.post(
     "/templates/{template_id}/versions/{version}/publish", response_model=VersionRead
 )
 def publish_version(
     template_id: UUID,
     version: int,
+    payload: PublishRequest,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
     actor: Party = Depends(require_permission("template_studio.templates.publish")),
 ) -> TemplateVersion | JSONResponse:
+    service.hold_template(db, tenant.id, template_id)  # before anything is read
+    now, _ = comparison(VERSIONED, db, tenant.id, template_id, version)
+    if payload.seen != now:
+        return JSONResponse(
+            status_code=409,
+            content={"detail": "It changed since it was compared. Look again."},
+        )
     try:
         revision = service.publish_version(
             db, tenant.id, template_id, version, actor_party_id=actor.id

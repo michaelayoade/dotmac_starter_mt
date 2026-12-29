@@ -1,0 +1,14 @@
+{command}
+{ <cr>||<K> }: 
+
+  Command:
+          {command}
+[device-config]
+ sysname lab-olt
+#
+---- More ( Press 'Q' to break ) ----[37D                                     [37D[gpon-config]
+ ont add 0 1 sn-auth "4857544300000001" omci ont-lineprofile-id 40
+#
+return
+
+lab-olt#

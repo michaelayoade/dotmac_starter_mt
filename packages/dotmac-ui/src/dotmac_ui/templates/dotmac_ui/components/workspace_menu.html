@@ -1,0 +1,47 @@
+{# workspace_menu(menu, search_url=none): menu is a dotmac_ui.navigation.MenuView.
+   Each workspace is a link to its first page plus a toggle that opens its page list; the active one starts open and
+   opening one closes the others. A workspace with nothing installed is not drawn at all. With search_url, a results region is drawn;
+   the search box itself lives in the top bar (an element with data-nav-search holding the input) and
+   static/dotmac-ui/js/nav-search.js ranks the menu entries into that region while typing. Behaviour: workspace-menu.js. #}
+{% set _icons = {
+  "overview": "M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10",
+  "customers": "M16 11a4 4 0 10-8 0 4 4 0 008 0zM4 21a8 8 0 0116 0",
+  "revenue": "M3 17l6-6 4 4 8-8M15 7h6v6",
+  "network": "M4 6h16v5H4zM4 13h16v5H4zM8 8.5h.01M8 15.5h.01",
+  "operations": "M4 6h16M4 12h16M4 18h10",
+  "engagement": "M4 5h16v11H9l-5 4z",
+  "insights": "M5 20V10M12 20V4M19 20v-7",
+  "administration": "M12 15a3 3 0 100-6 3 3 0 000 6zM19 12a7 7 0 00-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 00-2-1.2L14.2 3h-4.4l-.4 2.6a7 7 0 00-2 1.2l-2.3-.9-2 3.4 2 1.5A7 7 0 005 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-.9a7 7 0 002 1.2l.4 2.6h4.4l.4-2.6a7 7 0 002-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"
+} %}
+{% macro _icon(name) -%}
+<svg class="dmui-workspace-menu__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ _icons.get(name, 'M12 12m-3 0a3 3 0 106 0 3 3 0 10-6 0') }}"/></svg>
+{%- endmacro %}
+{% macro workspace_menu(menu, search_url=none) -%}
+<nav class="dmui-workspace-menu" aria-label="Workspaces" data-workspace-menu>
+{%- if search_url %}
+<ul class="dmui-workspace-menu__results" data-nav-results hidden></ul>
+<template data-nav-result-template><li><a class="dmui-workspace-menu__result" href="#" data-nav-result><span></span><span></span></a></li></template>
+{%- endif %}
+<div class="dmui-workspace-menu__groups" data-nav-groups>
+{%- for w in menu.workspaces %}
+{%- if not w.empty %}
+<div class="dmui-workspace-menu__group{% if w.active %} dmui-workspace-menu__group--active{% endif %}" data-nav-group="{{ w.code }}" data-open="{{ 'true' if w.open else 'false' }}">
+<div class="dmui-workspace-menu__row">
+<a class="dmui-workspace-menu__trigger{% if w.active %} dmui-workspace-menu__trigger--active{% endif %}" href="{{ w.href }}" title="{{ w.label }}">{{ _icon(w.icon) }}<span class="dmui-workspace-menu__label">{{ w.label }}</span></a>
+<button type="button" class="dmui-workspace-menu__toggle" data-nav-toggle aria-expanded="{{ 'true' if w.open else 'false' }}" aria-controls="dmui-nav-{{ w.code }}" aria-label="{{ w.label }}"><svg class="dmui-workspace-menu__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+</div>
+<div class="dmui-workspace-menu__entries" id="dmui-nav-{{ w.code }}"{% if not w.open %} hidden{% endif %}>
+{%- for e in w.entries %}
+{%- if e.active %}
+<a class="dmui-workspace-menu__entry dmui-workspace-menu__entry--active{% if e.beneath %} dmui-workspace-menu__entry--beneath{% endif %}" href="{{ e.href }}" aria-current="page" data-nav-entry data-label="{{ e.label }}" data-group="{{ w.label }}">{{ e.label }}{% if e.count %} <span class="dmui-workspace-menu__count" hx-get="{{ e.count }}" hx-trigger="load" hx-swap="innerHTML"></span>{% endif %}</a>
+{%- else %}
+<a class="dmui-workspace-menu__entry{% if e.beneath %} dmui-workspace-menu__entry--beneath{% endif %}" href="{{ e.href }}" data-nav-entry data-label="{{ e.label }}" data-group="{{ w.label }}">{{ e.label }}{% if e.count %} <span class="dmui-workspace-menu__count" hx-get="{{ e.count }}" hx-trigger="load" hx-swap="innerHTML"></span>{% endif %}</a>
+{%- endif %}
+{%- endfor %}
+</div>
+</div>
+{%- endif %}
+{%- endfor %}
+</div>
+</nav>
+{%- endmacro %}

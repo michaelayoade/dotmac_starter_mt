@@ -19,6 +19,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .activity_retiring import shown_to
 from .assessment_reads import FeedbackRevealTerms, attempts_used, reveal_feedback
 from .delivery_models import OfferingActivity
 from .models import Activity, Course, Score, Submission
@@ -78,6 +79,7 @@ def deadline_rows(
         )
         .where(OfferingActivity.tenant_id == tenant_id)
         .where(OfferingActivity.due_at.is_not(None))
+        .where(shown_to(tenant_id, person_id))
         .where(CourseOffering.status == "active")
         .where(Enrollment.person_id == person_id)
         .where(Enrollment.status == "active")

@@ -1,0 +1,26 @@
+# The launcher is a stable copy that updates never replace. It runs
+# state_dir/agent/releases/current. Root: the engine drives Docker (root in
+# effect already), writes the proxy route and reloads Nginx.
+[Unit]
+Description=Dotmac deploy agent (outbound only)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -c "import sys; sys.path.insert(0, '/opt/dotmac-agent/launcher.pyz'); from dotmac_deploy_agent.launcher import main; raise SystemExit(main())"
+Restart=always
+RestartSec=10
+# Each order's engine runs in a unit of its own (`dotmac-order-*`), so stopping
+# or restarting this one does not cut a deploy off.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+# The home folders stay hidden, so the registry login and cosign's trust root
+# live outside them: `docker --config /etc/dotmac-deploy/docker login`.
+Environment=DOCKER_CONFIG=/etc/dotmac-deploy/docker
+Environment=TUF_ROOT=/var/lib/dotmac-deploy/agent/tuf
+ProtectKernelTunables=true
+ProtectKernelModules=true
+
+[Install]
+WantedBy=multi-user.target

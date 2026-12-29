@@ -1,0 +1,7 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% block admin_content %}
+{% call page_frame(page_title, back_href=back_url, back_label=back_label) %}
+<p class="dmui-notice" role="alert">{{ message }}</p>
+{% endcall %}
+{% endblock %}

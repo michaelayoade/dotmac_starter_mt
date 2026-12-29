@@ -7,6 +7,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -131,7 +132,9 @@ class PageRevision(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
     seo_payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    file_refs: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    file_refs: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, info={"file_reference": True}
+    )
     form_refs: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     content_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     created_by_ref: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
@@ -282,6 +285,24 @@ def metadata_table(name: str) -> sa.Table:
         raise KeyError(name)
     return cast(sa.Table, Base.metadata.tables[f"{SCHEMA}.{name}"])
 
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    Page,
+    written_by=("dotmac_sites.service:create_page",),
+    shown=False,
+)
+
+table_words.say(
+    SiteRevision,
+    written_by=(
+        "dotmac_sites.service:create_site_revision",
+        "dotmac_sites.service:mark_site_revision_ready",
+        "dotmac_sites.service:archive_site",
+    ),
+    shown=False,
+)
 
 __all__ = [
     "Page",

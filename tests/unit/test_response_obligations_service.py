@@ -27,10 +27,10 @@ from dotmac_response_obligations.contracts import (
     ResumeClock,
     SetTarget,
     StartClock,
-    SweepDueClocks,
 )
 from dotmac_response_obligations.models import (
     TENANT_TABLES,
+    ResponseClock,
     ResponseClockPause,
     ResponseObservation,
 )
@@ -40,9 +40,9 @@ from dotmac_response_obligations.service import (
     pause_clock,
     register_policy,
     resume_clock,
+    run_due,
     set_target,
     start_clock,
-    sweep_due_clocks,
 )
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -51,6 +51,20 @@ TENANT_A = uuid.uuid4()
 NOW = datetime(2026, 8, 24, 9, 0, tzinfo=UTC)
 SCOPE = TenantScope(TENANT_A)
 HOUR = 3600
+
+
+@pytest.fixture(autouse=True)
+def _event_port() -> Iterator[None]:
+    from dotmac_response_obligations.ports import (
+        ObligationPorts,
+        clear_obligation_ports,
+        install_obligation_ports,
+    )
+    from dotmac_response_obligations.reference import KernelEvents
+
+    install_obligation_ports(ObligationPorts(KernelEvents()))
+    yield
+    clear_obligation_ports()
 
 
 @pytest.fixture
@@ -115,7 +129,7 @@ def _start(
     key="c1",
     subject: str = "conv-1",
 ):
-    return start_clock(
+    view = start_clock(
         db,
         scope=SCOPE,
         command=StartClock(
@@ -127,6 +141,9 @@ def _start(
             priority=priority,
         ),
     )
+    # The stored row: ``start_clock`` answers with a read-only view, or nothing
+    # when no target matches.
+    return None if view is None else db.get(ResponseClock, view.id)
 
 
 def _events(db: Session) -> list[str]:
@@ -156,10 +173,10 @@ def test_an_unknown_priority_falls_back_to_the_default(db: Session) -> None:
     assert _at(clock.due_at) == NOW + timedelta(hours=4)
 
 
-def test_a_promise_with_no_target_is_refused_not_guessed(db: Session) -> None:
+def test_a_promise_with_no_target_starts_no_clock(db: Session) -> None:
     _policy(db)
-    with pytest.raises(Conflict, match="no response target matches"):
-        _start(db)
+    assert _start(db) is None
+    assert db.scalars(select(ResponseClock)).all() == []
 
 
 def test_a_warning_must_fall_inside_the_target_it_warns_about(db: Session) -> None:
@@ -271,7 +288,7 @@ def test_every_pause_records_why(db: Session) -> None:
         ),
     )
     row = db.scalars(select(ResponseClockPause)).one()
-    assert row.reason is PauseReason.OUTSIDE_BUSINESS_HOURS
+    assert row.reason == PauseReason.OUTSIDE_BUSINESS_HOURS
     assert row.resumed_at is None
     assert row.note == "desk closed 18:00"
 
@@ -290,12 +307,8 @@ def test_a_paused_clock_is_never_swept(db: Session) -> None:
             paused_at=NOW + timedelta(minutes=10),
         ),
     )
-    result = sweep_due_clocks(
-        db,
-        scope=SCOPE,
-        command=SweepDueClocks(observed_at=NOW + timedelta(days=1)),
-    )
-    assert result == result.__class__((), (), ())
+    result = run_due(db, scope=SCOPE, now=NOW + timedelta(days=1), limit=100)
+    assert not (result.warned or result.late or result.escalation_requests)
     assert not _events(db)
 
 
@@ -321,24 +334,18 @@ def test_the_sweep_warns_before_it_breaches(db: Session) -> None:
     _target(db, policy, seconds=4 * HOUR, warning=1800)
     clock = _start(db)
 
-    warned = sweep_due_clocks(
-        db,
-        scope=SCOPE,
-        command=SweepDueClocks(observed_at=NOW + timedelta(hours=3, minutes=40)),
+    warned = run_due(
+        db, scope=SCOPE, now=NOW + timedelta(hours=3, minutes=40), limit=100
     )
-    assert warned.warned == (clock.id,) and not warned.breached
+    assert warned.warned == (clock.id,) and not warned.late
     assert _events(db) == ["response_obligations.obligation_at_risk.v1"]
     (request,) = warned.escalation_requests
     assert request.observation is ObservationKind.WARNING
     assert request.subject_reference == "conv-1"
     assert request.severity == "NORMAL"
 
-    breached = sweep_due_clocks(
-        db,
-        scope=SCOPE,
-        command=SweepDueClocks(observed_at=NOW + timedelta(hours=5)),
-    )
-    assert breached.breached == (clock.id,)
+    breached = run_due(db, scope=SCOPE, now=NOW + timedelta(hours=5), limit=100)
+    assert breached.late == (clock.id,)
     assert breached.escalation_requests[0].severity == "HIGH"
     assert "response_obligations.obligation_breached.v1" in _events(db)
 
@@ -348,24 +355,22 @@ def test_re_running_the_sweep_does_not_escalate_twice(db: Session) -> None:
     _target(db, policy, seconds=HOUR)
     _start(db)
     late = NOW + timedelta(hours=2)
-    first = sweep_due_clocks(db, scope=SCOPE, command=SweepDueClocks(observed_at=late))
-    second = sweep_due_clocks(db, scope=SCOPE, command=SweepDueClocks(observed_at=late))
-    assert first.breached and not second.breached
+    first = run_due(db, scope=SCOPE, now=late, limit=100)
+    second = run_due(db, scope=SCOPE, now=late, limit=100)
+    assert first.late and not second.late
     assert len(db.scalars(select(ResponseObservation)).all()) == 1
 
 
-def test_a_resume_earns_a_fresh_breach_against_the_new_deadline(
+def test_a_resume_after_a_breach_moves_no_deadline_and_alerts_once(
     db: Session,
 ) -> None:
-    """The dedup key carries the deadline it was measured against, so moving
-    the deadline legitimately allows a new observation — while a re-run against
-    the same deadline does not."""
+    """The module's written contract (its README): "`breached_at` on a live
+    clock. It is told once per due-time revision, and once late a later wait no
+    longer moves the due time." """
     policy = _policy(db)
     _target(db, policy, seconds=HOUR)
     clock = _start(db)
-    sweep_due_clocks(
-        db, scope=SCOPE, command=SweepDueClocks(observed_at=NOW + timedelta(hours=2))
-    )
+    run_due(db, scope=SCOPE, now=NOW + timedelta(hours=2), limit=100)
     pause_clock(
         db,
         scope=SCOPE,
@@ -380,11 +385,10 @@ def test_a_resume_earns_a_fresh_breach_against_the_new_deadline(
         scope=SCOPE,
         command=ResumeClock(clock_id=clock.id, resumed_at=NOW + timedelta(hours=3)),
     )
-    again = sweep_due_clocks(
-        db, scope=SCOPE, command=SweepDueClocks(observed_at=NOW + timedelta(hours=4))
-    )
-    assert again.breached == (clock.id,)
-    assert len(db.scalars(select(ResponseObservation)).all()) == 2
+    again = run_due(db, scope=SCOPE, now=NOW + timedelta(hours=4), limit=100)
+    assert again.late == ()
+    assert _at(clock.due_at) == NOW + timedelta(hours=1)
+    assert len(db.scalars(select(ResponseObservation)).all()) == 1
 
 
 def test_a_breached_clock_keeps_running_because_the_answer_is_still_owed(
@@ -393,9 +397,7 @@ def test_a_breached_clock_keeps_running_because_the_answer_is_still_owed(
     policy = _policy(db)
     _target(db, policy, seconds=HOUR)
     clock = _start(db)
-    sweep_due_clocks(
-        db, scope=SCOPE, command=SweepDueClocks(observed_at=NOW + timedelta(hours=2))
-    )
+    run_due(db, scope=SCOPE, now=NOW + timedelta(hours=2), limit=100)
     assert clock.status is ClockStatus.RUNNING
     assert _at(clock.breached_at) == _at(clock.due_at)
 

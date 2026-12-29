@@ -47,12 +47,16 @@ and it is why `templates` declares the otherwise-redundant
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
+from dotmac_kernel.audit_columns import message_rows
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, moves, says
 from sqlalchemy import (
     Boolean,
     DateTime,
@@ -187,3 +191,212 @@ __all__ = [
     "Template",
     "TemplateVersion",
 ]
+
+
+class NoticeRule(Base, TimestampMixin):
+    """What an administrator decided for one declared notice type."""
+
+    __tablename__ = "notice_rules"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "notice_code", name="uq_notice_rules_code"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(),
+        ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"),
+        nullable=False,
+    )
+    notice_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    #: How old a message may be and still be sent; empty: what the kind
+    #: declares; 0: never too old.
+    stale_after_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # channel -> template slug
+    channels: Mapped[dict[str, str]] = mapped_column(_JSON_VARIANT, nullable=False)
+    audiences: Mapped[list[str]] = mapped_column(_JSON_VARIANT, nullable=False)
+    roles: Mapped[list[str]] = mapped_column(_JSON_VARIANT, nullable=False)
+    #: Groups other modules offer (a team, those on duty), as ``<kind>:<id>``.
+    groups: Mapped[list[str]] = mapped_column(
+        _JSON_VARIANT, nullable=False, default=list, server_default="[]"
+    )
+    # "HH:MM" in the organisation's time zone; both or neither.
+    quiet_start: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    quiet_end: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    may_opt_out: Mapped[bool] = mapped_column(Boolean, nullable=False)
+
+
+class NoticeOptOut(Base, TimestampMixin):
+    """A person's choice not to get one notice type over one channel."""
+
+    __tablename__ = "notice_opt_outs"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "party_id",
+            "notice_code",
+            "channel",
+            name="uq_notice_opt_outs_choice",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(),
+        ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"),
+        nullable=False,
+    )
+    party_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    notice_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+
+
+@message_rows()
+class NoticeMessage(Base, TimestampMixin):
+    """One raised notice for one person on one channel. Content and delivery
+    outcome stay with the kernel dispatch named by `dispatch_id`; a message on
+    screen has no dispatch and keeps its own text. A recipient who is not a
+    person is named by ``recipient_ref``; an occurrence that reached nobody has
+    a row with neither."""
+
+    __tablename__ = "notice_messages"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "notice_code",
+            "dedupe_key",
+            "party_id",
+            "channel",
+            name="uq_notice_messages_once",
+        ),
+        Index(
+            "uq_notice_messages_nobody",
+            "tenant_id",
+            "notice_code",
+            "dedupe_key",
+            unique=True,
+            postgresql_where=sa.text("party_id IS NULL AND recipient_ref IS NULL"),
+            sqlite_where=sa.text("party_id IS NULL AND recipient_ref IS NULL"),
+        ),
+        Index(
+            "uq_notice_messages_ref",
+            "tenant_id",
+            "notice_code",
+            "dedupe_key",
+            "recipient_ref",
+            "channel",
+            unique=True,
+            postgresql_where=sa.text("recipient_ref IS NOT NULL"),
+            sqlite_where=sa.text("recipient_ref IS NOT NULL"),
+        ),
+        Index("ix_notice_messages_stops", "tenant_id", "stops_on"),
+        Index("ix_notice_messages_dispatch", "tenant_id", "dispatch_id"),
+        Index("ix_notice_messages_person", "tenant_id", "party_id", "visible_at"),
+        Index("ix_notice_messages_created", "tenant_id", "created_at"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(),
+        ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"),
+        nullable=False,
+    )
+    notice_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    party_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    channel: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    dispatch_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visible_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    not_after: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: The kind has its own check, which must answer before anything is sent.
+    needs_check: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa.false()
+    )
+    #: "<record kind>:<id>:<slot>" for an address the owning module holds.
+    recipient_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: The customer, or whoever speaks for them; not a copy to staff.
+    for_customer: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=sa.false()
+    )
+    #: The day the service stops, for a warning of that.
+    stops_on: Mapped[date | None] = mapped_column(sa.Date(), nullable=True)
+    sent_again: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=sa.text("0")
+    )
+
+
+# who these name when two are put together or one is retired (party_held)
+says(NoticeMessage.party_id, ignored("a message as it was sent"))
+# the same stop on both: the kept one's stands, the other stays as history
+says(NoticeOptOut.party_id, moves("stop for notices", "false", keeps_one=True))
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    TemplateVersion,
+    read=("template_studio.templates.read", "template_studio.templates.manage"),
+    written_by=(
+        "dotmac_template_studio.service:create_version",
+        "dotmac_template_studio.service:update_version",
+        "dotmac_template_studio.service:publish_version",
+    ),
+    sees=table_words.STAFF,
+)
+
+
+# what a merge and a retiring do with each column that may name a person
+says(NoticeMessage.subject, ignored("words, not a person"))
+says(
+    TemplateVersion.author_party_id, ignored("history, kept in the name it was made in")
+)
+says(TemplateVersion.subject, ignored("words, not a person"))
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        NoticeMessage,
+        "party_id",
+        reference(
+            "Sent to",
+            why=(
+                "The person the notice was written to; it decides which notices "
+                "they find in their own list."
+            ),
+        ),
+    ),
+    (
+        NoticeMessage,
+        "dispatch_id",
+        reference(
+            "Dispatch",
+            why="The number of the handing over to the sender.",
+        ),
+    ),
+    (
+        TemplateVersion,
+        "author_party_id",
+        reference(
+            "Written by",
+            why=(
+                "Who wrote this version; where two people are asked, they may not "
+                "publish it."
+            ),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

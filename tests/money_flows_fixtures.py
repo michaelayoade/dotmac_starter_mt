@@ -29,18 +29,29 @@ from dotmac_billing import (
     ServicePeriodStatus,
     get_effective_account_terms,
     get_funding_availability,
+)
+from dotmac_billing.account_terms import (
     record_account_terms,
     record_default_terms,
 )
 from dotmac_billing.errors import BillingError
+from dotmac_billing.manifest import module as billing_module
 from dotmac_billing.service import (
     accept_rated_obligation,
     create_billing_account,
     create_draft_document,
     issue_document,
 )
+from dotmac_kernel.audit_record import job_run
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency import IdempotencyConflict
+from dotmac_kernel.jobs import JobSpec
+from dotmac_kernel.modules import ModuleManifest
+from dotmac_kernel.permissions import (
+    PermissionCatalogue,
+    active_permissions,
+    install_permissions,
+)
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from dotmac_money_flows import (
     FundedChargeOutcomeV1,
@@ -89,6 +100,14 @@ BILLING = ROOT / "packages/dotmac-billing/src/dotmac_billing/migrations/versions
 PAYMENTS = ROOT / "packages/dotmac-payments/src/dotmac_payments/migrations/versions"
 FLOWS = ROOT / "packages/dotmac-money-flows/src/dotmac_money_flows/migrations/versions"
 VERSIONS = FLOWS
+TAX = ROOT / "packages/dotmac-tax/src/dotmac_tax/migrations/versions"
+USAGE = " ".join(
+    str(
+        ROOT / f"packages/dotmac-{name}/src/dotmac_{name.replace('-', '_')}"
+        "/migrations/versions"
+    )
+    for name in ("customers", "usage-rating")
+)
 
 NOW = b.NOW
 COLLECTIONS = (
@@ -108,13 +127,19 @@ BASE = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
 
 @contextmanager
 def scratch_database(
-    *, with_access_policy: bool = False, with_collections: bool = False
+    *,
+    with_access_policy: bool = False,
+    with_collections: bool = False,
+    with_tax: bool = False,
+    with_usage: bool = False,
 ) -> Iterator[tuple[str, str]]:
     """Yield ``(admin_url, app_url)`` for a migrated scratch database.
 
     ``with_access_policy`` adds the Service Access Policy lineage, so a proof can
     show that no F2 call writes its tables. ``with_collections`` adds the
     Collections lineage (tenant plane) for the GAP-4 assembly conformance proof.
+    ``with_tax`` adds Tax's lineage, for the checks that ask what Tax says.
+    ``with_usage`` adds Customers' and Usage rating's, for bought data.
     """
     superuser = b._superuser_url()
     name = f"mflowsx_{uuid.uuid4().hex[:12]}"
@@ -145,6 +170,10 @@ def scratch_database(
         if with_collections:
             locations += f" {COLLECTIONS}"
             modules.append("collections")
+        if with_tax:
+            locations += f" {TAX}"
+        if with_usage:
+            locations += f" {USAGE}"
         config.set_main_option("version_locations", locations)
         config.attributes["module_plane_selections"] = tuple(
             ModulePlaneSelection(module=module, planes=(ModulePlane.TENANT,))
@@ -245,8 +274,42 @@ def new_scope(scratch: tuple[str, str]) -> TenantScope:
     return TenantScope(b._create_tenants(scratch[0], 1)[0])
 
 
+#: One job that holds every right billing's commands ask of money-flows: the
+#: product's own jobs each hold their part (manifest), tested there.
+_JOBS = ModuleManifest(
+    code="fixture",
+    version="0.1.0",
+    jobs=(
+        JobSpec(
+            code="all",
+            handler="tests.money_flows_fixtures:session",
+            plane=ModulePlane.TENANT,
+            interval_seconds=60,
+            permissions=(
+                "billing.invoice.issue",
+                "billing.payment.receive",
+                "billing.payment.spread",
+                "billing.tax.record",
+                "billing.funding.hold",
+                "billing.funding.use",
+                "billing.funding.release",
+            ),
+            description="Tests.",
+        ),
+    ),
+)
+
+
+@contextmanager
 def session(scratch: tuple[str, str], scope: TenantScope):
-    return b._session(scratch[1], scope)
+    """A session inside a named job, so billing's commands can be asked."""
+    before = active_permissions()
+    install_permissions(PermissionCatalogue.from_manifests([billing_module, _JOBS]))
+    try:
+        with job_run("fixture.all"), b._session(scratch[1], scope) as db:
+            yield db
+    finally:
+        install_permissions(before)
 
 
 # --------------------------------------------------------------------------
@@ -627,6 +690,7 @@ class FakeChargeSource:
         service_ref: str | None = "service:one",
         period_starts_at: datetime | None = None,
         period_ends_at: datetime | None = None,
+        sale_line: UUID | None = None,
     ) -> RatedChargeKeyV1:
         key = RatedChargeKeyV1(
             "subscriptions", "recurring_charge_occurrence", fact, "1"
@@ -639,6 +703,7 @@ class FakeChargeSource:
             due_at=due_at,
             period_starts_at=period_starts_at,
             period_ends_at=period_ends_at,
+            sale_line=sale_line,
         )
         if total == "107.50":
             self.evidence[key] = (

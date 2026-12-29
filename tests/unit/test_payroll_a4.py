@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
+from dotmac_kernel.audit_record import _steps_by_action
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.money import Money
 from dotmac_payroll import (
@@ -27,13 +29,30 @@ from dotmac_payroll import (
     create_payroll_run,
     finalize_payroll_run,
     publish_pay_structure_revision,
-    record_liability_settlement,
 )
-from dotmac_payroll.models import TENANT_MODELS, PayrollLiability
+from dotmac_payroll.models import TENANT_MODELS, PayrollLiability, PayrollRun
+from dotmac_payroll.records import Loan, Payslip
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from tests.unit.test_payroll_service import NGN, NOW, _tenant
+from tests.payroll_road import record_liability_settlement
+from tests.unit.test_payroll_service import NGN, NOW, _tenant, paid_from
+
+
+@pytest.fixture(autouse=True)
+def _as_an_action() -> Iterator[None]:
+    """A status changes by its actions only. These tests are of the functions
+    the actions run, so the command road is stood in for."""
+    tables = [PayrollRun.__table__, Loan.__table__, Payslip.__table__]
+    with _steps_by_action(tables, tables):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _books_not_under_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run's entry has its own test; these are not about the ledger."""
+    monkeypatch.setattr("dotmac_payroll.books.run_final", lambda *a, **k: None)
+
 
 EMP = "employee:opaque-a4"
 LOAN_ASSET = "1410"  # documentation-style ref for a staff-loan asset account
@@ -241,6 +260,7 @@ def test_external_path_is_unchanged_and_fingerprint_matches_a3_formula(
     settlement = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=ext.id,
         amount=Money.of("100", NGN),
         settlement_ref="S-1",
@@ -299,6 +319,7 @@ def test_record_liability_settlement_refuses_internal_recovery(db: Session) -> N
         record_liability_settlement(
             db,
             tenant_id=tenant.id,
+            payment_id=paid_from(db, tenant.id),
             liability_id=recovery.id,
             amount=Money.of("1", NGN),
             settlement_ref="S-X",

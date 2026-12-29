@@ -47,6 +47,7 @@ from dotmac_documents.service import (
     release_checkout,
     renew_checkout,
     resolve_annotation,
+    retire_library,
     schedule_document_transition,
     transition_document,
 )
@@ -91,6 +92,7 @@ __all__ = [
     "create_document",
     "create_document_type_version",
     "create_library",
+    "retire_library",
     "decide_document_access",
     "grant_document_access",
     "module",

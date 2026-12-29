@@ -327,11 +327,17 @@ def _qualify(scope: _v1._Scope, tenant_ids: tuple[UUID, ...]) -> None:
         expected = {
             spec.name: (spec.pg_type, spec.nullable) for spec in contract.columns
         }
+        if contract.name == "activities" and actual.get("retired_on") == (
+            "date",
+            True,
+        ):
+            del actual["retired_on"]  # lr_0016: refused below where one is set
         if actual != expected:
             raise TransferConnectionError(
                 f"canonical column contract mismatch: {contract.qualified}"
             )
         scope.execute(select(*contract.clause.c).limit(0))
+    _v1._refuse_retired_activities(scope, tenant_ids)
 
 
 def _require_empty(scope: _v1._Scope) -> None:
@@ -803,7 +809,7 @@ def import_snapshot_v6(
                     if isinstance(value, JsonbText)
                     else value
                 )
-            scope.execute(statement, parameters)
+            _v1._insert(scope, contract.name, statement, parameters)
         counts.append(RowCountObservation(contract.name, len(rows)))
     verification = _verify(scope, snapshot)
     scope.check()

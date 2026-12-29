@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-usage-rating"
-version = "0.1.0a1"
+version = "0.1.0a3"
 description = "Effective usage-rating rules and pre-tax obligations"
 authors = ["DotMac"]
 readme = "README.md"
@@ -13,6 +13,9 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a91"
+dotmac-money-flows = ">=0.1.0a5"
+dotmac-billing = ">=0.1.0a1"
+dotmac-customers = ">=0.1.0a5"
 sqlalchemy = "^2.0"
 
 [build-system]

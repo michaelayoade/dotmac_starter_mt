@@ -39,6 +39,11 @@ def _url_for(base_url: str, database: str, *, user: str | None = None) -> str:
 
 @pytest.fixture
 def inventory_database() -> Iterator[tuple[str, str]]:
+    yield from build_inventory_database()
+
+
+def build_inventory_database() -> Iterator[tuple[str, str]]:
+    """A migrated database of its own: (admin URL, app_user URL)."""
     superuser = _superuser_url()
     name = f"inventory_{uuid.uuid4().hex[:12]}"
     server = create_engine(superuser, isolation_level="AUTOCOMMIT")
@@ -113,6 +118,129 @@ def _seed(admin_url: str) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     return tenant_a, tenant_b, item_a
 
 
+def _config():
+    from alembic.config import Config
+
+    config = Config(str(REPO_ROOT / "alembic.ini"))
+    config.set_main_option("script_location", str(REPO_ROOT / "alembic"))
+    config.set_main_option(
+        "version_locations",
+        f"{KERNEL_VERSIONS} {ASSEMBLY_VERSIONS} {INVENTORY_VERSIONS}",
+    )
+    return config
+
+
+_OLD_COLUMNS = (
+    "id, tenant_id, item_id, warehouse_id, lot_id, reservation_ref, "
+    "quantity_reserved, quantity_fulfilled, quantity_released, status"
+)
+
+
+def _reservation(connection, tenant_id, item_id, warehouse_id, ref, status, **more):
+    values = {
+        "id": uuid.uuid4(),
+        "tenant_id": tenant_id,
+        "item_id": item_id,
+        "warehouse_id": warehouse_id,
+        "reservation_ref": ref,
+        "quantity_reserved": 2,
+        "quantity_fulfilled": 2 if status == "fulfilled" else 0,
+        "quantity_released": 2 if status == "cancelled" else 0,
+        "status": status,
+        **more,
+    }
+    names = ", ".join(values)
+    marks = ", ".join(f":{name}" for name in values)
+    connection.execute(
+        text(
+            f"INSERT INTO mod_inventory.stock_reservations ({names}) "  # noqa: S608
+            f"VALUES ({marks})"
+        ),
+        values,
+    )
+
+
+def test_the_live_reservation_rule_goes_up_down_and_up_on_filled_tables(
+    inventory_database: tuple[str, str],
+) -> None:
+    from alembic import command
+
+    admin_url, _ = inventory_database
+    config = _config()
+    tenant_id, _, item_id = _seed(admin_url)
+    warehouse_id = uuid.uuid4()
+    engine = create_engine(admin_url)
+    rows = text(
+        f"SELECT {_OLD_COLUMNS} FROM mod_inventory.stock_reservations "  # noqa: S608
+        "ORDER BY reservation_ref, status"
+    )
+
+    def add(ref: str, status: str, **more: str) -> None:
+        with engine.begin() as connection:
+            _reservation(
+                connection,
+                tenant_id,
+                item_id,
+                warehouse_id,
+                ref,
+                status,
+                **more,
+            )
+
+    def read() -> list:
+        with engine.connect() as connection:
+            return connection.execute(rows).all()
+
+    try:
+        command.downgrade(config, "iv_0001_inventory")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO mod_inventory.warehouses (id, tenant_id, code, "
+                    "name, allows_receipts, allows_issues, is_active) VALUES "
+                    "(:id, :tenant, 'A', 'Alpha', true, true, true)"
+                ),
+                {"id": warehouse_id, "tenant": tenant_id},
+            )
+        add("open", "reserved")
+        add("dropped", "cancelled")
+        add("used", "fulfilled")
+        before = read()
+        with pytest.raises(DBAPIError, match="uq_inventory_reservation_ref"):
+            add("dropped", "reserved")
+
+        command.upgrade(config, "heads")
+        assert read() == before
+        with engine.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT DISTINCT demand_source, ended_by "
+                    "FROM mod_inventory.stock_reservations"
+                )
+            ).all() == [("inventory", None)]
+
+        command.downgrade(config, "iv_0001_inventory")
+        assert read() == before
+        command.upgrade(config, "heads")
+
+        for ref in ("open", "used"):
+            with pytest.raises(DBAPIError, match="uq_inventory_reservation_live"):
+                add(ref, "reserved")
+        add("open", "reserved", demand_source="other-app")
+        add("dropped", "reserved")
+
+        # A reference in use again cannot go back under the old rule: the
+        # downgrade is refused whole.
+        filled = read()
+        with pytest.raises(DBAPIError, match="uq_inventory_reservation_ref"):
+            command.downgrade(config, "iv_0001_inventory")
+        assert read() == filled
+        with pytest.raises(DBAPIError, match="uq_inventory_reservation_live"):
+            add("dropped", "reserved")
+    finally:
+        engine.dispose()
+
+
 def test_a_tenant_sees_only_its_items(inventory_database: tuple[str, str]) -> None:
     admin_url, app_user_url = inventory_database
     tenant_a, tenant_b, _ = _seed(admin_url)
@@ -133,6 +261,44 @@ def test_a_tenant_sees_only_its_items(inventory_database: tuple[str, str]) -> No
             assert connection.execute(
                 text("SELECT tenant_id FROM mod_inventory.items")
             ).scalars().all() == [tenant_b]
+    finally:
+        engine.dispose()
+
+
+def test_a_tenant_sees_only_its_reservations(
+    inventory_database: tuple[str, str],
+) -> None:
+    admin_url, app_user_url = inventory_database
+    tenant_a, tenant_b, item_a = _seed(admin_url)
+    admin = create_engine(admin_url)
+    with admin.begin() as connection:
+        warehouse = uuid.uuid4()
+        connection.execute(
+            text(
+                "INSERT INTO mod_inventory.warehouses (id, tenant_id, code, name, "
+                "allows_receipts, allows_issues, is_active) VALUES "
+                "(:id, :tenant, 'A', 'Alpha', true, true, true)"
+            ),
+            {"id": warehouse, "tenant": tenant_a},
+        )
+        _reservation(connection, tenant_a, item_a, warehouse, "line-1", "reserved")
+    admin.dispose()
+    engine = create_engine(app_user_url)
+    try:
+        with engine.connect() as connection:
+            for tenant, expected in ((tenant_a, [tenant_a]), (tenant_b, [])):
+                connection.execute(
+                    text("SELECT set_config('app.current_tenant', :t, false)"),
+                    {"t": str(tenant)},
+                )
+                assert (
+                    connection.execute(
+                        text("SELECT tenant_id FROM mod_inventory.stock_reservations")
+                    )
+                    .scalars()
+                    .all()
+                    == expected
+                )
     finally:
         engine.dispose()
 

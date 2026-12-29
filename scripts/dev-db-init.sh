@@ -31,6 +31,16 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
         IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'platform_api') THEN
             CREATE ROLE platform_api LOGIN PASSWORD '${DEV_PLATFORM_API_PASSWORD:-platform_api}';
         END IF;
+        -- The job runner's claim-and-settle role (never a tenant read).
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'outbox_dispatcher') THEN
+            CREATE ROLE outbox_dispatcher LOGIN NOSUPERUSER NOBYPASSRLS
+                PASSWORD '${DEV_DISPATCHER_PASSWORD:-outbox_dispatcher}';
+        END IF;
+        IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'module_counter') THEN
+            -- Only runs the counting functions of `dotmac_kernel.removal`.
+            CREATE ROLE module_counter LOGIN NOSUPERUSER NOBYPASSRLS
+                PASSWORD '${DEV_MODULE_COUNTER_PASSWORD:-module_counter}';
+        END IF;
     END
     \$\$;
 
