@@ -26,6 +26,11 @@ Desired allocation — who *should* have access — belongs to
 `dotmac-application-access`, deferred by ADR-0021 §5 until a generic
 signed-document mechanism exists in the kernel.
 
+## Pages
+
+`screens.module` adds the list of connected applications (add, disconnect) to a
+staff area; `manifest.module` stays without them.
+
 ## What it owns
 
 | | |

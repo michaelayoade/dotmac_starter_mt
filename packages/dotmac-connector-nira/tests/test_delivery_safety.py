@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 import dotmac_connector_nira.delivery as delivery
 import dotmac_connector_nira.plugin as plugin
+import pytest
 from dotmac_connector_nira import frames
 from dotmac_connector_nira.epp import EppResult, EppTransportError
 from dotmac_integration.retry import OutcomeStatus
@@ -204,6 +205,15 @@ def test_login_negotiates_fee_extension_and_attributes_are_quoted() -> None:
     )
     assert 'onmouseover="bad"' not in transfer
     assert "&quot;" in transfer
+
+
+@pytest.mark.parametrize("value", ["a\x00b", "a\x0bc", "a\ud800b", "a\ufffeb"])
+def test_a_value_xml_cannot_carry_is_refused_without_repeating_it(value) -> None:
+    with pytest.raises(frames.FrameValueError) as refused:
+        frames.domain_transfer("example.ng", op="request", auth_pw=value, cltrid="t")
+    assert str(refused.value) == "value_not_sendable"
+    with pytest.raises(frames.FrameValueError):
+        frames.domain_transfer("example.ng", op=value, auth_pw="pw", cltrid="t")
 
 
 def test_health_refuses_login_failure(monkeypatch) -> None:

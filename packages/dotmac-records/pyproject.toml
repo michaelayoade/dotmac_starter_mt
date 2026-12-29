@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-records"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Declared-record retention, holds, preservation and disposition authority"
 authors = ["DotMac"]
 readme = "README.md"
@@ -8,12 +8,19 @@ packages = [{ include = "dotmac_records", from = "src" }]
 include = [
   { path = "src/dotmac_records/py.typed", format = ["sdist", "wheel"] },
   { path = "src/dotmac_records/migrations/**/*", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_records/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a85"
+# The bin needs `recycle_bin` and `contributions`, in no release up to a112,
+# and UI list parts not in dotmac-ui a9: the floors are the next releases.
+dotmac-kernel = ">=0.1.0a113"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 sqlalchemy = "^2.0"
+# The removal screens post forms.
+python-multipart = ">=0.0.9"
 
 [build-system]
 requires = ["poetry-core"]

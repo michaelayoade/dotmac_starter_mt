@@ -4,7 +4,7 @@
     "/platform",
     "/admin"
   ],
-  "total": 40,
+  "total": 32,
   "files": {
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/custom_fields/_table.html": {
       "/admin": 2
@@ -33,21 +33,6 @@
     "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/parties/index.html": {
       "/admin": 3
     },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/_audit_table.html": {
-      "/admin": 2
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/_roles_table.html": {
-      "/admin": 2
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/grants.html": {
-      "/admin": 3
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/role_create.html": {
-      "/admin": 1
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/admin/rbac/roles.html": {
-      "/admin": 2
-    },
     "packages/dotmac-kernel/src/dotmac_kernel/templates/auth/login.html": {
       "/admin": 2
     },
@@ -57,25 +42,7 @@
     "packages/dotmac-kernel/src/dotmac_kernel/templates/components/topbar.html": {
       "/admin": 1
     },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/400.html": {
-      "/admin": 1
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/401.html": {
-      "/admin": 1
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/403.html": {
-      "/admin": 1
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/404.html": {
-      "/admin": 1
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/409.html": {
-      "/admin": 1
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/422.html": {
-      "/admin": 1
-    },
-    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/500.html": {
+    "packages/dotmac-kernel/src/dotmac_kernel/templates/errors/_refusal.html": {
       "/admin": 1
     }
   }

@@ -156,6 +156,14 @@ def _ordered_by_position(
     return [cid for _, _, cid in positioned] + unpositioned
 
 
+def track_name(value: str) -> str:
+    """A track's name as it is saved: trimmed, never empty."""
+    clean = (value or "").strip()
+    if not clean:
+        raise BadRequestError("track name is required")
+    return clean
+
+
 def _slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
     return slug or "track"
@@ -266,9 +274,7 @@ def create_cohort_track(db: Session, payload: CreateTrackCommand) -> TrackFact:
     course_ids = payload.course_ids
     positions = payload.positions
     _cohort(db, tenant_id=tenant_id, cohort_id=cohort_id)
-    clean_name = (name or "").strip()
-    if not clean_name:
-        raise BadRequestError("track name is required")
+    clean_name = track_name(name)
     if not course_ids:
         raise BadRequestError("select at least one course")
 

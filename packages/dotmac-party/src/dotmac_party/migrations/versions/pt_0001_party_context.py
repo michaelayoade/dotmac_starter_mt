@@ -324,8 +324,7 @@ def upgrade() -> None:
             name="ck_party_contact_points_verification",
         ),
         sa.CheckConstraint(
-            "consent_status IN "
-            "('unknown', 'opted_in', 'opted_out', 'not_applicable')",
+            "consent_status IN ('unknown', 'opted_in', 'opted_out', 'not_applicable')",
             name="ck_party_contact_points_consent",
         ),
         sa.CheckConstraint(

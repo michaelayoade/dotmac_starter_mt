@@ -1,0 +1,31 @@
+{# Before publishing or going back: what replaces what. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts %}
+{% from "dotmac_ui/components/form_fields.html" import form_actions %}
+{% from "dotmac_ui/components/preformatted_text.html" import preformatted_text %}
+
+{% block admin_content %}
+{% set verb = "restore" if version.published else "publish" %}
+{% call page_frame(("Restore" if version.published else "Publish") ~ " version " ~ version.number ~ " of " ~ heading.name ~ "?") %}
+{% if error %}<p class="dmui-notice" role="alert">{{ error }}</p>{% endif %}
+{{ record_facts([{"label": "Replaces", "text": "v" ~ live.number if live else ""}]) }}
+{% for d in diffs %}
+{% call record_panel(d.part if d.changed else d.part ~ " (unchanged)") %}
+{% if d.changed %}{{ preformatted_text(d.part, lines=d.lines) }}{% endif %}
+{% endcall %}
+{% endfor %}
+{% call record_panel("Preview") %}{% include "versions/_drawn.html" %}{% endcall %}
+{% if version.current %}
+<p class="dmui-record-note">This version is already the published one.</p>
+<a class="dmui-button" href="{{ surface_url('detail', **key) }}">Cancel</a>
+{% else %}
+<form class="dmui-form" method="post" action="{{ surface_url(verb ~ '_version', version=version.number, **key) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="confirm" value="yes">
+  <input type="hidden" name="seen" value="{{ seen }}">
+  {{ form_actions("Confirm " ~ verb, cancel_href=surface_url('detail', **key)) }}
+</form>
+{% endif %}
+{% endcall %}
+{% endblock %}

@@ -9,7 +9,7 @@ makes the declaration non-inert — the declared `default_roles` actually
 deciding a request.
 
 App-builder pattern from `tests/unit/test_rbac_web.py`: bare `FastAPI()`, the
-REAL `app.features.auth.web.router` to obtain a session token, `get_db`
+REAL `dotmac_staff_workspace.signin.web.router` to obtain a session token, `get_db`
 overridden to the in-memory SQLite `db` fixture, a thin middleware standing in
 for `TenantResolverMiddleware`. The probe routes are bearer-guarded (that is
 what `require_permission` layers on), and the cookie the web login issues is
@@ -20,6 +20,7 @@ the tests present it as `Authorization: Bearer ...`.
 from __future__ import annotations
 
 from collections.abc import Generator
+from dataclasses import replace
 
 import pytest
 from dotmac_kernel import (
@@ -47,7 +48,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.features.auth.web import router as auth_web_router
+from tests.unit.staff_session_support import session_token
 
 PASSWORD = "correct horse battery staple"
 
@@ -139,7 +140,6 @@ def test_uninstalled_catalogue_declares_nothing() -> None:
 def _build_app(db: Session, tenant: Tenant) -> FastAPI:
     app = FastAPI()
     register_error_handlers(app)
-    app.include_router(auth_web_router)
 
     @app.get("/probe/admin-only")
     def _admin_only(_: Party = Depends(require_permission("probe.admin"))) -> dict:
@@ -205,14 +205,9 @@ def _actor_with_role(db: Session, tenant: Tenant, email: str, role_slug: str) ->
     db.commit()
 
 
-def _bearer(client: TestClient, email: str) -> dict[str, str]:
-    resp = client.post(
-        "/admin/login",
-        data={"username": email, "password": PASSWORD},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 302, resp.text
-    return {"Authorization": f"Bearer {resp.cookies['access_token']}"}
+def _bearer(db: Session, tenant: Tenant, email: str) -> dict[str, str]:
+    token = session_token(db, tenant, email, PASSWORD)
+    return {"Authorization": f"Bearer {token}"}
 
 
 def test_declared_default_roles_decide_the_request(
@@ -222,7 +217,7 @@ def test_declared_default_roles_decide_the_request(
     passes one guard and is forbidden by the other, purely because the two
     specs declare different `default_roles`."""
     _actor_with_role(db, tenant_row, "auditor@example.com", "auditor")
-    headers = _bearer(probe_client, "auditor@example.com")
+    headers = _bearer(db, tenant_row, "auditor@example.com")
     assert probe_client.get("/probe/auditor", headers=headers).status_code == 200
     assert probe_client.get("/probe/admin-only", headers=headers).status_code == 403
 
@@ -231,7 +226,7 @@ def test_admin_passes_only_the_admin_permission(
     probe_client: TestClient, db: Session, tenant_row: Tenant
 ) -> None:
     _actor_with_role(db, tenant_row, "admin@example.com", "admin")
-    headers = _bearer(probe_client, "admin@example.com")
+    headers = _bearer(db, tenant_row, "admin@example.com")
     assert probe_client.get("/probe/admin-only", headers=headers).status_code == 200
     assert probe_client.get("/probe/auditor", headers=headers).status_code == 403
 
@@ -243,7 +238,7 @@ def test_guard_denies_an_undeclared_code_rather_than_allowing_it(
     request-time backstop behind `create_app`'s boot check must FAIL, never
     fall through to the handler."""
     _actor_with_role(db, tenant_row, "ghost@example.com", "admin")
-    headers = _bearer(probe_client, "ghost@example.com")
+    headers = _bearer(db, tenant_row, "ghost@example.com")
     resp = probe_client.get("/probe/ghost", headers=headers)
     assert resp.status_code == 500  # raised, not allowed
     assert resp.json() != {"ok": True}
@@ -252,3 +247,18 @@ def test_guard_denies_an_undeclared_code_rather_than_allowing_it(
 def test_guard_stamps_the_code_for_boot_time_validation() -> None:
     dep = require_permission("probe.admin")
     assert getattr(dep, PERMISSION_CODE_ATTR) == "probe.admin"
+
+
+def test_a_right_held_by_nobody_has_its_own_role_and_is_sensitive() -> None:
+    spec = PermissionSpec("shop.till.open", held_by_nobody=True)
+    assert spec.default_roles == ("shop.till.open",)
+    assert spec.sensitive
+    assert replace(spec, description="Open the till") == replace(
+        spec, description="Open the till"
+    )
+
+
+@pytest.mark.parametrize("said", [{"default_roles": ("admin",)}, {"sensitive": False}])
+def test_held_by_nobody_takes_no_other_word(said: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="held by nobody"):
+        PermissionSpec("shop.till.open", held_by_nobody=True, **said)  # type: ignore[arg-type]

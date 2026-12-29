@@ -15,6 +15,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from dotmac_kernel import record_versions
 from dotmac_kernel.capabilities import CapabilityCatalogue, install_capabilities
 from dotmac_kernel.deps import get_db
 from dotmac_kernel.errors import register_error_handlers
@@ -30,6 +31,7 @@ from dotmac_kernel.permissions import (
 from dotmac_kernel.security import hash_token, issue_access_token
 from dotmac_kernel.settings_models import SettingDomain
 from dotmac_kernel.settings_resolver import upsert_by_key
+from dotmac_kernel.testing.stand_ins import stand_in
 from dotmac_kernel.web_deps import TENANT_COOKIE_AUTHENTICATION
 from dotmac_kernel.web_runtime import mount_web_surfaces
 from dotmac_kernel.web_surfaces import (
@@ -42,10 +44,11 @@ from dotmac_kernel.web_surfaces import (
     WebRouteRef,
     WebSurfaceRegistry,
 )
+from dotmac_staff_workspace import module as staff_workspace_module
 from dotmac_template_studio import delivery_seam, deploycheck, service, web
 from dotmac_template_studio.contexts import RenderContext, _reset_for_tests
 from dotmac_template_studio.models import Template, TemplateVersion
-from dotmac_template_studio.preview import IFRAME_SANDBOX, PREVIEW_CSP, build_srcdoc
+from dotmac_template_studio.preview import PREVIEW_CSP, build_srcdoc
 from dotmac_template_studio.rendering import (
     RenderRefusedError,
     render_part,
@@ -56,8 +59,6 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-
-from app.features.auth.web import router as auth_web_router
 
 CTX = RenderContext(
     name="ed",
@@ -276,8 +277,6 @@ def test_srcdoc_carries_restrictive_csp_before_content():
     assert f'content="{PREVIEW_CSP}"' in doc
     assert doc.index("Content-Security-Policy") < doc.index("<p>x</p>")
     assert "default-src 'none'" in PREVIEW_CSP
-    assert "allow-scripts" not in IFRAME_SANDBOX
-    assert "allow-same-origin" not in IFRAME_SANDBOX
 
 
 def test_package_templates_never_use_safe_filter():
@@ -389,9 +388,7 @@ def _build_client(db, tenant, *, csrf_enabled=False) -> TestClient:
             version="1",
             permissions=(PermissionSpec("web.portal.staff.access"),),
         ),
-        ModuleManifest(
-            code="auth", version="1", contract_version=1, web_routers=(auth_web_router,)
-        ),
+        staff_workspace_module,
         studio,
     )
     install_permissions(PermissionCatalogue.from_manifests(manifests))
@@ -407,11 +404,11 @@ def _build_client(db, tenant, *, csrf_enabled=False) -> TestClient:
                 admission_permission="web.portal.staff.access",
                 navigation_regions=(NavigationRegion("primary"),),
                 entry_routes=(
-                    WebRouteRef("auth", "legacy", "login_page"),
-                    WebRouteRef("auth", "legacy", "login_submit"),
-                    WebRouteRef("auth", "legacy", "logout"),
+                    WebRouteRef("staff_workspace", "signin", "login_page"),
+                    WebRouteRef("staff_workspace", "signin", "login_submit"),
+                    WebRouteRef("staff_workspace", "signin", "logout"),
                 ),
-                login_route=WebRouteRef("auth", "legacy", "login_page"),
+                login_route=WebRouteRef("staff_workspace", "signin", "login_page"),
             ),
         ),
         authentication_profiles=(
@@ -483,10 +480,42 @@ def _url(template, *tail):
     return "/admin/templates/" + str(template.id) + "".join(f"/{t}" for t in tail)
 
 
+def test_every_write_of_a_version_takes_the_templates_lock(
+    db, tenant_row, template, monkeypatch
+):
+    """Publishing compares under this lock, so a save has to wait for it too."""
+    held = []
+    monkeypatch.setattr(
+        service,
+        "hold_template",
+        stand_in(service.hold_template, lambda *args: held.append(args[2])),
+    )
+    v = _draft(db, tenant_row, template)
+    service.update_version(db, tenant_row.id, template.id, v.version, body=TEXT)
+    service.publish_version(db, tenant_row.id, template.id, v.version)
+    service.restore_version(db, tenant_row.id, template.id, v.version)
+    assert held == [template.id] * 4
+    assert web.VERSIONED.hold is not None
+
+
+def _confirmed(client, cookies, template, number) -> dict[str, str]:
+    """What the confirmation page sends: yes, and what was compared."""
+    page = client.get(
+        _url(template, "versions", number, "confirm"), cookies=cookies
+    ).text
+    found = re.search(r'name="seen" value="([0-9a-f]+)"', page)
+    return {"confirm": "yes", "seen": found.group(1) if found else ""}
+
+
 def _audit_actions(db) -> list[str]:
     from dotmac_kernel.audit import AuditEvent
 
     return list(db.execute(select(AuditEvent.action)).scalars())
+
+
+def _opened(page) -> str:
+    """What the draft's page drew: a save sends it back."""
+    return page.text.split('name="seen" value="')[1].split('"')[0]
 
 
 def test_editor_saves_draft_through_validation_and_shows_refusal(
@@ -498,7 +527,12 @@ def test_editor_saves_draft_through_validation_and_shows_refusal(
     ok = client.post(
         _url(template, "versions", v.version, "edit"),
         cookies=cookies,
-        data={"subject": "S", "body": TEXT + " more", "html_body": HTML},
+        data={
+            "subject": "S",
+            "body": TEXT + " more",
+            "html_body": HTML,
+            "seen": _opened(page),
+        },
     )
     assert ok.status_code == 200 and "Draft saved." in ok.text
     db.refresh(v)
@@ -506,13 +540,34 @@ def test_editor_saves_draft_through_validation_and_shows_refusal(
     bad = client.post(
         _url(template, "versions", v.version, "edit"),
         cookies=cookies,
-        data={"subject": "S", "body": TEXT, "html_body": "<script>alert(1)</script>"},
+        data={
+            "subject": "S",
+            "body": TEXT,
+            "html_body": "<script>alert(1)</script>",
+            "seen": _opened(ok),
+        },
     )
     assert bad.status_code == 200
     assert "html part" in bad.text.lower() or "html:" in bad.text
     assert "<script>alert(1)</script>" not in bad.text  # echoed escaped only
     db.refresh(v)
     assert "script" not in (v.html_body or "")
+
+
+def test_a_draft_saved_from_an_out_of_date_page_is_refused(
+    client, cookies, db, tenant_row, template
+):
+    v = _draft(db, tenant_row, template)
+    older = _opened(client.get(_url(template, "versions", v.version), cookies=cookies))
+    for added in (" first", " second"):
+        resp = client.post(
+            _url(template, "versions", v.version, "edit"),
+            cookies=cookies,
+            data={"subject": "S", "body": TEXT + added, "seen": older},
+        )
+    assert "changed since it was read" in resp.text
+    db.refresh(v)
+    assert v.body.endswith(" first")
 
 
 def test_published_revision_cannot_be_edited_in_the_ui(
@@ -618,7 +673,7 @@ def test_publish_requires_confirmation_then_audits(
     yes = client.post(
         _url(template, "versions", v.version, "publish"),
         cookies=cookies,
-        data={"confirm": "yes"},
+        data=_confirmed(client, cookies, template, v.version),
     )
     assert yes.status_code == 200 and "is now published" in yes.text
     db.refresh(template)
@@ -646,7 +701,7 @@ def test_restore_flow_audited_and_publish_of_old_version_redirected_to_restore(
     done = client.post(
         _url(template, "versions", v1.version, "restore"),
         cookies=cookies,
-        data={"confirm": "yes"},
+        data=_confirmed(client, cookies, template, v1.version),
     )
     assert "Restored version" in done.text
     db.refresh(template)
@@ -662,7 +717,7 @@ def test_maker_checker_refusal_in_ui_is_audited(
     resp = client.post(
         _url(template, "versions", v.version, "publish"),
         cookies=cookies,
-        data={"confirm": "yes"},
+        data=_confirmed(client, cookies, template, v.version),
     )
     assert "requires a different person" in resp.text
     db.refresh(template)
@@ -777,6 +832,7 @@ def test_every_post_route_in_the_editor_is_csrf_protected(
         "set_status",
         "publish_version",
         "create_version",
+        "preview_version",
     }
     assert new <= {name for _, name in routes}
     for path, _name in routes:
@@ -788,9 +844,9 @@ def test_every_post_route_in_the_editor_is_csrf_protected(
 
 
 def test_state_changing_templates_embed_csrf_token():
-    root = Path(web.template_dir())
-    for name in ("version.html", "confirm.html", "detail.html"):
-        text = (root / "admin" / "template_studio" / name).read_text()
+    root = Path(record_versions.__file__).parent / "templates" / "versions"
+    for name in ("version.html", "confirm.html", "record.html", "_form.html"):
+        text = (root / name).read_text()
         forms = re.findall(r"<form\b[^>]*method=\"post\"[^>]*>.*?</form>", text, re.S)
         assert forms, name
         assert all('name="csrf_token"' in f for f in forms), name
@@ -798,10 +854,13 @@ def test_state_changing_templates_embed_csrf_token():
 
 def test_api_publish_refusal_is_409_and_audited(db, tenant_row, template, author):
     from dotmac_template_studio import router as api
+    from dotmac_template_studio.schemas import PublishRequest
 
     _turn_on(db, tenant_row)
     v = _draft(db, tenant_row, template, author)
-    resp = api.publish_version(template.id, v.version, db, tenant_row, author)
+    looked = api.compare_version(template.id, v.version, db, tenant_row, author)
+    asked = PublishRequest(seen=looked.seen)
+    resp = api.publish_version(template.id, v.version, asked, db, tenant_row, author)
     assert resp.status_code == 409
     assert "template_studio.version.publish_refused" in _audit_actions(db)
     db.refresh(template)
@@ -812,13 +871,48 @@ def test_api_publish_by_sole_operator_with_default_setting(
     db, tenant_row, template, author
 ):
     from dotmac_template_studio import router as api
+    from dotmac_template_studio.schemas import PublishRequest
 
     v = _draft(db, tenant_row, template, author)
-    out = api.publish_version(template.id, v.version, db, tenant_row, author)
+    looked = api.compare_version(template.id, v.version, db, tenant_row, author)
+    asked = PublishRequest(seen=looked.seen)
+    out = api.publish_version(template.id, v.version, asked, db, tenant_row, author)
     assert (
         out.version == v.version
         and "template_studio.version.publish" in _audit_actions(db)
     )
+
+
+def test_api_publish_asks_for_what_was_compared(db, tenant_row, template, author):
+    from dotmac_template_studio import router as api
+    from dotmac_template_studio.schemas import PublishRequest
+
+    v = _draft(db, tenant_row, template, author)
+    looked = api.compare_version(template.id, v.version, db, tenant_row, author)
+    service.update_version(
+        db, tenant_row.id, template.id, v.version, body="Changed since"
+    )
+    resp = api.publish_version(
+        template.id,
+        v.version,
+        PublishRequest(seen=looked.seen),
+        db,
+        tenant_row,
+        author,
+    )
+    assert resp.status_code == 409
+    db.refresh(template)
+    assert template.published_version is None
+
+
+def test_removing_a_published_template_switches_it_off(
+    db, tenant_row, template, author
+):
+    v = _draft(db, tenant_row, template, author)
+    service.publish_version(db, tenant_row.id, template.id, v.version)
+    assert service.delete_template(db, tenant_row.id, template.id) is True
+    assert not service.get_template(db, tenant_row.id, template.id).is_active
+    assert service.get_version(db, tenant_row.id, template.id, v.version)
 
 
 def test_public_surface_exposes_the_seam():
@@ -1000,3 +1094,60 @@ def test_deploy_check_listing_failure_exits_2(monkeypatch):
     assert "secret" not in "\n".join(report.lines())
     monkeypatch.setattr(deploycheck, "_runtime_seams", lambda: (boom, None))
     assert deploycheck.main([]) == 2
+
+
+def test_publish_refuses_what_was_not_compared(
+    client, cookies, db, tenant_row, template
+):
+    v = _draft(db, tenant_row, template)
+    said = _confirmed(client, cookies, template, v.version)
+    service.update_version(
+        db, tenant_row.id, template.id, v.version, body=TEXT + " changed"
+    )
+    resp = client.post(
+        _url(template, "versions", v.version, "publish"), cookies=cookies, data=said
+    )
+    assert "changed since it was compared" in resp.text
+    db.refresh(template)
+    assert template.published_version is None
+
+
+def test_typed_values_are_previewed_without_writing(
+    client, cookies, db, tenant_row, template
+):
+    before = len(service.list_versions(db, tenant_row.id, template.id))
+    resp = client.post(
+        f"{_url(template)}/draft-preview",
+        cookies=cookies,
+        data={"body": TEXT + " typed"},
+    )
+    assert "typed" in resp.text
+    assert len(service.list_versions(db, tenant_row.id, template.id)) == before
+
+
+def test_the_api_refuses_an_outdated_template_write(
+    client, db, tenant_row, author, template
+):
+    from dotmac_kernel.deps import require_user_auth
+    from dotmac_template_studio.router import router as api_router
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(api_router)
+
+    @app.middleware("http")
+    async def tenant(request: Request, call_next):
+        request.state.tenant = tenant_row
+        return await call_next(request)
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[require_user_auth] = lambda: author
+    api = TestClient(app)
+    url = f"/template-studio/templates/{template.id}"
+    older = api.get(url).json()["etag"]
+    first = api.patch(url, json={"name": "First"}, headers={"If-Match": older})
+    assert first.status_code == 200, first.text
+    late = api.patch(url, json={"name": "Second"}, headers={"If-Match": older})
+    assert late.status_code == 409 and late.json()["code"] == "record_changed"
+    assert api.patch(url, json={"name": "Second"}).status_code == 422
+    assert api.get(url).json()["name"] == "First"

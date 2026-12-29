@@ -132,7 +132,6 @@ application. None is a prerequisite for another unless noted.
 | `secret_sources` | Secret material lives in a store and is NOT a setting (ADR-0009). |
 | BYOK (per-tenant keys) | A specific customer contractually requires its own key material. |
 | `DomainSettingHistory` + `SettingChangeContext` | You must answer "who changed this, and when". |
-| `prune_setting_history` | History growth is measured and a retention period is decided. |
 | Change events | Another system must react to a setting changing. `settings_change_events` defaults to `False`: an event with no relay accumulates. |
 | `required_at` + `validate_required_settings` | A deployment is invalid without a value, and you want it to fail at boot rather than at first use. |
 | `seed_settings_from_env` | Automatic. Env is a bootstrap input, never a read-time fallback. |
@@ -197,6 +196,123 @@ tenant id rather than a request, and the four-line web adapter that reads
 tenancy off request state stays yours (`dotmac_kernel.db.get_db` is the
 reference one).
 
+### Request sessions: when they commit, and what the app must own
+
+On supported FastAPI versions, a kernel request session opened by a route dependency commits what was written before the response starts. Work done while a response body is being produced is committed at the end of the request and is not covered.
+One routed call uses one session per database role. All four
+kernel session dependencies go through `dotmac_kernel.request_sessions`; a
+product with its own adapter calls `serve_request_session(connection, runtime,
+tenant_id)` or `serve_platform_request_session(connection, runtime)` instead of
+the runtime's generators, and inherits both behaviours:
+
+```python
+from dotmac_kernel.request_sessions import serve_request_session
+from fastapi.requests import HTTPConnection
+
+def get_db(connection: HTTPConnection):
+    yield from serve_request_session(connection, my_runtime, tenant_id_of(connection))
+```
+
+- **Order.** Solve guards, run the endpoint, build the response, commit, send,
+  background tasks, close the session. A failed commit raises before anything is
+  sent, so no success status, cookie, `Location` or `HX-Redirect` leaves and the
+  normal error handlers answer. Supported FastAPI: 0.111 to 0.117 and 0.121 to
+  0.140. 0.118 to 0.120 are refused.
+- **What the commit does not do.** It commits the same root transaction once. It
+  runs no statement, begin, refresh, expire or tenant re-priming first, so an
+  app's own `before_commit` guard sees the same transaction and connection and
+  may refuse; a refusal gives an error answer and nothing is saved. Loaded values
+  are not expired by this final commit.
+- **One session.** `db.get_db` and `deps.get_db`, `Depends(..., use_cache=False)`
+  and guards of one routed call all get the session already open for that call,
+  runtime, plane and tenant id. A tenant session and a platform session in one
+  request are two commits, both before the answer; if the second fails the first
+  stays saved.
+- **Sessions opened elsewhere.** The promise covers sessions opened as route
+  dependencies. A session opened by hand outside a routed call (middleware, the
+  middleware of a mounted sub-application, a stream, a background task) is its
+  own session: it is not stored, not shared with the route, and commits when its
+  own block ends.
+- **Cancellation.** The commit runs on its own thread and is waited for in a
+  shielded wait. A cancel that arrives meanwhile is raised after the commit has
+  ended, saved or failed; before the commit starts nothing is saved. While a
+  commit runs, only its thread touches or closes the session, so a request that
+  ends early never closes it underneath the commit. A shutdown with no graceful
+  timeout waits for a running commit, so both parts are saved; database lock and
+  statement timeouts bound that wait. With a short graceful timeout (for example
+  uvicorn's `--timeout-graceful-shutdown`) the server may stop before the commit
+  ends: nothing is reported as saved, no half of the change is kept, and the
+  client sees a dropped connection.
+- **Async-handler scan.** The repository's check that no `async def` does
+  blocking database work covers `app/` and the kernel only.
+- **Tenant access follows the life of the request.** Later transactions of a
+  request get its tenant setting again only while the request is open or
+  committed. After it ended, was cancelled or failed, nothing applies it.
+  A plain `def` handler goes on running after its request was cancelled; on the
+  platform session no tenant setting stops a later self-commit.
+- **Do not declare a kernel session with `scope="function"`.** It could close
+  while a guard still shares it; `create_app` refuses it.
+- **Generator endpoints and streamed bodies carry no promise.** When the endpoint
+  itself yields the body, or a response body writes to the session, that work runs
+  after the response has started. It is committed at the end of the request; if
+  that fails the client may already have been answered. The late-write warning
+  covers ORM changes only (pending objects and flushes); a statement executed
+  directly is committed too but is not reported.
+- **Routes the commit order cannot cover are refused.** `create_app` refuses a
+  `frontend(...)` route whose dependencies use a kernel session (its files are
+  sent while FastAPI's stacks are still open), and a route that takes
+  `DatabaseRuntime.request_session` or `platform_request_session` itself as a
+  dependency (directly, as a subclass override or inside `functools.partial`).
+  This check is best effort: a session opened through some other helper function
+  is not seen.
+- **Streams and late work.** The commit happens before the first byte. On FastAPI
+  0.121 and later a stream may read through the request session afterwards (a new
+  transaction with the same tenant); query inside the generator, an open
+  server-side cursor does not survive. Late writes are committed when the request
+  ends and logged as a warning; they carry no promise to the client. On 0.111 to
+  0.117 the session is already closed when the stream runs.
+- **A discarded response is never sent.** When the commit fails, a
+  `StreamingResponse` that was already built never starts, so a generator's
+  `finally` never runs, and its background task never runs. The kernel never sees
+  the response and cannot close what it owns. Anything opened before the response
+  was returned and closed only inside the response body (an upstream client, a
+  file handle) must be opened inside the generator, or owned by a request-scoped
+  `yield` dependency:
+
+  ```python
+  async def upstream():
+      owner = UpstreamOwner()          # holds client and response; aclose() is idempotent
+      try:
+          yield owner
+      finally:
+          await owner.aclose()         # closes after the stream ends, or at once if discarded
+  ```
+
+  On FastAPI 0.121 and later that dependency closes after the stream ends, or
+  straight away when the commit fails. Below 0.118 it closes before the stream
+  starts, so use this pattern only on 0.121 or later.
+- **Dependencies that swallow errors.** A dependency of your own that swallows
+  every exception can hide a failed commit on FastAPI 0.115, and the success
+  answer still goes out; a function-scoped one that swallows the endpoint's error
+  lets the half-done work commit and then answers with an error. On 0.121 and
+  later a swallowed commit failure gives an error.
+- **Start-up checks and your CI.** `create_app` refuses unsupported FastAPI
+  versions and unsafe route shapes, and the lifespan runs an in-memory probe;
+  `dotmac_kernel.testing.run_save_timing_probe` runs the same probe in an
+  adopter's own tests. The probe runs in the lifespan of the app that `create_app`
+  builds; an application mounted inside another one does not run it. Mounted
+  sub-apps and `BaseHTTPMiddleware` share the request scope and keep the order;
+  routes of a mounted sub-app are not walked by the route checks.
+
+Under a strict database binding (`bind_database_runtime(..., required=True)`,
+or `ProductAssemblySpec.require_database_runtime`), `import dotmac_kernel.db`
+succeeds from kernel a113 and serves ONLY `conflict_savepoint`; every other name
+raises the strict-binding `RuntimeError` when asked for. Two consequences: a
+mistaken use of the module is found when the code runs, not when the file is
+imported, and `"dotmac_kernel.db" in sys.modules` is no evidence that an engine
+exists (check that `engine`/`runtime` are refused). Prefer
+`dotmac_kernel.transactions.conflict_savepoint`.
+
 Two rules travel with it:
 
 - **`app.current_tenant` is not a knob.** Every composed module's RLS policy
@@ -216,10 +332,15 @@ Two rules travel with it:
 
 | Module | Public names |
 |---|---|
-| `dotmac_kernel.app_factory` | `create_app`, `LayeredStaticFiles` |
+| `dotmac_kernel.app_factory` | `create_app`, `prepare_command` (a server command's start: the application's name, history words, rights, setting defaults and database, no pages), `LayeredStaticFiles` |
 | `dotmac_kernel.assembly` | `ProductAssemblySpec`, `ProductSecurityPolicy`, `ModulePlaneSelection`, `StartupCheck`, `StartupHook` |
 | `dotmac_kernel.api_documentation` | `ApiDocumentationPolicy`, `ApiDocumentationPolicyError`, `ApiDocumentationPolicyViolation`, `DocumentationPlane`, `DocumentationExposure`, `DocumentationRoute`, `POLICIES`, `classify_environment`, `api_documentation_policy`, `environment_api_documentation_policy`, `documentation_arguments`, `documentation_routes`, `audit_api_documentation`, `mount_bearer_protected_document`, and the path/plane constants (who may read an assembly's API documentation. `ProductAssemblySpec.api_documentation` is REQUIRED — `create_app` refuses to build without it. Suppression happens at FastAPI construction; resolution fails closed to production) |
+| `dotmac_kernel.app_health` | `BACKUP_STATUS_SCHEMA`, `DEPLOYMENT`, `KERNEL_SECTIONS`, `NOT_WORKING`, `OPERATOR`, `ORGANISATION`, `UNDECLARED`, `UNKNOWN`, `WORKING`, `HealthAction`, `HealthContext`, `HealthLine`, `HealthSection`, `ReadSection`, `aware`, `context_for`, `declared_tenancy`, `health_sections`, `read_deployment_sections`, `read_sections`, `withheld` |
 | `dotmac_kernel.audit` | `ACTOR_TYPES`, `AuditEvent`, `MissingAuditActorError`, `UnknownAuditActorTypeError`, `resolve_audit_actor`, `write_audit_event`, `PlatformAuditEvent`, `write_platform_audit_event` |
+| `dotmac_kernel.audit_columns` | `audited`, `AuditColumns`, `AuditColumnsError`, `declaration_of`, `is_private`, `looks_sensitive`, `undeclared_columns`, `withheld` (what the audit may say about a table's columns) |
+| `dotmac_kernel.audit_record` | `set_audit_actor`, `set_audit_person`, `record_type`, `UnrecordedWriteError`, `CREATED_ACTION`, `CHANGED_ACTION`, `DELETED_ACTION`, `MIGRATED_ACTION`, `RECORD_ACTIONS`, `BULK_ROW_LIMIT`, `as_one_line`, `job_actor`, `install_celery_job_actor`, `unrecorded_cascades`, `refuse_unrecorded_cascades` (changed values in the change's own transaction; limits in the module docstring) |
+| `dotmac_kernel.migrations.environment` | `run_online_migrations` (the online half of an app's `alembic/env.py`) |
+| `dotmac_kernel.migrations.recorded` | `recording_migrations` (one audit line per revision, organisation and recorded table) |
 | `dotmac_kernel.audit_actions` | `AuditActionRegistry`, `AuditActionsNotInstalledError`, `DuplicateAuditActionError`, `UndeclaredAuditActionError`, `install_audit_actions`, `active_audit_actions` (audit-action registry; also top-level — see "Manifest declaration catalogues" below) |
 | `dotmac_kernel.outbox_event_types` | `OutboxEventTypeRegistry`, `OutboxEventTypesNotInstalledError`, `DuplicateOutboxEventTypeError`, `UndeclaredOutboxEventTypeError`, `install_outbox_event_types`, `active_outbox_event_types` (outbox routing vocabulary; also top-level) |
 | `dotmac_kernel.branding` | `get_brand`, `get_request_branding`, `load_branding`, `reset_brand_cache`, `RETIRED_BRAND_KEYS`, `reject_retired_brand_keys` (`sanitize_branding_css` was REMOVED in 0.1.0a47 — see CHANGELOG) |
@@ -233,7 +354,11 @@ Two rules travel with it:
 | `dotmac_kernel.entitlements` | `TenantEntitlementGrant`, `EntitlementDecision`, `grant_entitlement`, `is_entitled` (WS2 entitlement grant store + evaluator; also top-level) |
 | `dotmac_kernel.credential_lifecycle` | `CredentialAccountRef`, `CredentialAccountRecoveryAuthorizationV1`, `CredentialAccountResetCompletionReceiptV1`, `CredentialAccountResetPort`, `CredentialAccountSessionRevocationCompletionV1`, `CredentialLifecycle`, `CredentialSubjectRef`, `CredentialSnapshot`, `CredentialVerificationResult`, `CredentialVerificationVerdict`, `CredentialResetTargetV1`, `CredentialResetPlanV1`, `CredentialResetPlanDigestV1`, `CredentialResetAuthorizationV1`, `CredentialResetOutcomeV1`, `CredentialResetReceiptV1`, `CredentialResetCompletionReceiptV1`, `CredentialProvisioningReceiptV1`, `CredentialRecoveryAuthorizationV1`, `CredentialRecoveryIntentV1`, `CredentialSessionRevocationIntentV1`, `CredentialAuditEntryV1`, `CredentialStorePort`, `SessionRevocationPort`, `RecoveryIntentPort`, `PasswordPolicyPort`, `CredentialAuditPort`, `SecretSource`, `default_secret_source`, `REDACTED`, `CREDENTIAL_LIFECYCLE_SCHEMA_VERSION`, `CredentialLifecycleError` + its subclasses (the single owner of human credential decisions; submodule-only — see "Human credential lifecycle" below) |
 | `dotmac_kernel.crud` | `CRUDManager` |
-| `dotmac_kernel.session_runtime` | `DatabaseRuntime`, `TenantLookup`, `CANONICAL_TENANT_SETTING` |
+| `dotmac_kernel.session_runtime` | `DatabaseRuntime`, `TenantLookup`, `CANONICAL_TENANT_SETTING`, `RequestCommitError`, `commit_request_session`, `abort_request_session` |
+| `dotmac_kernel.request_sessions` | `serve_request_session`, `serve_platform_request_session`, `FUNCTION_STACK_KEY`, `FASTAPI_INNER_STACK_FIRST_MINOR`, `fastapi_minor` — the one web adapter that commits a request session before the response starts and keeps one session per request |
+| `dotmac_kernel.request_session_checks` | `check_fastapi_supported`, `check_route_sessions`, `run_save_timing_probe`, `run_probe_blocking`, `SaveTimingProbeError` — start-up refusals and the in-memory probe |
+| `dotmac_kernel.database_errors` | `clean_database_error`, `install_database_error_cleaning` |
+| `dotmac_kernel.locked_reads` | `UnsavedLockedReadError`, `install_fresh_locked_reads`, `refuse_unsaved_locked_reads` |
 | `dotmac_kernel.db` | `runtime`, `get_db`, `get_platform_db`, `platform_session`, `resolver_session`, `tenant_scope`, `tenant_session`, `tenant_session_by_slug`, `set_tenant`, `conflict_savepoint`, `engine`, `platform_engine` |
 | `dotmac_kernel.transactions` | `conflict_savepoint` — engine-free SAVEPOINT mechanics for services that receive a caller-owned session; the caller's boundary still owns the outer commit or rollback |
 | `dotmac_kernel.delivery` | `DeliveryDeferred` (K-4 hold outcome, no receipt, not charged), `DeliveryError`, `DeliveryOutcomeUnknown` (adapter could not tell whether the provider took the message; never retried), `DeliveryTerminal` (transport verdict: dead-letter now), `latest_receipt_for_dispatch`, `receipts_for_address`, `record_receipt` |
@@ -241,12 +366,12 @@ Two rules travel with it:
 | `dotmac_kernel.delivery_providers` | `DeliveryProvider`, `OutboundMessage` (parts `text`/`html`, allowlisted `headers`, `attachments`), `AttachmentRef`, `ALLOWED_HEADERS`, `ALLOWED_ATTACHMENT_CONTENT_TYPES`, `MAX_PART_BYTES`, `FEATURE_HTML`, `FEATURE_ATTACHMENTS`, `ProviderResult`, `Sent`, `Suppressed`, `send` |
 | `dotmac_kernel.delivery_relay` | `DispatchRelayTransport` (K-8 transport for `delivery.dispatch.v1`: id-only payload, resolvers, `send`, outcome mapping, projection hooks), `AttachmentResolverRegistry`, `ProjectionHookRegistry`, `install_attachment_resolvers`, `install_projection_hooks`, `active_attachment_resolvers`, `active_projection_hooks`, `AttachmentContext`, `ProjectionContext`, `ResolvedAttachments`, `AUDIT_ACTION_OUTCOME_UNKNOWN`, and the error types |
 | `dotmac_kernel.delivery_requeue` | `requeue_dead_dispatch`, `RequeueResult`, `RequeueRefused`, `AUDIT_ACTION_REQUEUED`, `MAX_REASON_LENGTH` (K-5 audited requeue of a dead dispatch) |
-| `dotmac_kernel.tenancy` | `bind_single_tenant`, `single_tenant_binding`, `clear_single_tenant_binding` (which tenant, if any, this deployment is bound to) |
+| `dotmac_kernel.tenancy` | `bind_single_tenant`, `single_tenant_binding`, `clear_single_tenant_binding`, `resolve_single_tenant`, `bound_single_tenant`, `SingleTenant`, `SingleTenantError` (which tenant, if any, this deployment is bound to) |
 | `dotmac_kernel.deps` | `require_tenant`, `require_user_auth`, `require_role`, `require_permission`, `permission_guard`, `authorize_party`, `get_db`, `get_platform_db`, `authenticate_request`, `Depends` |
-| `dotmac_kernel.machine_auth` | `MachinePrincipal`, `authenticate_machine`, `require_machine_scope`, `hash_machine_key`, `API_KEY_HEADER`, `MACHINE_KEY_SECRET_NAME`, `MachineKeyUnavailableError` — an `X-Api-Key` principal that is not a person; empty scopes authorize nothing and there is no wildcard, prefix or substring match. `MachinePrincipal.application` names the source application, and a credential with no attribution does not authenticate |
+| `dotmac_kernel.machine_auth` | `MachinePrincipal`, `authenticate_machine`, `require_machine_scope`, `hash_machine_key`, `API_KEY_HEADER`, `MACHINE_KEY_SECRET_NAME`, `MachineKeyUnavailableError` — an `X-Api-Key` principal that is not a person; empty scopes authorize nothing and there is no wildcard, prefix or substring match. `MachinePrincipal.application` names the source application, and a credential with no attribution does not authenticate. A key for a connection may name the application it is for (`MachinePrincipal.named`, `CONNECTION_KEY_APPLICATION`, `PERSON_KEY_APPLICATION`); `KeyRight`, `install_key_rights` and `key_rights` are the rights such a key may carry, as the composed routes declare them |
 | `dotmac_kernel.machine_models` | `MachineCredential` |
 | `dotmac_kernel.machine_rotation` | `issue_credential`, `begin_rotation`, `complete_rotation`, `cancel_rotation`, `revoke_credential`, `RotationStateError` — the WRITE side, kept out of `machine_auth` so that module stays one SELECT. A rotation is an explicit window: both secrets authenticate until `complete_rotation`, and nothing retires the outgoing one on a timer |
-| `dotmac_kernel.source_applications` | `SourceApplicationRegistry`, `install_source_applications`, `active_source_applications`, `install_host_application`, `active_host_application`, `clear_host_application`, `host_application_or_none`, `validate_source_application`, `SOURCE_APPLICATION_MAX_LENGTH`, `SourceApplicationsNotInstalledError`, `HostApplicationNotInstalledError`, `InvalidSourceApplicationError`, `UndeclaredSourceApplicationError` — which APPLICATION issued a command, presented a credential, or caused an audit row. Open registered strings, never an enum; exact membership, no wildcard entry |
+| `dotmac_kernel.source_applications` | `SourceApplicationRegistry`, `declare_application`, `declare_command_application`, `install_source_applications`, `active_source_applications`, `install_host_application`, `active_host_application`, `clear_host_application`, `host_application_or_none`, `validate_source_application`, `SOURCE_APPLICATION_MAX_LENGTH`, `SourceApplicationsNotInstalledError`, `HostApplicationNotInstalledError`, `InvalidSourceApplicationError`, `UndeclaredSourceApplicationError` — which APPLICATION issued a command, presented a credential, or caused an audit row. Open registered strings, never an enum; exact membership, no wildcard entry |
 | `dotmac_kernel.external_identity` | `finalize_external_login`, `resolve_external_identity`, `bind_external_identity`, `disable_external_identity_binding`, `record_external_authentication` (DEPRECATED — see "External identity" below), `ResolvedExternalIdentity` |
 | `dotmac_kernel.errors` | `register_error_handlers` |
 | `dotmac_kernel.exceptions` | `DomainError`, `NotFoundError`, `BadRequestError`, `ConflictError`, `UnauthorizedError`, `ForbiddenError` |
@@ -257,14 +382,36 @@ Two rules travel with it:
 | `dotmac_kernel.identity_storage` | `NewTenantValues`, `TenantFact`, `create_tenant`, `PartyFact`, `PersonFact`, `RoleFact`, `GrantFact`, `NewPersonValues`, `find_party_exact_email`, `find_party_normalized_email`, `lock_parties`, `lock_person`, `lock_roles`, `lock_grants`, `credential_member_ids`, `create_person`, `provision_missing_roles`, `ensure_grant`, `delete_person`, `remove_grants`, `revoke_party_sessions`; caller-owned storage and locks, observations only; `create_person` returns the actual canonical `Party` row. No authorization or transaction boundary. Unpublished source; installed qualification pending. |
 | `dotmac_kernel.licensing` | `ENVELOPE_SCHEMA`, `LICENCE_SCHEMA`, `REVOCATION_SCHEMA`, `KeyStatus`, `LicenceKey`, `LicenceKeyRing`, `LicenceSubject`, `CapabilityGrant`, `LicenceDocument`, `AppliedLicence`, `VerifiedLicence`, `RevocationList`, `LicenceAcknowledgement`, `ReceiverAppliedState`, `APPLIED_STATE_SCHEMA`, `UNKNOWN_DIGEST`, `applied_state_payload`, `parse_applied_state`, `payload_digest`, `verify_licence`, `verify_revocation_list`, `LicenceError` + its subclasses, and the ADR-0007 applied-state envelope: `APPLIED_STATE_ENVELOPE_SCHEMA`, `APPLIED_STATE_DOMAIN`, `DEPLOYMENT_CHALLENGE_DOMAIN`, `DEPLOYMENT_CHALLENGE_SCHEMA`, `DEPLOYMENT_RESPONSE_SCHEMA`, `AppliedStateEnvelope`, `DeploymentSigner`, `DeploymentVerificationKey`, `VerifiedAppliedState`, `DeploymentPossessionChallenge`, `DeploymentPossessionResponse`, `VerifiedDeploymentPossession`, `applied_state_signing_input`, `seal_applied_state`, `verify_applied_state`, `answer_possession_challenge`, `verify_possession` (WS8 signed-licence verification; submodule-only; see "Signed-licence verification" below) |
 | `dotmac_kernel.logging` | `setup_logging` |
+| `dotmac_kernel.monitoring` | `COMPONENTS`, `LogHandlerRefused`, `MonitoringSettings`, `closed_handler`, `register_check`, `setup_monitoring`, `unregister_check` |
+| `dotmac_kernel.monitoring.context` | `bind_context`, `current_context` |
+| `dotmac_kernel.monitoring.database` | `SPAN_BUCKETS`, `install_database_metrics`, `instrument_pool`, `uninstall_database_metrics` |
+| `dotmac_kernel.monitoring.endpoint` | `LIVE_PATH`, `METRICS_PATH`, `READY_PATH`, `AsyncProbeEndpoint`, `ProbeEndpoint`, `install_routes`, `may_scrape`, `probe_of`, `warn_if_open` |
+| `dotmac_kernel.monitoring.events` | `cycle_failed`, `dead_lettered`, `enable_relay_metrics`, `install_relay_metrics`, `oldest_pending`, `parked`, `polled`, `relay_metrics_enabled`, `relay_metrics_installed`, `relay_pass`, `uninstall_relay_metrics` |
+| `dotmac_kernel.monitoring.health` | `FAILED`, `OK`, `CheckResult`, `database_check`, `register_check`, `run_check`, `run_checks`, `unregister_check` |
+| `dotmac_kernel.monitoring.http` | `RequestMetricsMiddleware` |
+| `dotmac_kernel.monitoring.logs` | `ALLOWED_FIELDS`, `LogHandlerRefused`, `RedactingFormatter`, `closed_handler`, `dropped_fields_total`, `dropped_lines_total`, `ensure_logging`, `failed_writes_total`, `install_logging`, `network_code`, `reinstall_logging`, `uninstall_logging` |
+| `dotmac_kernel.monitoring.metrics` | `clear_stale_files`, `metric`, `prometheus`, `register_collector`, `render`, `set_build_info`, `set_tenant_label_limit`, `tenant_label_names`, `tenant_label_values`, `unregister_collector` |
+| `dotmac_kernel.monitoring.redaction` | `DECLARED_CODES`, `HIDDEN`, `MAX_TEXT`, `REDACTED`, `RELEASE_VALUE`, `TEXT`, `check_field`, `declare_constants`, `fingerprint`, `is_actor_code`, `is_safe_value`, `is_sensitive_name`, `mentions_secret`, `scrub_text` |
+| `dotmac_kernel.monitoring.screen` | `MonitoringValue`, `monitoring_checks`, `monitoring_values` |
+| `dotmac_kernel.monitoring.settings` | `MonitoringSettings` |
+| `dotmac_kernel.monitoring.workers` | `HEADER`, `install_worker_monitoring`, `serve_metrics`, `uninstall_worker_monitoring` |
+| `dotmac_kernel.public_probes` | `PublicProbe`, `ReadinessCheck`, `columns_readable` |
+| `dotmac_kernel.monitoring.writer` | `DRAIN_SECONDS`, `WAIT_SECONDS`, `drain`, `reset`, `write_line` |
 | `dotmac_kernel.messaging` | `CommandEnvelope`, `process_once`, `ProcessOutcome`, `CommandHandler`, `process_once_platform`, `PlatformCommandHandler`, `enqueue_event`, `enqueue_platform_event`, `ClaimedPlatformEvent`, `claim_platform_batch`, `PlatformDeliveryTransport`, `LoggingPlatformTransport`, `OutboxEvent`, `PlatformOutboxEvent`, `OutboxStatus` (see "Outbox/inbox" below) |
 | `dotmac_kernel.messaging.envelope` | `CommandEnvelope` |
 | `dotmac_kernel.messaging.inbox` | `process_once`, `ProcessOutcome`, `CommandHandler` |
 | `dotmac_kernel.messaging.outbox` | `enqueue_event`, `enqueue_platform_event` |
+| `dotmac_kernel.child_process` | `ChildProcess`, `Channel`, `ChildError`, `ChildClosed`, `ChildTimeout`, `ChildInterrupted` (a limited child process that ends with its parent) |
+| `dotmac_kernel.contributions` | `ExtensionPoint`, `Contribution`, `ContributionRegistry`, `ContributionError`, `EventHandlerSpec`, `install_contributions`, `active_contributions`, `installed_datasets` (what one module hands another at composition) |
+| `dotmac_kernel.datasets` | `Dataset`, `Viewer`, `DatasetQuery`, `DatasetPage`, `DatasetReader`, `ColumnType`, `SourceColumn`, `SourceFilter` (what a module declares so its records can be reported; declarations only) |
+| `dotmac_kernel.recycle_bin` | `BinMarked` (the deletion marks), `ChildTable`, `follow_condition`, `follow_policy_name`, `RemovalBlocked`, `awaits_removal`, `RecordTypeSpec`, `RecordHandler`, `check_record_types`, `require_hiding`, `deleted_visible` (the bin only), `lock_live`, `mark_deleted`, `remove_record`, `restore_marked`, `any_row_including_deleted`, `marked_rows`, `live_unique_index`, `load`, `SHOW_DELETED`, `HIDE_DELETED`, `RecordTypeError`, `RestoreConflict`, `PersonQuery`, `RecordHit`, `DeletePreview`, `PreviewLine`, `ExportRows` |
+| `dotmac_kernel.migrations.recycle_bin` | `add_deletion_marks`, `remove_deletion_marks` (marker columns and the row policy that hides marked rows), `add_follow_policy`, `remove_follow_policy` (child rows follow their record) |
+| `dotmac_kernel.messaging.handlers` | `EventHandlerRegistry`, `EventHandler`, `EventHandlerFunction`, `HandlerTransport`, `HandlerFailed`, `EventHandlerRegistrationError`, `EVENT_HANDLERS_PROVIDER_KEY` (an application's outbox consumers) |
+| `dotmac_kernel.messaging.relay_process` | `main`, `run_relay`, `purge_completions`, `count_parked`, `check_settings`, `verify_database_roles`, `policy_from`, `load_assembly`, `handlers_of`, `undeclared_handler_types`, `write_status`, `read_status`, `status_is_fresh`, `RelayStartupError`, `EXIT_REFUSED` (the relay process: `python -m dotmac_kernel.messaging.relay_process`) |
 | `dotmac_kernel.messaging.platform` | `process_once_platform`, `PlatformCommandHandler` |
 | `dotmac_kernel.messaging.relay` | `RelayPolicy` (incl. `max_deferrals`), `ClaimedEvent`, `FailureOutcome`, `DeferralOutcome`, `claim_batch`, `record_success`, `record_failure`, `record_deferral`, `record_dead_letter`, `failure_dead_letters`, `deferral_dead_letters` (WS3 relay behavior; dispatcher-bound session; see "Outbox/inbox" below) |
 | `dotmac_kernel.messaging.platform_relay` | `ClaimedPlatformEvent`, `claim_platform_batch`, `record_success`, `record_failure` (platform relay behavior; reuses `relay`'s `RelayPolicy`/`FailureOutcome`/backoff; `platform_outbox_dispatcher`-bound session) |
-| `dotmac_kernel.messaging.worker` | `DeliveryTransport`, `DeadLetterAware` (optional transport hook run before the outbox row goes dead), `LoggingTransport`, `run_once`, `run_forever` (WS3 relay polling worker; receives session factories, never builds engines; run via `scripts/run_relay.py`) |
+| `dotmac_kernel.messaging.worker` | `DeliveryTransport`, `DeadLetterAware` (optional transport hook run before the outbox row goes dead), `LoggingTransport`, `run_once`, `run_forever`, `run_once_by_type`, `run_forever_by_type` (WS3 relay polling worker; receives session factories, never builds engines) |
 | `dotmac_kernel.messaging.platform_worker` | `PlatformDeliveryTransport`, `LoggingPlatformTransport`, `run_once`, `run_forever` (platform relay worker; dispatcher claims/settles, delivery on a separate `platform_api` session with no tenant context; run via `scripts/run_platform_relay.py`) |
 | `dotmac_kernel.messaging.models` | `OutboxEvent`, `PlatformOutboxEvent`, `OutboxStatus` |
 | `dotmac_kernel.fingerprints` | `fingerprint_of` (canonical payload digest, no persistence or configured database required — import this rather than `idempotency` when you only need identity) |
@@ -276,33 +423,43 @@ Two rules travel with it:
 | `dotmac_kernel.middleware.security_headers` | `SecurityHeadersMiddleware`, `compose_content_security_policy` |
 | `dotmac_kernel.middleware.tenant` | `TenantResolverMiddleware` |
 | `dotmac_kernel.migrations` | `versions_dir` (the kernel base Alembic revisions, for a consuming assembly's `version_locations`) |
-| `dotmac_kernel.migrations.configuration` | `select_migration_database_url`, `set_alembic_database_url` — pure held-material selection with explicit fallback permission and percent escaping only at the Alembic ConfigParser write boundary |
+| `dotmac_kernel.migrations.configuration` | `select_migration_database_url`, `set_alembic_database_url` |
+| `dotmac_kernel.migrations.revisions` | `report_revisions`, `revision_dependencies`, `moved_dependencies` (an assembly's record of what each of its revisions waits for, and where a binding moved under one) |
+| `dotmac_kernel.migrations.start_check` | `run`, `start_refusal`, `starts_a_server`, `EXIT_WRONG_REVISIONS` (an image's entry point: a server starts only on a database at exactly its revisions) |
+| `dotmac_kernel.migrations.upgrade_check` | `Question`, `Finding`, `check`, `report`, `applied_revisions`, `refusal_marks`, `coverage_gaps`, `autocommit_revisions`, `lock_room`, `claim_upgrade`, `describe_error`, `failure`, `full_error`, `listing`, `other_logins`, `recorded_revisions`, `refusal`, `write_private` (ask before an upgrade whether a revision would refuse existing rows: read-only, every finding at once, a question that fails is a finding; needs psycopg 3) |
 | `dotmac_kernel.migrations.gate` | `run_gate`, `GateReport`, `RevisionRecord`, `scan_location`, `scan_revision_file`, `version_locations_from_ini`, `SCHEMA_QUALIFIED_OPS` (the composed migration gate — see "Database namespaces and migration lineage" below) |
 | `dotmac_kernel.migrations.identity_history` | `HistoricalAuditEventV1`, `HistoricalCredentialV1`, `HistoricalJsonbV1`, `HistoricalPersonRoleV1`, `HistoricalPersonV1`, `HistoricalRoleV1`, `HistoricalSessionV1`, `HistoricalTenantDomainV1`, `HistoricalTenantV1`, `IdentityHistoryCohortV1`, `IdentityHistoryCountsV1`, `IdentityHistoryImportOperationV1`, `IdentityHistoryImportReceiptV1`, `IdentityHistoryImportRefused`, `IdentityHistoryManifestV1`, `IdentityHistoryRelationsV1`, `IdentityHistoryRowsV1`, `IdentityHistorySourceV1`, `import_identity_history` — `HistoricalJsonbV1(raw_json: str)` carries source JSONB text through bound PostgreSQL validation/casting without Python numeric parsing; caller-owned PostgreSQL historical identity maintenance, without runtime provisioning or transaction control. Optional `assembly_versions`, `module_registry`, `module_versions` and `prerequisite_bindings` describe the whole trusted installed graph, including disabled stateful modules; explicit bindings must already match the caller Alembic environment, and the importer never installs them. Live exact revision ancestry covers the installed Kernel head without requiring unapplied source successors. Graph checks do not attest genuine replay. **Unpublished source enrollment; installed hosted qualification pending.** |
 | `dotmac_kernel.migrations.catalog` | `audit_snapshot`, `audit_live_schemas`, `audited_schemas`, `fetch_snapshot`, `catalog_queries`, `SchemaSnapshot`, `TableFacts`, `PolicyFacts`, `ForeignKeyFacts`, `TENANT_COLUMN`, `DEFAULT_APP_ROLE`, `DEFAULT_PLATFORM_ROLE`, `TABLE_PRIVILEGES` (the post-migration live-catalog contract, both planes — see the same section) |
-| `dotmac_kernel.migrations.verify` | `require_prerequisites`, `verify_tenant_scope_catalog`, `verify_module_database_roles`, `verify_party_person_catalog`, `verify_identity_admin`, `verify_outbox_typed_claim`, `require_runtime_prerequisites`, `require_runtime_prerequisites_at_heads`, `verify_tenant_audit_log`, `verify_idempotency_ledger`, `verify_outbox_relay`, `register_verifier`, `registered_verifiers`, `PrerequisiteNotSatisfiedError`, `PrerequisiteVerifierMissingError` (a requiring migration proves its prerequisites against the live catalog before any DDL — see "Logical migration prerequisites" below) |
-| `dotmac_kernel.prerequisites` | `PrerequisiteSpec`, `PrerequisiteBinding`, `TENANT_SCOPE_CATALOG_V1`, `MODULE_DATABASE_ROLES_V1`, `PARTY_PERSON_CATALOG_V1`, `TENANT_AUDIT_LOG_V1`, `IDEMPOTENCY_LEDGER_V1`, `OUTBOX_RELAY_V1`, `IDENTITY_ADMIN_V1`, `OUTBOX_TYPED_CLAIM_V1`, `KERNEL_PREREQUISITES`, `register_prerequisites`, `registered_prerequisites`, `prerequisite`, `validate_prerequisites`, `validate_prerequisite_name`, `validate_revision_reference`, `install_prerequisite_bindings`, `installed_bindings`, `binding_for`, `binding_map`, `resolve_depends_on`, `PrerequisiteError` + its subclasses (`InvalidPrerequisiteNameError`, `UnknownPrerequisiteError`, `DuplicatePrerequisiteError`, `UnboundPrerequisiteError`, `DuplicateBindingError`, `InvalidRevisionReferenceError`) (ADR-0006 D1 amendment — see "Logical migration prerequisites" below) |
+| `dotmac_kernel.migrations.verify` | `require_prerequisites`, `require_append_only_login`, `require_append_only_login_or_exit`, `AppendOnlyLoginError`, `verify_tenant_scope_catalog`, `verify_module_database_roles`, `verify_party_person_catalog`, `verify_identity_admin`, `verify_outbox_typed_claim`, `require_runtime_prerequisites`, `require_runtime_prerequisites_at_heads`, `verify_tenant_audit_log`, `verify_tenant_settings`, `verify_idempotency_ledger`, `verify_outbox_relay`, `register_verifier`, `registered_verifiers`, `PrerequisiteNotSatisfiedError`, `PrerequisiteVerifierMissingError` (a requiring migration proves its prerequisites against the live catalog before any DDL — see "Logical migration prerequisites" below) |
+| `dotmac_kernel.prerequisites` | `PrerequisiteSpec`, `PrerequisiteBinding`, `TENANT_SCOPE_CATALOG_V1`, `MODULE_DATABASE_ROLES_V1`, `PARTY_PERSON_CATALOG_V1`, `TENANT_AUDIT_LOG_V1`, `TENANT_SETTINGS_V1`, `IDEMPOTENCY_LEDGER_V1`, `OUTBOX_RELAY_V1`, `IDENTITY_ADMIN_V1`, `OUTBOX_TYPED_CLAIM_V1`, `KERNEL_PREREQUISITES`, `register_prerequisites`, `registered_prerequisites`, `prerequisite`, `validate_prerequisites`, `validate_prerequisite_name`, `validate_revision_reference`, `install_prerequisite_bindings`, `installed_bindings`, `binding_for`, `binding_map`, `resolve_depends_on`, `PrerequisiteError` + its subclasses (`InvalidPrerequisiteNameError`, `UnknownPrerequisiteError`, `DuplicatePrerequisiteError`, `UnboundPrerequisiteError`, `DuplicateBindingError`, `InvalidRevisionReferenceError`) (ADR-0006 D1 amendment — see "Logical migration prerequisites" below) |
 | `dotmac_kernel.models` | `Base`, `TimestampMixin`, `uuid_pk`, `Tenant`, `TenantDomain`, `Party`, `PartyType`, `PartyPerson`, `PartyOrganization`, `Role`, `PartyRole`, `AuthSession`, `UserCredential` |
 | `dotmac_kernel.models_platform` | `PlatformAdmin`, `PlatformSession`, `PlatformAuditEvent` |
 | `dotmac_kernel.modules` | `ModuleManifest`, `ModuleRegistry`, `ModuleInventoryEntry`, `AnyManifest`, `KERNEL_MODULE_CONTRACT_VERSION`, `SUPPORTED_MODULE_CONTRACT_VERSIONS`, `UNVERSIONED`, `ModuleRegistryError` + its subclasses (`DuplicateModuleError`, `ModuleContractVersionError`, `MissingModuleDependencyError`, `ModuleDependencyCycleError`), `UnknownModuleError` (module manifest + registry; also top-level — see "Module manifest and registry" below) |
-| `dotmac_kernel.jobs` | `JobSpec`, `JobSpecError`, `validate_cron`, `resolve_job_handler`, `handler_package`, `JOB_CONCURRENCY_SINGLE`, `MIN_INTERVAL_SECONDS`, `MAX_ATTEMPTS_CEILING` (background-job declaration carried by `ModuleManifest.jobs`, contract 2 only; declaration and boot validation only, the runner lives in `dotmac-durable-timers`; also top-level `JobSpec`, `JobSpecError`) |
+| `dotmac_kernel.jobs` | `JobSpec`, `JobOutcome`, `TaskSpec`, `Backoff`, `JobSpecError`, `validate_cron`, `validate_lane`, `resolve_task_handler`, `DEFAULT_LANE`, `TASK_MODES`, `resolve_job_handler`, `handler_package`, `JOB_CONCURRENCY_SINGLE`, `MIN_INTERVAL_SECONDS`, `MAX_ATTEMPTS_CEILING` (background-job declaration carried by `ModuleManifest.jobs`, contract 2 only; declaration and boot validation only, the runner lives in `dotmac-durable-timers`; also top-level `JobSpec`, `JobSpecError`) |
 | `dotmac_kernel.surface_selection` | `SurfaceSelection`, `SurfaceSelectionError`, `SELECT_ALL`, `LEGACY_SURFACE` (`ProductAssemblySpec.surface_selection`: which module API routers (per module), web surfaces (per surface) and contract-1 `web_routers` (surface code `legacy`) an assembly serves; fail-closed when set, `None` keeps the pre-selection compatibility mode and becomes fatal in production before the Wave 0 release is tagged; routes added inside a selected module/surface are caught by the assembly's route-inventory snapshot test; named router sets are a known later item; also top-level) |
 | `dotmac_kernel.money` | `Money`, `Currency`, `currency`, `ExchangeRate`, `MoneyError`, `CurrencyMismatchError`, `Amountable`, `DEFAULT_ROUNDING` (exact money + FX value objects; also top-level) |
 | `dotmac_kernel.namespaces` | `MigrationOwner`, `NamespaceRegistry`, `MIGRATION_OWNER_LEDGER`, `KERNEL_MIGRATION_OWNER`, `ASSEMBLY_MIGRATION_OWNER`, `HOST_MIGRATION_OWNERS`, `MEDIA_OBSERVATIONS_MIGRATION_OWNER`, `HOST_SCHEMA`, `MODULE_SCHEMA_PREFIX`, `RESERVED_SCHEMAS`, `MAX_REVISION_ID_LENGTH`, `MAX_IDENTIFIER_LENGTH`, `MAX_MIGRATION_PREFIX_LENGTH`, `REVISION_SEQUENCE_DIGITS`, `module_schema`, `qualified`, `schema_table_args`, `revision_id`, `revision_id_pattern`, `validate_schema`, `validate_short_code`, `validate_migration_prefix`, `validate_branch_label`, `NamespaceError` + its subclasses (`InvalidSchemaError`, `InvalidMigrationPrefixError`, `InvalidRevisionIdError`, `DuplicateSchemaError`, `DuplicateMigrationPrefixError`, `DuplicateBranchLabelError`, `DuplicateTableOwnerError`, `UnallocatedNamespaceError`, `NamespaceAllocationError`, `HostSchemaClaimError`), `MIGRATION_OWNER_LEDGER_DIGEST`, `MIGRATION_OWNER_LEDGER_DIGEST_DOMAIN`, `LedgerDigestError`, `migration_owner_ledger_digest`, `verify_migration_owner_ledger_digest`, `encode_migration_owner`, `encode_migration_owner_ledger` (ADR-0006 D1; most also top-level — see "Database namespaces and migration lineage" below) |
 | `dotmac_kernel.profiles` | `DeploymentProfileSpec`, `DeploymentProfileRegistry`, `ProfileValidationReport`, `DuplicateProfileError`, `UnknownProfileError` (WS1 deployment-profile registry; also top-level) |
 | `dotmac_kernel.permissions` | `PermissionSpec`, `PermissionCatalogue`, `DuplicatePermissionError`, `UndeclaredPermissionError`, `install_permissions`, `active_permissions` (permission catalogue; also top-level — see "Manifest declaration catalogues" below) |
 | `dotmac_kernel.permission_provisioning` | `PERMISSION_PLAN_SCHEMA_VERSION`, `PermissionDefinition`, `RoleDefinition`, `RoleGrant`, `RoleGrantProfile`, `PermissionState`, `PermissionPlan`, `PermissionPlanDiff`, `PermissionPlanConflict`, `PermissionPlanError` (pure additive provisioning plan; also top-level) |
+| `dotmac_kernel.signed_in` | `SignedInPerson`, `PersonSource`, `identify_person`, `person_source`, `sign_in_url`, `ask_before_session`, `READ_METHODS`, `HEADER_AUTHENTICATED_ATTR`, `SIGNED_IN_GUARD_ATTR` (an app's own sign-in behind the kernel guards: `ProductAssemblySpec.person_source`. Empty keeps the kernel's sign-in) |
+| `dotmac_kernel.attach` | `attach_modules`, `is_attached_path`, `DEFAULT_PREFIX`, `DEFAULT_CSRF_COOKIE` (module screens mounted under one prefix in an app that builds its own FastAPI) |
+| `dotmac_kernel.host_app` | `host_request`, `module_links`, `HOST_SCOPE_KEY`, `MODULES_ATTR` (what an app with attached modules needs from them) |
 | `dotmac_kernel.facet_principal` | `FacetPrincipal`, `FacetPrincipalError`, `FacetPrincipalUnavailableError`, `FacetPrincipalPlaneMismatchError`, `facet_principal`, `require_facet_principal` (the principal a browser facet ALREADY authenticated, projected for module-owned surfaces; a projection, never an authenticator — it reads request-scoped state only, refuses an absent principal, and refuses one from a different `BrowserSecurityPlane`. `record_facet_principal` is kernel-internal composition, not an extension point) |
 | `dotmac_kernel.planes` | `ModulePlane`, `ModulePlaneSelection`, `ModulePlaneSelectionError`, `install_module_plane_selections`, `installed_module_plane_selections`, `selected_module_planes`, `supported_plane_sets`, `validate_module_plane_selections` (explicit per-module persistence-plane composition; ADR-0028) |
 | `dotmac_kernel.platform_auth` | `require_platform_admin`, `require_platform_web_auth`, `platform_auth_router`, `PLATFORM_AUDIENCE`, `PLATFORM_COOKIE`, `PLATFORM_LOGIN_PATH`, `PLATFORM_COOKIE_AUTHENTICATION` |
 | `dotmac_kernel.product_manifest` | `PRODUCT_MANIFEST_SCHEMA`, `ProductManifestSnapshot`, `ProductManifestError`, `ProductManifestDigestMismatchError` (canonical release-bound product/capability document; also top-level) |
 | `dotmac_kernel.product_database_catalog` | `PRODUCT_DATABASE_CATALOG_SCHEMA`, typed owner/plane/relation/column/type declarations, `ModuleDatabaseCatalogContributionV1`, `HostDatabaseCatalogFragmentV1`, `ProductDatabaseCatalogSnapshot`, and its strict parser/errors (canonical release-bound database structure; also top-level) |
 | `dotmac_kernel.database_catalog_comparator` | typed PostgreSQL tables/columns observation, pure module/product comparison, digest-bound verification, and its stable observation/comparator IDs (also top-level) |
+| `dotmac_kernel.monitoring.errors` | `SENDER_GROUP`, `install_error_reports`, `scrub_event`, `uninstall_error_reports` |
+| `dotmac_kernel.monitoring.outbound` | `enable_outbound_metrics`, `outbound_call`, `record_outbound_call` |
+| `dotmac_kernel.monitoring.tracing` | `flush`, `install_tracing`, `uninstall_tracing` |
 | `dotmac_kernel.providers` | re-exports the provisioning surface (see below) |
 | `dotmac_kernel.providers.provisioning` | `ProvisioningProvider`, `ProvisioningRequest`, `ProvisioningStep`, `PlanResult`, `ApplyResult`, `ObserveResult`, `ProvisioningStatus`, `StepStatus`, `ProvisioningError`, `ProvisioningRetryableError`, `ProvisioningTerminalError`, `ProvisioningPlanError`, `ProvisioningApplyError`, `ProvisioningCancelled` |
 | `dotmac_kernel.query` | `apply_pagination`, `escape_like`, `pagination_context` |
 | `dotmac_kernel.semantic_encoding` | `encode`, `encode_fields`, `encode_ordered`, `encode_unordered`, `digest_of`, `ABSENT`, `CANONICAL_ALGORITHM`, `CanonicalEncodingError`, `canonical_decimal`, `canonical_instant` (the length-prefixed, self-describing encoding every `cv1:` digest is taken over. `encode_ordered` accepts VALUES and therefore frames a `bytes` value with the same `x` tag as `encode`; already-encoded frame composition is kernel-internal. The ENCODING is the contract: a change to produced bytes changes every digest computed from them, so it moves only with a called-out break) |
 | `dotmac_kernel.security` | `hash_password`, `verify_password`, `password_needs_rehash`, `hash_token`, `issue_access_token`, `decode_access_token` |
+| `dotmac_kernel.status_vocabulary` | `StatusVocabularySpec`, `StatusState`, `StatusVocabularyRegistry`, `StatusPresentation`, `STATUS_TONES`, `UNKNOWN`, `UNKNOWN_CODE`, `StatusVocabularyError`, `DuplicateStatusVocabularyError`, `UndeclaredStatusVocabularyError`, `UndeclaredStatusError`, `StatusVocabulariesNotInstalledError` (status vocabulary registry; see "Manifest declaration catalogues" below) |
 | `dotmac_kernel.setting_domains` | `SettingDomainRegistry`, `SettingDomainsNotInstalledError`, `DuplicateSettingDomainError`, `UndeclaredSettingDomainError`, `install_setting_domains`, `active_setting_domains` |
 | `dotmac_kernel.settings_models` | `SettingDomain`, `SettingValueType`, `DomainSetting`, `KERNEL_SETTING_DOMAINS` |
 | `dotmac_kernel.settings_resolver` | `SettingSpec`, `register_specs`, `resolve`, `resolve_strict`, `resolve_value`, `StrictSettingResolutionError`, `StrictSettingResolutionReason` |
@@ -318,7 +475,9 @@ Two rules travel with it:
 | `dotmac_kernel.testing.route_inventory` | `route_inventory` (sorted `(method, path, name)` of every mounted route, for an assembly's committed snapshot test) |
 | `dotmac_kernel.testing.surface_conformance` | `assert_surface_conformance`, `check_surface_conformance`, `ConformanceReport`, `SurfaceConformanceError`, `DEFAULT_PREFIXES` (boots a module's surfaces under `/admin` and `/` facets; kernel permission/machine-scope guard on every route matched by function identity, CSRF on mutations, named-route navigation, no absolute template URLs, template namespace isolation; `public_routes=` for declared entry routes) |
 | `dotmac_kernel.web_deps` | `require_web_party`, `require_web_auth`, `require_web_permission`, `TENANT_COOKIE_AUTHENTICATION`, `TenantCookieAuthenticationProvider`, `is_secure_request`, `safe_next_url`, `WebAuthRedirect` |
-| `dotmac_kernel.web_surfaces` | The interactive-browser composition contract: `WebFacetMount`, `WebSurfaceContribution`, `WebSurfaceRegistry`, `AuthenticationProfileBinding`, `BrowserAuthenticationProvider`, `BrowserCredentialTransport`, `BrowserSecurityPlane`, `BrowserSessionPolicy`, `InlineScriptHashV1`, `BrowserDocumentPolicyV1`, browser-capability, template/static namespace, navigation, route-reference and request `SurfaceContext` types, their validation errors, plus `qualified_route_name`, `surface_route_name` and `surface_path` |
+| `dotmac_kernel.web_surfaces` | The interactive-browser composition contract: `WebFacetMount`, `WebSurfaceContribution`, `WebSurfaceRegistry`, `AuthenticationProfileBinding`, `BrowserAuthenticationProvider`, `BrowserCredentialTransport`, `BrowserSecurityPlane`, `BrowserSessionPolicy`, `InlineScriptHashV1`, `BrowserDocumentPolicyV1`, browser-capability, template/static namespace, navigation, route-reference, declared-page (`WebPage`, `ResolvedWebPage`) and request `SurfaceContext` types, their validation errors, plus `qualified_route_name`, `surface_route_name` and `surface_path` |
+| `dotmac_kernel.choice_says` | `ChoiceSays`, `declared_for`, `sentences` (the sentence a module declares for a choice on a page) |
+| `dotmac_kernel.declared_names` | `COLUMN`, `DATA`, `ENTRY`, `EVENT`, `FILES`, `KINDS`, `RECORD`, `RIGHT`, `SIGNAL`, `TABLE`, `Names`, `install_names`, `is_kind`, `wrong_names` (the names a module declares, and the check that each exists) |
 
 ### Module manifest and registry (`dotmac_kernel.modules`)
 
@@ -329,7 +488,10 @@ it never grants entitlement and it never deploys anything.
 
 - **`ModuleManifest`** (frozen) — `code`, `version`, `contract_version`,
   `dependencies`, `api_routers`, `web_surfaces`, `capabilities`,
-  `permissions`, `audit_actions`, `outbox_event_types`, `feature_flags`, `setting_domains`,
+  `permissions`, `audit_actions`, `outbox_event_types`, `status_vocabularies`, `claimed_event_types`
+  (those of its event types its own consumer claims), `claimed_event_prefixes`
+  (whole families it claims, under its own code), `tasks`, `extension_points`,
+  `contributions`, `event_handlers`, `feature_flags`, `setting_domains`,
   `short_code`, `migration_prefix`,
   `migration_branch`, `tables`, `platform_tables`, `core`, `enabled_by_default`,
   `seed`. `code`
@@ -831,6 +993,32 @@ change authorization behavior by itself.
   Timer mechanics therefore remain provider-neutral while the consuming
   module remains the sole owner of whether an event type exists.
 
+#### Route page declarations and status vocabularies (unreleased)
+
+- `WebSurfaceContribution.pages` declares `WebPage(route_name, title)` for a
+  surface's GET routes. A `WebNavItem` with `label=None` derives its label from
+  the page, and a nav item may not carry its own label for a route that has a
+  page (one name, declared once). Registration refuses a page naming a missing
+  or non-GET route, two pages for one route, a label-less nav item with no page,
+  and two pages in one facet with the same title or message id. The runtime
+  sets `SurfaceContext.page` from the matched route and `render()` injects it as
+  `page_title`; a route that also passes `page_title` for a declared page is
+  refused with `ValueError`. Breadcrumb parents and icons are not yet declared.
+- `ModuleManifest.status_vocabularies` declares `StatusVocabularySpec` (states
+  with a label and one of five tones, plus an optional `absent` state). The
+  tone set is closed (`STATUS_TONES`, backed by the `--dmui-status-*` tokens)
+  and is not a declaration registry. `create_app` builds the registry on
+  `app.state.status_vocabulary_registry`; the `status_of(vocabulary, value)`
+  template global resolves a stored value. An undeclared value raises
+  `UndeclaredStatusError`, a non-`str` value (a plain `Enum`) raises
+  `TypeError`, `None` maps to the vocabulary's `absent` state when it declares
+  one and otherwise to the kernel-owned neutral `unknown` state, and the stored
+  string `"unknown"` always maps to that same `unknown` state, which no module
+  may redeclare.
+- `check_surface_conformance(..., template_dirs=...)` accepts extra template
+  roots (for example `dotmac_ui.template_dir()`) so a surface template may
+  reference a component namespace the assembly composes.
+
 #### Audit actor and time contract
 
 The tenant audit actor is the canonical `(actor_type, actor_id)` pair.
@@ -949,10 +1137,11 @@ claim to add headers after a response has started.
 
 Authentication and admission decisions must be complete before the provider
 returns or yields its principal. Cleanup failures after response start cannot
-retract already-sent headers and must not produce another response start. This
-contract does not assert that all request-scope commits or cleanup completed
-before delivery. The hosted compatibility lane captures actual ASGI messages
-on the installed target pair; mocked version refusals are separate unit tests.
+retract already-sent headers and must not produce another response start. Kernel
+request sessions commit before the response starts on supported FastAPI versions
+(see "Request sessions"); other request-scoped cleanup may still run later. The
+hosted compatibility lane captures actual ASGI messages on the installed target
+pair; mocked version refusals are separate unit tests.
 
 The disjoint hosted `console-document-policy` job runs the actual-framework
 suite in `tests/compatibility`; ordinary unit tests cover metadata refusal and
@@ -1201,6 +1390,70 @@ Transaction-authority contract: `process_once` / `process_once_platform` /
 `enqueue_event` RECEIVE a `Session` and only `add`/`flush` — they never construct
 a session or `commit`/`rollback`; the request (or a `platform_session`) boundary
 owns that.
+
+#### Known gap: no retry limit on the unfiltered and platform claims
+
+Only `claim_outbox_batch_by_type` charges an attempt when it takes over an
+expired lease (kernel 0038). `claim_outbox_batch` and
+`claim_platform_outbox_batch` do not, so an event that kills its worker there is
+delivered again without limit. They are left unchanged on purpose: their callers
+lease whole batches, and charging a reclaim would also charge rows that were
+leased but never started.
+
+| Claim | Still used by |
+|---|---|
+| `claim_outbox_batch` | `messaging.worker.run_once` / `run_forever` (including `delivery_relay.DispatchRelayTransport` when run alone); an application's own relay that calls the function directly |
+| `claim_platform_outbox_batch` | `messaging.platform_worker` (`scripts/run_platform_relay.py`); an application's own platform relay |
+
+#### What `relay_process` needs from an application
+
+- **Database.** The kernel migration chain, through `0038_outbox_relay_process`.
+  The process refuses to start until the typed claim charges a reclaimed lease,
+  the dispatcher may execute it and `app_user` can read `public.tenants`.
+- **Assembly.** `--assembly` needs a `ProductAssemblySpec` that `create_app`
+  accepts, with `api_documentation` (and a `surface_selection` under
+  `ENVIRONMENT=production`), and at least one handler: a module's
+  `event_handlers` or an `EventHandlerRegistry` in its providers.
+- **Claimed types.** A module that consumes one of its event types with its own
+  claimer declares it in `ModuleManifest.claimed_event_types` (or a family in
+  `claimed_event_prefixes`); a handler for
+  that type is refused at start, and it is not counted as parked. Two modules
+  cannot declare one event type.
+- **One claimer.** Never run it beside a relay that uses the unfiltered claim:
+  that one would lease this relay's events.
+
+`DATABASE_URL` must be an `app_user`-like login, never the application's own:
+the process refuses a login that owns a table or schema, directly or through
+membership, or is a member of `app_admin` or `outbox_dispatcher`.
+
+#### Residuals at the attempt limit
+
+- A handler with `manages_transaction=True` may see `dead_letter` after it has
+  committed, or while it is in a second transaction. It must check its own state.
+- The durable-timers runner uses the relay default of 8 attempts and records no
+  completion. A job may declare up to 100 attempts, but 8 expired leases on one
+  event dead-letter it without looking; a completed job then gets a false audit
+  row and alert, with its next generation already armed.
+
+#### Platform events are not delivered by `relay_process`
+
+`relay_process` delivers the tenant outbox only. Platform delivery would need:
+
+- a type-filtered platform claim that charges a reclaimed lease, and a count of
+  unhandled platform events, both `SECURITY DEFINER`, each with a new EXECUTE
+  grant to `platform_outbox_dispatcher` (a policy change);
+- handlers without a tenant, run on a `platform_api` session, with completion
+  recorded by `execute_once_platform` and purged from the platform ledger;
+- a platform handler registry, and the same attempt limit in
+  `messaging.platform_worker`.
+
+Emitters of platform events that therefore have no handler-registry delivery:
+approvals (including its database withdrawal trigger), billing and collections
+(platform plane), commercial-agreements, deployment-control, licensing,
+durable-timers (platform plane) and the kernel's platform-scope
+`settings.changed`. An application that needs them supplies its own transport to
+`platform_worker`. `scripts/run_platform_relay.py` still uses
+`LoggingPlatformTransport`: it marks events `sent` without any effect.
 
 ### At-most-once execution (ADR-0014)
 
@@ -1537,6 +1790,18 @@ Providers declare what they honour: `message_features` (`FEATURE_HTML`,
 malformed declaration (`None`, a bare string) is also a `DeliveryError`. The
 attachment resolver rules (K-8) are in the module docstring.
 
+### `TENANCY=single` refuses an unreadable database (unreleased)
+
+`resolve_single_tenant` and the app factory refuse when the tenant table cannot
+be read, and the factory no longer starts unchecked: a process that started
+without the binding would stay unbound for its whole life. In production the
+startup fails and the server process exits non-zero, so a restart policy
+retries it; elsewhere it is a warning.
+
+Affected on upgrade: Academy (`dotmac_academy_app`). During a database outage a
+starting web process now exits and waits for a restart instead of serving, and
+the fake tenants in its `tests/test_tenancy_binding.py` need an `id`.
+
 ## Internal modules and names (do not import)
 
 - `dotmac_kernel._transactions` — private implementation behind the public
@@ -1558,7 +1823,7 @@ attachment resolver rules (K-8) are in the module docstring.
 
 ## Dependency floors — and what they do and do not promise
 
-The kernel declares `fastapi>=0.111,<0.141`, `pydantic>=2.7.4,<3.0`,
+The kernel declares `fastapi>=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*`, `pydantic>=2.7.4,<3.0`,
 `pydantic-settings>=2.2,<3.0`, `python>=3.11,<3.14`, and (optional, via the
 `licensing` extra) `cryptography>=42` — every Ed25519 API the kernel uses
 predates 42, and the floor probe SIGNS AND VERIFIES a licence and a revocation
@@ -2091,6 +2356,12 @@ sessions refuses unless the declaration chooses `unseen_sessions="horizon_only"`
 `stamping_trigger_ddl`, verify with `stamping_trigger_installed`). `import_record`
 takes an advisory lock per (tenant, scope, reference), stores only a flat id
 map, and accepts an optional `current_version` callback.
+
+Amended 2026-12-24 (migration `0053_settle_save_mark`): on PostgreSQL the
+horizon is capped at the oldest unfinished save of a stamped row, by any login,
+read through `public.dotmac_oldest_unfinished_save()`. `unseen_sessions` now
+only applies off PostgreSQL. A table whose stamping trigger does not mark its
+saves is refused.
 
 ## Audit coordinate canary — 2026-11-09, source only
 

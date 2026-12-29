@@ -44,6 +44,7 @@ from typing import Any
 from uuid import UUID
 
 from dotmac_integration.models import CapabilityBinding, ConnectorInstallation
+from dotmac_integration.planes import Binding, Installation
 
 __all__ = [
     "AmbiguousBindingError",
@@ -65,7 +66,7 @@ class AmbiguousBindingError(SelectionError):
     """Several bindings are enabled and none is the declared default."""
 
 
-def _usable(binding: CapabilityBinding, installation: ConnectorInstallation) -> bool:
+def _usable(binding: Binding, installation: Installation) -> bool:
     return binding.state == "enabled" and installation.state == "enabled"
 
 

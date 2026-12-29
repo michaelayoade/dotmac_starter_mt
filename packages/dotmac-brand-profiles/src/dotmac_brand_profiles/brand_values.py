@@ -52,12 +52,13 @@ caller for every affected value, and the cutover has to look at it.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import Final
 
-from dotmac_ui import SEMANTIC_INTENTS, BrandOverride
+from dotmac_ui import SEMANTIC_INTENTS, BrandOverride, render_brand_css
 
 #: Our column name for each `BrandOverride` field. The invariant that its values
 #: equal `BrandOverride`'s fields is asserted in the architecture tests — see the
@@ -67,6 +68,16 @@ BRAND_OVERRIDE_INPUTS: Final[Mapping[str, str]] = {
     "primary_hex": "primary",
     "accent_hex": "accent",
 }
+
+
+#: The ONLY colour shape stored and served. `dotmac-ui` also parses `#rgb`, but
+#: the kernel's brand identity accepts `#RRGGBB` alone, so a short form that got
+#: through here would later break every page that reads the brand.
+HEX_COLOUR: Final = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+def is_hex_colour(value: object) -> bool:
+    return isinstance(value, str) and HEX_COLOUR.fullmatch(value) is not None
 
 
 def brand_override_fields() -> frozenset[str]:
@@ -222,6 +233,9 @@ def validate_brand_values(values: Mapping[str, str | None]) -> None:
     """
     primary = values.get("primary_hex")
     accent = values.get("accent_hex")
+    for given in (primary, accent):
+        if given is not None and not is_hex_colour(given):
+            raise ValueError("a brand colour must be written #RRGGBB")
     if primary is None:
         # An uncoloured profile is legitimate — the deployment falls back to
         # dotmac-ui's own tokens. There is nothing to validate.
@@ -238,12 +252,37 @@ def validate_brand_values(values: Mapping[str, str | None]) -> None:
     BrandOverride(primary=str(primary), accent=str(accent) if accent else None)
 
 
+@dataclass(frozen=True, slots=True)
+class StylesheetProjection:
+    """The brand stylesheet and whether text stays readable on it."""
+
+    css: str
+    readable: bool
+
+
+def project_stylesheet(primary: str, accent: str | None = None) -> StylesheetProjection:
+    """Turn two CHECKED colours into the brand stylesheet, through `dotmac-ui`.
+
+    The one place this package builds a `BrandOverride` for output. Per the later
+    decision that Brand Profiles serves the colour stylesheet for every app, the
+    assembly no longer repeats these lines; the rule that no tenant CSS text
+    exists is unchanged: only `dotmac_ui` produces CSS, from two parsed colours.
+    Raises `ValueError` for anything `dotmac-ui` refuses.
+    """
+    made = render_brand_css(BrandOverride(primary=primary, accent=accent or None))
+    return StylesheetProjection(css=made.css, readable=not made.warnings)
+
+
 __all__ = [
     "BRAND_OVERRIDE_INPUTS",
+    "HEX_COLOUR",
     "BrandValueTranslation",
     "Disposition",
+    "StylesheetProjection",
     "UnsupportedBrandValue",
     "brand_override_fields",
+    "is_hex_colour",
+    "project_stylesheet",
     "translate_legacy_brand_values",
     "validate_brand_values",
 ]

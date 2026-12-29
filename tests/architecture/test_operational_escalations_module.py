@@ -30,6 +30,9 @@ def test_manifest_and_tenant_plane_are_exact() -> None:
         "escalation_policies",
         "escalation_policy_versions",
         "escalation_instances",
+        "escalation_participants",
+        "escalation_rooms",
+        "escalation_severities",
     )
     assert module.platform_tables == ()
     for name in module.tables:
@@ -58,7 +61,19 @@ def test_an_instance_binds_a_version_rather_than_a_policy() -> None:
     against the terms it was raised under after the policy moves on."""
     instance = models.metadata_table("escalation_instances")
     assert "policy_version_id" in instance.c
-    assert "policy_id" not in instance.c
+    # oe_0002 adds the policy only so "one live escalation per policy, subject
+    # and trigger" can be a database rule. The version stays required, and the
+    # policy can only be the policy OF that version (composite key below).
+    assert instance.c.policy_version_id.nullable is False
+    assert instance.c.policy_id.nullable is True
+    keys = [
+        (tuple(c.name for c in fk.columns), fk.referred_table.name)
+        for fk in instance.foreign_key_constraints
+    ]
+    assert (
+        ("tenant_id", "policy_id", "policy_version_id"),
+        "escalation_policy_versions",
+    ) in keys
     assert "level" in instance.c
 
 
@@ -114,9 +129,19 @@ def test_service_is_flush_only_and_sibling_independent() -> None:
 
 def test_root_migration_is_a_forced_rls_lineage_and_passes_the_gate() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
-    for table in module.tables:
+    first_tables = [t for t in module.tables if t in source]
+    assert len(first_tables) == 3
+    for table in first_tables:
         assert f'op.create_table(\n        "{table}"' in source
     assert "for table in _TENANT_TABLES:" in source
+    later = (MIGRATION.parent / "oe_0002_event_surface.py").read_text(encoding="utf-8")
+    for table in (
+        "escalation_participants",
+        "escalation_rooms",
+        "escalation_severities",
+    ):
+        assert f'op.create_table(\n        "{table}"' in later
+    assert "FORCE ROW LEVEL SECURITY" in later and "_tenant_isolation" in later
     assert "ALTER TABLE mod_escalations.{table} ENABLE ROW LEVEL SECURITY" in source
     assert "ALTER TABLE mod_escalations.{table} FORCE ROW LEVEL SECURITY" in source
     assert "CREATE POLICY {table}_tenant_isolation ON mod_escalations.{table}" in source

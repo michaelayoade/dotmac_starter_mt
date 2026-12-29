@@ -1,0 +1,75 @@
+{% from "dotmac_ui/components/list_empty.html" import list_empty_row %}
+{# data_table(columns, rows, query=none, base_url="", label="", empty_title="No records", row_ids=none, selection=none, layout="auto", words=none, failed=false, filtered=false, empty_message="", create_label="", create_url="", clear_url="", retry_url="")
+   With no rows the table says which kind of nothing: failed (offers retry_url), no match (filtered; offers clear_url) or empty (empty_title, empty_message, optional create link). A failure is never drawn as an empty list.
+   Sortable headings draw a mark (arrow for the active direction). selection: dotmac_ui.tables.SelectionView with row_ids (one id per row)
+   adds a fixed first column of tick boxes owned by the form selection.form_id. layout: "auto" (cards on a phone), "cards" or "table".
+   columns: mappings {key, label, sortable, align, priority}; align "end" right-aligns. priority 1 (default) always stays; 2 gives way on a narrow table and 3 gives way first (by the table's own width, so a narrow window or a closed-up menu shows fewer columns). rows: any sequence.
+   A {% call(row) %} body draws the <td> cells of one row. With a query and base_url,
+   sortable headings are links that reset to page 1. #}
+{% macro data_table(columns, rows, query=none, base_url="", label="", empty_title="No records", row_ids=none, selection=none, layout="auto", words=none, failed=false, filtered=false, empty_message="", create_label="", create_url="", clear_url="", retry_url="") -%}
+{%- set w = words or {} -%}
+{%- set span = (columns | length) + (1 if selection else 0) -%}
+<div class="dmui-table-wrap{% if layout == 'cards' %} dmui-table-wrap--cards{% elif layout == 'table' %} dmui-table-wrap--rows{% endif %}">
+<table class="dmui-table"{% if label %} aria-label="{{ label }}"{% endif %}>
+<colgroup>
+{%- if selection %}<col>{% endif %}
+{%- for col in columns %}<col{% if col.priority is defined and col.priority and col.priority > 1 %} data-priority="{{ col.priority if col.priority < 4 else 3 }}"{% endif %}>{% endfor %}
+</colgroup>
+<thead class="dmui-table__head"><tr>
+{%- if selection %}
+<th scope="col" class="dmui-table__heading dmui-table__select"><input class="dmui-table__box" type="checkbox" form="{{ selection.form_id }}" data-select-page aria-label="{{ w.get('list.select_page', 'Select all rows on this page') }}"{% if selection.mode != 'none' %} checked{% endif %}></th>
+{%- endif %}
+{%- for col in columns %}
+{%- set active = query is not none and query.sort_by == col.key %}
+<th scope="col" class="dmui-table__heading{% if col.align is defined and col.align == 'end' %} dmui-table__cell--end{% endif %}"{% if active %} aria-sort="{{ 'ascending' if query.sort_dir == 'asc' else 'descending' }}"{% endif %}>
+{%- if col.sortable is defined and col.sortable and query is not none %}
+{%- set next_dir = "desc" if (active and query.sort_dir == "asc") else "asc" %}
+<a class="dmui-table__sort{% if active %} dmui-table__sort--active{% endif %}" href="{{ query.url(base_url, sort_by=col.key, sort_dir=next_dir) }}">{{ col.label }}<span class="dmui-table__mark" data-mark="{{ query.sort_dir if active else 'none' }}" aria-hidden="true"></span></a>
+{%- else %}{{ col.label }}{% endif -%}
+</th>
+{%- endfor %}
+</tr></thead>
+<tbody>
+{%- for row in rows %}
+<tr class="dmui-table__row">
+{%- if selection and row_ids is not none %}
+<td class="dmui-table__cell dmui-table__select"><input class="dmui-table__box" type="checkbox" name="{{ selection.name }}" value="{{ row_ids[loop.index0] }}" form="{{ selection.form_id }}" data-select-row aria-label="{{ w.get('list.select_row', 'Select row') }}"{% if selection.checked(row_ids[loop.index0]) %} checked{% endif %}></td>
+{%- endif %}
+{{ caller(row) }}</tr>
+{%- else %}
+{{ list_empty_row(span, {"no_match_title": w.get('list.no_match_title', 'No matches'), "no_match_message": w.get('list.no_match_message', 'Nothing fits the filters in use.'), "failed_title": w.get('list.failed_title', 'The list could not be loaded'), "failed_message": w.get('list.failed_message', 'The records are still there; this view could not read them.'), "clear_filters": w.get('list.clear_filters', 'Clear filters'), "retry": w.get('list.retry', 'Retry')}, failed, filtered, empty_title, empty_message, create_label, create_url, clear_url, retry_url) }}
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endmacro %}
+{# selection_banner(selection, page_count, words=none): says how many rows are selected and offers "select all N matching"
+   or "clear" as plain links. Draws nothing when nothing is selected. #}
+{% macro selection_banner(selection, page_count=0, words=none) -%}
+{%- set w = words or {} -%}
+{%- if selection and selection.mode != 'none' %}
+<p class="dmui-selection-banner" role="status" data-selection-banner>
+{%- if selection.mode == 'all' -%}
+{{ w.get('list.all_selected', 'All {count} matching selected') | replace('{count}', selection.total) }}
+{%- else -%}
+{{ w.get('list.page_selected', '{count} on this page selected') | replace('{count}', page_count) }}
+{%- if selection.all_href and selection.total > page_count %} <a class="dmui-selection-banner__link" href="{{ selection.all_href }}">{{ w.get('list.select_all_matching', 'Select all {count} matching') | replace('{count}', selection.total) }}</a>{% endif %}
+{%- endif %}
+{%- if selection.clear_href %} <a class="dmui-selection-banner__link" href="{{ selection.clear_href }}">{{ w.get('list.clear_selection', 'Clear selection') }}</a>{% endif %}
+</p>
+{%- endif %}
+{%- endmacro %}
+{# data_cell(kind="", label="") with a {% call %} body: one <td>. kind "nowrap" keeps a number or date on one line, "title" is the
+   first line of a stacked row on a phone, "end" right-aligns a figure; anything else is a plain cell.
+   label: the column's heading, drawn before the value where rows are cards and the headings are gone. #}
+{% macro data_cell(kind="", label="") -%}
+{%- if kind == "nowrap" -%}
+<td class="dmui-table__cell dmui-table__cell--nowrap"{% if label %} data-label="{{ label }}"{% endif %}>{% if caller is defined %}{{ caller() }}{% endif %}</td>
+{%- elif kind == "title" -%}
+<td class="dmui-table__cell dmui-table__cell--title"{% if label %} data-label="{{ label }}"{% endif %}>{% if caller is defined %}{{ caller() }}{% endif %}</td>
+{%- elif kind == "end" -%}
+<td class="dmui-table__cell dmui-table__cell--end dmui-table__cell--nowrap"{% if label %} data-label="{{ label }}"{% endif %}>{% if caller is defined %}{{ caller() }}{% endif %}</td>
+{%- else -%}
+<td class="dmui-table__cell"{% if label %} data-label="{{ label }}"{% endif %}>{% if caller is defined %}{{ caller() }}{% endif %}</td>
+{%- endif -%}
+{%- endmacro %}

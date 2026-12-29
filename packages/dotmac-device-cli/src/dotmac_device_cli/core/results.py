@@ -24,6 +24,7 @@ class Reason(str, Enum):
     INSUFFICIENT_PRIVILEGE = "insufficient_privilege"
     BOARD_TYPE_ERROR = "board_type_error"
     TRUNCATED = "truncated"
+    OUTPUT_TOO_LARGE = "output_too_large"
     ROWS_UNPARSED = "rows_unparsed"
     UNRECOGNIZED_RESPONSE = "unrecognized_response"
     UNSUPPORTED_ON_PROFILE = "unsupported_on_profile"

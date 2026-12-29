@@ -103,10 +103,17 @@ curl -fsS -X POST http://localhost:8000/platform/tenants \
 
 ## 6. Sign in as the owner and create a person
 
+The owner is an administrator, so signs in with two steps. Add the second step
+first: open `http://acme.localhost:8000/admin/login`, sign in with
+`admin@acme.example` and the password from step 5, and follow the page. It asks
+for an authenticator app and shows recovery codes to keep. Until then the call
+below answers 403 `second_step_enrolment_required`. Then put the code your app
+shows now in place of `000000` (one code works once):
+
 ```bash
 ACME_TOKEN=$(curl -fsS -X POST http://acme.localhost:8000/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"admin@acme.example","password":"correcthorsebatterystaple"}' | jq -er .access_token)
+  -d '{"email":"admin@acme.example","password":"correcthorsebatterystaple","code":"000000"}' | jq -er .access_token)
 
 PERSON=$(curl -fsS -X POST http://acme.localhost:8000/parties/people \
   -H 'Content-Type: application/json' \
@@ -125,7 +132,8 @@ curl -fsS http://acme.localhost:8000/parties \
 ## 7. Open the admin portal
 
 - Open `http://acme.localhost:8000/admin/login`.
-- Sign in with `admin@acme.example` and the owner password from step 5.
+- Sign in with `admin@acme.example`, the owner password from step 5 and the code
+  your authenticator app shows.
 - Open **Parties** and find Alice.
 - Use **Settings → Branding** to explore the tenant's name, logo and colors.
 - Browser login uses cookies and CSRF protection; the API examples use bearer tokens.

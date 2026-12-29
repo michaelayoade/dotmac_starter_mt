@@ -50,6 +50,8 @@ from dotmac_integration import (
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
 #: A period for the TESTS, stated here rather than imported, because the module
 #: deliberately ships none. If this constant could be imported from
 #: `dotmac_integration`, the slice would have failed.
@@ -114,6 +116,7 @@ def db() -> Iterator[Session]:
         ReceiptLegalHold,
     ):
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 

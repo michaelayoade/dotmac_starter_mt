@@ -17,7 +17,7 @@ VERSIONS = (
     / "packages/dotmac-service-access-policy"
     / "src/dotmac_service_access_policy/migrations/versions"
 )
-TABLES = ("service_access_inputs", "desired_access_decisions")
+TABLES = ("plan_policy_links",)
 
 
 def _url(base: str, database: str, user: str | None = None) -> str:
@@ -85,29 +85,11 @@ def test_policy_rows_are_cross_tenant_isolated(migrated: tuple[str, str]) -> Non
             )
             connection.execute(
                 text(
-                    "INSERT INTO mod_serviceaccess.service_access_inputs "
-                    "(id, tenant_id, service_reference, signal, active, "
-                    "source_reference, observed_at) VALUES "
-                    "(:id, :tenant, :service, 'FUP_EXHAUSTED', true, 'fup', now())"
+                    "INSERT INTO mod_serviceaccess.plan_policy_links "
+                    "(id, tenant_id, plan_id, policy_ref) "
+                    "VALUES (:id, :tenant, :plan, 'standard')"
                 ),
-                {
-                    "id": uuid.uuid4(),
-                    "tenant": tenant,
-                    "service": f"service-{index}",
-                },
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO mod_serviceaccess.desired_access_decisions "
-                    "(id, tenant_id, service_reference, desired_access, reason_code, "
-                    "decided_at) VALUES (:id, :tenant, :service, 'RESTRICT', "
-                    "'FUP_EXHAUSTED', now())"
-                ),
-                {
-                    "id": uuid.uuid4(),
-                    "tenant": tenant,
-                    "service": f"service-{index}",
-                },
+                {"id": uuid.uuid4(), "tenant": tenant, "plan": uuid.uuid4()},
             )
     admin.dispose()
     app = create_engine(app_url)

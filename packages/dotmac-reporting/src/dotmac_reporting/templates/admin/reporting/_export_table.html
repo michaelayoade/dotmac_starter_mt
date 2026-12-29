@@ -1,0 +1,16 @@
+{# Export records. Context: words, shown (rows), label, by (show the person). #}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% set export_columns = [{"key": "report", "label": words.report}, {"key": "state", "label": words.state}, ({"key": "by", "label": words.requested_by} if by else {"key": "file", "label": words.download}), {"key": "format", "label": words.format}, {"key": "rows", "label": words.rows, "align": "end"}, {"key": "filters", "label": words.filters}, {"key": "requested", "label": words.requested}, {"key": "until", "label": words.available_until}] %}
+{% call(row) data_table(export_columns, shown, label=label, empty_title=words.no_exports, layout="table") %}
+{% call data_cell("title") %}{{ row.label }}{% endcall %}
+{% call data_cell() %}{% set shown = status_of("reporting.export_state", row.state) %}{{ status_badge(shown.label, shown.tone) }}{% if row.note %}<div>{{ row.note }}</div>{% endif %}{% endcall %}
+{% if by %}{% call data_cell() %}{{ row.by }}{% endcall %}
+{% else %}{% call data_cell() %}{% if row.download_url %}<form method="post" action="{{ row.download_url }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">{{ words.download }}</button></form>{% endif %}{% endcall %}{% endif %}
+{% call data_cell() %}{{ row.format }}{% endcall %}
+{% call data_cell("end") %}{{ row.rows }}{% endcall %}
+{% call data_cell() %}{{ row.filters }}{% if row.period %} {{ row.period[0] | local_date }} - {{ row.period[1] | local_date }}{% endif %}{% endcall %}
+{% call data_cell("nowrap") %}{{ row.requested_at | local_datetime }}{% endcall %}
+{% call data_cell("nowrap") %}{{ row.expires_at | local_datetime }}{% endcall %}
+{% endcall %}

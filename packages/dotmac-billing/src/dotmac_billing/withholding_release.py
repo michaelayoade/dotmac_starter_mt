@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -40,6 +40,7 @@ from dotmac_billing.commands import (
     ReverseWithholdingRelease,
 )
 from dotmac_billing.errors import BillingConflict, BillingRuleViolation
+from dotmac_billing.money_due import money_due
 
 RELEASED_EVENT_TYPE = "billing.withholding.released.v1"
 _RELEASE_SCOPE = "billing.withholding.release"
@@ -316,6 +317,7 @@ def release_withholding_component(
                 "component_id": str(component.id),
             },
         )
+        money_due(session, scope, "released", document.id, row.id)
         return {"release_id": str(row.id)}
 
     outcome = service._idempotent(
@@ -329,6 +331,111 @@ def release_withholding_component(
     return get_withholding_release(
         db, scope=scope, release_id=UUID(str(outcome.result["release_id"]))
     )
+
+
+def _expected_rows(
+    db: Session, scope: TenantScope, document_id: UUID
+) -> list[tuple[models.DocumentWithholdingComponent, Decimal]]:
+    """The invoice's frozen components with what is still expected of each."""
+    component = models.DocumentWithholdingComponent
+    found = db.scalars(
+        select(component)
+        .where(
+            component.tenant_id == scope.tenant_id,
+            component.document_id == document_id,
+        )
+        .order_by(component.id)
+    ).all()
+    rows = []
+    for one in found:
+        residual = (
+            Decimal(one.tax_amount)
+            - _discharged(db, scope=scope, component=one)
+            - _released(db, scope=scope, component_id=one.id)
+        )
+        if residual > 0:
+            rows.append((one, residual))
+    return rows
+
+
+def _lower_expected(
+    db: Session,
+    *,
+    scope: TenantScope,
+    document: Any,
+    component: models.DocumentWithholdingComponent,
+    amount: Decimal,
+    command_id: str,
+    reason: str,
+) -> None:
+    """The system's own release: no person's right is asked."""
+    row = models.WithholdingRelease(
+        id=uuid4(),
+        tenant_id=scope.tenant_id,
+        billing_account_id=document.billing_account_id,
+        document_id=document.id,
+        component_id=component.id,
+        command_id=command_id,
+        actor_ref="module:billing",
+        reason=reason,
+        evidence_ref=None,
+        amount_delta=amount,
+        currency=component.currency,
+        minor_units=component.minor_units,
+    )
+    db.add(row)
+    db.flush()
+    service._emit(
+        db,
+        scope=scope,
+        event_type=RELEASED_EVENT_TYPE,
+        payload={
+            "release_id": str(row.id),
+            "billing_account_id": str(document.billing_account_id),
+            "document_id": str(document.id),
+            "component_id": str(component.id),
+        },
+    )
+
+
+def release_paid_in_full(
+    db: Session, *, scope: Scope, document: Any, source_ref: str
+) -> None:
+    """A payment naming the invoice pays it whole, so the customer withheld
+    nothing: what is still expected is released, in the payment's own save. It
+    only ever raises what the money in hand then pays."""
+    tenant = _tenant_only(scope)
+    for one, residual in _expected_rows(db, tenant, document.id):
+        _lower_expected(
+            db,
+            scope=tenant,
+            document=document,
+            component=one,
+            amount=residual,
+            command_id=f"paid-in-full:{one.id}:{fingerprint_of(source_ref)[:32]}",
+            reason="Paid in full",
+        )
+
+
+def release_credited(db: Session, *, scope: Scope, document: Any, note: Any) -> None:
+    """A credit note takes the same share off what is still expected."""
+    if not isinstance(scope, TenantScope):
+        return
+    share = Decimal(note.grand_total) / Decimal(document.grand_total)
+    for one, residual in _expected_rows(db, scope, document.id):
+        lower = (Decimal(one.tax_amount) * share).quantize(
+            Decimal(1).scaleb(-one.minor_units), ROUND_HALF_UP
+        )
+        if (amount := min(lower, residual)) > 0:
+            _lower_expected(
+                db,
+                scope=scope,
+                document=document,
+                component=one,
+                amount=amount,
+                command_id=f"credited:{one.id}:{note.id}",
+                reason=f"Credit note {note.document_number}",
+            )
 
 
 def reverse_withholding_release(

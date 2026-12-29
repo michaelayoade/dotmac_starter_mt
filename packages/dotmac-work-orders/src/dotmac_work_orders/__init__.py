@@ -1,5 +1,7 @@
 """Public surface for tenant-scoped physical work execution."""
 
+from dotmac_work_orders import wiring as _wiring  # noqa: F401 -- wires the actions
+from dotmac_work_orders.field import bind_carried, bind_crew, bind_leads, bind_pictures
 from dotmac_work_orders.lifecycle import (
     TERMINAL_STATUSES,
     Event,
@@ -20,13 +22,23 @@ from dotmac_work_orders.models import (
     WorkOrderNote,
     WorkOrderWorkLog,
 )
+from dotmac_work_orders.records import (
+    bind_moved,
+    bind_old_device,
+    bind_planner,
+    bind_service_of_change,
+    bind_stock,
+    collection_done,
+    draft_collection,
+    is_collection,
+    subject_of,
+)
 from dotmac_work_orders.schemas import (
     AddEvidence,
     AddNote,
     AssignWorkOrder,
     CreateWorkOrder,
     ExecutionEvent,
-    RecordWorkLog,
     UnassignWorkOrder,
     UpdateWorkOrder,
 )
@@ -37,7 +49,6 @@ from dotmac_work_orders.service import (
     ExecutionOutcome,
     OpenWorkLogConflict,
     UpdateRefused,
-    WorkLogOverlap,
     WorkOrderError,
     WorkOrderNotFound,
     add_evidence,
@@ -45,14 +56,16 @@ from dotmac_work_orders.service import (
     apply_execution_event,
     assign_work_order,
     create_work_order,
-    record_worklog,
     unassign_work_order,
     update_work_order,
 )
+from dotmac_work_orders.sold import SALE_PERSON_POINT
+from dotmac_work_orders.standing import bind_visits_of
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 
 __all__ = [
+    "SALE_PERSON_POINT",
     "SCHEMA",
     "TENANT_TABLES",
     "TERMINAL_STATUSES",
@@ -68,10 +81,8 @@ __all__ = [
     "ExecutionOutcome",
     "InvalidTransition",
     "OpenWorkLogConflict",
-    "RecordWorkLog",
     "Status",
     "TransitionDecision",
-    "WorkLogOverlap",
     "UnassignWorkOrder",
     "UpdateRefused",
     "UpdateWorkOrder",
@@ -87,11 +98,24 @@ __all__ = [
     "add_evidence",
     "add_note",
     "apply_execution_event",
+    "bind_moved",
+    "bind_planner",
+    "bind_carried",
+    "bind_crew",
+    "bind_leads",
+    "bind_pictures",
+    "bind_visits_of",
+    "bind_service_of_change",
+    "collection_done",
+    "draft_collection",
+    "bind_old_device",
+    "bind_stock",
+    "is_collection",
+    "subject_of",
     "assign_work_order",
     "create_work_order",
     "decide_transition",
     "module",
-    "record_worklog",
     "unassign_work_order",
     "update_work_order",
     "versions_dir",

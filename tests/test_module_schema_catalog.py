@@ -22,6 +22,8 @@ Requires real Postgres (`make test-db-up` / `make test-integration`).
 
 from __future__ import annotations
 
+from dotmac_brand_profiles import module as brand_profiles
+from dotmac_kernel.command_guard import stray_functions
 from dotmac_kernel.migrations.catalog import audit_live_schemas, audited_schemas
 from dotmac_kernel.namespaces import (
     HOST_MIGRATION_OWNERS,
@@ -29,6 +31,7 @@ from dotmac_kernel.namespaces import (
     NamespaceRegistry,
     module_schema,
 )
+from dotmac_ticketing import module as ticketing
 from sqlalchemy import text
 
 from app.assembly import assembly
@@ -70,65 +73,74 @@ def test_registered_module_schemas_are_compliant(admin_engine) -> None:
     assert live == {
         "templates",
         "template_versions",
+        "notice_rules",
+        "notice_messages",
+        "notice_opt_outs",
     }, f"mod_tstudio does not hold the tables its manifest declares: {live}"
     assert not violations, "module schema violations:\n" + "\n".join(violations)
 
 
-def test_the_ticketing_module_schema_holds_both_planes(admin_engine) -> None:
-    """The DUAL-PLANE module's live proof (ADR-0023).
+def test_the_app_login_runs_no_unnamed_function_of_a_money_module(admin_engine) -> None:
+    """A function there runs only when its module named it (``app_function``)."""
+    with admin_engine.connect() as connection:
+        assert stray_functions(connection, assembly.modules) == []
 
-    `test_registered_module_schemas_are_compliant` above already audits every
-    registered schema, `mod_tkt` included — but a green audit over a schema
-    whose platform tables were never created is indistinguishable from a green
-    audit that covered them. This asserts all FOUR tables exist, so the platform
-    half cannot pass vacuously, and then re-checks the plane facts the pure
-    contract can only assert against synthetic snapshots:
 
-    - the platform tables carry no `tenant_id` and no RLS;
-    - the tenant application role holds NOTHING on them;
-    - the online platform role has schema USAGE and row DML, through the gate.
+def test_the_dual_plane_module_schema_holds_both_planes(admin_engine) -> None:
+    """A DUAL-PLANE module's live proof (ADR-0023).
+
+    A green audit over a schema whose platform tables were never created is
+    indistinguishable from one that covered them, so this asserts every declared
+    table exists and re-checks the plane facts live: platform tables carry no
+    `tenant_id` and no RLS, and the tenant application role holds NOTHING on
+    them. The reference assembly takes brand_profiles on both planes; ticketing
+    it takes on the tenant plane only, which is asserted too.
     """
     registry = NamespaceRegistry.from_manifests(
         assembly.modules, module_planes=assembly.module_planes
     )
-    assert "mod_tkt" in audited_schemas(registry)
+    assert {"mod_tkt", "mod_brand"} <= set(audited_schemas(registry))
 
     with admin_engine.connect() as conn:
-        live = {
-            row[0]
-            for row in conn.execute(
-                text("SELECT tablename FROM pg_tables WHERE schemaname = 'mod_tkt'")
-            )
-        }
-        assert live == {
-            "tickets",
-            "ticket_comments",
-            "platform_tickets",
-            "platform_ticket_comments",
-        }, f"mod_tkt does not hold both declared planes: {live}"
 
-        for table in ("platform_tickets", "platform_ticket_comments"):
+        def tables(schema: str) -> set[str]:
+            return set(
+                conn.execute(
+                    text("SELECT tablename FROM pg_tables WHERE schemaname = :s"),
+                    {"s": schema},
+                ).scalars()
+            )
+
+        assert tables("mod_tkt") == set(ticketing.tables)
+        assert not tables("mod_tkt") & set(ticketing.platform_tables)
+        assert brand_profiles.platform_tables
+        assert tables("mod_brand") == {
+            *brand_profiles.tables,
+            *brand_profiles.platform_tables,
+        }, "mod_brand does not hold both declared planes"
+
+        for table in brand_profiles.platform_tables:
             rls_on, rls_forced = conn.execute(
                 text(
                     "SELECT relrowsecurity, relforcerowsecurity FROM pg_class c "
                     "JOIN pg_namespace n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = 'mod_tkt' AND c.relname = :table"
+                    "WHERE n.nspname = 'mod_brand' AND c.relname = :table"
                 ),
                 {"table": table},
             ).one()
             assert not rls_on and not rls_forced, (
-                f"mod_tkt.{table} is a PLATFORM table with RLS — with no tenant "
+                f"mod_brand.{table} is a PLATFORM table with RLS — with no tenant "
                 "column its predicate can only deny everything"
             )
             has_tenant = conn.execute(
                 text(
                     "SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_schema = 'mod_tkt' AND table_name = :table "
+                    "WHERE table_schema = 'mod_brand' AND table_name = :table "
                     "AND column_name = 'tenant_id'"
                 ),
                 {"table": table},
             ).scalar_one()
-            assert not has_tenant, f"mod_tkt.{table} carries a tenant_id"
+            assert not has_tenant, f"mod_brand.{table} carries a tenant_id"
 
             for privilege in (
                 "SELECT",
@@ -146,13 +158,13 @@ def test_the_ticketing_module_schema_holds_both_planes(admin_engine) -> None:
                         # placeholder's type and fails with
                         # IndeterminateDatatype rather than running the check.
                         "SELECT has_table_privilege('app_user', "
-                        "  format('mod_tkt.%I', CAST(:table AS text)), "
+                        "  format('mod_brand.%I', CAST(:table AS text)), "
                         "  CAST(:privilege AS text))"
                     ),
                     {"table": table, "privilege": privilege},
                 ).scalar_one()
                 assert not held, (
-                    f"app_user holds {privilege} on mod_tkt.{table} — on the "
+                    f"app_user holds {privilege} on mod_brand.{table} — on the "
                     "platform plane the REVOKE is the isolation"
                 )
 
@@ -171,25 +183,29 @@ def test_the_gate_flags_a_column_level_platform_grant(admin_engine) -> None:
         transaction = conn.begin()
         try:
             conn.execute(
-                text("GRANT SELECT (title) ON mod_tkt.platform_tickets TO app_user")
+                text(
+                    "GRANT SELECT (display_name) "
+                    "ON mod_brand.platform_brand_profiles TO app_user"
+                )
             )
             table_level = conn.execute(
                 text(
                     "SELECT has_table_privilege("
-                    "'app_user', 'mod_tkt.platform_tickets', 'SELECT')"
+                    "'app_user', 'mod_brand.platform_brand_profiles', 'SELECT')"
                 )
             ).scalar_one()
             column_level = conn.execute(
                 text(
                     "SELECT has_any_column_privilege("
-                    "'app_user', 'mod_tkt.platform_tickets', 'SELECT')"
+                    "'app_user', 'mod_brand.platform_brand_profiles', 'SELECT')"
                 )
             ).scalar_one()
             assert not table_level and column_level
 
             violations = audit_live_schemas(conn, registry)
             assert any(
-                "mod_tkt.platform_tickets" in violation and "SELECT" in violation
+                "mod_brand.platform_brand_profiles" in violation
+                and "SELECT" in violation
                 for violation in violations
             ), violations
         finally:
@@ -204,10 +220,10 @@ def test_the_gate_flags_missing_platform_schema_usage(admin_engine) -> None:
     with admin_engine.connect() as conn:
         transaction = conn.begin()
         try:
-            conn.execute(text("REVOKE USAGE ON SCHEMA mod_tkt FROM platform_api"))
+            conn.execute(text("REVOKE USAGE ON SCHEMA mod_brand FROM platform_api"))
             violations = audit_live_schemas(conn, registry)
             assert any(
-                "mod_tkt" in violation
+                "mod_brand" in violation
                 and "platform role 'platform_api' has no USAGE" in violation
                 for violation in violations
             ), violations

@@ -42,6 +42,15 @@ from tests.conftest import client_for, provision_and_login
 PASSWORD = "correct horse battery staple"
 
 
+def _values_etag(app_client, slug: str, token: str, party_id) -> str:
+    """Read on a client of its own, so the writing client gets no CSRF cookie."""
+    reader = client_for(TestClient(app_client.app), slug)
+    return reader.get(
+        f"/custom-fields/party/{party_id}/values",
+        headers={"Authorization": f"Bearer {token}"},
+    ).headers["ETag"]
+
+
 @pytest.fixture(scope="module")
 def tenant_engine() -> Generator[Engine, None, None]:
     """Engine bound as `app_user` — the RLS-enforced, tenant-facing role."""
@@ -342,7 +351,10 @@ def test_eye_color_custom_field_end_to_end_canary(
 
     put_resp = a.put(
         f"/custom-fields/party/{a_party_id}/values",
-        headers={"Authorization": f"Bearer {a_token}"},
+        headers={
+            "Authorization": f"Bearer {a_token}",
+            "If-Match": _values_etag(app_client, tenant_a.slug, a_token, a_party_id),
+        },
         json={"eye_color": "brown"},
     )
     assert put_resp.status_code == 200, put_resp.text
@@ -351,7 +363,10 @@ def test_eye_color_custom_field_end_to_end_canary(
     # --- Invalid SELECT option -> 400 envelope (still before any GET on `a`). ---
     invalid_resp = a.put(
         f"/custom-fields/party/{a_party_id}/values",
-        headers={"Authorization": f"Bearer {a_token}"},
+        headers={
+            "Authorization": f"Bearer {a_token}",
+            "If-Match": _values_etag(app_client, tenant_a.slug, a_token, a_party_id),
+        },
         json={"eye_color": "green"},
     )
     assert invalid_resp.status_code == 400
@@ -370,7 +385,10 @@ def test_eye_color_custom_field_end_to_end_canary(
     # definition really is per-tenant, not global.
     b_put_undefined = b.put(
         f"/custom-fields/party/{b_party_id}/values",
-        headers={"Authorization": f"Bearer {b_token}"},
+        headers={
+            "Authorization": f"Bearer {b_token}",
+            "If-Match": _values_etag(app_client, tenant_b.slug, b_token, b_party_id),
+        },
         json={"eye_color": "brown"},
     )
     assert b_put_undefined.status_code == 400

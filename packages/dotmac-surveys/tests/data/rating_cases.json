@@ -1,0 +1,559 @@
+{
+ "_note": "Made-up rows for the rating store; shaped after the support-csat cases of today's Sub. No real names, ids or addresses.",
+ "expect": {
+  "by_asked_via": {
+   "chat_widget": {
+    "answered": 2,
+    "asked": 3,
+    "average": "3.0000",
+    "positive": 1,
+    "positive_percent": "50.0000",
+    "response_rate": "66.6667"
+   },
+   "email": {
+    "answered": 1,
+    "asked": 2,
+    "average": "3.0000",
+    "positive": 0,
+    "positive_percent": "0.0000",
+    "response_rate": "50.0000"
+   },
+   "portal": {
+    "answered": 5,
+    "asked": 6,
+    "average": "3.2000",
+    "positive": 3,
+    "positive_percent": "60.0000",
+    "response_rate": "83.3333"
+   },
+   "visit": {
+    "answered": 3,
+    "asked": 3,
+    "average": "4.6667",
+    "positive": 3,
+    "positive_percent": "100.0000",
+    "response_rate": "100.0000"
+   }
+  },
+  "by_month": {
+   "2026-01": {
+    "answered": 3,
+    "asked": 4,
+    "average": "3.6667",
+    "positive": 2,
+    "positive_percent": "66.6667",
+    "response_rate": "75.0000"
+   },
+   "2026-02": {
+    "answered": 4,
+    "asked": 5,
+    "average": "3.5000",
+    "positive": 2,
+    "positive_percent": "50.0000",
+    "response_rate": "80.0000"
+   },
+   "2026-03": {
+    "answered": 4,
+    "asked": 5,
+    "average": "3.5000",
+    "positive": 3,
+    "positive_percent": "75.0000",
+    "response_rate": "80.0000"
+   }
+  },
+  "by_month_lagos": {
+   "2026-01": {
+    "answered": 2,
+    "asked": 3,
+    "average": "4.5000",
+    "positive": 2,
+    "positive_percent": "100.0000",
+    "response_rate": "66.6667"
+   },
+   "2026-02": {
+    "answered": 5,
+    "asked": 6,
+    "average": "3.2000",
+    "positive": 2,
+    "positive_percent": "40.0000",
+    "response_rate": "83.3333"
+   },
+   "2026-03": {
+    "answered": 4,
+    "asked": 5,
+    "average": "3.5000",
+    "positive": 3,
+    "positive_percent": "75.0000",
+    "response_rate": "80.0000"
+   }
+  },
+  "by_rated": {
+   "staff:19788d3b-463f-52d7-b40c-734673339f07": {
+    "answered": 7,
+    "asked": 7,
+    "average": "3.2857",
+    "positive": 4,
+    "positive_percent": "57.1429",
+    "response_rate": "100.0000"
+   },
+   "staff:b563acb8-87ac-5e2f-8499-01d385e80adb": {
+    "answered": 1,
+    "asked": 4,
+    "average": "2.0000",
+    "positive": 0,
+    "positive_percent": "0.0000",
+    "response_rate": "25.0000"
+   },
+   "technician:19788d3b-463f-52d7-b40c-734673339f07": {
+    "answered": 1,
+    "asked": 1,
+    "average": "5.0000",
+    "positive": 1,
+    "positive_percent": "100.0000",
+    "response_rate": "100.0000"
+   },
+   "technician:b563acb8-87ac-5e2f-8499-01d385e80adb": {
+    "answered": 2,
+    "asked": 2,
+    "average": "4.5000",
+    "positive": 2,
+    "positive_percent": "100.0000",
+    "response_rate": "100.0000"
+   }
+  },
+  "by_source": {
+   "conversation": {
+    "answered": 2,
+    "asked": 3,
+    "average": "3.0000",
+    "positive": 1,
+    "positive_percent": "50.0000",
+    "response_rate": "66.6667"
+   },
+   "ticket": {
+    "answered": 6,
+    "asked": 8,
+    "average": "3.1667",
+    "positive": 3,
+    "positive_percent": "50.0000",
+    "response_rate": "75.0000"
+   },
+   "work_order": {
+    "answered": 3,
+    "asked": 3,
+    "average": "4.6667",
+    "positive": 3,
+    "positive_percent": "100.0000",
+    "response_rate": "100.0000"
+   }
+  },
+  "by_team": {
+   "10945fff-24ae-5931-84a5-516cbf9725b8": {
+    "answered": 5,
+    "asked": 6,
+    "average": "3.4000",
+    "positive": 3,
+    "positive_percent": "60.0000",
+    "response_rate": "83.3333"
+   },
+   "ad3c38cb-580c-5868-9b21-3a9b8af1aa81": {
+    "answered": 6,
+    "asked": 8,
+    "average": "3.6667",
+    "positive": 4,
+    "positive_percent": "66.6667",
+    "response_rate": "75.0000"
+   }
+  },
+  "february_only": {
+   "answered": 4,
+   "asked": 5,
+   "average": "3.5000",
+   "positive": 2,
+   "positive_percent": "50.0000",
+   "response_rate": "80.0000"
+  },
+  "summary": {
+   "answered": 11,
+   "asked": 14,
+   "average": "3.5455",
+   "counts": {
+    "1": 2,
+    "2": 1,
+    "3": 1,
+    "4": 3,
+    "5": 4
+   },
+   "positive": 7,
+   "positive_percent": "63.6364",
+   "response_rate": "78.5714",
+   "withdrawn": 1
+  },
+  "tickets_only": {
+   "answered": 6,
+   "asked": 8,
+   "average": "3.1667",
+   "positive": 3,
+   "positive_percent": "50.0000",
+   "response_rate": "75.0000"
+  }
+ },
+ "mixed_sources": {
+  "_note": "One ticket close rated through two old sources, plus the visit rating of its job. Only rows with counts=true enter the store.",
+  "answered_at": "2026-03-11T10:00:00+00:00",
+  "expect": {
+   "answered": 2,
+   "asked": 2,
+   "by_source": {
+    "ticket": {
+     "answered": 1,
+     "average": "4.0000"
+    },
+    "work_order": {
+     "answered": 1,
+     "average": "5.0000"
+    }
+   },
+   "ticket_rating": 4
+  },
+  "finished_at": "2026-03-10T10:00:00+00:00",
+  "legacy": [
+   {
+    "counts": true,
+    "cycle_key": "1",
+    "legacy_source": "ticket_csat",
+    "rating": 4,
+    "reason": "The ticket rating is the one request per close (spec section 14, row 9).",
+    "source": "ticket",
+    "subject_id": "T-5000"
+   },
+   {
+    "counts": false,
+    "cycle_key": "1",
+    "legacy_source": "survey_invitation",
+    "rating": 2,
+    "reason": "Today a closed ticket can get a rating and a survey; the new rule is one rating request per close. The survey answer stays with general surveys.",
+    "source": "ticket",
+    "subject_id": "T-5000"
+   },
+   {
+    "counts": true,
+    "cycle_key": "J-5000",
+    "legacy_source": "technician_rating",
+    "rating": 5,
+    "reason": "Its own subject (the job id), so it never joins the ticket's figures.",
+    "source": "work_order",
+    "subject_id": "J-5000"
+   }
+  ]
+ },
+ "people": {
+  "ada": {
+   "id": "19788d3b-463f-52d7-b40c-734673339f07",
+   "label": "Agent Ada"
+  },
+  "ben": {
+   "id": "b563acb8-87ac-5e2f-8499-01d385e80adb",
+   "label": "Agent Ben"
+  }
+ },
+ "requests": [
+  {
+   "answered_at": "2026-01-05T12:00:00+00:00",
+   "asked_at": "2026-01-05T09:00:00+00:00",
+   "channel": "portal",
+   "customer_label": "Customer T-1001",
+   "customer_ref": "cust-T-1001",
+   "cycle_key": "1",
+   "finished_at": "2026-01-05T09:00:00+00:00",
+   "invitation_id": "e7aaa72e-304e-55f0-970e-268a6ed41f02",
+   "person": "ada",
+   "rated_kind": "staff",
+   "rating": 5,
+   "response_id": "beb72f78-9340-549c-9a61-4c1db7344e50",
+   "source": "ticket",
+   "state": "completed",
+   "subject_id": "T-1001",
+   "team": "north"
+  },
+  {
+   "answered_at": "2026-01-21T08:00:00+00:00",
+   "asked_at": "2026-01-20T09:00:00+00:00",
+   "channel": "portal",
+   "customer_label": "Customer T-1002",
+   "customer_ref": "cust-T-1002",
+   "cycle_key": "1",
+   "finished_at": "2026-01-20T09:00:00+00:00",
+   "invitation_id": "1af5cdf0-9e18-5959-b1a6-8a1372e6db7d",
+   "person": "ada",
+   "rated_kind": "staff",
+   "rating": 4,
+   "response_id": "a7780493-9d4f-5b9c-ae0c-24571919725d",
+   "source": "ticket",
+   "state": "completed",
+   "subject_id": "T-1002",
+   "team": "north"
+  },
+  {
+   "answered_at": "2026-02-01T08:00:00+00:00",
+   "asked_at": "2026-01-31T23:30:00+00:00",
+   "channel": "portal",
+   "customer_label": "Customer T-1003",
+   "customer_ref": "cust-T-1003",
+   "cycle_key": "1",
+   "finished_at": "2026-01-31T23:30:00+00:00",
+   "invitation_id": "2b33a906-6f7e-5f25-8392-f62af8cee013",
+   "person": "ben",
+   "rated_kind": "staff",
+   "rating": 2,
+   "response_id": "afc6f6f5-6a92-5eb8-a1ff-e36683842879",
+   "source": "ticket",
+   "state": "completed",
+   "subject_id": "T-1003",
+   "team": "south"
+  },
+  {
+   "answered_at": null,
+   "asked_at": "2026-01-12T10:00:00+00:00",
+   "channel": "portal",
+   "customer_label": "Customer T-1004",
+   "customer_ref": "cust-T-1004",
+   "cycle_key": "1",
+   "finished_at": "2026-01-12T10:00:00+00:00",
+   "invitation_id": "b37bba94-e99d-59ac-bbb8-26e8b657720e",
+   "person": "ben",
+   "rated_kind": "staff",
+   "rating": null,
+   "response_id": null,
+   "source": "ticket",
+   "state": "pending",
+   "subject_id": "T-1004",
+   "team": "south"
+  },
+  {
+   "answered_at": null,
+   "asked_at": "2026-01-14T10:00:00+00:00",
+   "channel": "portal",
+   "customer_label": "Customer T-1004",
+   "customer_ref": "cust-T-1004",
+   "cycle_key": "2",
+   "finished_at": "2026-01-14T10:00:00+00:00",
+   "invitation_id": "dfb6536e-f0e6-552b-9f5e-b1f5cd1d1330",
+   "person": "ben",
+   "rated_kind": "staff",
+   "rating": null,
+   "response_id": null,
+   "source": "ticket",
+   "state": "withdrawn",
+   "subject_id": "T-1004",
+   "team": "south"
+  },
+  {
+   "answered_at": "2026-02-03T10:00:00+00:00",
+   "asked_at": "2026-02-02T10:00:00+00:00",
+   "channel": "email",
+   "customer_label": "Customer T-1005",
+   "customer_ref": "cust-T-1005",
+   "cycle_key": "1",
+   "finished_at": "2026-02-02T10:00:00+00:00",
+   "invitation_id": "68f1d036-d3dc-5d83-84f6-85badf92db64",
+   "person": "ada",
+   "rated_kind": "staff",
+   "rating": 3,
+   "response_id": "ed0eceee-b304-5693-be11-712a4ef3e935",
+   "source": "ticket",
+   "state": "completed",
+   "subject_id": "T-1005",
+   "team": "north"
+  },
+  {
+   "answered_at": null,
+   "asked_at": "2026-02-15T10:00:00+00:00",
+   "channel": "email",
+   "customer_label": "Customer T-1006",
+   "customer_ref": "cust-T-1006",
+   "cycle_key": "1",
+   "finished_at": "2026-02-15T10:00:00+00:00",
+   "invitation_id": "119b8e18-07ae-5491-863d-f28e6d891e4c",
+   "person": "ben",
+   "rated_kind": "staff",
+   "rating": null,
+   "response_id": null,
+   "source": "ticket",
+   "state": "expired",
+   "subject_id": "T-1006",
+   "team": "north"
+  },
+  {
+   "answered_at": "2026-02-10T09:00:00+00:00",
+   "asked_at": "2026-02-10T08:00:00+00:00",
+   "channel": "chat_widget",
+   "customer_label": "Customer C-2001",
+   "customer_ref": "cust-C-2001",
+   "cycle_key": "1",
+   "finished_at": "2026-02-10T08:00:00+00:00",
+   "invitation_id": "9883935f-83a1-5634-bf7d-874f013dc81e",
+   "person": "ada",
+   "rated_kind": "staff",
+   "rating": 5,
+   "response_id": "c0868745-2864-569f-99c1-d58f76b9f42d",
+   "source": "conversation",
+   "state": "completed",
+   "subject_id": "C-2001",
+   "team": "south"
+  },
+  {
+   "answered_at": "2026-02-11T09:00:00+00:00",
+   "asked_at": "2026-02-11T08:00:00+00:00",
+   "channel": "chat_widget",
+   "customer_label": "Customer C-2002",
+   "customer_ref": "cust-C-2002",
+   "cycle_key": "1",
+   "finished_at": "2026-02-11T08:00:00+00:00",
+   "invitation_id": "505f933a-b7f2-5c9c-bbb0-15c47edf9953",
+   "person": "ada",
+   "rated_kind": "staff",
+   "rating": 1,
+   "response_id": "aa97384c-9699-5b1b-8a27-cd3c78c3164b",
+   "source": "conversation",
+   "state": "completed",
+   "subject_id": "C-2002",
+   "team": "south"
+  },
+  {
+   "answered_at": null,
+   "asked_at": "2026-03-01T08:00:00+00:00",
+   "channel": "chat_widget",
+   "customer_label": "Customer C-2003",
+   "customer_ref": "cust-C-2003",
+   "cycle_key": "1",
+   "finished_at": "2026-03-01T08:00:00+00:00",
+   "invitation_id": "6ab2b784-c224-5938-8dcf-e635f90b1cbf",
+   "person": "ben",
+   "rated_kind": "staff",
+   "rating": null,
+   "response_id": null,
+   "source": "conversation",
+   "state": "pending",
+   "subject_id": "C-2003",
+   "team": "north"
+  },
+  {
+   "answered_at": "2026-03-01T07:00:00+00:00",
+   "asked_at": "2026-02-28T16:00:00+00:00",
+   "channel": "visit",
+   "customer_label": "Customer J-3001",
+   "customer_ref": "cust-J-3001",
+   "cycle_key": "J-3001",
+   "finished_at": "2026-02-28T16:00:00+00:00",
+   "invitation_id": "dd006137-4d9b-5423-879e-eb145dad7942",
+   "person": "ben",
+   "rated_kind": "technician",
+   "rating": 5,
+   "response_id": "f2bcb4b8-a96d-5f24-ae18-6cacd44b7d63",
+   "source": "work_order",
+   "state": "completed",
+   "subject_id": "J-3001",
+   "team": "south"
+  },
+  {
+   "answered_at": "2026-03-06T07:00:00+00:00",
+   "asked_at": "2026-03-05T16:00:00+00:00",
+   "channel": "visit",
+   "customer_label": "Customer J-3002",
+   "customer_ref": "cust-J-3002",
+   "cycle_key": "J-3002",
+   "finished_at": "2026-03-05T16:00:00+00:00",
+   "invitation_id": "4ce8db0d-ad97-50c2-9e8c-82ea98f5cc0c",
+   "person": "ben",
+   "rated_kind": "technician",
+   "rating": 4,
+   "response_id": "0151473a-a44d-510d-9004-93536222c407",
+   "source": "work_order",
+   "state": "completed",
+   "subject_id": "J-3002",
+   "team": "south"
+  },
+  {
+   "answered_at": "2026-03-06T18:00:00+00:00",
+   "asked_at": "2026-03-06T16:00:00+00:00",
+   "channel": "visit",
+   "customer_label": "Customer J-3003",
+   "customer_ref": "cust-J-3003",
+   "cycle_key": "J-3003",
+   "finished_at": "2026-03-06T16:00:00+00:00",
+   "invitation_id": "7fc16ac9-7265-5252-aaf0-f7c9a42619e8",
+   "person": "ada",
+   "rated_kind": "technician",
+   "rating": 5,
+   "response_id": "a540f85e-e5d9-5125-b167-ae55ba213568",
+   "source": "work_order",
+   "state": "completed",
+   "subject_id": "J-3003",
+   "team": "north"
+  },
+  {
+   "answered_at": "2026-03-11T10:00:00+00:00",
+   "asked_at": "2026-03-10T10:00:00+00:00",
+   "channel": "portal",
+   "customer_label": "Customer T-1007",
+   "customer_ref": "cust-T-1007",
+   "cycle_key": "1",
+   "finished_at": "2026-03-10T10:00:00+00:00",
+   "invitation_id": "6b87501c-4ba1-5fda-a3be-d8e489c8a7b2",
+   "person": "ada",
+   "rated_kind": "staff",
+   "rating": 4,
+   "response_id": "65cdd216-5908-59ff-b3e3-d5d7f99276c2",
+   "source": "ticket",
+   "state": "completed",
+   "subject_id": "T-1007",
+   "team": "north"
+  },
+  {
+   "answered_at": "2026-03-21T10:00:00+00:00",
+   "asked_at": "2026-03-20T10:00:00+00:00",
+   "channel": "portal",
+   "customer_label": "Customer T-1007",
+   "customer_ref": "cust-T-1007",
+   "cycle_key": "2",
+   "finished_at": "2026-03-20T10:00:00+00:00",
+   "invitation_id": "ec7b62e2-482c-5743-ad51-8a6978e55c18",
+   "person": "ada",
+   "rated_kind": "staff",
+   "rating": 1,
+   "response_id": "484d6781-cf44-5321-bedd-21d6da947b5f",
+   "source": "ticket",
+   "state": "completed",
+   "subject_id": "T-1007",
+   "team": "north"
+  }
+ ],
+ "settings": {
+  "comment_allowed": true,
+  "enabled": true,
+  "expires_days": null,
+  "positive_from": 4,
+  "scale": 5,
+  "subjects": [
+   "ticket",
+   "conversation",
+   "work_order"
+  ]
+ },
+ "teams": {
+  "north": {
+   "id": "ad3c38cb-580c-5868-9b21-3a9b8af1aa81",
+   "label": "North team"
+  },
+  "south": {
+   "id": "10945fff-24ae-5931-84a5-516cbf9725b8",
+   "label": "South team"
+  }
+ },
+ "time_zone": {
+  "evidence": "Today's support_csat groups with func.date(resolution_at) on a timestamptz and sets no time zone on its connection (app/db.py passes only timeouts and application_name), so the database server's own setting applies; the stock server default is UTC. The live setting was not read.",
+  "other_zone_checked": "Africa/Lagos",
+  "zone": "UTC"
+ }
+}

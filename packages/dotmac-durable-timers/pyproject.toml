@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-durable-timers"
-version = "0.1.0a5"
+version = "0.1.0a6"
 description = "DotMac dual-plane durable timer identity and generation lifecycle"
 authors = ["DotMac"]
 readme = "README.md"
@@ -16,9 +16,14 @@ python = ">=3.11,<3.14"
 # Floor note: JobSpec / ModuleManifest.jobs (dotmac_kernel.jobs) were first
 # published in a111; the job runner and its manifest import them, and a110
 # refuses the manifest at import. The ledger allocation stays a72.
-dotmac-kernel = ">=0.1.0a111"
-fastapi = ">=0.111,<0.141"
+dotmac-kernel = ">=0.1.0a115"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 sqlalchemy = "^2.0"
+dotmac-ui = ">=0.1.0a10"
+
+[tool.poetry.scripts]
+# The deploy health check: `python -m dotmac_durable_timers.probe` or this.
+dotmac-durable-timers-probe = "dotmac_durable_timers.probe:main"
 
 [build-system]
 requires = ["poetry-core"]

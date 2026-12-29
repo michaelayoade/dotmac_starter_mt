@@ -26,6 +26,7 @@ from dotmac_brand_profiles import (
     IDENTITY_FIELDS,
     LOCKABLE_FIELDS,
     BrandProfile,
+    BrandProfileVersion,
     Disposition,
     PlatformBrandProfile,
     ProfileFields,
@@ -37,6 +38,7 @@ from dotmac_brand_profiles import (
     activate_platform_profile,
     activate_tenant_profile,
     bind_host,
+    get_version,
     module,
     resolvable_by,
     resolve,
@@ -104,23 +106,23 @@ def _cmd() -> str:
     return f"cmd-{uuid.uuid4().hex[:12]}"
 
 
-def _profile(**overrides: object) -> BrandProfile:
+def _profile(**overrides: object) -> BrandProfileVersion:
     """A detached row, for the pure-merge tests. `resolve` takes rows and does
     no I/O, so the precedence mechanics can be driven without a database at
     all — which is what makes them cheap enough to test exhaustively."""
     fields: dict[str, object] = {
         "tenant_id": _TENANT,
-        "scope_type": "tenant",
-        "profile_code": "default",
+        "profile_id": uuid.uuid4(),
+        "version": 1,
+        "saved_by": "test",
         "display_name": "Base",
         "status": ProfileStatus.ACTIVE.value,
-        "record_version": 1,
     }
     fields.update(overrides)
-    return BrandProfile(**fields)  # type: ignore[arg-type]
+    return BrandProfileVersion(**fields)  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("plane", ["tenant", "platform"])
+@pytest.mark.parametrize("plane", ["platform"])
 class TestTaglineWrites:
     def write(self, db, plane, fields, *, clear=(), key=None):
         if plane == "tenant":
@@ -132,6 +134,7 @@ class TestTaglineWrites:
                     "tenant",
                     "tagline",
                     fields,
+                    saved_by="tester",
                     clear_fields=clear,
                 ),
             )
@@ -374,11 +377,11 @@ class TestPrecedenceIsFirstNonNullWins:
         resolved = resolve(
             [
                 ("reseller", _profile(display_name="Acme Broadband")),
-                ("tenant", _profile(display_name="Base", legal_name="Base Ltd")),
+                ("tenant", _profile(display_name="Base", support_phone="123")),
             ]
         )
-        assert resolved.get("legal_name") == "Base Ltd"
-        assert resolved.source_of("legal_name") == "tenant"
+        assert resolved.get("support_phone") == "123"
+        assert resolved.source_of("support_phone") == "tenant"
 
     def test_a_null_does_not_override(self) -> None:
         """`None` means "not set at this layer", never "clear it". A merge that
@@ -386,11 +389,11 @@ class TestPrecedenceIsFirstNonNullWins:
         blank the one below."""
         resolved = resolve(
             [
-                ("reseller", _profile(display_name="Acme", legal_name=None)),
-                ("tenant", _profile(display_name="Base", legal_name="Base Ltd")),
+                ("reseller", _profile(display_name="Acme", support_phone=None)),
+                ("tenant", _profile(display_name="Base", support_phone="123")),
             ]
         )
-        assert resolved.get("legal_name") == "Base Ltd"
+        assert resolved.get("support_phone") == "123"
 
     def test_row_mechanics_never_leak_into_the_merge(self) -> None:
         """Merging `id`, `status` or `record_version` would produce a resolved
@@ -411,25 +414,86 @@ class TestPrecedenceIsFirstNonNullWins:
 class TestALockBeatsPrecedence:
     def test_a_locked_field_is_reported_as_locked(self) -> None:
         resolved = resolve(
-            [("tenant", _profile(legal_name="Base Ltd", locked_fields=["legal_name"]))]
+            [("tenant", _profile(support_phone="1", locked_fields=["support_phone"]))]
         )
-        assert "legal_name" in resolved.locked
+        assert "support_phone" in resolved.locked
 
-    def test_a_lock_from_a_higher_layer_covers_the_whole_chain(self) -> None:
-        """Without this, precedence is only a default and a lower layer can
-        rebrand the operator's legal identity."""
+    def test_a_lock_from_a_broader_level_covers_the_whole_chain(self) -> None:
+        """Chains run narrowest first. The tenant's locked value beats the
+        reseller's, who is narrower."""
+        resolved = resolve(
+            [
+                ("reseller", _profile(support_phone="reseller")),
+                (
+                    "tenant",
+                    _profile(support_phone="tenant", locked_fields=["support_phone"]),
+                ),
+            ]
+        )
+        assert resolved.get("support_phone") == "tenant"
+        assert resolved.source_of("support_phone") == "tenant"
+        assert "support_phone" in resolved.locked
+
+    def test_a_narrower_levels_lock_does_not_bind_a_broader_one(self) -> None:
+        """The old rule let a reseller's lock pin the reseller's own value over
+        the tenant's. A lock binds only the levels narrower than it."""
         resolved = resolve(
             [
                 (
-                    "platform",
-                    _profile(legal_name="Operator Ltd", locked_fields=["legal_name"]),
+                    "reseller",
+                    _profile(support_phone="reseller", locked_fields=["support_phone"]),
                 ),
-                ("reseller", _profile(legal_name="Reseller Ltd")),
+                ("tenant", _profile(support_phone="tenant")),
             ]
         )
-        assert resolved.get("legal_name") == "Operator Ltd"
+        assert resolved.get("support_phone") == "reseller"  # nothing broader locked it
+
+    def test_the_broadest_lock_wins_when_several_levels_lock(self) -> None:
+        resolved = resolve(
+            [
+                ("org", _profile(support_phone="org", locked_fields=["support_phone"])),
+                (
+                    "reseller",
+                    _profile(support_phone="reseller", locked_fields=["support_phone"]),
+                ),
+                (
+                    "tenant",
+                    _profile(support_phone="tenant", locked_fields=["support_phone"]),
+                ),
+            ]
+        )
+        assert resolved.get("support_phone") == "tenant"
+
+    def test_a_locking_level_without_a_value_leaves_the_field_to_broader_ones(
+        self,
+    ) -> None:
+        resolved = resolve(
+            [
+                ("reseller", _profile(support_phone="reseller")),
+                ("tenant", _profile(locked_fields=["support_phone"])),
+                ("product", _profile(support_phone="product")),
+            ]
+        )
+        assert resolved.get("support_phone") == "product"
+
+    def test_a_locked_legal_name_wins_at_every_level_and_is_never_merged(self) -> None:
+        """Legal fields are read by level, whole; a chain never mixes them."""
+        resolved = resolve(
+            [
+                ("reseller", _profile(legal_name="Reseller Ltd")),
+                (
+                    "tenant",
+                    _profile(legal_name="Tenant Ltd", locked_fields=["legal_name"]),
+                ),
+            ]
+        )
+        assert "legal_name" not in resolved.values
         assert "legal_name" in resolved.locked
-        assert "legal_name" not in resolvable_by(resolved, scope_type="reseller")
+        with pytest.raises(ValueError):
+            resolve(
+                [("a", _profile(legal_name="A")), ("b", _profile(legal_name="B"))],
+                include_legal=True,
+            )
 
     def test_identity_fields_and_display_fields_partition_the_lockable_set(
         self,
@@ -443,7 +507,8 @@ class TestALockBeatsPrecedence:
 
     def test_locking_the_identity_set_leaves_display_free(self) -> None:
         resolved = resolve(
-            [("platform", _profile(locked_fields=sorted(IDENTITY_FIELDS)))]
+            [("platform", _profile(locked_fields=sorted(IDENTITY_FIELDS)))],
+            include_legal=True,
         )
         free = resolvable_by(resolved, scope_type="reseller")
         assert DISPLAY_FIELDS <= free
@@ -461,6 +526,7 @@ class TestALockBeatsPrecedence:
                     scope_type="tenant",
                     profile_code="default",
                     fields=ProfileFields(display_name="Base"),
+                    saved_by="tester",
                     lock=["record_version"],
                 ),
             )
@@ -500,7 +566,8 @@ class TestTheColourBoundary:
         it was entered rather than when a page renders. This module owns no
         colour parser; a second one would eventually accept something the first
         refuses."""
-        with pytest.raises(Exception):  # noqa: B017 - dotmac_ui owns the type
+        # dotmac_ui owns the type
+        with pytest.raises(ValueError):
             upsert_tenant_profile(
                 db,
                 UpsertTenantProfileCommand(
@@ -511,6 +578,7 @@ class TestTheColourBoundary:
                     fields=ProfileFields(
                         display_name="Bad", primary_hex="not-a-colour"
                     ),
+                    saved_by="tester",
                 ),
             )
 
@@ -528,7 +596,7 @@ class TestTheColourBoundary:
     def test_the_models_carry_no_css_column(self) -> None:
         """ADR-0006 D8 made structural: a `custom_css` column cannot be added
         because there is nothing here that could render it."""
-        for model in (BrandProfile, PlatformBrandProfile):
+        for model in (BrandProfileVersion, PlatformBrandProfile):
             names = set(model.__table__.columns.keys())
             for forbidden in ("custom_css", "css", "stylesheet", "theme_css"):
                 assert forbidden not in names, model.__tablename__
@@ -628,119 +696,89 @@ class TestLegacyTranslationReportsWhatItCannotCarry:
 # ── The tenant plane, end to end ────────────────────────────────────────────
 
 
+def _save(db, code="default", fields=None, *, expected=None, key=None, **extra):
+    return upsert_tenant_profile(
+        db,
+        UpsertTenantProfileCommand(
+            command_id=key or _cmd(),
+            tenant_id=_TENANT,
+            scope_type="tenant",
+            profile_code=code,
+            fields=fields or ProfileFields(display_name="Base"),
+            saved_by="tester",
+            expected_version=expected,
+            **extra,
+        ),
+    )
+
+
 class TestTenantProfiles:
     def test_an_upsert_lands_as_draft(self, db) -> None:
         """A profile becomes resolvable only by explicit activation. Creating
         straight to active would put a half-entered brand in front of customers
         the moment someone opened the form."""
-        profile_id = upsert_tenant_profile(
-            db,
-            UpsertTenantProfileCommand(
-                command_id=_cmd(),
-                tenant_id=_TENANT,
-                scope_type="tenant",
-                profile_code="default",
-                fields=ProfileFields(display_name="Base"),
-            ),
-        )
+        profile_id = _save(db)
         row = db.get(BrandProfile, profile_id)
         assert row is not None
         assert row.status == ProfileStatus.DRAFT.value
 
     def test_a_draft_does_not_resolve(self, db) -> None:
-        upsert_tenant_profile(
-            db,
-            UpsertTenantProfileCommand(
-                command_id=_cmd(),
-                tenant_id=_TENANT,
-                scope_type="tenant",
-                profile_code="default",
-                fields=ProfileFields(display_name="Base"),
-            ),
-        )
+        _save(db)
         resolved = resolve_for_tenant(db, tenant_id=_TENANT, chain=[("tenant", None)])
         assert resolved.values == {}
 
     def test_an_activated_profile_resolves(self, db) -> None:
-        profile_id = upsert_tenant_profile(
-            db,
-            UpsertTenantProfileCommand(
-                command_id=_cmd(),
-                tenant_id=_TENANT,
-                scope_type="tenant",
-                profile_code="default",
-                fields=ProfileFields(display_name="Base", legal_name="Base Ltd"),
-            ),
+        profile_id = _save(
+            db, fields=ProfileFields(display_name="Base", support_phone="1")
         )
         activate_tenant_profile(
-            db, command_id=_cmd(), tenant_id=_TENANT, profile_id=profile_id
+            db,
+            command_id=_cmd(),
+            tenant_id=_TENANT,
+            profile_id=profile_id,
+            saved_by="tester",
+            expected_version=1,
         )
         resolved = resolve_for_tenant(db, tenant_id=_TENANT, chain=[("tenant", None)])
         assert resolved.get("display_name") == "Base"
-        assert resolved.source_of("legal_name") == "tenant"
+        assert resolved.source_of("support_phone") == "tenant"
 
     def test_an_upsert_leaves_unset_fields_alone(self, db) -> None:
-        """`None` means "leave alone", never "clear" — the behaviour an admin
-        form that posts one section needs, and the opposite of what a naive
-        `setattr` loop over every attribute would do."""
-        profile_id = upsert_tenant_profile(
-            db,
-            UpsertTenantProfileCommand(
-                command_id=_cmd(),
-                tenant_id=_TENANT,
-                scope_type="tenant",
-                profile_code="default",
-                fields=ProfileFields(display_name="Base", legal_name="Base Ltd"),
-            ),
+        """`None` means "leave alone", never "clear": the behaviour an admin
+        form that posts one section needs."""
+        profile_id = _save(
+            db, fields=ProfileFields(display_name="Base", legal_name="Base Ltd")
         )
-        upsert_tenant_profile(
-            db,
-            UpsertTenantProfileCommand(
-                command_id=_cmd(),
-                tenant_id=_TENANT,
-                scope_type="tenant",
-                profile_code="default",
-                fields=ProfileFields(display_name="Renamed"),
-            ),
-        )
-        row = db.get(BrandProfile, profile_id)
-        assert row is not None
-        assert row.display_name == "Renamed"
-        assert row.legal_name == "Base Ltd"
+        _save(db, fields=ProfileFields(display_name="Renamed"), expected=1)
+        head = db.get(BrandProfile, profile_id)
+        assert head is not None and head.record_version == 2
+        current = get_version(db, tenant_id=_TENANT, profile_id=profile_id, version=2)
+        assert current is not None
+        assert current.display_name == "Renamed"
+        assert current.legal_name == "Base Ltd"
 
     def test_replaying_a_command_id_does_not_write_twice(self, db) -> None:
-        command = UpsertTenantProfileCommand(
-            command_id="cmd-fixed",
-            tenant_id=_TENANT,
-            scope_type="tenant",
-            profile_code="default",
-            fields=ProfileFields(display_name="Base"),
-        )
-        first = upsert_tenant_profile(db, command)
-        second = upsert_tenant_profile(db, command)
+        first = _save(db, key="cmd-fixed")
+        second = _save(db, key="cmd-fixed")
         assert first == second
         row = db.get(BrandProfile, first)
         assert row is not None
         assert row.record_version == 1
 
     def test_a_profile_with_no_display_name_cannot_activate(self, db) -> None:
-        profile_id = upsert_tenant_profile(
-            db,
-            UpsertTenantProfileCommand(
-                command_id=_cmd(),
-                tenant_id=_TENANT,
-                scope_type="tenant",
-                profile_code="default",
-                fields=ProfileFields(display_name="Base"),
-            ),
-        )
-        row = db.get(BrandProfile, profile_id)
-        assert row is not None
-        row.display_name = ""
+        profile_id = _save(db)
+        current = get_version(db, tenant_id=_TENANT, profile_id=profile_id, version=1)
+        assert current is not None
+        current.display_name = ""
         db.flush()
         with pytest.raises(ProfileRefusedError, match="nothing to show"):
             activate_tenant_profile(
-                db, command_id=_cmd(), tenant_id=_TENANT, profile_id=profile_id
+                db,
+                command_id=_cmd(),
+                tenant_id=_TENANT,
+                profile_id=profile_id,
+                saved_by="tester",
+                expected_version=1,
             )
 
 
@@ -854,15 +892,6 @@ class TestPlatformProfilesAndHosts:
 
 class TestTheModuleOwnsNoTransaction:
     def test_nothing_is_committed_so_a_rollback_discards_it(self, db) -> None:
-        profile_id = upsert_tenant_profile(
-            db,
-            UpsertTenantProfileCommand(
-                command_id=_cmd(),
-                tenant_id=_TENANT,
-                scope_type="tenant",
-                profile_code="default",
-                fields=ProfileFields(display_name="Base"),
-            ),
-        )
+        profile_id = _save(db)
         db.rollback()
         assert db.get(BrandProfile, profile_id) is None

@@ -1,0 +1,3336 @@
+{
+ "origin": "made-up cases (made-up ids, no personal data) run through today's Sub assignment code (ticket_assignment engine, rules, selectors); 'today' and 'final' are what that code produced; converted to the engine's own form (conditions list, new fact names, one rule per subject kind); the old-form cases live with the move tool",
+ "people": {
+  "p1": "00000000-0000-4000-8000-000000000001",
+  "p2": "00000000-0000-4000-8000-000000000002",
+  "p3": "00000000-0000-4000-8000-000000000003",
+  "p4": "00000000-0000-4000-8000-000000000004",
+  "p5": "00000000-0000-4000-8000-000000000005",
+  "p6": "00000000-0000-4000-8000-000000000006",
+  "p7": "00000000-0000-4000-8000-000000000007",
+  "p8": "00000000-0000-4000-8000-000000000008"
+ },
+ "project_cases": [
+  {
+   "name": "scoped project rule sets the team and clears managers",
+   "projects": [
+    {
+     "managers": {
+      "manager": "p7",
+      "project_manager": "p7"
+     },
+     "tasks": [
+      []
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "project_type",
+       "operator": "in",
+       "value": [
+        "fiber_optics_installation"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "fiber",
+     "people": [],
+     "pick_role": null,
+     "priority": 1,
+     "strategy": "team_only",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [
+       {
+        "assigned_to": null,
+        "assignees": []
+       }
+      ],
+      "team": "alpha"
+     },
+     "input": {
+      "managers": {
+       "manager": "p7",
+       "project_manager": "p7"
+      },
+      "tasks": [
+       []
+      ]
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": null,
+       "reason": "group_assigned",
+       "target": "team"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "project type mismatch",
+   "projects": [
+    {
+     "tasks": [
+      []
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "project_type",
+       "operator": "in",
+       "value": [
+        "cable_rerun"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "rerun",
+     "people": [],
+     "pick_role": null,
+     "priority": 1,
+     "strategy": "team_only",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [
+       {
+        "assigned_to": null,
+        "assignees": []
+       }
+      ],
+      "team": null
+     },
+     "input": {
+      "tasks": [
+       []
+      ]
+     },
+     "today": [
+      {
+       "assigned": false,
+       "assignee": null,
+       "reason": "no_matching_rule",
+       "target": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ticket scoped rule does not touch projects",
+   "projects": [
+    {
+     "tasks": [
+      []
+     ]
+    }
+   ],
+   "rules": [],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [
+       {
+        "assigned_to": null,
+        "assignees": []
+       }
+      ],
+      "team": null
+     },
+     "input": {
+      "tasks": [
+       []
+      ]
+     },
+     "today": [
+      {
+       "assigned": false,
+       "assignee": null,
+       "reason": "no_matching_rule",
+       "target": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "direct technical supervisor sets both manager fields",
+   "projects": [
+    {
+     "tasks": []
+    },
+    {
+     "managers": {
+      "manager": "p7"
+     },
+     "tasks": []
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "sup",
+     "people": [
+      [
+       "manager",
+       "p6"
+      ],
+      [
+       "project_manager",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 1,
+     "strategy": "direct",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": "p6",
+      "project_manager": "p6",
+      "tasks": [],
+      "team": null
+     },
+     "input": {
+      "tasks": []
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": "p6",
+       "reason": "assigned",
+       "target": "technical_supervisor"
+      }
+     ]
+    },
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": "p7",
+      "project_manager": "p6",
+      "tasks": [],
+      "team": null
+     },
+     "input": {
+      "managers": {
+       "manager": "p7"
+      },
+      "tasks": []
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": "p6",
+       "reason": "assigned",
+       "target": "technical_supervisor"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "direct site coordinator",
+   "projects": [
+    {
+     "tasks": []
+    },
+    {
+     "assistant": "p7",
+     "tasks": []
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "sc",
+     "people": [
+      [
+       "site_coordinator",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 1,
+     "strategy": "direct",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": "p6",
+      "manager": null,
+      "project_manager": null,
+      "tasks": [],
+      "team": null
+     },
+     "input": {
+      "tasks": []
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": "p6",
+       "reason": "assigned",
+       "target": "site_coordinator"
+      }
+     ]
+    },
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": "p7",
+      "manager": null,
+      "project_manager": null,
+      "tasks": [],
+      "team": null
+     },
+     "input": {
+      "assistant": "p7",
+      "tasks": []
+     },
+     "today": [
+      {
+       "assigned": false,
+       "assignee": "p6",
+       "reason": "already_assigned",
+       "target": "site_coordinator"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "direct technician fans out to tasks",
+   "projects": [
+    {
+     "tasks": [
+      [],
+      [
+       "p7"
+      ],
+      [
+       "p6"
+      ]
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "tech",
+     "people": [
+      [
+       "technician",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 1,
+     "strategy": "direct",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [
+       {
+        "assigned_to": "p6",
+        "assignees": [
+         "p6"
+        ]
+       },
+       {
+        "assigned_to": "p7",
+        "assignees": [
+         "p6",
+         "p7"
+        ]
+       },
+       {
+        "assigned_to": "p6",
+        "assignees": [
+         "p6"
+        ]
+       }
+      ],
+      "team": null
+     },
+     "input": {
+      "tasks": [
+       [],
+       [
+        "p7"
+       ],
+       [
+        "p6"
+       ]
+      ]
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": "p6",
+       "reason": "assigned",
+       "target": "technician"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "team rule then direct rules all apply, by priority",
+   "projects": [
+    {
+     "managers": {
+      "assistant": "p7",
+      "manager": "p7"
+     },
+     "place": "east",
+     "tasks": [
+      [],
+      []
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-EAST"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "team",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "beta"
+    },
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 1,
+     "name": "sup",
+     "people": [
+      [
+       "manager",
+       "p6"
+      ],
+      [
+       "project_manager",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 50,
+     "strategy": "direct",
+     "team": null
+    },
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 2,
+     "name": "tech",
+     "people": [
+      [
+       "technician",
+       "p5"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 10,
+     "strategy": "direct",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "place": [
+       "XX-EAST"
+      ],
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": "p6",
+      "project_manager": "p6",
+      "tasks": [
+       {
+        "assigned_to": "p5",
+        "assignees": [
+         "p5"
+        ]
+       },
+       {
+        "assigned_to": "p5",
+        "assignees": [
+         "p5"
+        ]
+       }
+      ],
+      "team": "beta"
+     },
+     "input": {
+      "managers": {
+       "assistant": "p7",
+       "manager": "p7"
+      },
+      "place": "east",
+      "tasks": [
+       [],
+       []
+      ]
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": null,
+       "reason": "group_assigned",
+       "target": "team"
+      },
+      {
+       "assigned": true,
+       "assignee": "p6",
+       "reason": "assigned",
+       "target": "technical_supervisor"
+      },
+      {
+       "assigned": true,
+       "assignee": "p5",
+       "reason": "assigned",
+       "target": "technician"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "direct rule first, team rule later clears it",
+   "projects": [
+    {
+     "place": "east",
+     "tasks": []
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "sup",
+     "people": [
+      [
+       "manager",
+       "p6"
+      ],
+      [
+       "project_manager",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "direct",
+     "team": null
+    },
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-EAST"
+       ]
+      }
+     ],
+     "index": 1,
+     "name": "team",
+     "people": [],
+     "pick_role": null,
+     "priority": 50,
+     "strategy": "team_only",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "place": [
+       "XX-EAST"
+      ],
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [],
+      "team": "beta"
+     },
+     "input": {
+      "place": "east",
+      "tasks": []
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": "p6",
+       "reason": "assigned",
+       "target": "technical_supervisor"
+      },
+      {
+       "assigned": true,
+       "assignee": null,
+       "reason": "group_assigned",
+       "target": "team"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "untyped direct rule serves projects",
+   "projects": [
+    {
+     "tasks": []
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "any",
+     "people": [
+      [
+       "manager",
+       "p6"
+      ],
+      [
+       "project_manager",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 1,
+     "strategy": "direct",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": "p6",
+      "project_manager": "p6",
+      "tasks": [],
+      "team": null
+     },
+     "input": {
+      "tasks": []
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": "p6",
+       "reason": "assigned",
+       "target": "technical_supervisor"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "pooled rule does nothing for a project",
+   "projects": [
+    {
+     "tasks": [
+      []
+     ]
+    }
+   ],
+   "rules": [],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [
+       {
+        "assigned_to": null,
+        "assignees": []
+       }
+      ],
+      "team": null
+     },
+     "input": {
+      "tasks": [
+       []
+      ]
+     },
+     "today": [
+      {
+       "assigned": false,
+       "assignee": null,
+       "reason": "no_matching_rule",
+       "target": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "no rule",
+   "projects": [
+    {
+     "tasks": []
+    }
+   ],
+   "rules": [],
+   "steps": [
+    {
+     "facts": {
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [],
+      "team": null
+     },
+     "input": {
+      "tasks": []
+     },
+     "today": [
+      {
+       "assigned": false,
+       "assignee": null,
+       "reason": "no_matching_rule",
+       "target": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "technician added then a later team rule: tasks keep the technician",
+   "projects": [
+    {
+     "place": "east",
+     "tasks": [
+      [],
+      []
+     ]
+    }
+   ],
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "tech",
+     "people": [
+      [
+       "technician",
+       "p5"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "direct",
+     "team": null
+    },
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-EAST"
+       ]
+      }
+     ],
+     "index": 1,
+     "name": "team",
+     "people": [],
+     "pick_role": null,
+     "priority": 50,
+     "strategy": "team_only",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "place": [
+       "XX-EAST"
+      ],
+      "priority": "medium",
+      "project_type": "fiber_optics_installation"
+     },
+     "final": {
+      "assistant": null,
+      "manager": null,
+      "project_manager": null,
+      "tasks": [
+       {
+        "assigned_to": "p5",
+        "assignees": [
+         "p5"
+        ]
+       },
+       {
+        "assigned_to": "p5",
+        "assignees": [
+         "p5"
+        ]
+       }
+      ],
+      "team": "beta"
+     },
+     "input": {
+      "place": "east",
+      "tasks": [
+       [],
+       []
+      ]
+     },
+     "today": [
+      {
+       "assigned": true,
+       "assignee": "p5",
+       "reason": "assigned",
+       "target": "technician"
+      },
+      {
+       "assigned": true,
+       "assignee": null,
+       "reason": "group_assigned",
+       "target": "team"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "teams": {
+  "alpha": [
+   "p1",
+   "p2",
+   "p3"
+  ],
+  "beta": [
+   "p4",
+   "p5"
+  ],
+  "gamma": []
+ },
+ "ticket_cases": [
+  {
+   "name": "round robin walks the team in id order",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "ops",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p3",
+      "assignees": [
+       "p3"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p3",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "round robin continues after a stored last person",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "last": "p2",
+     "name": "ops",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p3",
+      "assignees": [
+       "p3"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p3",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "round robin starts at the first when the last has left",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "last": "p7",
+     "name": "ops",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "rule without team uses the ticket's team",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "any",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 1,
+     "strategy": "round_robin",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "34f4c93e-a20e-54f0-9417-d42260c66968"
+     },
+     "final": {
+      "assigned_to": "p4",
+      "assignees": [
+       "p4"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "team": "beta"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p4",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "34f4c93e-a20e-54f0-9417-d42260c66968"
+     },
+     "final": {
+      "assigned_to": "p5",
+      "assignees": [
+       "p5"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "team": "beta"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p5",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "34f4c93e-a20e-54f0-9417-d42260c66968"
+     },
+     "final": {
+      "assigned_to": "p4",
+      "assignees": [
+       "p4"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "team": "beta"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p4",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "beta"
+    },
+    {
+     "team": "beta"
+    },
+    {
+     "team": "beta"
+    }
+   ]
+  },
+  {
+   "loads": {
+    "p1": 3,
+    "p2": 1,
+    "p3": 2
+   },
+   "name": "least loaded takes the fewest open",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "ll",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "least_loaded",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "least_loaded",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "least_loaded",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p3",
+      "assignees": [
+       "p3"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p3",
+      "reason": "assigned",
+      "strategy": "least_loaded",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "least_loaded",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "loads": {
+    "p1": 1,
+    "p2": 1,
+    "p3": 1
+   },
+   "name": "least loaded tie goes to the lowest id",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "ll",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "least_loaded",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "least_loaded",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "loads": {
+    "p1": 2,
+    "p2": 3,
+    "p3": 1
+   },
+   "max_open": 2,
+   "name": "max open keeps people with at most that many",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "ll",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p3",
+      "assignees": [
+       "p3"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p3",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "loads": {
+    "p1": 5,
+    "p2": 5,
+    "p3": 5
+   },
+   "max_open": 1,
+   "name": "everybody over the limit: queue fallback team",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "ll",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": null
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "queue_fallback_team_assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": null
+    }
+   ]
+  },
+  {
+   "loads": {
+    "p1": 5,
+    "p2": 5,
+    "p3": 5
+   },
+   "max_open": 1,
+   "name": "everybody over the limit but the ticket has a team",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "ll",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "34f4c93e-a20e-54f0-9417-d42260c66968"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "team": "beta"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_eligible_candidates",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "beta"
+    }
+   ]
+  },
+  {
+   "name": "empty team: queue fallback",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "rr",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "gamma"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "gamma"
+     },
+     "input": {
+      "team": null
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "queue_fallback_team_assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": null
+    }
+   ]
+  },
+  {
+   "name": "scoped rule gives the team only",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-NORTH"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "north",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-NORTH"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "place": "north",
+      "team": null
+     },
+     "today": {
+      "assigned": true,
+      "assignee": null,
+      "reason": "group_assigned",
+      "strategy": "group",
+      "target": "team"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-SOUTH"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "place": "south"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": "north",
+     "team": null
+    },
+    {
+     "place": "south"
+    }
+   ]
+  },
+  {
+   "name": "scoped rule clears earlier people",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-NORTH"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "north",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-NORTH"
+      ],
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1",
+       "p2"
+      ],
+      "manager": "p3",
+      "place": "north",
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": null,
+      "reason": "group_assigned",
+      "strategy": "group",
+      "target": "team"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "assigned_to": "p1",
+     "assignees": [
+      "p1",
+      "p2"
+     ],
+     "manager": "p3",
+     "place": "north",
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "higher priority scoped rule beats a pooled rule",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "pool",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 10,
+     "strategy": "round_robin",
+     "team": "alpha"
+    },
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "category",
+       "operator": "in",
+       "value": [
+        "repair"
+       ]
+      }
+     ],
+     "index": 1,
+     "name": "scoped",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "category": [
+       "repair"
+      ],
+      "channel": "web",
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "ticket_type": "repair"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": null,
+      "reason": "group_assigned",
+      "strategy": "group",
+      "target": "team"
+     }
+    },
+    {
+     "facts": {
+      "category": [
+       "install"
+      ],
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha",
+      "ticket_type": "install"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "ticket_type": "repair"
+    },
+    {
+     "team": "alpha",
+     "ticket_type": "install"
+    }
+   ]
+  },
+  {
+   "name": "lower priority pooled rule when the scoped one is unmatched",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "pool",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 10,
+     "strategy": "round_robin",
+     "team": "alpha"
+    },
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "category",
+       "operator": "in",
+       "value": [
+        "repair"
+       ]
+      }
+     ],
+     "index": 1,
+     "name": "scoped",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "category": [
+       "install"
+      ],
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha",
+      "ticket_type": "install"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "category": [
+       "install"
+      ],
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha",
+      "ticket_type": "install"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha",
+     "ticket_type": "install"
+    },
+    {
+     "team": "alpha",
+     "ticket_type": "install"
+    }
+   ]
+  },
+  {
+   "name": "priority condition only (not a scope key) stays pooled",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [
+      {
+       "field_key": "priority",
+       "operator": "in",
+       "value": [
+        "urgent",
+        "high"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "urgent",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "urgent",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "priority": "urgent",
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "low",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "priority": "low",
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "high",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "priority": "high",
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "priority": "urgent",
+     "team": "alpha"
+    },
+    {
+     "priority": "low",
+     "team": "alpha"
+    },
+    {
+     "priority": "high",
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "source condition",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [
+      {
+       "field_key": "channel",
+       "operator": "in",
+       "value": [
+        "phone"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "phone",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "phone",
+      "priority": "medium",
+      "team": "34f4c93e-a20e-54f0-9417-d42260c66968"
+     },
+     "final": {
+      "assigned_to": "p4",
+      "assignees": [
+       "p4"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "channel": "phone",
+      "team": "beta"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p4",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "34f4c93e-a20e-54f0-9417-d42260c66968"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "channel": "web",
+      "team": "beta"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "channel": "phone",
+     "team": "beta"
+    },
+    {
+     "channel": "web",
+     "team": "beta"
+    }
+   ]
+  },
+  {
+   "name": "tags match on any",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "tags",
+       "operator": "in",
+       "value": [
+        "vip",
+        "outage"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "vip",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "tags": [
+       "outage",
+       "x"
+      ]
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "beta"
+     },
+     "input": {
+      "tags": [
+       "Outage",
+       "x"
+      ]
+     },
+     "today": {
+      "assigned": true,
+      "assignee": null,
+      "reason": "group_assigned",
+      "strategy": "group",
+      "target": "team"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "tags": [
+       "x"
+      ]
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "tags": [
+       "x"
+      ]
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "tags": []
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "tags": [
+      "Outage",
+      "x"
+     ]
+    },
+    {
+     "tags": [
+      "x"
+     ]
+    },
+    {
+     "tags": []
+    }
+   ]
+  },
+  {
+   "name": "service team condition",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "team",
+       "operator": "in",
+       "value": [
+        "34f4c93e-a20e-54f0-9417-d42260c66968"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "by team",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "34f4c93e-a20e-54f0-9417-d42260c66968"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "beta"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": null,
+      "reason": "group_assigned",
+      "strategy": "group",
+      "target": "team"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "beta"
+    },
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "a ticket without the fact does not match its condition",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-NORTH"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "north",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "place": null
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": null
+    }
+   ]
+  },
+  {
+   "name": "direct technician",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-WEST"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "direct",
+     "people": [
+      [
+       "technician",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "direct",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-WEST"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": "p6",
+      "assignees": [
+       "p6"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "place": "west"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p6",
+      "reason": "assigned",
+      "strategy": "direct",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-WEST"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": "p6",
+      "assignees": [
+       "p6"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "assigned_to": "p6",
+      "assignees": [
+       "p6"
+      ],
+      "place": "west"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": "p6",
+      "reason": "already_assigned",
+      "strategy": "direct",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-WEST"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1",
+       "p6"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "place": "west"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p6",
+      "reason": "assigned",
+      "strategy": "direct",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": "west"
+    },
+    {
+     "assigned_to": "p6",
+     "assignees": [
+      "p6"
+     ],
+     "place": "west"
+    },
+    {
+     "assigned_to": "p1",
+     "assignees": [
+      "p1"
+     ],
+     "place": "west"
+    }
+   ]
+  },
+  {
+   "name": "direct technical supervisor only when empty",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-WEST"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "sup",
+     "people": [
+      [
+       "manager",
+       "p6"
+      ]
+     ],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "direct",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-WEST"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": "p6",
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "place": "west"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p6",
+      "reason": "assigned",
+      "strategy": "direct",
+      "target": "technical_supervisor"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-WEST"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": "p7",
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "manager": "p7",
+      "place": "west"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": "p6",
+      "reason": "already_assigned",
+      "strategy": "direct",
+      "target": "technical_supervisor"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": "west"
+    },
+    {
+     "manager": "p7",
+     "place": "west"
+    }
+   ]
+  },
+  {
+   "name": "direct site coordinator is unsupported today",
+   "rules": [],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-WEST"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "place": "west"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": "p6",
+      "reason": "unsupported_assignment_target",
+      "strategy": null,
+      "target": "site_coordinator"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": "west"
+    }
+   ]
+  },
+  {
+   "name": "a pooled rule does not pick when someone is assigned",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "rr",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p3",
+      "assignees": [
+       "p3"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "assigned_to": "p3",
+      "assignees": [
+       "p3"
+      ],
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": "p3",
+      "reason": "already_assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "assigned_to": "p3",
+     "assignees": [
+      "p3"
+     ],
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "no rule matches",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-NORTH"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "north",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-SOUTH"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "place": "south"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_matching_rule",
+      "strategy": null,
+      "target": null
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": "south"
+    }
+   ]
+  },
+  {
+   "name": "priority order then oldest",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "older",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 50,
+     "strategy": "round_robin",
+     "team": "alpha"
+    },
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 1,
+     "name": "newer same priority",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 50,
+     "strategy": "round_robin",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p1",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p2",
+      "assignees": [
+       "p2"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p2",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    },
+    {
+     "facts": {
+      "channel": "web",
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": "p3",
+      "assignees": [
+       "p3"
+      ],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha"
+     },
+     "input": {
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": "p3",
+      "reason": "assigned",
+      "strategy": "round_robin",
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    },
+    {
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "auto": true,
+   "fallback_rule": {
+    "assignees": [
+     "p5"
+    ],
+    "manager": "p6",
+    "team": "alpha",
+    "technician": "p7"
+   },
+   "name": "region fallback when no rule matches",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-NORTH"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "north",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": "beta"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-EAST"
+      ],
+      "priority": "medium"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [
+       "p1",
+       "p2",
+       "p3",
+       "p5"
+      ],
+      "manager": "p6",
+      "site_coordinator": null,
+      "team": "alpha",
+      "technician_field": "p7"
+     },
+     "input": {
+      "place": "east"
+     },
+     "today": {
+      "assigned": true,
+      "assignee": null,
+      "reason": "region",
+      "strategy": null,
+      "target": null
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": "east"
+    }
+   ]
+  },
+  {
+   "auto": true,
+   "fallback_rule": {
+    "assignees": [
+     "p5"
+    ],
+    "manager": "p6",
+    "team": "alpha",
+    "technician": "p7"
+   },
+   "loads": {
+    "p1": 5,
+    "p2": 5,
+    "p3": 5
+   },
+   "max_open": 1,
+   "name": "region fallback after a matched rule found nobody",
+   "rules": [
+    {
+     "clear_earlier": false,
+     "conditions": [],
+     "index": 0,
+     "name": "pool",
+     "people": [],
+     "pick_role": "technician",
+     "priority": 100,
+     "strategy": "round_robin",
+     "team": "alpha"
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-EAST"
+      ],
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": "alpha",
+      "technician_field": null
+     },
+     "input": {
+      "place": "east",
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "no_eligible_candidates",
+      "strategy": null,
+      "target": "technician"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "place": "east",
+     "team": "alpha"
+    }
+   ]
+  },
+  {
+   "name": "scoped rule without a team clears people and the team",
+   "rules": [
+    {
+     "clear_earlier": true,
+     "conditions": [
+      {
+       "field_key": "place",
+       "operator": "in",
+       "value": [
+        "XX-NORTH"
+       ]
+      }
+     ],
+     "index": 0,
+     "name": "north no team",
+     "people": [],
+     "pick_role": null,
+     "priority": 100,
+     "strategy": "team_only",
+     "team": null
+    }
+   ],
+   "steps": [
+    {
+     "facts": {
+      "channel": "web",
+      "place": [
+       "XX-NORTH"
+      ],
+      "priority": "medium",
+      "team": "897ee325-c2e5-58c6-9c7c-b23fc5db2291"
+     },
+     "final": {
+      "assigned_to": null,
+      "assignees": [],
+      "manager": null,
+      "site_coordinator": null,
+      "team": null
+     },
+     "input": {
+      "assigned_to": "p1",
+      "assignees": [
+       "p1"
+      ],
+      "manager": "p2",
+      "place": "north",
+      "team": "alpha"
+     },
+     "today": {
+      "assigned": false,
+      "assignee": null,
+      "reason": "individual_assignment_suppressed_by_rule",
+      "strategy": null,
+      "target": "rule_scope"
+     }
+    }
+   ],
+   "tickets": [
+    {
+     "assigned_to": "p1",
+     "assignees": [
+      "p1"
+     ],
+     "manager": "p2",
+     "place": "north",
+     "team": "alpha"
+    }
+   ]
+  }
+ ]
+}

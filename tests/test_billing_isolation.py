@@ -96,6 +96,8 @@ from tests.billing_frozen_fixtures import (
     withholding_command as frozen_withholding_command,
 )
 from tests.billing_predecessor_fixtures import predecessor_obligation_columns
+from tests.past_the_orm import write_past_the_orm
+from dotmac_kernel.testing.stand_ins import stand_in
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = (
@@ -2469,7 +2471,11 @@ def test_available_credit_refuses_unbacked_position_without_posting(
             session, scope, suffix=f"draw-unbacked-{plane}"
         )
         with monkeypatch.context() as synthetic:
-            synthetic.setattr(service, "emit_posting_consequence", lambda *a, **k: None)
+            synthetic.setattr(
+                service,
+                "emit_posting_consequence",
+                stand_in(service.emit_posting_consequence, lambda *a, **k: None),
+            )
             _post_group(
                 session,
                 scope=scope,
@@ -2788,7 +2794,7 @@ def test_multiline_database_affinity_and_issued_line_freeze(scratch, plane):
     }
     with engine.begin() as connection:
         with pytest.raises(DBAPIError) as error, connection.begin_nested():
-            connection.execute(text(insert), params)
+            write_past_the_orm(connection, text(insert), params)
         assert error.value.orig.sqlstate == "23503"
     with _session(url, scope) as session:
         issue_document(
@@ -2804,7 +2810,8 @@ def test_multiline_database_affinity_and_issued_line_freeze(scratch, plane):
             insert,
         ):
             with pytest.raises(DBAPIError) as error, connection.begin_nested():
-                connection.execute(
+                write_past_the_orm(
+                    connection,
                     text(statement),
                     {**params, "id": uuid.uuid4(), "obligation_id": None},
                 )
@@ -2848,7 +2855,8 @@ def test_multiline_issue_rechecks_rated_totals_and_grouping(scratch, plane):
         session.commit()
     engine = create_engine(admin_url)
     with engine.begin() as connection:
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}documents SET grand_total=239 WHERE id=:id"
             ),
@@ -2863,13 +2871,15 @@ def test_multiline_issue_rechecks_rated_totals_and_grouping(scratch, plane):
                 numbering=NUMBERING,
             )
     with engine.begin() as connection:
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}documents SET grand_total=240 WHERE id=:id"
             ),
             {"id": document_id},
         )
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}document_lines "
                 "SET quantity=3 WHERE document_id=:id AND line_number=2"
@@ -2885,7 +2895,8 @@ def test_multiline_issue_rechecks_rated_totals_and_grouping(scratch, plane):
                 numbering=NUMBERING,
             )
     with engine.begin() as connection:
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}document_lines "
                 "SET quantity=2, unit_amount=50.001 "
@@ -2993,10 +3004,11 @@ def test_multiline_upgrade_backfills_historical_issued_lines_without_financial_e
                 ),
                 schema=models.SCHEMA,
             )
-            session.execute(legacy_document_table.insert().values(**values))
+            write_past_the_orm(session, legacy_document_table.insert().values(**values))
             tenant_column = "tenant_id," if plane == "tenant" else ""
             tenant_value = ":tenant_id," if plane == "tenant" else ""
-            session.execute(
+            write_past_the_orm(
+                session,
                 text(f"""INSERT INTO mod_billing.{prefix}document_lines
                 ({tenant_column}id,document_id,obligation_id,line_number,description,quantity,unit_code,
                  unit_amount,pre_tax_amount,tax_amount,total_amount,currency,minor_units,price_source_version)
@@ -3081,14 +3093,16 @@ def test_multiline_upgrade_backfills_historical_issued_lines_without_financial_e
             multiline_id = multiline.id
             session.commit()
         with engine.begin() as connection:
-            connection.execute(
+            write_past_the_orm(
+                connection,
                 text(
                     f"DELETE FROM mod_billing.{prefix}document_lines "
                     "WHERE document_id=:id AND line_number=2"
                 ),
                 {"id": multiline_id},
             )
-            connection.execute(
+            write_past_the_orm(
+                connection,
                 text(
                     f"UPDATE mod_billing.{prefix}documents "
                     "SET subtotal=100,tax_total=20,grand_total=120 WHERE id=:id"
@@ -3401,7 +3415,8 @@ def test_multiline_authoring_mode_survives_draft_shrink_and_cannot_be_changed(
     engine = create_engine(admin_url)
     with engine.begin() as connection:
         with pytest.raises(DBAPIError) as error, connection.begin_nested():
-            connection.execute(
+            write_past_the_orm(
+                connection,
                 text(
                     f"UPDATE mod_billing.{prefix}documents "
                     "SET authoring_mode='legacy_single' WHERE id=:id"
@@ -3409,21 +3424,24 @@ def test_multiline_authoring_mode_survives_draft_shrink_and_cannot_be_changed(
                 {"id": document_id},
             )
         assert error.value.orig.sqlstate == "23001"
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"DELETE FROM mod_billing.{prefix}document_lines "
                 "WHERE document_id=:id AND line_number=2"
             ),
             {"id": document_id},
         )
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}documents "
                 "SET subtotal=100,tax_total=20,grand_total=120 WHERE id=:id"
             ),
             {"id": document_id},
         )
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"UPDATE mod_billing.{prefix}document_lines "
                 "SET quantity=3 WHERE document_id=:id"
@@ -4153,7 +4171,7 @@ def _withholding_command(
         document_id=document_id,
         recognition_basis_code="invoice_issued",
         fact_kind="invoice",
-        transaction_side="withholding",
+        transaction_side="withheld_from_us",
         determined_at=NOW,
     )
     return AcceptWithholdingDischarge(

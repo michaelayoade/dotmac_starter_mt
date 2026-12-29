@@ -12,10 +12,14 @@ port-delta.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_FILE = ROOT / "VERSION"

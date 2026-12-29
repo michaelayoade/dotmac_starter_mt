@@ -26,8 +26,10 @@ profile has to stay readable after a file is purged.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
+from uuid import UUID
 
 # ── Errors ──────────────────────────────────────────────────────────────────
 
@@ -57,6 +59,33 @@ class UnknownLockedFieldError(BrandProfileError):
         )
 
 
+class StaleVersionError(BrandProfileError):
+    """The save was made from a version that is no longer the current one.
+
+    A second tab, or another person, saved first. The caller keeps its own text
+    and shows the current version number so the person can decide.
+    """
+
+    def __init__(self, *, expected: int | None, current: int) -> None:
+        self.expected = expected
+        self.current = current
+        super().__init__(
+            f"saved from version {expected}, but the current version is {current}"
+        )
+
+
+class LockedFieldError(BrandProfileError):
+    """A broader level has locked this field, so this level cannot supply it.
+
+    Names the level that holds the lock (the broadest, when several do).
+    """
+
+    def __init__(self, *, field: str, level: str) -> None:
+        self.field = field
+        self.level = level
+        super().__init__(f"{field!r} is locked by level {level!r}")
+
+
 class HostBindingRefusedError(BrandProfileError):
     """A host cannot be bound as asked."""
 
@@ -81,6 +110,7 @@ class ProfileFields:
     #: `IDENTITY_FIELDS` is the set a higher layer typically pins.
     legal_name: str | None = None
     legal_address: dict[str, Any] | None = None
+    tax_number: str | None = None
 
     #: Two colours. Validated by `dotmac_ui.BrandOverride` when the resolved
     #: brand is rendered, not here — a second parser would eventually accept
@@ -125,10 +155,55 @@ class ProfileFields:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class LegalValues:
+    """A whole legal identity held AT one level: never a mix of levels."""
+
+    legal_name: str
+    legal_address: dict[str, Any]
+    level: str
+    version: int
+    tax_number: str = ""
+
+
+@runtime_checkable
+class BrandFiles(Protocol):
+    """What Brand Profiles needs from a file store, and nothing more (design 10).
+
+    `dotmac-files` provides a class that fits (its `DeclaredFileStore`); the app
+    passes one to the other on one line, and this module imports neither side.
+    Upload is two steps: `save` stores the checked bytes and records the file
+    row, returning the reference the next brand version will hold. The bytes are
+    stored first, outside any database transaction; an unused file is cleared by
+    the existing orphan check. A read is two steps too: `read_target` (database)
+    then `read_checked` (storage), each refusing a reference that is not this
+    scope's. `scope` is the store's own tenant scope object; it is opaque here.
+    """
+
+    def save(
+        self,
+        db: Any,
+        *,
+        scope: Any,
+        filename: str,
+        media_type: str,
+        chunks: Iterable[bytes],
+        max_bytes: int | None = None,
+    ) -> UUID: ...
+
+    def read_target(self, db: Any, *, scope: Any, file_ref: str | UUID) -> Any: ...
+
+    def read_checked(self, *, scope: Any, target: Any) -> Any: ...
+
+
 __all__ = [
+    "BrandFiles",
     "BrandProfileError",
     "HostBindingRefusedError",
+    "LegalValues",
+    "LockedFieldError",
     "ProfileFields",
     "ProfileRefusedError",
+    "StaleVersionError",
     "UnknownLockedFieldError",
 ]

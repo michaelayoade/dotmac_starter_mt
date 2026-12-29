@@ -7,8 +7,19 @@ from dotmac_kernel.prerequisites import (
     TENANT_AUDIT_LOG_V1,
     TENANT_SCOPE_CATALOG_V1,
 )
+from dotmac_kernel.wording import audit_words
 
 from dotmac_fulfillment.models import TENANT_TABLES
+
+#: What the change history calls this module's entries.
+_AUDIT_WORDS = audit_words(
+    {
+        "fulfillment.repair.attempt_redriven": "Attempt repeated",
+        "fulfillment.repair.compensation_requested": "Reversal requested",
+        "fulfillment.repair.outcome_terminalized": "Outcome closed",
+        "fulfillment_run": "Fulfilment",
+    }
+)
 
 module = ModuleManifest(
     code="fulfillment",
@@ -26,6 +37,7 @@ module = ModuleManifest(
         TENANT_AUDIT_LOG_V1.name,
     ),
     outbox_event_types=("fulfillment.reobserve_due.v1",),
+    words=_AUDIT_WORDS,
     audit_actions=(
         "fulfillment.repair.attempt_redriven",
         "fulfillment.repair.compensation_requested",

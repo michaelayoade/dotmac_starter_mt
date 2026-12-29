@@ -1,0 +1,22 @@
+schema_version = 1
+package = "dotmac-connector-map-tiles"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+
+owner = "Dotmac Integrator connector for map background tiles."
+contract = "Name the address a browser fetches map tiles from: map.tiles.v1, live. Own no map data, file, cache or policy."
+
+source_repositories = []
+source_revisions = []
+source_paths = []
+preserved_tests = []
+
+contract_consumers = []
+candidate_consumers = ["dotmac_sub"]
+inventory_evidence = ["docs/adr/0024-apps-compose-by-synchronizing-data.md"]
+
+first_cutover = "None yet."
+shadow_and_drift = "None: nothing runs through it yet."
+local_copy_retirement = "Delete the app's own tile address setting when it uses the connection."
+next_action = "Run the tests; read Mapbox's Product Terms before anything passes its tiles on."

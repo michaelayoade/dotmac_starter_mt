@@ -1,0 +1,13 @@
+{command}
+  { <cr>||<K> }:
+
+  -----------------------------------------------------------------------------
+  Index   Vlan ID  Vlan Attr  Port type F/S/P  VPI  VCI    Flow type  Flow para Rx    Tx    State
+          SVLAN    SVLAN           CVLAN
+  -----------------------------------------------------------------------------
+  27      201      common     gpon 0/2 /1  0    2      vlan       201       86    86    up
+  28      203      common     gpon 0/2 /1  0    3      vlan       203       -     -     down
+  -----------------------------------------------------------------------------
+  Total : 2 (Up/Down : 1/1)
+
+lab-olt#

@@ -18,6 +18,7 @@ from dotmac_billing import BillingRuleViolation, OpenReceivableDocumentV1
 from dotmac_billing.contracts import DueDateBasisStatus
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.testing.stand_ins import stand_in
 from dotmac_money_flows import (
     BalancePassFailed,
     DepositApplication,
@@ -75,6 +76,18 @@ def test_the_transition_table_is_exactly_the_governed_graph():
     }
     for terminal in (SettleState.SETTLED, SettleState.RESOLVED):
         assert terminal not in SETTLE_TRANSITIONS
+
+
+@pytest.fixture(autouse=True)
+def _nothing_waits_to_be_credited(monkeypatch):
+    """What is still to pay is what is open, unless a case says otherwise."""
+    monkeypatch.setattr(
+        flows,
+        "still_to_pay",
+        lambda db, *, scope, document_id: flows.get_document_exposure(
+            db, scope=scope, document_id=document_id
+        ).collectible_receivable,
+    )
 
 
 def test_the_python_table_matches_the_database_trigger():
@@ -188,9 +201,9 @@ def _install(
         target_reference=target_ref,
         purpose=SimpleNamespace(value=purpose),
     )
-    monkeypatch.setattr(flows, "get_confirmed_cash_v1", lambda *a, **k: cash)
+    monkeypatch.setattr(flows, "get_confirmed_cash_v1", stand_in(flows.get_confirmed_cash_v1, lambda *a, **k: cash))
     monkeypatch.setattr(
-        flows, "get_payment_intent_v1", lambda *a, **k: intent if found else None
+        flows, "get_payment_intent_v1", stand_in(flows.get_payment_intent_v1, lambda *a, **k: intent if found else None)
     )
     return cash, intent
 
@@ -298,14 +311,12 @@ def test_a_replay_calls_no_owner(monkeypatch):
     for name in (
         "get_confirmed_cash_v1",
         "get_payment_intent_v1",
-        "accept_settlement",
-        "apply_available_credit",
-        "accept_withholding_discharge",
+        "run_billing",
         "get_document_exposure",
         "list_open_receivable_documents",
     ):
         monkeypatch.setattr(flows, name, boom)
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: row)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: row))
     ports = _ports(ACCOUNT)
     outcome = flows.settle_confirmation(
         None, scope=TenantScope(uuid4()), command=_command(), ports=ports
@@ -377,12 +388,13 @@ def test_the_posting_instant_is_the_cash_observation_not_a_caller_choice(monkeyp
     plan = _prepare(_ports(ACCOUNT))
     seen = {}
 
-    def capture(db, *, scope, command, accepted_confirmation_evidence):
+    def capture(db, scope, name, command, *, key, at, ports=None):
+        assert name == "billing.payment.receive"
         seen["occurred_at"] = command.occurred_at
         seen["observed_at"] = command.observed_at
         raise RuntimeError("stop after the claim")
 
-    monkeypatch.setattr(flows, "accept_settlement", capture)
+    monkeypatch.setattr(flows, "run_billing", capture)
     with pytest.raises(RuntimeError):
         flows._execute(
             None, TenantScope(uuid4()), _command(), plan, uuid4(), recheck=False
@@ -425,13 +437,13 @@ def test_a_read_refusal_or_a_stalled_cursor_is_unreadable_not_a_refusal(monkeypa
     def refuse(*args, **kwargs):
         raise BillingRuleViolation("stale_exposure", "stale exposure")
 
-    monkeypatch.setattr(flows, "list_open_receivable_documents", refuse)
+    monkeypatch.setattr(flows, "list_open_receivable_documents", stand_in(flows.list_open_receivable_documents, refuse))
     assert flows._walk_open_documents(None, TenantScope(uuid4()), uuid4(), NGN) is None
 
     monkeypatch.setattr(
         flows,
         "list_open_receivable_documents",
-        lambda *a, **k: _page([], "same"),
+        stand_in(flows.list_open_receivable_documents, lambda *a, **k: _page([], "same")),
     )
     assert flows._walk_open_documents(None, TenantScope(uuid4()), uuid4(), NGN) is None
 
@@ -518,9 +530,9 @@ def test_the_same_component_twice_is_refused_before_any_write(monkeypatch):
     def boom(*args, **kwargs):
         raise AssertionError("an owner was written")
 
-    for name in ("accept_settlement", "accept_withholding_discharge"):
+    for name in ("run_billing",):
         monkeypatch.setattr(flows, name, boom)
-    monkeypatch.setattr(flows, "_find", lambda *a, **k: None)
+    monkeypatch.setattr(flows, "_find", stand_in(flows._find, lambda *a, **k: None))
     inserted = {}
 
     def capture(db, tenant_id, instance_id, command, **kw):
@@ -569,18 +581,17 @@ def test_every_deduction_is_accepted_in_order_before_the_whole_invoice_pass(
     command = _command_v2(first, second)
     plan = _prepare(ports, command)
     settlement_id = uuid4()
-    monkeypatch.setattr(
-        flows,
-        "accept_settlement",
-        lambda *a, **k: events.append("cash") or SimpleNamespace(id=settlement_id),
-    )
 
-    def discharge(db, *, scope, command):
-        events.append(command.idempotency_key)
+    def billing(db, scope, name, command, **kwargs):
+        if name == "billing.payment.receive":
+            events.append("cash")
+            return settlement_id
+        assert name == "billing.tax.record"
         assert command.settlement_id == settlement_id
-        return SimpleNamespace(id=uuid4())
+        events.append(command.idempotency_key)
+        return uuid4()
 
-    monkeypatch.setattr(flows, "accept_withholding_discharge", discharge)
+    monkeypatch.setattr(flows, "run_billing", billing)
     result = flows._execute(
         None, TenantScope(uuid4()), command, plan, uuid4(), recheck=False
     )
@@ -603,10 +614,11 @@ def test_a_v1_withholding_is_stored_as_a_single_reference(monkeypatch):
     plan = _prepare(ports, command)
     ref = uuid4()
     monkeypatch.setattr(
-        flows, "accept_settlement", lambda *a, **k: SimpleNamespace(id=uuid4())
-    )
-    monkeypatch.setattr(
-        flows, "accept_withholding_discharge", lambda *a, **k: SimpleNamespace(id=ref)
+        flows,
+        "run_billing",
+        stand_in(flows.run_billing, lambda db, scope, name, command, **k: (
+            ref if name == "billing.tax.record" else uuid4()
+        )),
     )
     result = flows._execute(
         None, TenantScope(uuid4()), command, plan, uuid4(), recheck=False
@@ -665,7 +677,7 @@ def test_a_v2_deduction_on_another_document_than_the_bound_one_is_refused(
     monkeypatch.setattr(
         flows,
         "get_document_exposure",
-        lambda *a, **k: SimpleNamespace(billing_account_id=BOUND.billing_account_id),
+        stand_in(flows.get_document_exposure, lambda *a, **k: SimpleNamespace(billing_account_id=BOUND.billing_account_id)),
     )
     ports = _ports(BOUND, _MANUAL_POLICY)
     refused = _prepare(ports, _command_v2(on(bound, "a"), on(uuid4(), "b")))
@@ -688,18 +700,16 @@ def test_a_failing_deduction_is_named_by_position_and_component(monkeypatch):
     first, second = _deduction(), _deduction()
     command = _command_v2(first, second)
     plan = _prepare(ports, command)
-    monkeypatch.setattr(
-        flows, "accept_settlement", lambda *a, **k: SimpleNamespace(id=uuid4())
-    )
     calls = []
 
-    def discharge(db, *, scope, command):
-        calls.append(command.idempotency_key)
-        if len(calls) == 2:
-            raise BillingRuleViolation("no_component", "refused")
-        return SimpleNamespace(id=uuid4())
+    def billing(db, scope, name, command, **kwargs):
+        if name == "billing.tax.record":
+            calls.append(command.idempotency_key)
+            if len(calls) == 2:
+                raise BillingRuleViolation("no_component", "refused")
+        return uuid4()
 
-    monkeypatch.setattr(flows, "accept_withholding_discharge", discharge)
+    monkeypatch.setattr(flows, "run_billing", billing)
     with pytest.raises(BillingRuleViolation) as caught:
         flows._execute(
             None, TenantScope(uuid4()), command, plan, uuid4(), recheck=False
@@ -736,9 +746,9 @@ def _no_lock(monkeypatch):
     def boom(*args, **kwargs):
         raise AssertionError("a balance pass ran for an unverified trigger")
 
-    monkeypatch.setattr(flows, "get_funding_availability", boom)
-    monkeypatch.setattr(flows, "get_document_exposure", boom)
-    monkeypatch.setattr(flows, "_balance_pass", boom)
+    monkeypatch.setattr(flows, "get_funding_availability", stand_in(flows.get_funding_availability, boom))
+    monkeypatch.setattr(flows, "get_document_exposure", stand_in(flows.get_document_exposure, boom))
+    monkeypatch.setattr(flows, "_balance_pass", stand_in(flows._balance_pass, boom))
 
 
 def _released(request):
@@ -758,18 +768,18 @@ def test_the_withholding_entry_point_refuses_another_accounts_document(monkeypat
     monkeypatch.setattr(
         flows,
         "get_withholding_discharge_record",
-        lambda *a, **k: _record(acct, document),
+        stand_in(flows.get_withholding_discharge_record, lambda *a, **k: _record(acct, document)),
     )
     monkeypatch.setattr(
         flows,
         "get_document_exposure",
-        lambda *a, **k: SimpleNamespace(billing_account_id=uuid4()),
+        stand_in(flows.get_document_exposure, lambda *a, **k: SimpleNamespace(billing_account_id=uuid4())),
     )
 
     def boom(*args, **kwargs):
         raise AssertionError("the account lock was taken for a mismatched account")
 
-    monkeypatch.setattr(flows, "get_funding_availability", boom)
+    monkeypatch.setattr(flows, "get_funding_availability", stand_in(flows.get_funding_availability, boom))
     with pytest.raises(BalancePassFailed) as caught:
         _accepted(WithholdingAcceptedV1(acct, document, uuid4(), NOW))
     assert caught.value.code == "document_account_mismatch"
@@ -782,18 +792,18 @@ def test_the_release_entry_point_refuses_another_accounts_document(monkeypatch):
     monkeypatch.setattr(
         flows,
         "get_withholding_release",
-        lambda *a, **k: _release(acct, document),
+        stand_in(flows.get_withholding_release, lambda *a, **k: _release(acct, document)),
     )
     monkeypatch.setattr(
         flows,
         "get_document_exposure",
-        lambda *a, **k: SimpleNamespace(billing_account_id=uuid4()),
+        stand_in(flows.get_document_exposure, lambda *a, **k: SimpleNamespace(billing_account_id=uuid4())),
     )
 
     def boom(*args, **kwargs):
         raise AssertionError("the account lock was taken for a mismatched account")
 
-    monkeypatch.setattr(flows, "get_funding_availability", boom)
+    monkeypatch.setattr(flows, "get_funding_availability", stand_in(flows.get_funding_availability, boom))
     with pytest.raises(BalancePassFailed) as caught:
         _released(WithholdingReleasedV1(acct, document, uuid4(), NOW))
     assert caught.value.code == "document_account_mismatch"
@@ -815,7 +825,7 @@ def test_the_release_entry_point_floors_dating_and_keys_refs_on_the_release(
     monkeypatch.setattr(
         flows,
         "get_withholding_release",
-        lambda *a, **k: _release(account, document),
+        stand_in(flows.get_withholding_release, lambda *a, **k: _release(account, document)),
     )
     request = WithholdingReleasedV1(account, document, uuid4(), NOW)
     assert _released(request) == "outcome"
@@ -849,7 +859,7 @@ def test_a_release_trigger_that_disagrees_with_billing_is_refused_before_any_loc
         recorded_at=mutate.get("recorded_at", NOW),
         reverses=mutate.get("reverses"),
     )
-    monkeypatch.setattr(flows, "get_withholding_release", lambda *a, **k: stored)
+    monkeypatch.setattr(flows, "get_withholding_release", stand_in(flows.get_withholding_release, lambda *a, **k: stored))
     _no_lock(monkeypatch)
     with pytest.raises(BalancePassFailed) as caught:
         _released(WithholdingReleasedV1(account, document, stored.release_id, NOW))
@@ -861,7 +871,7 @@ def test_a_naive_released_at_never_matches_billings_instant(monkeypatch):
 
     account, document = uuid4(), uuid4()
     monkeypatch.setattr(
-        flows, "get_withholding_release", lambda *a, **k: _release(account, document)
+        flows, "get_withholding_release", stand_in(flows.get_withholding_release, lambda *a, **k: _release(account, document))
     )
     _no_lock(monkeypatch)
     with pytest.raises(BalancePassFailed) as caught:
@@ -891,7 +901,7 @@ def test_an_accepted_trigger_that_disagrees_with_billing_is_refused_before_any_l
         reverses=mutate.get("reverses"),
     )
     monkeypatch.setattr(
-        flows, "get_withholding_discharge_record", lambda *a, **k: stored
+        flows, "get_withholding_discharge_record", stand_in(flows.get_withholding_discharge_record, lambda *a, **k: stored)
     )
     _no_lock(monkeypatch)
     with pytest.raises(BalancePassFailed) as caught:
@@ -922,7 +932,7 @@ def test_the_accepted_floor_is_the_later_of_recorded_and_occurred(
         account, document, recorded_at=recorded_at, occurred_at=occurred_at
     )
     monkeypatch.setattr(
-        flows, "get_withholding_discharge_record", lambda *a, **k: stored
+        flows, "get_withholding_discharge_record", stand_in(flows.get_withholding_discharge_record, lambda *a, **k: stored)
     )
     request = WithholdingAcceptedV1(account, document, stored.discharge_id, recorded_at)
     assert _accepted(request) == "outcome"
@@ -937,10 +947,10 @@ def test_the_floor_is_billings_value_not_the_callers(monkeypatch):
     from dotmac_money_flows import WithholdingReleasedV1
 
     seen = {}
-    monkeypatch.setattr(flows, "_balance_pass", lambda db, **k: seen.update(k))
+    monkeypatch.setattr(flows, "_balance_pass", stand_in(flows._balance_pass, lambda db, **k: seen.update(k)))
     account, document = uuid4(), uuid4()
     stored = _release(account, document, recorded_at=NOW)
-    monkeypatch.setattr(flows, "get_withholding_release", lambda *a, **k: stored)
+    monkeypatch.setattr(flows, "get_withholding_release", stand_in(flows.get_withholding_release, lambda *a, **k: stored))
     caller_instant = NOW.astimezone(timezone(timedelta(hours=1)))
     assert caller_instant == NOW and caller_instant is not NOW
     _released(

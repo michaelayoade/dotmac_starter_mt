@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 from urllib.parse import urlsplit
 
@@ -26,6 +26,10 @@ from dotmac_integration.spi import (
 CONNECTOR_KEY: Final = "mono"
 CAPABILITY_ID: Final = "banking.transaction.observation.v1"
 VERSION: Final = "0.1.0a1"
+#: The published shape of a bank line this connector claims to emit.
+LINE_CONTRACT: Final = (
+    "8843c9332c3e81566a37f70a5fd53d813091f4140d0ac3fdc064b11d82a5befd"
+)
 API_HOST: Final = "api.withmono.com"
 API_ORIGIN: Final = f"https://{API_HOST}"
 API_SECRET_KEY: Final = "api_secret_key"
@@ -33,6 +37,9 @@ API_SECRET_KEY: Final = "api_secret_key"
 _ACCOUNT_ID_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,160}")
 _CURRENCY_RE: Final = re.compile(r"[A-Z]{3}")
 _DATE_RE: Final = re.compile(r"\d{2}-\d{2}-\d{4}")
+#: How many days before the last round began a new round asks again, where the
+#: connection names no number.
+READ_AGAIN_DAYS: Final = 3
 
 CONFIG_SCHEMA: Final[dict[str, object]] = {
     "type": "object",
@@ -44,7 +51,19 @@ CONFIG_SCHEMA: Final[dict[str, object]] = {
             "pattern": r"^[A-Za-z0-9_-]{1,160}$",
         },
         "currency": {"type": "string", "pattern": r"^[A-Z]{3}$"},
-        "page_size": {"type": "integer", "minimum": 1, "maximum": 100},
+        "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 100,
+        },
+        #: A bank hands some lines over late, after newer ones.
+        "read_again_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 90,
+            "default": READ_AGAIN_DAYS,
+        },
         "start_date": {
             "type": "string",
             "pattern": r"^\d{2}-\d{2}-\d{4}$",
@@ -60,6 +79,7 @@ MANIFEST: Final = ConnectorManifest(
         CapabilityDeclaration(
             capability_id=CAPABILITY_ID,
             config_schema=CONFIG_SCHEMA,
+            claims_contract_digest=LINE_CONTRACT,
         ),
     ),
     secret_bindings=(
@@ -94,18 +114,23 @@ class _Config:
     currency: str
     page_size: int
     start_date: str
+    read_again_days: int
 
 
 @dataclass(frozen=True, slots=True)
 class _Cursor:
     account_id: str
     next: str | None = None
+    #: The newest line's time seen so far.
     watermark: str | None = None
+    #: When the round now being read, or read last, was begun.
+    began: str | None = None
 
     def encode(self) -> str:
         return json.dumps(
             {
                 "account_id": self.account_id,
+                "began": self.began,
                 "next": self.next,
                 "watermark": self.watermark,
             },
@@ -139,7 +164,10 @@ def _config(value: Mapping[str, object]) -> _Config:
         datetime.strptime(start_date, "%d-%m-%Y")
     except ValueError:
         raise MonoProtocolError("start_date is invalid") from None
-    return _Config(account_id, currency, page_size, start_date)
+    again = value.get("read_again_days", READ_AGAIN_DAYS)
+    if not isinstance(again, int) or isinstance(again, bool) or not 0 <= again <= 90:
+        raise MonoProtocolError("read_again_days is invalid")
+    return _Config(account_id, currency, page_size, start_date, again)
 
 
 def _secret(value: Mapping[str, object]) -> str:
@@ -160,6 +188,29 @@ def _timestamp(value: object) -> str:
     if parsed.tzinfo is None:
         raise MonoProtocolError("transaction timestamp has no timezone")
     return text
+
+
+def _moment(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _round_start(config: _Config, state: _Cursor) -> str:
+    """The day a new round asks from: "start_date" while no line was ever seen,
+    or else the chosen number of days before the last round began, so a line the
+    bank delivers late is still seen; never after the newest line seen, never
+    before "start_date". A place kept before rounds were dated counts back from
+    the newest line."""
+    if state.watermark is None:
+        return config.start_date
+    back = timedelta(days=config.read_again_days)
+    newest = _moment(state.watermark)
+    start = (
+        newest - back
+        if state.began is None
+        else min(_moment(state.began) - back, newest)
+    )
+    first = datetime.strptime(config.start_date, "%d-%m-%Y").date()
+    return max(start.astimezone(UTC).date(), first).strftime("%d-%m-%Y")
 
 
 def _relative_next(value: object, account_id: str) -> str | None:
@@ -190,21 +241,22 @@ def _cursor(value: str | None, account_id: str) -> _Cursor:
         decoded = json.loads(value)
     except json.JSONDecodeError:
         raise MonoProtocolError("poll cursor is not valid JSON") from None
-    if not isinstance(decoded, dict) or set(decoded) != {
-        "account_id",
-        "next",
-        "watermark",
-    }:
+    kept = {"account_id", "next", "watermark"}
+    if not isinstance(decoded, dict) or set(decoded) not in (kept, kept | {"began"}):
         raise MonoProtocolError("poll cursor has an invalid shape")
     if decoded["account_id"] != account_id:
         raise MonoProtocolError("poll cursor belongs to another account")
     watermark = decoded["watermark"]
     if watermark is not None:
         watermark = _timestamp(watermark)
+    began = decoded.get("began")
+    if began is not None:
+        began = _timestamp(began)
     return _Cursor(
         account_id=account_id,
         next=_relative_next(decoded["next"], account_id),
         watermark=watermark,
+        began=began,
     )
 
 
@@ -253,6 +305,9 @@ def _transaction(value: object, config: _Config) -> tuple[InboundEvent, str]:
             provider_event_id=transaction_id,
             event_type=CAPABILITY_ID,
             payload=payload,
+            # read again, the bank may have filled in a category or a balance:
+            # kept as a new statement, never a collision that stops the page
+            restated=True,
         ),
         occurred_at,
     )
@@ -262,6 +317,7 @@ def _transaction(value: object, config: _Config) -> tuple[InboundEvent, str]:
 class MonoPollHandler:
     transport: httpx.BaseTransport | None = field(default=None, repr=False)
     timeout_seconds: float = 30.0
+    now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC), repr=False)
 
     def _request(
         self,
@@ -308,15 +364,13 @@ class MonoPollHandler:
         secret = _secret(secrets)
         path = state.next or f"/v2/accounts/{resolved.account_id}/transactions"
         params: dict[str, str | int] | None = None
+        began = state.began
         if state.next is None:
-            start = resolved.start_date
-            if state.watermark is not None:
-                parsed = datetime.fromisoformat(state.watermark.replace("Z", "+00:00"))
-                start = parsed.strftime("%d-%m-%Y")
+            began = self.now().astimezone(UTC).isoformat(timespec="seconds")
             params = {
                 "limit": resolved.page_size,
                 "paginate": "true",
-                "start": start,
+                "start": _round_start(resolved, state),
             }
         body = self._request(path, params=params, secret=secret)
         data = body.get("data")
@@ -324,10 +378,11 @@ class MonoPollHandler:
             raise MonoProtocolError("provider response data is not a list")
         translated = tuple(_transaction(item, resolved) for item in data)
         events = tuple(event for event, _ in translated)
-        watermark = max(
-            (timestamp for _, timestamp in translated),
-            default=state.watermark,
-        )
+        seen = [timestamp for _, timestamp in translated]
+        if state.watermark is not None:
+            seen.append(state.watermark)
+        # as times: two writings of one moment don't compare as text
+        watermark = max(seen, key=_moment, default=None)
         meta = _mapping(body.get("meta", {}), label="provider response meta")
         next_path = (
             _relative_next(meta.get("next"), resolved.account_id) if data else None
@@ -336,6 +391,7 @@ class MonoPollHandler:
             account_id=resolved.account_id,
             next=next_path,
             watermark=watermark,
+            began=began,
         )
         return events, next_state.encode()
 
@@ -347,6 +403,10 @@ class MonoPlugin:
     manifest: ConnectorManifest = MANIFEST
     historical_manifests: tuple[ConnectorManifest, ...] = ()
     modes: frozenset[ConnectorMode] = frozenset({ConnectorMode.POLL})
+
+    def validate_asks(self, config: dict[str, object]) -> bool:
+        """The check below reads the account: that is the test."""
+        return True
 
     def poll_handler_for(self, capability_id: str) -> PollHandler:
         self.manifest.require_declares(capability_id)

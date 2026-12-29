@@ -63,6 +63,7 @@ from dotmac_campaigns.models import (
 )
 from dotmac_kernel.consent import may_send, register_marketing_categories, suppress
 from dotmac_kernel.consent_models import CommunicationSuppression
+from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.models import Base, Tenant
@@ -71,6 +72,17 @@ from sqlalchemy.orm import Session
 
 TENANT_ID = uuid.uuid4()
 NOW = datetime(2026, 8, 18, 8, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def said_yes(monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+    """Stands in for Party's record of consent; the refusal has its own test."""
+    answer = {"yes": True}
+    monkeypatch.setattr(
+        "dotmac_campaigns.service.agreed_to_marketing",
+        lambda *args: answer["yes"],
+    )
+    return answer
 
 
 @pytest.fixture
@@ -518,7 +530,7 @@ def test_changed_create_fingerprint_conflicts_instead_of_reusing_the_key(
 
     changed = _command()
     changed = CreateCampaign(**{**changed.as_dict(), "name": "Changed"})
-    with pytest.raises(Exception, match="different request"):
+    with pytest.raises(IdempotencyConflict, match="different request"):
         create_campaign(
             db,
             tenant_id=TENANT_ID,
@@ -1131,3 +1143,38 @@ def test_recipient_stop_blocks_reminder(
 
     timeline = campaign_snapshot(db, tenant_id=TENANT_ID, campaign_id=campaign.id)
     assert timeline.recipients[0].steps[0].delivery_state is DeliveryState.DELIVERED
+
+
+def test_without_a_recorded_yes_nothing_is_sent_even_after_queueing(
+    db: Session, said_yes: dict[str, bool]
+) -> None:
+    result = _publish_first_intent(db)[2]
+    said_yes["yes"] = False
+    gate = authorize_delivery(
+        db, tenant_id=TENANT_ID, dispatch_id=result.dispatch_id, evaluated_at=NOW
+    )
+    assert not gate.allowed
+    assert gate.reason == "no_marketing_consent"
+
+
+def test_time_sender_window_and_template_may_wait_until_planning() -> None:
+    step = SequenceStep(0, timedelta(0), None, "email")
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    draft = CreateCampaign(
+        "later",
+        "Later",
+        CampaignKind.ONE_TIME,
+        "email",
+        None,
+        None,
+        None,
+        None,
+        None,
+        (step,),
+        at + timedelta(days=400),
+        at + timedelta(days=30),
+    )
+    assert draft.scheduled_at is None and draft.sender_key is None
+    with pytest.raises(ContractError):
+        replace(draft, send_window_start=time(9))
+    assert next_send_at(at, timezone=None, window_start=None, window_end=None) == at

@@ -1,0 +1,21 @@
+[tool.poetry]
+name = "dotmac-connector-webhook"
+version = "0.1.0a1"
+description = "Dotmac Integrator connector that tells an outside address about events"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_connector_webhook", from = "src" }]
+include = [
+    { path = "src/dotmac_connector_webhook/py.typed", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-integration = ">=0.1.0a23"
+
+[tool.poetry.plugins."dotmac_integration.connectors"]
+webhook = "dotmac_connector_webhook:PLUGIN"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

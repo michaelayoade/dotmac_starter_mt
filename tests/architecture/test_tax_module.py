@@ -13,6 +13,7 @@ import dotmac_tax
 from dotmac_kernel.prerequisites import (
     MODULE_DATABASE_ROLES_V1,
     TENANT_SCOPE_CATALOG_V1,
+    TENANT_SETTINGS_V1,
 )
 from dotmac_tax import contracts, models, service
 from dotmac_tax.contracts import (
@@ -53,11 +54,17 @@ def test_manifest_allocates_one_tenant_only_tax_lineage() -> None:
     assert module.short_code == "tax"
     assert module.migration_prefix == "tx"
     assert module.migration_branch == "tax"
-    assert module.tables == models.TENANT_TABLES
+    assert module.tables == (
+        *models.TENANT_TABLES,
+        "fiscal_positions",
+        "fiscal_position_maps",
+        "customer_tax_treatments",
+    )
     assert module.platform_tables == ()
     assert set(module.requires) == {
         TENANT_SCOPE_CATALOG_V1.name,
         MODULE_DATABASE_ROLES_V1.name,
+        TENANT_SETTINGS_V1.name,
     }
     declared = tomllib.loads((PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))[
         "tool"
@@ -332,6 +339,15 @@ def test_tax_migration_forces_rls_and_protects_filing_evidence() -> None:
         "tx_0003_result_fingerprint.py",
         "tx_0004_rule_supersession.py",
         "tx_0005_tax_dependencies.py",
+        "tx_0006_withheld_from_us.py",
+        "tx_0007_category_codes.py",
+        "tx_0007_filing_periods.py",
+        "tx_0008_payments.py",
+        "tx_0009_return_evidence.py",
+        "tx_0010_road_payments.py",
+        "tx_0011_fiscal_positions.py",
+        "tx_0012_charged_tax_and_boxes.py",
+        "tx_0013_customer_treatments.py",
     ]
     source = "\n".join(path.read_text(encoding="utf-8") for path in MIGRATIONS)
     compact = re.sub(r"\s+", " ", source)
@@ -353,7 +369,6 @@ def test_tax_migration_forces_rls_and_protects_filing_evidence() -> None:
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "op"
                 and node.args
-                and isinstance(node.args[0], ast.Constant)
             ):
                 continue
             if node.func.attr == "create_table":
@@ -368,8 +383,15 @@ def test_tax_migration_forces_rls_and_protects_filing_evidence() -> None:
                     else schema.value
                 )
                 assert schema_name == module.db_schema
-                created_tables.add(node.args[0].value)
-            elif node.func.attr == "execute" and isinstance(node.args[0].value, str):
+                first = node.args[0]
+                created_tables.add(
+                    constants[first.id] if isinstance(first, ast.Name) else first.value
+                )
+            elif (
+                node.func.attr == "execute"
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+            ):
                 created_tables.update(
                     re.findall(
                         rf"CREATE TABLE {re.escape(module.db_schema)}\.(\w+)\s*\(",
@@ -377,7 +399,18 @@ def test_tax_migration_forces_rls_and_protects_filing_evidence() -> None:
                     )
                 )
     assert created_tables == set(module.tables)
+    # tx_0011 secures its two tables through one helper, by name
+    positions = MIGRATIONS[11].read_text(encoding="utf-8")
+    assert positions.count("_within_the_company(_") == 2
+    for statement in (
+        "ALTER TABLE {where} ENABLE ROW LEVEL SECURITY",
+        "ALTER TABLE {where} FORCE ROW LEVEL SECURITY",
+        "CREATE POLICY {table}_tenant_isolation ON {where} ",
+    ):
+        assert statement in positions
     for table in module.tables:
+        if table.startswith("fiscal_position"):
+            continue
         assert (
             f"ALTER TABLE {module.db_schema}.{table} ENABLE ROW LEVEL SECURITY"
             in compact

@@ -1,0 +1,50 @@
+{
+ "about": "Where the shared engine deliberately differs from today's Sub code. 'old' is today's saved output in sub_saved_cases.json (unchanged); 'new' is what the engine must now give; 'reason' says why. Anything else that differs is a fault.",
+ "differences": [
+  {
+   "id": "unused_pooled_rule_takes_no_turn",
+   "kind": "ticket",
+   "case": "higher priority scoped rule beats a pooled rule",
+   "step": 1,
+   "reason": "Today a pooled rule that loses to a higher-priority team rule still advances its round-robin position on the first ticket, so the second ticket skips a person. A person who was not given work keeps their place.",
+   "new": {
+    "team": "alpha",
+    "assigned_to": "p1",
+    "manager": null,
+    "site_coordinator": null,
+    "assignees": [
+     "p1"
+    ]
+   }
+  },
+  {
+   "id": "region_fallback_is_an_ordinary_last_rule",
+   "kind": "ticket",
+   "case": "region fallback after a matched rule found nobody",
+   "step": 0,
+   "reason": "Today the region fallback runs only when no rule matched at all, so a matched rule with nobody available blocks it. As the lowest-priority ordinary rule it runs whenever the earlier rules gave nothing. It also honours the open-work limit, so team members over the limit (all three here) are not added as helpers; today's fallback adds every member.",
+   "new": {
+    "team": "alpha",
+    "manager": "p6",
+    "assignees": [
+     "p5",
+     "p7"
+    ]
+   }
+  },
+  {
+   "id": "scoped_rule_without_a_team_leaves_the_team",
+   "kind": "ticket",
+   "case": "scoped rule without a team clears people and the team",
+   "step": 0,
+   "reason": "Today a scoped rule with no team also empties the ticket's team. The rule names no team, so the team is left alone; people are still cleared.",
+   "new": {
+    "team": "alpha",
+    "assigned_to": null,
+    "manager": null,
+    "site_coordinator": null,
+    "assignees": []
+   }
+  }
+ ]
+}

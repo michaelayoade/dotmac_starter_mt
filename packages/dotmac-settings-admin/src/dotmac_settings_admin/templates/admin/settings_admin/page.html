@@ -1,0 +1,39 @@
+{# A settings page drawn by the workspace. Context: words, nav_groups, filters, rows, version, notice, can_save, form_action, history_href. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame, settings_advanced %}
+{% from "dotmac_ui/components/figures.html" import layout_grid, section_card %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, form_actions %}
+{% import "settings_admin/admin/settings_admin/_workspace.html" as ws %}
+
+{% block admin_content %}
+{% call page_frame(heading) %}
+{% call settings_frame(nav_groups, search_url, query, filters, words, current) %}
+{% if notice %}<p class="dmui-field__note" role="status">{{ notice }}{% if notice_href %} <a class="dmui-entity-link" href="{{ notice_href }}">{{ notice_label }}</a>{% endif %}</p>{% endif %}
+{% if standing %}<p class="dmui-field__note" role="status">{{ standing }}</p>{% endif %}
+<form class="dmui-form" method="post" action="{{ form_action }}" data-unsaved-guard>
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="version" value="{{ version }}">
+{% call layout_grid("form") %}
+{% for sec in sections %}
+{% call section_card(sec.label) %}
+{% for row in sec.rows if row.shown != "advanced" %}{{ ws.draw(row, words, history_href) }}{% endfor %}
+{% set adv = sec.rows | selectattr("shown", "equalto", "advanced") | list %}
+{% if adv %}
+{% call settings_advanced(words, open=(adv | length == sec.rows | length)) %}
+{% for row in adv %}{{ ws.draw(row, words, history_href) }}{% endfor %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endfor %}
+{% endcall %}
+{% if can_save %}
+{{ text_field("reason", words.reason, reason_value) }}
+{{ form_actions(words.save, sticky=true) }}
+{% endif %}
+</form>
+{% endcall %}
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_asset_url('/static/dotmac-ui/js/settings.js') }}" defer></script>{% endblock %}

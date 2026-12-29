@@ -10,19 +10,18 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.migrations.catalog import audit_live_schemas
-from dotmac_kernel.money import Money, currency
 from dotmac_kernel.namespaces import NamespaceRegistry
-from dotmac_procurement.contracts import CreateRequisition, RequisitionLineInput
+from dotmac_procurement import sources
+from dotmac_procurement.documents import record_evidence
 from dotmac_procurement.manifest import module
 from dotmac_procurement.models import (
     ALL_MODELS,
     ProcurementEvidence,
+    PurchaseOrderChange,
     PurchaseRequisition,
     PurchaseRequisitionLine,
 )
-from dotmac_procurement.service import create_requisition, submit_requisition
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -68,8 +67,9 @@ def migrated_procurement() -> Iterator[tuple[str, str]]:
     setup.dispose()
     admin_url = _url_for(superuser, name, user="app_admin")
     try:
-        from alembic import command
         from alembic.config import Config
+
+        from alembic import command
 
         cfg = Config(str(REPO_ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
@@ -108,22 +108,43 @@ def _seed_tenants(admin_url: str) -> tuple[uuid.UUID, uuid.UUID]:
     return tenant_a, tenant_b
 
 
-def _command(number: str) -> CreateRequisition:
-    return CreateRequisition(
+def _requisition(db: Session, tenant_id: uuid.UUID, number: str) -> PurchaseRequisition:
+    """A draft request with one line, as the forms road writes it."""
+    row = PurchaseRequisition(
+        tenant_id=tenant_id,
         requisition_number=number,
         requested_on=date(2026, 8, 18),
         requester_ref="people:employee:ada",
         created_by_ref="identity:user:ada",
         currency_code="NGN",
-        lines=(
-            RequisitionLineInput(
+        total_estimated_amount=Decimal("15000"),
+    )
+    with sources.own_lines():
+        db.add(row)
+        db.flush()
+        db.add(
+            PurchaseRequisitionLine(
+                tenant_id=tenant_id,
+                requisition_id=row.id,
+                line_number=1,
                 description="Fibre cable",
                 quantity=Decimal("100"),
                 unit="m",
-                estimated_unit_cost=Money.of("150", currency("NGN")),
-            ),
-        ),
+                estimated_unit_cost=Decimal("150"),
+            )
+        )
+        db.flush()
+    record_evidence(
+        db,
+        tenant_id=tenant_id,
+        aggregate_kind="requisition",
+        aggregate_id=row.id,
+        event_type="procurement.requisition_created.v1",
+        occurred_at=datetime(2026, 8, 19, tzinfo=UTC),
+        actor_ref="identity:user:ada",
+        details={"requisition_number": number},
     )
+    return row
 
 
 def _tenant_session(app_url: str, tenant_id: uuid.UUID) -> Session:
@@ -164,24 +185,14 @@ def test_online_role_cannot_read_or_write_another_tenant(
     admin_url, app_url = migrated_procurement
     tenant_a, tenant_b = _seed_tenants(admin_url)
     with _tenant_session(app_url, tenant_a) as db:
-        created = create_requisition(
-            db,
-            scope=TenantScope(tenant_a),
-            command=_command("REQ-001"),
-            recorded_at=datetime(2026, 8, 19, tzinfo=UTC),
-        )
+        created = _requisition(db, tenant_a, "REQ-001")
         assert created.tenant_id == tenant_a
         db.commit()
     with _tenant_session(app_url, tenant_b) as db:
         for model in ALL_MODELS:
             assert db.scalar(select(func.count()).select_from(model)) == 0
         with pytest.raises(DBAPIError):
-            create_requisition(
-                db,
-                scope=TenantScope(tenant_a),
-                command=_command("FORGED"),
-                recorded_at=datetime(2026, 8, 19, tzinfo=UTC),
-            )
+            _requisition(db, tenant_a, "FORGED")
 
 
 def test_online_role_has_no_platform_plane_privileges(
@@ -211,20 +222,16 @@ def test_database_refuses_snapshot_and_evidence_mutation(
 ) -> None:
     admin_url, app_url = migrated_procurement
     tenant_id, _ = _seed_tenants(admin_url)
-    recorded_at = datetime(2026, 8, 19, tzinfo=UTC)
     with _tenant_session(app_url, tenant_id) as db:
-        requisition = create_requisition(
-            db,
-            scope=TenantScope(tenant_id),
-            command=_command("REQ-IMMUTABLE"),
-            recorded_at=recorded_at,
-        )
-        submit_requisition(
-            db,
-            scope=TenantScope(tenant_id),
-            requisition_id=requisition.id,
-            submitted_at=recorded_at,
-            submitted_by_ref="identity:user:ada",
+        requisition = _requisition(db, tenant_id, "REQ-IMMUTABLE")
+        db.flush()
+        db.execute(
+            text(
+                "UPDATE mod_procurement.purchase_requisitions SET status = "
+                "'submitted', submitted_at = now(), content_sha256 = :digest "
+                "WHERE id = :id"
+            ),
+            {"digest": "a" * 64, "id": requisition.id},
         )
         requisition_id = requisition.id
         requisition_line_id = db.scalar(
@@ -233,12 +240,7 @@ def test_database_refuses_snapshot_and_evidence_mutation(
             )
         )
         assert requisition_line_id is not None
-        draft_requisition = create_requisition(
-            db,
-            scope=TenantScope(tenant_id),
-            command=_command("REQ-DRAFT-TARGET"),
-            recorded_at=recorded_at,
-        )
+        draft_requisition = _requisition(db, tenant_id, "REQ-DRAFT-TARGET")
         draft_requisition_id = draft_requisition.id
         db.commit()
 
@@ -262,3 +264,73 @@ def test_database_refuses_snapshot_and_evidence_mutation(
         evidence.details_json = "{}"
         with pytest.raises(DBAPIError, match="procurement evidence is append-only"):
             db.flush()
+
+
+def test_only_a_named_change_order_writes_an_approved_order(
+    migrated_procurement: tuple[str, str],
+) -> None:
+    """A line of an order that left draft is refused; the change order's command
+    names the order, and only then, with such a change waiting, is it taken."""
+    admin_url, app_url = migrated_procurement
+    tenant_id, _ = _seed_tenants(admin_url)
+    order_id, change_id = uuid.uuid4(), uuid.uuid4()
+    order = text(
+        "INSERT INTO mod_procurement.purchase_orders (id, tenant_id, "
+        "order_number, supplier_ref, ordered_on, currency_code, subtotal, "
+        "tax_amount, total_amount, status, created_by_ref) VALUES (:id, :tenant, "
+        "'PO-GUARD', 'supplier:a', :day, 'NGN', 0, 0, 0, 'approved', 'person')"
+    )
+    line = text(
+        "INSERT INTO mod_procurement.purchase_order_lines (id, tenant_id, "
+        "order_id, line_number, description, quantity_ordered, "
+        "quantity_received, unit, unit_price, line_amount, tax_amount) VALUES "
+        "(:id, :tenant, :order, 1, 'Cable', 1, 0, 'each', 1, 1, 0)"
+    )
+    said = {"tenant": tenant_id, "order": order_id}
+    with _tenant_session(app_url, tenant_id) as db:
+        db.execute(order, {**said, "id": order_id, "day": date(2026, 12, 26)})
+        db.add(
+            PurchaseOrderChange(
+                id=change_id,
+                tenant_id=tenant_id,
+                number="CO-GUARD",
+                purchase_order=order_id,
+                explanation="more cable",
+            )
+        )
+        db.flush()
+        db.execute(
+            text(
+                "UPDATE mod_procurement.purchase_order_changes "
+                "SET status = 'waiting' WHERE id = :id"
+            ),
+            {"id": change_id},
+        )
+        db.commit()
+
+    with _tenant_session(app_url, tenant_id) as db:
+        with pytest.raises(DBAPIError):
+            db.execute(line, {**said, "id": uuid.uuid4()})
+
+    with _tenant_session(app_url, tenant_id) as db:
+        db.execute(
+            text("SELECT set_config('dotmac.purchase_order_change', :order, true)"),
+            {"order": str(order_id)},
+        )
+        db.execute(line, {**said, "id": uuid.uuid4()})
+
+    # the order itself too: raised only under its change (pc_0012 keeps the way)
+    raised = text(
+        "UPDATE mod_procurement.purchase_orders SET subtotal = 2, "
+        "total_amount = 2 WHERE id = :order"
+    )
+    with _tenant_session(app_url, tenant_id) as db:
+        with pytest.raises(DBAPIError, match="submitted purchase order is immutable"):
+            db.execute(raised, said)
+
+    with _tenant_session(app_url, tenant_id) as db:
+        db.execute(
+            text("SELECT set_config('dotmac.purchase_order_change', :order, true)"),
+            {"order": str(order_id)},
+        )
+        db.execute(raised, said)

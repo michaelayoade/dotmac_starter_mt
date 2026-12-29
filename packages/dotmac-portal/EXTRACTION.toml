@@ -1,0 +1,40 @@
+schema_version = 1
+package = "dotmac-portal"
+classification = "optional-module"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+owner = "The portal shell for audiences besides staff: menu, start page and pages drawn from what loaded definitions give an audience"
+contract = "Show a customer, reseller or installer only the records under their own account, with only the fields, actions and files a definition gives their audience, and change their own record only where it says so. NOT sign-in (the app's), NOT which account is whose (datasets.install_accounts, the app's), NOT any record or rule of another module."
+source_repositories = ["dotmac_sub", "dotmac_erp"]
+source_revisions = ["dotmac_sub:c7707880232c9298ef89c24a1aea66d35bd3a1e6", "dotmac_erp:74fa788ae562905e4c8a1fcd46616585e4bf7694"]
+# Read as references; nothing was ported.
+source_paths = [
+  "dotmac_sub:app/web/customer",
+  "dotmac_sub:app/web/reseller",
+]
+preserved_tests = [
+  "dotmac_starter_mt:tests/unit/test_portal_module.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_sub"]
+adoption_evidence = []
+composition_boundary = "Modules say what an audience sees in their own definitions; the portal names no module. The app gives sign-in, the accounts of a person and one facet per audience."
+inventory_evidence = ["docs/inventories/portal-sources.md"]
+first_cutover = "Sub's customer pages, one kind at a time, once the module that owns the kind declares what customers see."
+shadow_and_drift = "None: no prior generic portal to compare with. Each kind is checked on real records before its Sub page is removed."
+local_copy_retirement = "Sub's customer and reseller pages go kind by kind as the portal serves them. Sub's contractor pages (vendor_portal) go the same way. ERP has no customer portal: its careers and new-hire pages write recruitment and people records, which this module does not replace."
+next_action = "Modules say what a customer or reseller sees; Sub composes the portal."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "legacy_writer"
+retirement_required = true
+revision = "c7707880232c9298ef89c24a1aea66d35bd3a1e6"
+evidence_paths = ["app/web/customer", "app/web/reseller", "app/web/vendor_portal.py"]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "no_writer"
+retirement_required = false
+revision = "74fa788ae562905e4c8a1fcd46616585e4bf7694"
+evidence_paths = ["app/web/careers.py", "app/web/onboarding_portal.py"]

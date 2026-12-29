@@ -150,9 +150,13 @@ def verify_package(receipt: dict[str, object]):
             metadata["Name"] == "dotmac-kernel" and metadata["Version"] == version,
             "Wheel identity differs",
         )
+        beside = "dotmac_commit_mark.py"
+        require(beside in archive.namelist(), "Wheel lacks the commit mark")
         for name in archive.namelist():
-            if name.startswith("dotmac_kernel/") and not name.endswith("/"):
-                path = root / name.removeprefix("dotmac_kernel/")
+            if name == beside or (
+                name.startswith("dotmac_kernel/") and not name.endswith("/")
+            ):
+                path = root.parent / name
                 require(
                     path.is_file() and path.read_bytes() == archive.read(name),
                     "Installed wheel file differs",
@@ -242,7 +246,7 @@ def exercise_public_history(sa, receipt: dict[str, object]) -> None:
             cfg.set_main_option("version_locations", str(versions_dir()))
             scripts = ScriptDirectory.from_config(cfg)
             require(
-                scripts.get_heads() == ["0037_definer_search_path_pg_temp"],
+                scripts.get_heads() == ["0057_page_drafts"],
                 "Installed migration head differs",
             )
 
@@ -288,7 +292,7 @@ def exercise_public_history(sa, receipt: dict[str, object]) -> None:
                     "Probe database not empty",
                 )
                 cfg.attributes["connection"] = connection
-                command.upgrade(cfg, "0037_definer_search_path_pg_temp")
+                command.upgrade(cfg, "0057_page_drafts")
             require(
                 {r["revision"] for r in revisions}
                 == {r.revision for r in scripts.walk_revisions()},
@@ -496,7 +500,7 @@ def exercise_public_history(sa, receipt: dict[str, object]) -> None:
             source_revision=os.environ["IDENTITY_SOURCE_SHA"],
             session_issuance_review_ref="synthetic-revoked-session-not-admission",
             password_session_ids=cohort.auth_sessions,
-            installed_kernel_head="0037_definer_search_path_pg_temp",
+            installed_kernel_head="0057_page_drafts",
         )
         operation = IdentityHistoryImportOperationV1(
             is_active=True,

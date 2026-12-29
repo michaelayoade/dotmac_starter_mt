@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from uuid import UUID
 
 from dotmac_kernel.cache import Scope
@@ -57,22 +58,88 @@ class ReadTypeNotAllowed(FileError):
     """The detected media type is outside the caller's allowed set."""
 
 
+class FileInUse(FileError):
+    """A record still uses this file, so it may not be deleted."""
+
+
+class FileAlreadyLinked(FileError):
+    """Another record already uses this file."""
+
+
+class InvalidRecordRef(FileError):
+    """A link's record type is not ``module.record`` lowercase text."""
+
+
+class UploaderUnknown(FileError):
+    """The file has no recorded uploader, so nobody can be shown to own it."""
+
+
+class NotTheUploader(FileError):
+    """Another person uploaded this file."""
+
+
+class FileHeld(FileError):
+    """A hold keeps this file, so it may not be deleted."""
+
+
+class UnknownFileUse(FileError):
+    """No module declared this file use."""
+
+
+class TakeoverRefused(FileError):
+    """An existing object may not be taken over."""
+
+
+class WrongFileUse(FileError):
+    """The file was not stored for the purpose the caller names."""
+
+
+class Found(enum.StrEnum):
+    """What one full read of a stored file showed. A storage that doesn't answer
+    is none of these: it is refused as ``StorageUnavailable``."""
+
+    GOOD = "good"
+    MISSING = "missing"
+    DAMAGED = "damaged"
+
+
 class FileState(enum.StrEnum):
     """Repairable physical state; never a domain attachment state."""
 
     AVAILABLE = "available"
     MISSING = "missing"
+    #: There, and not what was recorded.
+    DAMAGED = "damaged"
     DELETION_PENDING = "deletion_pending"
     PURGED = "purged"
 
 
 @dataclass(frozen=True, slots=True)
+class CsvRules:
+    """What a CSV file must satisfy beyond being within the size limit."""
+
+    encodings: tuple[str, ...] = ("utf-8",)
+    refuse_formulas: bool = True
+    max_rows: int = 100_000
+    max_columns: int = 500
+
+
+@dataclass(frozen=True, slots=True)
 class FilePolicy:
-    """A domain-supplied admission policy, not a central domain registry."""
+    """A domain-supplied admission policy, not a central domain registry.
+
+    ``check_content`` proves an image or PDF is complete (not only that it starts
+    like one). ``csv`` turns on the CSV safety check. ``use_code`` is recorded on
+    the stored file, so clean-up can tell which declared use a file belongs to.
+    """
 
     max_bytes: int
     allowed_extensions: frozenset[str]
     allowed_media_types: frozenset[str]
+    check_content: bool = False
+    max_pixels: int = 50_000_000
+    csv: CsvRules | None = None
+    use_code: str | None = None
 
     def __post_init__(self) -> None:
         if self.max_bytes <= 0:
@@ -103,6 +170,10 @@ class PreparedFile:
     declared_media_type: str
     detected_media_type: str
     checksum_sha256: str
+    uploaded_by: UUID | None = None
+    use_code: str | None = None
+    #: The object already existed; files records it and never deletes its bytes.
+    taken_over: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,6 +189,73 @@ class StoredObjectRef:
     size_bytes: int
     detected_media_type: str
     checksum_sha256: str
+    taken_over: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class FileHold:
+    """One reason a file may not be deleted, until it is released."""
+
+    hold_id: UUID
+    file_id: UUID
+    reason: str
+    placed_by: UUID
+    placed_at: datetime
+    released_by: UUID | None
+    released_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class ExistingObject:
+    """The fingerprint of an object an application already stores."""
+
+    provider_code: str
+    storage_key: str
+    size_bytes: int
+    checksum_sha256: str
+    detected_media_type: str
+
+
+@dataclass(frozen=True, slots=True)
+class RetainedOriginal:
+    """A purged record whose taken-over object still exists in storage."""
+
+    file_id: UUID
+    provider_code: str
+    storage_key: str
+
+
+@dataclass(frozen=True, slots=True)
+class PurgeResult:
+    """One clean-up pass: ``retained`` originals were NOT deleted."""
+
+    purged: int
+    failed: int
+    retained: tuple[RetainedOriginal, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedFile:
+    """One record's use of one file, with the facts files holds about it."""
+
+    link_id: UUID
+    file_id: UUID
+    record_type: str
+    record_id: UUID
+    original_filename: str
+    size_bytes: int
+    media_type: str
+    checksum_sha256: str
+    linked_at: datetime
+    released_at: datetime | None
+    linked_by: UUID | None = None
+    #: When a later version took its place; None for the current file.
+    superseded_at: datetime | None = None
+    #: Set by a release: the earlier versions let go with this file.
+    earlier_file_ids: tuple[UUID, ...] = ()
+
+    def with_earlier(self, file_ids: tuple[UUID, ...]) -> LinkedFile:
+        return replace(self, earlier_file_ids=file_ids)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,13 +271,27 @@ class VerifiedFile:
 
 
 __all__ = [
+    "CsvRules",
+    "ExistingObject",
+    "FileHeld",
+    "FileHold",
+    "TakeoverRefused",
+    "UnknownFileUse",
+    "WrongFileUse",
+    "PurgeResult",
+    "RetainedOriginal",
+    "FileAlreadyLinked",
     "FileError",
+    "FileInUse",
     "FilePolicy",
     "FileState",
     "ForeignScopeFile",
     "IntegrityMismatch",
     "InvalidFileRef",
     "InvalidFileState",
+    "InvalidRecordRef",
+    "LinkedFile",
+    "NotTheUploader",
     "PreparedFile",
     "PreparedFileConflict",
     "ProviderMismatch",
@@ -149,5 +301,6 @@ __all__ = [
     "StoredObjectRef",
     "StoredFileNotFound",
     "UnsafeFile",
+    "UploaderUnknown",
     "VerifiedFile",
 ]

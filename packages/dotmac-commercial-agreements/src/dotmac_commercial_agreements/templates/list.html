@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ words.heading }}{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-2xl p-4">
+  <h1 class="mb-3 text-xl font-semibold">{{ words.heading }}</h1>
+  {% if not open and not signed %}<p>{{ words.none }}</p>{% endif %}
+  {% for label, url in open %}
+  <p class="py-2">{{ label }} <a class="underline" href="{{ url }}">{{ words.to_sign }}</a></p>
+  {% endfor %}
+  {% for agreement, label, url in signed %}
+  <p class="py-2">{{ label }}: {{ words.withdrawn if agreement.withdrawn_at else words.signed }}
+    <a class="underline" href="{{ url }}">{{ words.copy }}</a></p>
+  {% endfor %}
+</div>
+{% endblock %}

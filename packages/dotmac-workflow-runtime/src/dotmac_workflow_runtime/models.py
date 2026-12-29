@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -171,3 +173,25 @@ __all__ = [
     "WorkflowExecution",
     "WorkflowRepair",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(WorkflowExecution.subject_ref, ignored("another record, not a person"))
+_S = "dotmac_workflow_runtime.service:"
+table_words.say(
+    WorkflowCheckpoint,
+    written_by=(
+        _S + "start_execution",
+        _S + "claim_checkpoint",
+        _S + "settle_checkpoint",
+    ),
+    shown=False,
+)
+table_words.say(WorkflowRepair, written_by=(_S + "record_repair",), shown=False)
+
+table_words.say(
+    WorkflowExecution,
+    written_by=(_S + "start_execution",),
+    shown=False,
+    goes=("with the organisation; no program removes a run, also a finished " "one"),
+)

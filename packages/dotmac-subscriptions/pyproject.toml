@@ -13,7 +13,27 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a94"
+dotmac-customers = ">=0.1.0a5"
+# Only the composition that charges needs it (`manifest`).
+dotmac-money-flows = { version = ">=0.1.0a5", optional = true }
+dotmac-billing = { version = ">=0.1.0a16", optional = true }
+dotmac-durable-timers = ">=0.1.0a6"
+dotmac-template-studio = ">=0.2.0a5"
 sqlalchemy = "^2.0"
+# Only its links need it.
+dotmac-party = { version = ">=0.1.0a2", optional = true }
+# Only its links need it.
+dotmac-commercial-agreements = { version = "*", optional = true }
+# Only its links need it.
+dotmac-imports = { version = "*", optional = true }
+dotmac-service-changes = { version = ">=0.1.0a2", optional = true }
+
+[tool.poetry.extras]
+subscriptions_charging = ["dotmac-billing", "dotmac-money-flows"]
+subscriptions_agreements = ["dotmac-commercial-agreements"]
+subscriptions_dates = ["dotmac-party"]
+subscriptions_handover_file = ["dotmac-imports"]
+service_changes_add_ons = ["dotmac-service-changes"]
 
 [build-system]
 requires = ["poetry-core"]

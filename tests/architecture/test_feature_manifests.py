@@ -61,7 +61,7 @@ def test_main_does_not_hard_import_a_specific_feature_package() -> None:
     manifest's optional `seed` hook (`dotmac_kernel.features.FeatureManifest.seed`,
     dispatched by `_run_enabled_seeds` over `load_manifests(FEATURE_MODULES)`)
     instead of hard-importing e.g. `app.features.settings.seed.
-    seed_platform_defaults` — deleting or disabling a feature package must not
+    clear_stored_defaults` — deleting or disabling a feature package must not
     break `import app.main`. Deleting a package can't be exercised in-tree
     (this repo always has all six on disk), so this is a static proxy: the
     only allowed `app.features.` reference is the `FEATURE_MODULES` registry

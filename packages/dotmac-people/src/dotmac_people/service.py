@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, date, datetime
-from typing import TypeVar, cast
+from typing import Any, TypeVar, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.display import company_day
+from dotmac_kernel.messaging import enqueue_event
 from dotmac_kernel.models import Party, PartyPerson, PartyType
 from sqlalchemy import Select, and_, case, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -28,6 +30,7 @@ from dotmac_people.contracts import (
     CreateEmploymentType,
     CreatePosition,
     DeactivateEmploymentType,
+    EmployeePerson,
     EmployeeStatus,
     EmploymentTypePage,
     EmploymentTypeQuery,
@@ -52,7 +55,9 @@ from dotmac_people.models import (
     EmploymentType,
     Position,
     PositionAssignment,
+    holds_post,
 )
+from dotmac_people.staff_standing import follow_standing
 
 _Model = TypeVar("_Model")
 _SEPARATED = {
@@ -648,7 +653,7 @@ def create_employee(
         and command.confirmation_date < command.date_of_joining
     ):
         raise InvalidLifecycle("confirmation date cannot precede joining")
-    return _flush_new(
+    employee = _flush_new(
         db,
         Employee(
             tenant_id=tenant_id,
@@ -660,29 +665,74 @@ def create_employee(
             date_of_joining=command.date_of_joining,
             probation_end_date=command.probation_end_date,
             confirmation_date=command.confirmation_date,
-            status=command.status,
+            status=EmployeeStatus.ACTIVE,
         ),
         detail=f"employee {code!r} conflicts",
+    )
+    _hired(db, employee)
+    on = company_day(db, tenant_id, datetime.now(UTC))
+    follow_standing(db, tenant_id, on, employee.id, fresh=True)
+    return employee
+
+
+#: Somebody joined the staff, or came back. Staff id and start date only.
+HIRED = "people.employee.hired.v1"
+
+
+def _hired(db: Session, employee: Employee) -> None:
+    enqueue_event(
+        db,
+        tenant_id=employee.tenant_id,
+        event_type=HIRED,
+        payload={
+            "employee_id": str(employee.id),
+            "start_date": employee.date_of_joining.isoformat(),
+        },
+    )
+
+
+#: Access ended: told where the sign-in closes, not when the end was ordered.
+#: Staff id and last day only.
+LEFT = "people.employee.left.v1"
+
+
+def left(db: Session, tenant_id: UUID, employee_id: UUID, last_day: date) -> None:
+    enqueue_event(
+        db,
+        tenant_id=tenant_id,
+        event_type=LEFT,
+        payload={"employee_id": str(employee_id), "last_day": last_day.isoformat()},
     )
 
 
 def rehire_employee(
     db: Session, *, scope: TenantScope, command: RehireEmployee
 ) -> Employee:
+    """For a day that has come. A later one is only ordered
+    (``work.take_on_again``): nobody is active before it."""
     employee = _employee(db, _tenant(scope), command.employee_id)
+    # the clock is asked only where the day could still be ahead
+    now = datetime.now(UTC)
+    if command.rehire_date > company_day(db, employee.tenant_id, now):
+        raise InvalidLifecycle("that day has not come yet")
+    return take_on(db, employee, command.rehire_date)
+
+
+def take_on(db: Session, employee: Employee, day: date) -> Employee:
+    """Active again from a day its caller knows to have come."""
     if employee.status not in _SEPARATED:
         raise InvalidLifecycle(
             f"employee {employee.id} in state {employee.status} cannot be rehired"
         )
-    if (
-        employee.date_of_leaving is not None
-        and command.rehire_date < employee.date_of_leaving
-    ):
+    if employee.date_of_leaving is not None and day < employee.date_of_leaving:
         raise InvalidLifecycle("rehire date cannot be before date of leaving")
     employee.status = EmployeeStatus.ACTIVE
-    employee.date_of_joining = command.rehire_date
+    employee.date_of_joining = day
     employee.date_of_leaving = None
+    employee.returns_on = employee.returns_ordered_by = None
     db.flush()
+    _hired(db, employee)
+    follow_standing(db, employee.tenant_id, day, employee.id, fresh=True)
     return employee
 
 
@@ -747,10 +797,23 @@ def assign_position(
     db: Session, *, scope: TenantScope, command: PositionAssignmentCommand
 ) -> PositionAssignment:
     tenant_id = _tenant(scope)
-    _employee(db, tenant_id, command.employee_id)
+    employee = _employee(db, tenant_id, command.employee_id)
     _position(db, tenant_id, command.position_id)
     if command.end_date is not None and command.end_date < command.start_date:
         raise InvalidLifecycle("assignment end date cannot precede its start date")
+    # whoever has left holds nothing new; what they held until then is history
+    if employee.status in _SEPARATED and (
+        command.end_date is None
+        or employee.date_of_leaving is None
+        or command.end_date > employee.date_of_leaving
+    ):
+        last = employee.date_of_leaving
+        raise InvalidLifecycle(
+            "Their employment has ended."
+            if last is None
+            else f"Their last day is {last:%d %B %Y}: a position can be recorded "
+            "for them only up to that day."
+        )
     if command.assignment_type == AssignmentType.PRIMARY:
         overlap = _overlaps(
             existing_start=cast(sa.ColumnElement[date], PositionAssignment.start_date),
@@ -818,26 +881,11 @@ def _active_range(as_of: date) -> sa.ColumnElement[bool]:
     )
 
 
-def _assignment_priority() -> sa.ColumnElement[int]:
+def _assignment_priority(holding: Any = PositionAssignment) -> sa.ColumnElement[int]:
     return case(
-        (PositionAssignment.assignment_type == AssignmentType.PRIMARY, 1),
-        (PositionAssignment.assignment_type == AssignmentType.ACTING, 2),
+        (holding.assignment_type == AssignmentType.PRIMARY, 1),
+        (holding.assignment_type == AssignmentType.ACTING, 2),
         else_=3,
-    )
-
-
-def _active_assignment(
-    db: Session, tenant_id: UUID, employee_id: UUID, *, as_of: date
-) -> PositionAssignment | None:
-    return db.scalar(
-        select(PositionAssignment)
-        .where(
-            PositionAssignment.tenant_id == tenant_id,
-            PositionAssignment.employee_id == employee_id,
-            _active_range(as_of),
-        )
-        .order_by(_assignment_priority(), PositionAssignment.start_date.desc())
-        .limit(1)
     )
 
 
@@ -855,7 +903,7 @@ def _incumbent(
         )
         .where(
             Employee.tenant_id == tenant_id,
-            Employee.status == EmployeeStatus.ACTIVE,
+            holds_post(as_of),
             PositionAssignment.position_id == position_id,
             _active_range(as_of),
         )
@@ -886,107 +934,31 @@ def _vacant_action(position: Position, alerts: list[VacancyRoutingAlert]) -> boo
     return True
 
 
-def resolve_manager(
-    db: Session,
-    *,
-    scope: TenantScope,
-    employee_id: UUID,
-    as_of: date,
-) -> ResolutionResult:
-    tenant_id = _tenant(scope)
-    assignment = _active_assignment(db, tenant_id, employee_id, as_of=as_of)
-    if assignment is None:
-        return ResolutionResult(())
-    current = _position(db, tenant_id, assignment.position_id)
-    next_id = current.parent_id
-    visited = {current.id}
-    alerts: list[VacancyRoutingAlert] = []
-    while next_id is not None and next_id not in visited:
-        visited.add(next_id)
-        position = _position(db, tenant_id, next_id)
-        incumbent = _incumbent(db, tenant_id, position.id, as_of=as_of)
-        if incumbent is not None:
-            return ResolutionResult((incumbent.id,), tuple(alerts))
-        if not _vacant_action(position, alerts):
-            return ResolutionResult((), tuple(alerts))
-        next_id = position.parent_id
-    return ResolutionResult((), tuple(alerts))
-
-
-def resolve_direct_reports(
-    db: Session,
-    *,
-    scope: TenantScope,
-    manager_employee_id: UUID,
-    as_of: date,
-) -> ResolutionResult:
-    tenant_id = _tenant(scope)
-    assignment = _active_assignment(db, tenant_id, manager_employee_id, as_of=as_of)
-    if assignment is None:
-        return ResolutionResult(())
-    root = _position(db, tenant_id, assignment.position_id)
-    queue = list(
-        db.scalars(
-            select(Position).where(
-                Position.tenant_id == tenant_id,
-                Position.parent_id == root.id,
-                Position.is_active.is_(True),
-            )
-        )
+def _employee_person(
+    db: Session, tenant_id: UUID, criterion: sa.ColumnElement[bool]
+) -> EmployeePerson | None:
+    employee = db.scalar(
+        select(Employee).where(Employee.tenant_id == tenant_id, criterion)
     )
-    visited = {root.id}
-    reports: list[UUID] = []
-    alerts: list[VacancyRoutingAlert] = []
-    while queue:
-        position = queue.pop(0)
-        if position.id in visited:
-            continue
-        visited.add(position.id)
-        incumbent = _incumbent(db, tenant_id, position.id, as_of=as_of)
-        if incumbent is not None:
-            reports.append(incumbent.id)
-            continue
-        if not _vacant_action(position, alerts):
-            continue
-        queue.extend(
-            db.scalars(
-                select(Position).where(
-                    Position.tenant_id == tenant_id,
-                    Position.parent_id == position.id,
-                    Position.is_active.is_(True),
-                )
-            )
-        )
-    return ResolutionResult(tuple(reports), tuple(alerts))
+    if employee is None:
+        return None
+    return EmployeePerson(
+        employee.id, employee.party_id, EmployeeStatus(employee.status)
+    )
 
 
-def resolve_approval_chain(
-    db: Session,
-    *,
-    scope: TenantScope,
-    employee_id: UUID,
-    as_of: date,
-) -> ResolutionResult:
-    """Resolve every occupied ancestor, preserving vacancy decisions as facts."""
-    tenant_id = _tenant(scope)
-    assignment = _active_assignment(db, tenant_id, employee_id, as_of=as_of)
-    if assignment is None:
-        return ResolutionResult(())
-    current = _position(db, tenant_id, assignment.position_id)
-    next_id = current.parent_id
-    visited = {current.id}
-    approvers: list[UUID] = []
-    alerts: list[VacancyRoutingAlert] = []
-    while next_id is not None and next_id not in visited:
-        visited.add(next_id)
-        position = _position(db, tenant_id, next_id)
-        incumbent = _incumbent(db, tenant_id, position.id, as_of=as_of)
-        if incumbent is not None:
-            approvers.append(incumbent.id)
-        elif not _vacant_action(position, alerts):
-            break
-        next_id = position.parent_id
-    return ResolutionResult(tuple(approvers), tuple(alerts))
+def employee_for_person(
+    db: Session, *, scope: TenantScope, party_id: UUID
+) -> EmployeePerson | None:
+    """The person's employment here, active or not; None when they have none."""
+    return _employee_person(db, _tenant(scope), Employee.party_id == party_id)
+
+
+def person_for_employee(
+    db: Session, *, scope: TenantScope, employee_id: UUID
+) -> EmployeePerson | None:
+    """Who an employee here is, active or not; None when there is no such one."""
+    return _employee_person(db, _tenant(scope), Employee.id == employee_id)
 
 
 def resolve_department_head(
@@ -1062,10 +1034,7 @@ __all__ = [
     "register_employment_type",
     "rehire_employee",
     "require_active_employment_type",
-    "resolve_approval_chain",
     "resolve_department_head",
-    "resolve_direct_reports",
-    "resolve_manager",
     "revise_employment_type",
     "search_employees",
 ]

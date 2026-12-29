@@ -144,17 +144,33 @@ import ipaddress
 import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+import socket
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from types import MappingProxyType
-from typing import Final, Protocol, runtime_checkable
+from typing import Any, Final, Protocol, runtime_checkable
+from urllib.parse import urlsplit
 from uuid import UUID
 
+# what a sending connector declares its channel with (``channels`` on the plugin)
+from dotmac_kernel.channels import ACCOUNT, EMAIL, PHONE, Channel, Leads
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
 __all__ = [
+    "ACCOUNT",
+    "Channel",
+    "Leads",
+    "EMAIL",
+    "PHONE",
+    "StatesOutcome",
+    "OutcomeFinder",
+    "TRY_AGAIN",
+    "STOP",
+    "OUTCOME_CODES",
+    "ASK_PERSON",
     "CURRENT_SPI_VERSION",
     "MODE_PROTOCOLS",
     "Acknowledgement",
@@ -180,7 +196,12 @@ __all__ = [
     "ModeContractError",
     "ModeNotDeclaredError",
     "NetworkTarget",
+    "checked_address",
+    "require_not_ours",
+    "typed_address",
     "NetworkTargetError",
+    "JobPollHandler",
+    "JobPollResult",
     "PollHandler",
     "PollPlugin",
     "ProvisionContractError",
@@ -210,6 +231,10 @@ __all__ = [
     "require_capability_mode",
     "require_mode",
     "NETWORK_TARGETS_CONFIG_KEY",
+    "CONNECTION_ID_CONFIG_KEY",
+    "MAX_LAG_CONFIG_KEY",
+    "DEFAULT_MAX_LAG_MINUTES",
+    "PAGE_SIZE_CONFIG_KEY",
     "bound_network_targets",
     "network_targets_from_json",
     "network_targets_to_json",
@@ -304,6 +329,11 @@ class NetworkTargetError(ValueError):
     """
 
 
+class AddressNotFound(NetworkTargetError):
+    """The name gave no address: a typing mistake, or names can't be looked up.
+    Nothing was refused."""
+
+
 _KEY_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]{1,118}$")
 _DIAGNOSTIC_CODE_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 #: `domain.noun.vN` — e.g. `ticket.observation.v1`. A capability id is a
@@ -387,10 +417,14 @@ class SpiVersion:
 # then added verification evidence without changing the handler protocols. SPI
 # 1.3 adds deployment declarations while keeping every handler protocol intact.
 # 1.4 maps capabilities to modes; 1.5 adds provisioning operations; 1.6 adds
-# synchronous requests; 1.7 adds fleet network-target declarations. Each is
+# synchronous requests; 1.7 adds fleet network-target declarations; 1.8 lets a
+# poll handler be told which of its connection's jobs it serves
+# (:class:`JobPollHandler`, optional); 1.9 adds the query status
+# ``connector_unavailable`` and lets a page name what it couldn't read
+# (``JobPollResult.unread``); 1.10 adds the query status ``device_busy``. Each is
 # additive in the same sense: a connector built against an earlier minor with
 # an honest closed range keeps discovering, conforming and being invoked.
-CURRENT_SPI_VERSION: Final[SpiVersion] = SpiVersion(1, 7)
+CURRENT_SPI_VERSION: Final[SpiVersion] = SpiVersion(1, 10)
 
 
 @dataclass(frozen=True, slots=True)
@@ -543,13 +577,16 @@ class SecretBindingDeclaration:
 class EgressDeclaration:
     """Exact provider hosts the connector may reach.
 
-    The empty tuple is an explicit DENY-ALL policy. Installation-provided hosts
-    are deliberately absent: a mutable configuration value is not a manifest
-    declaration and would let an operator widen reachability without installing
-    a reviewed connector release.
+    The empty tuple with ``typed_address`` off is an explicit DENY-ALL policy.
+    Installation-provided hosts are deliberately absent from ``hosts``: a mutable
+    configuration value is not a manifest declaration.
+
+    ``typed_address`` says that the connector reaches the address typed on the
+    connection, through :func:`typed_address` and nothing wider.
     """
 
     hosts: tuple[str, ...] = ()
+    typed_address: bool = False
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
@@ -735,12 +772,196 @@ def require_network_target(
     )
 
 
+#: Cloud metadata services that are not link-local addresses.
+_METADATA_ADDRESSES: Final = (
+    "fd00:ec2::254",
+    "100.100.100.200",
+    "168.63.129.16",
+)
+_THIS_NETWORK: Final = ipaddress.ip_network("0.0.0.0/8")
+_V4_COMPATIBLE: Final = ipaddress.ip_network("::/96")
+_NAT64: Final = ipaddress.ip_network("64:ff9b::/96")
+#: Where the IPv4 address sits in this one depends on the network's own choice.
+_NAT64_LOCAL: Final = ipaddress.ip_network("64:ff9b:1::/48")
+
+
+def _carried_ipv4(address: ipaddress.IPv6Address) -> tuple[ipaddress.IPv4Address, ...]:
+    """The IPv4 addresses an IPv6 form can deliver to."""
+    if address.ipv4_mapped is not None:
+        return (address.ipv4_mapped,)
+    if address.sixtofour is not None:
+        return (address.sixtofour,)
+    if address.teredo is not None:
+        return address.teredo
+    if address in _NAT64 or address in _V4_COMPATIBLE:
+        return (ipaddress.IPv4Address(int(address) & 0xFFFFFFFF),)
+    return ()
+
+
+def _never_an_endpoint(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        address.is_loopback
+        or address.is_link_local
+        or address.is_unspecified
+        or address.is_multicast
+        or str(address) in _METADATA_ADDRESSES
+        or (address.version == 4 and address in _THIS_NETWORK)
+        or (address.version == 6 and address in _NAT64_LOCAL)
+    )
+
+
+def checked_address(
+    targets: Iterable[NetworkTarget],
+    host: str,
+    port: int,
+    *,
+    protocol: str = "tcp",
+    resolve: Callable[..., Any] = socket.getaddrinfo,
+    this_computer: bool = False,
+) -> str:
+    """The one address a connector may connect to for ``host:port``.
+
+    The name is looked up once. EVERY answer must lie inside the bound targets,
+    so one stray answer refuses the whole name, and the caller connects to the
+    address returned, never to the name again: a name that changes afterwards
+    reaches nothing. A redirect is a new destination and goes through here too.
+    This machine, link-local and cloud metadata addresses are refused whatever
+    the targets say.
+
+    ``this_computer`` turns the first of those round: every answer must be this
+    machine. :func:`~dotmac_integration.checked_connection.checked_get` asks for
+    it for a developer's plain HTTP, and nothing else does.
+    """
+    bound = tuple(targets)
+    try:
+        answers = resolve(host, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        raise AddressNotFound("the fleet endpoint name did not resolve") from None
+    found = list(dict.fromkeys(str(answer[4][0]) for answer in answers))
+    if not found:
+        raise AddressNotFound("the fleet endpoint name did not resolve")
+    for address in found:
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError:
+            raise NetworkTargetError("the name did not resolve to an address") from None
+        # An IPv4 address inside an IPv6 one is judged as well as the outside.
+        carried = (
+            _carried_ipv4(parsed) if isinstance(parsed, ipaddress.IPv6Address) else ()
+        )
+        real = getattr(parsed, "ipv4_mapped", None) or parsed
+        if this_computer:
+            if not real.is_loopback:  # ``::1`` also reads as a carried IPv4
+                raise NetworkTargetError("this address is not this computer")
+        elif any(map(_never_an_endpoint, (real, *carried))):
+            raise NetworkTargetError("this address is never a fleet endpoint")
+        require_network_target(bound, address=str(real), port=port, protocol=protocol)
+    return found[0]
+
+
+def _held_by_this_computer(address: str) -> bool:
+    """An address can be taken for listening only where it is held."""
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as probe:
+            probe.bind((address, 0))
+    except OSError:
+        return False
+    return True
+
+
+def _own_service_names() -> tuple[str, ...]:
+    """The hosts this application's own settings point at: database, cache."""
+    from dotmac_kernel.config import settings
+
+    held = settings.model_dump()
+    return tuple(
+        name
+        for key, value in held.items()
+        if key.endswith("_url") and value and (name := urlsplit(str(value)).hostname)
+    )
+
+
+def require_not_ours(
+    address: str,
+    *,
+    held_here: Callable[[str], bool] = _held_by_this_computer,
+    names: Callable[[], Iterable[str]] = _own_service_names,
+    resolve: Callable[..., Any] = socket.getaddrinfo,
+) -> None:
+    """Refuse an address of this computer or of one of the application's own
+    services, whatever the bound targets say, also where it is written inside an
+    IPv6 form that delivers to it. The names are looked up at every call, so a
+    service that moves stays refused."""
+    forms = [address]
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        pass  # not an address: compared as it is
+    else:
+        if isinstance(parsed, ipaddress.IPv6Address):
+            forms.extend(map(str, _carried_ipv4(parsed)))
+    if any(map(held_here, forms)):
+        raise NetworkTargetError("this address is this computer")
+    for name in names():
+        try:
+            answers = resolve(name, None, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            continue  # a name that leads nowhere has no address to protect
+        if any(str(answer[4][0]) in forms for answer in answers):
+            raise NetworkTargetError("this address is one of the app's own services")
+
+
+def typed_address(
+    host: str,
+    port: int,
+    *,
+    this_computer: bool = False,
+    resolve: Callable[..., Any] = socket.getaddrinfo,
+    refuse_ours: Callable[[str], None] = require_not_ours,
+) -> str:
+    """The one address to connect to for a typed ``host:port``.
+
+    For a connector with no range: any address, public or inside, except what is
+    never an endpoint and what is this computer or one of the app's own services.
+    The name is looked up once and the caller connects to the address returned.
+    ``this_computer`` allows this machine only, for a developer."""
+    everywhere = tuple(
+        NetworkTarget(cidr, "tcp", port, port) for cidr in ("0.0.0.0/0", "::/0")
+    )
+    address = checked_address(
+        everywhere, host, port, resolve=resolve, this_computer=this_computer
+    )
+    if not this_computer:
+        parsed = ipaddress.ip_address(address)
+        refuse_ours(str(getattr(parsed, "ipv4_mapped", None) or parsed))
+    return address
+
+
 #: The reserved config key under which the engine delivers an installation's
 #: bound fleet targets to a handler at invoke time. Engine-owned: a
 #: configuration revision never carries it (targets are revision fields, not
 #: config), and the engine overwrites any same-named config entry so a
 #: connector cannot be handed targets its operator never bound.
 NETWORK_TARGETS_CONFIG_KEY: Final = "_network_targets"
+#: On the provisioning road: which connection is acting. Engine-owned and
+#: overwritten each time, like the targets.
+CONNECTION_ID_CONFIG_KEY: Final = "_connection_id"
+#: The reserved keys for the settings of one list's run: the most records of one
+#: page, over the connector's own value, and how far behind the list may be.
+#: Engine-owned, added at invoke time, for a list a module declares.
+PAGE_SIZE_CONFIG_KEY: Final = "_page_size"
+MAX_LAG_CONFIG_KEY: Final = "_max_lag_minutes"
+#: How far behind a list may be unless its flow says otherwise.
+DEFAULT_MAX_LAG_MINUTES: Final = 15
+#: Engine-owned: ``True`` when the engine runs in developer mode, absent
+#: otherwise. Written at every poll over whatever the connection holds.
+DEVELOPER_CONFIG_KEY: Final = "_developer_mode"
+#: Engine-owned, for a poll handler whose ``takes_read_as`` is true: a digest of
+#: what an event of this run is recorded as read with (connection, capability,
+#: manifest, settings revision). A handler that reads rows again puts it in the
+#: event id, so that the id changes exactly when that context does.
+READ_AS_CONFIG_KEY: Final = "_read_as"
 
 
 def bound_network_targets(config: Mapping[str, object]) -> tuple[NetworkTarget, ...]:
@@ -936,6 +1157,9 @@ class ConnectorManifest:
                     + ",".join(sorted((self.egress or EgressDeclaration()).hosts)),
                 )
             )
+            # Appended only when declared, so every other manifest keeps its pin.
+            if (self.egress or EgressDeclaration()).typed_address:
+                fields.append("egress_typed_address=1")
         if self.fleet_targets is not None:
             # Appended only when declared, so every pre-1.7 manifest keeps
             # the digest its installations are pinned to. The ceiling is
@@ -965,6 +1189,22 @@ class ConnectorManifest:
         """Whether this manifest declares an SPI 1.7 fleet-target ceiling."""
 
         return self.fleet_targets is not None
+
+    # A manifest may leave these out (``None``). A reader asks here and gets an
+    # empty answer; only the digest, the manifest's own checks and the runtime
+    # policy's refusal need to know "left out" from "none".
+
+    @property
+    def secrets_asked(self) -> tuple[SecretBindingDeclaration, ...]:
+        """The passwords a connection of this connector takes."""
+
+        return self.secret_bindings or ()
+
+    @property
+    def fleet_port_ranges(self) -> tuple[FleetPortRange, ...]:
+        """The fleet-target ceiling; nothing declared reaches no device."""
+
+        return () if self.fleet_targets is None else self.fleet_targets.port_ranges
 
     @property
     def capability_ids(self) -> frozenset[str]:
@@ -1033,6 +1273,8 @@ class DispatchRequest:
     #: Materialized at the boundary, never persisted. See `dispatch.invoke`.
     secrets: dict[str, object]
     idempotency_key: str
+    #: Bytes of the attachments the payload names, by reference.
+    attachments: Mapping[str, bytes] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -1348,6 +1590,12 @@ class QueryStatus(str, Enum):
     INVALID_QUERY = "invalid_query"
     TIMEOUT = "timeout"
     MALFORMED_PROVIDER_RESPONSE = "malformed_provider_response"
+    #: SPI 1.9: the connector itself can't work here (a library is missing or
+    #: failed). It says nothing about the device or provider asked.
+    CONNECTOR_UNAVAILABLE = "connector_unavailable"
+    #: SPI 1.10: the device is there and every session of it is in use. Asked
+    #: again later; it is never a device that didn't answer.
+    BUSY = "device_busy"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -1429,6 +1677,12 @@ class InboundEvent:
     event_type: str
     payload: dict[str, object]
     disposition: InboundDisposition = InboundDisposition.DELIVER
+    #: The provider restates this: ``provider_event_id`` names what is spoken
+    #: of, not the statement. The engine keeps a statement when it says
+    #: something else than the last one kept (a return to earlier values
+    #: included) and drops one that only repeats it. ``observed_at`` in the
+    #: payload is when it was said and is no part of what it says.
+    restated: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -1494,6 +1748,9 @@ class IngressRequest:
     raw_body: bytes = b""
     headers: Mapping[str, str] = _NO_MATERIAL
     params: Mapping[str, str] = _NO_MATERIAL
+    #: When a held call arrived. A signature with a time limit is checked
+    #: against this, not the clock; `None` means it is arriving now.
+    received_at: datetime | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.raw_body, bytes):
@@ -1699,6 +1956,88 @@ class PollHandler(Protocol):
         config: dict[str, object],
         secrets: dict[str, str],
     ) -> tuple[tuple[InboundEvent, ...], str | None]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class JobPollResult:
+    """One job's page. ``has_more``: the source holds more behind it."""
+
+    events: tuple[InboundEvent, ...]
+    next_cursor: str | None
+    has_more: bool = False
+    #: SPI 1.9: parts of the list that couldn't be read, as short codes without
+    #: anybody's data (``form_123_unread``). Each is noted on the connection.
+    unread: tuple[str, ...] = ()
+
+
+@runtime_checkable
+class JobPollHandler(PollHandler, Protocol):
+    """SPI 1.8, optional: one connection carries several lists.
+
+    The engine calls :meth:`poll_job` instead of ``poll`` and passes the key of
+    the polling job, which has its own cursor, backoff and failure history. What
+    a job key means is the connector's: it names the list.
+    """
+
+    def poll_job(
+        self,
+        job_key: str,
+        cursor: str | None,
+        *,
+        config: dict[str, object],
+        secrets: dict[str, str],
+    ) -> JobPollResult: ...
+
+
+# ── What a failure means ────────────────────────────────────────────────────
+
+TRY_AGAIN: Final = "try_again"
+STOP: Final = "stop"
+ASK_PERSON: Final = "ask_person"
+
+#: Every ``(outcome, code)`` a failed attempt may carry. Stop and ask a person
+#: pause the one list; a page can show the code.
+OUTCOME_CODES: Final[Mapping[str, tuple[str, ...]]] = MappingProxyType(
+    {
+        TRY_AGAIN: (
+            "connector_raised",
+            "checkpoint_conflict",
+            "checkpoint_unavailable",
+            "settlement_failed",
+            "throttled",
+        ),
+        STOP: (
+            "handler_unavailable",
+            "contract_violated",
+            "refused",
+            "access_refused",
+        ),
+        ASK_PERSON: ("secrets_unavailable", "cursor_invalid", "answer_unusable"),
+    }
+)
+
+
+class StatesOutcome(Protocol):
+    """What an exception a poll handler raises may carry: a pair from
+    :data:`OUTCOME_CODES`. Anything else is ignored and the engine judges by
+    what it saw."""
+
+    engine_outcome: tuple[str, str]
+
+
+@runtime_checkable
+class OutcomeFinder(Protocol):
+    """MODE: DELIVERY, optional: ask what became of a send.
+
+    Asked when a send's result is unknown. Only two answers count: succeeded,
+    and retryable ("try again"). Answer retryable only if the other side
+    recognises the message's own key (``idempotency_key``): "not found" just
+    after a time-out is not certain, the first message may still arrive.
+    """
+
+    def find_outcome(self, request: DispatchRequest) -> object:
+        """An ``Outcome``, as :class:`CapabilityHandler` returns."""
+        ...
 
 
 @runtime_checkable

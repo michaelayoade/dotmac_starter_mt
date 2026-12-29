@@ -1,0 +1,39 @@
+schema_version = 1
+package = "dotmac-connector-snmp"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+
+owner = "Asking a device of the company's own network over SNMP what it says of itself."
+
+contract = "Implement dotmac-integration REQUEST SPI >=1.7,<2.0 for connector key snmp and capability device.snmp.read.v1. Read only. Own no table, queue, retry, setting store or business decision."
+
+source_repositories = ["dotmac_starter_mt", "dotmac_sub", "dotmac_erp"]
+source_revisions = ["dotmac_sub:c7707880232c9298ef89c24a1aea66d35bd3a1e6", "dotmac_erp:74fa788ae562905e4c8a1fcd46616585e4bf7694"]
+source_paths = []
+preserved_tests = []
+
+contract_consumers = ["dotmac_starter_mt"]
+candidate_consumers = ["dotmac_sub"]
+
+inventory_evidence = [
+  "Sub asks devices over SNMP in its own services; no shared package did.",
+]
+first_cutover = "Sub's own SNMP asking, one kind of device reading at a time, once Sub composes monitoring."
+shadow_and_drift = "None: no shared reader existed before. Readings are checked on real devices before a Sub caller is removed."
+local_copy_retirement = "Sub's SNMP asking (snmp_probe, snmp_walk, infrastructure_polling) goes when Sub reads through this connector. ERP has none."
+next_action = "Sub composes the connector; not released and not tested."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "legacy_writer"
+retirement_required = true
+revision = "c7707880232c9298ef89c24a1aea66d35bd3a1e6"
+evidence_paths = ["app/services/snmp_probe.py", "app/services/network/snmp_walk.py", "app/services/infrastructure_polling.py"]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "no_writer"
+retirement_required = false
+revision = "74fa788ae562905e4c8a1fcd46616585e4bf7694"
+evidence_paths = []

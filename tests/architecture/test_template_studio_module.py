@@ -146,6 +146,7 @@ def test_declared_tables_match_what_the_lineage_creates() -> None:
     for path in _revision_files():
         text = path.read_text(encoding="utf-8")
         created |= set(re.findall(r'^_(?:TEMPLATES|VERSIONS) = "([^"]+)"', text, re.M))
+        created |= set(re.findall(r'create_table\(\s*"([^"]+)"', text))
     assert created == set(MODULE.tables), (
         f"manifest declares {sorted(MODULE.tables)} but the lineage creates "
         f"{sorted(created)} — the composed gate rejects a create outside the "

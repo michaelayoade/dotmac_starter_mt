@@ -80,13 +80,26 @@ def test_manifest_is_the_versioned_two_mode_runtime_contract() -> None:
     # a2. The published a1 manifest declared ingress only, so adding
     # messaging.send.v1 to it in place would have made one version name two
     # contracts; the exact a1 contract is retained as INGRESS_MANIFEST.
-    assert MANIFEST.version == __version__ == "0.1.0a2"
-    assert MANIFEST.capability_ids == {CAPABILITY_ID, SEND_CAPABILITY_ID}
+    assert MANIFEST.version == __version__ == "0.1.0a3"
+    assert MANIFEST.capability_ids == {
+        CAPABILITY_ID,
+        SEND_CAPABILITY_ID,
+        "messaging.media.fetch.v1",
+        "leads.receive.v1",
+        "adverts.read.v1",
+    }
     # SPI 1.4 is the floor `CapabilityDeclaration.modes` needs. Declaring the
     # mapping under an older range would let an engine call the ingress factory
     # for the send capability.
-    assert MANIFEST.spi_range.minimum.minor == 4
-    assert PLUGIN.modes == frozenset({ConnectorMode.INGRESS, ConnectorMode.DELIVERY})
+    assert MANIFEST.spi_range.minimum.minor == 8
+    assert PLUGIN.modes == frozenset(
+        {
+            ConnectorMode.INGRESS,
+            ConnectorMode.DELIVERY,
+            ConnectorMode.REQUEST,
+            ConnectorMode.POLL,
+        }
+    )
     by_id = {
         declaration.capability_id: declaration for declaration in MANIFEST.capabilities
     }
@@ -101,7 +114,11 @@ def test_manifest_is_the_versioned_two_mode_runtime_contract() -> None:
         META_OAUTH_ACCESS_TOKEN,
     )
     assert MANIFEST.egress is not None
-    assert MANIFEST.egress.hosts == ("graph.facebook.com", "graph.instagram.com")
+    assert MANIFEST.egress.hosts == (
+        "graph.facebook.com",
+        "graph.instagram.com",
+        "lookaside.fbsbx.com",
+    )
     assert_plugin_conforms(PLUGIN)
 
 

@@ -1,0 +1,106 @@
+{
+ "note": "Made-up tickets. data/sub_customer.json was made by running today's Sub customer code (app/schemas/customer_support.py, support.Tickets and TicketComments, crm_portal ticket_detail_context and tickets_list_context at 7455b732d) over them: see generate_sub_customer.py.txt. No personal data.",
+ "tickets": [
+  {
+   "name": "hidden_description_with_public_and_internal_comments",
+   "owner": "me",
+   "description": "d1",
+   "description_internal": true,
+   "comments": [
+    {
+     "body": "public",
+     "internal": false
+    },
+    {
+     "body": "note",
+     "internal": true
+    }
+   ]
+  },
+  {
+   "name": "published_description",
+   "owner": "me",
+   "description": "d2",
+   "description_internal": false,
+   "comments": []
+  },
+  {
+   "name": "second_account_of_mine",
+   "owner": "me2",
+   "description": "d4",
+   "description_internal": false,
+   "comments": [
+    {
+     "body": "reply on second",
+     "internal": false
+    }
+   ]
+  },
+  {
+   "name": "someone_elses",
+   "owner": "other",
+   "description": "d3",
+   "description_internal": false,
+   "comments": [
+    {
+     "body": "x",
+     "internal": false
+    }
+   ]
+  },
+  {
+   "name": "nobodys",
+   "owner": null,
+   "description": "d5",
+   "description_internal": false,
+   "comments": []
+  }
+ ],
+ "differences": [
+  {
+   "what": "Sub's app returns about twenty staff-only keys as null (assignee, team, managers, region, NCC fields, metadata, merged-into, lead, account and person ids); here they are not in the type at all",
+   "verdict": "wanted",
+   "why": "a field that is never shown cannot leak by a later edit"
+  },
+  {
+   "what": "Sub's app returns tags as an empty list; here there are no tags",
+   "verdict": "wanted",
+   "why": "never shown, so not in the type"
+  },
+  {
+   "what": "A hidden description is null in the app and an empty string in the portal; here it is null with description_hidden true",
+   "verdict": "wanted",
+   "why": "one answer, and the customer can tell hidden from empty"
+  },
+  {
+   "what": "Sub returns subscriber_id to the customer; here requested_by_id is not returned",
+   "verdict": "wanted",
+   "why": "the requester knows who they are"
+  },
+  {
+   "what": "Sub returns csat_rating, status_presentation, resolution_actions and description_available_to_customer; the ticket module does not",
+   "verdict": "wanted",
+   "why": "ratings and the application's own wording are added by the shared wiring"
+  },
+  {
+   "what": "Sub's portal names comment authors 'You' or 'Support Team'; the app gives author_type; here author_kind plus mine",
+   "verdict": "wanted",
+   "why": "names are the application's to choose; mine says which are the requester's own"
+  },
+  {
+   "what": "Sub shows no sign a comment was edited and deletes removed comments for good; here edited_at is shown and a removed comment is hidden with its text kept in the history",
+   "verdict": "wanted",
+   "why": "the customer sees the same list, with an honest edit time"
+  },
+  {
+   "what": "Sub's app matches one subscriber id, the portal the customer's several subscriber ids, and the portal dashboard counts use three link fields (so a count can disagree with the list); here one set of party references decides everywhere, a reseller's customers included",
+   "verdict": "wanted",
+   "why": "one rule; the count and the list cannot differ"
+  },
+  {
+   "what": "Sub never matches by address; here a ticket with no party matches a verified address, compared without case",
+   "verdict": "wanted",
+   "why": "decided 20 December: an address alone never shows another party's ticket"
+  }
+ ]
+}

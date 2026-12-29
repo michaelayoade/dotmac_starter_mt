@@ -1,0 +1,30 @@
+{# Health lines about the whole installation. Context: `sections` (app_health.ReadSection). #}
+{% extends surface.shell or "layouts/platform.html" %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts, record_actions %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+
+{% block platform_content %}
+{% for item in sections %}
+{% call record_panel(item.section.title.default) %}
+<div data-section="{{ item.section.code }}">
+{% if item.elsewhere %}{{ record_facts([{"label": "State", "text": "Tenancy not declared"}]) }}{% endif %}
+{% for line in item.lines %}
+{{ record_facts([{"label": line.name, "text": line.value}, {"label": "State", "text": {"working": "Working", "not_working": "Not working", "unknown": "Not known"}[line.state]}] + ([{"label": "Since", "text": line.since.strftime("%Y-%m-%d %H:%M UTC")}] if line.since else [])) }}
+{% if item.section.action and line.ref %}
+{% call record_actions() %}
+<button type="button" class="dmui-button" hx-post="{{ surface_url('app_health_mark') }}" hx-vals='{{ {"section": item.section.code, "ref": line.ref} | tojson }}'>{{ item.section.action.label.default }}</button>
+{% endcall %}
+{% endif %}
+{% endfor %}
+{% if item.section.code == "kernel.address" %}
+<form hx-post="{{ surface_url('set_app_address') }}">
+<label>The application's address <input class="dmui-input" type="url" name="address" required placeholder="https://"></label>
+<button type="submit" class="dmui-button">Save</button>
+</form>
+{% endif %}
+</div>
+{% endcall %}
+{% else %}
+{{ empty_state("Nothing declared", "") }}
+{% endfor %}
+{% endblock %}

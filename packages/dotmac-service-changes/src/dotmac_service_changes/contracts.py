@@ -22,6 +22,7 @@ class ServiceChangeType(enum.StrEnum):
     RELOCATION = "RELOCATION"
     VACATION_HOLD = "VACATION_HOLD"
     VACATION_RESUME = "VACATION_RESUME"
+    ADD_ON = "ADD_ON"
 
 
 class ServiceChangeStatus(enum.StrEnum):

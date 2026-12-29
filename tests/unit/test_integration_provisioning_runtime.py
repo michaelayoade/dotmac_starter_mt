@@ -21,6 +21,7 @@ from dotmac_integration import (
     LostClaim,
     ProvisionConflict,
     SchemaGrace,
+    equipment,
 )
 from dotmac_integration import module as integration_module
 from dotmac_integration.conformance import (
@@ -45,6 +46,8 @@ from dotmac_integration.provisioning import (
     settle_provision,
     submit_provision_operation,
 )
+from dotmac_integration.sealed_inputs import ProvisionStepSecret
+from dotmac_integration.sealed_store import ConnectorSecret
 from dotmac_integration.secret_refs import SecretValueError
 from dotmac_integration.spi import (
     ProvisioningResult,
@@ -55,6 +58,11 @@ from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actio
 from dotmac_kernel.models_platform import PlatformAdmin, PlatformAuditEvent
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+from tests.record_app_key import record_app_key
+
+invoke_provision = with_reader(invoke_provision)
 
 GRACE = SchemaGrace(
     reason="provisioning runtime fixtures publish no payload schema",
@@ -77,6 +85,12 @@ STEP_B = ProvisionStep(
 
 
 @pytest.fixture(autouse=True)
+def _may_send(monkeypatch):
+    """The send gate has its own tests; here the engine is what is tested."""
+    monkeypatch.setattr(equipment, "why_not", lambda *a: "")
+
+
+@pytest.fixture(autouse=True)
 def _audit_actions() -> None:
     install_audit_actions(AuditActionRegistry.from_manifests([integration_module]))
 
@@ -93,10 +107,13 @@ def db() -> Session:
         CapabilityBinding,
         ProvisionOperation,
         ProvisionStepAttempt,
+        ProvisionStepSecret,
+        ConnectorSecret,
     ):
         model.__table__.create(engine)
     PlatformAdmin.__table__.create(engine)
     PlatformAuditEvent.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 

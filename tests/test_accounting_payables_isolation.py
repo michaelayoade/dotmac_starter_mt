@@ -60,8 +60,9 @@ def migrated_finance() -> Iterator[tuple[str, str]]:
     setup.dispose()
     admin_url = _url_for(superuser, name, user="app_admin")
     try:
-        from alembic import command
         from alembic.config import Config
+
+        from alembic import command
 
         cfg = Config(str(REPO_ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(REPO_ROOT / "alembic"))
@@ -351,8 +352,7 @@ def test_database_refuses_evidence_rewrite_even_for_admin(
         with pytest.raises(DBAPIError), conn.begin_nested():
             conn.execute(
                 text(
-                    "UPDATE mod_payables.liability_events "
-                    "SET amount=999 WHERE id=:id"
+                    "UPDATE mod_payables.liability_events SET amount=999 WHERE id=:id"
                 ),
                 {"id": liability_event},
             )
@@ -1109,15 +1109,17 @@ def test_concurrent_creates_on_one_obligation_allow_exactly_one(
     now = datetime(2026, 9, 1, tzinfo=UTC)
 
     def make(number: str):
-        return lambda db: create_supplier_payment(
-            db,
-            scope=TenantScope(tenant),
-            command=_payment_command(obligation, number),
-            idempotency_key=f"k:{number}",
-            idempotency_expires_at=None,
-            prepared_at=now,
-            separation_of_duties=True,
-        ).id
+        return lambda db: (
+            create_supplier_payment(
+                db,
+                scope=TenantScope(tenant),
+                command=_payment_command(obligation, number),
+                idempotency_key=f"k:{number}",
+                idempotency_expires_at=None,
+                prepared_at=now,
+                separation_of_duties=True,
+            ).id
+        )
 
     first, second = _run_pair(admin_url, make("SPAY-A"), make("SPAY-B"))
     assert first[0] == "ok"
@@ -1176,7 +1178,9 @@ def test_concurrent_recorders_settle_the_obligation_once(
 
     from dotmac_kernel.cache import TenantScope
     from dotmac_payables.contracts import InvalidTransition
-    from dotmac_payables.service import record_supplier_payment
+    from dotmac_payables.service import (
+        _record_supplier_payment as record_supplier_payment,
+    )
 
     admin_url, _ = migrated_finance
     tenant, obligation = _concurrency_fixture(admin_url)
@@ -1184,16 +1188,18 @@ def test_concurrent_recorders_settle_the_obligation_once(
     now = datetime(2026, 9, 2, tzinfo=UTC)
 
     def record(actor: str, ref: str):
-        return lambda db: record_supplier_payment(
-            db,
-            scope=TenantScope(tenant),
-            payment_id=pid,
-            bank_reference=ref,
-            recorded_by=actor,
-            idempotency_key=f"r:{actor}",
-            idempotency_expires_at=None,
-            recorded_at=now,
-        ).id
+        return lambda db: (
+            record_supplier_payment(
+                db,
+                scope=TenantScope(tenant),
+                payment_id=pid,
+                bank_reference=ref,
+                recorded_by=actor,
+                idempotency_key=f"r:{actor}",
+                idempotency_expires_at=None,
+                recorded_at=now,
+            ).id
+        )
 
     first, second = _run_pair(
         admin_url, record("u:rec1", "BR-1"), record("u:rec2", "BR-2")
@@ -1228,8 +1234,10 @@ def test_approve_racing_cancel_leaves_a_consistent_reservation(
 
     from dotmac_kernel.cache import TenantScope
     from dotmac_payables.service import (
+        _cancel_supplier_payment as cancel_supplier_payment,
+    )
+    from dotmac_payables.service import (
         approve_supplier_payment,
-        cancel_supplier_payment,
         create_supplier_payment,
     )
     from sqlalchemy.orm import Session
@@ -1253,26 +1261,30 @@ def test_approve_racing_cancel_leaves_a_consistent_reservation(
 
     first, second = _run_pair(
         admin_url,
-        lambda db: approve_supplier_payment(
-            db,
-            scope=TenantScope(tenant),
-            payment_id=pid,
-            approval_reference="ap",
-            approved_by="u:appr",
-            idempotency_key="a:x",
-            idempotency_expires_at=None,
-            approved_at=now,
-        ).status,
-        lambda db: cancel_supplier_payment(
-            db,
-            scope=TenantScope(tenant),
-            payment_id=pid,
-            reason="race",
-            cancelled_by="u:c",
-            idempotency_key="c:x",
-            idempotency_expires_at=None,
-            cancelled_at=now,
-        ).status,
+        lambda db: (
+            approve_supplier_payment(
+                db,
+                scope=TenantScope(tenant),
+                payment_id=pid,
+                approval_reference="ap",
+                approved_by="u:appr",
+                idempotency_key="a:x",
+                idempotency_expires_at=None,
+                approved_at=now,
+            ).status
+        ),
+        lambda db: (
+            cancel_supplier_payment(
+                db,
+                scope=TenantScope(tenant),
+                payment_id=pid,
+                reason="race",
+                cancelled_by="u:c",
+                idempotency_key="c:x",
+                idempotency_expires_at=None,
+                cancelled_at=now,
+            ).status
+        ),
     )
     assert first[0] == "ok"
     engine = create_engine(admin_url)
@@ -1541,9 +1553,11 @@ def _recorded_with_receipt(admin_url: str, tenant, obligation):
     from dotmac_kernel.cache import TenantScope
     from dotmac_payables.contracts import AccountingReceiptInput
     from dotmac_payables.service import (
+        _record_supplier_payment as record_supplier_payment,
+    )
+    from dotmac_payables.service import (
         build_payment_accounting_consequence,
         record_accounting_receipt,
-        record_supplier_payment,
     )
     from sqlalchemy.orm import Session
 

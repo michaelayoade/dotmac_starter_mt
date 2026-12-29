@@ -1,0 +1,35 @@
+{% macro inputs(items) -%}
+{% for item in items %}
+<label class="mt-2 block">{{ item.label }}
+  {% if item.kind == "select" %}
+  <select class="block w-full rounded border p-2" name="{{ item.name }}" {% if item.required %}required{% endif %}>
+    {% if not item.required %}<option value=""></option>{% endif %}
+    {% for value, label in item.options %}<option value="{{ value }}" {% if value == item.value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+  {% elif item.kind == "ticks" %}
+  {% for value, label in item.options %}
+  <span class="block py-1"><input type="checkbox" name="tick_{{ item.name }}" value="{{ value }}"{% if value in item.get("ticked", ()) %} checked{% endif %}> {{ label }}</span>
+  {% endfor %}
+  {% elif item.kind == "checkbox" %}
+  <input type="checkbox" name="{{ item.name }}" value="1" {% if item.value %}checked{% endif %}>
+  {% elif item.kind == "file" %}
+  <input class="block w-full rounded border p-2" type="file" name="{{ item.name }}" accept=".jpg,.jpeg,.png,.webp,.pdf" {% if item.required %}required{% endif %}>
+  {% elif item.kind == "textarea" %}
+  <textarea class="block w-full rounded border p-2" name="{{ item.name }}" {% if item.required %}required{% endif %}>{{ item.value }}</textarea>
+  {% else %}
+  <input class="block w-full rounded border p-2" name="{{ item.name }}" value="{{ item.value }}" type="{{ item.kind if item.kind in ('date', 'email', 'number') else 'text' }}" {% if item.required %}required{% endif %} {% if item.max_length %}maxlength="{{ item.max_length }}"{% endif %}>
+  {% endif %}
+  {% if item.help %}<span class="block text-sm">{{ item.help }}</span>{% endif %}
+</label>
+{% endfor %}
+{%- endmacro %}
+{#- A choice with more than are offered: found by words, on the same page. #}
+{% macro searches(items, url, word, post_url="", token="") -%}
+{% for item in items if item.search is defined %}
+<form class="mt-2 flex gap-2" method="{{ 'post' if item.post is defined else 'get' }}" action="{{ post_url if item.post is defined else url }}">
+  {% if item.post is defined %}<input type="hidden" name="csrf_token" value="{{ token }}">{% endif %}
+  <input class="w-full rounded border p-2" name="find_{{ item.name }}" value="{{ item.search }}" aria-label="{{ word }}: {{ item.label }}" placeholder="{{ word }}: {{ item.label }}">
+  <button class="rounded border p-2" type="submit">{{ word }}</button>
+</form>
+{% endfor %}
+{%- endmacro %}

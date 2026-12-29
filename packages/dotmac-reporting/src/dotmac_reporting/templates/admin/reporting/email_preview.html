@@ -1,0 +1,27 @@
+{# What goes to somebody outside, before it goes. Context: words, title, back_url,
+   send_url, carried, send_to, export_id, seal, facts, table, totals. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, form_actions %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts %}
+
+{% macro lines(data, label) %}
+{% call(row) data_table(data.columns, data.rows, label=label, empty_title=words.no_records, layout="table") %}
+{% for cell in row %}{% call data_cell("end" if data.columns[loop.index0].align == "end" else "") %}{{ cell }}{% endcall %}{% endfor %}
+{% endcall %}
+{% endmacro %}
+
+{% block admin_content %}
+{% call page_frame(title, back_href=back_url, back_label=words.back) %}
+{% call record_panel(words.email) %}{{ record_facts(facts) }}
+<form class="dmui-form" method="post" action="{{ send_url }}">
+{{ csrf_field(csrf_token) }}{% for name, value in carried.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+<input type="hidden" name="send_to" value="{{ send_to }}"><input type="hidden" name="export_id" value="{{ export_id }}"><input type="hidden" name="seal" value="{{ seal }}">
+{{ form_actions(words.email_confirm) }}
+</form>
+{% endcall %}
+{{ lines(table, words.figures) }}
+{% if totals %}{% call record_panel(words.totals) %}{{ lines(totals, words.totals) }}{% endcall %}{% endif %}
+{% endcall %}
+{% endblock %}

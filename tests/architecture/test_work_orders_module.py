@@ -50,6 +50,9 @@ def test_the_module_declares_one_tenant_plane_and_every_owned_table() -> None:
         "work_order_worklogs",
         "work_order_notes",
         "work_order_evidence",
+        "visit_materials",
+        "review_points",
+        "visit_reviews",
     )
     assert IDEMPOTENCY_LEDGER_V1.name in module.requires
 
@@ -103,12 +106,33 @@ def test_no_foreign_key_leaves_the_module_except_for_the_tenant_catalogue() -> N
             assert foreign_key.column.table.name in allowed
 
 
+def test_the_added_material_table_is_tenant_isolated() -> None:
+    source = (SOURCE / "migrations/versions/wo_0002_visits.py").read_text(
+        encoding="utf-8"
+    )
+    table = "mod_workorders.visit_materials"
+    assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;" in source
+    assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY;" in source
+    assert f"ON {table}" in source and "app_current_tenant_id()" in source
+
+
+def test_the_review_tables_are_tenant_isolated() -> None:
+    source = (SOURCE / "migrations/versions/wo_0011_review_follow_up.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'for table in ("review_points", "visit_reviews"):' in source
+    assert "ENABLE ROW LEVEL SECURITY" in source
+    assert "FORCE ROW LEVEL SECURITY" in source
+    assert "app_current_tenant_id()" in source and "TO app_user" in source
+
+
 def test_migration_creates_rls_and_grants_in_the_same_revision() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
     assert 'revision = "wo_0001_work_orders"' in source
     assert "down_revision = None" in source
     assert 'branch_labels = ("work_orders",)' in source
-    for table in TENANT_TABLES:
+    later = ("visit_materials", "review_points", "visit_reviews")
+    for table in (t for t in TENANT_TABLES if t not in later):
         assert f'    "{table}",' in source
         assert f'op.create_table(\n        "{table}"' in source
     assert "for table in _TENANT_TABLES:" in source

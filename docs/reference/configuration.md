@@ -18,8 +18,11 @@
 
 - `ENVIRONMENT`: export explicitly. Recognized development/test values publish API docs;
   staging, production, missing and unknown values use the restricted documentation policy.
-- `TENANCY`: `multi` or `single`. Single mode requires exactly one existing tenant;
-  provision it first. It retains tenant context and RLS.
+- `TENANCY`: `single` (what a deployment that says nothing gets) or `multi`. An
+  installation that serves several organisations must say `multi`. In single mode a
+  second organisation is refused when it is made and at start; a deployment that says
+  nothing and has none yet starts, so that the first can be made. It retains tenant
+  context and RLS.
 - `PLATFORM_ROOT_DOMAIN`: the root host used in tenant resolution and platform access.
 - `TRUSTED_HOSTS`: hosts accepted by the configured host middleware.
 - `WEB_ENABLED`: selects whether feature web routes are mounted.

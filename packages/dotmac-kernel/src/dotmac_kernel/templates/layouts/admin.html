@@ -41,6 +41,7 @@
                 {{ error_message }}
             </div>
             {% endif %}
+            {% if request.state.outside_line %}<p class="dmui-notice" role="status" data-outside-paused>{{ request.state.outside_line }}</p>{% endif %}
             {% block admin_content %}{% endblock %}
         </main>
     </div>

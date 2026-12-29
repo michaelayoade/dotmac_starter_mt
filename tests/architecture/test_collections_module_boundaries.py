@@ -111,6 +111,57 @@ def _forbidden_import(module_name: str) -> bool:
     return root in FORBIDDEN_IO_IMPORTS
 
 
+#: What a link with billing may import of it: reads only, everything else is
+#: refused (billing keeps the money).
+LINK_BILLING_NAMES = frozenset(
+    {
+        "BillingError",
+        "BillingRuleViolation",
+        "DueDateBasisStatus",
+        "ReceivableExposureV1",
+        "ReceivableExposureV2",
+        "account_brief",
+        "account_briefs",
+        "document_brief",
+        "get_document_exposure",
+        "get_effective_account_terms",
+        "list_open_receivable_documents",
+        "money_on_invoice",
+    }
+)
+
+
+def _joined(tree: ast.Module) -> frozenset[str]:
+    """The packages of the modules a link in this file joins: it alone may
+    import them, as ``scripts/import_rule.py`` says."""
+    return frozenset(
+        f"dotmac_{entry.value}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        for keyword in node.keywords
+        if keyword.arg == "joins" and isinstance(keyword.value, ast.Tuple)
+        for entry in keyword.value.elts
+        if isinstance(entry, ast.Constant)
+    )
+
+
+def _billing_problems(node: ast.AST) -> tuple[str, ...]:
+    if isinstance(node, ast.Import):
+        return tuple(
+            a.name for a in node.names if a.name.split(".")[0] == "dotmac_billing"
+        )
+    if (
+        isinstance(node, ast.ImportFrom)
+        and (node.module or "").split(".")[0] == "dotmac_billing"
+    ):
+        return tuple(
+            f"{node.module}.{a.name}"
+            for a in node.names
+            if node.module != "dotmac_billing" or a.name not in LINK_BILLING_NAMES
+        )
+    return ()
+
+
 def _timing_specific(identifier: str) -> bool:
     lowered = identifier.lower()
     if lowered == "collection_timing":
@@ -170,10 +221,16 @@ def scan_collections_boundaries(package_root: Path) -> tuple[str, ...]:
         relative = path.relative_to(package_root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         aliases = _import_aliases(tree)
+        joined = _joined(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import | ast.ImportFrom):
+                if "dotmac_billing" in joined:
+                    for name in _billing_problems(node):
+                        issues.add(_issue(relative, node, "billing-not-read", name))
                 for imported in _imported_roots(node):
-                    if _forbidden_import(imported):
+                    if imported.split(".")[0] not in joined and _forbidden_import(
+                        imported
+                    ):
                         issues.add(_issue(relative, node, "forbidden-import", imported))
 
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
@@ -325,3 +382,27 @@ def assess(
 """.lstrip(),
     )
     assert scan_collections_boundaries(package) == ()
+
+
+LINK = 'module = ModuleManifest(joins=("collections", "billing"))\n'
+
+
+@pytest.mark.parametrize(
+    "source, found",
+    [
+        ("from dotmac_billing import account_briefs\n", "forbidden-import"),
+        (LINK + "from dotmac_billing import issue_rated_invoice\n", "billing-not-read"),
+        (LINK + "import dotmac_billing\n", "billing-not-read"),
+        (LINK + "from dotmac_payments import x\n", "forbidden-import"),
+    ],
+)
+def test_only_a_link_reads_billing_and_only_reads(
+    tmp_path: Path, source: str, found: str
+) -> None:
+    issues = scan_collections_boundaries(_write_package(tmp_path, source))
+    assert any(found in issue for issue in issues), issues
+
+
+def test_a_link_may_read_what_it_joins(tmp_path: Path) -> None:
+    source = LINK + "from dotmac_billing import get_effective_account_terms\n"
+    assert scan_collections_boundaries(_write_package(tmp_path, source)) == ()

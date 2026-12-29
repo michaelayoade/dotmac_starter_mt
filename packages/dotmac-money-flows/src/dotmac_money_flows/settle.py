@@ -68,44 +68,64 @@ Assembly order and permissions:
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime
+import logging
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from dotmac_billing import (
-    AcceptSettlementV1,
+    AcceptSettlementV2,
     AcceptWithholdingDischarge,
     ApplyAvailableCreditCommand,
+    ApplyNonCashCredit,
+    BillingPorts,
     BillingRuleViolation,
     GetFundingAvailabilityV1,
     OpenReceivableDocumentV1,
     SettlementFundingLane,
-    accept_settlement,
-    accept_withholding_discharge,
-    apply_available_credit,
+    first_default_terms_from,
     get_document_exposure,
     get_effective_account_terms,
     get_funding_availability,
     get_withholding_discharge_record,
     get_withholding_release,
+    invoices_kept_from_customer,
     list_open_receivable_documents,
+    loose_goodwill,
+    noted_bank,
+    settlement_recorded_at,
+    still_to_pay,
+    withholding_waiting,
 )
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.display import company_day
 from dotmac_kernel.messaging import enqueue_event
-from dotmac_kernel.money import Money
+from dotmac_kernel.money import Money, currency
+from dotmac_kernel.settings_models import SettingDomain, SettingValueType
+from dotmac_kernel.settings_resolver import SettingSpec, register_specs, resolve
+from dotmac_kernel.transactions import conflict_savepoint
 from dotmac_payments import (
+    ConfirmationSource,
     GetConfirmedCashV1,
     GetPaymentIntentV1,
+    Purpose,
+    accepted_slip_v1,
     get_confirmed_cash_v1,
     get_payment_intent_v1,
+    paid_by_another,
+    purpose_rule,
 )
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from dotmac_money_flows._billing_road import actor_of, run_billing
 from dotmac_money_flows._credit_dating import newest_credit_at
+from dotmac_money_flows._order_hold import hold_for_order
+from dotmac_money_flows.chosen import is_chosen
 from dotmac_money_flows.contracts import (
     SETTLE_DEFINITION_VERSION,
     WITHHOLDING_SOURCE,
@@ -133,6 +153,21 @@ from dotmac_money_flows.events import (
     SETTLE_SETTLED_EVENT_TYPE,
 )
 from dotmac_money_flows.models import SettleInstance
+from dotmac_money_flows.order_funds import EXCESS, pass_on
+from dotmac_money_flows.order_port import (
+    ORDER_TARGET,
+    TellOrderArgs,
+    order_owed,
+    queue_telling,
+)
+from dotmac_money_flows.period_port import (
+    NEXT_TARGET,
+    free_to_hold,
+    hold_next_period,
+    period_owner,
+)
+
+_log = logging.getLogger(__name__)
 
 CONFIRMATION_UNIQUE_CONSTRAINT = "uq_settle_instances_confirmation"
 #: Constraint names a duplicate attempt can trip, as ``mf_0001`` creates them.
@@ -154,13 +189,16 @@ _EVIDENCE = {
     "TRANSFER_PROOF": "uploaded_proof",
     "MANUAL": "manual_confirmed",
 }
-_BOUND_PURPOSES = frozenset({"INVOICE_SETTLEMENT", "SERVICE_FEE"})
-_DEPOSIT_PURPOSE = "ACCOUNT_CREDIT_DEPOSIT"
 #: Billing refusals that mean "this document does not fit the balance": not
 #: enough cash-backed credit, or frozen expected withholding still undischarged.
 _SHORT_BALANCE = "billing.credit_insufficient_backing"
 _DOES_NOT_FIT = frozenset(
-    {_SHORT_BALANCE, "billing.credit_exceeds_non_withholding_room"}
+    {
+        _SHORT_BALANCE,
+        "billing.credit_exceeds_non_withholding_room",
+        # money held for a paid charge is nobody else's
+        "billing.money_held",
+    }
 )
 _POSTPAID = "postpaid"
 _CASH_ACCEPTED = frozenset({"settlement_accepted"})
@@ -232,6 +270,8 @@ class _Plan:
     policy: SettlePolicyV1
     target: SettlementTargetV1
     deposit: bool
+    #: what this purpose does with the money, from ``payments.purposes``
+    settle: Callable[..., Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,9 +429,13 @@ def _prepare(
         return refuse("withholding_requires_manual_source")
     if len(deductions) > 1 and _duplicate_deduction(deductions):
         return refuse("duplicate_deduction_component")
-    purpose = intent.purpose.value
-    if purpose not in _BOUND_PURPOSES and purpose != _DEPOSIT_PURPOSE:
+    purpose = str(intent.purpose)
+    rule = purpose_rule(purpose)
+    if rule is None or rule.settle is None:
         return refuse("purpose_not_settled_here")
+    # asked again now that the money is there
+    if rule.check is not None and rule.check(db, scope, cash.confirmed):
+        return refuse("purpose_refused")
     # The target comes only from the intent's own reference and purpose.
     target = ports.targets.resolve(
         db,
@@ -401,9 +445,9 @@ def _prepare(
     )
     if target is None:
         return refuse("target_unresolved")
-    if purpose in _BOUND_PURPOSES and target.bound_document_id is None:
+    if rule.needs_document is True and target.bound_document_id is None:
         return refuse("bound_document_required")
-    if purpose == _DEPOSIT_PURPOSE and target.bound_document_id is not None:
+    if rule.needs_document is False and target.bound_document_id is not None:
         return refuse("deposit_must_not_bind_document")
     if (
         isinstance(command, SettleConfirmationV2)
@@ -429,13 +473,35 @@ def _prepare(
         intent=intent,
         policy=policy,
         target=target,
-        deposit=purpose == _DEPOSIT_PURPOSE,
+        deposit=rule.needs_document is False,
+        settle=rule.settle,
     )
 
 
 # --------------------------------------------------------------------------
 # Phase 2: owner writes (caller's transaction)
 # --------------------------------------------------------------------------
+def _less_kept_back(
+    db: Session, scope: TenantScope, document: OpenReceivableDocumentV1
+) -> OpenReceivableDocumentV1:
+    """``document`` with what money can be put on it: the tax the customer is
+    expected to keep back waits for their certificate."""
+    waits = withholding_waiting(db, scope=scope, document_id=document.document_id)
+    if not waits:
+        return document
+    owing = document.collectible_receivable
+    left = Money.of(max(owing.amount - waits, Decimal(0)), owing.currency)
+    return replace(document, collectible_receivable=left)
+
+
+def _with_kept_back(
+    db: Session, scope: TenantScope, document_id: UUID, asked: Money
+) -> Money:
+    """All that is open: what is asked and the tax they were to keep back."""
+    waits = withholding_waiting(db, scope=scope, document_id=document_id)
+    return Money.of(asked.amount + waits, asked.currency)
+
+
 def _walk_open_documents(
     db: Session, scope: TenantScope, account_id: UUID, currency: Any
 ) -> list[OpenReceivableDocumentV1] | None:
@@ -453,7 +519,7 @@ def _walk_open_documents(
                 cursor=cursor,
                 limit=_PAGE_LIMIT,
             )
-            found.extend(page.entries)
+            found.extend(_less_kept_back(db, scope, entry) for entry in page.entries)
             cursor = page.next_cursor
             if cursor is None:
                 return found
@@ -462,6 +528,41 @@ def _walk_open_documents(
             seen.append(cursor)
     except BillingRuleViolation:
         return None
+
+
+def has_unpaid_invoices(
+    db: Session,
+    tenant_id: UUID,
+    billing_account_id: UUID,
+    code: str,
+    *,
+    overdue_only: bool = False,
+) -> bool:
+    """Whether an invoice of the account in that currency is still to be paid,
+    or past its day. Invoices that can't be read count as yes, and one with no
+    known due day as past it."""
+    found = _walk_open_documents(
+        db, TenantScope(tenant_id), billing_account_id, currency(code)
+    )
+    if found is None or not overdue_only:
+        return found is None or bool(found)
+    today = company_day(db, tenant_id, datetime.now(UTC))
+    return any(
+        one.due_at is None or company_day(db, tenant_id, one.due_at) < today
+        for one in found
+    )
+
+
+def _shown(
+    db: Session,
+    scope: TenantScope,
+    account_id: UUID,
+    documents: list[OpenReceivableDocumentV1],
+) -> list[OpenReceivableDocumentV1]:
+    """Money and goodwill go by themselves only to invoices the account's
+    customer sees; one from before a gift takes money by a person's choice."""
+    kept = invoices_kept_from_customer(db, scope.tenant_id, account_id)
+    return [d for d in documents if d.document_id not in kept]
 
 
 def _pay_in_order(
@@ -498,11 +599,13 @@ def _accept_deduction(
     account_id: UUID,
     cash: Any,
     settlement_id: UUID,
-) -> Any:
-    return accept_withholding_discharge(
+    key: str,
+) -> UUID:
+    return run_billing(
         db,
-        scope=scope,
-        command=AcceptWithholdingDischarge(
+        scope,
+        "billing.tax.record",
+        AcceptWithholdingDischarge(
             scope=scope,
             billing_account_id=account_id,
             document_id=wht.tax_evidence.document_id,
@@ -519,7 +622,21 @@ def _accept_deduction(
             certificate_observation=wht.certificate_observation,
             settlement_id=settlement_id,
         ),
+        key=key,
+        at=cash.observed_at,
     )
+
+
+def _slip_bank(db: Session, tenant_id: UUID, cash: Any) -> str | None:
+    """The bank of the statement line this transfer slip was accepted against."""
+    if cash.source is not ConfirmationSource.TRANSFER_PROOF:
+        return None
+    proof_id = accepted_slip_v1(
+        db, scope=TenantScope(tenant_id), external_reference=cash.external_reference
+    )
+    if proof_id is None:
+        return None
+    return noted_bank(db, tenant_id, f"payments.transfer:{proof_id}") or None
 
 
 def _execute(
@@ -533,10 +650,11 @@ def _execute(
 ) -> _Result | SettleInstance:
     cash = plan.cash
     account_id = plan.target.billing_account_id
-    settlement = accept_settlement(
+    settlement_id = run_billing(
         db,
-        scope=scope,
-        command=AcceptSettlementV1(
+        scope,
+        "billing.payment.receive",
+        AcceptSettlementV2(
             scope=scope,
             billing_account_id=account_id,
             source_system="payments:" + cash.provider_type,
@@ -547,11 +665,18 @@ def _execute(
             observed_at=cash.observed_at,
             confirmation_evidence=_EVIDENCE[cash.source.value],
             funding_lane=SettlementFundingLane.AVAILABLE_CREDIT,
+            paid_by=paid_by_another(db, scope=scope, reference=cash.external_reference),
+            # a transfer found on a statement line came into that bank
+            cash_destination_ref=_slip_bank(db, scope.tenant_id, cash),
         ),
-        accepted_confirmation_evidence=frozenset(
-            _EVIDENCE[s]
-            for s in plan.policy.accepted_confirmation_sources
-            if s in _EVIDENCE
+        key=f"settle:{command.confirmation_id}:receive",
+        at=cash.observed_at,
+        ports=BillingPorts(
+            confirmation_evidence=frozenset(
+                _EVIDENCE[s]
+                for s in plan.policy.accepted_confirmation_sources
+                if s in _EVIDENCE
+            )
         ),
     )
     if recheck:
@@ -562,8 +687,6 @@ def _execute(
             return winner
 
     applied: list[UUID] = []
-    state = SettleState.SETTLED
-    reason: str | None = None
 
     # Accepted deductions first: the whole-invoice test is made against what
     # remains owing after cash-equivalents (cash + accepted deductions).
@@ -571,7 +694,13 @@ def _execute(
     for index, wht in enumerate(confirmation_deductions(command)):
         try:
             discharge = _accept_deduction(
-                db, scope, wht, account_id, cash, settlement.id
+                db,
+                scope,
+                wht,
+                account_id,
+                cash,
+                settlement_id,
+                key=f"settle:{command.confirmation_id}:tax:{index}",
             )
         except Exception as exc:
             # Name which deduction failed (position and component, no amounts);
@@ -581,9 +710,11 @@ def _execute(
                 f"{getattr(wht.tax_evidence, 'component_ref', None)}"
             )
             raise
-        discharge_refs.append(str(discharge.id))
+        discharge_refs.append(str(discharge))
 
-    def pay_whole(document_id: UUID, outstanding: Money) -> str | None:
+    def pay_whole(
+        document_id: UUID, outstanding: Money, *, named: bool = False
+    ) -> str | None:
         """Pay ``document_id`` whole from the balance, or leave it untouched.
 
         Returns None when paid, or the Billing code when the document does not
@@ -591,16 +722,21 @@ def _execute(
         savepoint), so a refusal leaves no effect. Any other refusal propagates.
         """
         try:
-            apply_available_credit(
+            source_ref = f"money-flows:settle:{instance_id}:{document_id}"
+            run_billing(
                 db,
-                scope=scope,
-                command=ApplyAvailableCreditCommand(
+                scope,
+                "billing.payment.spread",
+                ApplyAvailableCreditCommand(
                     billing_account_id=account_id,
                     document_id=document_id,
                     amount=outstanding,
                     occurred_at=cash.observed_at,
-                    source_ref=f"money-flows:settle:{instance_id}:{document_id}",
+                    source_ref=source_ref,
+                    named_payment=named,
                 ),
+                key=source_ref,
+                at=cash.observed_at,
             )
         except BillingRuleViolation as exc:
             if exc.code not in _DOES_NOT_FIT:
@@ -609,8 +745,72 @@ def _execute(
         applied.append(document_id)
         return None
 
+    state, reason = plan.settle(
+        _Received(
+            db,
+            scope,
+            command,
+            plan,
+            instance_id,
+            account_id,
+            settlement_id,
+            pay_whole,
+        )
+    )
+    return _Result(state, reason, settlement_id, tuple(discharge_refs), tuple(applied))
+
+
+@dataclass(frozen=True, slots=True)
+class _Received:
+    """Money that is received and not yet applied. ``pay_whole`` pays one
+    document and keeps what it paid for the outcome."""
+
+    db: Session
+    scope: TenantScope
+    command: SettleConfirmationV1
+    plan: _Plan
+    instance_id: UUID
+    account_id: UUID
+    settlement_id: UUID
+    pay_whole: Callable[..., str | None]
+
+
+def apply_money(got: _Received) -> tuple[SettleState, str | None]:
+    """What the money of an invoice payment or a deposit does: the one named
+    invoice, then by the deposit setting the others, oldest due first."""
+    db, scope, command, plan = got.db, got.scope, got.command, got.plan
+    account_id, settlement_id = got.account_id, got.settlement_id
+    pay_whole, cash = got.pay_whole, plan.cash
+    state = SettleState.SETTLED
+    reason: str | None = None
     pay_others = plan.policy.deposit_application is DepositApplication.OLDEST_DUE_FIRST
     bound_id = plan.target.bound_document_id
+    order_id = _order_of(plan.intent.target_reference)
+    if order_id is not None:
+        # money for an order is its deposit: what is more than it needs, and
+        # money for an order that no longer waits, stays unused
+        pay_others = False
+        reason = _deposit_on_order(
+            db, scope, account_id, order_id, settlement_id, cash, command
+        )
+        if reason is not None:
+            state = SettleState.UNAPPLIED
+    period_id = _named_by(plan.intent.target_reference, NEXT_TARGET)
+    if period_id is not None:
+        # money added for the next period: held for it where it still waits;
+        # otherwise it stays unused money, with nothing for staff to do
+        pay_others = False
+        # a fault here must not refuse the booking: the money stays unused
+        try:
+            with conflict_savepoint(db):
+                _hold_period(db, scope, account_id, period_id, cash, command)
+        except Exception:
+            _log.exception("could not set money aside for period %s", period_id)
+    if (
+        not plan.policy.differing_amount_pays
+        and cash.confirmed != plan.intent.requested
+    ):
+        bound_id, pay_others = None, False
     if bound_id is not None:
         try:
             exposure = get_document_exposure(db, scope=scope, document_id=bound_id)
@@ -629,20 +829,192 @@ def _execute(
         else:
             # Whole or nothing. A short payment stays as balance and the
             # invoice stays open: the instance is SETTLED (cash accepted, the
-            # remainder sits as available credit) with nothing applied.
-            if pay_whole(bound_id, exposure.collectible_receivable) is not None:
+            # remainder sits as available credit) with nothing applied. Whole
+            # is what the payer is asked for: less what waits to be credited.
+            owing = still_to_pay(db, scope=scope, document_id=bound_id)
+            # D-765: money that brings the tax they were to keep back too pays
+            # all that is open, and nothing is waited for any more
+            all_open = _with_kept_back(db, scope, bound_id, owing)
+            if all_open != owing and cash.confirmed >= all_open:
+                owing = all_open
+            # this money names the invoice: does it bring all still to pay?
+            named = owing.is_positive and cash.confirmed >= owing
+            if owing.is_positive and pay_whole(bound_id, owing, named=named):
                 pay_others = False  # nothing is "excess" if the invoice is unpaid
-    if pay_others:
+    if is_chosen(plan.intent.target_reference):
+        # the payer named the invoices: those, oldest due first, whole only;
+        # no other invoice, and what is left stays unused
+        named = set(plan.intent.chosen_document_ids)
+        documents = _walk_open_documents(db, scope, account_id, cash.confirmed.currency)
+        if documents is None:
+            state, reason = SettleState.UNAPPLIED, "open_documents_unreadable"
+        elif plan.policy.differing_amount_pays or (
+            cash.confirmed == plan.intent.requested
+        ):
+            brought = cash.confirmed.amount
+
+            def pay_named(document: OpenReceivableDocumentV1) -> str | None:
+                nonlocal brought
+                owing = document.collectible_receivable
+                code = pay_whole(
+                    document.document_id, owing, named=brought >= owing.amount
+                )
+                if code is None:
+                    brought -= owing.amount
+                return code
+
+            chosen = [d for d in documents if d.document_id in named]
+            # D-765: only where the money covers all that is open on all of
+            # them, so bringing one's tax can't leave another unpaid
+            whole = [
+                replace(
+                    d,
+                    collectible_receivable=_with_kept_back(
+                        db, scope, d.document_id, d.collectible_receivable
+                    ),
+                )
+                if withholding_waiting(db, scope=scope, document_id=d.document_id)
+                else d
+                for d in chosen
+            ]
+            if brought >= sum(
+                (d.collectible_receivable.amount for d in whole), Decimal(0)
+            ):
+                chosen = whole
+            _pay_in_order(chosen, pay_named)
+    elif pay_others:
         documents = _walk_open_documents(db, scope, account_id, cash.confirmed.currency)
         if documents is None:
             state, reason = SettleState.UNAPPLIED, "open_documents_unreadable"
         else:
             _pay_in_order(
-                documents,
+                _shown(db, scope, account_id, documents),
                 lambda d: pay_whole(d.document_id, d.collectible_receivable),
                 skip=bound_id,
             )
-    return _Result(state, reason, settlement.id, tuple(discharge_refs), tuple(applied))
+    return state, reason
+
+
+def _reversal_is_enough(*_: object) -> None:
+    """Taking such money back is Billing's reversal of the settlement, which
+    undoes what it paid and frees what was set aside."""
+
+
+#: What this module's money is for.
+PURPOSES = tuple(
+    Purpose(code, label, needs, None, apply_money, _reversal_is_enough)
+    for code, label, needs in (
+        ("INVOICE_SETTLEMENT", "Paying an invoice", True),
+        ("SERVICE_FEE", "Service fee", True),
+        ("ACCOUNT_CREDIT_DEPOSIT", "Money added, or for chosen invoices", False),
+    )
+)
+
+
+def _hold_period(
+    db: Session,
+    scope: TenantScope,
+    account_id: UUID,
+    period_id: UUID,
+    cash: Any,
+    command: SettleConfirmationV1,
+) -> None:
+    """Asked under the account's lock, and held in the save that books it."""
+    owner = period_owner()
+    if owner is None:
+        return
+    tenant_id = _tenant(scope)
+    owed = owner.owed(db, tenant_id, period_id)
+    if (
+        owed is None
+        or not owed.waiting
+        or owed.billing_account_id != account_id
+        or owed.total.currency != cash.confirmed.currency
+        or free_to_hold(db, scope, account_id) < owed.total.amount
+    ):
+        owner.not_held(db, tenant_id, period_id)
+        return
+    hold_id = hold_next_period(
+        db,
+        scope,
+        owed,
+        key=f"settle:{command.confirmation_id}:period",
+        at=cash.observed_at,
+    )
+    owner.held(db, tenant_id, period_id, hold_id)
+
+
+def _order_of(target_reference: str | None) -> UUID | None:
+    return _named_by(target_reference, ORDER_TARGET)
+
+
+def _named_by(target_reference: str | None, target: str) -> UUID | None:
+    kind, _, value = (target_reference or "").partition(":")
+    if f"{kind}:" != target:
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _deposit_on_order(
+    db: Session,
+    scope: TenantScope,
+    account_id: UUID,
+    order_id: UUID,
+    settlement_id: UUID,
+    cash: Any,
+    command: SettleConfirmationV1,
+) -> str | None:
+    """Asked under the account's lock, so two payments for one order come one
+    after the other. Returns why nothing was set aside."""
+    owed = order_owed(db, _tenant(scope), order_id)
+    if (
+        owed is None
+        or not owed.waiting
+        or owed.billing_account_id != account_id
+        or owed.owing.currency != cash.confirmed.currency
+        or not owed.owing.is_positive
+    ):
+        return "order_not_waiting"
+    amount = min(cash.confirmed, owed.owing)
+    # billing sets aside only a whole payment; what is more than the order lacks
+    # is freed in the same save (D-605)
+    claim_id = hold_for_order(
+        db,
+        scope,
+        account_id,
+        settlement_id,
+        cash.confirmed,
+        order_id,
+        key=f"settle:{command.confirmation_id}:hold",
+        at=cash.observed_at,
+    )
+    if cash.confirmed > amount:
+        pass_on(
+            db,
+            scope,
+            order_id,
+            claim_id,
+            cash.confirmed - amount,
+            ref=EXCESS,
+            right="billing.earmark.hold",  # who sets it aside frees what is over
+        )
+    queue_telling(
+        db,
+        _tenant(scope),
+        TellOrderArgs(
+            what="paid",
+            order_id=order_id,
+            settlement_id=settlement_id,
+            amount=str(amount.amount),
+            currency_code=amount.currency.code,
+            confirmation_id=command.confirmation_id,
+            intent_reference=command.intent_reference,
+        ),
+    )
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -837,30 +1209,48 @@ def retry_settle(
 ) -> SettleOutcomeV1:
     """Retry a ``refused`` instance. No other state may be retried.
 
-    Takes the row ``FOR UPDATE`` and checks ``expected_version`` before any owner
-    call, then re-pins the policy: no money has moved for a refused instance.
-    A repeat refusal advances the row to the new reason; an owner exception
-    propagates and the caller rolls back (then may call
-    ``record_settle_refusal``). ``actor_ref`` is an opaque audit reference.
+    Checks ``expected_version`` before any owner call, then re-pins the policy:
+    no money has moved for a refused instance. A repeat refusal advances the row
+    to the new reason; an owner exception propagates and the caller rolls back
+    (then may call ``record_settle_refusal``). ``actor_ref`` is an opaque audit
+    reference.
+
+    Lock order: the Billing account before this row, as on every road of this
+    module. The account is known only after the reads of ``_prepare``, so the
+    row is read unlocked first, then locked behind the account and checked
+    again.
     """
     tenant_id = _tenant(scope)
     if not actor_ref or not actor_ref.strip():
         raise SettleRefused("actor_required")
-    row = db.execute(
-        select(SettleInstance)
-        .where(SettleInstance.tenant_id == tenant_id, SettleInstance.id == instance_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalar_one_or_none()
-    if row is None:
-        raise SettleRefused("instance_not_found")
-    if row.version != expected_version:
-        raise SettleRefused("stale_version")
-    if row.state != SettleState.REFUSED.value:
-        raise SettleRefused("retry_not_allowed")
-    if row.confirmation_id != command.confirmation_id:
-        raise SettleRefused("confirmation_mismatch")
+
+    def refused_row(*, lock: bool) -> SettleInstance:
+        statement = select(SettleInstance).where(
+            SettleInstance.tenant_id == tenant_id, SettleInstance.id == instance_id
+        )
+        if lock:
+            statement = statement.with_for_update()
+        row = db.execute(
+            statement.execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        if row is None:
+            raise SettleRefused("instance_not_found")
+        if row.version != expected_version:
+            raise SettleRefused("stale_version")
+        if row.state != SettleState.REFUSED.value:
+            raise SettleRefused("retry_not_allowed")
+        if row.confirmation_id != command.confirmation_id:
+            raise SettleRefused("confirmation_mismatch")
+        return row
+
+    refused_row(lock=False)
     prepared = _prepare(db, scope, command, ports)
+    if not isinstance(prepared, _Refusal):
+        account_id = prepared.target.billing_account_id
+        get_funding_availability(
+            db, scope=scope, request=GetFundingAvailabilityV1(scope, account_id)
+        )  # account lock, before the row
+    row = refused_row(lock=True)
     if isinstance(prepared, _Refusal):
         _advance(
             db,
@@ -889,6 +1279,71 @@ def retry_settle(
         actor_ref=actor_ref,
     )
     return _outcome(row, replayed=False, applied=result.applied)
+
+
+def settle_again(
+    db: Session,
+    *,
+    scope: TenantScope,
+    command: SettleConfirmationV1,
+    ports: SettlePorts,
+    actor_ref: str,
+) -> SettleOutcomeV1:
+    """Settle one confirmation that was refused, or that never got a row."""
+    row = _find(db, _tenant(scope), confirmation_id=command.confirmation_id)
+    if row is None:
+        return settle_confirmation(db, scope=scope, command=command, ports=ports)
+    return retry_settle(
+        db,
+        scope=scope,
+        instance_id=row.id,
+        expected_version=row.version,
+        actor_ref=actor_ref,
+        command=command,
+        ports=ports,
+    )
+
+
+def receive_unused(
+    db: Session,
+    *,
+    scope: TenantScope,
+    billing_account_id: UUID,
+    provider: str,
+    reference: str,
+    amount: Money,
+    at: datetime,
+    evidence: str = "provider_settled",
+    another_payment: str = "",
+    bank: str = "",
+) -> UUID:
+    """Keep a provider's payment on an account, applied to nothing.
+
+    The same source names as a settled confirmation, so the same money is never
+    accepted twice and the money check sees it."""
+    return run_billing(
+        db,
+        scope,
+        "billing.payment.receive",
+        AcceptSettlementV2(
+            scope=scope,
+            billing_account_id=billing_account_id,
+            source_system=f"payments:{provider}",
+            source_settlement_key=reference,
+            source_version="1",
+            amount=amount,
+            occurred_at=at,
+            observed_at=at,
+            confirmation_evidence=evidence,
+            funding_lane=SettlementFundingLane.AVAILABLE_CREDIT,
+            another_payment=another_payment,
+            paid_by=paid_by_another(db, scope=scope, reference=reference),
+            cash_destination_ref=bank or None,
+        ),
+        key=f"unused:{provider}:{reference}",
+        at=at,
+        ports=BillingPorts(confirmation_evidence=frozenset({evidence})),
+    )
 
 
 def apply_balance_on_invoice_issued(
@@ -926,6 +1381,93 @@ def apply_balance_on_invoice_issued(
         expected_account=None,
         not_before=None,
         ref_prefix=f"money-flows:settle:issue:{request.document_id}",
+    )
+
+
+#: Per installation, off until switched on.
+RECEIVED_MONEY_PAYS = SettingSpec(
+    domain=SettingDomain("money_flows"),
+    key="received_money_pays_invoices",
+    value_type=SettingValueType("boolean"),
+    default=False,
+    label="Received money pays the oldest invoices by itself; money that came in "
+    "before this is switched on waits for Use unused money",
+)
+register_specs([RECEIVED_MONEY_PAYS])
+
+
+def apply_balance_on_money_received(
+    db: Session,
+    *,
+    scope: TenantScope,
+    billing_account_id: UUID,
+    settlement_id: UUID,
+    ports: SettlePorts,
+) -> BalanceAppliedOutcomeV1:
+    """Money that came in by hand, from a statement or a file pays the account's
+    open invoices: the same pass a new invoice gets."""
+    _tenant(scope)
+    # it moves money also with charging off, so a company switches it on
+    if not resolve(db, RECEIVED_MONEY_PAYS, tenant_id=scope.tenant_id):
+        return BalanceAppliedOutcomeV1(billing_account_id, (), "switched_off")
+    available = get_funding_availability(
+        db, scope=scope, request=GetFundingAvailabilityV1(scope, billing_account_id)
+    ).unrestricted  # account lock
+    documents = _walk_open_documents(db, scope, billing_account_id, available.currency)
+    if documents is None:
+        raise BalancePassFailed("open_documents_unreadable")
+    if not documents:
+        return BalanceAppliedOutcomeV1(billing_account_id, (), "no_open_invoice")
+    since = first_default_terms_from(db, scope=scope)
+
+    def postpaid(at: datetime) -> bool | None:
+        try:
+            terms = get_effective_account_terms(
+                db, scope=scope, account_id=billing_account_id, at=at
+            )
+        except BillingRuleViolation as error:
+            # an account that says all its own terms needs no default (D-708)
+            if error.code != "billing.terms_default_missing":
+                raise
+            return None
+        return terms.contract_type.value == _POSTPAID
+
+    recorded = settlement_recorded_at(db, scope=scope, settlement_id=settlement_id)
+    now_postpaid = postpaid(recorded if since is None else max(recorded, since))
+    if now_postpaid is None:
+        return BalanceAppliedOutcomeV1(billing_account_id, (), "terms_missing")
+
+    # each invoice by itself: after use on its own day or on the day the money is
+    # recorded. One whose own day isn't known (before the first terms): nothing by
+    # itself, and the money check lists it for a person.
+    def pays(issued_at: datetime) -> bool:
+        if since is not None and issued_at < since:
+            return False
+        then = postpaid(issued_at)
+        return then is not None and (now_postpaid or then)
+
+    payable = {d.document_id for d in documents if pays(d.issued_at)}
+    if not payable:
+        older = since is not None and any(d.issued_at < since for d in documents)
+        return BalanceAppliedOutcomeV1(
+            billing_account_id,
+            (),
+            "invoice_before_first_terms" if older else "account_not_postpaid",
+        )
+    # the oldest issued: every payment is then dated by its own invoice
+    oldest = min(
+        (d for d in documents if d.document_id in payable),
+        key=lambda d: (d.issued_at, str(d.document_id)),
+    )
+    return _balance_pass(
+        db,
+        scope=scope,
+        ports=ports,
+        trigger=oldest.document_id,
+        expected_account=billing_account_id,
+        not_before=None,
+        ref_prefix=f"money-flows:settle:received:{settlement_id}",
+        payable=frozenset(payable),
     )
 
 
@@ -1052,6 +1594,54 @@ def apply_balance_on_withholding_released(
     )
 
 
+def _put_goodwill(
+    db: Session,
+    scope: TenantScope,
+    goodwill: Sequence[Any],
+    documents: Sequence[OpenReceivableDocumentV1],
+    bases: dict[UUID, datetime],
+    ref_prefix: str,
+) -> list[UUID]:
+    """Loose goodwill on the open invoices, oldest due first, in part if need be."""
+    left = {one.grant_id: one for one in goodwill}
+    amounts = {one.grant_id: one.available for one in goodwill}
+    put: list[UUID] = []
+    for document in documents:
+        owing = document.collectible_receivable
+        open_amount = owing.amount
+        for grant_id, one in left.items():
+            amount = min(amounts[grant_id], open_amount)
+            if amount <= 0:
+                continue
+            ref = f"{ref_prefix}:goodwill:{grant_id}:{document.document_id}"
+            at = max(bases[document.document_id], one.occurred_at)
+            run_billing(
+                db,
+                scope,
+                "billing.goodwill.use",
+                ApplyNonCashCredit(
+                    scope,
+                    grant_id,
+                    document.document_id,
+                    ref,
+                    "money_flows",
+                    ref,
+                    str(document.source_version),
+                    actor_of(db),
+                    ref,
+                    at,
+                    Money(amount, owing.currency),
+                ),
+                key=ref,
+                at=at,
+            )
+            amounts[grant_id] -= amount
+            open_amount -= amount
+            if document.document_id not in put:
+                put.append(document.document_id)
+    return put
+
+
 def _balance_pass(
     db: Session,
     *,
@@ -1061,8 +1651,12 @@ def _balance_pass(
     expected_account: UUID | None,
     not_before: datetime | None,
     ref_prefix: str,
+    payable: frozenset[UUID] | None = None,
 ) -> BalanceAppliedOutcomeV1:
-    """The one full balance pass behind invoice issue and an accepted deduction."""
+    """The one full balance pass behind invoice issue and an accepted deduction.
+
+    ``payable``, for received money: only these invoices, already judged by their
+    terms; without it the trigger's terms judge the whole pass."""
     _tenant(scope)
     account_id = get_document_exposure(
         db, scope=scope, document_id=trigger
@@ -1084,11 +1678,14 @@ def _balance_pass(
     exposure = get_document_exposure(db, scope=scope, document_id=trigger)
     if exposure.billing_account_id != account_id:
         raise BalancePassFailed("document_account_mismatch")
-    if not exposure.collectible_receivable.is_positive:
+    if not still_to_pay(db, scope=scope, document_id=trigger).is_positive:
         return done("invoice_not_open")
-    if not availability.unrestricted.is_positive:
-        return done("no_balance")
     currency = exposure.collectible_receivable.currency
+    goodwill = loose_goodwill(
+        db, scope=scope, billing_account_id=account_id, currency=currency.code
+    )
+    if not goodwill and not availability.unrestricted.is_positive:
+        return done("no_balance")
     documents = _walk_open_documents(db, scope, account_id, currency)
     if documents is None:
         raise BalancePassFailed("open_documents_unreadable")
@@ -1097,11 +1694,24 @@ def _balance_pass(
         # Its balance is positive yet Billing does not list it: a fault, not a
         # no-op. Retry; never stay quiet.
         raise BalancePassFailed("invoice_missing_from_open_documents")
-    terms = get_effective_account_terms(
-        db, scope=scope, account_id=account_id, at=issued[trigger]
-    )
-    if terms.contract_type.value != _POSTPAID:
-        return done("account_not_postpaid")
+    # an invoice brought in from before the first default terms is judged by
+    # those: the pass must not fail and leave the money unused
+    if payable is None:
+        since = first_default_terms_from(db, scope=scope)
+        at = issued[trigger] if since is None else max(issued[trigger], since)
+        try:
+            terms = get_effective_account_terms(
+                db, scope=scope, account_id=account_id, at=at
+            )
+        except BillingRuleViolation as error:
+            # an account that says all its own terms needs no default (D-708)
+            if error.code != "billing.terms_default_missing":
+                raise
+            return done("terms_missing")
+        if terms.contract_type.value != _POSTPAID:
+            return done("account_not_postpaid")
+    else:
+        documents = [d for d in documents if d.document_id in payable]
 
     # Dating: each application is at or after both invoice dates (``base``) and
     # at or after the newest cash received since then, spent or not. The window
@@ -1117,6 +1727,24 @@ def _balance_pass(
     )
 
     applied: list[UUID] = []
+    if goodwill:
+        # goodwill first, by the same pass; money then takes what is still open
+        applied += _put_goodwill(
+            db,
+            scope,
+            goodwill,
+            order_open_documents(_shown(db, scope, account_id, documents)),
+            bases,
+            ref_prefix,
+        )
+        if applied:
+            documents = _walk_open_documents(db, scope, account_id, currency)
+            if documents is None:
+                raise BalancePassFailed("open_documents_unreadable")
+            if payable is not None:
+                documents = [d for d in documents if d.document_id in payable]
+        if not availability.unrestricted.is_positive:
+            return done(None if applied else "no_balance", tuple(applied))
 
     def pay(document: OpenReceivableDocumentV1) -> str | None:
         base = bases[document.document_id]
@@ -1124,19 +1752,22 @@ def _balance_pass(
         if not_before is not None:
             occurred = max(occurred, not_before)
         try:
-            apply_available_credit(
+            source_ref = (
+                f"{ref_prefix}:{document.document_id}:{document.source_version}"
+            )
+            run_billing(
                 db,
-                scope=scope,
-                command=ApplyAvailableCreditCommand(
+                scope,
+                "billing.payment.spread",
+                ApplyAvailableCreditCommand(
                     billing_account_id=account_id,
                     document_id=document.document_id,
                     amount=document.collectible_receivable,
                     occurred_at=occurred,
-                    source_ref=(
-                        f"{ref_prefix}:{document.document_id}"
-                        f":{document.source_version}"
-                    ),
+                    source_ref=source_ref,
                 ),
+                key=source_ref,
+                at=occurred,
             )
         except BillingRuleViolation as exc:
             if exc.code not in _DOES_NOT_FIT:
@@ -1145,7 +1776,7 @@ def _balance_pass(
         applied.append(document.document_id)
         return None
 
-    _pay_in_order(documents, pay)
+    _pay_in_order(_shown(db, scope, account_id, documents), pay)
     return done(None if applied else "no_invoice_fits", tuple(applied))
 
 
@@ -1208,11 +1839,11 @@ def list_settle_attention(
 
 
 __all__ = [
+    "CONFIRMATION_UNIQUE_CONSTRAINT",
+    "REPLAY_CONSTRAINTS",
     "apply_balance_on_invoice_issued",
     "apply_balance_on_withholding_accepted",
     "apply_balance_on_withholding_released",
-    "CONFIRMATION_UNIQUE_CONSTRAINT",
-    "REPLAY_CONSTRAINTS",
     "get_settle_instance",
     "instance_id_for",
     "is_settle_replay_conflict",

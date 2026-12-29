@@ -15,6 +15,8 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.namespaces import module_schema
 from sqlalchemy import (
@@ -158,6 +160,8 @@ class IPv4Address(Base):
     device_ref: Mapped[uuid.UUID | None] = mapped_column()
     allocation_type: Mapped[str | None] = mapped_column(String(20))
     reserved_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: Set aside for a move until then; empty for any other holding.
+    held_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -337,6 +341,8 @@ class Ipv6DelegatedPrefix(Base):
     subscriber_id: Mapped[uuid.UUID | None] = mapped_column()
     subscription_id: Mapped[uuid.UUID | None] = mapped_column()
     notes: Mapped[str | None] = mapped_column(Text)
+    #: Set aside for a move until then; empty for any other holding.
+    held_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -390,6 +396,26 @@ class IpamEvent(Base):
     )
 
 
+class IpDifference(Base):
+    """What the last look found wrong: a report, rebuilt each time."""
+
+    __tablename__ = "ip_differences"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_ip_difference_tenant_id_id"),
+        UniqueConstraint("tenant_id", "kind", "ref", name="uq_ip_difference_what"),
+        {"schema": SCHEMA},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(_tenant_fk(), nullable=False)
+    kind: Mapped[str] = mapped_column(String(60), nullable=False)
+    ref: Mapped[str] = mapped_column(String(120), nullable=False)
+    detail: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: What Repair would do; empty where a person has to decide.
+    repair: Mapped[str] = mapped_column(String(200), nullable=False)
+    found_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 ALL_MODELS = (
     IpPool,
     IpBlock,
@@ -400,8 +426,30 @@ ALL_MODELS = (
     Ipv6DelegatedPrefix,
     IpPoolUtilizationSnapshot,
     IpamEvent,
+    IpDifference,
 )
 TENANT_TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    IpBlock,
+    written_by=(
+        "dotmac_ipam.pools:add_block",
+        "dotmac_ipam.pools:retire_block",
+    ),
+    shown=False,
+)
+
+table_words.say(
+    IpPoolUtilizationSnapshot,
+    written_by=(
+        "dotmac_ipam.pools:record_utilization",
+        "dotmac_ipam.pools:prune_utilization",
+    ),
+    shown=False,
+)
 
 __all__ = [
     "ALL_MODELS",
@@ -409,6 +457,7 @@ __all__ = [
     "IPv4Address",
     "IPv6Address",
     "IpBlock",
+    "IpDifference",
     "IpPool",
     "IpPoolUtilizationSnapshot",
     "IpamEvent",
@@ -417,3 +466,89 @@ __all__ = [
     "SubscriberAdditionalRoute",
     "TENANT_TABLES",
 ]
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        IPAssignment,
+        "subscriber_id",
+        reference(
+            "Customer",
+            why=(
+                "The customer that holds it, as the module that gave it names them; no "
+                "database key."
+            ),
+        ),
+    ),
+    (
+        IPAssignment,
+        "subscription_id",
+        reference(
+            "Service",
+            why=(
+                "The service it is held for, as the module that gave it names it; for"
+                " an address set aside for a move, the move's own id. It is found and"
+                " released by it. No database key."
+            ),
+        ),
+    ),
+    (
+        IPv4Address,
+        "device_ref",
+        reference(
+            "Device",
+            why=(
+                "The device whose own address this is, as the module that asked names"
+                " it: an address with one is given to nobody else. No database key."
+            ),
+        ),
+    ),
+    (
+        Ipv6DelegatedPrefix,
+        "subscriber_id",
+        reference(
+            "Customer",
+            why=(
+                "The customer that holds it, as the module that gave it names them; no "
+                "database key."
+            ),
+        ),
+    ),
+    (
+        Ipv6DelegatedPrefix,
+        "subscription_id",
+        reference(
+            "Service",
+            why=(
+                "The service it is held for, as the module that gave it names it; for"
+                " a range set aside for a move, the move's own id; for a range left "
+                "behind by a move, an id made from the service's until its days are "
+                "over. It is found and released by it. No database key."
+            ),
+        ),
+    ),
+    (
+        SubscriberAdditionalRoute,
+        "subscriber_id",
+        reference(
+            "Customer",
+            why=(
+                "The customer that holds it, as the module that gave it names them; no "
+                "database key."
+            ),
+        ),
+    ),
+    (
+        SubscriberAdditionalRoute,
+        "subscription_id",
+        reference(
+            "Service",
+            why=(
+                "The service it is held for, as the module that gave it names it; no "
+                "database key."
+            ),
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

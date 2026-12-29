@@ -1,0 +1,32 @@
+{# The needs of one kind. Context: code, title, module, rows, fields, steps, tests, said, preview, error. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field %}
+
+{% block admin_content %}
+{% call page_frame(title, back_href=surface_url('needs')) %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% for what, step in module %}<p class="dmui-record-note">{{ what }}{% if step %} ({{ step }}){% endif %}: needed by the module</p>{% endfor %}
+{% for row in rows %}
+<form class="dmui-form" method="post" action="{{ surface_url('need_save', code=code) }}">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="need_id" value="{{ row.id }}">
+  {% if not row.active %}<input type="hidden" name="active" value="1">{% endif %}
+  <p>{{ row.what }}{% if row.step %} ({{ row.step }}){% endif %}{% if row.when %}, when {{ row.when }}{% endif %}{% if not row.active %} (switched off){% endif %}{% if not row.fits %} (no longer fits this kind: asks nothing){% endif %}</p>
+  <button type="submit" class="dmui-button">{{ "Switch off" if row.active else "Switch on" }}</button>
+</form>
+{% endfor %}
+<form class="dmui-form" method="post" action="{{ surface_url('need_save', code=code) }}" aria-label="New need">
+  {{ csrf_field(csrf_token) }}
+  <h2>New need</h2>
+  <label>Field <select class="dmui-field__control" name="names">{% for name, label in fields %}<option value="{{ name }}"{% if said.get("names") == name %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Before the step <select class="dmui-field__control" name="at_step"><option value="">Every save</option>{% for name, label in steps %}<option value="{{ name }}"{% if said.get("at_step") == name %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Only when <select class="dmui-field__control" name="when_field"><option value="">Always</option>{% for name, label in fields %}<option value="{{ name }}"{% if said.get("when_field") == name %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Test <select class="dmui-field__control" name="when_test">{% for test in tests %}<option value="{{ test }}"{% if said.get("when_test") == test %} selected{% endif %}>{{ test.replace("_", " ") }}</option>{% endfor %}</select></label>
+  {{ text_field("when_value", "Value", value=said.get("when_value", "")) }}
+  {% if preview %}<p class="dmui-notice" role="status">{{ preview.lacking }} of {{ preview.looked_at }}{% if preview.more %} looked at (there are more){% endif %} would miss this.</p>{% endif %}
+  <p class="dmui-record-note">A customer is asked only for what their form has; a record saved without it stands on "Still missing".</p>
+  <p class="dmui-record-actions"><button type="submit" class="dmui-button" name="preview" value="1">Show how many miss it</button> <button type="submit" class="dmui-button">Add</button></p>
+</form>
+{% endcall %}
+{% endblock %}

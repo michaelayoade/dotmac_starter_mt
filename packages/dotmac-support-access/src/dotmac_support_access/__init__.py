@@ -1,5 +1,6 @@
 """Public surface for ``dotmac-support-access``."""
 
+from dotmac_support_access import restored as _restored  # noqa: F401
 from dotmac_support_access.contracts import (
     AccessMode,
     FiniteGrantDescriptor,

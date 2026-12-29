@@ -11,10 +11,12 @@ dropped columns documented in `models.py` (`css_class`, `show_in_print`,
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, RootModel
+from dotmac_kernel.record_versions import row_version
+from pydantic import BaseModel, ConfigDict, RootModel, computed_field
 
 from app.features.custom_fields.models import CustomFieldType
 
@@ -98,6 +100,13 @@ class CustomFieldRead(BaseModel):
     show_in_form: bool
     show_in_detail: bool
     is_active: bool
+    updated_at: datetime
+
+    @computed_field
+    @property
+    def etag(self) -> str:
+        """What a later write names as ``If-Match``."""
+        return row_version(self)
 
 
 class CustomFieldValues(RootModel[dict[str, Any]]):

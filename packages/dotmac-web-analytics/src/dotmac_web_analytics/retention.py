@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from uuid import UUID
 
+from dotmac_kernel.keeping_times import removal_held
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -93,6 +94,8 @@ def expire_observations(
             )
         )
     )
+    if removal_held(db, command.tenant_id):  # a legal hold
+        observations = ()
     deleted = _tombstone_and_delete(
         db,
         prop=prop,
@@ -186,6 +189,8 @@ def expire_replay_evidence(
     property_id: UUID,
     cutoff: datetime,
 ) -> int:
+    if removal_held(db, tenant_id):  # a legal hold
+        return 0
     result = db.execute(
         delete(EventReplayTombstone).where(
             EventReplayTombstone.tenant_id == tenant_id,
