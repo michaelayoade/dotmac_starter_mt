@@ -11,11 +11,24 @@ include = [
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-# V2 uses the public shared canonical encoder first published in Kernel a103.
-# V1 encoding remains unchanged; a88 remains the historical a1 floor.
-dotmac-kernel = ">=0.1.0a103"
+# a113 carries this module's namespace allocation (mod_docrender / dr).
+dotmac-kernel = ">=0.1.0a113"
+sqlalchemy = "^2.0"
 # Strict in-memory PDF validation; no encryption/image/font extras are selected.
 pypdf = ">=6.19.0,<7"
+# Asset pictures are measured and read before they are rendered.
+pillow = ">=10"
+# The general PDF maker (``make_pdf``). Also needs the Pango system libraries.
+weasyprint = { version = ">=70,<71", optional = true }
+# Only the link ``document_rendering_files`` needs it.
+dotmac-files = { version = ">=0.1.0a8", optional = true }
+# Only the link ``document_rendering_keeping`` needs it, with files.
+dotmac-records = { version = ">=0.1.0a2", optional = true }
+
+[tool.poetry.extras]
+pdf = ["weasyprint"]
+document_rendering_files = ["dotmac-files"]
+document_rendering_keeping = ["dotmac-files", "dotmac-records"]
 
 [build-system]
 requires = ["poetry-core"]

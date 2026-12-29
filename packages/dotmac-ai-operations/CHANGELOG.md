@@ -1,6 +1,14 @@
 # Changelog — dotmac-ai-operations
 
+## What makes these records (unreleased, not tested)
+
+- The records nothing names a maker of say in words what makes them
+  (`made_note=`); none of them claims one the register could not check.
+  Declarations only: no right, road or write changes.
+
 ## 0.1.0a2 — unreleased
+
+- The list of assistant policies is off until stage 5 (D-1099). Table, rights and functions stay (not tested).
 
 - `AIActionProposal` now requires its own `capability`,
   `execution_policy_version_ref` and `execution_policy_digest` to match

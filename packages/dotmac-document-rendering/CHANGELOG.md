@@ -1,7 +1,42 @@
 # Changelog — dotmac-document-rendering
 
+## A printed day is the company's (unreleased, not tested)
+
+- D-1880, D-1881: a day printed or taken from a stored moment is the company's
+  (was world time). Ahead of world time, from 23:00 to 00:00 world time, it now
+  says the next day. Files and records already made stay as they are.
+
+## Asked without the table (unreleased, not tested)
+
+- `documents_issued_for`: the documents of one record; people no longer reads the register table.
+
+## More names at the front door (unreleased, not tested)
+
+- The kinds of record that may see their documents are given by `dotmac_document_rendering` itself.
+
+## Private records on other roads (unreleased, not tested)
+
+The register says which record each issued file is about (`keeps_files`).
+
 ## 0.1.0a2 — UNRELEASED
 
+- An issued document keeps which layout it was drawn with (`layout_ref`) and
+  what drew it (`dr_0004`; not tested).
+- Composing the module registers its settings; `register_pdf_settings` is gone,
+  so an app has no call to forget.
+- PDF renders run in a child process with a hard time limit and, on Linux, a
+  memory limit and no network. Asset types come from content; SVG is refused;
+  images are limited in pixels; failed loads count; `FileAssets.read` states
+  organisation, module and purpose; more non-public addresses are refused.
+- Renders see only the shipped DejaVu Sans and the template's own fonts;
+  `local()` is refused.
+- Adds the add-only issued-document register (`dr_0001`, `mod_docrender`), issue
+  and identical reprint, and `optional:` assets. The module is now stateful; the
+  kernel floor is `0.1.0a113`.
+- Adds the general PDF maker (`make_pdf`, `WeasyPrintEngine`, the `pdf` extra),
+  the safe-address asset rule, settings for allowed addresses and limits with a
+  settings page, and the permissions `document_rendering.settings.read` and
+  `.manage`.
 - Adds an independent V2 frozen Billing-shaped contract and complete semantic
   projection while preserving the V1 public contract and golden.
 - Retains actual persisted fact identity, recording time, producer digest,

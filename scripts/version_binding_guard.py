@@ -104,11 +104,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess  # nosec B404 -- argv list, shell=False; git only
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 INVENTORIES: Final = Path("docs") / "inventories"

@@ -20,7 +20,7 @@ from dotmac_customers.contracts import (
     PartyReferenceRole,
     SetCustomerProfile,
 )
-from dotmac_customers.models import TENANT_TABLES
+from dotmac_customers.models import TENANT_TABLES, CustomerAccount
 from dotmac_customers.service import (
     PartyHolder,
     ReopenResult,
@@ -34,9 +34,10 @@ from dotmac_customers.service import (
     set_profile,
     transition_account,
 )
+from dotmac_kernel.audit_record import StatusByAction
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.models import Tenant
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text, update
 from sqlalchemy.orm import Session
 
 TENANT_A = uuid.uuid4()
@@ -70,7 +71,7 @@ def test_account_number_is_normalized_and_unique_per_tenant(db: Session) -> None
     command = CreateCustomerAccount(account_number=" cust-001 ", display_name="Ada")
     account = create_account(db, scope=TenantScope(TENANT_A), command=command)
     assert account.account_number == "CUST-001"
-    assert account.status == AccountStatus.PROSPECT
+    assert account.status == AccountStatus.NEW
     with pytest.raises(Conflict, match="account number"):
         create_account(db, scope=TenantScope(TENANT_A), command=command)
     other = create_account(db, scope=TenantScope(TENANT_B), command=command)
@@ -299,7 +300,7 @@ def _ensure(
     number: str = "HOLD-1",
     name: str = "Ada Ltd",
     role: PartyReferenceRole = PartyReferenceRole.ACCOUNT_HOLDER,
-    status: AccountStatus = AccountStatus.PROSPECT,
+    status: AccountStatus = AccountStatus.NEW,
     calls: list[str] | None = None,
 ) -> PartyHolder:
     def allocate() -> str:
@@ -461,7 +462,7 @@ def test_ensure_holder_reuses_suspended_and_reopens_closed_to_prospect(
     assert back.account.id == created.id
     assert back.account.account_number == "HOLD-1"
     assert back.account.display_name == "Ada Ltd"
-    assert back.account.status == AccountStatus.PROSPECT  # intake never activates
+    assert back.account.status == AccountStatus.NEW  # intake never activates
     assert calls == ["HOLD-1"]  # the allocator never ran for the reopen
     again = _ensure(db, calls=calls)
     assert (again.created, again.reopened) == (False, False)
@@ -483,7 +484,7 @@ def test_reopen_account_moves_closed_to_prospect_by_default(db: Session) -> None
     result = reopen_account(db, scope=scope, account_id=account_id)
     assert isinstance(result, ReopenResult)
     assert result.reopened is True
-    assert result.account.status == AccountStatus.PROSPECT
+    assert result.account.status == AccountStatus.NEW
     assert (result.account.id, result.account.account_number) == (account_id, "CLS-1")
     assert result.account.display_name == "Original"
 
@@ -505,7 +506,7 @@ def test_reopen_account_to_active_and_idempotent_at_target(db: Session) -> None:
 def test_reopen_account_target_is_limited_to_prospect_or_active(db: Session) -> None:
     account_id = _closed_account(db, "CLS-6")
     for target in (AccountStatus.SUSPENDED, AccountStatus.CLOSED):
-        with pytest.raises(ValueError, match="PROSPECT or ACTIVE"):
+        with pytest.raises(ValueError, match="new or active"):
             reopen_account(
                 db, scope=TenantScope(TENANT_A), account_id=account_id, target=target
             )
@@ -552,7 +553,7 @@ def test_generic_transition_still_refuses_closed_as_terminal(db: Session) -> Non
 
 def test_ensure_holder_status_is_limited_to_prospect_or_active(db: Session) -> None:
     for status in (AccountStatus.SUSPENDED, AccountStatus.CLOSED):
-        with pytest.raises(ValueError, match="PROSPECT or ACTIVE"):
+        with pytest.raises(ValueError, match="new or active"):
             _ensure(db, status=status)
     assert _ensure(db, status=AccountStatus.ACTIVE).account.status == (
         AccountStatus.ACTIVE
@@ -619,3 +620,35 @@ def test_holder_refusals_are_typed_and_exported() -> None:
     assert issubclass(AccountNumberTaken, Conflict)
     assert issubclass(HolderIsolationRequired, CustomerError)
     assert not issubclass(HolderIsolationRequired, Conflict)
+
+
+def test_a_bare_write_of_the_status_is_refused(db: Session) -> None:
+    account = create_account(
+        db,
+        scope=TenantScope(TENANT_A),
+        command=CreateCustomerAccount("CUST-BARE", "Bare"),
+    )
+    account.status = AccountStatus.CLOSED
+    with pytest.raises(StatusByAction):
+        db.flush()
+
+
+def test_an_account_born_in_a_later_status_is_refused(db: Session) -> None:
+    with pytest.raises(StatusByAction):
+        create_account(
+            db,
+            scope=TenantScope(TENANT_A),
+            command=CreateCustomerAccount("CUST-LATE", "Late", AccountStatus.CLOSED),
+        )
+
+
+def test_a_statement_that_names_the_status_is_refused(db: Session) -> None:
+    create_account(
+        db,
+        scope=TenantScope(TENANT_A),
+        command=CreateCustomerAccount("CUST-SQL", "Sql"),
+    )
+    with pytest.raises(StatusByAction):
+        db.execute(update(CustomerAccount).values(status=AccountStatus.CLOSED))
+    with pytest.raises(StatusByAction):
+        db.execute(text("UPDATE customer_accounts SET status = 'closed'"))

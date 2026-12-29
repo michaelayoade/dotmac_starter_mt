@@ -1,0 +1,110 @@
+{# Context: employee, department, job_title, manager, kinds, balances,
+   requests (request, kind), contracts, days, courses, error. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, textarea_field, select_field, checkbox_field, form_actions %}
+{% block scripts %}{% if ask_position %}<script src="{{ static_asset_url('/static/people/check-in.js') }}" defer></script>{% endif %}{% endblock %}
+{% block admin_content %}
+{% call page_frame("My work") %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% if not employee %}<p>Not on the staff</p>{% else %}
+<dl>
+  <dt>Number</dt><dd>{{ employee.employee_code }}</dd>
+  <dt>Department</dt><dd>{{ department }}</dd>
+  <dt>Job title</dt><dd>{{ job_title }}</dd>
+  <dt>Grade</dt><dd>{{ grade }}</dd>
+  <dt>Manager</dt><dd>{{ manager }}</dd>
+  <dt>Started</dt><dd>{{ employee.date_of_joining }}</dd>
+</dl>
+<h2>Contracts</h2>
+{% call(row) data_table([{"key": "r", "label": "Reference"}, {"key": "s", "label": "Starts"}, {"key": "e", "label": "Ends"}], contracts, label="Contracts", empty_title="None") %}
+{% call data_cell("title") %}{{ row.reference }}{% endcall %}
+{% call data_cell() %}{{ row.starts_on }}{% endcall %}
+{% call data_cell() %}{{ row.ends_on or "" }}{% endcall %}
+{% endcall %}
+<h2>Leave</h2>
+{% call(row) data_table([{"key": "k", "label": "Kind"}, {"key": "d", "label": "Days left"}], balances, label="Balances", empty_title="None") %}
+{% call data_cell("title") %}{{ row[0] }}{% endcall %}
+{% call data_cell() %}{{ row[1] }}{% endcall %}
+{% endcall %}
+{% call(row) data_table([{"key": "f", "label": "From"}, {"key": "u", "label": "Until"}, {"key": "k", "label": "Kind"}, {"key": "d", "label": "Days"}, {"key": "r", "label": "Reason"}, {"key": "s", "label": "Status"}], requests, label="My requests", empty_title="None") %}
+{% set asked = row[0] %}
+{% call data_cell("title") %}{{ asked.from_day }}{% endcall %}
+{% call data_cell() %}{{ asked.until_day }}{% endcall %}
+{% call data_cell() %}{{ row[1] }}{% endcall %}
+{% call data_cell() %}{{ asked.days }}{% endcall %}
+{% call data_cell() %}{{ asked.reason or "" }}{% endcall %}
+{% call data_cell() %}{{ asked.status.value | capitalize }}{% if asked.refusal %}: {{ asked.refusal }}{% endif %}{% endcall %}
+{% endcall %}
+<form method="post" action="{{ surface_url('me_submit') }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="action" value="ask">
+  {{ select_field("leave_type", "Kind of leave", kinds, required=true) }}
+  {{ text_field("first", "From", kind="date", required=true) }}
+  {{ text_field("last", "Until", kind="date", required=true) }}
+  {{ checkbox_field("half_day", "Half day") }}
+  {{ textarea_field("reason", "Reason") }}
+  {{ form_actions("Ask for leave") }}
+</form>
+<h2>Attendance</h2>
+<form method="post" action="{{ surface_url('me_submit') }}"{% if ask_position %} data-ask-position{% endif %}>
+  {{ csrf_field(csrf_token) }}
+  {% if ask_position %}<input type="hidden" name="latitude"><input type="hidden" name="longitude"><input type="hidden" name="accuracy">{% endif %}
+  <button class="dmui-button" type="submit" name="action" value="check_in">Check in</button>
+  <button class="dmui-button" type="submit" name="action" value="check_out">Check out</button>
+</form>
+{% set ns = namespace(where=ask_position) %}
+{% for row in days %}{% if row.came_latitude is not none or row.left_latitude is not none %}{% set ns.where = true %}{% endif %}{% endfor %}
+{% call(row) data_table([{"key": "d", "label": "Day"}, {"key": "i", "label": "In"}, {"key": "o", "label": "Out"}, {"key": "s", "label": "Status"}] + ([{"key": "p", "label": "Where"}] if ns.where else []), days, label="Attendance", empty_title="None") %}
+{% call data_cell("title") %}{{ row.on_day }}{% endcall %}
+{% call data_cell() %}{% if row.came_at %}{{ row.came_at.strftime("%H:%M") }}{% endif %}{% endcall %}
+{% call data_cell() %}{% if row.left_at %}{{ row.left_at.strftime("%H:%M") }}{% endif %}{% endcall %}
+{% call data_cell() %}{{ row.status.value.replace("_", " ") | capitalize }}{% endcall %}
+{% if ns.where %}{% call data_cell() %}{% if row.came_latitude is not none %}In {{ row.came_latitude }}, {{ row.came_longitude }}{% endif %}{% if row.left_latitude is not none %} Out {{ row.left_latitude }}, {{ row.left_longitude }}{% endif %}{% endcall %}{% endif %}
+{% endcall %}
+<form method="post" action="{{ surface_url('me_submit') }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="action" value="correct">
+  {{ text_field("first", "From", kind="date", required=true) }}
+  {{ text_field("last", "Until", kind="date", required=true) }}
+  {{ text_field("came", "Came at", kind="time") }}
+  {{ text_field("left", "Left at", kind="time") }}
+  {{ textarea_field("explanation", "What happened", required=true) }}
+  {{ form_actions("Correct my attendance") }}
+</form>
+<form method="post" action="{{ surface_url('me_submit') }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="action" value="late_early">
+  {{ select_field("ask", "Which", asks, required=true) }}
+  {{ text_field("on", "Date", kind="date", required=true) }}
+  {{ textarea_field("explanation", "Why", required=true) }}
+  {{ form_actions("Come late or leave early") }}
+</form>
+{% for title, rows in my_lists %}{% if rows %}<h2>{{ title }}</h2>
+<ul>{% for words, path in rows %}<li>{% if path %}<a href="../{{ path }}">{{ words }}</a>{% else %}{{ words }}{% endif %}</li>{% endfor %}</ul>
+{% endif %}{% endfor %}
+{% if required %}<h2>Required courses</h2>
+{% call(row) data_table([{"key": "c", "label": "Course"}, {"key": "b", "label": "By"}, {"key": "s", "label": "Status"}], required, label="Required courses", empty_title="None") %}
+{% call data_cell("title") %}{{ row[0] }}{% endcall %}
+{% call data_cell() %}{{ row[1] }}{% endcall %}
+{% call data_cell() %}{{ row[2] }}{% endcall %}
+{% endcall %}{% endif %}
+<h2>Dependants and emergency contacts</h2>
+{% call(row) data_table([{"key": "n", "label": "Name"}, {"key": "r", "label": "Relation"}, {"key": "p", "label": "Phone"}], dependants, label="Dependants", empty_title="None") %}
+{% call data_cell("title") %}{{ row.name }}{% endcall %}
+{% call data_cell() %}{{ row.relation }}{% endcall %}
+{% call data_cell() %}{{ row.phone or "" }}{% endcall %}
+{% endcall %}
+<h2>Qualifications</h2>
+{% call(row) data_table([{"key": "s", "label": "Subject"}, {"key": "k", "label": "Kind"}, {"key": "e", "label": "Valid until"}], qualifications, label="Qualifications", empty_title="None") %}
+{% call data_cell("title") %}{{ row.subject }}{% endcall %}
+{% call data_cell() %}{{ row.kind_of }}{% endcall %}
+{% call data_cell() %}{{ row.ends_on or "" }}{% endcall %}
+{% endcall %}
+{% if courses %}<h2>Courses</h2>
+{% call(row) data_table([{"key": "c", "label": "Course"}, {"key": "i", "label": "Certificate"}, {"key": "e", "label": "Until"}], courses, label="Courses", empty_title="None") %}
+{% call data_cell("title") %}{{ row[0] }}{% endcall %}
+{% call data_cell() %}{{ row[1] }}{% endcall %}
+{% call data_cell() %}{{ row[2] or "" }}{% endcall %}
+{% endcall %}{% endif %}
+{% endif %}
+{% endcall %}
+{% endblock %}

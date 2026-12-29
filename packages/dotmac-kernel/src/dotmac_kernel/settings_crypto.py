@@ -78,6 +78,39 @@ with no keys and silently degrades every secret to its spec default. There is
 deliberately no "start anyway" knob: that is the flag that gets switched on
 during an incident and never switched back.
 
+## App keys and the sealed form
+
+An application with ONE main key (`dotmac_kernel.app_keys`, the `dotmac-app-key`
+command) derives two things from it and installs them here with
+`install_app_keys`:
+
+* a settings key, which joins the keyring above as the deployment's `active`
+  key. Every other deployment key is demoted to `retired`, so existing values
+  stay readable and `rewrite` moves them over.
+* an X25519 pair for the SEALED form, used for provider credentials. Any process
+  holding the public half can `seal_secret`; only one holding the private half
+  can `open_secret`. A web process holds no private half.
+
+### The sealing choice
+
+1. HPKE, RFC 9180, base mode, single shot (`dotmac_kernel._hpke`).
+2. DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305.
+3. Primitives from `cryptography`; checked against the RFC's A.2.1 vector.
+4. Stored as `sealed:v1:<key_id>:<base64(enc || ct)>.<base64(tag)>`.
+5. HPKE `info` (no additional data, so a library HPKE can replace ours): key id,
+   organisation, connection, name, allowed hosts, port, encryption mode.
+6. The caller rebuilds that from the row, never from the stored value.
+7. A fresh ephemeral key per value; nothing to reuse or count.
+8. `tag` is HMAC-SHA256 over the stored text and place, under a key derived from
+   the settings key: only a holder of the key files can create a value. It does
+   not stop a broken-into web process.
+9. Private half: HKDF-SHA256 of the main key, never stored in the database.
+10. Unreadable is an error. There is no default and no plaintext pass-through.
+
+A secret SETTING under an app key is ChaCha20-Poly1305 with a random nonce,
+`enc:<key_id>:b1.<base64>`, bound to key id, organisation, scope, domain and
+setting name (`SettingPlace`): copied to another row it does not open.
+
 Dependency: Fernet needs the `cryptography` package, installed by the
 `settings-crypto` extra. The import is LAZY, exactly as
 `dotmac_kernel.licensing` imports Ed25519, so a deployment that declares no
@@ -88,13 +121,15 @@ secret without it raises `SettingsEncryptionError` naming the extra.
 
 from __future__ import annotations
 
+import base64
 import enum
+import hmac
 import json
 import logging
 import os
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import UUID
@@ -259,6 +294,199 @@ class KeyProvider(Protocol):
         empty sequence for that, which is indistinguishable from "no keys are
         configured" and would silently degrade every secret to its default."""
         ...
+
+
+SEALED_PREFIX = "sealed:v1:"
+_SEAL_INFO = b"dotmac/sealed-secret/v1"
+# Marks a setting token bound to its place. "." is not in the Fernet alphabet.
+_BOUND = "b1."
+
+
+def looks_encrypted(value: object) -> bool:
+    """Stored ciphertext in either form. A writer refuses it from a user."""
+    return isinstance(value, str) and value.startswith((ENCRYPTED_PREFIX, "sealed:"))
+
+
+def _subkey(settings_key: str, purpose: str) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    info = f"dotmac/settings-key/v1/{purpose}".encode()
+    return HKDF(hashes.SHA256(), 32, None, info).derive(settings_key.encode())
+
+
+@dataclass(frozen=True)
+class SettingPlace:
+    """The row a secret setting is stored in; its value is bound to all of it."""
+
+    tenant_id: UUID | None
+    scope_kind: str
+    scope_id: UUID | None
+    domain: str
+    key: str
+
+    def _additional_data(self, key_id: str) -> bytes:
+        parts = [self.tenant_id, self.scope_kind, self.scope_id, self.domain, self.key]
+        return json.dumps(
+            [
+                key_id,
+                *(None if p is None else str(getattr(p, "value", p)) for p in parts),
+            ],
+            separators=(",", ":"),
+        ).encode()
+
+    @classmethod
+    def of(cls, row: object) -> SettingPlace:
+        """The place of a stored settings row (model, snapshot or result row)."""
+        return cls(
+            *(
+                getattr(row, name)
+                for name in ("tenant_id", "scope_kind", "scope_id", "domain", "key")
+            )
+        )
+
+
+def _is_app_key(key_id: str) -> bool:
+    return any(key.key_id == key_id for key in _app_keys)
+
+
+class SealedValueError(RuntimeError):
+    """A sealed value cannot be written or opened. Never a default instead."""
+
+
+@dataclass(frozen=True)
+class AppKey:
+    """What this PROCESS holds of one main key. See `dotmac_kernel.app_keys`."""
+
+    key_id: str
+    active: bool
+    settings_key: str = field(repr=False)
+    outside_public: bytes = field(repr=False)
+    outside_private: bytes | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class SealContext:
+    """What a sealed value is bound to: whose, what, and where it may be sent."""
+
+    organisation_id: UUID
+    connection_id: UUID
+    name: str
+    allowed_hosts: tuple[str, ...]
+    port: int
+    mode: str
+
+    def __post_init__(self) -> None:
+        hosts = tuple(
+            sorted({host.strip().rstrip(".").lower() for host in self.allowed_hosts})
+        )
+        if not self.name or not hosts or "" in hosts:
+            raise SealedValueError(
+                "a sealed value needs a name and at least one allowed host"
+            )
+        if not 0 < self.port < 65536 or not self.mode:
+            raise SealedValueError("a sealed value needs a port and an encryption mode")
+        object.__setattr__(self, "allowed_hosts", hosts)
+
+    def _additional_data(self, key_id: str) -> bytes:
+        # A JSON list: every field is delimited, so no two contexts collide.
+        return json.dumps(
+            [
+                key_id,
+                str(UUID(str(self.organisation_id))),
+                str(UUID(str(self.connection_id))),
+                self.name,
+                list(self.allowed_hosts),
+                self.port,
+                self.mode,
+            ],
+            separators=(",", ":"),
+        ).encode()
+
+
+_app_keys: tuple[AppKey, ...] = ()
+
+
+def install_app_keys(keys: Iterable[AppKey]) -> None:
+    """Hold this process's derived keys. Exactly one must be active."""
+    global _app_keys
+    loaded = tuple(keys)
+    if sum(key.active for key in loaded) != 1:
+        raise KeyringError("app keys need exactly one active key")
+    _app_keys = loaded
+
+
+def clear_app_keys() -> None:
+    global _app_keys
+    _app_keys = ()
+
+
+def seal_secret(value: str, context: SealContext) -> str:
+    """Seal a provider credential to the active app key's PUBLIC half."""
+    from dotmac_kernel import _hpke
+
+    active = next((key for key in _app_keys if key.active), None)
+    if active is None:
+        raise SealedValueError(
+            "cannot store a secret: no app key is installed (dotmac-app-key)"
+        )
+    if not value:
+        raise SealedValueError("cannot seal an empty value")
+    place = context._additional_data(active.key_id)
+    box = _hpke.seal(
+        active.outside_public,
+        info=_SEAL_INFO + b"\x00" + place,
+        aad=b"",
+        plaintext=value.encode(),
+    )
+    stored = f"{SEALED_PREFIX}{active.key_id}:{base64.b64encode(box).decode()}"
+    return f"{stored}.{base64.b64encode(_tag(active, stored, place)).decode()}"
+
+
+def _tag(key: AppKey, stored: str, place: bytes) -> bytes:
+    message = json.dumps([stored, place.decode()]).encode()
+    return hmac.digest(_subkey(key.settings_key, "sealed-mac"), message, "sha256")
+
+
+def sealed_key_id(value: str | None) -> str | None:
+    if not value or not value.startswith(SEALED_PREFIX):
+        return None
+    return value[len(SEALED_PREFIX) :].partition(":")[0] or None
+
+
+def open_secret(value: str, context: SealContext) -> str:
+    """Open a sealed value. Needs the private half, so only a worker can."""
+    from dotmac_kernel import _hpke
+
+    key_id = sealed_key_id(value)
+    if key_id is None:
+        raise SealedValueError("not a sealed value")
+    key = next((key for key in _app_keys if key.key_id == key_id), None)
+    if key is None:
+        raise SealedValueError(f"no installed app key has id {key_id!r}")
+    if key.outside_private is None:
+        raise SealedValueError(
+            "this process holds no private key and cannot open a sealed value"
+        )
+    place = context._additional_data(key_id)
+    stored, _, tag = value.partition(".")
+    try:
+        if not hmac.compare_digest(
+            base64.b64decode(tag, validate=True), _tag(key, stored, place)
+        ):
+            raise ValueError
+        box = base64.b64decode(stored.rsplit(":", 1)[1], validate=True)
+        return _hpke.open_(
+            key.outside_private,
+            box,
+            info=_SEAL_INFO + b"\x00" + place,
+            aad=b"",
+        ).decode()
+    except ValueError:  # includes HpkeError; nothing of the value is quoted
+        raise SealedValueError(
+            f"the value sealed under {key_id!r} does not open for this "
+            "organisation, connection, name, hosts, port and mode; type it again"
+        ) from None
 
 
 # The installed provider and the snapshot it produced. Held together so that
@@ -433,9 +661,29 @@ def keyring() -> Keyring:
     keeps this a pure in-memory call on the per-request read path. Without one,
     the environment is read fresh each time so a rotated variable takes effect.
     """
-    if _provided is not None:
-        return _provided
-    return _keyring_from_env()
+    base = _provided if _provided is not None else _keyring_from_env()
+    if not _app_keys:
+        return base
+    from_app = tuple(
+        EncryptionKey(
+            key_id=key.key_id,
+            material=key.settings_key,
+            status=KeyStatus.ACTIVE if key.active else KeyStatus.RETIRED,
+        )
+        for key in _app_keys
+    )
+    # One deployment key encrypts. A tenant's own key (BYOK) is left as it is.
+    return Keyring(
+        from_app
+        + tuple(
+            (
+                replace(key, status=KeyStatus.RETIRED)
+                if key.tenant_id is None and key.status is KeyStatus.ACTIVE
+                else key
+            )
+            for key in base.keys
+        )
+    )
 
 
 def encryption_configured() -> bool:
@@ -470,7 +718,12 @@ def encrypted_key_id(value: str | None) -> str | None:
     return _split(str(value))[0]
 
 
-def encrypt_value(value: str, *, tenant_id: UUID | None = None) -> str:
+def encrypt_value(
+    value: str,
+    *,
+    tenant_id: UUID | None = None,
+    place: SettingPlace | None = None,
+) -> str:
     """Encrypt a secret setting's value for storage under the active key.
 
     Idempotent only for a value ALREADY under the active key: a value under a
@@ -480,6 +733,8 @@ def encrypt_value(value: str, *, tenant_id: UUID | None = None) -> str:
     Raises `SettingsEncryptionError` when no usable active key is configured —
     see the module docstring for why this fails rather than storing plaintext.
     """
+    if place is not None:
+        tenant_id = place.tenant_id
     try:
         active = keyring().active(tenant_id)
     except KeyringError as exc:
@@ -491,12 +746,19 @@ def encrypt_value(value: str, *, tenant_id: UUID | None = None) -> str:
             "with exactly one `active` entry) to a key from "
             "`Fernet.generate_key()`, and install the `settings-crypto` extra"
         )
+    bound = _is_app_key(active.key_id)
+    if bound and place is None:
+        raise SettingsEncryptionError(
+            "cannot store a secret under an app key without the setting's place"
+        )
     if is_encrypted(value) and encrypted_key_id(value) == active.key_id:
+        if bound and decrypt_value(value, place=place) is None:
+            raise SettingsEncryptionError("that stored text belongs elsewhere")
         return value
     if is_encrypted(value):
         # Under a retired key: decrypt first so the rewrite is a real rotation
         # and not a nested encryption nobody can unwrap.
-        plaintext = decrypt_value(value)
+        plaintext = decrypt_value(value, tenant_id=tenant_id, place=place)
         if plaintext is None:
             raise SettingsEncryptionError(
                 "cannot re-encrypt a value whose key is retired or revoked and "
@@ -510,11 +772,25 @@ def encrypt_value(value: str, *, tenant_id: UUID | None = None) -> str:
             "(invalid material, or `cryptography` is not installed — install "
             "the `settings-crypto` extra)"
         )
-    token = fernet.encrypt(value.encode()).decode()
+    if bound and place is not None:
+        from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+        nonce = os.urandom(12)
+        box = ChaCha20Poly1305(_subkey(active.material, "setting")).encrypt(
+            nonce, value.encode(), place._additional_data(active.key_id)
+        )
+        token = _BOUND + base64.urlsafe_b64encode(nonce + box).decode()
+    else:
+        token = fernet.encrypt(value.encode()).decode()
     return f"{ENCRYPTED_PREFIX}{active.key_id}:{token}"
 
 
-def decrypt_value(value: str | None, *, tenant_id: UUID | None = None) -> str | None:
+def decrypt_value(
+    value: str | None,
+    *,
+    tenant_id: UUID | None = None,
+    place: SettingPlace | None = None,
+) -> str | None:
     """Decrypt a stored value. Plaintext passes through; undecryptable is None.
 
     `None` rather than an exception, because the caller is the read path:
@@ -529,6 +805,8 @@ def decrypt_value(value: str | None, *, tenant_id: UUID | None = None) -> str | 
     something upstream has handed us the wrong row, and returning plaintext
     would turn that into a disclosure.
     """
+    if place is not None:
+        tenant_id = place.tenant_id
     if not value or not is_encrypted(value):
         # Written before a key existed, or on a deployment with none. Readable
         # as-is; the next write through `upsert_by_key` converts it.
@@ -569,6 +847,8 @@ def decrypt_value(value: str | None, *, tenant_id: UUID | None = None) -> str | 
                 key_id,
             )
             return None
+        if _is_app_key(key_id):
+            return _open_bound(key, token, place)
         candidates: tuple[EncryptionKey, ...] = (key,)
     else:
         # `dotmac_erp`'s id-less form: try every key permitted to decrypt.
@@ -593,6 +873,31 @@ def decrypt_value(value: str | None, *, tenant_id: UUID | None = None) -> str | 
     logger.error(
         "Could not decrypt a settings value: wrong key, or it was encrypted "
         "under a key that has since been rotated out of the keyring"
+    )
+    return None
+
+
+def _open_bound(
+    key: EncryptionKey, token: str, place: SettingPlace | None
+) -> str | None:
+    """Only the bound form is accepted under an app key."""
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
+    if place is not None and token.startswith(_BOUND):
+        try:
+            raw = base64.urlsafe_b64decode(token[len(_BOUND) :])
+            return (
+                ChaCha20Poly1305(_subkey(key.material, "setting"))
+                .decrypt(raw[:12], raw[12:], place._additional_data(key.key_id))
+                .decode()
+            )
+        except (InvalidTag, ValueError):
+            pass
+    logger.error(
+        "A settings value under app key %r does not belong to the row it is in "
+        "(or no row was named); enter it again",
+        key.key_id,
     )
     return None
 
@@ -636,7 +941,7 @@ def reencrypt_secrets(db: Session) -> tuple[int, int]:
         if not stored or target is None or encrypted_key_id(stored) == target.key_id:
             continue
         try:
-            row.value_text = encrypt_value(stored, tenant_id=row.tenant_id)
+            row.value_text = encrypt_value(stored, place=SettingPlace.of(row))
         except SettingsEncryptionError as exc:
             failed += 1
             logger.error("Could not re-encrypt %s/%s: %s", row.domain, row.key, exc)
@@ -653,6 +958,7 @@ def reencrypt_secrets(db: Session) -> tuple[int, int]:
 
 
 __all__ = [
+    "AppKey",
     "DEFAULT_KEY_ID",
     "ENCRYPTED_PREFIX",
     "KEYRING_ENV_VAR",
@@ -664,15 +970,25 @@ __all__ = [
     "KeyStatus",
     "Keyring",
     "KeyringError",
+    "SEALED_PREFIX",
+    "SealContext",
+    "SealedValueError",
     "SettingsEncryptionError",
+    "clear_app_keys",
     "clear_key_provider",
     "decrypt_value",
     "encrypt_value",
+    "looks_encrypted",
+    "SettingPlace",
     "encrypted_key_id",
     "encryption_configured",
+    "install_app_keys",
     "install_key_provider",
     "is_encrypted",
     "keyring",
+    "open_secret",
     "reencrypt_secrets",
     "refresh_keys",
+    "seal_secret",
+    "sealed_key_id",
 ]

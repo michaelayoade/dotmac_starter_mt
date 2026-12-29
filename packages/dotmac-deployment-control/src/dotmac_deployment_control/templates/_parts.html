@@ -1,0 +1,11 @@
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% macro post(action, csrf_token, command, label, primary=false) -%}
+<form method="post" action="{{ action }}">
+{{ csrf_field(csrf_token) }}<input type="hidden" name="command" value="{{ command }}">
+{%- if caller is defined %}{{ caller() }}{% endif %}
+<div class="dmui-form-actions"><button type="submit" class="dmui-button{% if primary %} dmui-button--primary{% endif %}">{{ label }}</button></div>
+</form>
+{%- endmacro %}
+{% macro problem(error) -%}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{%- endmacro %}

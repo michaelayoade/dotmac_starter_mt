@@ -1,0 +1,9 @@
+operation = "ont_optical"
+origin = "hand-authored"
+command = "*"
+covers = []
+ref = "0/2/1 0"
+
+[modes]
+config = "lab-olt(config)#"
+"interface gpon 0/2" = "lab-olt(config-if-gpon-0/2)#"

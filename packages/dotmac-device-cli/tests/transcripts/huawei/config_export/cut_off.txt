@@ -1,0 +1,9 @@
+{command}
+[device-config]
+ sysname lab-olt
+#
+[gpon-config]
+ ont add 0 1 sn-auth "4857544300000001" omci ont-lineprofile-id 40
+#
+
+lab-olt#

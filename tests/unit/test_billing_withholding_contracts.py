@@ -38,7 +38,7 @@ def evidence():
         uuid4(),
         "invoice_issued",
         "invoice",
-        "withholding",
+        "withheld_from_us",
         datetime.now(UTC),
     )
 

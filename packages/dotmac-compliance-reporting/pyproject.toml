@@ -5,12 +5,21 @@ description = "Tenant regulatory evidence packs and filing lifecycle"
 authors = ["DotMac"]
 readme = "README.md"
 packages = [{ include = "dotmac_compliance_reporting", from = "src" }]
-include = [{ path = "src/dotmac_compliance_reporting/py.typed", format = ["sdist", "wheel"] }, { path = "src/dotmac_compliance_reporting/migrations/**/*", format = ["sdist", "wheel"] }]
+include = [{ path = "src/dotmac_compliance_reporting/py.typed", format = ["sdist", "wheel"] }, { path = "src/dotmac_compliance_reporting/migrations/**/*", format = ["sdist", "wheel"] }, { path = "src/dotmac_compliance_reporting/templates/**/*", format = ["sdist", "wheel"] }]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a88"
 sqlalchemy = "^2.0"
+dotmac-ui = ">=0.1.0a10"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+# Only the link ``people_duties`` needs it.
+dotmac-people = { version = ">=0.1.0a3", optional = true }
+
+[tool.poetry.extras]
+people_duties = ["dotmac-people"]
+sending = ["dotmac-template-studio"]
 
 [build-system]
 requires = ["poetry-core"]

@@ -1,0 +1,297 @@
+[
+ {
+  "name": "-- known good: count+1 f-string",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q)\n    return f'X-{n + 1:06d}'\n"
+ },
+ {
+  "name": "SQL max+1 in text, padded in SQL",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return db.scalar(text(\"SELECT 'X-' || lpad((max(right(number,6)::int)+1)::text,6,'0') FROM invoices\"))\n"
+ },
+ {
+  "name": "SQL max+1 in text, padded in Python",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(text('SELECT coalesce(max(seq),0)+1 FROM invoices'))\n    return f'X-{n:06d}'\n"
+ },
+ {
+  "name": "func.max()+1 in the query",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(select(func.coalesce(func.max(Inv.seq),0) + 1))\n    return f'X-{n:06d}'\n"
+ },
+ {
+  "name": "func.lpad in the query",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return db.scalar(select(func.concat('X-', func.lpad(cast(func.max(Inv.seq)+1, String), 6, '0'))))\n"
+ },
+ {
+  "name": "INSERT ... row_number() lpad",
+  "file": "app/b.py",
+  "source": "SQL='''INSERT INTO journal SELECT 'BF-'||lpad(row_number() over()::text,6,'0') FROM x'''\ndef run(db):\n    db.execute(text(SQL))\n"
+ },
+ {
+  "name": "INSERT ... to_char(max+1,'FM000000')",
+  "file": "app/b.py",
+  "source": "def run(db):\n    db.execute(text(\"INSERT INTO j SELECT to_char(max(n)+1,'FM000000') FROM j\"))\n"
+ },
+ {
+  "name": "count+1, no padding",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q) or 0\n    return Row(number=f'SO-{n + 1}')\n"
+ },
+ {
+  "name": "max+1, plain integer number",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return Ticket(number=str((db.scalar(select(func.max(Ticket.number))) or 0) + 1))\n"
+ },
+ {
+  "name": "count+1, no padding, assigned int",
+  "file": "app/b.py",
+  "source": "def create(db):\n    last = db.scalar(select(func.max(T.ticket_number))) or 0\n    t = T()\n    t.ticket_number = last + 1\n"
+ },
+ {
+  "name": "helper adds one, caller pads",
+  "file": "app/b.py",
+  "source": "def _after(db):\n    return (db.scalar(q) or 0) + 1\ndef create(db):\n    seq = _after(db)\n    return f'X-{seq:06d}'\n"
+ },
+ {
+  "name": "annotated assign n: int = c + 1",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n: int = db.scalar(q) + 1\n    return f'X-{n:06d}'\n"
+ },
+ {
+  "name": "walrus",
+  "file": "app/b.py",
+  "source": "def create(db):\n    if (n := db.scalar(q) + 1):\n        return f'X-{n:06d}'\n"
+ },
+ {
+  "name": "two steps n=c+1; s=str(n); s.zfill",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q) + 1\n    s = str(n)\n    return 'X-' + s.zfill(6)\n"
+ },
+ {
+  "name": "tuple assign",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n, p = db.scalar(q) + 1, 'X'\n    return f'{p}-{n:06d}'\n"
+ },
+ {
+  "name": "sum([n,1])",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = sum([db.scalar(q), 1])\n    return f'X-{n:06d}'\n"
+ },
+ {
+  "name": "step constant n + STEP",
+  "file": "app/b.py",
+  "source": "STEP = 1\ndef create(db):\n    n = db.scalar(q) + STEP\n    return f'X-{n:06d}'\n"
+ },
+ {
+  "name": "enumerate(rows, start=1)",
+  "file": "app/b.py",
+  "source": "def load(rows):\n    return [f'INV{i:05d}' for i, r in enumerate(rows, start=1)]\n"
+ },
+ {
+  "name": "enumerate(rows, 1) for loop",
+  "file": "app/b.py",
+  "source": "def load(rows):\n    for i, r in enumerate(rows, 1):\n        r.number = f'INV{i:05d}'\n"
+ },
+ {
+  "name": "range(1, n)",
+  "file": "app/b.py",
+  "source": "def load(n):\n    return [f'S-{i:04d}' for i in range(1, n)]\n"
+ },
+ {
+  "name": "itertools.count",
+  "file": "app/b.py",
+  "source": "from itertools import count\nC = count(1)\ndef load():\n    return f'CUST{next(C):05d}'\n"
+ },
+ {
+  "name": "len(list)+1 zfill keyword",
+  "file": "app/b.py",
+  "source": "def load(xs):\n    return 'X' + str(len(xs) + 1).rjust(6, '0')\n"
+ },
+ {
+  "name": ".format('{:06d}')",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return 'X-{:06d}'.format(db.scalar(q) + 1)\n"
+ },
+ {
+  "name": "format(n, '06d')",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return 'X-' + format(db.scalar(q) + 1, '06d')\n"
+ },
+ {
+  "name": "f'{n:0>6}'",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q) + 1\n    return f'X-{n:0>6}'\n"
+ },
+ {
+  "name": "f'{n:06}'",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q) + 1\n    return f'X-{n:06}'\n"
+ },
+ {
+  "name": "f'{n:0{width}d}'",
+  "file": "app/b.py",
+  "source": "def create(db, width):\n    n = db.scalar(q) + 1\n    return f'X-{n:0{width}d}'\n"
+ },
+ {
+  "name": "f'{n:0{WIDTH}d}' numbering-like",
+  "file": "app/b.py",
+  "source": "def create(db, s):\n    s.current += 1\n    return f'{s.prefix}{s.current:0{s.width}d}'\n"
+ },
+ {
+  "name": "zfill(WIDTH)",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q) + 1\n    return 'X-' + str(n).zfill(WIDTH)\n"
+ },
+ {
+  "name": "2-digit pad with counter",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q) + 1\n    return f'X-2026-{n:02d}'\n"
+ },
+ {
+  "name": "slicing without padding",
+  "file": "app/b.py",
+  "source": "def create(db):\n    last = db.scalar(q)\n    return last[:4] + str(int(last[4:]) + 1)\n"
+ },
+ {
+  "name": "slicing, base + offset big: 1000000+n",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(q)\n    return 'X-' + str(1000001 + n)[1:]\n"
+ },
+ {
+  "name": "uuid hex code",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return Row(number=f'WF-{uuid4().hex[:8].upper()}')\n"
+ },
+ {
+  "name": "secrets code",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return Row(order_number='SO-' + ''.join(secrets.choice(D) for _ in range(6)))\n"
+ },
+ {
+  "name": "randint",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return Row(order_number=f'{random.randint(0,999999):06d}')\n"
+ },
+ {
+  "name": "clock",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return Row(return_number=f'RET-{datetime.now():%Y%m%d-%H%M%S-%f}')\n"
+ },
+ {
+  "name": "nextval text",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return 'X-%s' % db.scalar(text(\"SELECT nextval('invoice_no_seq')\"))\n"
+ },
+ {
+  "name": "nextval padded in Python",
+  "file": "app/b.py",
+  "source": "def create(db):\n    n = db.scalar(text(\"SELECT nextval('invoice_no_seq')\"))\n    return f'X-{n:06d}'\n"
+ },
+ {
+  "name": "Sequence() column default",
+  "file": "app/models.py",
+  "source": "S = Sequence('ticket_no')\nclass T(Base):\n    __tablename__ = 'tickets'\n    number = Column(Integer, S, server_default=S.next_value())\n"
+ },
+ {
+  "name": "Identity() number column",
+  "file": "app/models.py",
+  "source": "class T(Base):\n    __tablename__ = 'tickets'\n    number = Column(Integer, Identity(start=1))\n"
+ },
+ {
+  "name": "func.nextval",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return db.scalar(select(func.nextval('ticket_no')))\n"
+ },
+ {
+  "name": "trigger in Python DDL",
+  "file": "app/b.py",
+  "source": "DDL='''CREATE FUNCTION set_no() RETURNS trigger AS $$ BEGIN NEW.number := (SELECT max(number)+1 FROM t); RETURN NEW; END $$'''\n"
+ },
+ {
+  "name": "trigger in a migration",
+  "file": "alembic/versions/1.py",
+  "source": "def upgrade():\n    op.execute(\"CREATE TRIGGER t BEFORE INSERT ON inv EXECUTE FUNCTION set_no()\")\n"
+ },
+ {
+  "name": "nextval in a .sql file",
+  "file": "scripts/x.sql",
+  "source": "INSERT INTO j SELECT 'BF-'||lpad(nextval('s')::text,6,'0');\n"
+ },
+ {
+  "name": "script count+1 in scripts/",
+  "file": "scripts/load.py",
+  "source": "def load(db):\n    n = db.scalar(q)\n    return f'EMP-{n + 1:05d}'\n"
+ },
+ {
+  "name": "script at root tools/",
+  "file": "tools/load.py",
+  "source": "def load(db):\n    n = db.scalar(q)\n    return f'EMP-{n + 1:05d}'\n"
+ },
+ {
+  "name": "JS padStart in static/",
+  "file": "static/js/a.js",
+  "source": "n.value = 'X-' + String(count + 1).padStart(6, '0');\n"
+ },
+ {
+  "name": "JS in a template",
+  "file": "templates/a.html",
+  "source": "<script>n.value='X-'+String({{ count }}+1).padStart(6,'0')</script>\n"
+ },
+ {
+  "name": "Jinja format in template",
+  "file": "templates/a.html",
+  "source": "<input name=\"number\" value=\"X-{{ '%06d' % (count + 1) }}\">\n"
+ },
+ {
+  "name": "TS in frontend/",
+  "file": "frontend/a.ts",
+  "source": "export const next=(n:number)=>`X-${String(n+1).padStart(6,'0')}`\n"
+ },
+ {
+  "name": "UPDATE counters SET v=v+1 RETURNING",
+  "file": "app/b.py",
+  "source": "def create(db):\n    return db.scalar(text('UPDATE counters SET v = v + 1 RETURNING v'))\n"
+ },
+ {
+  "name": "counter in a setting",
+  "file": "app/b.py",
+  "source": "def create(db, s):\n    s.next_invoice = s.next_invoice + 1\n    return Row(invoice_number=f'{s.prefix}{s.next_invoice}')\n"
+ },
+ {
+  "name": "redis incr",
+  "file": "app/b.py",
+  "source": "def create(r):\n    return f'X-{r.incr(\"inv\"):06d}'\n"
+ },
+ {
+  "name": "lambda default at module level",
+  "file": "app/b.py",
+  "source": "make = lambda n: f'X-{n + 1:06d}'\n"
+ },
+ {
+  "name": "class attr / nested function",
+  "file": "app/b.py",
+  "source": "def outer(db):\n    def inner():\n        n = db.scalar(q) + 1\n        return f'X-{n:06d}'\n    return inner()\n"
+ },
+ {
+  "name": "pad in one function, add in other",
+  "file": "app/b.py",
+  "source": "def fmt(n):\n    return f'X-{n:06d}'\ndef create(db):\n    return fmt(db.scalar(q) + 1)\n"
+ },
+ {
+  "name": "attribute kept: self.n += 1 elsewhere",
+  "file": "app/b.py",
+  "source": "class I:\n    def step(self):\n        self.n += 1\n    def code(self):\n        return f'CUST{self.n:05d}'\n"
+ },
+ {
+  "name": "unparsable file",
+  "file": "app/b.py",
+  "source": "def create(db:\n    return f'X-{n + 1:06d}'\n"
+ },
+ {
+  "name": "max over codes in Python",
+  "file": "app/b.py",
+  "source": "def create(db):\n    top = max(int(c[3:]) for c in codes)\n    return f'X-{top + 1:06d}'\n"
+ }
+]

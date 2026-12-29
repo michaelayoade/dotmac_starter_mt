@@ -1,4 +1,4 @@
-"""Hosted PostgreSQL acceptance for `dotmac-access-admin` (Wave 0 lane D).
+"""Hosted PostgreSQL acceptance for `dotmac-staff-workspace` (Wave 0 lane D).
 
 Real migrated database, real `app.main` composition, RLS on. Authored for the
 hosted CI job; it is not run on a workstation.
@@ -6,6 +6,7 @@ hosted CI job; it is not run on a workstation.
 
 from __future__ import annotations
 
+import re
 from uuid import UUID
 
 import pytest
@@ -22,8 +23,15 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from tests.conftest import client_for, provision_and_login, provision_owner
+from tests.own_code_stand_in import stand_in
 
 BASE = "/access-admin"
+
+
+@pytest.fixture(autouse=True)
+def _own_code_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of rights and records, not of the person's own code."""
+    stand_in(monkeypatch)
 
 
 def _h(token: str) -> dict[str, str]:
@@ -233,11 +241,11 @@ def test_a_role_cannot_reference_an_undeclared_permission(
     ok = c.post(
         f"{BASE}/roles/composition-check",
         headers=_h(admin),
-        json={"permission_codes": ["access_admin.users.read", "rbac.audit.read"]},
+        json={"permission_codes": ["access_admin.users.read", "audit_history.read"]},
     )
     assert ok.status_code == 200
     assert ok.json() == {
-        "permission_codes": ["access_admin.users.read", "rbac.audit.read"],
+        "permission_codes": ["access_admin.users.read", "audit_history.read"],
         "persisted": False,
     }
 
@@ -258,7 +266,9 @@ def test_code_roles_are_read_only_and_their_slugs_cannot_be_taken(
     )
     assert taken.status_code == 409
     rename = c.patch(
-        f"{BASE}/roles/{admin_role['id']}", headers=_h(admin), json={"name": "X"}
+        f"{BASE}/roles/{admin_role['id']}",
+        headers={**_h(admin), "If-Match": admin_role["etag"]},
+        json={"name": "X"},
     )
     assert rename.status_code == 409
 
@@ -469,12 +479,19 @@ def test_every_route_requires_its_permission(
     assert unauthenticated.status_code == 401
 
 
+def hidden_fields(page: str) -> dict[str, str]:
+    """What a shared list form carries unseen: the version and the one-time key."""
+    return dict(
+        re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', page)
+    )
+
+
 def test_web_surface_needs_login_csrf_and_permission(
     app_client: TestClient, admin_session: Session, tenant_a
 ) -> None:
     from dotmac_kernel.middleware.csrf import CSRF_HEADER
 
-    from tests.test_admin_portal_e2e import web_login
+    from tests.test_admin_portal_e2e import session_without_admission, web_login
 
     admin_email = "web-admin@tenant-a.example.com"
     provision_owner(admin_session, tenant_a, admin_email)
@@ -487,24 +504,27 @@ def test_web_surface_needs_login_csrf_and_permission(
     csrf = web_login(admin, admin_email)
     listing = admin.get("/admin/access")
     assert listing.status_code == 200 and admin_email in listing.text
+    new_user = "/admin/lists/access_admin.users/form/new_user"
     form = {
-        "email": "web.new@tenant-a.example.com",
-        "first_name": "W",
-        "last_name": "N",
+        **hidden_fields(admin.get(new_user).text),
+        "address": "web.new@tenant-a.example.com",
+        "given_name": "W",
+        "family_name": "N",
+        "own_code": "1",
     }
 
     # Unsafe POST without the CSRF proof is refused before the handler runs.
-    refused = admin.post("/admin/access", data=form, follow_redirects=False)
+    refused = admin.post(new_user, data=form, follow_redirects=False)
     assert refused.status_code == 403
     admin_session.rollback()
     missing = admin_session.execute(
         text("SELECT count(*) FROM parties WHERE email = :e"),
-        {"e": form["email"]},
+        {"e": form["address"]},
     ).scalar_one()
     assert missing == 0
 
     created = admin.post(
-        "/admin/access", data=form, headers={CSRF_HEADER: csrf}, follow_redirects=False
+        new_user, data=form, headers={CSRF_HEADER: csrf}, follow_redirects=False
     )
     assert created.status_code == 303, created.text
     assert "/admin/access/" in created.headers["location"]
@@ -515,11 +535,12 @@ def test_web_surface_needs_login_csrf_and_permission(
     viewer_email = "web-viewer@tenant-a.example.com"
     provision_owner(admin_session, tenant_a, viewer_email, role_slug="viewer")
     viewer = client_for(TestClient(app_client.app), tenant_a.slug)
-    viewer_csrf = web_login(viewer, viewer_email, landing="/admin")
+    viewer_csrf = session_without_admission(viewer, viewer_email)
     assert viewer.get("/admin/access").status_code == 403
+    assert viewer.get(new_user).status_code == 403
     denied = viewer.post(
-        "/admin/access",
-        data={**form, "email": "web.second@tenant-a.example.com"},
+        new_user,
+        data={**form, "address": "web.second@tenant-a.example.com"},
         headers={CSRF_HEADER: viewer_csrf},
         follow_redirects=False,
     )
@@ -529,7 +550,7 @@ def test_web_surface_needs_login_csrf_and_permission(
 def test_leaver_revoke_rolls_back_completely_when_an_audit_write_fails(
     app_client: TestClient, admin_session: Session, tenant_a, monkeypatch
 ) -> None:
-    from dotmac_access_admin import service as access_service
+    from dotmac_staff_workspace.access import service as access_service
 
     c = client_for(app_client, tenant_a.slug)
     admin = provision_and_login(
@@ -600,3 +621,23 @@ def test_you_cannot_grant_a_role_to_yourself(
     )
     assert refused.status_code == 409
     assert "access_admin.grant.add" not in _actions(admin_session, tenant_a, me)
+
+
+def test_a_rename_from_an_outdated_read_is_refused(
+    app_client: TestClient, admin_session: Session, tenant_a
+) -> None:
+    c = client_for(app_client, tenant_a.slug)
+    admin = provision_and_login(
+        admin_session, tenant_a, c, "admin@tenant-a.example.com"
+    )
+    made = c.post(
+        f"{BASE}/roles", headers=_h(admin), json={"slug": "crew", "name": "Crew"}
+    ).json()
+    roles = c.get(f"{BASE}/roles", headers=_h(admin)).json()
+    older = next(r for r in roles if r["slug"] == "crew")["etag"]
+    url = f"{BASE}/roles/{made['id']}"
+    for name, expected in (("Night crew", 200), ("Day crew", 409)):
+        renamed = c.patch(
+            url, headers={**_h(admin), "If-Match": older}, json={"name": name}
+        )
+        assert renamed.status_code == expected, renamed.text

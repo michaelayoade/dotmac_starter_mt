@@ -1,0 +1,40 @@
+{
+  "note": "Made-up cases shaped after Sub's ticket comment tests (support.py TicketComments). No personal data.",
+  "cases": [
+    {
+      "name": "edit_notifies_only_new_mentions",
+      "source": "test_comment_edit_notifies_only_new_persisted_mentions",
+      "steps": [
+        {"edit": "first", "mentions": ["A"], "expect_told": ["A"]},
+        {"edit": "second", "mentions": ["A", "B"], "expect_told": ["B"]},
+        {"edit": "third", "mentions": ["A", "B"], "expect_told": []},
+        {"edit": "fourth", "mentions": ["B"], "expect_told": []},
+        {"edit": "fifth", "mentions": ["A", "B"], "expect_told": ["A"]}
+      ],
+      "expect_live_at_end": ["A", "B"]
+    },
+    {
+      "name": "unavailable_target_refused",
+      "source": "test_comment_rejects_unavailable_new_mention_target",
+      "mentions": ["GONE"],
+      "expect": "refused_and_nothing_stored"
+    },
+    {
+      "name": "customer_comment_takes_no_mentions",
+      "source": "test_comment_edit_rejects_mentions_on_customer_authored_comment",
+      "expect": "refused"
+    },
+    {
+      "name": "customer_files_exclude_internal",
+      "source": "test_customer_attachment_access_excludes_internal_comments / _description",
+      "comments": [
+        {"is_internal": false, "file": "public.png"},
+        {"is_internal": true, "file": "note.png"}
+      ],
+      "description_internal": true,
+      "ticket_file": "desc.png",
+      "expect_requester_sees": ["public.png"],
+      "expect_staff_sees": ["public.png", "note.png", "desc.png"]
+    }
+  ]
+}

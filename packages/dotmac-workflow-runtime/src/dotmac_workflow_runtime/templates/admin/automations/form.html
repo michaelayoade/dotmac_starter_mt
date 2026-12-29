@@ -1,0 +1,118 @@
+{# One rule. Context: rule, given, kinds, events, operators, periods, problem,
+   trial; with a kind chosen: fields, statuses, dates, actions, effects, rows. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/notice_banner.html" import notice_banner %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, textarea_field, select_field, checkbox_field, form_actions %}
+
+{% block admin_content %}
+{% call page_frame(rule.name if rule else "New rule", back_href=surface_url('list')) %}
+{% if problem %}<div role="alert">{{ notice_banner(title=problem) }}</div>{% endif %}
+{% if not item %}
+<form class="dmui-form" method="get" action="{{ surface_url('new') }}">
+  {{ select_field("record_kind", "Record", kinds, given.record_kind, required=true, blank_label="") }}
+  {{ form_actions("Choose", cancel_href=surface_url('list')) }}
+</form>
+{% else %}
+<form class="dmui-form" method="post" action="{{ surface_url('save', rule_id=rule.id) if rule else surface_url('create') }}">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="record_kind" value="{{ given.record_kind }}">
+  {% if rule %}<input type="hidden" name="version" value="{{ latest }}">{% endif %}
+  {{ text_field("name", "Name", given.name, required=true) }}
+  {{ select_field("event", "When", events, given.event) }}
+  {% if statuses %}{{ select_field("value_of_status", "Status reached", statuses, given.event_value, blank_label="") }}{% endif %}
+  {% if dates %}{{ select_field("value_of_date", "Date", dates, given.event_value, blank_label="") }}
+  {{ text_field("offset_days", "Days after the date (negative: before)", given.offset_days, kind="number") }}{% endif %}
+  {{ select_field("value_of_schedule", "Schedule", periods, given.event_value, blank_label="") }}
+  {{ text_field("at_time", "Time of day (HH:MM)", given.at_time) }}
+  {{ select_field("match", "Conditions", matches, match) }}
+  {% for row in rows %}
+  <fieldset class="dmui-field">
+    <legend class="dmui-field__label">Condition {{ loop.index }}</legend>
+    {{ select_field("field" ~ loop.index0, "Field", fields, row.field, blank_label="") }}
+    {{ select_field("op" ~ loop.index0, "Test", operators, row.op) }}
+    {{ text_field("value" ~ loop.index0, "Value", row.value) }}
+    {{ checkbox_field("was" ~ loop.index0, "Value before the change", checked=row.was) }}
+    {{ checkbox_field("negate" ~ loop.index0, "Not", checked=row.negate) }}
+    {{ text_field("group" ~ loop.index0, "Group", row.group, kind="number") }}
+  </fieldset>
+  {% endfor %}
+  {{ select_field("effect", "Then", actions, given.effect, required=true, blank_label="") }}
+  {% for effect in effects %}
+  <fieldset class="dmui-field">
+    <legend class="dmui-field__label">{{ effect.label }}</legend>
+    {% for field in effect.fields %}
+      {% set box = effect.code ~ ":" ~ field.name %}
+      {% set held = (given.values or {}).get(field.name, "") if given.effect == effect.code else "" %}
+      {% if field.kind == "person" %}{{ select_field(box, field.label, people, held, blank_label="") }}
+      {% elif field.kind == "tick" %}{{ checkbox_field(box, field.label, checked=held != "") }}
+      {% elif field.kind == "long" %}{{ textarea_field(box, field.label, held) }}
+      {% else %}{{ text_field(box, field.label, held) }}{% endif %}
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+  {{ text_field("position", "Order", given.position, kind="number") }}
+  {{ checkbox_field("stop_others", "Stop other rules", checked=given.stop_others) }}
+  {{ checkbox_field("once", "Once for each record", checked=given.once) }}
+  {% if past %}{{ select_field("past_event", "Past event", past, blank_label="") }}
+  <button type="submit" class="dmui-button" name="preview" value="1">Preview</button>{% endif %}
+  {% if preview %}
+  <section aria-live="polite">
+    <p class="dmui-record-note">{{ preview.title }}: {% if preview.acts %}{{ preview.would }}{% else %}{{ preview.why }}{% endif %}</p>
+  </section>
+  {% endif %}
+  {% if given.event in ("made", "changed", "status", "date") %}
+  {{ text_field("days", "Days to look back", days, kind="number") }}
+  <button type="submit" class="dmui-button" name="look_back" value="1">What it would have done</button>
+  {% endif %}
+  {% if back %}
+  <section aria-live="polite">
+    <p class="dmui-record-note">{{ back.would }}: {{ back.acted | length }} of {{ back.seen }} {{ "records" if given.event == "date" else "saves" }} in {{ back.days }} days.{% if back.cut %} Only the latest were read.{% endif %}</p>
+    <ul>{% for when, title in back.acted %}<li>{{ when | local_datetime }} {{ title }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {% if trial %}
+  <section aria-live="polite">
+    <p class="dmui-record-note">{{ trial.would }}: {{ trial.total }} records match now.</p>
+    <ul>{% for title in trial.titles %}<li>{{ title }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+  {{ form_actions("Save", cancel_href=surface_url('list'), secondary_submit={"name": "trial", "value": "1", "label": "Trial run"}) }}
+</form>
+{% if withheld %}
+{% call(row) data_table([{"key": "label", "label": "Action"}, {"key": "why", "label": "Why"}], withheld, label="Not for rules", empty_title="None") %}
+  {% call data_cell() %}{{ row.label }}{% endcall %}
+  {% call data_cell() %}{{ row.why }}{% endcall %}
+{% endcall %}
+{% endif %}
+{% if rule and not rule.set_code %}
+<form method="post" action="{{ surface_url('put_away', rule_id=rule.id) }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="back" value="{{ '1' if rule.archived_at else '' }}">
+  <button type="submit" class="dmui-button">{{ "Bring back" if rule.archived_at else "Put away" }}</button>
+</form>
+{% endif %}
+{% if rule %}
+{% if may_do and not rule.archived_at %}{{ notice_banner(title="This rule will act with your rights", message="It will be able to: " ~ may_do ~ " (" ~ item.model.__kind__.name ~ ")") }}{% endif %}
+{% if not rule.archived_at %}
+<form method="post" action="{{ surface_url('publish', rule_id=rule.id) }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="version" value="{{ latest }}">
+  <button type="submit" class="dmui-button">Publish</button>
+</form>
+{% if rule.published_version %}
+<form method="post" action="{{ surface_url('switch', rule_id=rule.id) }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="on" value="{{ '' if rule.enabled else '1' }}">
+  <button type="submit" class="dmui-button">{{ "Switch off" if rule.enabled else "Switch on" }}</button>
+</form>
+{% endif %}
+{% endif %}
+{% set columns = [{"key": "version", "label": "Version"}, {"key": "saved", "label": "Saved"}, {"key": "published", "label": "Published"}] %}
+{% call(row) data_table(columns, versions, label="Versions", empty_title="No versions") %}
+  {% call data_cell() %}{{ row.version }}{% endcall %}
+  {% call data_cell() %}{{ row.saved_by }} {{ row.saved_at | local_datetime }}{% endcall %}
+  {% call data_cell() %}{% if row.published_at %}{{ row.published_by }} {{ row.published_at | local_datetime }}{% endif %}{% endcall %}
+{% endcall %}
+{% endif %}
+{% endif %}
+{% endcall %}
+{% endblock %}

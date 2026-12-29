@@ -82,8 +82,12 @@ def _verify_legacy_pbkdf2(password: str, password_hash: str) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
-def issue_access_token(party_id: UUID, tenant_id: UUID) -> tuple[str, datetime]:
-    expires_at = datetime.now(UTC) + timedelta(seconds=settings.jwt_ttl_seconds)
+def issue_access_token(
+    party_id: UUID, tenant_id: UUID, *, expires_at: datetime | None = None
+) -> tuple[str, datetime]:
+    """`expires_at`: the session's fixed end; default the deployment's lifetime."""
+    if expires_at is None:
+        expires_at = datetime.now(UTC) + timedelta(seconds=settings.jwt_ttl_seconds)
     payload = {
         "sub": str(party_id),
         "tenant_id": str(tenant_id),

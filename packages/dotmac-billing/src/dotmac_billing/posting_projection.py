@@ -25,10 +25,39 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID
 
-from dotmac_billing import posting_catalogue as cat
+from dotmac_posting_contracts import (
+    ASSET_SALE,
+    CASH,
+    CATEGORY,
+    CUSTOMER_CREDIT,
+    DESTINATION,
+    GL_TARGET_CLASS,
+    ISSUE_DATE_KEY,
+    LANE,
+    NO_REVENUE_CLASS,
+    NON_CASH_CREDIT_COST,
+    OPENING_CLEARING,
+    OPENING_VARIANCE_SUSPENSE,
+    OPENING_VARIANCE_TARGET,
+    OUTPUT_TAX_SETTLED,
+    OUTPUT_TAX_UNSETTLED,
+    PASSED_ON,
+    PREPAID_FUNDING,
+    PROVIDER_LOSS,
+    RECEIVABLE,
+    REVENUE,
+    REVENUE_CLASS,
+    SALES_DISCOUNT,
+    SOURCE,
+    TAX_CODE_ID,
+    TO_BE_PAID_BACK,
+    UNKEYED_REASON,
+    WITHHOLDING_RECEIVABLE,
+)
+
 from dotmac_billing import posting_vat as vat
 from dotmac_billing.posting_contract import (
     NO_POSTING,
@@ -37,6 +66,7 @@ from dotmac_billing.posting_contract import (
     ConsequenceLine,
     SourceIdentity,
 )
+from dotmac_billing.tax_back import _spread
 
 UNPROJECTED = "unprojected"  # a predecessor fact that has no consequence
 
@@ -113,6 +143,8 @@ class FactView:
     non_cash: tuple[NonCashView, ...] = ()
     variance: VarianceView | None = None
     late: LateItemView | None = None
+    #: ``PayBackLine``: the fact is a step of paying credit back.
+    pay_back: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +160,12 @@ class DocPlan:
     revenue: tuple[tuple[str | None, Decimal, Decimal], ...]
     #: tax per key, with the treatment code that names it when the key is a tax code id
     taxes: dict[vat.TaxKey, tuple[Decimal, str | None]]
+    #: A credit note on one line, and that line's revenue class.
+    credits_line: bool = False
+    credited_class: str | None = None
+    #: What each class of the credited invoice still carried when this note was
+    #: made; empty: the invoice's own net amounts.
+    carried: tuple[tuple[str | None, Decimal], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +206,15 @@ class ProjectionSource(Protocol):
         settling: Decimal = Decimal(0),
     ) -> VatState: ...
 
+    def passed_on(self, settlement_id: UUID) -> bool:
+        """The payment is a part passed on from another account's payment."""
+        ...
+
     def cash_key(self, settlement_id: UUID | None) -> tuple[str, str]: ...
+
+    def source_of(self, settlement_id: UUID) -> str:
+        """Who the payment came through."""
+        ...
 
     def predecessor(self, fact_id: UUID) -> Predecessor: ...
 
@@ -205,7 +251,7 @@ class _Bag:
     ) -> None:
         value = amount if isinstance(amount, int) else minor(amount, self.minor_units)
         # A placeholder line carries its reason as the memo too (visible to Finance).
-        memo = next((v for n, v in keys if n == cat.UNKEYED_REASON), None)
+        memo = next((v for n, v in keys if n == UNKEYED_REASON), None)
         self._sum[(role, tuple(sorted(keys)), memo)] += value
 
     def lines(self) -> tuple[ConsequenceLine, ...]:
@@ -235,11 +281,11 @@ def _lane(bag: _Bag, effects: tuple[tuple[str, Decimal], ...]) -> None:
         if delta == 0:
             continue
         if lane == "receivable":
-            bag.add(cat.RECEIVABLE, (), delta)
+            bag.add(RECEIVABLE, (), delta)
         elif lane == "available_credit":
-            bag.add(cat.CUSTOMER_CREDIT, (), -delta)
+            bag.add(CUSTOMER_CREDIT, (), -delta)
         elif lane == "prepaid_funding":
-            bag.add(cat.PREPAID_FUNDING, (), -delta)
+            bag.add(PREPAID_FUNDING, (), -delta)
         else:
             raise ProjectionRefused("posting_unknown_lane")
 
@@ -249,11 +295,11 @@ def _tax_lines(bag: _Bag, doc: vat.DocVat, moves: tuple[vat.Move, ...]) -> None:
     if not issued:
         raise ProjectionRefused("posting_issue_date_missing")
     for move in moves:
-        keys = ((move.key.name, move.key.value), (cat.ISSUE_DATE_KEY, issued))
+        keys = ((move.key.name, move.key.value), (ISSUE_DATE_KEY, issued))
         if move.deferral_delta:
-            bag.add(cat.OUTPUT_TAX_UNSETTLED, keys, -move.deferral_delta)
+            bag.add(OUTPUT_TAX_UNSETTLED, keys, -move.deferral_delta)
         if move.current_delta:
-            bag.add(cat.OUTPUT_TAX_SETTLED, keys, -move.current_delta)
+            bag.add(OUTPUT_TAX_SETTLED, keys, -move.current_delta)
 
 
 def _finish(bag: _Bag, proj: Projection, *, disposition: str = POST) -> Projection:
@@ -282,8 +328,8 @@ def _guard(call: Callable[[], tuple[vat.Move, ...]]) -> tuple[vat.Move, ...]:
 def _revenue_key(cls: str | None) -> tuple[str, str]:
     """The revenue key: the class, or (no class) the placeholder under its own name."""
     if cls is None:
-        return (cat.UNKEYED_REASON, cat.NO_REVENUE_CLASS)
-    return (cat.REVENUE_CLASS, cls)
+        return (UNKEYED_REASON, NO_REVENUE_CLASS)
+    return (REVENUE_CLASS, cls)
 
 
 def _invoice(view: FactView, src: ProjectionSource) -> Projection:
@@ -297,10 +343,13 @@ def _invoice(view: FactView, src: ProjectionSource) -> Projection:
     proj = Projection(POST)
     _lane(bag, view.effects)
     for cls, net, discount in plan.revenue:
+        if cls == ASSET_SALE:  # one account, the discount already off
+            bag.add(ASSET_SALE, (), -net)
+            continue
         keys = (_revenue_key(cls),)
-        bag.add(cat.REVENUE, keys, -(net + discount))
+        bag.add(REVENUE, keys, -(net + discount))
         if discount:
-            bag.add(cat.SALES_DISCOUNT, keys, discount)
+            bag.add(SALES_DISCOUNT, keys, discount)
     if (
         sum((t for t, _ in plan.taxes.values()), Decimal(0))
         + sum((n for _, n, _d in plan.revenue), Decimal(0))
@@ -336,6 +385,26 @@ def _invoice(view: FactView, src: ProjectionSource) -> Projection:
     return _finish(bag, proj)
 
 
+def carried_before(
+    held: dict[str | None, Decimal],
+    happened: list[tuple[str, bool, Decimal, set[str | None]]],
+    minor_units: int,
+) -> dict[str | None, Decimal]:
+    """What each class still carries after ``happened``, in its order: (credit
+    note, taken back by a void, its amount without tax, the named line's class).
+    A void gives back exactly what its note took."""
+    taken: dict[str, dict[str | None, Decimal]] = {}
+    for note, voided, pre_tax, first in happened:
+        if voided:
+            for cls, part in taken.pop(note, {}).items():
+                held[cls] += part
+            continue
+        taken[note] = _spread(pre_tax, held, first, minor_units)
+        for cls, part in taken[note].items():
+            held[cls] -= part
+    return held
+
+
 def _credit_note(view: FactView, src: ProjectionSource) -> Projection:
     if view.document_id is None:
         raise ProjectionRefused("posting_document_unresolved")
@@ -353,18 +422,26 @@ def _credit_note(view: FactView, src: ProjectionSource) -> Projection:
     proj.movements += [(plan.credits_document_id, m) for m in state.opened]
     _lane(bag, view.effects)
     pre_tax = plan.total - sum((t for t, _ in plan.taxes.values()), Decimal(0))
+    # the named line's class first, never more than it still carries, the rest
+    # over the others: the rule the VAT of a credit note follows
+    held = dict(plan.carried or ((c, net) for c, net, _ in original.revenue))
+    first = {plan.credited_class} if plan.credits_line else set()
+    parts = _spread(pre_tax, held, first, view.minor_units)
+    if parts and (rest := pre_tax - sum(parts.values(), Decimal(0))):
+        parts[max(held, key=lambda cls: held[cls])] += rest
     weights = {
-        vat.TaxKey(*_revenue_key(cls)): net + disc
-        for cls, net, disc in original.revenue
-        if net + disc > 0
+        vat.TaxKey(*_revenue_key(cls)): part for cls, part in parts.items() if part
     }
     if pre_tax and not weights:
         # The credited document carries no revenue class (an imported open item:
         # its revenue was booked by the source ledger). State that structurally.
-        weights = {vat.TaxKey(*_revenue_key(None)): Decimal(1)}
+        weights = {vat.TaxKey(*_revenue_key(None)): pre_tax}
     if pre_tax:
-        for key, part in vat.apportion(pre_tax, weights, view.minor_units).items():
-            bag.add(cat.REVENUE, ((key.name, key.value),), part)
+        for key, part in weights.items():
+            if (key.name, key.value) == (REVENUE_CLASS, ASSET_SALE):
+                bag.add(ASSET_SALE, (), part)
+            else:
+                bag.add(REVENUE, ((key.name, key.value),), part)
     taxes: dict[vat.TaxKey, Decimal] = defaultdict(Decimal)
     unpositioned: dict[vat.TaxKey, Decimal] = defaultdict(Decimal)
     doc = state.doc
@@ -400,8 +477,8 @@ def _credit_note(view: FactView, src: ProjectionSource) -> Projection:
         proj.movements += [(plan.credits_document_id, m) for m in moves]
     issued = str(original.issued_on)
     for key, tax in sorted(unpositioned.items()):
-        keys = ((key.name, key.value), (cat.ISSUE_DATE_KEY, issued))
-        bag.add(cat.OUTPUT_TAX_SETTLED, keys, tax)
+        keys = ((key.name, key.value), (ISSUE_DATE_KEY, issued))
+        bag.add(OUTPUT_TAX_SETTLED, keys, tax)
     return _finish(bag, proj)
 
 
@@ -414,7 +491,7 @@ def _cash(
     net = bag.balance()
     if net != 0:
         name, value = override or src.cash_key(settlement_id)
-        bag.add(cat.CASH, ((name, value),), -net)
+        bag.add(CASH, ((name, value),), -net)
 
 
 def _settlement_cash(view: FactView, src: ProjectionSource) -> Projection:
@@ -427,7 +504,43 @@ def _settlement_cash(view: FactView, src: ProjectionSource) -> Projection:
         )
     if settlement is None:
         raise ProjectionRefused("settlement_unresolved")
-    _cash(bag, src, settlement)
+    if view.pay_back is not None:
+        # asked back and not sent yet: owed to the customer, no cash has moved
+        bag.add(TO_BE_PAID_BACK, (), -bag.balance())
+    elif src.passed_on(settlement):
+        bag.add(PASSED_ON, (), -bag.balance())  # no cash: it came in once
+    else:
+        _cash(bag, src, settlement)
+    return _finish(bag, Projection(POST))
+
+
+def _passed_on(view: FactView, src: ProjectionSource) -> Projection:
+    """The payer's side of a part: out of their credit, to the in-between role."""
+    bag = _Bag(view.minor_units)
+    _lane(bag, view.effects)
+    bag.add(PASSED_ON, (), -bag.balance())
+    return _finish(bag, Projection(POST))
+
+
+def _paid_back(view: FactView, src: ProjectionSource) -> Projection:
+    line = view.pay_back
+    if line is None:
+        raise ProjectionRefused("settlement_unresolved")
+    bag = _Bag(view.minor_units)
+    amount = minor(line.amount, view.minor_units)
+    if line.what in ("owed", "loss"):
+        # taken although it was paid back already: out of where it came in,
+        # as the customer's debt or our own cost. No VAT.
+        if line.what == "loss":
+            source = src.source_of(line.settlement_id)
+            bag.add(PROVIDER_LOSS, ((SOURCE, source),), amount)
+        else:
+            bag.add(TO_BE_PAID_BACK, (), amount)
+        _cash(bag, src, line.settlement_id)
+        return _finish(bag, Projection(POST))
+    bag.add(TO_BE_PAID_BACK, (), amount)
+    # the bank account that really paid, not the one the money came in on
+    bag.add(CASH, ((DESTINATION, line.cash_ref),), -amount)
     return _finish(bag, Projection(POST))
 
 
@@ -580,7 +693,7 @@ def _withholding(view: FactView, src: ProjectionSource) -> Projection:
     bag = _Bag(view.minor_units)
     proj = Projection(POST)
     _lane(bag, view.effects)
-    bag.add(cat.WITHHOLDING_RECEIVABLE, ((cat.TAX_CODE_ID, code),), wht.delta)
+    bag.add(WITHHOLDING_RECEIVABLE, ((TAX_CODE_ID, code),), wht.delta)
     _shares(
         bag,
         proj,
@@ -607,10 +720,10 @@ def _non_cash(view: FactView, src: ProjectionSource) -> Projection:
     _lane(bag, view.effects)
     rows: list[AllocRow] = []
     for effect in view.non_cash:
-        bag.add(cat.CUSTOMER_CREDIT, (), -effect.delta)
+        bag.add(CUSTOMER_CREDIT, (), -effect.delta)
         if effect.kind in ("grant", "unused_reduction"):
             category = src.non_cash_category(effect.grant_id)
-            bag.add(cat.NON_CASH_CREDIT_COST, ((cat.CATEGORY, category),), effect.delta)
+            bag.add(NON_CASH_CREDIT_COST, ((CATEGORY, category),), effect.delta)
         elif effect.kind == "application":
             rows.append(
                 AllocRow(
@@ -650,8 +763,8 @@ def _opening_import(view: FactView, src: ProjectionSource) -> Projection:
     for lane, delta in view.effects:
         if delta:
             bag.add(
-                cat.OPENING_CLEARING,
-                ((cat.LANE, lane),),
+                OPENING_CLEARING,
+                ((LANE, lane),),
                 -_lane_amount(lane, delta, bag.minor_units),
             )
     return _finish(bag, Projection(OPENING), disposition=OPENING)
@@ -664,7 +777,7 @@ def _lane_amount(lane: str, delta: Decimal, minor_units: int) -> int:
 def _opening_refund(view: FactView, src: ProjectionSource) -> Projection:
     bag = _Bag(view.minor_units)
     _lane(bag, view.effects)
-    _cash(bag, src, None, (cat.SOURCE, "opening_refund"))
+    _cash(bag, src, None, (SOURCE, "opening_refund"))
     return _finish(bag, Projection(POST))
 
 
@@ -678,9 +791,7 @@ def _late(view: FactView, src: ProjectionSource) -> Projection:
     bag = _Bag(view.minor_units)
     proj = Projection(POST)
     _lane(bag, view.effects)
-    bag.add(
-        cat.OPENING_CLEARING, ((cat.LANE, "late"),), -minor(amount, view.minor_units)
-    )
+    bag.add(OPENING_CLEARING, ((LANE, "late"),), -minor(amount, view.minor_units))
     if item.kind == "debit":
         state = src.vat_state(item.document_id, open_amount=amount)
         proj.new_positions += list(state.new_positions)
@@ -707,7 +818,7 @@ def _variance(view: FactView, src: ProjectionSource) -> Projection:
     if view.kind == "opening_variance_position_corrected":
         return Projection(NO_POSTING, "position_corrected_no_gl")
     bag = _Bag(view.minor_units)
-    lane_key = ((cat.LANE, v.lane),)
+    lane_key = ((LANE, v.lane),)
     if view.kind in ("opening_variance_recorded", "opening_variance_voided"):
         # Suspense is the negation of the lane line a later ``recognised`` emits
         # (receivable -V, credit and funding lanes +V), so record then recognise
@@ -718,8 +829,8 @@ def _variance(view: FactView, src: ProjectionSource) -> Projection:
         signed = orientation * (
             v.amount if view.kind == "opening_variance_recorded" else -v.amount
         )
-        bag.add(cat.OPENING_VARIANCE_SUSPENSE, lane_key, signed)
-        bag.add(cat.OPENING_CLEARING, lane_key, -signed)
+        bag.add(OPENING_VARIANCE_SUSPENSE, lane_key, signed)
+        bag.add(OPENING_CLEARING, lane_key, -signed)
         return _finish(bag, Projection(OPENING), disposition=OPENING)
     if not v.gl_target_class:
         raise ProjectionRefused("posting_variance_target_unresolved")
@@ -728,10 +839,10 @@ def _variance(view: FactView, src: ProjectionSource) -> Projection:
     # which account that is (clearing: the suspense account; carried: the lane's
     # control account). No engine substitution (R2 section R2c, option a).
     lane_amount = -v.amount if v.lane == "receivable" else v.amount
-    bag.add(cat.OPENING_VARIANCE_SUSPENSE, lane_key, lane_amount)
+    bag.add(OPENING_VARIANCE_SUSPENSE, lane_key, lane_amount)
     bag.add(
-        cat.OPENING_VARIANCE_TARGET,
-        ((cat.GL_TARGET_CLASS, v.gl_target_class),),
+        OPENING_VARIANCE_TARGET,
+        ((GL_TARGET_CLASS, v.gl_target_class),),
         -lane_amount,
     )
     return _finish(bag, Projection(POST))
@@ -748,6 +859,8 @@ DISPATCH: Final[MappingProxyType[tuple[int, str], Handler]] = MappingProxyType(
         (1, "deallocation"): _lane_and_shares,
         (1, "reallocation"): _lane_and_shares,
         (1, "refund"): _settlement_cash,
+        (1, "credit_paid_back"): _paid_back,
+        (1, "passed_on"): _passed_on,
         (1, "reversal"): _negation,
         (2, "withholding_accepted"): _withholding,
         (2, "withholding_reversed"): _withholding,

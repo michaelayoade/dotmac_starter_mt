@@ -2,6 +2,10 @@
 
 ## 0.1.0a4 — unreleased
 
+- Claims the published `messaging.receive.v1` schema.
+- The template list's handler could not be made, so no connector could be found while this one was installed (not tested).
+- The connector and the template list's handler are data classes again: the connector could send nothing, its transport and template cache being unset fields (not tested).
+
 Approved-template catalogue and attachment validation. Both gates run BEFORE
 the wire call, because both refusals are ones the connector already holds the
 facts to make and paying a provider round trip for them turns a content error

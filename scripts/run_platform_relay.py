@@ -29,6 +29,7 @@ import socket
 import sys
 import threading
 
+from dotmac_kernel.logging import setup_logging
 from dotmac_kernel.messaging.platform_worker import (
     LoggingPlatformTransport,
     run_forever,
@@ -38,6 +39,7 @@ from sqlalchemy.orm import sessionmaker
 
 
 def main() -> int:
+    setup_logging()
     dispatcher_url = os.getenv("PLATFORM_RELAY_DISPATCHER_DATABASE_URL")
     platform_url = os.getenv("PLATFORM_DATABASE_URL")
     if not dispatcher_url or not platform_url:

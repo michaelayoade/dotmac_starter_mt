@@ -30,6 +30,7 @@ from uuid import UUID
 from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
 from dotmac_kernel.delivery import DeliveryError
 from dotmac_kernel.delivery_requeue import requeue_dead_dispatch
+from dotmac_kernel.logging import setup_logging
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
@@ -38,6 +39,7 @@ EXIT_NOT_REQUEUED = 3
 
 
 def main(argv: list[str] | None = None) -> int:
+    setup_logging()
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--tenant-id", type=UUID, required=True)
     parser.add_argument("--dispatch-id", type=UUID, required=True)

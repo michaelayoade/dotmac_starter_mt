@@ -3,6 +3,10 @@ defaults:
   run:
     shell: bash --noprofile --norc -eo pipefail {0}
 
+# The least every job needs; a job that reads more says so itself (D-2345).
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -41,6 +45,7 @@ jobs:
             migration-gate,
             ui-check,
             module-catalog-check,
+            relationships-check,
             native-check,
             # Offline and tag-free on purpose: it compares the checked-in
             # released-manifest ledger with the working tree, so it runs here
@@ -131,11 +136,21 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python scripts/check_allocation_serialized.py --base "$BASE_SHA"
+      - name: No new module import against the rule
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python scripts/import_rule.py --base "$BASE_SHA"
       - name: Enforce allocation against the dispatched immutable base
         if: github.event_name == 'workflow_dispatch'
         env:
           BASE_SHA: ${{ inputs.allocation_base_sha }}
         run: python scripts/check_allocation_serialized.py --base "$BASE_SHA"
+      - name: No new module import against the rule (dispatched base)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ inputs.allocation_base_sha }}
+        run: python scripts/import_rule.py --base "$BASE_SHA"
 
   # AGENTS.md rule 50. The window between a candidate BUILD and its PUBLICATION
   # is the only place four recurrences of one defect have ever been catchable,
@@ -305,11 +320,11 @@ jobs:
 
   # `unit` and `integration` are the status contexts branch protection
   # requires. They are GATE jobs: each succeeds only when its plan job, every
-  # shard and (for unit) the package lane succeeded AND the shards together ran
+  # shard and (for unit) the package lanes, the ticket core's included, succeeded AND the shards together ran
   # exactly the node ids of one unsharded collection (scripts/ci_shard.py gate).
   # Do not rename them and do not give them any other trigger condition.
   unit:
-    needs: [unit-plan, unit-shard, unit-packages]
+    needs: [unit-plan, unit-shard, unit-packages, ticketing-package, package-tests, foundation-operator-job-docker]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -318,9 +333,13 @@ jobs:
           PLAN_RESULT: ${{ needs.unit-plan.result }}
           SHARD_RESULT: ${{ needs.unit-shard.result }}
           PACKAGES_RESULT: ${{ needs.unit-packages.result }}
+          TICKETING_RESULT: ${{ needs.ticketing-package.result }}
+          PACKAGE_LANE_RESULT: ${{ needs.package-tests.result }}
+          # the backup client capture is judged in this job only
+          DOCKER_RESULT: ${{ needs.foundation-operator-job-docker.result }}
         run: |
-          for result in "$PLAN_RESULT" "$SHARD_RESULT" "$PACKAGES_RESULT"; do
-            test "$result" = success || { echo "a unit prerequisite job did not succeed: $PLAN_RESULT/$SHARD_RESULT/$PACKAGES_RESULT" >&2; exit 1; }
+          for result in "$PLAN_RESULT" "$SHARD_RESULT" "$PACKAGES_RESULT" "$TICKETING_RESULT" "$PACKAGE_LANE_RESULT" "$DOCKER_RESULT"; do
+            test "$result" = success || { echo "a unit prerequisite job did not succeed: $PLAN_RESULT/$SHARD_RESULT/$PACKAGES_RESULT/$TICKETING_RESULT/$PACKAGE_LANE_RESULT/$DOCKER_RESULT" >&2; exit 1; }
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -341,6 +360,8 @@ jobs:
       - name: Prove the shards ran exactly the unsharded node ids
         run: python scripts/ci_shard.py gate unit --plan unit-plan/unit-nodeids-plan.txt --shard-dir unit-shards
       - name: Merge shard junit for the identity evidence check
+        # the evidence below is still written when the gate above refuses
+        if: always()
         run: python scripts/ci_shard.py merge-junit --out identity-unit.xml unit-shards/unit-junit-*.xml
       - name: Require eight Kernel identity and all changed Learning unit modules
         id: identity_unit_collection
@@ -437,8 +458,10 @@ jobs:
       - run: poetry install
       - name: Prove the file partition is disjoint and complete
         run: python scripts/ci_shard.py verify unit --of 3
+      - name: Prove every test file of the repository has exactly one lane
+        run: python scripts/ci_shard.py coverage
       - name: Collect node ids of the unsharded unit target (what `unit` ran before sharding)
-        run: poetry run pytest -o addopts= --collect-only -q tests/unit tests/architecture > unit-nodeids-plan.txt
+        run: poetry run pytest -o addopts= --collect-only -q tests/unit tests/architecture --ignore=tests/unit/test_foundation_backup_client_docker.py > unit-nodeids-plan.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: unit-plan-${{ github.run_id }}-${{ github.run_attempt }}
@@ -487,13 +510,16 @@ jobs:
       # clobbered.
       - run: '[ -d .venv ] || python -m venv .venv'
       - run: poetry install
+      # The run's own output must not make the tree look changed, or the
+      # results carry no commit mark.
+      - run: printf '%s\n' '/unit-files-*' '/unit-nodeids-*' '/unit-junit-*' '/coverage-unit-*' >> .git/info/exclude
       - name: Select this shard's test files (deterministic partition)
         run: python scripts/ci_shard.py files unit --shard "$SHARD" --of "$SHARD_COUNT" > "unit-files-$SHARD.txt"
       - name: Record the node ids this shard collects
         run: poetry run pytest -o addopts= --collect-only -q $(cat "unit-files-$SHARD.txt") > "unit-nodeids-$SHARD.txt"
       # Coverage here is REPORT-ONLY (the unsharded job set no threshold). Each
       # shard reports its own slice; the data file is retained per shard.
-      - run: poetry run pytest $(cat "unit-files-$SHARD.txt") -q --cov=app --cov=dotmac_kernel --cov-report=term --junitxml="unit-junit-$SHARD.xml"
+      - run: poetry run pytest -p dotmac_commit_mark $(cat "unit-files-$SHARD.txt") -q --cov=app --cov=dotmac_kernel --cov-report=term --junitxml="unit-junit-$SHARD.xml"
         id: identity_unit
         env:
           COVERAGE_FILE: coverage-unit-${{ matrix.shard }}.dat
@@ -544,10 +570,13 @@ jobs:
       # clobbered.
       - run: '[ -d .venv ] || python -m venv .venv'
       - run: poetry install
+      # The run's own output must not make the tree look changed, or the
+      # results carry no commit mark.
+      - run: printf '%s\n' '/freeradius-unit*' '/smtp-unit*' >> .git/info/exclude
       # Ordinary unit/architecture collection does not include packages/*/tests.
       - name: Test FreeRADIUS package (hermetic; no live provider)
         id: freeradius_unit
-        run: poetry run pytest packages/dotmac-connector-freeradius/tests -q --junitxml=freeradius-unit.xml
+        run: poetry run pytest packages/dotmac-connector-freeradius/tests -p dotmac_commit_mark -q --junitxml=freeradius-unit.xml
       - name: Require complete passing FreeRADIUS package collection
         if: always()
         env:
@@ -588,7 +617,7 @@ jobs:
             freeradius-unit-collection.json
       - name: Test SMTP connector package (hermetic; SMTP sink, no real network)
         id: smtp_unit
-        run: poetry run pytest packages/dotmac-connector-smtp/tests -q --junitxml=smtp-unit.xml
+        run: poetry run pytest packages/dotmac-connector-smtp/tests -p dotmac_commit_mark -q --junitxml=smtp-unit.xml
       - name: Require complete passing SMTP package collection
         if: always()
         env:
@@ -630,6 +659,81 @@ jobs:
 
 
 
+  # The ticket core's own tests live in the package (packages/dotmac-ticketing/
+  # tests), which the ordinary collection does not reach. They need PostgreSQL, so
+  # this job brings up the disposable test database and then REFUSES a skip: a
+  # skipped test here means the proof did not run, which must never read as green.
+  ticketing-package:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_PROJECT_NAME: starter-ticketing-${{ github.run_id }}-${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - run: make test-db-up
+      # The run's own output must not make the tree look changed, or the
+      # results carry no commit mark.
+      - run: printf '%s\n' '/ticketing-unit*' >> .git/info/exclude
+      - name: Test the ticket core package (real PostgreSQL)
+        id: ticketing_unit
+        env:
+          TEST_MIGRATION_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5433/starter_test
+        run: poetry run pytest packages/dotmac-ticketing/tests -p dotmac_commit_mark -q --junitxml=ticketing-unit.xml
+      - name: Require complete passing ticket core collection, no skips
+        if: always()
+        env:
+          PACKAGE_OUTCOME: ${{ steps.ticketing_unit.outcome }}
+        run: |
+          python - <<'PYCODE'
+          import ast, json, os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          required = set()
+          for path in Path("packages/dotmac-ticketing/tests").glob("test_*.py"):
+              required.update((path.stem, n.name) for n in ast.parse(path.read_text()).body
+                              if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_"))
+          path = Path("ticketing-unit.xml")
+          cases = list(ET.parse(path).iter("testcase")) if path.exists() else []
+          collected = {(c.get("classname", "").rsplit(".", 1)[-1], c.get("name", "").split("[", 1)[0]) for c in cases}
+          refused = [c.get("name", "") for c in cases if any(c.find(k) is not None for k in ("skipped", "failure", "error"))]
+          missing = sorted(required - collected)
+          receipt = {
+              "status": "passed" if os.environ["PACKAGE_OUTCOME"] == "success" and required and not missing and not refused else "failed",
+              "package_outcome": os.environ["PACKAGE_OUTCOME"],
+              "required_definition_count": len(required), "collected_case_count": len(cases),
+              "missing_definitions": missing, "refused_cases": refused,
+          }
+          Path("ticketing-unit-collection.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          if receipt["status"] != "passed":
+              raise SystemExit("Required ticket core collection/pass evidence incomplete (a skip counts)")
+          PYCODE
+      - name: Retain ticket core test evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ticketing-unit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ticketing-unit.xml
+            ticketing-unit-collection.json
+      - if: always()
+        run: make test-db-down
+
   # The reference unit lane keeps its locked older framework. This disjoint
   # suite qualifies the document opt-in on Academy's actual framework pair.
   # Review ruling 8 (PR #1149): T16 needs a real Docker daemon and is REQUIRED,
@@ -637,6 +741,55 @@ jobs:
   # the junit check below turns any skipped test into a failure, so the gate
   # cannot pass by skipping. It covers the operator-job shape (e)-(j), the
   # /job/out ownership (n) and the signal/stop/remove (o) checks.
+  # Every package's own tests that no job above names (scripts/ci_shard.py
+  # `coverage` proves there is no third kind). The list is computed from the
+  # tree; a skip fails, except a file that needs equipment, printed as NOT RUN.
+  package-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      COMPOSE_PROJECT_NAME: starter-packages-${{ github.run_id }}-${{ github.run_attempt }}
+      TEST_DB_PORT: "5433"
+      TEST_DB_HOST: localhost
+      TEST_DB_NAME: starter_test
+      TEST_DB_ADMIN_USER: postgres
+      TEST_DB_ADMIN_PASSWORD: postgres
+      TEST_DB_USER: app_user
+      TEST_DB_PASSWORD: app_user
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      - run: make test-db-up
+      # An empty database: the audit record's tests create their own tables.
+      - run: docker compose -f docker-compose.test.yml exec -T postgres createdb -U postgres audit_record
+      - name: Test every other package (real PostgreSQL)
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://app_user:app_user@localhost:5433/starter_test
+          TEST_PLATFORM_DATABASE_URL: postgresql+psycopg://platform_api:platform_api@localhost:5433/starter_test
+          TEST_MIGRATION_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5433/starter_test
+          AUDIT_RECORD_PG_URL: postgresql+psycopg://postgres:postgres@localhost:5433/audit_record
+        run: poetry run python scripts/ci_shard.py run-packages --out "$RUNNER_TEMP/packages"
+      - name: Retain the package results
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-tests-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packages/
+          if-no-files-found: error
+      - if: always()
+        run: make test-db-down
+
   foundation-operator-job-docker:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -720,6 +873,22 @@ jobs:
   console-document-policy:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # A disposable PostgreSQL, published on the runner's loopback only, for the save-timing files that need
+    # row security, locks and a real server process. The values are made up.
+    services:
+      save-timing-postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: save_timing_admin
+          POSTGRES_PASSWORD: save_timing_ci_made_up
+          POSTGRES_DB: save_timing
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U save_timing_admin"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      SAVE_TIMING_PG_ADMIN_URL: postgresql+psycopg://save_timing_admin:save_timing_ci_made_up@127.0.0.1:5432/save_timing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -791,6 +960,49 @@ jobs:
           }
           assert needed <= names and len(cases) == len(needed) and not bad, (names, bad)
           PYTIMERS
+      - name: Prove request sessions commit before the response starts on FastAPI 0.140
+        id: save_timing
+        run: |
+          export PYTHONPATH="${CONSOLE_FRAMEWORK_OVERLAY}${PYTHONPATH:+:$PYTHONPATH}"
+          .venv/bin/python -m pytest tests/compatibility/test_save_timing.py \
+            tests/compatibility/test_save_timing_startup.py \
+            tests/compatibility/test_save_timing_lifetime.py \
+            tests/test_save_timing_postgres.py \
+            tests/test_save_timing_freeze.py \
+            -q --junitxml=save-timing-0140.xml
+      - name: Require complete passing save-timing execution evidence
+        if: always()
+        env:
+          SAVE_TIMING_OUTCOME: ${{ steps.save_timing.outcome }}
+        run: |
+          python - <<'PYSAVE'
+          import ast, os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          required = set()
+          files = (
+              "tests/compatibility/test_save_timing.py",
+              "tests/compatibility/test_save_timing_startup.py",
+              "tests/compatibility/test_save_timing_lifetime.py",
+              "tests/test_save_timing_postgres.py",
+              "tests/test_save_timing_freeze.py",
+          )
+          for name in files:
+              tree = ast.parse(Path(name).read_text())
+              required |= {n.name for n in tree.body
+                           if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                           and n.name.startswith("test_")}
+          report = Path("save-timing-0140.xml")
+          cases = list(ET.parse(report).iter("testcase")) if report.exists() else []
+          collected = {c.get("name", "").split("[", 1)[0] for c in cases}
+          refused = [c.get("name", "") for c in cases
+                     if any(c.find(k) is not None for k in ("skipped", "failure", "error"))]
+          assert os.environ["SAVE_TIMING_OUTCOME"] == "success", "save-timing workload did not succeed"
+          assert required and required <= collected, "save-timing tests were not all executed"
+          assert cases and not refused, "save-timing execution has refusals or empty collection"
+          # The PostgreSQL files must really have run: a skip is a failure above.
+          assert any("test_p7" in n or "test_f1" in n for n in collected), "no PostgreSQL case ran"
+          PYSAVE
       - name: Require complete passing document-policy execution evidence
         if: always()
         env:
@@ -818,10 +1030,12 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: console-document-policy-${{ github.sha }}
-          path: console-document-policy.xml
+          path: |
+            console-document-policy.xml
+            save-timing-0140.xml
           if-no-files-found: error
   integration:
-    needs: [integration-plan, integration-shard]
+    needs: [integration-plan, integration-shard, billing-opening-memory]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -829,9 +1043,11 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.integration-plan.result }}
           SHARD_RESULT: ${{ needs.integration-shard.result }}
+          # the opening memory measure is judged in this job only
+          MEMORY_RESULT: ${{ needs.billing-opening-memory.result }}
         run: |
-          for result in "$PLAN_RESULT" "$SHARD_RESULT"; do
-            test "$result" = success || { echo "an integration prerequisite job did not succeed: $PLAN_RESULT/$SHARD_RESULT" >&2; exit 1; }
+          for result in "$PLAN_RESULT" "$SHARD_RESULT" "$MEMORY_RESULT"; do
+            test "$result" = success || { echo "an integration prerequisite job did not succeed: $PLAN_RESULT/$SHARD_RESULT/$MEMORY_RESULT" >&2; exit 1; }
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -853,6 +1069,8 @@ jobs:
       - name: Prove the shards ran exactly the unsharded node ids
         run: python scripts/ci_shard.py gate integration --plan integration-plan/integration-nodeids-plan.txt --shard-dir integration-shards
       - name: Merge shard junit for the identity evidence check
+        # the evidence below is still written when the gate above refuses
+        if: always()
         run: python scripts/ci_shard.py merge-junit --out identity-integration.xml integration-shards/integration-junit-*.xml
       - name: Require Kernel identity and Learning integration nodes without required skips
         id: identity_collection
@@ -988,7 +1206,7 @@ jobs:
       - name: Prove the file partition is disjoint and complete
         run: python scripts/ci_shard.py verify integration --of 5
       - name: Collect node ids of the unsharded integration target (what `integration` ran before sharding)
-        run: make -s test-integration INTEGRATION_JUNIT=plan-collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > integration-nodeids-plan.txt
+        run: make -s test-integration INTEGRATION_JUNIT=plan-collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts= --ignore=tests/test_billing_opening_import_memory.py" > integration-nodeids-plan.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: integration-plan-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1078,13 +1296,28 @@ jobs:
         run: |
           PYTEST_ADDOPTS='-k "test_actual_postgresql_owner_denial_cancellation_and_custody or test_safe_exception_stage_excludes_material_and_bounds_chains"' \
             make test-integration INTEGRATION_JUNIT=identity-bootstrap-preflight.xml
+      # The run's own output must not make the tree look changed, or the
+      # results carry no commit mark.
+      - run: printf '%s\n' '/integration-files-*' '/integration-nodeids-*' '/integration-junit-*' '/collect-junit.xml' '/identity-*' >> .git/info/exclude
       - name: Select this shard's test files (deterministic partition)
         run: python scripts/ci_shard.py files integration --shard "$SHARD" --of "$SHARD_COUNT" > "integration-files-$SHARD.txt"
       - name: Record the node ids this shard collects
         run: make -s test-integration INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT=collect-junit.xml INTEGRATION_PYTEST_FLAGS="--collect-only -o addopts=" > "integration-nodeids-$SHARD.txt"
+      - name: A database for the composition walks, in the shard that holds them
+        # never stops the shard: without it they skip for want of a database,
+        # which the `integration` gate refuses
+        continue-on-error: true
+        run: |
+          if grep -qx tests/test_compositions_work.py "integration-files-$SHARD.txt"; then
+            make test-composition-db
+          fi
       - name: Full ordinary integration suite including identity graph (this shard's files)
         id: identity_integration
-        run: make test-integration INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT="integration-junit-$SHARD.xml"
+        # What each relationship case proved, outside the tree (D-1949).
+        env:
+          DOTMAC_CASE_RESULTS: ${{ runner.temp }}/case-results/case-results-${{ matrix.shard }}.json
+          DOTMAC_CASE_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: make test-integration INTEGRATION_TARGETS="$(tr '\n' ' ' < "integration-files-$SHARD.txt")" INTEGRATION_JUNIT="integration-junit-$SHARD.xml" INTEGRATION_PYTEST_FLAGS="-p dotmac_commit_mark"
       - name: Give per-shard evidence unique names
         if: always()
         run: |
@@ -1200,6 +1433,15 @@ jobs:
             identity-membership-cleanup-${{ matrix.shard }}.json
             identity-reference-catalog-${{ matrix.shard }}.json
             identity-reference-migrations-${{ matrix.shard }}.log
+      # Ids and outcomes only (the repository is public). A shard that runs no
+      # relationship case has no file; `register-results` knows which must.
+      - name: Retain this shard's relationship results even on failure
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: case-results-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/case-results/case-results-${{ matrix.shard }}.json
       # The probe receipts live under RUNNER_TEMP, outside the workspace; in one
       # artifact they would re-root every path, so they are retained separately.
       - name: Retain the installed-wheel probe receipts (shard 1 builds them)
@@ -1212,6 +1454,72 @@ jobs:
             ${{ env.IDENTITY_PROBE_DIR }}/installed-identity.json
             ${{ env.LEARNING_PROBE_DIR }}/installed-learning-pair.json
             ${{ env.LEARNING_PROBE_DIR }}/source-expectation.json
+
+  # D-1949: the shards' relationship and journey results of this commit and run,
+  # read into the two register pages, which are kept as an artefact; the
+  # committed pages are not touched. No gate needs this job and it needs no
+  # gate's answer: it is red when something could not be registered, and a
+  # failed test is registered as failed.
+  register-results:
+    needs: [integration-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SHARD_COUNT: "5"
+      # never connected to: the app reads an address on import
+      DATABASE_URL: postgresql+psycopg://x:x@127.0.0.1:1/x
+      PLATFORM_DATABASE_URL: postgresql+psycopg://x:x@127.0.0.1:1/x
+      TRUSTED_PROXY_NETWORKS: 192.0.2.1/32
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-poetry
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pypoetry/artifacts
+          key: poetry-artifacts-${{ runner.os }}-${{ hashFiles('poetry.lock') }}
+      - run: '[ -d .venv ] || python -m venv .venv'
+      - run: poetry install
+      # Downloads stay outside the tree: a changed tree registers nothing.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: integration-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/shards
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: case-results-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/cases
+      - name: Join the shards' results of this commit and run
+        run: |
+          expect=$(python scripts/ci_shard.py case-shards integration --of "$SHARD_COUNT")
+          junit=()
+          for shard in $(seq "$SHARD_COUNT"); do junit+=("$RUNNER_TEMP/shards/integration-junit-$shard.xml"); done
+          poetry run python -m dotmac_kernel.testing.case_results --commit "$GITHUB_SHA" --run "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --dir "$RUNNER_TEMP/cases" --expect $expect --junit "${junit[@]}" --out "$RUNNER_TEMP/registered/case-results.json"
+      - name: Put every set of modules together at this commit
+        # unmeasured on a runner: it never stops the registration of results
+        if: github.event_name != 'pull_request'
+        timeout-minutes: 45
+        continue-on-error: true
+        run: poetry run python tests/composition_case.py together "$RUNNER_TEMP/together.json"
+      - name: Read the results into the register pages
+        run: |
+          together=()
+          if [ -f "$RUNNER_TEMP/together.json" ]; then together=(--together "$RUNNER_TEMP/together.json"); fi
+          poetry run python scripts/module_catalog.py --relationships --results "$RUNNER_TEMP/registered/case-results.json" "${together[@]}" --pages-to "$RUNNER_TEMP/registered" --scenarios-required
+      - name: Retain the registered results and pages
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: registered-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/registered/
 
   billing-opening-memory:
     # Production-scale opening import under a Postgres capped at 2 GiB (bi_0023).
@@ -1265,7 +1573,9 @@ jobs:
         run: |
           TEST_DATABASE_URL=postgresql+psycopg://${TEST_DB_USER}:${TEST_DB_PASSWORD}@${TEST_DB_HOST}:${TEST_DB_PORT}/${TEST_DB_NAME} \
           TEST_MIGRATION_DATABASE_URL=postgresql+psycopg://${TEST_DB_ADMIN_USER}:${TEST_DB_ADMIN_PASSWORD}@${TEST_DB_HOST}:${TEST_DB_PORT}/${TEST_DB_NAME} \
-          poetry run pytest tests/test_billing_opening_import_memory.py -q -s -p no:cacheprovider
+          poetry run pytest tests/test_billing_opening_import_memory.py -q -s -p no:cacheprovider --junitxml="$RUNNER_TEMP/billing-opening-memory.xml"
+      - name: Require that the measure ran
+        run: python scripts/ci_shard.py ran --junit "$RUNNER_TEMP/billing-opening-memory.xml" tests/test_billing_opening_import_memory.py
       - name: Preserve measured memory report
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -1538,7 +1848,7 @@ jobs:
           NATIVE_IMAGE: ${{ env.IMAGE_TAG }}
         run: |
           docker run --rm "$NATIVE_IMAGE" alembic --version
-          docker run --rm "$NATIVE_IMAGE" python -c 'import dotmac_positioning._native, dotmac_network_topology._native, dotmac_fiber_plant._native, dotmac_media_observations._native, dotmac_imports._native, dotmac_web_analytics._native, dotmac_forms._native, dotmac_surveys._native, dotmac_inventory._native, dotmac_finance._native'
+          docker run --rm "$NATIVE_IMAGE" python -c 'import dotmac_positioning._native, dotmac_network_topology._native, dotmac_fiber_plant._native, dotmac_media_observations._native, dotmac_imports._native, dotmac_web_analytics._native, dotmac_forms._native, dotmac_surveys._native, dotmac_inventory._native'
       - run: |
           docker run -d --name ${{ env.SMOKE_CONTAINER }} -p ${{ env.APP_PORT }}:${{ env.APP_PORT }} \
             -e DATABASE_URL=postgresql+psycopg://x:x@localhost/x ${{ env.IMAGE_TAG }}

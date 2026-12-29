@@ -73,6 +73,7 @@ runtime is installed.
 
 from __future__ import annotations
 
+import os
 import sys
 
 # THE FIRST THING THIS PROCESS DOES, before any `dotmac_kernel` import: make
@@ -82,8 +83,9 @@ import sys
 # * the fallback sensitivity control (`argv[1] == "fallback"`), proving the
 #   authenticated-request stage fails without a bound runtime;
 # * the paired plant proving a reference IMPORT arriving AFTER a strict bind
-#   refuses (`argv[1] == "after-strict-bind"`) — it needs to actually ATTEMPT
-#   the import to prove the refusal, not have it pre-empted by this block;
+#   builds nothing and serves only `conflict_savepoint`, every other name
+#   refusing (`argv[1] == "after-strict-bind"`) — it needs to actually ATTEMPT
+#   the import to prove that, not have it pre-empted by this block;
 # * real-assembly composition (`argv[1] == "real-assembly"`). This one is
 #   easy to get backwards, and an earlier version of this probe did: with
 #   the block ACTIVE, `sys.modules["dotmac_kernel.db"]` already contains the
@@ -111,6 +113,10 @@ if not (len(sys.argv) > 1 and sys.argv[1] in _NEEDS_REFERENCE_REACHABLE):
 
 
 def main() -> None:
+    # A probe, not a deployment: with ENVIRONMENT unset the app counts itself
+    # as production and refuses to start without its app keys.
+    os.environ.setdefault("ENVIRONMENT", "test")
+
     # dotmac_kernel.models_platform / .settings_models register their tables
     # on the shared `Base.metadata` this import brings in — needed before
     # `create_all` so the probe's engine has somewhere to write.
@@ -124,6 +130,8 @@ def main() -> None:
     )
     from dotmac_kernel.app_factory import create_app
     from dotmac_kernel.assembly import ProductAssemblySpec
+    from dotmac_kernel.database_errors import install_database_error_cleaning
+    from dotmac_kernel.locked_reads import install_fresh_locked_reads
     from dotmac_kernel.models import Base, Tenant
     from dotmac_kernel.models_platform import PlatformAdmin, PlatformSession
     from dotmac_kernel.platform_auth import issue_platform_token
@@ -140,6 +148,8 @@ def main() -> None:
     # DSN/pool policy) — FastAPI's sync dependencies run in a worker thread,
     # and an unshared `:memory:` connection per thread would silently see an
     # empty database.
+    install_database_error_cleaning()
+    install_fresh_locked_reads()
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -174,6 +184,7 @@ def main() -> None:
     # ── attachment point: ProductAssemblySpec.database_runtime ──────────────
     spec = ProductAssemblySpec(
         name="runtime-composition-seam-probe",
+        environment="development",
         database_runtime=runtime,
         api_documentation=ApiDocumentationPolicy(
             environment="development",
@@ -308,6 +319,10 @@ def main_strict_refusal() -> None:
     importing `dotmac_kernel.db` — a refusal that itself imported the module
     it is refusing to fall back to would prove nothing.
     """
+    # A probe, not a deployment: with ENVIRONMENT unset the app counts itself
+    # as production and refuses to start without its app keys.
+    os.environ.setdefault("ENVIRONMENT", "test")
+
     from dotmac_kernel.api_documentation import (
         ApiDocumentationPolicy,
         DocumentationExposure,
@@ -317,6 +332,7 @@ def main_strict_refusal() -> None:
 
     spec = ProductAssemblySpec(
         name="strict-mode-probe",
+        environment="development",
         database_runtime=None,
         require_database_runtime=True,
         api_documentation=ApiDocumentationPolicy(
@@ -596,6 +612,9 @@ def main_real_assembly_strict() -> None:
     """
     import os
 
+    # A probe, not a deployment: the app refuses to start unless its environment
+    # is stated or its sign-in limits are declared.
+    os.environ.setdefault("ENVIRONMENT", "test")
     os.environ.setdefault("DATABASE_URL", "sqlite:///./real-assembly-strict.sqlite3")
     os.environ.setdefault(
         "PLATFORM_DATABASE_URL", "sqlite:///./real-assembly-strict.sqlite3"
@@ -676,17 +695,12 @@ def main_real_assembly_strict() -> None:
     # create only what THAT hook actually writes, which also means no module
     # schema is ever selected and there is nothing to ATTACH.
     #
-    # Read `ensure_by_key` (the function `seed_platform_defaults` calls) end
-    # to end rather than growing this list by trial-and-error against CI:
-    # it writes the `DomainSetting` row itself, then unconditionally calls
-    # `_record_history`, which writes one `DomainSettingHistory` row and
-    # flushes — the second and LAST table this path touches. It also calls
-    # `_emit_change`, which is a no-op unless `SETTINGS_CHANGE_EVENTS` is
-    # set (unset here) and, even when active, swallows its own exceptions
-    # rather than propagating them — so it cannot be a third table this
-    # narrowed set needs. `.__table__` off each MAPPED CLASS, not a
-    # restated table-name string, so the set stays derived from the models
-    # `ensure_by_key` actually uses.
+    # The start's hook removes a row an earlier start stored (D-1667): it reads
+    # and deletes the `DomainSetting` row and writes one
+    # `DomainSettingHistory` line, the only two tables on this path. The probe
+    # first writes that row as the old start did (`ensure_by_key`), into the
+    # PRODUCT runtime, so its removal shows where the hook wrote.
+    # `.__table__` off each MAPPED CLASS, not a restated table-name string.
     #
     # `create_test_engine()` (the repo's existing fixture,
     # `tests/unit/conftest.py` and `dotmac_kernel.testing.harness` use it
@@ -732,64 +746,57 @@ def main_real_assembly_strict() -> None:
 
     # ── DIAGNOSTIC ISOLATION, before the lifespan-driven check below ────────
     #
-    # If the lifespan-driven check finds no seeded row, that is ONE symptom
-    # with (at least) three different causes, only one of which is a seam
-    # defect: (1) seed_platform_defaults() genuinely does not resolve the
-    # bound runtime; (2) it resolves and writes, but the write is not
-    # visible to the later read (a fixture/pooling problem); (3) it
-    # resolves, writes, and something rolls it back. These checks isolate
-    # (1) from (2)/(3) BEFORE the lifespan is ever entered, by calling the
-    # exact same production code directly, synchronously, on THIS thread —
-    # bypassing `_run_enabled_seeds`' `asyncio.to_thread` dispatch and its
-    # own exception-swallowing (`except Exception: logger.warning(...)`,
-    # which would otherwise turn a real defect into silence).
+    # A row still there after the lifespan has more than one cause, only one of
+    # them a seam defect, so the same production code is first called directly,
+    # synchronously, on THIS thread, without the lifespan's `asyncio.to_thread`
+    # dispatch and without its exception-swallowing.
     from dotmac_kernel.session_runtime import resolve_database_runtime
-    from dotmac_kernel.settings_admin import all_specs
-    from dotmac_settings_admin.seed import seed_platform_defaults
+    from dotmac_kernel.settings_admin import all_specs, ensure_by_key
+    from dotmac_settings_admin.seed import clear_stored_defaults
 
-    # (a) the spec registry itself — a seed hook with nothing registered to
-    # seed would also write no row, with NO runtime-binding defect at all.
-    registered = all_specs()
-    assert registered, (
-        "the setting-spec registry is EMPTY at this point -- "
-        "seed_platform_defaults() would have nothing to write regardless of "
-        "which runtime it resolves; this is a spec-registration gap (check "
-        "dotmac_settings_admin/manifest.py's `from dotmac_settings_admin "
-        "import specs` import), not evidence about resolve_database_runtime()"
-    )
+    # (a) the spec registry itself: with nothing registered there is nothing to
+    # store or remove, with no runtime-binding defect at all.
+    plain = [
+        s
+        for s in all_specs()
+        if isinstance(s.default, int)
+        and not (s.owned_by or s.is_secret or s.write_check)
+        and str(s.domain) != "installation"
+    ]
+    assert plain, "no plain setting is registered to prove the write with"
+    spec_used = plain[0]
 
-    # (b) resolve_database_runtime(), called directly, right after
-    # create_app sealed the binding — confirms the binding itself is
-    # correct before blaming the seed hook for a binding problem it does
-    # not have.
+    def _store_as_the_old_start_did() -> None:
+        with product_runtime.platform_session() as db:
+            ensure_by_key(
+                db, spec_used.domain, spec_used.key, spec_used.default, tenant_id=None
+            )
+
+    def _stored() -> object:
+        with product_runtime.platform_session() as db:
+            return db.scalars(select(DomainSetting)).first()
+
+    # (b) the binding itself, right after create_app sealed it.
     assert resolve_database_runtime() is product_runtime, (
         "resolve_database_runtime() does not answer the PRODUCT runtime "
         "immediately after create_app(spec) sealed it -- a defect in the "
-        "binding itself, upstream of seed_platform_defaults() entirely"
+        "binding itself, upstream of the settings hook"
     )
 
-    # (c) THE ISOLATING CALL: seed_platform_defaults() invoked directly,
-    # synchronously, on this thread — the same resolve_database_runtime()
-    # global state (a)/(b) just confirmed, with NO asyncio.to_thread
-    # dispatch and NO exception-swallowing layer between this call and its
-    # result.
-    seed_platform_defaults()
-    with product_runtime.platform_session() as direct_check:
-        direct_seeded = direct_check.scalars(select(DomainSetting)).first()
-    assert direct_seeded is not None, (
-        "CATEGORY 1 -- a genuine defect: seed_platform_defaults() called "
-        "DIRECTLY (same thread, same process, the SAME resolve_database_"
-        "runtime() binding just confirmed above) still wrote nothing. This "
-        "rules out the lifespan's async/threaded dispatch and its "
-        "exception-swallowing as the cause -- the defect is in "
-        "seed_platform_defaults()/resolve_database_runtime() itself, not in "
-        "how the lifespan reaches it."
+    # (c) THE ISOLATING CALL.
+    _store_as_the_old_start_did()
+    assert _stored() is not None, "the row to remove was not written"
+    clear_stored_defaults()
+    assert _stored() is None, (
+        "CATEGORY 1 -- a genuine defect: clear_stored_defaults() called "
+        "DIRECTLY left the row in the runtime just confirmed above"
     )
     print(
-        "PASS real assembly, strict, direct seed call: "
-        "seed_platform_defaults() called directly (bypassing the lifespan's "
+        "PASS real assembly, strict, direct clearing call: "
+        "clear_stored_defaults() called directly (bypassing the lifespan's "
         "asyncio.to_thread dispatch) wrote through resolve_database_runtime()"
     )
+    _store_as_the_old_start_did()
 
     # (d) The lifespan's OWN gate: `if settings.seed_on_startup:` around the
     # `_run_enabled_seeds` call. If this is False (e.g. an inherited
@@ -808,46 +815,44 @@ def main_real_assembly_strict() -> None:
     )
 
     with TestClient(app) as client:
-        # Entering the lifespan runs _run_enabled_seeds -> the settings
-        # feature's seed_platform_defaults() AGAIN (idempotent — see that
-        # function's own docstring) -- a REAL write reached through the
-        # actual asyncio.to_thread dispatch this time, while
+        # Entering the lifespan runs the settings start hook again: a REAL write
+        # through the actual asyncio.to_thread dispatch this time, while
         # dotmac_kernel.db stays unrequested.
         health = client.get("/health")
         assert health.status_code == 200, health.text
 
     _report_if_reached(
-        "the real assembly's lifespan (including the settings feature's seed hook)"
+        "the real assembly's lifespan (including the settings start hook)"
     )
     assert "dotmac_kernel.db" not in sys.modules
-    with product_runtime.platform_session() as verify_db:
-        seeded = verify_db.scalars(select(DomainSetting)).first()
-        assert seeded is not None, (
-            "CATEGORY 2 or 3 -- a fixture problem, not a seam defect: the "
-            "direct call above (bypassing the lifespan) already proved "
-            "seed_platform_defaults() resolves the bound runtime and writes "
-            "successfully, so this row's absence after going through the "
-            "REAL lifespan's asyncio.to_thread dispatch points at a "
-            "threading/pooling visibility gap or a rollback specific to "
-            "that dispatch path, not at resolve_database_runtime() itself"
-        )
+    assert _stored() is None, (
+        "CATEGORY 2 or 3 -- a fixture problem, not a seam defect: the direct "
+        "call above already proved the bound runtime is written, so a row left "
+        "after the REAL lifespan points at its threaded dispatch"
+    )
     print(
-        "PASS real assembly, strict, through seeding: the settings feature's "
-        "startup seed wrote into the PRODUCT runtime, and dotmac_kernel.db "
-        "was never requested through the whole lifespan"
+        "PASS real assembly, strict, through the start: the settings start hook "
+        "removed its row in the PRODUCT runtime, and dotmac_kernel.db was never "
+        "requested through the whole lifespan"
     )
 
 
 def main_reference_import_after_strict_bind() -> None:
     """Paired plant, ORDERING 2 of 2: a reference-runtime IMPORT arriving
-    AFTER a strict bind must refuse — before constructing any engine.
+    AFTER a strict bind builds NOTHING and serves only `conflict_savepoint`.
+
+    (Before kernel a113 this import raised. The protection is the same — a
+    strict app can never build or obtain the reference engines — but the bare
+    import no longer fails; every other name refuses when asked for. See
+    ADR-0066.)
 
     Ordering 1 of 2 — an eager reference import arriving BEFORE a strict
     bind, so the bind itself refuses against the recorded claim — is proved
     by `main_real_assembly_strict`'s plant counterpart in the test file
     (`test_one_eager_feature_import_defeats_a_strict_binding`, which
     reintroduces one eager `dotmac_kernel.db` import into a copy of
-    `app.assembly` and shows `bind_database_runtime` refuse). The atomic
+    `app.assembly` and shows `bind_database_runtime` refuse) and by
+    `tests/architecture/test_kernel_db_strict_savepoint.py`. The atomic
     claim (`session_runtime._claim_lock`) exists precisely to make the
     outcome independent of which side runs first — proving only one
     ordering would leave the other genuinely untested, an asymmetric proof
@@ -855,43 +860,57 @@ def main_reference_import_after_strict_bind() -> None:
 
     This run needs `dotmac_kernel.db` GENUINELY importable (see the
     module-level guard above, which exempts `argv[1] == "after-strict-bind"`)
-    so the import can actually be attempted and observed to refuse, rather
-    than being pre-empted by the unrelated `sys.modules[...] = None` block
-    every other stage in this probe relies on.
+    so the import can actually be attempted and observed, rather than being
+    pre-empted by the unrelated `sys.modules[...] = None` block every other
+    stage in this probe relies on.
     """
-    import os
-
-    os.environ.setdefault("DATABASE_URL", "sqlite:///./after-strict-bind.sqlite3")
-    os.environ.setdefault(
-        "PLATFORM_DATABASE_URL", "sqlite:///./after-strict-bind.sqlite3"
-    )
-
+    import sqlalchemy
+    from dotmac_kernel import session_runtime
     from dotmac_kernel.session_runtime import DatabaseRuntime, bind_database_runtime
     from sqlalchemy import create_engine
 
     product_runtime = DatabaseRuntime(engine=create_engine("sqlite://"))
     bind_database_runtime(product_runtime, required=True)
 
-    try:
-        import dotmac_kernel.db  # noqa: F401
-    except RuntimeError as exc:
-        assert "already sealed a REQUIRED" in str(
-            exc
-        ), f"the import refused, but for the wrong reason: {exc}"
-    else:
-        raise AssertionError(
-            "dotmac_kernel.db imported successfully AFTER a strict binding "
-            "was already sealed — the atomic claim did not refuse the "
-            "losing order"
-        )
-    assert "dotmac_kernel.db" not in sys.modules, (
-        "dotmac_kernel.db's refusal still left a (presumably half-built) "
-        "module object registered in sys.modules"
-    )
+    built: list[object] = []
+    real_create_engine = session_runtime.create_engine
+
+    def spy(*args: object, **kwargs: object) -> object:
+        built.append(args)
+        return real_create_engine(*args, **kwargs)
+
+    session_runtime.create_engine = spy  # type: ignore[assignment]
+    sqlalchemy.create_engine = spy  # type: ignore[assignment]
+
+    import dotmac_kernel.db as reference_db
+    from dotmac_kernel.transactions import conflict_savepoint
+
+    assert reference_db.conflict_savepoint is conflict_savepoint
+    refused: list[str] = []
+    for name in (*reference_db.__all__, "SessionLocal", "PlatformSessionLocal"):
+        if name == "conflict_savepoint":
+            continue
+        try:
+            getattr(reference_db, name)
+        except RuntimeError as exc:
+            assert "already sealed a REQUIRED" in str(
+                exc
+            ), f"{name} refused, but for the wrong reason: {exc}"
+            refused.append(name)
+        else:
+            raise AssertionError(
+                f"dotmac_kernel.db served {name!r} AFTER a strict binding was "
+                "sealed — the strict form must refuse every name but "
+                "conflict_savepoint"
+            )
+    assert len(refused) == len(reference_db.__all__) - 1 + 2
+    assert (
+        not built
+    ), f"dotmac_kernel.db built {len(built)} engine(s) under a strict binding"
     print(
-        "PASS paired plant (reference-after-bind): dotmac_kernel.db refused "
-        "to import after a strict binding was already sealed, before "
-        "constructing any engine"
+        "PASS paired plant (reference-after-bind): dotmac_kernel.db imported "
+        "after a strict binding was sealed, served only conflict_savepoint, "
+        "refused every other name, and built no engine"
     )
 
 

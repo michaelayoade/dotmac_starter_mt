@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from fastapi.routing import APIRoute
+from typing import Any
 
+from dotmac_kernel.effective_routes import iter_effective_routes
+from dotmac_kernel.monitoring.endpoint import probe_of
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
+
+from app.assembly import assembly
 from app.main import app
 
 # Routes that are intentionally unauthenticated.
@@ -21,13 +29,13 @@ ALLOWLIST = {
     # inspecting app.routes.
     ("GET", "/health"),
     # NOTE: POST /auth/login is intentionally NOT here — it is mounted under
-    # `app.features.auth.router`, whose router-level
+    # `dotmac_staff_workspace.signin.api`, whose router-level
     # `dependencies=[Depends(require_tenant)]` already appears in its
     # `route.dependant.dependencies` (confirmed: guard names for this route
     # are {'get_db', 'require_tenant'}), so it already satisfies the guard
     # check without needing an allowlist entry.
     #
-    # GET/POST /admin/login (app.features.auth.web) are genuinely pre-auth —
+    # GET/POST /admin/login (dotmac_staff_workspace.signin.web) are genuinely pre-auth —
     # you cannot require a login to reach the login form — and are listed
     # here explicitly (Task 3 brief) even though both routes also carry a
     # route-level `Depends(require_tenant)` (tenant-scoping the login page
@@ -39,7 +47,7 @@ ALLOWLIST = {
     ("GET", "/admin/login"),
     ("POST", "/admin/login"),
     # NOTE: POST /admin/logout (F7 — was GET, a CSRF-exempt safe method; see
-    # `app.features.auth.web`'s module docstring) is intentionally NOT here.
+    # `dotmac_staff_workspace.signin.web`'s module docstring) is intentionally NOT here.
     # It carries `Depends(require_tenant)` — which independently satisfies
     # this any-`require_*` check on its own — so it needs no allowlist entry
     # for THIS test. It IS listed in `MUTATING_ALLOWLIST` below, for the
@@ -47,7 +55,7 @@ ALLOWLIST = {
 }
 
 
-def _guard_names(route: APIRoute) -> set[str]:
+def _guard_names(route: Any) -> set[str]:
     names: set[str] = set()
     stack = list(route.dependant.dependencies)
     while stack:
@@ -58,16 +66,37 @@ def _guard_names(route: APIRoute) -> set[str]:
     return names
 
 
+def _declared_public_paths() -> frozenset[str]:
+    """The paths composed modules declare in ``ModuleManifest.public_routes``."""
+    return frozenset(
+        route.path
+        for manifest in assembly.modules
+        for declared in getattr(manifest, "public_routes", ())
+        for route in iter_effective_routes(declared.router.routes)
+    )
+
+
 def test_every_route_has_a_guard() -> None:
     missing: list[str] = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
+    checked = 0
+    public = _declared_public_paths() & frozenset(assembly.public_route_paths)
+    for route in iter_effective_routes(app.routes):
+        if not isinstance(route.original, APIRoute):
             continue
         for method in route.methods or set():
+            checked += 1
             if (method, route.path) in ALLOWLIST:
+                continue
+            # A route its module DECLARES public and the assembly opted in to,
+            # path by path. Both are required. Reads only.
+            if method in {"GET", "HEAD"} and route.path in public:
+                continue
+            # A public probe is a declared kind of its own, checked below.
+            if probe_of(route.endpoint) is not None:
                 continue
             if not any(n.startswith("require_") for n in _guard_names(route)):
                 missing.append(f"{method} {route.path}")
+    assert checked, "no served API route was found: the check would pass on nothing"
     assert not missing, "Unguarded routes:\n" + "\n".join(sorted(missing))
 
 
@@ -141,20 +170,20 @@ _MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 # login to log in" family. Every entry needs its own justifying comment;
 # there is no blanket allowlist-by-pattern (mirrors `ALLOWLIST` above).
 MUTATING_ALLOWLIST = {
-    # JSON API register (`app.features.auth.router`): the very first request
+    # JSON API register (`dotmac_staff_workspace.signin.api`): the very first request
     # a not-yet-a-user makes. Guarded only by router-level
     # `Depends(require_tenant)` — correct, since no party/credential exists
     # yet to authenticate against.
     ("POST", "/auth/register"),
-    # JSON API login (`app.features.auth.router`): same reasoning — this
+    # JSON API login (`dotmac_staff_workspace.signin.api`): same reasoning — this
     # route IS how you become authenticated, so it cannot itself require
     # authentication.
     ("POST", "/auth/login"),
-    # Web portal login form submit (`app.features.auth.web`) — the cookie
+    # Web portal login form submit (`dotmac_staff_workspace.signin.web`) — the cookie
     # equivalent of the above, already in `ALLOWLIST` for the any-`require_*`
     # check; repeated here for the tiered check for the identical reason.
     ("POST", "/admin/login"),
-    # Web portal logout (`app.features.auth.web`, F7 fix — was a CSRF-exempt
+    # Web portal logout (`dotmac_staff_workspace.signin.web`, F7 fix — was a CSRF-exempt
     # `GET /admin/logout`). Deliberately carries `require_tenant` ONLY, no
     # auth-tier guard: session self-termination must not require a role/
     # auth-tier check — revoking YOUR OWN session is always allowed for any
@@ -185,18 +214,60 @@ MUTATING_ALLOWLIST = {
 
 def test_mutating_routes_require_an_auth_tier_guard() -> None:
     missing: list[str] = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
+    checked = 0
+    for route in iter_effective_routes(app.routes):
+        if not isinstance(route.original, APIRoute):
             continue
         for method in route.methods or set():
             if method not in _MUTATING_METHODS:
                 continue
+            checked += 1
             if (method, route.path) in MUTATING_ALLOWLIST:
                 continue
             if not (_guard_names(route) & AUTH_GUARD_NAMES):
                 missing.append(f"{method} {route.path}")
+    assert (
+        checked
+    ), "no served mutating route was found: the check would pass on nothing"
     assert not missing, (
         "Mutating route(s) without an authentication-tier guard "
         "(require_tenant alone does not count — see AUTH_GUARD_NAMES's "
         "comment):\n" + "\n".join(sorted(missing))
     )
+
+
+def test_a_public_probe_is_a_get_with_no_input_that_says_only_ok() -> None:
+    """The one other route with no sign-in (`dotmac_kernel.public_probes`)."""
+    probes = [
+        route
+        for route in iter_effective_routes(app.routes)
+        if probe_of(getattr(route, "endpoint", None)) is not None
+    ]
+    assert {route.path for route in probes} >= {"/health/live", "/health/ready"}
+    statements: list[str] = []
+
+    def note(conn, cursor, statement, *args) -> None:
+        statements.append(statement.lstrip().split(None, 1)[0].upper())
+
+    event.listen(Engine, "before_cursor_execute", note)
+    try:
+        for route in probes:
+            assert route.methods == {"GET"}, route.path
+            dependant = route.dependant
+            assert not (
+                dependant.path_params
+                or dependant.query_params
+                or dependant.header_params
+                or dependant.cookie_params
+                or dependant.body_params
+                or dependant.dependencies
+                or dependant.request_param_name
+            ), route.path
+            assert probe_of(route.endpoint).reason.strip(), route.path
+            client = TestClient(app)
+            answer = client.get(route.path)
+            assert answer.status_code in (200, 503), route.path
+            assert answer.json() in ({"status": "ok"}, {"status": "failed"})
+    finally:
+        event.remove(Engine, "before_cursor_execute", note)
+    assert set(statements) <= {"SELECT"}, statements

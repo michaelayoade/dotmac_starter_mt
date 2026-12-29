@@ -10,7 +10,6 @@ from decimal import Decimal
 import pytest
 from dotmac_expenses.contracts import (
     AddPolicyRule,
-    ApplyDecision,
     ApprovedLineAmount,
     AttachReceipt,
     ClaimLineDraft,
@@ -18,20 +17,14 @@ from dotmac_expenses.contracts import (
     Conflict,
     CreateCategory,
     CreateClaim,
-    CreateClaimFromRequest,
     CreatePolicyRevision,
-    CreateRequest,
-    Decision,
     EvaluationResult,
+    InvalidCommand,
     InvalidLifecycle,
     LimitAction,
     LimitPeriod,
-    PolicyContext,
     PolicyTarget,
-    RequestLineDraft,
-    RequestStatus,
     ReviseClaim,
-    ReviseRequest,
 )
 from dotmac_expenses.models import (
     TENANT_TABLES,
@@ -41,26 +34,34 @@ from dotmac_expenses.models import (
 )
 from dotmac_expenses.service import (
     add_policy_rule,
-    apply_claim_decision,
-    apply_request_decision,
     attach_receipt,
     create_category,
     create_claim,
-    create_claim_from_request,
     create_policy_revision,
-    create_request,
     publish_policy,
     reimbursement_eligibility,
     resubmit_claim,
     revise_claim,
-    revise_request,
-    submit_claim,
-    submit_request,
+    revise_own_claim,
 )
+from dotmac_files import PreparedFile, stage_file
+from dotmac_files.models import TenantFileLink, TenantStoredFile
 from dotmac_kernel.cache import TenantScope
+from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.models import Party, PartyPerson, PartyType, Tenant
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
+
+from tests.expense_flow import (
+    APPROVAL_TABLES,
+    install_approvals,
+    install_expense_commands,
+    sign_in,
+    sqlite_savepoints,
+    submit,
+    without_row_locks,
+)
+from tests.expense_flow import decide as cast_vote
 
 TENANT = uuid.uuid4()
 OTHER_TENANT = uuid.uuid4()
@@ -69,14 +70,29 @@ NOW = datetime(2026, 8, 18, 9, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-def db() -> Iterator[Session]:
+def db(monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    install_approvals(monkeypatch)
     engine = create_engine(
         "sqlite:///:memory:",
-        execution_options={"schema_translate_map": {"mod_expenses": None}},
+        execution_options={
+            "schema_translate_map": {
+                "mod_approvals": None,
+                "mod_expenses": None,
+                "mod_files": None,
+            }
+        },
     )
+    sqlite_savepoints(engine)
+    for table in APPROVAL_TABLES:
+        table.create(engine)
     Tenant.__table__.create(engine)
     Party.__table__.create(engine)
     PartyPerson.__table__.create(engine)
+    IdempotencyRecord.__table__.create(engine)
+    TenantStoredFile.__table__.create(engine)
+    TenantFileLink.__table__.create(engine)
+    install_expense_commands(monkeypatch)
+    without_row_locks(monkeypatch)
     from dotmac_expenses import models
 
     for table_name in TENANT_TABLES:
@@ -103,6 +119,7 @@ def db() -> Iterator[Session]:
             )
         )
         session.flush()
+        sign_in(session, TENANT)
         yield session
     engine.dispose()
 
@@ -162,70 +179,6 @@ def test_category_code_is_tenant_unique_and_normalized(db: Session) -> None:
         _category(db, code=" FUEL ")
 
 
-def test_request_submission_records_immutable_lifecycle_evidence(db: Session) -> None:
-    category = _category(db)
-    request = create_request(
-        db,
-        scope=_scope(),
-        command=CreateRequest(
-            reference="REQ-001",
-            requester_party_id=CLAIMANT,
-            purpose="Planned site visit",
-            currency_code="ngn",
-            needed_by=date(2026, 8, 20),
-            lines=(
-                RequestLineDraft(
-                    category_id=category.id,
-                    description="Taxi",
-                    amount=Decimal("25.00"),
-                    expected_on=date(2026, 8, 20),
-                ),
-            ),
-        ),
-        actor_reference="person:ada",
-        recorded_at=NOW,
-    )
-    revise_request(
-        db,
-        scope=_scope(),
-        request_id=request.id,
-        command=ReviseRequest(
-            purpose="Planned site and depot visit",
-            needed_by=date(2026, 8, 21),
-            lines=(
-                RequestLineDraft(
-                    category_id=category.id,
-                    description="Taxi and tolls",
-                    amount=Decimal("30.00"),
-                    expected_on=date(2026, 8, 21),
-                ),
-            ),
-        ),
-    )
-    outcome = submit_request(
-        db,
-        scope=_scope(),
-        request_id=request.id,
-        context=PolicyContext(),
-        actor_reference="person:ada",
-        submitted_at=NOW,
-    )
-    assert outcome.blocked is False
-    assert request.status == RequestStatus.SUBMITTED
-    assert request.total_requested_amount == Decimal("30.00")
-    events = list(
-        db.scalars(
-            select(ExpenseLifecycleEvent).where(
-                ExpenseLifecycleEvent.request_id == request.id
-            )
-        )
-    )
-    assert [(row.from_status, row.to_status) for row in events] == [
-        (None, "draft"),
-        ("draft", "submitted"),
-    ]
-
-
 def test_blocking_transaction_limit_refuses_submission_and_keeps_evidence(
     db: Session,
 ) -> None:
@@ -257,14 +210,7 @@ def test_blocking_transaction_limit_refuses_submission_and_keeps_evidence(
     )
     publish_policy(db, scope=_scope(), policy_id=policy.id, published_at=NOW)
 
-    outcome = submit_claim(
-        db,
-        scope=_scope(),
-        claim_id=claim.id,
-        context=PolicyContext(),
-        actor_reference="person:ada",
-        submitted_at=NOW,
-    )
+    outcome = submit(db, _scope(), claim, NOW)
     assert outcome.blocked is True
     assert claim.status == ClaimStatus.DRAFT
     assert outcome.evaluations[0].result == EvaluationResult.BLOCKED
@@ -319,24 +265,33 @@ def test_receipt_metadata_and_approval_derive_reimbursement_eligibility(
     db: Session,
 ) -> None:
     claim, _ = _claim(db, requires_receipt=True)
-    first = submit_claim(
-        db,
-        scope=_scope(),
-        claim_id=claim.id,
-        context=PolicyContext(),
-        actor_reference="person:ada",
-        submitted_at=NOW,
-    )
+    first = submit(db, _scope(), claim, NOW)
     assert first.blocked is True
     assert "receipt.required" in {row.reason_code for row in first.evaluations}
 
     line = claim.lines[0]
+    file_id = uuid.uuid4()
+    stage_file(
+        db,
+        prepared=PreparedFile(
+            id=file_id,
+            scope=_scope(),
+            provider_code="memory",
+            storage_key=f"tenants/{TENANT}/files/{file_id}",
+            original_filename="receipt.jpg",
+            size_bytes=4,
+            declared_media_type="image/jpeg",
+            detected_media_type="image/jpeg",
+            checksum_sha256=f"sha256:{'a' * 64}",
+            uploaded_by=CLAIMANT,
+        ),
+    )
     attach_receipt(
         db,
         scope=_scope(),
         command=AttachReceipt(
             claim_line_id=line.id,
-            file_id=uuid.uuid4(),
+            file_id=file_id,
             original_filename="receipt.jpg",
             media_type="image/jpeg",
             size_bytes=4,
@@ -347,31 +302,18 @@ def test_receipt_metadata_and_approval_derive_reimbursement_eligibility(
             gross_amount=Decimal("100.00"),
             currency_code="NGN",
         ),
+        actor_party_id=CLAIMANT,
         actor_reference="person:ada",
         recorded_at=NOW,
     )
-    second = submit_claim(
-        db,
-        scope=_scope(),
-        claim_id=claim.id,
-        context=PolicyContext(),
-        actor_reference="person:ada",
-        submitted_at=NOW,
-    )
+    second = submit(db, _scope(), claim, NOW)
     assert second.blocked is False
-    apply_claim_decision(
+    cast_vote(
         db,
-        scope=_scope(),
-        claim_id=claim.id,
-        command=ApplyDecision(
-            decision=Decision.APPROVED,
-            decision_reference="approvals:decision-1",
-            approved_lines=(
-                ApprovedLineAmount(line_id=line.id, amount=Decimal("90.00")),
-            ),
-        ),
-        actor_reference="approvals",
-        decided_at=NOW,
+        _scope(),
+        claim,
+        NOW,
+        approved_lines=(ApprovedLineAmount(line_id=line.id, amount=Decimal("90.00")),),
     )
     result = reimbursement_eligibility(db, scope=_scope(), claim_id=claim.id)
     assert result.eligible is True
@@ -383,26 +325,8 @@ def test_receipt_metadata_and_approval_derive_reimbursement_eligibility(
 
 def test_rejected_claim_can_be_revised_without_erasing_evidence(db: Session) -> None:
     claim, _ = _claim(db)
-    submit_claim(
-        db,
-        scope=_scope(),
-        claim_id=claim.id,
-        context=PolicyContext(),
-        actor_reference="person:ada",
-        submitted_at=NOW,
-    )
-    apply_claim_decision(
-        db,
-        scope=_scope(),
-        claim_id=claim.id,
-        command=ApplyDecision(
-            decision=Decision.REJECTED,
-            decision_reference="approvals:decision-2",
-            reason="Receipt unclear",
-        ),
-        actor_reference="approvals",
-        decided_at=NOW,
-    )
+    submit(db, _scope(), claim, NOW)
+    cast_vote(db, _scope(), claim, NOW, reject_reason="Receipt unclear")
     resubmit_claim(
         db,
         scope=_scope(),
@@ -441,78 +365,6 @@ def test_rejected_claim_can_be_revised_without_erasing_evidence(db: Session) -> 
     )
 
 
-def test_approved_request_converts_once_to_a_separate_draft_claim(db: Session) -> None:
-    category = _category(db)
-    request = create_request(
-        db,
-        scope=_scope(),
-        command=CreateRequest(
-            reference="REQ-002",
-            requester_party_id=CLAIMANT,
-            purpose="Transport",
-            currency_code="NGN",
-            needed_by=date(2026, 8, 20),
-            lines=(
-                RequestLineDraft(
-                    category_id=category.id,
-                    description="Taxi",
-                    amount=Decimal("40.00"),
-                    expected_on=date(2026, 8, 20),
-                ),
-            ),
-        ),
-        actor_reference="person:ada",
-        recorded_at=NOW,
-    )
-    submit_request(
-        db,
-        scope=_scope(),
-        request_id=request.id,
-        context=PolicyContext(),
-        actor_reference="person:ada",
-        submitted_at=NOW,
-    )
-    apply_request_decision(
-        db,
-        scope=_scope(),
-        request_id=request.id,
-        command=ApplyDecision(
-            decision=Decision.APPROVED,
-            decision_reference="approvals:req-2",
-        ),
-        actor_reference="approvals",
-        decided_at=NOW,
-    )
-    claim = create_claim_from_request(
-        db,
-        scope=_scope(),
-        command=CreateClaimFromRequest(
-            request_id=request.id,
-            reference="CLM-002",
-            claim_date=date(2026, 8, 20),
-        ),
-        actor_reference="person:ada",
-        recorded_at=NOW,
-    )
-    assert request.status == RequestStatus.CONVERTED
-    assert claim.status == ClaimStatus.DRAFT
-    assert claim.request_id == request.id
-    assert claim.total_claimed_amount == request.total_requested_amount
-    assert claim.lines[0].category_id == request.lines[0].category_id
-    with pytest.raises(Conflict, match="already has a claim"):
-        create_claim_from_request(
-            db,
-            scope=_scope(),
-            command=CreateClaimFromRequest(
-                request_id=request.id,
-                reference="CLM-003",
-                claim_date=date(2026, 8, 20),
-            ),
-            actor_reference="person:ada",
-            recorded_at=NOW,
-        )
-
-
 def test_scope_never_reads_another_tenants_claim(db: Session) -> None:
     claim, _ = _claim(db)
     from dotmac_expenses.contracts import NotFound
@@ -524,3 +376,39 @@ def test_scope_never_reads_another_tenants_claim(db: Session) -> None:
             claim_id=claim.id,
         )
     assert db.scalar(select(func.count()).select_from(ExpenseClaim)) == 1
+
+
+def test_only_the_claimant_changes_their_claim(db: Session) -> None:
+    from dotmac_expenses.contracts import NotFound
+
+    claim, _ = _claim(db)
+    with pytest.raises(NotFound):
+        revise_own_claim(
+            db,
+            scope=_scope(),
+            claim_id=claim.id,
+            actor_party_id=uuid.uuid4(),
+            purpose="Not mine",
+            lines=(),
+        )
+    assert claim.purpose != "Not mine"
+
+
+def test_a_draft_needs_no_line_but_handing_in_does(db: Session) -> None:
+    claim = create_claim(
+        db,
+        scope=_scope(),
+        command=CreateClaim(
+            reference="CLM-EMPTY",
+            claimant_party_id=CLAIMANT,
+            purpose="Trip",
+            claim_date=date(2026, 8, 18),
+            currency_code="ngn",
+            lines=(),
+        ),
+        actor_reference="person:ada",
+        recorded_at=NOW,
+    )
+    assert claim.total_claimed_amount == Decimal("0")
+    with pytest.raises(InvalidCommand, match="add a line"):
+        submit(db, _scope(), claim, NOW)

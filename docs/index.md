@@ -13,6 +13,8 @@
 
 - [Choose features and brand your product](guides/build-a-product.md).
 - [Add a custom field](guides/custom-fields.md).
+- [Declare a list](guides/declared-lists.md).
+- [Connect two modules](guides/connect-two-modules.md).
 - [Apply database migrations](guides/migrations.md).
 - [Ship a module's surfaces, jobs and selection](guides/module-surfaces.md).
 - [Understand testing and checks](guides/testing.md).
@@ -20,8 +22,13 @@
 
 ## Explore the modules
 
+- [Composability audit](inventories/composability/README.md) covers 128 package directories, current findings and acceptance cases. [Open the findings tracker](inventories/composability/findings.csv).
+- [Money and Financial Integrity Completion Audit](inventories/composability/money/README.md) covers financial exceptions, transaction safeguards and verification evidence.
+- [ERP and Sub product roadmap](ERP_SUB_PRODUCT_ROADMAP.md) follows fresh composition from Starter development through migration and cutover.
+- [ERP and Sub composition and migration register](inventories/composability/products/README.md) tracks 170 journeys, product responsibilities, migration controls and outstanding decisions.
+- [Platform Capability Completeness](inventories/composability/capabilities/README.md) tracks record coverage, relationship gaps and open decisions.
 - [What each module does](modules/index.md): short explanations grouped by purpose.
-- [Reference app features](modules/reference-features.md): the nine application-owned features.
+- [Reference app features](modules/reference-features.md): the seven application-owned features.
 - Each package entry explains its purpose, when to use it and its boundary.
 
 ## Look something up

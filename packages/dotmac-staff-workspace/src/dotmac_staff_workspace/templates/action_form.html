@@ -1,0 +1,117 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, textarea_field, select_field, checkbox_field, lookup_field, form_actions, field_message %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% macro one_field(f, words, live=false) -%}
+{% if f.get("needed") is not none %}<div data-needed-when="{{ f.needed }}">{% endif %}
+{% if f.kind == "textarea" %}{{ textarea_field(f.name, f.label, value=f.value, error=f.error or none, required=f.required, live=live) }}
+{% elif f.kind == "select" %}
+{#- Outside the form's submission (`form` names none). #}
+{% set by = ("[name='" ~ f.narrow_by ~ "'],[name='" ~ f.narrow_by ~ "_text']") if f.get("narrow_url") else "" %}
+{% if by %}<span hidden hx-get="{{ f.narrow_url }}" hx-trigger="change from:closest form" hx-include="{{ by }},#f-{{ f.name }}" hx-target="#f-{{ f.name }}" hx-swap="innerHTML" hx-select="unset" hx-select-oob="unset" hx-push-url="false" hx-sync="this:replace"></span>{% endif %}
+{% if f.search_url and f.get("search_post") %}{#- Asked on Enter or Find, never while typing; the words travel in the body. #}
+<input type="search" name="q" id="q-{{ f.name }}" form="f-{{ f.name }}-find" class="dmui-field__control" placeholder="Search" aria-label="Search {{ f.label }}" autocomplete="off" hx-post="{{ f.search_url }}" hx-trigger="search" hx-target="#f-{{ f.name }}" hx-include="#f-{{ f.name }}" hx-swap="innerHTML" hx-select="unset" hx-select-oob="unset" hx-push-url="false" hx-sync="this:replace">
+<button type="button" class="dmui-button" hx-post="{{ f.search_url }}" hx-target="#f-{{ f.name }}" hx-include="#q-{{ f.name }},#f-{{ f.name }}" hx-swap="innerHTML" hx-select="unset" hx-select-oob="unset" hx-push-url="false">Find</button>
+{% elif f.search_url %}<input type="search" name="q" form="f-{{ f.name }}-find" class="dmui-field__control" placeholder="Search" aria-label="Search {{ f.label }}" autocomplete="off" hx-get="{{ f.search_url }}" hx-trigger="input changed delay:300ms, search" hx-target="#f-{{ f.name }}" hx-include="#f-{{ f.name }}{% if by %},{{ by }}{% endif %}" hx-swap="innerHTML" hx-select="unset" hx-select-oob="unset" hx-push-url="false" hx-sync="this:replace">{% endif %}
+{{ select_field(f.name, f.label, f.options, value=f.value, error=f.error or none, required=f.required, blank_label=(words.form_choose if f.required else ""), live=live) }}
+{% elif f.kind == "checkbox" %}{{ checkbox_field(f.name, f.label, checked=(f.value in ("1", "true", "on")), error=f.error or none, live=live) }}
+{% elif f.kind == "password" %}{{ text_field(f.name, f.label, kind="password", autocomplete="new-password", error=f.error or none, required=f.required) }}
+{{ text_field(f.name ~ "__again", words.form_again ~ " " ~ f.label, kind="password", autocomplete="new-password", required=f.required) }}
+{% elif f.kind == "record" %}{{ lookup_field(f.name, f.label, f.text or f.value, [], value=f.value, error=f.error or none, required=f.required) }}
+{% else %}{{ text_field(f.name, f.label, value=f.value, error=f.error or none, required=f.required, kind=f.kind, live=live) }}
+{% endif %}
+{% if f.help %}<p class="dmui-record-note">{{ f.help }}</p>{% endif %}
+{#- What choosing this record says; asked again when the box changes. #}
+{% if f.get("says_url") %}<div data-says="{{ f.name }}" hx-get="{{ f.says_url }}" hx-trigger="change from:closest form" hx-include="[name='{{ f.name }}'],[name='{{ f.name }}_text']" hx-target="this" hx-swap="innerHTML" hx-select="unset" hx-select-oob="unset" hx-push-url="false" hx-sync="this:replace">{% for text in f.says %}<p class="dmui-record-note">{{ text }}</p>{% endfor %}</div>{% endif %}
+{% if f.now is not none %}<p class="dmui-record-note" data-now="{{ f.name }}">{{ words.form_now }}: {{ f.now if f.now else "—" }}</p>{% endif %}
+{#- A need that always holds shows without script; one with tests, when they do. #}
+{% if f.get("needed") is not none %}<p class="dmui-record-note" data-needed-mark{% if f.needed %} hidden{% endif %}>{{ words.form_needed }}</p></div>{% endif %}
+{%- endmacro %}
+{% block admin_content %}
+{% call page_frame(title) %}
+<nav class="dmui-record-note" aria-label="{{ title }}" data-path>{% for label, href in trail %}{% if not loop.first %} / {% endif %}{% if href %}<a class="dmui-entity-link" href="{{ href }}">{{ label }}</a>{% else %}{{ label }}{% endif %}{% endfor %}</nav>
+<form class="dmui-form" method="post" action="{{ post_url }}" data-action-form{% if own_code_label %} data-once{% endif %}>
+{{ csrf_field(csrf_token) }}
+{% if changed %}<p class="dmui-notice" role="alert" data-changed>{{ words.form_changed }}</p>{% endif %}
+{% if said %}<p class="dmui-notice" role="status">{{ said }}</p>{% endif %}
+{% if invalid %}<p class="dmui-notice" role="alert">{{ words.form_invalid }}</p>{% endif %}
+{% if effect %}<p class="dmui-record-note" data-effect>{{ status_badge(effect, effect_tone) }}</p>{% endif %}
+{% for problem in problems %}<p class="dmui-notice" role="alert" data-problem>{{ problem }}</p>{% endfor %}
+{% for name, text in was.items() %}<input type="hidden" name="was.{{ name }}" value="{{ text }}">{% endfor %}
+{% for label, value in held %}<p class="dmui-record-note" data-held>{{ label }}: {{ value }}</p>{% endfor %}
+{#- Enter presses the first button of the form: this one, never a line's. #}
+{% if parts %}<button type="submit" hidden></button>{% endif %}
+{% if works_live %}<div hx-post="{{ post_url }}" hx-include="closest form" hx-headers='{"X-Works-Out": "1"}' hx-trigger="input delay:500ms from:closest form, change delay:500ms from:closest form" hx-target="#live" hx-select="#live" hx-select-oob="unset" hx-swap="outerHTML" hx-sync="this:replace" hx-push-url="false"></div>{% endif %}
+{% for f in fields %}
+{{ one_field(f, words, live=works_live) }}
+{% endfor %}
+{% if own_code_label %}{{ text_field("own_code", own_code_label, required=true, autocomplete="one-time-code") }}{% endif %}
+{% for part in parts %}
+<section class="dmui-panel" aria-label="{{ part.title }}" data-part="{{ part.code }}">
+<h2 class="dmui-panel__title">{{ part.title }}</h2>
+<div class="dmui-panel__body">
+{% for row in part.rows %}
+<fieldset class="dmui-panel__body" data-row="{{ row.number }}">
+{% if part.lines %}<legend class="dmui-record-note">{{ row.number + 1 }}</legend>{% endif %}
+{% if row.changed %}<p class="dmui-notice" role="alert">{{ words.line_changed }}</p>{% endif %}
+{% for name, value in row.hidden %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{% if row.removed %}<p class="dmui-record-note">{{ words.line_removed }}</p>{% endif %}
+<div{% if row.removed %} hidden{% endif %}>
+{% for f in row.fields %}{{ one_field(f, words) }}{% endfor %}
+</div>
+{% if part.lines %}<p class="dmui-record-actions">
+{% if row.removed %}<button type="submit" class="dmui-button" name="_line" value="keep:{{ part.code }}:{{ row.number }}" formnovalidate>{{ words.line_keep }}</button>
+{% else %}
+{% if part.ordered and not loop.first %}<button type="submit" class="dmui-button" name="_line" value="up:{{ part.code }}:{{ row.number }}" formnovalidate>{{ words.line_up }}</button>{% endif %}
+{% if part.ordered and not loop.last %}<button type="submit" class="dmui-button" name="_line" value="down:{{ part.code }}:{{ row.number }}" formnovalidate>{{ words.line_down }}</button>{% endif %}
+<button type="submit" class="dmui-button" name="_line" value="remove:{{ part.code }}:{{ row.number }}" formnovalidate>{{ words.line_remove }}</button>
+{% endif %}
+</p>{% endif %}
+</fieldset>
+{% endfor %}
+{% if part.lines or part.adds %}<p class="dmui-record-actions"><button type="submit" class="dmui-button" name="_line" value="add:{{ part.code }}" formnovalidate>{{ words.line_add }}</button></p>{% endif %}
+{% for label, total in part.totals %}<p class="dmui-record-note" data-total>{{ words.line_total }} {{ label }}: {{ total }}</p>{% endfor %}
+</div>
+</section>
+{% endfor %}
+<div id="live">
+{% if typing %}
+{% if changed %}<p class="dmui-notice" role="alert">{{ words.form_changed }}</p>{% endif %}
+{% if said %}<p class="dmui-notice" role="status">{{ said }}</p>{% endif %}
+{% for f in fields if f.kind in ("record", "password") and f.error and f.value %}<p class="dmui-notice" role="alert">{{ f.label }}: {{ f.error }}</p>{% endfor %}
+{% for problem in problems %}<p class="dmui-notice" role="alert">{{ problem }}</p>{% endfor %}
+{% endif %}
+{% if preview %}
+<section class="dmui-panel" aria-label="{{ words.preview_title }}" data-preview>
+<h2 class="dmui-panel__title">{{ words.preview_title }}</h2>
+<div class="dmui-panel__body">
+{% for f in fields %}{% for text in f.get("says", ()) %}<p class="dmui-record-note" data-says-preview>{{ text }}</p>{% endfor %}{% endfor %}
+{% if preview.worked %}
+<table class="dmui-table" data-worked>
+{% if preview.worked.columns %}<thead><tr>{% for label in preview.worked.columns %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>{% endif %}
+<tbody>{% for row in preview.worked.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table>
+{% for label, amount in preview.worked.totals %}<p><strong>{{ label }}: {{ "{:,f}".format(amount) }}</strong></p>{% endfor %}
+{% endif %}
+{% for change in preview.changes %}
+<p><strong>{{ words["preview_" ~ change.how] }}: {{ change.kind }} {{ change.title }}</strong></p>
+{% for label, old, new in change.fields %}
+<p class="dmui-record-note">{{ label }}: {% if new is none %}{{ words.preview_changed }}{% else %}{% if old %}{{ old }} &rarr; {% endif %}{{ new }}{% endif %}</p>
+{% endfor %}
+{% endfor %}
+{% for module, count in preview.others %}<p class="dmui-record-note">{{ words.preview_others.replace("{count}", count|string).replace("{module}", module.replace("_", " ")|capitalize) }}</p>{% endfor %}
+{% if preview.messages %}<p class="dmui-record-note">{{ words.preview_messages.replace("{count}", preview.messages|string) }}</p>{% endif %}
+{% if preview.other %}<p class="dmui-record-note">{{ words.preview_rows.replace("{count}", preview.other|string) }}</p>{% endif %}
+{% if not preview.worked and not preview.changes and not preview.others and not preview.messages and not preview.other %}<p class="dmui-record-note">{{ words.preview_nothing }}</p>{% endif %}
+</div>
+</section>
+<input type="hidden" name="_seal" value="{{ preview.seal }}">
+{% endif %}
+</div>
+{% if fields | selectattr("needed") | list %}<script src="{{ static_asset_url('/static/dotmac-ui/js/form-parts.js') }}" defer></script>{% endif %}
+{{ form_actions(words.preview_confirm if preview else (submit_label or words.form_save), cancel_href=cancel_url, cancel_label=words.cancel) }}
+</form>
+{#- Each box's message, beside the box; an empty box isn't told off. #}
+{% if typing %}{% for f in fields if f.kind not in ("record", "password") %}{{ field_message(f.name, f.error if f.value else none, swap=true) }}{% endfor %}{% endif %}
+{% endcall %}
+{% endblock %}

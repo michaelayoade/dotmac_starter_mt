@@ -11,7 +11,15 @@ verification = { status = "prod_observed", receipt_sha256 = "" }   # no lab rece
 [operations]
 version = true
 list_onts = true
+ont_detail = true
+ont_optical = true
+service_ports = true
+line_profiles = true
+service_profiles = true
+list_new_onts = true
+config_export = true
 
 [quirks]
+readers_unrecorded = { text = "the single-ONT, profile and new-ONT readers are proven on synthetic replies only", transcripts = ["ont_detail/normal"] }
 spaced_fsp = { text = "F/S/P is printed as '0/ 2/1' with a padded slot", transcripts = ["ont_inventory/spaced_fsp"] }
 line_editor_spaces = { text = "spaces collapse if the line arrives mid-redraw; the echo shows the collapsed command", transcripts = ["send/space_collapse_echo"] }

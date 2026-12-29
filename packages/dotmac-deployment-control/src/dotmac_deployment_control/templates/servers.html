@@ -1,0 +1,42 @@
+{% extends "layouts/platform.html" %}
+{% from "deployment_control/_parts.html" import post, problem %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import text_field %}
+{% set page_title = "Servers" %}
+{% block platform_content %}
+{{ problem(error) }}
+{% if added %}
+{% call record_panel("Run on " ~ added.name ~ " within 15 minutes") %}
+<pre><code>sudo dotmac-server enroll {{ added.address }} {{ added.code }} --key {{ added.key }} --execute</code></pre>
+{% endcall %}
+{% endif %}
+{% for row in rows %}
+{% set server = row.server %}
+{% set base = "/platform/deployments/servers/" ~ server.id %}
+{% call record_panel(server.name) %}
+<p>{{ status_badge(server.status, "positive" if server.status == "active" else "warning") }}</p>
+<dl class="dmui-record-facts">
+{% for term, value in [("Last contact", moment(server.last_contact_at)), ("Agent", server.agent_version or ""), ("Disk", row.disk), ("Fingerprint", server.key_fingerprint or row.presented or "")] %}{% if value %}
+<div class="dmui-record-facts__row"><dt class="dmui-record-facts__term">{{ term }}</dt><dd class="dmui-record-facts__value"><code>{{ value }}</code></dd></div>
+{% endif %}{% endfor %}
+</dl>
+{% if row.presented %}
+{% call post(base ~ "/confirm", csrf_token, command, "Confirm", primary=true) %}
+{{ text_field("printed", "Fingerprint printed on the server", required=true) }}
+{% endcall %}
+{% endif %}
+{% call post(base ~ "/remove", csrf_token, command, "Remove") %}
+{{ text_field("reason", "Reason", required=true) }}
+{{ text_field("name", "Type " ~ server.name, required=true) }}
+{% endcall %}
+{% endcall %}
+{% else %}
+<p>No servers</p>
+{% endfor %}
+{% call record_panel("Add server") %}
+{% call post("/platform/deployments/servers", csrf_token, command, "Add", primary=true) %}
+{{ text_field("name", "Name", required=true) }}
+{% endcall %}
+{% endcall %}
+{% endblock %}

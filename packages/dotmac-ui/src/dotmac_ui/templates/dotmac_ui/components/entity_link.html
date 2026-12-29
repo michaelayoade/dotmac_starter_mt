@@ -1,0 +1,13 @@
+{# record_link(href, label, peek=none): a link in the shared record-link style, for hosts that hold only an address.
+   entity_link(link): link is a resolved dotmac_ui.entities.EntityLink. A link with no href is plain text.
+   A link with a peek reference opens Quick View (see static/dotmac-ui/js/quick-view.js). #}
+{% macro entity_link(link) -%}
+{%- if link.href -%}
+<a class="dmui-entity-link" href="{{ link.href }}"{% if link.peek %} data-peek="{{ link.peek }}" aria-haspopup="dialog"{% endif %}>{{ link.label }}</a>
+{%- else -%}
+<span class="dmui-entity-link dmui-entity-link--plain">{{ link.label }}</span>
+{%- endif -%}
+{%- endmacro %}
+{% macro record_link(href, label, peek=none) -%}
+<a class="dmui-entity-link" href="{{ href }}"{% if peek %} data-peek="{{ peek }}" aria-haspopup="dialog"{% endif %}>{{ label }}</a>
+{%- endmacro %}

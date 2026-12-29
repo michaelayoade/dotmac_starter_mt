@@ -20,6 +20,14 @@ from dotmac_payroll.contracts import (
     PayComponentInput,
     PayRuleInput,
 )
+from dotmac_payroll.differences import (
+    Due,
+    NotFollowed,
+    last_standing_payslip,
+    months_back,
+    outstanding,
+    paid_months,
+)
 from dotmac_payroll.manifest import module
 from dotmac_payroll.migrations import versions_dir
 from dotmac_payroll.service import (
@@ -51,7 +59,7 @@ from dotmac_payroll.totals import (
     validate_payment_total,
 )
 
-__version__ = "0.1.0a7"
+__version__ = "0.1.0a9"
 
 __all__ = [
     "CONSEQUENCE_OWNER",
@@ -73,6 +81,12 @@ __all__ = [
     "PayrollRunTotals",
     "PayrollTotalsViolation",
     "__version__",
+    "Due",
+    "NotFollowed",
+    "months_back",
+    "outstanding",
+    "last_standing_payslip",
+    "paid_months",
     "aggregate_payroll_run_totals",
     "adjust_liability",
     "approve_payroll_run",

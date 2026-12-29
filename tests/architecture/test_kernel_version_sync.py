@@ -100,10 +100,6 @@ def test_the_version_is_a_pep440_release_prerelease_or_development_marker() -> N
 # exact-replay writes adopted a98's public engine-free transaction surface;
 # their allocations remain recorded there.
 LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
-    # Published a106 first ships LEARNING_MIGRATION_OWNER and the tenant-audit
-    # prerequisite consumed by its manifest; a105 ships neither. Allocation
-    # and highest capability coincide, so this is the allocation-backed rule.
-    "dotmac-learning": "0.1.0a106",
     # The commerce cohort: kernel a89 added BILLING/COLLECTIONS/ORDERS/
     # SUBSCRIPTIONS to MIGRATION_OWNER_LEDGER. Collections consumes nothing
     # newer; Billing and Subscriptions consume later capabilities recorded in
@@ -113,18 +109,13 @@ LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
     "dotmac-support-access": "0.1.0a88",
     "dotmac-ai-operations": "0.1.0a88",
     "dotmac-compliance-reporting": "0.1.0a88",
-    "dotmac-remote-access": "0.1.0a88",
+    "dotmac-remote-access": "0.1.0a115",
     "dotmac-analytics": "0.1.0a85",
-    "dotmac-banking": "0.1.0a85",
     "dotmac-documents": "0.1.0a85",
-    "dotmac-finance": "0.1.0a85",
-    "dotmac-inbox": "0.1.0a85",
+    "dotmac-document-rendering": "0.1.0a113",
     "dotmac-party": "0.1.0a85",
     "dotmac-payroll": "0.1.0a85",
-    "dotmac-procurement": "0.1.0a85",
     "dotmac-projects": "0.1.0a85",
-    "dotmac-records": "0.1.0a85",
-    "dotmac-surveys": "0.1.0a85",
     "dotmac-work-orders": "0.1.0a85",
     "dotmac-workflow-runtime": "0.1.0a88",
     # The ISP essential-domain cohort (ADR-0058) and the four customer-journey
@@ -135,34 +126,22 @@ LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
     # a91 is both the allocation and the first kernel that can register any of
     # them, which is the ordinary rule rather than an exception — none of the
     # fourteen consumes a kernel capability newer than its own allocation.
-    "dotmac-service-catalog": "0.1.0a91",
     "dotmac-qualification": "0.1.0a91",
     "dotmac-services": "0.1.0a91",
     "dotmac-usage": "0.1.0a91",
     "dotmac-usage-rating": "0.1.0a91",
     "dotmac-service-access-policy": "0.1.0a91",
-    "dotmac-inbox-operations": "0.1.0a91",
-    "dotmac-response-obligations": "0.1.0a95",
     "dotmac-workforce": "0.1.0a91",
     "dotmac-fx-policy": "0.1.0a91",
     "dotmac-service-orders": "0.1.0a91",
     "dotmac-payments": "0.1.0a91",
     "dotmac-service-changes": "0.1.0a91",
-    "dotmac-operational-escalations": "0.1.0a91",
     # ADR-0026 allocated `mod_approvals` in a59; the corrected explicit
     # plane-selection contract lands in a61, so its row lives in
     # CAPABILITY_RAISED_FLOORS below rather than here.
     # Durable timers' ledger row (a72) is its allocation; its floor was raised
     # by the job runner's `dotmac_kernel.jobs` and so lives in
     # CAPABILITY_RAISED_FLOORS below.
-    # Brand profiles is the ordinary case for a fourth time: `BRAND_PROFILES_
-    # MIGRATION_OWNER` and this module landed in the same a77 change, and every
-    # capability it consumes — `platform_tables` (a53), the prerequisite
-    # contract (a56), `supported_plane_sets` (a61) — predates that allocation.
-    # Its three siblings from the same ADR-0057 cohort do NOT sit here; see
-    # UNPUBLISHED_ALLOCATION_FLOORS below for why an allocation can fail to be
-    # a floor.
-    "dotmac-brand-profiles": "0.1.0a77",
     # Sites is the marketing cohort tip: a81 both allocates its lineage and is
     # the first installable kernel carrying all four marketing allocations.
     "dotmac-sites": "0.1.0a81",
@@ -173,10 +152,6 @@ LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
     # every capability it consumes — `requires` (a56), the two prerequisite
     # names — predates that allocation, so the ledger row alone sets the floor.
     "dotmac-positioning": "0.1.0a83",
-    # Web Analytics owns a fresh tenant-only lineage and consumes only the
-    # prerequisite contract that predates its a84 allocation. Its ledger row
-    # is therefore the effective floor.
-    "dotmac-web-analytics": "0.1.0a86",
     # Money flows owns mod_mflows / mf, reserved in kernel source by #1055 and
     # first PUBLISHED in a110 (a109 carries no reservation), which also ships
     # the 0032 dispatch migration and the 0033/0034 append-only receipts it
@@ -194,6 +169,46 @@ LEDGER_ALLOCATION_RELEASES: dict[str, str] = {
 # from the one above: an unlisted module is an untested floor, and "this one is
 # special" has to say why.
 CAPABILITY_RAISED_FLOORS = {
+    # Their definitions and pages (`doctype_resource`) are in no published kernel
+    # before a115; the second value stays the allocation.
+    "dotmac-banking": ("0.1.0a115", "0.1.0a85"),
+    "dotmac-inbox": ("0.1.0a115", "0.1.0a85"),
+    "dotmac-procurement": ("0.1.0a115", "0.1.0a85"),
+    "dotmac-fiber-plant": ("0.1.0a115", "0.1.0a82"),
+    "dotmac-network-topology": ("0.1.0a115", "0.1.0a82"),
+    "dotmac-pon-access": ("0.1.0a115", "0.1.0a82"),
+    # Definitions, pages and record actions that no published kernel has; a111
+    # allocated the schema.
+    "dotmac-performance": ("0.1.0a115", "0.1.0a111"),
+    # Payslip pages and definitions.
+    "dotmac-payroll": ("0.1.0a115", "0.1.0a85"),
+    # Allocated in a82; 0.3.0a1 runs its reservation commands on the command
+    # road (`dotmac_kernel.commands`), in kernel 0.1.0a115.
+    "dotmac-inventory": ("0.1.0a115", "0.1.0a82"),
+    # These declare their audit columns with `dotmac_kernel.audit_columns`, in
+    # the next kernel (a113); the second value stays the allocation.
+    "dotmac-web-analytics": ("0.1.0a113", "0.1.0a86"),
+    # Its manifest requires `tenant_settings.v1` (a113); reporting was
+    # allocated in a111.
+    # Its data sources state what each filter reads (`SourceFilter.reads`,
+    # a115).
+    "dotmac-reporting": ("0.1.0a115", "0.1.0a111"),
+    # The recycle bin imports `dotmac_kernel.recycle_bin`, in the next kernel
+    # (a113); the namespace was allocated in a85.
+    "dotmac-records": ("0.1.0a113", "0.1.0a85"),
+    # Its writes use a98's engine-free public savepoint API
+    # (dotmac_kernel.transactions); the namespace was allocated in a85.
+    # Audit column declarations raise it to a113.
+    "dotmac-surveys": ("0.1.0a115", "0.1.0a85"),
+    # Its sweep uses a98's engine-free public savepoint API
+    # (dotmac_kernel.transactions); the namespace was allocated in a95. Events
+    # go through the application's port, so nothing newer is consumed.
+    "dotmac-response-obligations": ("0.1.0a98", "0.1.0a95"),
+    # Its sweeps use a98's engine-free public savepoint API
+    # (dotmac_kernel.transactions); the namespace was allocated in a91. Shown on
+    # the a95 tag: the module does not import there (no `transactions`), and its
+    # whole suite passes on the a98 tag.
+    "dotmac-operational-escalations": ("0.1.0a98", "0.1.0a91"),
     # Composed-safe creators use a98's engine-free public savepoint API
     # (dotmac_kernel.transactions); the namespace was allocated in a85.
     # a4's posting-rule and timing commands read settings with a105's
@@ -201,7 +216,8 @@ CAPABILITY_RAISED_FLOORS = {
     # with `dotmac_kernel.jobs.JobSpec`, first published in a111; that
     # consumed capability outranks both. a85 stays the namespace allocation
     # coordinate.
-    "dotmac-accounting": ("0.1.0a111", "0.1.0a85"),
+    # Audit column declarations raise it to a113.
+    "dotmac-accounting": ("0.1.0a113", "0.1.0a85"),
     # Historical admission consumes semantic_encoding's cv1 digest/frames and
     # canonical instants, first available in published a103. The namespace was
     # allocated in a85, which cannot supply those later public APIs.
@@ -209,11 +225,13 @@ CAPABILITY_RAISED_FLOORS = {
     # create_account and link_party_reference use a98's engine-free public
     # savepoint API (dotmac_kernel.transactions); the namespace was allocated
     # in a91. The strict-bound ERP runtime refuses dotmac_kernel.db.
-    "dotmac-customers": ("0.1.0a98", "0.1.0a91"),
+    # `tenant_settings.v1` (a113), for the date settings the screens read,
+    # raises it again.
+    "dotmac-customers": ("0.1.0a113", "0.1.0a91"),
     # The claim liability's historical admission fingerprints its evidence with
-    # semantic_encoding's cv1 digest/frames and canonical instants, first
-    # available in published a103; the namespace was allocated in a85.
-    "dotmac-expenses": ("0.1.0a103", "0.1.0a85"),
+    # Its approvals dependency needs a106; the cv1 digest/frames it also uses
+    # were first published in a103. The namespace was allocated in a85.
+    "dotmac-expenses": ("0.1.0a106", "0.1.0a85"),
     # Grant-bound Health writers consume the engine-free a98 savepoint API.
     "dotmac-platform-health": ("0.1.0a98", "0.1.0a88"),
     # Opening-window refusal recovery observes Kernel's exact-root rollback
@@ -230,7 +248,8 @@ CAPABILITY_RAISED_FLOORS = {
     # stateless contract-2 ModuleManifest (supported since a88, the config-layers
     # coordinate) and consumes the settings history writer, `stored_at` and
     # contract-2 web surfaces, matching its declared dependency floor of a110.
-    "dotmac-settings-admin": ("0.1.0a110", "0.1.0a88"),
+    # Its settings pages, wording and audit columns are a113.
+    "dotmac-settings-admin": ("0.1.0a113", "0.1.0a88"),
     # Files has been raised three times and the table records only the highest:
     # mod_files was ALLOCATED in a54, a56 made fi_0001's prerequisite
     # declarations installable, a61 carried ADR-0028's `supported_plane_sets`
@@ -241,13 +260,16 @@ CAPABILITY_RAISED_FLOORS = {
     # not the previous floor. Shipping a3's successor at a61 would declare a
     # floor the wheel cannot satisfy: a consumer resolving kernel a61-a97
     # passes the constraint and then fails at the import.
-    "dotmac-files": ("0.1.0a98", "0.1.0a54"),
+    # a98 held until a113: the manifest now imports `TENANT_SETTINGS_V1`.
+    # Its data sources state what each filter reads (`SourceFilter.reads`,
+    # a115).
+    "dotmac-files": ("0.1.0a115", "0.1.0a54"),
     # a71 allocated mod_people and remained a1's effective floor. a2 imports
     # `dotmac_kernel.transactions.conflict_savepoint`, the public engine-free
     # transaction surface first published in a98. An earlier kernel has the
     # allocation but not that supported seam, so the consumed capability now
     # outranks the allocation while a71 remains the provenance coordinate.
-    "dotmac-people": ("0.1.0a98", "0.1.0a71"),
+    "dotmac-people": ("0.1.0a115", "0.1.0a71"),
     # Tax's a4 exact-replay ensures import the same public engine-free
     # transaction surface. Its namespace was allocated in a85, but tagged
     # kernel releases before a98 do not contain `dotmac_kernel.transactions`,
@@ -269,9 +291,8 @@ CAPABILITY_RAISED_FLOORS = {
     # and participant-decided compensation contract, all of which arrive in a89
     # -- a kernel below that cannot satisfy the participant port the module is
     # written against.
-    # The tenant-audit prerequisite adopted by the successor first ships in
-    # published a106; a87 remains the namespace allocation coordinate.
-    "dotmac-fulfillment": ("0.1.0a106", "0.1.0a87"),
+    # The words for its audit actions raise it to a113.
+    "dotmac-fulfillment": ("0.1.0a113", "0.1.0a87"),
     # Immutable tag inspection is the evidence here: a71's changelog described
     # the campaign allocation early, but CAMPAIGNS_MIGRATION_OWNER first exists
     # in published tag a72. a73 is the operative floor because Sub-first
@@ -286,7 +307,8 @@ CAPABILITY_RAISED_FLOORS = {
     # these moved out of LEDGER_ALLOCATION_RELEASES rather than keeping their
     # allocation floors.
     "dotmac-application-directory": ("0.1.0a56", "0.1.0a46"),
-    "dotmac-imports": ("0.1.0a56", "0.1.0a55"),
+    # Audit column declarations raise it to a113.
+    "dotmac-imports": ("0.1.0a113", "0.1.0a55"),
     # a56 raised this one first (the prerequisite contract). a97 raises it
     # again: 0.2.0a4 declares a `WebSurfaceContribution` at module contract
     # generation 2, and a kernel below a97 has neither the type nor generation 2
@@ -295,15 +317,15 @@ CAPABILITY_RAISED_FLOORS = {
     # module actually consumes, while a13 stays as the allocation evidence.
     # The tenant-audit prerequisite raises the highest consumed capability
     # again to published a106; a13 still records the namespace allocation.
-    "dotmac-template-studio": ("0.1.0a106", "0.1.0a13"),
-    # Stateless (no namespace), so the second value is only the first tag that
-    # ships the `transactions` surface it consumes. a111 is the first published
-    # kernel shipping `dotmac_kernel.identity_admin` (imported by the service)
-    # and `ModuleManifest.runtime_requires` with the `identity_admin.v1`
-    # prerequisite (declared by the manifest); an earlier kernel fails at import
-    # with ModuleNotFoundError for `dotmac_kernel.identity_admin` (proven at a110
-    # by scripts/module_floor_check.sh). See LATER_SURFACES_RAISING_THE_FLOOR.
-    "dotmac-access-admin": ("0.1.0a111", "0.1.0a98"),
+    # `TENANT_SETTINGS_V1` (manifest and ts_0005) raises it again, to a113.
+    "dotmac-template-studio": ("0.1.0a113", "0.1.0a13"),
+    # Stateless and ships no ledger row, so the second value is only the first
+    # tag that ships the `transactions` surface it consumes (a98). Sign-in
+    # declares `tenant_settings.v1` (a113), the floor; access administration
+    # imports `dotmac_kernel.identity_admin` (a111). See
+    # LATER_SURFACES_RAISING_THE_FLOOR.
+    # a115: the declared dashboard, report and step-by-step pages.
+    "dotmac-staff-workspace": ("0.1.0a115", "0.1.0a98"),
     # ADR-0023 dual-plane (`platform_tables`, a53) raised this one first; the
     # prerequisite contract raises it again. The floor is always the highest
     # capability the module actually consumes, not the first one that moved it.
@@ -324,18 +346,28 @@ CAPABILITY_RAISED_FLOORS = {
     # import is the SAME a100 module the attestation writers already required,
     # so a100 still suffices — no further move.
     "dotmac-release-catalog": ("0.1.0a100", "0.1.0a44"),
-    "dotmac-ticketing": ("0.1.0a61", "0.1.0a39"),
+    # The module's own suite fails on a91 and a95 (no
+    # `dotmac_kernel.transactions`, used for the conflict savepoint) and passes
+    # on a98. The screens are a separate package.
+    # Audit column declarations raise it to a113.
+    "dotmac-ticketing": ("0.1.0a113", "0.1.0a39"),
     # The job runner and the manifest's `jobs=` import `dotmac_kernel.jobs`
     # (JobSpec, resolve_job_handler), first published in a111; a110 has no such
     # module and refuses the manifest at import. a72 allocated mod_timers.
-    "dotmac-durable-timers": ("0.1.0a111", "0.1.0a72"),
+    # Its data sources state what each filter reads (`SourceFilter.reads`,
+    # a115).
+    "dotmac-durable-timers": ("0.1.0a115", "0.1.0a72"),
     # a61 (`supported_plane_sets`) held until a67 published `outbox_relay.v1`,
     # which this module's `ap_0002` verifies and its manifest declares. The
     # floor is always the HIGHEST capability actually consumed.
     # a67 held until a100: this module's own manifest now declares
     # `database_catalog=` (`ModuleDatabaseCatalogContributionV1`), importing
     # `dotmac_kernel.product_database_catalog`, first published in a100.
-    "dotmac-approvals": ("0.1.0a100", "0.1.0a59"),
+    # a100 held until a106: the manifest now imports `TENANT_AUDIT_LOG_V1`, the
+    # tenant prerequisite for the audit trail that `ap_0005` onwards writes,
+    # first published in a106.
+    # a106 held until a113: the manifest now imports `TENANT_SETTINGS_V1`.
+    "dotmac-approvals": ("0.1.0a113", "0.1.0a59"),
     # Numbering's own ledger row is a65, and for one release that WAS its floor
     # — every other capability it consumes (`platform_tables` a53,
     # `requires`/`tenant_requires` a56/a60, `supported_plane_sets` a61) predates
@@ -347,7 +379,8 @@ CAPABILITY_RAISED_FLOORS = {
     # is ever reached. The floor moved for a capability, so the row moved with
     # it. a4 additionally imports the engine-free transaction seam at package
     # import for strict create/enroll. a98 publishes that surface; a97 does not.
-    "dotmac-numbering": ("0.1.0a98", "0.1.0a65"),
+    # a115: its definitions read `dotmac_kernel.record_numbers`.
+    "dotmac-numbering": ("0.1.0a115", "0.1.0a65"),
     # Integration held a58 — its own ledger row — through `0.1.0a1`, `0.1.0a2`
     # and `0.1.0a3`, all PUBLISHED. `0.1.0a4` declares `idempotency_ledger.v1`,
     # the a66 name for the at-most-once tables `run_effect_once` has been
@@ -370,7 +403,8 @@ CAPABILITY_RAISED_FLOORS = {
     # durable plan under `dotmac_kernel.transactions.conflict_savepoint`,
     # the public engine-free transaction surface first published in a98.
     # a58 stays as the allocation coordinate; capability outranks it.
-    "dotmac-integration": ("0.1.0a98", "0.1.0a58"),
+    # Audit column declarations raise it to a113.
+    "dotmac-integration": ("0.1.0a113", "0.1.0a58"),
     # Entitlement allocation held a56 through `0.1.0a1`..`0.1.0a4`, all four
     # PUBLISHED, and that a56 was `platform_tables` (ADR-0023) rather than its
     # a45 ledger row. `0.1.0a5` declares `idempotency_ledger.v1`, the a66 name
@@ -393,7 +427,8 @@ CAPABILITY_RAISED_FLOORS = {
     # a68 held until a100: this module's own manifest now declares
     # `database_catalog=` (`ModuleDatabaseCatalogContributionV1`), importing
     # `dotmac_kernel.product_database_catalog`, first published in a100.
-    "dotmac-entitlement-allocation": ("0.1.0a100", "0.1.0a45"),
+    # The words for its audit actions raise it to a113.
+    "dotmac-entitlement-allocation": ("0.1.0a113", "0.1.0a45"),
     # Both moved OUT of UNPUBLISHED_ALLOCATION_FLOORS below: that map's rule is
     # "the allocation itself is the highest thing needed, rounded up to the
     # first PUBLISHED kernel" (a74/a75 were never published; a77 is the first
@@ -402,8 +437,15 @@ CAPABILITY_RAISED_FLOORS = {
     # (`ModuleDatabaseCatalogContributionV1`), importing
     # `dotmac_kernel.product_database_catalog`, first published in a100, a real
     # CAPABILITY above the rounded-up a77 allocation floor.
-    "dotmac-commercial-agreements": ("0.1.0a100", "0.1.0a74"),
-    "dotmac-licensing": ("0.1.0a100", "0.1.0a75"),
+    # The words for their audit actions raise both to a113.
+    "dotmac-commercial-agreements": ("0.1.0a113", "0.1.0a74"),
+    "dotmac-licensing": ("0.1.0a113", "0.1.0a75"),
+    # These name their audit actions with `dotmac_kernel.wording.audit_words`, in
+    # the next kernel (a113); the second value stays the allocation.
+    "dotmac-brand-profiles": ("0.1.0a113", "0.1.0a77"),
+    "dotmac-deployment-control": ("0.1.0a113", "0.1.0a76"),
+    "dotmac-inbox-operations": ("0.1.0a113", "0.1.0a91"),
+    "dotmac-learning": ("0.1.0a113", "0.1.0a106"),
 }
 
 # The third rule, and the one the other two maps cannot state: a module whose
@@ -457,19 +499,14 @@ UNPUBLISHED_ALLOCATION_FLOORS = {
     # is only that the pin equals the allocation; nothing asked whether a82 was
     # installable, so eleven packages declared an unresolvable floor and every
     # gate passed.
-    "dotmac-inventory": ("0.1.0a83", "0.1.0a82"),
     "dotmac-assets": ("0.1.0a83", "0.1.0a82"),
     "dotmac-network-inventory": ("0.1.0a83", "0.1.0a82"),
     "dotmac-network-observability": ("0.1.0a83", "0.1.0a82"),
-    "dotmac-network-topology": ("0.1.0a83", "0.1.0a82"),
     "dotmac-network-assurance": ("0.1.0a83", "0.1.0a82"),
     "dotmac-network-control": ("0.1.0a83", "0.1.0a82"),
-    "dotmac-fiber-plant": ("0.1.0a83", "0.1.0a82"),
     "dotmac-network-access": ("0.1.0a83", "0.1.0a82"),
-    "dotmac-pon-access": ("0.1.0a83", "0.1.0a82"),
     "dotmac-referrals": ("0.1.0a85", "0.1.0a84"),
     "dotmac-reseller-management": ("0.1.0a85", "0.1.0a84"),
-    "dotmac-deployment-control": ("0.1.0a77", "0.1.0a76"),
     "dotmac-media-observations": ("0.1.0a81", "0.1.0a78"),
     "dotmac-content": ("0.1.0a81", "0.1.0a79"),
     "dotmac-publishing": ("0.1.0a81", "0.1.0a80"),
@@ -487,17 +524,16 @@ UNPUBLISHED_ALLOCATION_FLOORS = {
 # newest capability it imports. Keeping this separate from the allocation maps
 # avoids inventing a namespace merely to fit their shape.
 STATELESS_CAPABILITY_FLOORS: dict[str, str] = {
-    # V1 fingerprints are historical at a88; the new V2 public
-    # `semantic_encoding` capability first shipped at a103. Source commit
-    # 2e6613322c386e996565c8449b6c3672c9efd956 has a verified receipt for that
-    # release. The latest capability floor is therefore a103, with no fake DB
-    # namespace for this stateless module.
-    "dotmac-document-rendering": "0.1.0a103",
     # The engine consumes no kernel capability beyond registering a stateless
     # ModuleManifest, which a88 already supports (the dotmac-document-rendering
     # a1 floor). Sub pins a98, so adopting the engine never raises Sub's kernel
     # pin. ADR-0074.
     "dotmac-config-layers": "0.1.0a88",
+    # The composition owns no table and no lineage; its floor is the highest of
+    # the owner packages it composes (workforce a91, response obligations,
+    # escalations, ratings and ticketing a98) and of its own use of
+    # dotmac_kernel.transactions (a98). Its suite passes on the a98 tag.
+    "dotmac-support-flows": "0.1.0a98",
 }
 
 
@@ -800,7 +836,13 @@ def test_engine_free_transaction_import_floor_is_the_first_tag_that_ships_it(
         )
     )
     assert symbols, f"{distribution} no longer consumes the transaction surface"
-    floor, _allocation = CAPABILITY_RAISED_FLOORS[distribution]
+    # A stateless module has no allocation, so its floor lives in the stateless
+    # map; every other consumer's lives in the capability-raised map. Exactly
+    # one of them answers (test_a_module_has_exactly_one_floor_rule).
+    if distribution in STATELESS_CAPABILITY_FLOORS:
+        floor = STATELESS_CAPABILITY_FLOORS[distribution]
+    else:
+        floor, _allocation = CAPABILITY_RAISED_FLOORS[distribution]
     # A consumer that also imports a LATER public surface floors at the later
     # surface's first tag; every surface's tag is still derived, never typed.
     later = LATER_SURFACES_RAISING_THE_FLOOR.get(distribution, ())
@@ -845,15 +887,46 @@ def test_engine_free_transaction_import_floor_is_the_first_tag_that_ships_it(
 #: kernel surface raises. Each entry is a path whose first published tag is
 #: derived from the tags themselves.
 LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
+    # The health page's lines and the outside-call counter (a113).
+    "dotmac-integration": (
+        "packages/dotmac-kernel/src/dotmac_kernel/app_health.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/monitoring/outbound.py",
+        # Audit column declarations.
+        "packages/dotmac-kernel/src/dotmac_kernel/audit_columns.py",
+    ),
     # The manifest's `database_catalog=` imports
     # `dotmac_kernel.product_database_catalog` (first published in a100).
+    # Later still, its `tenant_requires` imports `TENANT_AUDIT_LOG_V1` (a106).
     "dotmac-approvals": (
         "packages/dotmac-kernel/src/dotmac_kernel/product_database_catalog.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/prerequisites.py::TENANT_AUDIT_LOG_V1",
+        "packages/dotmac-kernel/src/dotmac_kernel/prerequisites.py::TENANT_SETTINGS_V1",
     ),
-    # The service imports `dotmac_kernel.identity_admin`, first published in
-    # a111 together with `ModuleManifest.runtime_requires`.
-    "dotmac-access-admin": (
+    # The manifest requires `tenant_settings.v1`.
+    "dotmac-template-studio": (
+        "packages/dotmac-kernel/src/dotmac_kernel/prerequisites.py::TENANT_SETTINGS_V1",
+    ),
+    # The sign-in and access services import `dotmac_kernel.identity_admin`
+    # (a111); sign-in declares `tenant_settings.v1`.
+    "dotmac-staff-workspace": (
         "packages/dotmac-kernel/src/dotmac_kernel/identity_admin.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/prerequisites.py::TENANT_SETTINGS_V1",
+        # Its readiness check is a kernel public probe.
+        "packages/dotmac-kernel/src/dotmac_kernel/public_probes.py",
+        # The health page (a113).
+        "packages/dotmac-kernel/src/dotmac_kernel/app_health.py",
+        # The declared pages (a115).
+        "packages/dotmac-kernel/src/dotmac_kernel/page_types.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/page_drafts.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/page_lookups.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/dataset_totals.py",
+    ),
+    "dotmac-numbering": ("packages/dotmac-kernel/src/dotmac_kernel/record_numbers.py",),
+    # The commands create the person through `identity_admin.create_person`.
+    # The manifest requires `tenant_settings.v1` too.
+    "dotmac-customers": (
+        "packages/dotmac-kernel/src/dotmac_kernel/identity_admin.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/prerequisites.py::TENANT_SETTINGS_V1",
     ),
     # The posting-rule and timing commands read settings with
     # `settings_resolver.resolve_strict` (an existing module; the symbol first
@@ -864,6 +937,55 @@ LATER_SURFACES_RAISING_THE_FLOOR: dict[str, tuple[str, ...]] = {
     "dotmac-accounting": (
         "packages/dotmac-kernel/src/dotmac_kernel/settings_resolver.py::resolve_strict",
         "packages/dotmac-kernel/src/dotmac_kernel/jobs.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/audit_columns.py",
+    ),
+    # Task queueing imports `transactions.conflict_savepoint`; the job manifest
+    # already imports `dotmac_kernel.jobs` (first published in a111), the later
+    # surface and so the floor. The next kernel release raises it again for
+    # `TaskSpec`.
+    "dotmac-durable-timers": (
+        "packages/dotmac-kernel/src/dotmac_kernel/jobs.py::JobSpec",
+        # The manifest declares a dataset.
+        "packages/dotmac-kernel/src/dotmac_kernel/datasets.py",
+    ),
+    # Audit column declarations.
+    # The sealed survey link is the kernel's secret type, the later surface.
+    "dotmac-surveys": ("packages/dotmac-kernel/src/dotmac_kernel/record_secrets.py",),
+    "dotmac-ticketing": ("packages/dotmac-kernel/src/dotmac_kernel/audit_columns.py",),
+    "dotmac-payroll": ("packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",),
+    "dotmac-banking": ("packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",),
+    "dotmac-inbox": ("packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",),
+    "dotmac-procurement": (
+        "packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",
+    ),
+    "dotmac-fiber-plant": (
+        "packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",
+    ),
+    "dotmac-network-topology": (
+        "packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",
+    ),
+    "dotmac-pon-access": (
+        "packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",
+    ),
+    # The staff definitions and their pages.
+    "dotmac-people": ("packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py",),
+    # Audit column declarations, the column catalogue, the settings page, the
+    # signed-in person and the declared import kinds.
+    "dotmac-imports": (
+        "packages/dotmac-kernel/src/dotmac_kernel/audit_columns.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/wording.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/settings_pages.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/signed_in.py",
+        "packages/dotmac-kernel/src/dotmac_kernel/contributions.py::active_contributions",
+    ),
+    # Its recycle bin is the kernel's.
+    "dotmac-records": ("packages/dotmac-kernel/src/dotmac_kernel/recycle_bin.py",),
+    # Both require `tenant_settings.v1`.
+    "dotmac-files": (
+        "packages/dotmac-kernel/src/dotmac_kernel/prerequisites.py::TENANT_SETTINGS_V1",
+    ),
+    "dotmac-reporting": (
+        "packages/dotmac-kernel/src/dotmac_kernel/prerequisites.py::TENANT_SETTINGS_V1",
     ),
 }
 
@@ -1110,6 +1232,6 @@ def test_the_kernel_is_at_least_every_module_floor() -> None:
         *STATELESS_CAPABILITY_FLOORS.values(),
     }
     for release in floors:
-        assert _alpha(declared) >= _alpha(
-            release
-        ), f"kernel is {declared} but a module floors at {release}"
+        assert _alpha(declared) >= _alpha(release), (
+            f"kernel is {declared} but a module floors at {release}"
+        )

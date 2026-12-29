@@ -351,3 +351,7 @@ other products call that runtime and do not each install the module.
 - The fleet acquires a second application that must never be allowed to become
   an identity provider. Decision 3 is the guard, and it needs a test in the
   Workspace repository rather than only a paragraph here.
+
+## Note — 2026-12-22
+
+**Note, 2026-12-22 (ADR-0024 § 17).** Where this record names the independently deployed, thin `dotmac_integrator` assembly, read "the integration module"; the thin assembly remains one way to run it. The text above is kept as written.

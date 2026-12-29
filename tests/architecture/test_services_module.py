@@ -23,7 +23,12 @@ def test_manifest_and_secure_plane_are_exact() -> None:
         module.migration_prefix,
         module.db_schema,
     ) == ("services", "services", "se", "mod_services")
-    assert tuple(module.tables) == ("service_instances", "service_lifecycle_events")
+    assert tuple(module.tables) == (
+        "service_instances",
+        "service_lifecycle_events",
+        "service_causes",
+        "service_outages",
+    )
     assert tuple(module.platform_tables) == ()
     for name in module.tables:
         table = models.metadata_table(name)
@@ -89,7 +94,13 @@ def test_root_migration_declares_the_whole_forced_rls_plane() -> None:
     assert ast.literal_eval(assigned["down_revision"]) is None
     assert ast.literal_eval(assigned["branch_labels"]) == ("services",)
     assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires)
-    for table in module.tables:
+    added = (MIGRATION.parent / "se_0002_services_and_causes.py").read_text()
+    for table in module.tables[2:4]:
+        assert f"ALTER TABLE mod_services.{table} FORCE ROW LEVEL SECURITY" in added
+    later = (MIGRATION.parent / "se_0004_former_holders.py").read_text()
+    for table in module.tables[4:]:
+        assert f"ALTER TABLE mod_services.{table} FORCE ROW LEVEL SECURITY" in later
+    for table in module.tables[:2]:
         qualified = f"mod_services.{table}"
         assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source
         assert f"{qualified} FORCE ROW LEVEL SECURITY" in source
@@ -107,6 +118,8 @@ def test_lineage_passes_the_composed_migration_gate() -> None:
         [
             REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions",
             REPO_ROOT / "alembic/versions",
+            REPO_ROOT
+            / "packages/dotmac-customers/src/dotmac_customers/migrations/versions",
             MIGRATION.parent,
         ],
         bindings=ASSEMBLY_PREREQUISITE_BINDINGS,

@@ -1,6 +1,6 @@
 """Unit coverage for `dotmac_kernel.identity` (Task 5) — the single-owner
 implementations of the invariants the two `Party` writers
-(`app.features.auth.service.register` and `app.features.parties.service`'s
+(`dotmac_staff_workspace.signin.accounts.register` and `app.features.parties.service`'s
 create/update paths) must preserve identically: email normalization and the
 person `display_name` projection.
 """

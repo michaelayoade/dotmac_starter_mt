@@ -1,0 +1,10 @@
+{% extends "portal/shell.html" %}
+{% block portal_content %}
+<h1 class="mb-3 text-xl font-semibold">{{ label }}</h1>
+{% if link %}
+<p class="mb-4"><a class="block w-full rounded border p-3 text-center" href="{{ link.url }}" rel="noreferrer noopener">{{ words.go_to }} {{ link.name }}</a></p>
+{% else %}
+<p class="mb-4 break-all rounded border p-3 font-mono">{{ value }}</p>
+{% endif %}
+<p><a class="underline" href="{{ back_url }}">{{ words.back }}</a></p>
+{% endblock %}

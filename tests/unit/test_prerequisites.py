@@ -11,7 +11,11 @@ silent in exactly one direction.
 from __future__ import annotations
 
 import pytest
-from dotmac_kernel.modules import ModuleManifest, ModuleRegistryError
+from dotmac_kernel.modules import (
+    ModuleManifest,
+    ModuleRegistry,
+    ModuleRegistryError,
+)
 from dotmac_kernel.namespaces import MigrationOwner
 from dotmac_kernel.prerequisites import (
     BINDINGS_ENV_VAR,
@@ -84,11 +88,22 @@ def test_the_kernel_ships_exactly_the_effects_modules_need() -> None:
         "module_database_roles.v1",
         "idempotency_ledger.v1",
         "outbox_relay.v1",
+        "record_removal.v1",
+        "places.v1",
+        "regions.v1",
+        "company_calendar.v1",
         "platform_audit_log.v1",
         "tenant_audit_log.v1",
+        "tenant_settings.v1",
+        "tenant_settings_secret_rows.v1",
         "party_person_catalog.v1",
         "identity_admin.v1",
         "outbox_typed_claim.v1",
+        "platform_outbox_typed_claim.v1",
+        "outbox_kept_families.v1",
+        "app_key_guard.v1",
+        "tenant_feature_flags.v1",
+        "tenant_record_files.v1",
     }
 
 
@@ -543,15 +558,17 @@ def test_an_owner_cannot_claim_to_provide_an_unregistered_effect() -> None:
 
 
 def test_a_manifest_cannot_require_an_unregistered_effect() -> None:
+    """Asked when the app is put together, so the order of imports is free."""
+    manifest = ModuleManifest(
+        code="x",
+        version="1.0.0",
+        short_code="xx",
+        migration_prefix="xx",
+        tables=("t",),
+        requires=("unregistered_effect.v1",),
+    )
     with pytest.raises(UnknownPrerequisiteError):
-        ModuleManifest(
-            code="x",
-            version="1.0.0",
-            short_code="xx",
-            migration_prefix="xx",
-            tables=("t",),
-            requires=("unregistered_effect.v1",),
-        )
+        ModuleRegistry([manifest])
 
 
 def test_a_stateless_module_cannot_require_a_migration_effect() -> None:

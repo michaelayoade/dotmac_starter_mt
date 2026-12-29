@@ -1,0 +1,4 @@
+operation = "list_new_onts"
+origin = "hand-authored"
+command = "*"
+covers = []

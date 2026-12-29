@@ -60,7 +60,14 @@ deprecation cycle**.
 | `dotmac_ui.theme` | `bootstrap_script`, `set_theme_script`, `THEME_STORAGE_KEY`, `THEME_VALUES`, `DEFAULT_THEME` (pre-paint theme selection; returns source, not a `<script>` tag, so the host owns the CSP nonce) |
 | `dotmac_ui.assets` | `static_dir`, `stylesheet_path`, `stylesheet_url`, `manifest_path`, `asset_manifest`, `asset_digest`, `STYLESHEET_RELPATH`, `MANIFEST_RELPATH`, `ASSET_NAMESPACE`, `DIGEST_LENGTH` |
 | `dotmac_ui.a11y` | `ACCESSIBILITY_TARGET`, `TEXT_CONTRAST_MINIMUM`, `NON_TEXT_CONTRAST_MINIMUM`, `ContrastRequirement`, `ContrastFailure`, `CONTRAST_REQUIREMENTS`, `check_contrast`, `token_contrast`, `contrast_ratio`, `relative_luminance` |
-| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `component_classes` |
+| `dotmac_ui.components` | `template_dir`, `TEMPLATE_NAMESPACE`, `ComponentContract`, `COMPONENTS`, `EMPTY_STATE`, `MAP_FRAME`, `MAP_VIEW`, `MAP_PLAYBACK`, `DASHBOARD_GRID`, `DASHBOARD_PANEL`, `METRIC_CARD`, `NOTICE_BANNER`, `DASHBOARD_LINE_CHART`, `NOTIFICATION_TOAST`, `STATUS_BADGE`, `PAGE_FRAME`, `WORKSPACE_MENU`, `FILTER_FORM`, `DATA_TABLE`, `PAGINATION`, `ENTITY_LINK`, `RELATION_PANEL`, `QUICK_VIEW`, `FORM_FIELDS`, `SHELL_PARTS`, `component_classes` |
+| `dotmac_ui.values` | `StateKind`, `StateValue`, `StatusView`, `STATUS_TONES` |
+| `dotmac_ui.lists` | `ListFieldDefinition`, `ListDefinition`, `ListQuery`, `PageMeta`, `SortDirection`, `request_needs_canonicalization` |
+| `dotmac_ui.filters` | `ControlKind`, `FilterOption`, `FilterControl`, `HtmxTarget`, `PreservedValue`, `FilterFieldView`, `FilterChip`, `FilterFormView`, `FilterFormDefinition`, `view_from_query`, `scoped_search_view` |
+| `dotmac_ui.entities` | `EntityRef`, `EntityKindSpec`, `EntityLink`, `EntityTable`, `KIND_PATTERN` |
+| `dotmac_ui.relations` | `Relation`, `MAX_RELATION_RECORDS` |
+| `dotmac_ui.previews` | `Fact`, `RecordPreview`, `PreviewViewer`, `PreviewLoader`, `MAX_FACTS`, `FactFormat` |
+| `dotmac_ui.navigation` | `Workspace`, `NavEntry`, `EntryView`, `WorkspaceView`, `MenuView`, `build_menu`, `validate_placement` |
 
 The whole of that surface is also re-exported at the top level, and there is no
 DB-touching subset to keep out of it: `import dotmac_ui` has no side effect
@@ -104,6 +111,7 @@ component boundary" below). Consequences that consumers can rely on:
 | `static_dir()/dotmac-ui/dotmac-ui-1.css` | the compiled stylesheet for UI contract 1 |
 | `static_dir()/dotmac-ui/manifest.json` | contract version, package version, token count, and each asset's full sha256 + byte size |
 | `static_dir()/dotmac-ui/tailwind-preset.js` | the generated preset, for consumers that compile their own utilities |
+| `static_dir()/dotmac-ui/js/{quick-view,filter-form,workspace-menu,nav-search}.js` | the four plain scripts (no inline script, no framework); each is listed in `manifest.json` with its sha256 |
 | `template_dir()/dotmac_ui/components/*.html` | the published component templates — inert package data, rendered by the HOST's Jinja |
 
 `manifest.json` exists for consumers that integrate **outside Python** — a JS
@@ -318,12 +326,15 @@ with none of the kernel's globals or filters installed.
 |---|---|---|---|
 | `dotmac_ui/components/empty_state.html` | `empty_state` | `title`, `message`, `action_label`, `action_url` | `dmui-empty-state`, `dmui-empty-state__visual`, `dmui-empty-state__icon`, `dmui-empty-state__title`, `dmui-empty-state__message`, `dmui-empty-state__action`, `dmui-empty-state__action-icon` |
 | `dotmac_ui/components/map_frame.html` | `map_frame` | `canvas_id`, `label`, `state`, `status_title`, `status_message` | `dmui-map-frame`, `dmui-map-frame--ready`, `dmui-map-frame--loading`, `dmui-map-frame--empty`, `dmui-map-frame--error`, `dmui-map-frame__canvas`, `dmui-map-frame__state`, `dmui-map-frame__state-panel`, `dmui-map-frame__state-indicator`, `dmui-map-frame__state-title`, `dmui-map-frame__state-message`, `dmui-map-frame__live` |
+| `dotmac_ui/components/map_view.html` | `map_view` | `map_id`, `label`, `words`, `features`, `background`, `data_url`, `refresh_seconds`, `choose`, `options` | `dmui-map`, `dmui-map__*` and the classes of `map_frame` |
+| `dotmac_ui/components/map_playback.html` | `map_playback` | `map_id`, `label`, `words`, `units`, `action`, `unit`, `day`, `track`, `background`, `options`, `time_zone` | `dmui-playback`, `dmui-playback__*`, `dmui-map*` and the classes of `map_frame` |
 | `dotmac_ui/components/dashboard_grid.html` | `dashboard_grid` | `label` | `dmui-dashboard-grid` |
 | `dotmac_ui/components/dashboard_panel.html` | `dashboard_panel` | `title`, `description`, `action_label`, `action_url`, `span` | `dmui-dashboard-panel` and its published `--half`, `--full`, header, heading, title, description, action and body classes |
 | `dotmac_ui/components/metric_card.html` | `metric_card` | `label`, `value`, `primary_detail`, `secondary_detail`, `href`, `tone` | `dmui-metric-card`, its link/static and five tone modifiers, and its heading, label, value and detail classes |
 | `dotmac_ui/components/notice_banner.html` | `notice_banner` | `title`, `message`, `dismiss_label` | `dmui-notice-banner` and its content, indicator, title, message and dismiss classes |
 | `dotmac_ui/components/dashboard_line_chart.html` | `dashboard_line_chart` | `title`, `description`, `series`, `range_label`, `filter_label`, `filter_name`, `filter_options` | `dmui-line-chart`, its heading/filter/legend/figure classes, and the neutral/positive/info/warning/negative swatch and series modifiers |
 | `dotmac_ui/components/notification_toast.html` | `notification_toast` | `title`, `message`, `action_label`, `action_url`, `dismiss_label`, `auto_dismiss_ms` | `dmui-notification-toast` and its content, title, message, actions, action and dismiss classes |
+| `dotmac_ui/components/status_badge.html` | `status_badge` | `label`, `tone` | `dmui-status-badge`, its five tone modifiers, and its indicator and label classes |
 
 `empty_state` renders the "nothing to show here" panel for a list, table body or
 card. In a table the **caller** owns the row and the `colspan`; the component
@@ -342,6 +353,8 @@ while it cuts callers onto this contract.
 prevents attribute breakout, but this presentation component does not decide a
 product's allowed URL schemes or authorization policy; callers must not pass an
 untrusted URL.
+
+`map_view` draws a map with its list; the data shape and words are in `dotmac_ui.map_parts`, the files to load come from `map_assets`.
 
 `map_frame` renders the portable boundary shared by an operational live map,
 movement playback and a geofence editor: an accessible host-named canvas plus
@@ -379,6 +392,43 @@ technology behavior do not depend on JavaScript. `notice_banner` and
 publishes `data-dmui-auto-dismiss-ms` (default `8000`) and a polite atomic live
 region, but the host owns the runtime and source event. No polling, mentions,
 ticket lookup or timer is embedded in this dependency-free package.
+
+`status_badge` renders a host-supplied label in one of five tones; an unknown
+tone renders neutral. It does not map a stored status to either: the owning
+module declares that mapping and the host passes the result in. The visible
+label is the accessible name (no tone text, no live region), so a tone is never
+the only signal. Unreleased; audit-complete with no independent adopter yet.
+
+### Shared screen parts (staff screens)
+
+Pure data types (`values`, `lists`, `filters`, `entities`, `relations`,
+`previews`, `navigation`; standard library only) and nine templates, all drawn
+with `dmui-*` classes and tokens, so dark mode follows the tokens. Staff sizes
+are compact for a mouse and 44px (2.75rem) under `pointer: coarse`. No template
+holds an inline script, an event-handler attribute or an Alpine expression, and
+none carries explanatory text (a control's `help_text` is carried in the view but
+not drawn). Macros receive resolved objects; there is no `entity()` function.
+
+| Template | Macros |
+|---|---|
+| `page_frame.html` | `page_frame(title, back_href, back_label, actions)` + body |
+| `workspace_menu.html` | `workspace_menu(menu, search_url)`; results region and row `<template>` drawn when `search_url` is set |
+| `filter_form.html` | `filter_form(view, direction_labels)` + optional body |
+| `data_table.html` | `data_table(columns, rows, query, base_url, label, empty_title)` + per-row `caller(row)` |
+| `pagination.html` | `pagination(meta, query, base_url)` |
+| `entity_link.html` | `entity_link(link)` |
+| `relation_panel.html` | `relation_panel(relations)` |
+| `quick_view.html` | `quick_view_body(preview, href, links)`, `quick_view_dialog(peek_url)` |
+| `form_fields.html` | `text_field`, `textarea_field`, `select_field`, `checkbox_field`, `file_field`, `csrf_field`, `form_actions` |
+| `shell_parts.html` | `shell_frame(menu, search_url, ...)` + body, `search_group(group_id)`, `workspace_home_group(group_id)` |
+
+Behaviour hooks: `[data-peek]` links open Quick View; `[data-nav-toggle]`
+opens a workspace list; `[data-nav-drawer]` opens the phone drawer
+(`#workspace-navigation[data-open]`); `[data-nav-rail]` collapses the rail
+(remembered in `localStorage` on this device only); `[data-nav-search]` (a form
+or input in the top bar) ranks the menu entries into `[data-nav-results]`.
+Without a `[data-nav-drawer]` button the phone layout stacks the menu above the
+page instead of hiding it.
 
 ## Accessibility contract
 

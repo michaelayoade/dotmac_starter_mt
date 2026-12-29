@@ -1,0 +1,58 @@
+{# A record with versions: its facts, a new draft, the list. Context: heading, key, back, versions, fields. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts, record_actions %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame %}
+{% from "dotmac_ui/components/preformatted_text.html" import preformatted_text %}
+
+{% macro body() %}
+{% if error %}<p class="dmui-notice" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p class="dmui-notice" role="status">{{ notice }}</p>{% endif %}
+{% set facts = [] %}{% for label, text in heading.facts %}{% set _ = facts.append({"label": label, "text": text}) %}{% endfor %}
+{{ record_facts(facts) }}
+{% call record_actions() %}
+{% for label, route, hidden in heading.buttons if may_change %}
+<form method="post" action="{{ surface_url(route, **key) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% for name, value in hidden.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <button type="submit" class="dmui-button">{{ label }}</button>
+</form>
+{% endfor %}
+{% endcall %}
+
+{% if may_change %}
+{% call record_panel("New version") %}
+{% if heading.alert %}<p class="dmui-notice" role="alert">{{ heading.alert }}</p>{% endif %}
+{% set action, submit = surface_url('create_version', **key), "Save version" %}
+{% include "versions/_form.html" %}
+{% set drawn = {"parts": [], "html": "", "problem": ""} %}
+{% include "versions/_drawn.html" %}
+{% endcall %}
+{% endif %}
+
+{% call record_panel("Versions") %}
+{% set columns = [{"key": "version", "label": "Version"}, {"key": "saved", "label": "Saved", "priority": 2}] %}
+{% if versions %}{% for label, text in versions[0].shown %}{% set _ = columns.append({"key": "shown" ~ loop.index, "label": label, "priority": 3}) %}{% endfor %}{% endif %}
+{% set _ = columns.append({"key": "actions", "label": "Actions"}) %}
+{% call(item) data_table(columns, versions, label="Versions", empty_title="No versions yet") %}
+{% call data_cell("title") %}v{{ item.number }}{% if item.current %} {{ status_badge("published", "positive") }}{% endif %}{% endcall %}
+{% call data_cell("nowrap") %}{{ item.saved_at | local_datetime if item.saved_at else "" }}{% endcall %}
+{% for label, text in item.shown %}{% call data_cell() %}{{ preformatted_text(label, text) }}{% endcall %}{% endfor %}
+{% call data_cell("nowrap") %}
+{% if may_change %}{{ record_link(surface_url('version_workspace', version=item.number, **key), "Open" if item.published else "Edit / preview") }}{% endif %}
+{% if may_publish and not item.current %}{{ record_link(surface_url('confirm_version', version=item.number, **key), "Restore" if item.published else "Publish") }}{% endif %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endmacro %}
+
+{% block admin_content %}
+{% set badges = [] %}{% for label, tone in heading.badges %}{% set _ = badges.append({"label": label, "tone": tone}) %}{% endfor %}
+{% set back_href = surface_url(back[0]) if back else none %}
+{% call page_frame(heading.name, back_href=back_href, back_label=back[1] if back else none, badges=badges) %}
+{% if workspace %}{% call settings_frame(workspace.nav_groups, workspace.search_url, workspace.query, workspace.filters, workspace.words, workspace.current) %}{{ body() }}{% endcall %}{% else %}{{ body() }}{% endif %}
+{% endcall %}
+{% endblock %}

@@ -1,0 +1,72 @@
+{# One record layout for every record page: heading (page_frame, with badges and actions), then record_panel blocks.
+   record_panel(title, title_href=none, peek=none) + body: a titled panel; the title may be a link to the related record.
+   record_facts(facts, links=none): label and value rows. A fact is a Fact (value, format) or a mapping with
+   label and one of text, badge ({label, tone}) or link (an EntityLink). links maps EntityRef to EntityLink for entity facts.
+   record_actions() + body: a row for small controls that must not stretch. record_note(text): a free-text paragraph.
+   record_entry(who, when) + body: one item of activity. #}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/entity_link.html" import entity_link %}
+{% macro record_panel(title, title_href=none, peek=none, tools=()) -%}
+<section class="dmui-panel" aria-label="{{ title }}">
+{%- if tools %}<div class="dmui-panel__head">{% endif %}
+<h2 class="dmui-panel__title">
+{%- if title_href %}<a class="dmui-entity-link" href="{{ title_href }}"{% if peek %} data-peek="{{ peek }}" aria-haspopup="dialog"{% endif %}>{{ title }}</a>{% else %}{{ title }}{% endif -%}
+</h2>
+{%- if tools %}<div class="dmui-panel__tools">{% for t in tools %}<a class="dmui-button{% if t.variant is defined and t.variant == 'primary' %} dmui-button--primary{% endif %}" href="{{ t.href }}">{{ t.label }}</a>{% endfor %}</div></div>{% endif %}
+<div class="dmui-panel__body">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+</section>
+{%- endmacro %}
+{% macro record_fact_value(fact, links=none) -%}
+{%- if fact.badge is defined and fact.badge -%}
+{{ status_badge(fact.badge.label, fact.badge.tone) }}
+{%- elif fact.link is defined and fact.link -%}
+{{ entity_link(fact.link) }}
+{%- elif fact.text is defined -%}
+{{ fact.text if fact.text else "—" }}
+{%- elif not fact.value.is_present -%}
+{{ fact.value.placeholder }}
+{%- elif fact.format == "money" -%}
+{{ fact.value.value[0] }} {{ "{:,.2f}".format(fact.value.value[1]) }}
+{%- elif fact.format == "date" -%}
+{{ fact.value.value.strftime("%d %b %Y") }}
+{%- elif fact.format == "status" -%}
+{{ status_badge(fact.value.value.label, fact.value.value.tone) }}
+{%- elif fact.format == "entity" -%}
+{%- set link = links.get(fact.value.value) if links is not none else none -%}
+{%- if link is not none %}{{ entity_link(link) }}{% else %}{{ fact.value.value.label }}{% endif -%}
+{%- else -%}
+{{ fact.value.value }}
+{%- endif -%}
+{%- endmacro %}
+{% macro record_facts(facts, links=none, wide=false) -%}
+<dl class="dmui-record-facts{% if wide %} dmui-record-facts--wide{% endif %}">
+{%- for fact in facts %}
+<div class="dmui-record-facts__row{% if fact.full is defined and fact.full %} dmui-record-facts__row--full{% endif %}"><dt class="dmui-record-facts__term">{{ fact.label }}</dt><dd class="dmui-record-facts__value">{{ record_fact_value(fact, links) }}</dd></div>
+{%- endfor %}
+</dl>
+{%- endmacro %}
+{% macro record_actions() -%}
+<div class="dmui-record-actions">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+{%- endmacro %}
+{% macro record_note(text) -%}
+<p class="dmui-record-note">{{ text }}</p>
+{%- endmacro %}
+{% macro record_entry(who, when) -%}
+<article class="dmui-record-entry"><header class="dmui-record-entry__head"><span class="dmui-record-entry__who">{{ who }}</span><span class="dmui-record-entry__when">{{ when }}</span></header><div class="dmui-record-entry__body">{% if caller is defined %}{{ caller() }}{% endif %}</div></article>
+{%- endmacro %}
+{% macro record_history(entries) -%}
+<ol class="dmui-record-history">
+{%- for e in entries %}
+<li class="dmui-record-history__row"><time class="dmui-record-history__when">{{ e.when }}</time><span class="dmui-record-history__who">{{ e.who if e.who else "—" }}</span><span class="dmui-record-history__what">{% if e.badge %}{{ status_badge(e.badge, e.tone) }} {% endif %}{% set lead = (e.badge ~ ": ")|lower if e.badge else "" %}{% set said = e.text[lead|length:] if lead and (e.text|lower).startswith(lead) else e.text %}{% if e.href %}<a class="dmui-entity-link" href="{{ e.href }}">{{ said }}</a>{% else %}{{ said }}{% endif %}</span></li>
+{%- endfor %}
+</ol>
+{%- endmacro %}
+{% macro record_relation(rel) -%}
+<div class="dmui-table-wrap"><table class="dmui-record-relation" data-relation="{{ rel.key }}">
+<thead><tr>{% for h in rel.heads %}<th scope="col">{{ h }}</th>{% endfor %}{% if rel.acts %}<th scope="col"></th>{% endif %}</tr></thead>
+<tbody>
+{%- for row in rel.rows %}
+<tr>{% for c in row %}<td>{% if c.kind == "status" and c.text %}{{ status_badge(c.text, c.tone) }}{% elif c.href %}<a class="dmui-entity-link" href="{{ c.href }}">{{ c.text if c.text else "—" }}</a>{% else %}{{ c.text if c.text else "—" }}{% endif %}</td>{% endfor %}{% if rel.acts %}<td>{% for a in rel.acts[loop.index0] %}<a class="dmui-entity-link" href="{{ a.href }}">{{ a.label }}</a> {% endfor %}</td>{% endif %}</tr>
+{%- endfor %}
+</tbody></table></div>
+{%- endmacro %}

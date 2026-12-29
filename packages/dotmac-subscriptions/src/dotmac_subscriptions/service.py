@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from dotmac_kernel.cache import Scope, TenantScope, scope_segment
@@ -87,6 +87,8 @@ from dotmac_subscriptions.models import (
     SubscriptionContractLine,
     SubscriptionContractVersion,
 )
+from dotmac_subscriptions.money import made_here
+from dotmac_subscriptions.statuses import PriceSource
 from dotmac_subscriptions.values import (
     ExactAmount,
     entitlement_projection_fingerprint,
@@ -377,6 +379,39 @@ def _contract_digest(command: RecordSubscriptionContractVersionCommand) -> str:
                     "offer_version": line.offer_version,
                     "entitlement_codes": list(line.entitlement_codes),
                     "price_key": line.price_key,
+                    # Only when said, so that a stored digest still replays.
+                    **(
+                        {}
+                        if line.price_source == "plan_version"
+                        else {"price_source": line.price_source}
+                    ),
+                    **(
+                        {}
+                        if line.tax_category is None and line.price_includes_tax is None
+                        else {
+                            "tax_category": line.tax_category,
+                            "price_includes_tax": line.price_includes_tax,
+                        }
+                    ),
+                    **(
+                        {}
+                        if not line.discount_amount
+                        else {
+                            "discount_amount": str(line.discount_amount),
+                            "discount_periods": line.discount_periods,
+                        }
+                    ),
+                    **(
+                        {}
+                        if line.discount_until is None
+                        else {"discount_until": line.discount_until.isoformat()}
+                    ),
+                    **({"add_on": True} if line.add_on else {}),
+                    **(
+                        {}
+                        if line.discount_percent is None
+                        else {"discount_percent": str(line.discount_percent)}
+                    ),
                 }
                 for line in command.lines
             ],
@@ -787,6 +822,30 @@ def _validate_line(
         raise SubscriptionDataError(
             "contracts.mixed_currency", "Every contract line uses contract currency."
         )
+    gross = line.unit_price.amount * line.quantity
+    if not 0 <= line.discount_amount <= gross:
+        raise SubscriptionDataError(
+            "contracts.invalid_discount", "A discount is at most the price."
+        )
+    if line.discount_percent is not None and (
+        not line.discount_amount or not 0 < line.discount_percent <= 100
+    ):
+        raise SubscriptionDataError(
+            "contracts.invalid_discount_percent",
+            "A percentage is above 0, at most 100, with its amount.",
+        )
+    if line.discount_until is not None and not line.discount_amount:
+        raise SubscriptionDataError(
+            "contracts.invalid_discount_until",
+            "A last day is said only with a discount.",
+        )
+    if line.discount_periods is not None and (
+        line.discount_periods < 1 or not line.discount_amount
+    ):
+        raise SubscriptionDataError(
+            "contracts.invalid_discount_periods",
+            "Periods are said only with a discount, and are at least one.",
+        )
 
 
 def _require_published_price(
@@ -805,6 +864,18 @@ def _require_published_price(
     rule with a composite foreign key and a trigger, so a writer that bypasses
     this function is refused by the table.
     """
+    if line.price_source not in {source.value for source in PriceSource}:
+        raise SubscriptionDataError(
+            "contracts.price_source", "Say where the price comes from."
+        )
+    if (
+        line.price_source != PriceSource.plan_version
+        and offer_version.pricing_mode == OfferPricingMode.catalog_price.value
+    ):
+        raise SubscriptionDataError(
+            "contracts.agreed_price_not_allowed",
+            "A catalog-priced plan is sold at its own price.",
+        )
     if offer_version.pricing_mode != OfferPricingMode.catalog_price.value:
         if line.price_key is not None:
             raise SubscriptionDataError(
@@ -947,6 +1018,8 @@ def record_contract_version(
                     id=uuid4(),
                     source_code=command.source_code,
                     source_id=command.source_id,
+                    # a company's service; the platform's own have no such mark
+                    **(made_here() if isinstance(command.scope, TenantScope) else {}),
                 ),
             )
             session.add(contract)
@@ -1127,6 +1200,14 @@ def record_contract_version(
                     offer_version_id=line_input.offer_version_id,
                     offer_version=line_input.offer_version,
                     price_key=line_input.price_key,
+                    price_source=line_input.price_source,
+                    tax_category=line_input.tax_category,
+                    price_includes_tax=line_input.price_includes_tax,
+                    discount_amount=line_input.discount_amount,
+                    discount_periods=line_input.discount_periods,
+                    discount_until=line_input.discount_until,
+                    discount_percent=line_input.discount_percent,
+                    add_on=line_input.add_on,
                     entitlement_codes=list(line_input.entitlement_codes),
                 )
             )
@@ -1624,6 +1705,11 @@ def generate_recurring_charge(
         )
     registry.require_charge_model(line.charge_model_code)
     registry.require_obligation_source(line.source_code)
+    if line.discount_amount:
+        # only the charge run takes a discount off
+        raise SubscriptionStateError(
+            "occurrences.discounted_line", "A discounted line is charged by the run."
+        )
     if command.validity_hold is not None:
         # Refuse up front: a hold nobody may resolve would block its coverage
         # forever.
@@ -2110,3 +2196,34 @@ __all__ = [
     "unacknowledged_outputs",
     "withdraw_offer_version",
 ]
+
+
+def line_input(line: Any, **changes: Any) -> ContractLineInput:
+    """A held line as the input of new terms that carry it over unchanged."""
+    held: dict[str, Any] = {
+        name: getattr(line, name)
+        for name in (
+            "contract_line_key",
+            "charge_model_code",
+            "source_code",
+            "source_id",
+            "source_version",
+            "description",
+            "product_link_ref",
+            "quantity",
+            "offer_version_id",
+            "offer_version",
+            "price_key",
+            "price_source",
+            "tax_category",
+            "price_includes_tax",
+            "discount_amount",
+            "discount_periods",
+            "discount_until",
+            "discount_percent",
+            "add_on",
+        )
+    }
+    held["unit_price"] = ExactAmount(line.unit_price, line.currency, line.scale)
+    held["entitlement_codes"] = tuple(line.entitlement_codes)
+    return ContractLineInput(**{**held, **changes})

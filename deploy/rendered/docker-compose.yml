@@ -85,7 +85,7 @@ services:
     stop_grace_period: 300s
     restart: "no"
     labels:
-      io.dotmac.deployment.configuration.digest: "sha256:5fc998474c78a1e0f041981610601159feafc6c0a4dd25cd7d7095576a811f32"
+      io.dotmac.deployment.configuration.digest: "sha256:704e37dbd35582b59c76188210bfb7a4a9448db7bf2cfc74d51d57cdbbfe75c8"
       io.dotmac.deployment.environment: reference
       io.dotmac.deployment.manifest.digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       io.dotmac.deployment.product: dotmac_starter_mt
@@ -106,6 +106,8 @@ services:
       DATABASE_URL: "${DATABASE_URL:?DATABASE_URL must be set}"
       METRICS_TOKEN: "${METRICS_TOKEN:?METRICS_TOKEN must be set}"
       SETTINGS_ENCRYPTION_KEY: "${SETTINGS_ENCRYPTION_KEY:?SETTINGS_ENCRYPTION_KEY must be set}"
+      DOTMAC_APP_KEY_DIR: /etc/dotmac/app-keys/dotmac_starter_mt
+      DOTMAC_APP_NAME: dotmac_starter_mt
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -119,6 +121,8 @@ services:
       timeout: 3s
       retries: 6
       start_period: 15s
+    volumes:
+      - "/etc/dotmac/app-keys/dotmac_starter_mt/web:/etc/dotmac/app-keys/dotmac_starter_mt/web:ro"
     networks:
       - dotmac_starter_mt_net
     deploy:
@@ -145,7 +149,7 @@ services:
     stop_grace_period: 30s
     restart: unless-stopped
     labels:
-      io.dotmac.deployment.configuration.digest: "sha256:5fc998474c78a1e0f041981610601159feafc6c0a4dd25cd7d7095576a811f32"
+      io.dotmac.deployment.configuration.digest: "sha256:704e37dbd35582b59c76188210bfb7a4a9448db7bf2cfc74d51d57cdbbfe75c8"
       io.dotmac.deployment.environment: reference
       io.dotmac.deployment.manifest.digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
       io.dotmac.deployment.product: dotmac_starter_mt
@@ -154,6 +158,112 @@ services:
       io.dotmac.deployment.service.name: app
       io.dotmac.deployment.source.revision: ac5e439e622ec5adba94cf52f4f961f2c39a2d30
       io.dotmac.health.live.path: /health/live
+
+  jobs:
+    image: "ghcr.io/michaelayoade/dotmac_starter_mt@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    command:
+      - python
+      - -m
+      - app.jobs
+    environment:
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL must be set}"
+      METRICS_TOKEN: "${METRICS_TOKEN:?METRICS_TOKEN must be set}"
+      RELAY_DISPATCHER_DATABASE_URL: "${RELAY_DISPATCHER_DATABASE_URL:?RELAY_DISPATCHER_DATABASE_URL must be set}"
+      SETTINGS_ENCRYPTION_KEY: "${SETTINGS_ENCRYPTION_KEY:?SETTINGS_ENCRYPTION_KEY must be set}"
+      DOTMAC_APP_KEY_DIR: /etc/dotmac/app-keys/dotmac_starter_mt
+      DOTMAC_APP_NAME: dotmac_starter_mt
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - "/etc/dotmac/app-keys/dotmac_starter_mt/web:/etc/dotmac/app-keys/dotmac_starter_mt/web:ro"
+    networks:
+      - dotmac_starter_mt_net
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1g
+          pids: 256
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    read_only: true
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    user: "10001:10001"
+    tmpfs:
+      - /tmp
+    stop_grace_period: 45s
+    restart: unless-stopped
+    labels:
+      io.dotmac.deployment.configuration.digest: "sha256:704e37dbd35582b59c76188210bfb7a4a9448db7bf2cfc74d51d57cdbbfe75c8"
+      io.dotmac.deployment.environment: reference
+      io.dotmac.deployment.manifest.digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      io.dotmac.deployment.product: dotmac_starter_mt
+      io.dotmac.deployment.schema: DeploymentIdentity.v1
+      io.dotmac.deployment.service.kind: release
+      io.dotmac.deployment.service.name: jobs
+      io.dotmac.deployment.source.revision: ac5e439e622ec5adba94cf52f4f961f2c39a2d30
+
+  relay:
+    image: "ghcr.io/michaelayoade/dotmac_starter_mt@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    command:
+      - python
+      - -m
+      - app.relay
+    environment:
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL must be set}"
+      METRICS_TOKEN: "${METRICS_TOKEN:?METRICS_TOKEN must be set}"
+      RELAY_DISPATCHER_DATABASE_URL: "${RELAY_DISPATCHER_DATABASE_URL:?RELAY_DISPATCHER_DATABASE_URL must be set}"
+      SETTINGS_ENCRYPTION_KEY: "${SETTINGS_ENCRYPTION_KEY:?SETTINGS_ENCRYPTION_KEY must be set}"
+      DOTMAC_APP_KEY_DIR: /etc/dotmac/app-keys/dotmac_starter_mt
+      DOTMAC_APP_NAME: dotmac_starter_mt
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - "/etc/dotmac/app-keys/dotmac_starter_mt/web:/etc/dotmac/app-keys/dotmac_starter_mt/web:ro"
+    networks:
+      - dotmac_starter_mt_net
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1g
+          pids: 256
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+    read_only: true
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    user: "10001:10001"
+    tmpfs:
+      - /tmp
+    stop_grace_period: 30s
+    restart: unless-stopped
+    labels:
+      io.dotmac.deployment.configuration.digest: "sha256:704e37dbd35582b59c76188210bfb7a4a9448db7bf2cfc74d51d57cdbbfe75c8"
+      io.dotmac.deployment.environment: reference
+      io.dotmac.deployment.manifest.digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      io.dotmac.deployment.product: dotmac_starter_mt
+      io.dotmac.deployment.schema: DeploymentIdentity.v1
+      io.dotmac.deployment.service.kind: release
+      io.dotmac.deployment.service.name: relay
+      io.dotmac.deployment.source.revision: ac5e439e622ec5adba94cf52f4f961f2c39a2d30
 
 networks:
   dotmac_starter_mt_net: {}

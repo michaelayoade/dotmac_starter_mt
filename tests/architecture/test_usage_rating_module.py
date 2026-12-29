@@ -26,7 +26,15 @@ def test_manifest_and_secure_plane_are_exact() -> None:
         module.migration_prefix,
         module.db_schema,
     ) == ("usage_rating", "usage_rate", "ur", "mod_usage_rate")
-    assert tuple(module.tables) == ("rating_rules", "rated_usage_obligations")
+    assert tuple(module.tables) == (
+        "rating_rules",
+        "rated_usage_obligations",
+        "usage_allowances",
+        "usage_top_ups",
+        "usage_credits",
+        "plan_allowances",
+        "usage_months",
+    )
     assert tuple(module.platform_tables) == ()
     for name in module.tables:
         table = models.metadata_table(name)
@@ -76,6 +84,9 @@ def test_service_is_flush_only_and_package_independent() -> None:
             for name in names:
                 if name == "app" or name.startswith("app."):
                     offenders.append(name)
+                # money modules by their front door only, never a submodule
+                if name in {"dotmac_billing", "dotmac_money_flows"}:
+                    continue
                 if name.startswith("dotmac_") and not name.startswith(
                     ("dotmac_usage_rating", "dotmac_kernel")
                 ):
@@ -96,7 +107,8 @@ def test_root_migration_declares_the_whole_forced_rls_plane() -> None:
     assert ast.literal_eval(assigned["down_revision"]) is None
     assert ast.literal_eval(assigned["branch_labels"]) == ("usage_rating",)
     assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires)
-    for table in module.tables:
+    # the later tables are proved by tests/test_usage_customer_isolation.py
+    for table in module.tables[:2]:
         qualified = f"mod_usage_rate.{table}"
         assert f"{qualified} ENABLE ROW LEVEL SECURITY" in source
         assert f"{qualified} FORCE ROW LEVEL SECURITY" in source
@@ -114,6 +126,8 @@ def test_lineage_passes_the_composed_migration_gate() -> None:
         [
             REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions",
             REPO_ROOT / "alembic/versions",
+            REPO_ROOT
+            / "packages/dotmac-customers/src/dotmac_customers/migrations/versions",
             MIGRATION.parent,
         ],
         bindings=ASSEMBLY_PREREQUISITE_BINDINGS,

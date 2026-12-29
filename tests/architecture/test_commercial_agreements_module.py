@@ -115,7 +115,10 @@ class TestThePlaneIsDeclaredNotDiscovered:
         as a fourth platform table — a withdrawal is a control-plane fact with no
         `tenant_id` to scope by, same reasoning as the original three.
         """
-        assert module.tables == ()
+        assert module.tables == (
+            "signed_agreements",
+            "signed_agreement_evidence",
+        )
         assert set(module.platform_tables) == {
             "agreements",
             "agreement_lines",
@@ -358,7 +361,7 @@ class TestTheDatabaseCatalogLineageHeadIsCurrent:
         """`database_catalog.lineage_head` is what the live-catalog gate uses to
         know which revision it is comparing against — a stale head would let the
         gate silently stop checking the newest migration's tables."""
-        assert module.database_catalog.lineage_head == "cg_0002_approval_withdrawals"
+        assert module.database_catalog.lineage_head == "cg_0005_contract_wordings"
 
 
 # ── The migration ───────────────────────────────────────────────────────────

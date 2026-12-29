@@ -20,6 +20,7 @@ from enum import Enum
 from dotmac_device_cli.core.channel import Clock, MonotonicClock, ShellChannel
 from dotmac_device_cli.core.classifier import ANSI
 from dotmac_device_cli.core.profile import (
+    DEFAULT_MAX_BYTES,
     CommandRejected,
     Confirmation,
     Profile,
@@ -78,6 +79,15 @@ def state_for_prompt_line(profile: Profile, line: str) -> State | None:
     if compile_regex(p.user).search("\n" + line):
         return State.USER
     return None
+
+
+#: A template parameter; inside a context every one of them is a number.
+_PARAMETER = re.compile(r"\{[a-z_]+\}")
+
+
+def _renders(template: str, line: str) -> bool:
+    parts = _PARAMETER.split(template)
+    return re.fullmatch(r"\d+".join(map(re.escape, parts)), line) is not None
 
 
 class CliSession:
@@ -142,7 +152,9 @@ class CliSession:
         self._clean = bool(_CLEAN_PROMPT.search(self._tail))
         return text
 
-    def _read_until(self, pattern: str, timeout: float) -> str:
+    def _read_until(
+        self, pattern: str, timeout: float, max_bytes: int | None = None
+    ) -> str:
         compiled = compile_regex(pattern)
         buffer = ""
         deadline = self.clock.monotonic() + timeout
@@ -160,6 +172,8 @@ class CliSession:
                 continue
             buffer += chunk
             if compiled.search(ANSI.sub("", buffer)):
+                return buffer
+            if max_bytes is not None and len(buffer) > max_bytes:
                 return buffer
         return buffer
 
@@ -243,12 +257,78 @@ class CliSession:
 
     # ── commands ─────────────────────────────────────────────────────────────
 
-    def run_read(self, template_id: str, command: str) -> Ok[str] | Unreadable:
-        """Run one rendered READ command. Returns the cleaned-up device text."""
-        res = self._execute(template_id, command, (), write=False)
+    def _mode(self, line: str, expected: State) -> bool:
+        """Type one mode line and prove, from the prompt, where that led."""
+        check_line(line, max_length=self.profile.send.max_line_length)
+        if self.profile.send.drain_before_command:
+            self._settle()
+        self._send(f"{line}\n")
+        out = self._read_until(self.profile.prompts.privileged, 15.0)
+        if self._eof or self._state_from_tail() is not expected:
+            self.state = State.DIRTY  # never type into a session we cannot place
+            return False
+        self.state = expected
+        self._derive_prompt(out)
+        return True
+
+    def run_read(
+        self, template_id: str, command: str, *, context: str | None = None
+    ) -> Ok[str] | Unreadable:
+        """Run one rendered READ command. Returns the cleaned-up device text.
+
+        ``context`` is an interface line the command only works under: the
+        session enters it, reads, and leaves again, one proven prompt at a time.
+        """
+        if context is None:
+            res = self._execute(template_id, command, (), write=False)
+        else:
+            res = self._in_context(template_id, command, context)
         if isinstance(res, OutcomeUnknown):  # unreachable: only writes produce it
             return Unreadable(Reason.UNRECOGNIZED_RESPONSE, res.detail, res.evidence)
         return res
+
+    def _at(self, state: State) -> bool:
+        return self.state is state  # a call, so an earlier check does not narrow
+
+    def _in_context(
+        self, template_id: str, command: str, context: str
+    ) -> Ok[str] | Unreadable | OutcomeUnknown:
+        started = self.clock.monotonic()
+        refused = Unreadable(
+            Reason.UNRECOGNIZED_RESPONSE,
+            "could not enter the interface",
+            self._evidence(template_id, command, started),
+        )
+        # Inside configuration mode only a read from the profile's own list.
+        if (
+            self.state is not State.PRIVILEGED
+            or not self._listed(template_id, command)
+            or not self._entry_listed(template_id, context)
+        ):
+            return refused
+        outer = self._prompt
+        leave = self.profile.logout.command
+        if not self._mode(self.profile.privilege.configure, State.CONFIG):
+            return refused
+        if not self._mode(context, State.INTERFACE):
+            return refused
+        result = self._execute(template_id, command, (), write=False)
+        if self._at(State.INTERFACE):
+            # Leave only from a proven prompt; at the top level this word logs out.
+            if self._mode(leave, State.CONFIG) and self._mode(leave, State.PRIVILEGED):
+                self._prompt = outer
+        return result
+
+    def _listed(self, template_id: str, command: str) -> bool:
+        template = self.profile.read_templates.get(template_id)
+        return template is not None and _renders(template.command, command)
+
+    def _entry_listed(self, template_id: str, context: str) -> bool:
+        """A second guard: the line that enters must be the profile's own."""
+        template = self.profile.read_templates.get(template_id)
+        if template is None or template.enter is None:
+            return False
+        return _renders(template.enter, context)
 
     def _execute(
         self,
@@ -269,7 +349,7 @@ class CliSession:
                 return OutcomeUnknown(f"{reason.value}: {detail}", ev)
             return Unreadable(reason, detail, ev)
 
-        if self.state not in (State.USER, State.PRIVILEGED):
+        if self.state not in (State.USER, State.PRIVILEGED, State.INTERFACE):
             return Unreadable(
                 Reason.UNRECOGNIZED_RESPONSE, f"session is {self.state.value}", evidence
             )
@@ -289,6 +369,8 @@ class CliSession:
         self.clock.sleep(self.profile.send.inter_command_delay)
         pending = f"{self._prompt}|{p.pager}|{p.continuation}|{p.confirm}"
         deadline = self.clock.monotonic() + timeout
+        max_bytes = tpl.max_bytes if tpl is not None else DEFAULT_MAX_BYTES
+        size = 0
         prior = self.state
         parts: list[str] = []
         cr_answers = 0
@@ -297,7 +379,10 @@ class CliSession:
             remaining = deadline - self.clock.monotonic()
             if remaining <= 0:
                 return fail(Reason.PROMPT_TIMEOUT, f"no prompt within {timeout:g}s")
-            chunk = self._read_until(pending, remaining)
+            chunk = self._read_until(pending, remaining, max_bytes - size)
+            size += len(chunk.encode("utf-8"))
+            if size > max_bytes:
+                return fail(Reason.OUTPUT_TOO_LARGE, f"more than {max_bytes} bytes")
             if self._eof:
                 return fail(Reason.CONNECTION_FAILED, "channel closed mid-command")
             parts.append(chunk)

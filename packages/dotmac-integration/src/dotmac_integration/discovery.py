@@ -20,10 +20,11 @@ else.
   because the conformance kit runs the same function, so an author's suite and
   this boot check cannot drift apart.
 
-Discovery is FAIL-CLOSED as a set: one bad distribution refuses the whole
-registry rather than silently offering the rest. A registry that quietly drops
-a connector is worse than one that will not start — the operator configured
-that connector for a reason and would be told, by silence, that it is running.
+A refused connector is never offered and never silent: it is listed in
+:attr:`ConnectorRegistry.faults` with its reason, shown on the Connections page
+and logged, and the other connectors work. Two distributions claiming one key
+are both refused. ``strict`` raises instead, for an author checking their own
+connector (the conformance kit).
 
 ## Loading is separate from RUNNING
 
@@ -38,11 +39,14 @@ this process.
 
 from __future__ import annotations
 
+import logging
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib.metadata import EntryPoint, entry_points
 from typing import Final
 
+from dotmac_integration.secret_refs import names_secret
 from dotmac_integration.spi import (
     CURRENT_SPI_VERSION,
     ConnectorManifest,
@@ -54,6 +58,7 @@ from dotmac_integration.spi import (
 
 __all__ = [
     "ENTRY_POINT_GROUP",
+    "ConnectorFault",
     "ConnectorRegistry",
     "DuplicateConnectorError",
     "discover",
@@ -69,6 +74,27 @@ class DuplicateConnectorError(ValueError):
     """Two installed distributions claim one `connector_key`."""
 
 
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectorFault:
+    #: The connector's key where it said one, else its entry point's name.
+    name: str
+    reason: str
+
+
+def _answers_no_secret(plugin: ConnectorPlugin) -> None:
+    declared = getattr(plugin, "answer_fields", None) or {}
+    for fields in declared.values():
+        if named := sorted(f for f in fields if names_secret(f)):
+            raise InvalidManifestError(
+                f"connector {plugin.manifest.connector_key!r} declares answer "
+                f"field {named[0]!r}, which names a secret; a secret is never "
+                "an answer"
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class ConnectorRegistry:
     """The validated set of installed connector PLUGINS.
@@ -82,6 +108,7 @@ class ConnectorRegistry:
     """
 
     plugins: tuple[ConnectorPlugin, ...]
+    faults: tuple[ConnectorFault, ...] = ()
 
     def __post_init__(self) -> None:
         seen: dict[str, str] = {}
@@ -96,6 +123,7 @@ class ConnectorRegistry:
                     "distribution that supersedes it, not beside it"
                 )
             seen[manifest.connector_key] = manifest.version
+            _answers_no_secret(plugin)
 
     @property
     def manifests(self) -> tuple[ConnectorManifest, ...]:
@@ -105,6 +133,11 @@ class ConnectorRegistry:
         for plugin in self.plugins:
             if plugin.manifest.connector_key == connector_key:
                 return plugin
+        for fault in self.faults:
+            if fault.name == connector_key:
+                raise InvalidManifestError(
+                    f"connector {connector_key!r} is faulty: {fault.reason}"
+                )
         raise InvalidManifestError(
             f"no installed connector declares key {connector_key!r}; installed: "
             f"{sorted(p.manifest.connector_key for p in self.plugins)}"
@@ -160,24 +193,49 @@ def discover(
     *,
     spi_version: SpiVersion = CURRENT_SPI_VERSION,
     points: Iterable[EntryPoint] | None = None,
+    strict: bool = False,
 ) -> ConnectorRegistry:
-    """Read installed connectors from package metadata and validate the set.
+    """Read installed connectors from package metadata and validate each.
 
     :param points: injected in tests and by the conformance kit. Production
         callers pass nothing and get the real environment.
+    :param strict: raise on the first faulty connector instead of listing it.
     """
     found = list(
         points if points is not None else entry_points(group=ENTRY_POINT_GROUP)
     )
     plugins: list[ConnectorPlugin] = []
+    faults: list[ConnectorFault] = []
     for point in found:
-        plugin = _load(point)
-        # Refuse here as well as at activation: an incompatible connector should
-        # be visible at boot, when someone is watching, rather than at the first
-        # dispatch, when nobody is.
-        plugin.manifest.spi_range.require(spi_version)
-        # Same reasoning, one layer in: the SPI range says which contract the
-        # plugin was built against, this says whether it actually keeps it.
-        verify_plugin_modes(plugin)
-        plugins.append(plugin)
-    return ConnectorRegistry(tuple(plugins))
+        name = point.name
+        try:
+            plugin = _load(point)
+            name = plugin.manifest.connector_key
+            # Refuse here as well as at activation: an incompatible connector
+            # should be visible at boot rather than at the first dispatch.
+            plugin.manifest.spi_range.require(spi_version)
+            # The SPI range says which contract the plugin was built against,
+            # this says whether it actually keeps it.
+            verify_plugin_modes(plugin)
+            _answers_no_secret(plugin)
+        except Exception as exc:
+            if strict:
+                raise
+            faults.append(ConnectorFault(name, _reason(exc)))
+        else:
+            plugins.append(plugin)
+    if not strict:
+        claims = Counter(p.manifest.connector_key for p in plugins)
+        twice = {key for key, count in claims.items() if count > 1}
+        faults += [
+            ConnectorFault(key, "two installed distributions claim this key")
+            for key in sorted(twice)
+        ]
+        plugins = [p for p in plugins if p.manifest.connector_key not in twice]
+    for fault in faults:
+        logger.error("connector %s is faulty: %s", fault.name, fault.reason)
+    return ConnectorRegistry(tuple(plugins), tuple(faults))
+
+
+def _reason(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"[:300]

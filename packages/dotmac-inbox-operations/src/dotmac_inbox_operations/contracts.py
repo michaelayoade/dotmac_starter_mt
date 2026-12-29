@@ -376,6 +376,15 @@ class OfflineDispositionsSettled:
 # ── Ownership movement ──────────────────────────────────────────────────────
 
 
+class MemberKind(enum.StrEnum):
+    """How a queue names who may claim from it."""
+
+    PERSON = "person"
+    ROLE = "role"
+    DEPARTMENT = "department"
+    TEAM = "team"
+
+
 class TransferKind(enum.StrEnum):
     COLD = "COLD"
     WARM = "WARM"

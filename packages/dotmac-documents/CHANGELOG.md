@@ -1,6 +1,21 @@
 # Changelog — dotmac-documents
 
+## Unreleased (28 December 2026)
+
+- Retired: out of the composition of every app; its rights are out of the
+  standard rights pack. Source, tables and upgrade steps stay.
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: retire_library. In a
+  company ahead of world time, between midnight and one o'clock: a date of
+  today is taken where it was refused as later than today (wider), and what
+  ended yesterday counts as ended (narrower). Stored moments and days already
+  stored stay as they are.
+
 ## 0.1.0a1 — 2026-08-21
+
+- The list of document libraries is off: nothing in an app makes one (D-1103). Table, rights and functions stay (not tested).
 
 Published, installed back from the private index, conformance-checked and
 tagged from exact protected-main revision `20d24703` by release run

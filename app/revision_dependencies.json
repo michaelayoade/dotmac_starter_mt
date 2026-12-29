@@ -1,0 +1,141 @@
+{
+  "a001_adopt_cfd": [
+    "0007_platform_identity"
+  ],
+  "a004_backfill_capability_grants": [
+    "0010_tenant_entitlements"
+  ],
+  "a005_report_audit_retention": [
+    "0021_setting_scope_alignment"
+  ],
+  "bp_0001_brand_profiles": [
+    "0001_initial_tenant_schema",
+    "0018_idempotency_one_owner",
+    "0026_platform_audit_log"
+  ],
+  "cu_0001_customer_accounts": [
+    "0001_initial_tenant_schema"
+  ],
+  "cu_0002_tenant_audit": [
+    "0029_audit_history_shape"
+  ],
+  "cu_0003_identity_admin": [
+    "0025_session_provenance"
+  ],
+  "cu_0004_tenant_settings": [
+    "0021_setting_scope_alignment"
+  ],
+  "cu_0005_party_contacts_addresses": [
+    "0003_party_identity",
+    "0050_places"
+  ],
+  "dt_0001_durable_timers": [
+    "0001_initial_tenant_schema",
+    "0037_definer_search_path_pg_temp"
+  ],
+  "dt_0002_job_states": [
+    "0029_audit_history_shape"
+  ],
+  "dt_0003_typed_claim": [
+    "0037_definer_search_path_pg_temp"
+  ],
+  "dt_0008_platform_runs": [
+    "0045_platform_typed_claim"
+  ],
+  "fi_0001_stored_files": [
+    "0001_initial_tenant_schema"
+  ],
+  "fi_0005_uses_holds_takeover": [
+    "0021_setting_scope_alignment"
+  ],
+  "fi_0007_tenant_audit": [
+    "0029_audit_history_shape"
+  ],
+  "fi_0010_recycle_bin": [
+    "0043_record_removal"
+  ],
+  "nu_0001_numbering": [
+    "0001_initial_tenant_schema",
+    "0018_idempotency_one_owner"
+  ],
+  "nu_0002_replacement_domains": [
+    "0001_initial_tenant_schema",
+    "0018_idempotency_one_owner"
+  ],
+  "nu_0003_join_year_month": [
+    "0001_initial_tenant_schema",
+    "0018_idempotency_one_owner"
+  ],
+  "nu_0004_series_formats": [
+    "0001_initial_tenant_schema",
+    "0018_idempotency_one_owner"
+  ],
+  "nu_0005_tenant_audit": [
+    "0029_audit_history_shape"
+  ],
+  "nu_0006_tenant_settings": [
+    "0021_setting_scope_alignment"
+  ],
+  "nu_0007_restored_for": [
+    "0080_app_restores"
+  ],
+  "pt_0001_party_context": [
+    "0001_initial_tenant_schema",
+    "0003_party_identity"
+  ],
+  "pt_0002_identity_contacts": [
+    "0021_setting_scope_alignment",
+    "0029_audit_history_shape",
+    "0042_app_key_check"
+  ],
+  "re_0001_records": [
+    "0001_initial_tenant_schema"
+  ],
+  "re_0002_recycle_bin": [
+    "0001_initial_tenant_schema",
+    "0029_audit_history_shape"
+  ],
+  "re_0003_hold_guard": [
+    "0043_record_removal",
+    "fi_0008_record_files"
+  ],
+  "re_0004_comments": [
+    "0001_initial_tenant_schema"
+  ],
+  "re_0005_own_fields": [
+    "0001_initial_tenant_schema"
+  ],
+  "re_0007_company_needs": [
+    "0001_initial_tenant_schema"
+  ],
+  "sw_0001_staff_feed": [
+    "0001_initial_tenant_schema"
+  ],
+  "tk_0001_tickets": [
+    "0001_initial_tenant_schema"
+  ],
+  "tk_0003_idempotency_ledger": [
+    "0018_idempotency_one_owner"
+  ],
+  "tk_0016_record_removal": [
+    "0043_record_removal"
+  ],
+  "tk_0017_tenant_settings": [
+    "0021_setting_scope_alignment"
+  ],
+  "tk_0018_customer_and_status": [
+    "cu_0005_party_contacts_addresses"
+  ],
+  "ts_0001_templates": [
+    "0001_initial_tenant_schema"
+  ],
+  "ts_0003_tenant_audit": [
+    "0029_audit_history_shape"
+  ],
+  "ts_0005_layout_slug": [
+    "0021_setting_scope_alignment"
+  ],
+  "ts_0006_notices": [
+    "0037_definer_search_path_pg_temp"
+  ]
+}

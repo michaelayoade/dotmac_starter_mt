@@ -1,0 +1,32 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, file_field, select_field, text_field, form_actions %}
+{% block admin_content %}
+{% call page_frame("New import", back_href=back, back_label="Imports") %}
+{% if kinds | length > 1 %}<nav class="dmui-form-actions">
+{% for k in kinds %}<a class="dmui-button{% if k.on %} dmui-button--primary{% endif %}" href="{{ k.href }}"{% if k.on %} aria-current="true"{% endif %}>{{ k.name }}</a>{% endfor %}
+</nav>{% endif %}
+<form class="dmui-form" method="post" action="{{ action }}" enctype="multipart/form-data">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="kind" value="{{ kind.code }}">
+{% if kind.recognised_by %}<p>Recognised by: {{ kind.recognised_by }}</p>{% endif %}
+{% for note in kind.notes %}<p>{{ note }}</p>{% endfor %}
+{{ file_field("file", "File", accept=".csv,.xlsx,.xlsm,.xls", required=true, error=error.get("file")) }}
+{% if layouts %}{{ select_field("layout", "Layout", layouts, value=layout, blank_label="None", error=error.get("layout")) }}{% endif %}
+{% for choice in choices %}
+{% if choice.options is not none %}{{ select_field(choice.name, choice.label, choice.options, value=choice.value, required=choice.required, blank_label="Choose", error=error.get(choice.name)) }}
+{% else %}{{ text_field(choice.name, choice.label, value=choice.value, required=choice.required, error=error.get(choice.name)) }}{% endif %}
+{% endfor %}
+{{ select_field("mode", "Save", modes, value=mode, error=error.get("mode")) }}
+{{ select_field("date_order", "Dates", date_orders, value=date_order) }}
+{{ select_field("decimal_sign", "Numbers", decimal_signs, value=decimal_sign) }}
+{{ text_field("heading_row", "Heading row", value=heading_row, kind="number") }}
+{{ text_field("sheet", "Sheet", value=sheet) }}
+{{ form_actions("Check file", cancel_href=back) }}
+</form>
+<div class="dmui-form-actions">
+<a class="dmui-button" href="{{ template_csv }}">Template CSV</a>
+<a class="dmui-button" href="{{ template_xlsx }}">Template Excel</a>
+</div>
+{% endcall %}
+{% endblock %}

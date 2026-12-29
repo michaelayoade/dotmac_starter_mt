@@ -12,6 +12,8 @@ from queue import Empty
 
 import pytest
 
+from tests.identity_run import require_identity_run
+
 
 def _case(name, result):
     from dotmac_kernel.identity_provisioning import (
@@ -126,7 +128,7 @@ def _case(name, result):
     ],
 )
 def test_owner_refuses_invalid_binding_and_actual_provenance(name):
-    assert os.environ.get("CI") == "true", "hosted only"
+    require_identity_run()
     context = multiprocessing.get_context("spawn")
     result = context.Queue()
     process = context.Process(target=_case, args=(name, result))
@@ -186,7 +188,7 @@ def _safe_exception_stage(error):
 
 
 def test_safe_exception_stage_excludes_material_and_bounds_chains():
-    assert os.environ.get("CI") == "true", "hosted only"
+    require_identity_run()
     sentinel = "public-synthetic-stage-privacy-sentinel"
 
     class PoisonedStageError(Exception):
@@ -351,7 +353,7 @@ def _postgres_denial(mode, url, result):
 def test_actual_postgresql_owner_denial_cancellation_and_custody(
     mode, identity_reference_url
 ):
-    assert os.environ.get("CI") == "true", "hosted only"
+    require_identity_run()
     context = multiprocessing.get_context("spawn")
     result = context.Queue()
     process = context.Process(
@@ -560,7 +562,7 @@ def test_from_urls_forwards_parameter_hiding_to_both_real_engines(
 ):
     from dotmac_kernel.session_runtime import DatabaseRuntime
 
-    assert os.environ.get("CI") == "true", "hosted only"
+    require_identity_run()
     url = identity_reference_url
     runtime = DatabaseRuntime.from_urls(
         database_url=url, platform_database_url=url, hide_parameters=True

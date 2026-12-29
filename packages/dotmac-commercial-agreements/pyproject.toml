@@ -8,6 +8,7 @@ packages = [{ include = "dotmac_commercial_agreements", from = "src" }]
 include = [
     { path = "src/dotmac_commercial_agreements/py.typed", format = ["sdist", "wheel"] },
     { path = "src/dotmac_commercial_agreements/migrations/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_commercial_agreements/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
@@ -37,8 +38,18 @@ python = ">=3.11,<3.14"
 # (a104 later fixed a DROP-COLUMN physical-ordinal-gap false positive in the
 # separate comparator module that VERIFIES this declaration, kernel PR #715,
 # but nothing this manifest imports needs a104 to load.)
-dotmac-kernel = ">=0.1.0a100"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
+# Only its links need it.
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+# Only its links need it.
+dotmac-party = { version = ">=0.1.0a2", optional = true }
+dotmac-template-studio = { version = ">=0.2.0a6", optional = true }
+
+[tool.poetry.extras]
+commercial_agreements_customers = ["dotmac-customers", "dotmac-party"]
+commercial_agreements_dates = ["dotmac-customers", "dotmac-party"]
+screens = ["dotmac-template-studio"]
 
 [build-system]
 requires = ["poetry-core"]

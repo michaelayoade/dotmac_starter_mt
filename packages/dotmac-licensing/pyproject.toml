@@ -39,7 +39,7 @@ python = ">=3.11,<3.14"
 # allocation. (a104 later fixed a DROP-COLUMN physical-ordinal-gap false
 # positive in the separate comparator module that VERIFIES this declaration,
 # kernel PR #715, but nothing this manifest imports needs a104 to load.)
-dotmac-kernel = ">=0.1.0a100"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
 
 [build-system]

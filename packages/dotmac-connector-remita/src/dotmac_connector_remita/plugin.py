@@ -327,6 +327,18 @@ class RemitaPlugin:
         {ConnectorMode.POLL, ConnectorMode.DELIVERY}
     )
 
+    def validate_asks(self, config: dict[str, object]) -> bool:
+        """The check below reads one reference's status, except for issuing."""
+        return "settlement_currency" not in config
+
+    def untested_because(self, config: dict[str, object]) -> str:
+        if self.validate_asks(config):
+            return ""
+        return (
+            "Not tested: the only question Remita has for issuing makes a "
+            "payment reference"
+        )
+
     def poll_handler_for(self, capability_id: str) -> PollHandler:
         self.manifest.require_declares(capability_id)
         if capability_id != CAPABILITY_ID:

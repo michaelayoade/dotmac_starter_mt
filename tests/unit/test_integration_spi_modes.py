@@ -70,6 +70,7 @@ from dotmac_integration.spi import (
     IngressPlugin,
     IngressRequest,
     InvalidAcknowledgementError,
+    InvalidManifestError,
     ModeContractError,
     ModeNotDeclaredError,
     PollHandler,
@@ -86,6 +87,10 @@ from dotmac_integration.spi import (
     require_mode,
     verify_plugin_modes,
 )
+
+from tests.integration_engine_reader import with_reader
+
+invoke = with_reader(invoke)
 
 FAKE = "conformance.echo.v1"
 
@@ -825,7 +830,8 @@ def test_an_undeclared_capability_has_no_handler_in_any_mode() -> None:
     plugin = fake_plugin()
     for mode in ConnectorMode:
         factory = getattr(plugin, MODE_PROTOCOLS[mode].factory)
-        with pytest.raises(Exception):  # noqa: B017 - any refusal is correct
+        # any refusal is correct
+        with pytest.raises(InvalidManifestError):
             factory("nope.not.declared.v1")
 
 
@@ -916,7 +922,7 @@ def test_an_spi_1_0_delivery_connector_still_delivers() -> None:
         event_type="ticket.created",
         payload={"id": "T-1"},
         config={"base_url": "https://example.invalid"},
-        secret_refs={"token": "bao://kv/x#t"},
+        secret_refs={"token": "x-token"},
         idempotency_key="idem-1",
         config_revision_id=None,
         attempt_number=1,
@@ -955,9 +961,12 @@ def test_the_spi_range_check_is_live_for_the_fixture() -> None:
     nothing being checked.
     """
     assert SpiRange.parse(">=1.0,<2.0").admits(CURRENT_SPI_VERSION)
-    assert CURRENT_SPI_VERSION == SpiVersion(1, 7)
+    assert CURRENT_SPI_VERSION == SpiVersion(1, 10)
     with pytest.raises(SpiIncompatibleError, match="running module implements"):
-        discover(points=[_point(_Spi10DeliveryConnector(spi_range=">=1.0,<1.3"))])
+        discover(
+            points=[_point(_Spi10DeliveryConnector(spi_range=">=1.0,<1.3"))],
+            strict=True,
+        )
 
 
 def test_verification_result_refuses_contradictory_or_unsafe_positions() -> None:

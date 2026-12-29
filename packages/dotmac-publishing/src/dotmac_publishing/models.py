@@ -80,6 +80,9 @@ class PublicationRelease(Base, TimestampMixin):
     request_key: Mapped[str] = mapped_column(String(200), nullable=False)
     request_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     source_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    title: Mapped[str] = mapped_column(
+        String(300), nullable=False, default="", server_default=""
+    )
     actor_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     requested_for: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False

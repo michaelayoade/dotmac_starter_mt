@@ -41,6 +41,88 @@ def _tenant(db: Session) -> UUID:
     return row.id
 
 
+def test_down_times_past_their_days_go_but_the_newest_and_the_records_stay(
+    monkeypatch,
+) -> None:
+    from dotmac_network_observability import collector, settings
+    from dotmac_network_observability.models import (
+        ALL_MODELS,
+        SCHEMA,
+        AvailabilityFact,
+        AvailabilityPeriod,
+    )
+    from sqlalchemy import select
+
+    days = {settings.KEEP_UP_DOWN_DAYS.key: 400}
+    monkeypatch.setattr(
+        collector, "_setting", lambda db, tenant, spec: days.get(spec.key, 7)
+    )
+    with _module_db(SCHEMA, ALL_MODELS) as db:
+        tenant_id = _tenant(db)
+        for subject, age in (("node:1", 500), ("node:1", 30), ("node:2", 500)):
+            at = NOW - timedelta(days=age)
+            db.add(
+                AvailabilityFact(
+                    tenant_id=tenant_id,
+                    subject_ref=subject,
+                    state="down",
+                    source_ref=f"reading:{uuid4().hex}",
+                    observed_at=at,
+                )
+            )
+            db.add(
+                AvailabilityPeriod(
+                    tenant_id=tenant_id,
+                    subject_ref=subject,
+                    state="down",
+                    from_at=at - timedelta(hours=1),
+                    until_at=at,
+                )
+            )
+        db.flush()
+        collector.roll_up(db, tenant_id=tenant_id, now=NOW)
+        left = db.scalars(select(AvailabilityPeriod)).all()
+        assert sorted(row.subject_ref for row in left) == ["node:1", "node:2"]
+        # the records are evidence the database lets nobody remove
+        assert len(db.scalars(select(AvailabilityFact)).all()) == 3
+    assert settings.KEEP_UP_DOWN_DAYS.min_value == 400
+
+
+def test_old_readings_stay_and_each_hour_is_summed_once(monkeypatch) -> None:
+    from dotmac_network_observability import collector, settings
+    from dotmac_network_observability.models import (
+        ALL_MODELS,
+        SCHEMA,
+        Measurement,
+        MeasurementHour,
+    )
+    from sqlalchemy import select
+
+    days = {settings.KEEP_DAYS.key: 7}
+    monkeypatch.setattr(
+        collector, "_setting", lambda db, tenant, spec: days.get(spec.key, 30)
+    )
+    with _module_db(SCHEMA, ALL_MODELS) as db:
+        tenant_id = _tenant(db)
+        db.add(
+            Measurement(
+                tenant_id=tenant_id,
+                subject_ref="node:1",
+                metric_code="cpu",
+                value=10,
+                unit="%",
+                source_ref="reading:1",
+                fingerprint="one",
+                observed_at=NOW - timedelta(days=10),
+            )
+        )
+        db.flush()
+        assert collector.roll_up(db, tenant_id=tenant_id, now=NOW) == 1
+        assert collector.roll_up(db, tenant_id=tenant_id, now=NOW) == 0
+        assert len(db.scalars(select(MeasurementHour)).all()) == 1
+        assert len(db.scalars(select(Measurement)).all()) == 1
+
+
 def test_network_inventory_admission_is_idempotent_and_archival_is_terminal() -> None:
     from dotmac_network_inventory import (
         AdmitNode,
@@ -601,6 +683,10 @@ def test_access_projection_and_accounting_keep_session_evidence() -> None:
 
 
 def test_pon_capacity_commissioning_and_desired_state_are_one_lifecycle() -> None:
+    from dotmac_kernel.contributions import (
+        ContributionRegistry,
+        install_contributions,
+    )
     from dotmac_pon_access import (
         AdmitOnt,
         AssignOnt,
@@ -620,7 +706,13 @@ def test_pon_capacity_commissioning_and_desired_state_are_one_lifecycle() -> Non
         register_pon_port,
         set_desired_service,
     )
-    from dotmac_pon_access.models import ALL_MODELS, SCHEMA
+    from dotmac_pon_access.contracts import DesiredServiceQuery
+    from dotmac_pon_access.manifest import module as pon_module
+    from dotmac_pon_access.models import ALL_MODELS, SCHEMA, DesiredService
+    from dotmac_pon_access.service import query_desired_services, take_back_ont
+
+    # nothing here keeps device settings
+    install_contributions(ContributionRegistry([pon_module]))
 
     with _module_db(SCHEMA, ALL_MODELS) as db:
         tenant_id = _tenant(db)
@@ -713,3 +805,53 @@ def test_pon_capacity_commissioning_and_desired_state_are_one_lifecycle() -> Non
         )
         assert report.drifted is False
         assert report.desired.state is DesiredConfigState.APPLIED
+
+        take_back_ont(
+            db,
+            tenant_id=tenant_id,
+            ont_id=assigned.id,
+            reason="service ended",
+            actor_ref="person:1",
+            now=NOW + timedelta(days=30),
+            announce=False,
+        )
+        assert not query_desired_services(
+            db, tenant_id=tenant_id, query=DesiredServiceQuery(ont_id=assigned.id)
+        )
+        kept = db.get(DesiredService, desired.id)
+        assert kept is not None
+        assert kept.ended_at is not None
+        assert kept.service_subject_ref == "service:opaque-1"
+        assert kept.profile_code == "standard"
+
+
+def test_of_two_readings_of_a_customer_device_the_newest_stands() -> None:
+    from dotmac_pon_access.models import ALL_MODELS, SCHEMA, PonObservation
+    from dotmac_pon_access.signals import History, Signals
+    from sqlalchemy import select
+
+    with _module_db(SCHEMA, ALL_MODELS) as db:
+        tenant_id = _tenant(db)
+        earlier, later = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+        said = Signals()
+        said.keep(
+            db,
+            tenant_id,
+            "olt-1",
+            {"A": "online", "B": "online"},
+            {"A": -20.0, "B": -21.0},
+            earlier,
+        )
+        said.keep(
+            db,
+            tenant_id,
+            "olt-1",
+            {"A": "offline", "B": "not_readable"},
+            {"A": -30.0},
+            later,
+        )
+        # earlier readings stay, and the newest of each is the one that counts
+        assert len(db.scalars(select(PonObservation)).all()) == 7
+        states = History().states(db, tenant_id)
+        assert [(serial, up) for serial, up, _ in states] == [("A", False)]
+        assert said.longest_unasked(db, tenant_id, ["A", "B", "C"]) == ["C", "B", "A"]

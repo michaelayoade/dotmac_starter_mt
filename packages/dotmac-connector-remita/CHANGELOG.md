@@ -1,6 +1,15 @@
 # Changelog
 
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1875: a half is rounded up, by the kernel's one rule, in: exact_amount.
+  Only new figures; none already agreed, stored or posted changes.
+
 ## 0.1.0a2 — unreleased
+
+- A status connection is tested by reading one reference; an issuing one says
+  why it is not tested and can be switched on (D-1867; not tested).
+- Answers the one reference-status capability with `state`, `live`, `paid_at` and `paid_on`; only code `00` is read as paid.
 
 Declared as a2, not folded into a1. a1 IS published (peeled tag
 `dotmac-connector-remita-v0.1.0a1` points at commit

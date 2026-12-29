@@ -1,0 +1,12 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% block admin_content %}
+<p>{% if connection %}Connection: {{ connection }}{% else %}No connection is chosen: nothing is sent.{% endif %}</p>
+<table>
+<thead><tr><th scope="col">Data</th><th scope="col">Released</th><th scope="col">Sent</th><th scope="col">Free text</th><th scope="col">Free text released</th><th scope="col">Never sent</th></tr></thead>
+<tbody>
+{% for kind in kinds %}
+<tr><td>{{ kind.label }} ({{ kind.code }})</td><td>{{ "Yes" if kind.released else "No" }}</td><td>{{ kind.sent | join(", ") }}</td><td>{{ kind.free_text | join(", ") }}</td><td>{{ "Yes" if kind.free_released else "No" }}</td><td>{{ kind.kept | join(", ") }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endblock %}

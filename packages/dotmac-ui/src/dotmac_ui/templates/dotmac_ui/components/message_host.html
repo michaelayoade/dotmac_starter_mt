@@ -1,0 +1,17 @@
+{# Messages after an action: one host, drawn once in the shell. Drawing only.
+   message_host(messages, words, leave_ms=6000)
+   messages: mappings {tone, text}; tone is positive, info, warning or negative.
+   words: messages (the region's label), dismiss; and, for a request of the page that was
+   refused: expired, forbidden, invalid, failed.
+   Positive, info and warning messages leave by themselves after leave_ms (a setting the host
+   passes in); negative messages (errors) stay until dismissed. An error is announced at once
+   (role alert); the others are polite (role status). The host is drawn even when empty, so
+   messages.js can add one after an in-place action. Without script the messages are plain
+   markup and the next page load clears them. #}
+{% macro message_host(messages, words, leave_ms=6000) -%}
+<section class="dmui-messages" aria-label="{{ words.messages }}" data-message-host data-leave-ms="{{ leave_ms }}" data-dismiss-label="{{ words.dismiss }}" data-expired="{{ words.get('expired', '') }}" data-signed-out="{{ words.get('signed_out', '') }}" data-forbidden="{{ words.get('forbidden', '') }}" data-invalid="{{ words.get('invalid', '') }}" data-failed="{{ words.get('failed', '') }}">
+{%- for message in messages %}
+<p class="dmui-message dmui-message--{{ message.tone }}" role="{{ 'alert' if message.tone == 'negative' else 'status' }}" data-message data-tone="{{ message.tone }}"><span class="dmui-message__text">{{ message.text }}</span><button type="button" class="dmui-message__dismiss" aria-label="{{ words.dismiss }}" data-message-dismiss>×</button></p>
+{%- endfor %}
+</section>
+{%- endmacro %}

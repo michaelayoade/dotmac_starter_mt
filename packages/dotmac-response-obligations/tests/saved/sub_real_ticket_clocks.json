@@ -1,0 +1,736 @@
+{
+ "cases": [
+  {
+   "name": "a priority target gives the due time",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "priority": "high"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 24.0,
+       "priority": "high",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a ticket type target beats the priority target",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "priority": "high",
+    "ticket_type": "Outage"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 8.0,
+       "priority": "high",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a due time on the ticket is used when the type has no target",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "due_h": 10,
+    "priority": "high"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 10.0,
+       "priority": "high",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "the type target beats a due time on the ticket",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "due_h": 10,
+    "priority": "high",
+    "ticket_type": "outage"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 8.0,
+       "priority": "high",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "no target for the priority: no clock",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "priority": "low"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": []
+    }
+   ]
+  },
+  {
+   "name": "a ticket that is not in an active status gets no clock",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "priority": "high",
+    "status": "closed"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": []
+    }
+   ]
+  },
+  {
+   "name": "a second create returns the clock it made",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 3,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "priority": "high"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 24.0,
+       "priority": "high",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 24.0,
+       "priority": "high",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "the clock starts when the ticket was created, not when the clock is made",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "created_h": -5,
+    "priority": "high"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 19.0,
+       "priority": "high",
+       "started_h": -5.0,
+       "status": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a late check breaks the clock at the due time and records one breach",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 6,
+     "op": "check"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [
+      "open"
+     ],
+     "clocks": [
+      {
+       "breached_h": 4.0,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "breached"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a second late check records nothing more",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 6,
+     "op": "check"
+    },
+    {
+     "h": 9,
+     "op": "check"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [
+      "open"
+     ],
+     "clocks": [
+      {
+       "breached_h": 4.0,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "breached"
+      }
+     ]
+    },
+    {
+     "breaches": [
+      "open"
+     ],
+     "clocks": [
+      {
+       "breached_h": 4.0,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "breached"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a check before the due time changes nothing",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 3,
+     "op": "check"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "closing in time completes the clock",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 3,
+     "op": "status",
+     "to": "closed"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": 3.0,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "completed"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "closing after a late check completes it and resolves the breach",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 6,
+     "op": "check"
+    },
+    {
+     "h": 8,
+     "op": "status",
+     "to": "closed"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [
+      "open"
+     ],
+     "clocks": [
+      {
+       "breached_h": 4.0,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "breached"
+      }
+     ]
+    },
+    {
+     "breaches": [
+      "resolved"
+     ],
+     "clocks": [
+      {
+       "breached_h": 4.0,
+       "completed_h": 8.0,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "completed"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "pending confirmation completes the clock",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 2,
+     "op": "status",
+     "to": "pending_confirmation"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": 2.0,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "completed"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "waiting on the customer does not stop the clock",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 1,
+     "op": "status",
+     "to": "waiting_on_customer"
+    },
+    {
+     "h": 6,
+     "op": "check"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [
+      "open"
+     ],
+     "clocks": [
+      {
+       "breached_h": 4.0,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "breached"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a reopened ticket does not get a new clock: the finished one is returned",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 2,
+     "op": "status",
+     "to": "closed"
+    },
+    {
+     "h": 10,
+     "op": "status",
+     "to": "open"
+    },
+    {
+     "h": 10,
+     "op": "create"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": 2.0,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": 2.0,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "completed"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": 2.0,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "completed"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a cancelled ticket completes its clock",
+   "steps": [
+    {
+     "h": 0,
+     "op": "create"
+    },
+    {
+     "h": 1,
+     "op": "status",
+     "to": "canceled"
+    }
+   ],
+   "ticket": {
+    "priority": "urgent"
+   },
+   "today": [
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": null,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "running"
+      }
+     ]
+    },
+    {
+     "breaches": [],
+     "clocks": [
+      {
+       "breached_h": null,
+       "completed_h": 1.0,
+       "due_h": 4.0,
+       "priority": "urgent",
+       "started_h": 0.0,
+       "status": "completed"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "origin": "made-up steps run through today's Sub ticket clock code (create_sla_clock_for_ticket, update_sla_clocks_for_status_change, check_sla_breaches); 'today' is the clock and breach rows after each step",
+ "targets": {
+  "priority_hours": {
+   "high": 24,
+   "medium": 72,
+   "urgent": 4
+  },
+  "type_hours": {
+   "outage": 8
+  }
+ }
+}

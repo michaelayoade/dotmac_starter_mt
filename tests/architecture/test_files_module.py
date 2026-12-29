@@ -40,8 +40,19 @@ def test_manifest_matches_the_immutable_namespace_allocation() -> None:
     assert module.migration_prefix == "fi"
     assert module.migration_branch == "files"
     assert module.db_schema == "mod_files"
-    assert tuple(module.tables) == ("stored_files",)
-    assert tuple(module.platform_tables) == ("platform_stored_files",)
+    assert tuple(module.tables) == (
+        "stored_files",
+        "file_links",
+        "file_holds",
+        "removed_objects",
+        "file_places",
+        "storage_checks",
+    )
+    assert tuple(module.platform_tables) == (
+        "platform_stored_files",
+        "platform_file_links",
+        "platform_file_holds",
+    )
     assert module.core is False
 
 
@@ -258,7 +269,7 @@ def test_migration_creates_rls_and_grants_in_the_same_revision() -> None:
     assert "search_path" not in source
 
 
-def test_package_has_no_web_or_domain_dependencies() -> None:
+def test_package_has_no_domain_dependencies() -> None:
     offenders: list[str] = []
     for path in MODULE_ROOT.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -270,8 +281,14 @@ def test_package_has_no_web_or_domain_dependencies() -> None:
             else:
                 continue
             for name in names:
-                if name == "app" or name.startswith("app.") or name == "fastapi":
+                if name == "app" or name.startswith("app."):
                     offenders.append(f"{path.name}: {name}")
+                # web.py alone draws the module's screens; bin.py alone
+                # reaches the recycle bin, which an application may leave out.
+                if name.split(".")[0] == "fastapi" and path.name != "web.py":
+                    offenders.append(f"{path.name}: {name}")
+                if name.split(".")[0] == "dotmac_records" and path.name == "bin.py":
+                    continue
                 if name.startswith("dotmac_") and not name.startswith(
                     ("dotmac_files", "dotmac_kernel")
                 ):
@@ -375,6 +392,6 @@ def test_dunder_version_matches_the_distribution_and_manifest() -> None:
         f"dotmac_files.__version__ is {dotmac_files.__version__!r} but the "
         f"distribution declares {declared!r}"
     )
-    assert (
-        module.version == declared
-    ), f"manifest version {module.version!r} != distribution {declared!r}"
+    assert module.version == declared, (
+        f"manifest version {module.version!r} != distribution {declared!r}"
+    )

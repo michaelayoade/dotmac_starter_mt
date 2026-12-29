@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from typing import Any, Final, NoReturn
 
 import sqlalchemy as sa
@@ -46,15 +47,32 @@ from sqlalchemy.engine import Connection
 from dotmac_kernel.migrations.catalog import DEFAULT_APP_ROLE
 from dotmac_kernel.namespaces import HOST_SCHEMA
 from dotmac_kernel.prerequisites import (
+    APP_KEY_GUARD_V1,
+    APP_RESTORES_V1,
+    COMPANY_CALENDAR_V1,
     IDEMPOTENCY_LEDGER_V1,
     IDENTITY_ADMIN_V1,
     MODULE_DATABASE_ROLES_V1,
+    OUTBOX_KEPT_FAMILIES_V1,
     OUTBOX_RELAY_V1,
     OUTBOX_TYPED_CLAIM_V1,
     PARTY_PERSON_CATALOG_V1,
+    PLACES_V1,
     PLATFORM_AUDIT_LOG_V1,
+    PLATFORM_OUTBOX_TYPED_CLAIM_V1,
+    RECORD_FILE_IDS_FUNCTION,
+    RECORD_REMOVAL_V1,
+    REGIONS_V1,
+    ROAD_ONLY_V1,
+    ROLE_GRANT_HISTORY_V1,
+    ROLE_RIGHTS_V1,
     TENANT_AUDIT_LOG_V1,
+    TENANT_FEATURE_FLAGS_V1,
+    TENANT_RECORD_FILES_V1,
     TENANT_SCOPE_CATALOG_V1,
+    TENANT_SETTINGS_SECRET_ROWS_V1,
+    TENANT_SETTINGS_V1,
+    TREE_GUARD_V1,
     binding_for,
     prerequisite,
     validate_prerequisites,
@@ -124,13 +142,28 @@ def _fail(prerequisite_name: str, detail: str) -> NoReturn:
     )
 
 
+def _fills_itself(column: Mapping[str, Any]) -> bool:
+    """A row written without this column gets a value of the database's own."""
+    return (
+        column.get("default") is not None
+        or column.get("identity") is not None
+        or column.get("computed") is not None
+    )
+
+
 def _assert_columns(
     bind: Connection,
     name: str,
     table: str,
     contracts: dict[str, _ColumnContract],
 ) -> None:
-    """Prove one table's columns match `contracts`, or fail `name`.
+    """Prove one table has the columns of `contracts` as they say, or fail `name`.
+
+    A column more is no fault (D-2580): the owner's later step may add one, and
+    the requiring step runs before or after it. It must leave the promise whole:
+    who writes by the promise doesn't know it, so it may be empty or fills
+    itself. The columns of the promise are held to their type, length, emptiness
+    and default as before.
 
     `name` is a parameter rather than a constant because three prerequisites now
     describe table shapes, and a shared helper that hard-codes one of them
@@ -152,9 +185,13 @@ def _assert_columns(
         column["name"]: column
         for column in inspector.get_columns(table, schema=HOST_SCHEMA)
     }
-    if set(columns) != set(contracts):
-        missing = sorted(set(contracts) - set(columns))
-        extra = sorted(set(columns) - set(contracts))
+    missing = sorted(set(contracts) - set(columns))
+    extra = sorted(
+        added
+        for added in set(columns) - set(contracts)
+        if not columns[added]["nullable"] and not _fills_itself(columns[added])
+    )
+    if missing or extra:
         _fail(
             name,
             f"{HOST_SCHEMA}.{table} columns differ (missing={missing}, "
@@ -877,6 +914,117 @@ def verify_platform_audit_log(bind: Connection) -> None:
             )
 
 
+def _tenant_helper_oid(bind: Connection, name: str) -> int:
+    """Prove `public.app_current_tenant_id()` is the kernel's and return it."""
+    # Catalogue-only proof: executing this helper or setting its GUC here would
+    # mutate caller state or borrow an outcome from a hostile function body.
+    helper = bind.execute(
+        sa.text(
+            "SELECT p.prosrc, l.lanname, p.prorettype = 'pg_catalog.uuid'::pg_catalog.regtype, "
+            "p.proretset, p.prokind, p.provolatile, p.prosecdef, p.proconfig, p.oid "
+            "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang "
+            "WHERE p.oid = pg_catalog.to_regprocedure(:signature)"
+        ),
+        {"signature": f"{HOST_SCHEMA}.app_current_tenant_id()"},
+    ).one_or_none()
+    if (
+        helper is None
+        or not _tenant_audit_function_body_matches(helper[0])
+        or helper[1] != "plpgsql"
+        or not helper[2]
+        or helper[3]
+        or helper[4] != "f"
+        or helper[5] != "s"
+        or helper[6]
+        or not _tenant_function_settings_match(helper[0], helper[7])
+    ):
+        _fail(
+            name,
+            "public.app_current_tenant_id() must use the accepted Kernel body "
+            "as a scalar UUID, plpgsql, STABLE, SECURITY INVOKER function "
+            "with no function-local settings (0001 or 0037 body); equivalent "
+            "alternative providers require a separately reviewed proof",
+        )
+    return helper[8]
+
+
+def _assert_policy_dependencies(
+    bind: Connection, name: str, qualified: str, helper_oid: int
+) -> None:
+    # pg_policies deparses according to the caller's search_path. An alternate
+    # visible schema's same-name helper can print identically to the public one;
+    # prove the policy's actual function dependency, not its displayed spelling.
+    function_dependencies = set(
+        bind.execute(
+            sa.text(
+                "SELECT d.refobjid FROM pg_catalog.pg_depend d "
+                "JOIN pg_catalog.pg_policy p ON p.oid = d.objid "
+                "WHERE d.classid = 'pg_catalog.pg_policy'::pg_catalog.regclass "
+                "AND d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass "
+                "AND p.polrelid = CAST(:table AS regclass)"
+            ),
+            {"table": qualified},
+        ).scalars()
+    )
+    if function_dependencies != {helper_oid}:
+        _fail(
+            name,
+            f"{qualified} policy must depend on the validated public tenant helper "
+            "and no other function",
+        )
+    # Builtin objects can be pinned and therefore omitted from pg_depend.
+    # Empty operator dependencies are canonical; any recorded dependency must
+    # identify the real pg_catalog UUID equality operator, never a visible
+    # same-spelling user operator that could implement an always-true predicate.
+    uuid_equality_oid = bind.execute(
+        sa.text(
+            "SELECT o.oid FROM pg_catalog.pg_operator o "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = o.oprnamespace "
+            "WHERE n.nspname = 'pg_catalog' AND o.oprname = '=' "
+            "AND o.oprleft = 'pg_catalog.uuid'::pg_catalog.regtype "
+            "AND o.oprright = 'pg_catalog.uuid'::pg_catalog.regtype"
+        )
+    ).scalar_one()
+    operator_dependencies = set(
+        bind.execute(
+            sa.text(
+                "SELECT d.refobjid FROM pg_catalog.pg_depend d "
+                "JOIN pg_catalog.pg_policy p ON p.oid = d.objid "
+                "WHERE d.classid = 'pg_catalog.pg_policy'::pg_catalog.regclass "
+                "AND d.refclassid = 'pg_catalog.pg_operator'::pg_catalog.regclass "
+                "AND p.polrelid = CAST(:table AS regclass)"
+            ),
+            {"table": qualified},
+        ).scalars()
+    )
+    if not operator_dependencies <= {uuid_equality_oid}:
+        _fail(
+            name,
+            f"{qualified} policy must use the pg_catalog UUID equality operator",
+        )
+
+
+def _assert_online_role(bind: Connection, name: str, role: str) -> None:
+    posture = bind.execute(
+        sa.text(
+            "SELECT rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = :role"
+        ),
+        {"role": role},
+    ).one_or_none()
+    if posture is None or any(posture):
+        _fail(name, f"{role} must be NOSUPERUSER NOBYPASSRLS")
+    usage, execute = bind.execute(
+        sa.text(
+            "SELECT has_schema_privilege(CAST(:role AS name), 'public', 'USAGE'), "
+            "has_function_privilege(CAST(:role AS name), "
+            "'public.app_current_tenant_id()', 'EXECUTE')"
+        ),
+        {"role": role},
+    ).one()
+    if not usage or not execute:
+        _fail(name, f"{role} needs schema USAGE and tenant-function EXECUTE")
+
+
 # ── tenant_audit_log.v1 ─────────────────────────────────────────────────────
 
 _TENANT_AUDIT_COLUMNS: Final[dict[str, _ColumnContract]] = {
@@ -1048,35 +1196,7 @@ def verify_tenant_audit_log(bind: Connection) -> None:
     ).one()
     if not enabled or not forced:
         _fail(name, f"{qualified} must have row-level security ENABLEd and FORCEd")
-    # Catalogue-only proof: executing this helper or setting its GUC here would
-    # mutate caller state or borrow an outcome from a hostile function body.
-    helper = bind.execute(
-        sa.text(
-            "SELECT p.prosrc, l.lanname, p.prorettype = 'pg_catalog.uuid'::pg_catalog.regtype, "
-            "p.proretset, p.prokind, p.provolatile, p.prosecdef, p.proconfig, p.oid "
-            "FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_language l ON l.oid = p.prolang "
-            "WHERE p.oid = pg_catalog.to_regprocedure(:signature)"
-        ),
-        {"signature": f"{HOST_SCHEMA}.app_current_tenant_id()"},
-    ).one_or_none()
-    if (
-        helper is None
-        or not _tenant_audit_function_body_matches(helper[0])
-        or helper[1] != "plpgsql"
-        or not helper[2]
-        or helper[3]
-        or helper[4] != "f"
-        or helper[5] != "s"
-        or helper[6]
-        or not _tenant_function_settings_match(helper[0], helper[7])
-    ):
-        _fail(
-            name,
-            "public.app_current_tenant_id() must use the accepted Kernel body "
-            "as a scalar UUID, plpgsql, STABLE, SECURITY INVOKER function "
-            "with no function-local settings (0001 or 0037 body); equivalent "
-            "alternative providers require a separately reviewed proof",
-        )
+    helper_oid = _tenant_helper_oid(bind, name)
     policies = bind.execute(
         sa.text(
             "SELECT permissive, roles, cmd, qual, with_check FROM pg_catalog.pg_policies "
@@ -1105,76 +1225,9 @@ def verify_tenant_audit_log(bind: Connection) -> None:
             name,
             f"{qualified} needs the tenant-equality policy FOR ALL TO PUBLIC with matching USING and WITH CHECK",
         )
-    # pg_policies deparses according to the caller's search_path. An alternate
-    # visible schema's same-name helper can print identically to the public one;
-    # prove the policy's actual function dependency, not its displayed spelling.
-    function_dependencies = set(
-        bind.execute(
-            sa.text(
-                "SELECT d.refobjid FROM pg_catalog.pg_depend d "
-                "JOIN pg_catalog.pg_policy p ON p.oid = d.objid "
-                "WHERE d.classid = 'pg_catalog.pg_policy'::pg_catalog.regclass "
-                "AND d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass "
-                "AND p.polrelid = CAST(:table AS regclass)"
-            ),
-            {"table": qualified},
-        ).scalars()
-    )
-    if function_dependencies != {helper[8]}:
-        _fail(
-            name,
-            f"{qualified} policy must depend on the validated public tenant helper "
-            "and no other function",
-        )
-    # Builtin objects can be pinned and therefore omitted from pg_depend.
-    # Empty operator dependencies are canonical; any recorded dependency must
-    # identify the real pg_catalog UUID equality operator, never a visible
-    # same-spelling user operator that could implement an always-true predicate.
-    uuid_equality_oid = bind.execute(
-        sa.text(
-            "SELECT o.oid FROM pg_catalog.pg_operator o "
-            "JOIN pg_catalog.pg_namespace n ON n.oid = o.oprnamespace "
-            "WHERE n.nspname = 'pg_catalog' AND o.oprname = '=' "
-            "AND o.oprleft = 'pg_catalog.uuid'::pg_catalog.regtype "
-            "AND o.oprright = 'pg_catalog.uuid'::pg_catalog.regtype"
-        )
-    ).scalar_one()
-    operator_dependencies = set(
-        bind.execute(
-            sa.text(
-                "SELECT d.refobjid FROM pg_catalog.pg_depend d "
-                "JOIN pg_catalog.pg_policy p ON p.oid = d.objid "
-                "WHERE d.classid = 'pg_catalog.pg_policy'::pg_catalog.regclass "
-                "AND d.refclassid = 'pg_catalog.pg_operator'::pg_catalog.regclass "
-                "AND p.polrelid = CAST(:table AS regclass)"
-            ),
-            {"table": qualified},
-        ).scalars()
-    )
-    if not operator_dependencies <= {uuid_equality_oid}:
-        _fail(
-            name,
-            f"{qualified} policy must use the pg_catalog UUID equality operator",
-        )
+    _assert_policy_dependencies(bind, name, qualified, helper_oid)
     for role in (DEFAULT_APP_ROLE, "platform_api"):
-        posture = bind.execute(
-            sa.text(
-                "SELECT rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = :role"
-            ),
-            {"role": role},
-        ).one_or_none()
-        if posture is None or any(posture):
-            _fail(name, f"{role} must be NOSUPERUSER NOBYPASSRLS")
-        usage, execute = bind.execute(
-            sa.text(
-                "SELECT has_schema_privilege(CAST(:role AS name), 'public', 'USAGE'), "
-                "has_function_privilege(CAST(:role AS name), "
-                "'public.app_current_tenant_id()', 'EXECUTE')"
-            ),
-            {"role": role},
-        ).one()
-        if not usage or not execute:
-            _fail(name, f"{role} needs schema USAGE and tenant-function EXECUTE")
+        _assert_online_role(bind, name, role)
         for privilege in ("SELECT", "INSERT"):
             if not _has_table_privilege(bind, role, qualified, privilege):
                 _fail(name, f"{role} needs table-level {privilege} on {qualified}")
@@ -1805,14 +1858,10 @@ _TYPED_CLAIM_SIGNATURE: Final[str] = (
 )
 
 
-def verify_outbox_typed_claim(bind: Connection) -> None:
-    """Prove the typed claim exists, is hardened, and is reachable by the
-    dispatcher and by nobody else. `outbox_relay.v1` must hold too."""
-    name = OUTBOX_TYPED_CLAIM_V1.name
-    verify_outbox_relay(bind)
+def _verify_typed_claim(bind: Connection, name: str, signature: str, role: str) -> None:
     if bind.dialect.name != "postgresql":
         return
-    qualified = f"{HOST_SCHEMA}.{_TYPED_CLAIM_SIGNATURE}"
+    qualified = f"{HOST_SCHEMA}.{signature}"
     facts = bind.execute(
         sa.text(
             """
@@ -1837,7 +1886,7 @@ def verify_outbox_typed_claim(bind: Connection) -> None:
              WHERE p.oid = to_regprocedure(CAST(:signature AS text))
             """
         ),
-        {"dispatcher": "outbox_dispatcher", "signature": qualified},
+        {"dispatcher": role, "signature": qualified},
     ).one_or_none()
     if facts is None:
         _fail(name, f"{qualified} does not exist")
@@ -1849,15 +1898,707 @@ def verify_outbox_typed_claim(bind: Connection) -> None:
     if str(owner) != _DEFINER_OWNER:
         _fail(name, f"{qualified} is owned by {str(owner)!r}, expected app_admin")
     if not bool(dispatcher):
-        _fail(name, f"outbox_dispatcher cannot EXECUTE {qualified}")
+        _fail(name, f"{role} cannot EXECUTE {qualified}")
     if bool(public):
         _fail(name, f"EXECUTE on {qualified} is granted to PUBLIC")
     if others:
         _fail(
             name,
-            f"EXECUTE on {qualified} is DIRECTLY granted to role(s) other than outbox_dispatcher "
+            f"EXECUTE on {qualified} is DIRECTLY granted to role(s) other than {role} "
             f"and its owner: {others}",
         )
+
+
+def verify_outbox_typed_claim(bind: Connection) -> None:
+    """Prove the typed claim exists, is hardened, and is reachable by the
+    dispatcher and by nobody else. `outbox_relay.v1` must hold too."""
+    verify_outbox_relay(bind)
+    _verify_typed_claim(
+        bind,
+        OUTBOX_TYPED_CLAIM_V1.name,
+        _TYPED_CLAIM_SIGNATURE,
+        "outbox_dispatcher",
+    )
+
+
+def verify_platform_outbox_typed_claim(bind: Connection) -> None:
+    """The same proof for the platform outbox and its dispatcher."""
+    _verify_typed_claim(
+        bind,
+        PLATFORM_OUTBOX_TYPED_CLAIM_V1.name,
+        "claim_platform_outbox_batch_by_type(text, integer, integer, text[])",
+        "platform_outbox_dispatcher",
+    )
+
+
+def verify_outbox_kept_families(bind: Connection) -> None:
+    """Prove both claims of everything leave the kept families alone."""
+    if bind.dialect.name != "postgresql":
+        return
+    name = OUTBOX_KEPT_FAMILIES_V1.name
+    table = f"{HOST_SCHEMA}.claimed_event_prefixes"
+    if bind.execute(sa.select(sa.func.to_regclass(table))).scalar() is None:
+        _fail(name, f"{table} does not exist")
+    for claim in ("claim_outbox_batch", "claim_platform_outbox_batch"):
+        signature = f"{HOST_SCHEMA}.{claim}(text, integer, integer)"
+        keeps = bind.execute(
+            sa.text(
+                "SELECT position('claimed_event_prefixes' IN p.prosrc) > 0 "
+                "FROM pg_proc p WHERE p.oid = to_regprocedure("
+                "CAST(:signature AS text))"
+            ),
+            {"signature": signature},
+        ).scalar()
+        if not keeps:
+            _fail(name, f"{signature} also takes the kept event families")
+
+
+# ── record_removal.v1 ───────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, slots=True)
+class DeclaredRemovalFunction:
+    """An owner-rights function that deletes from tables named at run time.
+
+    An app that governs deletion may accept it only after its verification here
+    has passed, and must check the two lists itself: what it may delete, and the
+    functions it calls while doing so."""
+
+    schema: str
+    name: str
+    argument_types: str
+    table_list: str
+    guard_list: str
+    body_sha256: str
+
+
+REMOVE_BINNED_RECORD: Final = DeclaredRemovalFunction(
+    schema=HOST_SCHEMA,
+    name="remove_binned_record",
+    argument_types="text, text, uuid, uuid, text",
+    table_list="public.record_removal_tables",
+    guard_list="public.record_removal_guards",
+    body_sha256="5c20016ac2f72259765560deaa0383fbb8b01a65f8f75019ea9f11aa8b82fc77",
+)
+DECLARED_REMOVAL_FUNCTIONS: Final = (REMOVE_BINNED_RECORD,)
+
+
+def verify_record_removal(bind: Connection) -> None:
+    """Prove the one way a binned record is deleted exists and is narrow."""
+    name = RECORD_REMOVAL_V1.name
+    if bind.dialect.name != "postgresql":
+        return
+    declared = REMOVE_BINNED_RECORD
+    qualified = f"{declared.schema}.{declared.name}({declared.argument_types})"
+    facts = bind.execute(
+        sa.text(
+            """
+            SELECT p.prosecdef, p.proconfig, pg_get_userbyid(p.proowner),
+                   has_function_privilege('app_user', p.oid, 'EXECUTE'),
+                   has_function_privilege('platform_api', p.oid, 'EXECUTE'),
+                   EXISTS (
+                       SELECT 1
+                         FROM unnest(ARRAY['app_user', 'platform_api']) AS r,
+                              unnest(ARRAY['public.record_removal_tables',
+                                           'public.record_removal_guards']) AS t
+                        WHERE has_table_privilege(r, t,
+                                  'SELECT, INSERT, UPDATE, DELETE')),
+                   p.prosrc
+              FROM pg_proc p
+             WHERE p.oid = to_regprocedure(CAST(:signature AS text))
+            """
+        ),
+        {"signature": qualified},
+    ).one_or_none()
+    if facts is None:
+        _fail(name, f"{qualified} does not exist")
+    secdef, proconfig, owner, app, platform, table_open, body = facts
+    if sha256(str(body).encode()).hexdigest() != declared.body_sha256:
+        _fail(name, f"the body of {qualified} is not the published one")
+    if not bool(secdef):
+        _fail(name, f"{qualified} is not SECURITY DEFINER")
+    if not _search_path_is_pinned(proconfig):
+        _fail(name, f"{qualified} lacks SET search_path = pg_catalog, pg_temp")
+    if str(owner) != _DEFINER_OWNER:
+        _fail(name, f"{qualified} is owned by {str(owner)!r}, expected app_admin")
+    if not bool(app) or bool(platform):
+        _fail(name, f"{qualified} must be executable by app_user, not platform_api")
+    if bool(table_open):
+        _fail(name, "an application role holds a privilege on a record removal table")
+
+
+# ── tenant_settings.v1 ──────────────────────────────────────────────────────
+
+_SETTINGS_COLUMNS: Final[dict[str, _ColumnContract]] = {
+    "id": (sa.Uuid, False, None, None, False),
+    "tenant_id": (sa.Uuid, True, None, None, False),
+    "domain": (sa.String, False, 120, None, False),
+    "key": (sa.String, False, 120, None, False),
+    "value_type": (sa.String, False, 40, None, True),
+    "value_text": (sa.Text, True, None, None, False),
+    "value_json": (JSONB, True, None, None, False),
+    "is_secret": (sa.Boolean, False, None, None, True),
+    "is_active": (sa.Boolean, False, None, None, True),
+    "created_at": (sa.DateTime, False, None, True, True),
+    "updated_at": (sa.DateTime, False, None, True, True),
+    "scope_kind": (sa.String, False, 40, None, True),
+    "scope_id": (sa.Uuid, True, None, None, False),
+}
+_SETTING_HISTORY_COLUMNS: Final[dict[str, _ColumnContract]] = {
+    "id": (sa.Uuid, False, None, None, False),
+    "tenant_id": (sa.Uuid, True, None, None, False),
+    "domain": (sa.String, False, 120, None, False),
+    "key": (sa.String, False, 120, None, False),
+    "setting_id": (sa.Uuid, True, None, None, False),
+    "action": (sa.String, False, 20, None, False),
+    "value_before": (sa.Text, True, None, None, False),
+    "value_after": (sa.Text, True, None, None, False),
+    "secret_changed": (sa.Boolean, False, None, None, True),
+    "changed_at": (sa.DateTime, False, None, True, True),
+    "changed_by_party_id": (sa.Uuid, True, None, None, False),
+    "change_reason": (sa.Text, True, None, None, False),
+    "ip_address": (sa.String, True, 45, None, False),
+    "user_agent": (sa.String, True, 500, None, False),
+    "request_id": (sa.String, True, 128, None, False),
+}
+_NOW_DEFAULTS: Final = ("now()", "current_timestamp", "transaction_timestamp()")
+#: Server defaults, whitespace removed. A column not listed must have none
+#: (`id` excepted: a generated key changes nothing the kernel writes).
+_SETTINGS_DEFAULTS: Final[dict[str, tuple[str, ...]]] = {
+    "value_type": ("'string'::charactervarying",),
+    "scope_kind": ("'platform'::charactervarying",),
+    "is_secret": ("false",),
+    "is_active": ("true",),
+    "created_at": _NOW_DEFAULTS,
+    "updated_at": _NOW_DEFAULTS,
+    "secret_changed": ("false",),
+    "changed_at": _NOW_DEFAULTS,
+}
+_SETTINGS_CHECKS: Final = frozenset(
+    {
+        "CHECK((((value_textISNOTNULL)AND(value_jsonISNULL))OR"
+        "((value_textISNULL)AND(value_jsonISNOTNULL))))",
+        "CHECK(((((scope_kind)::text='platform'::text)AND(tenant_idISNULL))OR"
+        "(((scope_kind)::text<>'platform'::text)AND(tenant_idISNOTNULL))))",
+    }
+)
+_SETTING_HISTORY_CHECKS: Final = frozenset(
+    {
+        "CHECK(((action)::text=ANY((ARRAY['create'::charactervarying,"
+        "'update'::charactervarying,'delete'::charactervarying])::text[])))"
+    }
+)
+# After pg_dump and pg_restore PostgreSQL prints a rule of this kind a second
+# way: the cast to text moves from the list onto each value. Each entry is that
+# spelling of one rule above, word for word; no other spelling is accepted.
+_CHECKS_AS_RESTORED: Final = {
+    "CHECK(((action)::text=ANY(ARRAY[('create'::charactervarying)::text,"
+    "('update'::charactervarying)::text,('delete'::charactervarying)::text])))": (
+        "CHECK(((action)::text=ANY((ARRAY['create'::charactervarying,"
+        "'update'::charactervarying,'delete'::charactervarying])::text[])))"
+    )
+}
+_NIL = "'00000000-0000-0000-0000-000000000000'::uuid"
+_SETTINGS_SCOPE_KEY: Final = (
+    f"COALESCE(tenant_id,{_NIL})",
+    "scope_kind",
+    f"COALESCE(scope_id,{_NIL})",
+    "domain",
+    "key",
+)
+_OWN = "(tenant_id=app_current_tenant_id())"
+_OWN_OR_PLATFORM = f"({_OWN}OR(tenant_idISNULL))"
+_PLATFORM = "(tenant_idISNULL)"
+#: (roles, command, USING, WITH CHECK)
+_SETTING_HISTORY_POLICIES: Final = (
+    ("public", "SELECT", _OWN_OR_PLATFORM, ""),
+    ("public", "INSERT", "", _OWN),
+    ("platform_api", "ALL", _PLATFORM, _PLATFORM),
+)
+_SETTINGS_POLICIES: Final = (
+    *_SETTING_HISTORY_POLICIES,
+    ("public", "UPDATE", _OWN, _OWN),
+    ("public", "DELETE", _OWN, ""),
+)
+#: Kernel `0048`: who may only read settings sees no secret one. The one row
+#: policy `domain_settings` may hold besides the published ones, or not yet: a
+#: module migration may run the storage check before `0048`. That it is there is
+#: `tenant_settings_secret_rows.v1`. (permissive, roles, command, USING, CHECK)
+_SECRET_ROWS_POLICY: Final = (
+    "RESTRICTIVE",
+    "public",
+    "SELECT",
+    "((NOTis_secret)ORhas_table_privilege(CURRENT_USER,tableoid,'UPDATE'::text))",
+    "",
+)
+
+
+def _row_policies(bind: Connection, table: str) -> list[tuple[str, str, str, str, str]]:
+    found = bind.execute(
+        sa.text(
+            "SELECT permissive, roles, cmd, qual, with_check FROM pg_catalog.pg_policies "
+            "WHERE schemaname = :schema AND tablename = :table"
+        ),
+        {"schema": HOST_SCHEMA, "table": table},
+    ).all()
+    return [
+        (
+            permissive,
+            ",".join(sorted(roles)),
+            command,
+            _squash(using).replace("public.", ""),
+            _squash(check).replace("public.", ""),
+        )
+        for permissive, roles, command, using, check in found
+    ]
+
+
+def _squash(value: object) -> str:
+    return "".join(str(value or "").split())
+
+
+def _assert_settings_table(
+    bind: Connection,
+    name: str,
+    table: str,
+    *,
+    columns: dict[str, _ColumnContract],
+    checks: frozenset[str],
+    foreign_keys: set[tuple[str, str, str]],
+    policies: tuple[tuple[str, str, str, str], ...],
+    granted: tuple[str, ...],
+    refused: tuple[str, ...],
+    helper_oid: int,
+    optional_keys: frozenset[tuple[str, str, str]] = frozenset(),
+    optional_policy: tuple[str, str, str, str, str] | None = None,
+) -> None:
+    qualified = f"{HOST_SCHEMA}.{table}"
+    inspector = sa.inspect(bind)
+    if not inspector.has_table(table, schema=HOST_SCHEMA):
+        _fail(name, f"{qualified} does not exist")
+    _assert_columns(bind, name, table, columns)
+    for column in inspector.get_columns(table, schema=HOST_SCHEMA):
+        column_name = column["name"]
+        if column_name not in columns:
+            continue  # a later column, judged by `_assert_columns`
+        if isinstance(column["type"], sa.Enum):
+            _fail(name, f"{qualified}.{column_name} must be a string, not an enum")
+        default = _squash(column.get("default")).lower()
+        accepted = _SETTINGS_DEFAULTS.get(column_name, ("",))
+        if column_name != "id" and default not in accepted:
+            _fail(
+                name,
+                f"{qualified}.{column_name} server default is {default or 'absent'!r}, "
+                f"expected {accepted[0] or 'none'!r}",
+            )
+    params = {"table": qualified}
+    if tuple(
+        inspector.get_pk_constraint(table, schema=HOST_SCHEMA).get(
+            "constrained_columns"
+        )
+        or ()
+    ) != ("id",):
+        _fail(name, f"{qualified} needs a primary key on ('id',)")
+    found_keys = {
+        (
+            ",".join(fk["constrained_columns"]),
+            f"{fk.get('referred_schema')}.{fk['referred_table']}."
+            + ",".join(fk["referred_columns"]),
+            str((fk.get("options") or {}).get("ondelete", "")).upper(),
+        )
+        for fk in inspector.get_foreign_keys(table, schema=HOST_SCHEMA)
+    }
+    if found_keys - optional_keys != foreign_keys:
+        _fail(
+            name,
+            f"{qualified} foreign keys differ: expected {sorted(foreign_keys)}, "
+            f"found {sorted(found_keys)}",
+        )
+    found_checks = bind.execute(
+        sa.text(
+            "SELECT pg_catalog.pg_get_constraintdef(oid) FROM pg_catalog.pg_constraint "
+            "WHERE conrelid = CAST(:table AS regclass) AND contype IN ('c', 'x')"
+        ),
+        params,
+    ).scalars()
+    # A NOT VALID check deparses with that suffix, so it does not match either.
+    squashed = (_squash(definition) for definition in found_checks)
+    if {_CHECKS_AS_RESTORED.get(found, found) for found in squashed} != checks:
+        _fail(
+            name,
+            f"{qualified} check constraints differ from the kernel's "
+            f"({len(checks)} expected)",
+        )
+    unique = bind.execute(
+        sa.text(
+            "SELECT i.indisvalid, i.indpred IS NULL, ARRAY("
+            "SELECT pg_catalog.pg_get_indexdef(i.indexrelid, k, true) "
+            "FROM pg_catalog.generate_series(1, i.indnkeyatts) AS k ORDER BY k) "
+            "FROM pg_catalog.pg_index i "
+            "WHERE i.indrelid = CAST(:table AS regclass) AND i.indisunique "
+            "AND NOT i.indisprimary"
+        ),
+        params,
+    ).all()
+    expected_keys = [_SETTINGS_SCOPE_KEY] if table == "domain_settings" else []
+    # Column order changes nothing about what is unique.
+    found_unique = [
+        sorted(_squash(part) for part in parts)
+        for valid, whole, parts in unique
+        if valid and whole
+    ]
+    if len(unique) != len(expected_keys) or found_unique != [
+        sorted(key) for key in expected_keys
+    ]:
+        _fail(
+            name,
+            f"{qualified} needs exactly these unique indexes besides its primary "
+            f"key, valid and not partial: {expected_keys}",
+        )
+    enabled, forced = bind.execute(
+        sa.text(
+            "SELECT relrowsecurity, relforcerowsecurity FROM pg_catalog.pg_class "
+            "WHERE oid = CAST(:table AS regclass)"
+        ),
+        params,
+    ).one()
+    if not enabled or not forced:
+        _fail(name, f"{qualified} must have row-level security ENABLEd and FORCEd")
+    found_policies = _row_policies(bind, table)
+    if optional_policy in found_policies:
+        found_policies.remove(optional_policy)
+    if sorted(found_policies) != sorted(("PERMISSIVE", *policy) for policy in policies):
+        _fail(
+            name,
+            f"{qualified} needs exactly the kernel's {len(policies)} row policies",
+        )
+    _assert_policy_dependencies(bind, name, qualified, helper_oid)
+    for role in (DEFAULT_APP_ROLE, "platform_api"):
+        for privilege in granted:
+            if not _has_table_privilege(bind, role, qualified, privilege):
+                _fail(name, f"{role} needs table-level {privilege} on {qualified}")
+        for privilege in refused:
+            if _has_table_privilege(bind, role, qualified, privilege):
+                _fail(name, f"{role} must not hold {privilege} on {qualified}")
+            if privilege in {"UPDATE", "REFERENCES"} and _has_column_privilege(
+                bind, role, qualified, privilege
+            ):
+                _fail(
+                    name,
+                    f"{role} must not hold column-level {privilege} on {qualified}",
+                )
+
+
+def verify_tenant_settings(bind: Connection) -> None:
+    """Prove the storage `dotmac_kernel.settings_resolver` reads and writes.
+
+    Storage only: a byte-perfect table says nothing about whether the assembly
+    registered the setting specs a module reads.
+    """
+    name = TENANT_SETTINGS_V1.name
+    if bind.dialect.name != "postgresql":
+        _fail(name, "tenant settings isolation requires PostgreSQL catalogue evidence")
+    helper_oid = _tenant_helper_oid(bind, name)
+    for role in (DEFAULT_APP_ROLE, "platform_api"):
+        _assert_online_role(bind, name, role)
+    _assert_settings_table(
+        bind,
+        name,
+        "domain_settings",
+        columns=_SETTINGS_COLUMNS,
+        checks=_SETTINGS_CHECKS,
+        foreign_keys={("tenant_id", "public.tenants.id", "CASCADE")},
+        policies=_SETTINGS_POLICIES,
+        optional_policy=_SECRET_ROWS_POLICY,
+        granted=("SELECT", "INSERT", "UPDATE", "DELETE"),
+        refused=("TRUNCATE", "REFERENCES", "TRIGGER"),
+        helper_oid=helper_oid,
+    )
+    _assert_settings_table(
+        bind,
+        name,
+        "domain_setting_history",
+        columns=_SETTING_HISTORY_COLUMNS,
+        checks=_SETTING_HISTORY_CHECKS,
+        foreign_keys={("setting_id", "public.domain_settings.id", "SET NULL")},
+        # Setting history must outlive the person, and a person of an app's own
+        # sign-in has no parties row: 0039 drops this key. The published shape
+        # has it, so exactly that key or none; any other from the column fails.
+        optional_keys=frozenset(
+            {("changed_by_party_id", "public.parties.id", "SET NULL")}
+        ),
+        policies=_SETTING_HISTORY_POLICIES,
+        granted=("SELECT", "INSERT"),
+        refused=("UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"),
+        helper_oid=helper_oid,
+    )
+
+
+def verify_tenant_settings_secret_rows(bind: Connection) -> None:
+    """Prove the storage, and that a login without UPDATE sees no secret row."""
+    name = TENANT_SETTINGS_SECRET_ROWS_V1.name
+    verify_tenant_settings(bind)
+    if _SECRET_ROWS_POLICY not in _row_policies(bind, "domain_settings"):
+        _fail(
+            name,
+            "public.domain_settings lacks the restrictive row policy that hides "
+            "secret settings from a login that may only read",
+        )
+
+
+# ── tenant_feature_flags.v1 ─────────────────────────────────────────────────
+
+_FLAG_COLUMNS: Final[dict[str, _ColumnContract]] = {
+    "id": (sa.Uuid, False, None, None, False),
+    "tenant_id": (sa.Uuid, True, None, None, False),
+    "flag_code": (sa.String, False, 200, None, False),
+    "value": (JSONB, True, None, None, False),
+    "rollout_percentage": (sa.Integer, True, None, None, False),
+    "kill_switch": (sa.Boolean, False, None, None, True),
+    "note": (sa.String, True, 500, None, False),
+    "updated_by": (sa.Uuid, True, None, None, False),
+    "created_at": (sa.DateTime, False, None, True, True),
+    "updated_at": (sa.DateTime, False, None, True, True),
+}
+#: (key columns, predicate) of the two partial unique indexes.
+_FLAG_UNIQUE: Final = (
+    (("flag_code",), "(tenant_idISNULL)"),
+    (("tenant_id", "flag_code"), "(tenant_idISNOTNULL)"),
+)
+
+
+def verify_tenant_feature_flags(bind: Connection) -> None:
+    """Prove the storage `dotmac_kernel.flag_models.resolve_flag` reads."""
+    name = TENANT_FEATURE_FLAGS_V1.name
+    table = "feature_flag_overrides"
+    qualified = f"{HOST_SCHEMA}.{table}"
+    if bind.dialect.name != "postgresql":
+        _fail(name, "flag isolation requires PostgreSQL catalogue evidence")
+    helper_oid = _tenant_helper_oid(bind, name)
+    for role in (DEFAULT_APP_ROLE, "platform_api"):
+        _assert_online_role(bind, name, role)
+    inspector = sa.inspect(bind)
+    if not inspector.has_table(table, schema=HOST_SCHEMA):
+        _fail(name, f"{qualified} does not exist")
+    _assert_columns(bind, name, table, _FLAG_COLUMNS)
+    if tuple(
+        inspector.get_pk_constraint(table, schema=HOST_SCHEMA).get(
+            "constrained_columns"
+        )
+        or ()
+    ) != ("id",):
+        _fail(name, f"{qualified} needs a primary key on ('id',)")
+    keys = [
+        (
+            tuple(fk["constrained_columns"]),
+            fk.get("referred_schema"),
+            fk["referred_table"],
+            str((fk.get("options") or {}).get("ondelete", "")).upper(),
+        )
+        for fk in inspector.get_foreign_keys(table, schema=HOST_SCHEMA)
+    ]
+    if keys != [(("tenant_id",), HOST_SCHEMA, "tenants", "CASCADE")]:
+        _fail(name, f"{qualified} needs only tenant_id to tenants, ON DELETE CASCADE")
+    params = {"table": qualified}
+    unique = bind.execute(
+        sa.text(
+            "SELECT i.indisvalid, pg_catalog.pg_get_expr(i.indpred, i.indrelid), "
+            "ARRAY(SELECT pg_catalog.pg_get_indexdef(i.indexrelid, k, true) "
+            "FROM pg_catalog.generate_series(1, i.indnkeyatts) AS k ORDER BY k) "
+            "FROM pg_catalog.pg_index i "
+            "WHERE i.indrelid = CAST(:table AS regclass) AND i.indisunique "
+            "AND NOT i.indisprimary"
+        ),
+        params,
+    ).all()
+    if sorted(
+        (bool(valid), tuple(parts), _squash(predicate))
+        for valid, predicate, parts in unique
+    ) != sorted((True, columns, predicate) for columns, predicate in _FLAG_UNIQUE):
+        _fail(name, f"{qualified} needs exactly the kernel's two unique indexes")
+    enabled, forced = bind.execute(
+        sa.text(
+            "SELECT relrowsecurity, relforcerowsecurity FROM pg_catalog.pg_class "
+            "WHERE oid = CAST(:table AS regclass)"
+        ),
+        params,
+    ).one()
+    if not enabled or not forced:
+        _fail(name, f"{qualified} must have row-level security ENABLEd and FORCEd")
+    found = bind.execute(
+        sa.text(
+            "SELECT permissive, roles, cmd, qual, with_check "
+            "FROM pg_catalog.pg_policies "
+            "WHERE schemaname = :schema AND tablename = :table"
+        ),
+        {"schema": HOST_SCHEMA, "table": table},
+    ).all()
+    # The same split as the settings table: read own or deployment, write own.
+    if sorted(
+        (
+            permissive,
+            ",".join(sorted(roles)),
+            command,
+            _squash(using).replace("public.", ""),
+            _squash(check).replace("public.", ""),
+        )
+        for permissive, roles, command, using, check in found
+    ) != sorted(("PERMISSIVE", *policy) for policy in _SETTINGS_POLICIES):
+        _fail(name, f"{qualified} needs exactly the kernel's row policies")
+    _assert_policy_dependencies(bind, name, qualified, helper_oid)
+    for role in (DEFAULT_APP_ROLE, "platform_api"):
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            if not _has_table_privilege(bind, role, qualified, privilege):
+                _fail(name, f"{role} needs table-level {privilege} on {qualified}")
+        for privilege in ("TRUNCATE", "REFERENCES", "TRIGGER"):
+            if _has_table_privilege(bind, role, qualified, privilege):
+                _fail(name, f"{role} must not hold {privilege} on {qualified}")
+
+
+# ── The login really in use ─────────────────────────────────────────────────
+
+
+class AppendOnlyLoginError(RuntimeError):
+    """The connected login can do more, or less, than add audit rows."""
+
+
+#: The conventional name of a kept copy of earlier audit history.
+_SET_ASIDE_AUDIT_TABLE: Final = "audit_events_history"
+
+_HISTORY_POWERS: Final = (
+    ("owns the table", "r.oid = c.relowner"),
+    ("may UPDATE", "pg_catalog.has_table_privilege(r.oid, c.oid, 'UPDATE')"),
+    (
+        "may UPDATE a column",
+        "pg_catalog.has_any_column_privilege(r.oid, c.oid, 'UPDATE')",
+    ),
+    ("may DELETE", "pg_catalog.has_table_privilege(r.oid, c.oid, 'DELETE')"),
+    ("may TRUNCATE", "pg_catalog.has_table_privilege(r.oid, c.oid, 'TRUNCATE')"),
+    ("may add a TRIGGER", "pg_catalog.has_table_privilege(r.oid, c.oid, 'TRIGGER')"),
+)
+#: Deleting a tenant cascades to its audit rows.
+_TENANT_POWERS: Final = tuple(
+    power
+    for power in _HISTORY_POWERS
+    if power[0] in {"owns the table", "may DELETE", "may TRUNCATE"}
+)
+
+
+def require_append_only_login(
+    bind: Connection, *, history_tables: Sequence[str] = ()
+) -> None:
+    """Refuse to start unless this login can add audit rows but not lose them.
+
+    `tenant_audit_log.v1` looks only at `app_user` and `platform_api`; an
+    application may connect as something else. Call this once per process at
+    start, on the tenant application's own connection, never from a migration.
+    Workers call :func:`require_append_only_login_or_exit`.
+
+    Refused: altering `public.audit_events`, the set-aside
+    `public.audit_events_history` when it exists, or any table named in
+    `history_tables` (which must exist); deleting tenants, which cascades to
+    their audit rows; and owning the schema, which can drop any table in it.
+    Every role the login can reach counts, with or without inheritance,
+    because `SET ROLE` reaches it. A login for the platform plane, which may
+    delete tenants, is refused.
+    """
+    audit = f"{HOST_SCHEMA}.audit_events"
+    login = bind.execute(sa.text("SELECT current_user")).scalar_one()
+
+    def refuse(problem: str) -> NoReturn:
+        raise AppendOnlyLoginError(
+            f"login {login!r} can change audit history: {problem}. "
+            "Revoke it before starting."
+        )
+
+    def exists(table: str) -> bool:
+        return bind.execute(
+            sa.text("SELECT pg_catalog.to_regclass(:table) IS NOT NULL"),
+            {"table": table},
+        ).scalar_one()
+
+    if not exists(audit) or not _has_table_privilege(bind, login, audit, "INSERT"):
+        raise AppendOnlyLoginError(f"login {login!r} cannot add rows to {audit}")
+
+    reachable = (
+        "FROM pg_catalog.pg_roles r {join} "
+        "WHERE (pg_catalog.pg_has_role(session_user, r.oid, 'MEMBER') "
+        "OR pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER')) "
+    )
+    superuser = bind.execute(
+        sa.text(
+            "SELECT r.rolname "
+            + reachable.format(join="")
+            + "AND r.rolsuper ORDER BY r.rolname LIMIT 1"
+        )
+    ).scalar_one_or_none()
+    if superuser is not None:
+        refuse(f"role {superuser!r} is a superuser")
+    schema_owner = bind.execute(
+        sa.text(
+            "SELECT r.rolname "
+            + reachable.format(
+                join="JOIN pg_catalog.pg_namespace n ON n.nspowner = r.oid "
+                "AND n.nspname = :schema"
+            )
+            + "LIMIT 1"
+        ),
+        {"schema": HOST_SCHEMA},
+    ).scalar_one_or_none()
+    if schema_owner is not None:
+        refuse(f"role {schema_owner!r} owns the schema {HOST_SCHEMA}")
+
+    named = [f"{HOST_SCHEMA}.{table}" for table in history_tables]
+    for table in named:
+        if not exists(table):
+            raise AppendOnlyLoginError(f"history table {table} does not exist")
+    set_aside = f"{HOST_SCHEMA}.{_SET_ASIDE_AUDIT_TABLE}"
+    if set_aside not in named and exists(set_aside):
+        named.append(set_aside)
+    checks: list[tuple[str, tuple[tuple[str, str], ...]]] = [
+        (table, _HISTORY_POWERS) for table in (audit, *named)
+    ]
+    checks.append((f"{HOST_SCHEMA}.tenants", _TENANT_POWERS))
+    for table, powers in checks:
+        rows = bind.execute(
+            sa.text(
+                "SELECT r.rolname, "
+                + ", ".join(expression for _, expression in powers)
+                + " "
+                + reachable.format(
+                    join="JOIN pg_catalog.pg_class c "
+                    "ON c.oid = CAST(:table AS regclass)"
+                )
+                + "ORDER BY r.rolname"
+            ),
+            {"table": table},
+        ).all()
+        for role, *held in rows:
+            for (power, _), has in zip(powers, held, strict=True):
+                if has:
+                    refuse(f"role {role!r} {power} ({table})")
+
+
+def require_append_only_login_or_exit(
+    engine: sa.engine.Engine, *, history_tables: Sequence[str] = ()
+) -> None:
+    """`require_append_only_login` for a worker or relay start hook.
+
+    Raises `SystemExit` on any failure, including an unreachable database:
+    Celery logs and swallows ordinary exceptions from `worker_init`, and the
+    worker would carry on.
+    """
+    try:
+        with engine.connect() as bind:
+            require_append_only_login(bind, history_tables=history_tables)
+    except AppendOnlyLoginError as exc:
+        raise SystemExit(f"refusing to start: {exc}") from exc
+    except Exception as exc:
+        # The class only: a driver message can carry the connection target.
+        raise SystemExit(
+            "refusing to start: the append-only audit login could not be "
+            f"checked ({type(exc).__name__})"
+        ) from exc
 
 
 # ── Dispatch ────────────────────────────────────────────────────────────────
@@ -1866,8 +2607,257 @@ def verify_outbox_typed_claim(bind: Connection) -> None:
 Verifier = Callable[[Connection], None]
 
 
+# ── app_restores.v1 ─────────────────────────────────────────────────────────
+
+
+def verify_app_restores(bind: Connection) -> None:
+    """Prove the table of restores, readable and never writable online."""
+    name = APP_RESTORES_V1.name
+    postgres = bind.dialect.name == "postgresql"
+    columns = {
+        c["name"]
+        for c in sa.inspect(bind).get_columns(
+            "app_restores", schema=HOST_SCHEMA if postgres else None
+        )
+    }
+    needed = {
+        "mark",
+        "restored_from",
+        "restored_until",
+        "confirmed_at",
+        "numbers",
+        "times",
+    }
+    if not needed <= columns:
+        _fail(name, f"{HOST_SCHEMA}.app_restores lacks a column")
+    if not postgres:
+        return
+    for role in ("app_user", "platform_api"):
+        reads, writes = bind.execute(
+            sa.text(
+                "SELECT has_table_privilege(:role, 'public.app_restores', 'SELECT'), "
+                "has_table_privilege(:role, 'public.app_restores', "
+                "'INSERT, UPDATE, DELETE, TRUNCATE')"
+            ),
+            {"role": role},
+        ).one()
+        if not reads or writes:
+            _fail(name, f"{role} must read {HOST_SCHEMA}.app_restores and not write it")
+
+
+# ── app_key_guard.v1 ────────────────────────────────────────────────────────
+
+
+def verify_app_key_guard(bind: Connection) -> None:
+    """Prove the key record and the guard function a module attaches."""
+    name = APP_KEY_GUARD_V1.name
+    columns = {
+        c["name"]
+        for c in sa.inspect(bind).get_columns(
+            "app_key_checks",
+            schema=HOST_SCHEMA if bind.dialect.name == "postgresql" else None,
+        )
+    }
+    if not {"key_id", "status"} <= columns:
+        _fail(name, f"{HOST_SCHEMA}.app_key_checks lacks key_id or status")
+    if bind.dialect.name != "postgresql":
+        return
+    facts = bind.execute(
+        sa.text(
+            "SELECT p.prosecdef, p.proconfig, p.prorettype = "
+            "CAST('pg_catalog.trigger' AS regtype) FROM pg_proc p "
+            "WHERE p.oid = to_regprocedure(CAST(:signature AS text))"
+        ),
+        {"signature": f"{HOST_SCHEMA}.app_key_guard()"},
+    ).one_or_none()
+    if facts is None:
+        _fail(name, f"{HOST_SCHEMA}.app_key_guard() does not exist")
+    secdef, proconfig, returns_trigger = facts
+    if bool(secdef) or not returns_trigger:
+        _fail(name, "app_key_guard() is not an invoker trigger function")
+    if not _search_path_is_pinned(proconfig):
+        _fail(name, "app_key_guard() lacks SET search_path = pg_catalog, pg_temp")
+
+
 class PrerequisiteVerifierMissingError(RuntimeError):
     """A prerequisite is registered and bound, but nothing can prove it."""
+
+
+def verify_tenant_record_files(bind: Connection) -> None:
+    """Prove the function that says which files a record holds."""
+    name = TENANT_RECORD_FILES_V1.name
+    if bind.dialect.name != "postgresql":
+        return
+    qualified = f"{RECORD_FILE_IDS_FUNCTION}(uuid, uuid[])"
+    facts = bind.execute(
+        sa.text(
+            """
+            SELECT p.prosecdef, p.proconfig, p.prorettype = 'uuid[]'::regtype,
+                   has_function_privilege('app_admin', p.oid, 'EXECUTE'),
+                   has_function_privilege('app_user', p.oid, 'EXECUTE')
+                   OR has_function_privilege('platform_api', p.oid, 'EXECUTE')
+              FROM pg_proc p
+             WHERE p.oid = to_regprocedure(CAST(:signature AS text))
+            """
+        ),
+        {"signature": qualified},
+    ).one_or_none()
+    if facts is None:
+        _fail(name, f"{qualified} does not exist")
+    secdef, proconfig, returns_ids, admin, others = facts
+    if bool(secdef):
+        _fail(name, f"{qualified} is SECURITY DEFINER")
+    if not _search_path_is_pinned(proconfig):
+        _fail(name, f"{qualified} lacks SET search_path = pg_catalog, pg_temp")
+    if not bool(returns_ids):
+        _fail(name, f"{qualified} does not return uuid[]")
+    if not bool(admin) or bool(others):
+        _fail(name, f"{qualified} must be executable by app_admin only")
+
+
+def verify_tree_guard(bind: Connection) -> None:
+    """Both guard functions exist and return a trigger."""
+    if bind.dialect.name != "postgresql":
+        return
+    for function in ("dotmac_lock_tree", "dotmac_refuse_circle"):
+        found = bind.execute(
+            sa.text(
+                "SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure("
+                "CAST(:signature AS text)) AND p.prorettype = "
+                "CAST('pg_catalog.trigger' AS regtype)"
+            ),
+            {"signature": f"{HOST_SCHEMA}.{function}()"},
+        ).scalar()
+        if found is None:
+            _fail(TREE_GUARD_V1.name, f"{HOST_SCHEMA}.{function}() is missing")
+
+
+def verify_road_only(bind: Connection) -> None:
+    """The road's trigger function exists and returns a trigger."""
+    if bind.dialect.name != "postgresql":
+        return
+    found = bind.execute(
+        sa.text(
+            "SELECT 1 FROM pg_proc p WHERE p.oid = to_regprocedure("
+            "CAST(:signature AS text)) AND p.prorettype = "
+            "CAST('pg_catalog.trigger' AS regtype)"
+        ),
+        {"signature": f"{HOST_SCHEMA}.dotmac_road_only()"},
+    ).scalar()
+    if found is None:
+        _fail(ROAD_ONLY_V1.name, f"{HOST_SCHEMA}.dotmac_road_only() is missing")
+
+
+def verify_places(bind: Connection) -> None:
+    """``public.places`` can be referenced by (tenant_id, id) and read."""
+    if bind.dialect.name != "postgresql":
+        return
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("places", schema=HOST_SCHEMA):
+        _fail(PLACES_V1.name, f"{HOST_SCHEMA}.places is missing")
+    keys = inspector.get_unique_constraints("places", schema=HOST_SCHEMA)
+    if not any(k["column_names"] == ["tenant_id", "id"] for k in keys):
+        _fail(PLACES_V1.name, "places has no unique identity on (tenant_id, id)")
+    held = bind.execute(
+        sa.text(
+            "SELECT c.relrowsecurity AND c.relforcerowsecurity "
+            "AND has_table_privilege('app_user', c.oid, 'SELECT') "
+            "FROM pg_class c WHERE c.oid = to_regclass('public.places')"
+        )
+    ).scalar()
+    if not held:
+        _fail(PLACES_V1.name, "places lacks forced row security or app_user SELECT")
+
+
+def verify_regions(bind: Connection) -> None:
+    """``public.regions`` can be referenced by (tenant_id, id) and read."""
+    if bind.dialect.name != "postgresql":
+        return
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("regions", schema=HOST_SCHEMA):
+        _fail(REGIONS_V1.name, f"{HOST_SCHEMA}.regions is missing")
+    keys = inspector.get_unique_constraints("regions", schema=HOST_SCHEMA)
+    if not any(k["column_names"] == ["tenant_id", "id"] for k in keys):
+        _fail(REGIONS_V1.name, "regions has no unique identity on (tenant_id, id)")
+    held = bind.execute(
+        sa.text(
+            "SELECT c.relrowsecurity AND c.relforcerowsecurity "
+            "AND has_table_privilege('app_user', c.oid, 'SELECT') "
+            "FROM pg_class c WHERE c.oid = to_regclass('public.regions')"
+        )
+    ).scalar()
+    if not held:
+        _fail(REGIONS_V1.name, "regions lacks forced row security or app_user SELECT")
+
+
+def verify_role_rights(bind: Connection) -> None:
+    """``public.role_rights``: one row per role and right, isolated per company."""
+    if bind.dialect.name != "postgresql":
+        return
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("role_rights", schema=HOST_SCHEMA):
+        _fail(ROLE_RIGHTS_V1.name, f"{HOST_SCHEMA}.role_rights is missing")
+    keys = inspector.get_unique_constraints("role_rights", schema=HOST_SCHEMA)
+    if not any(k["column_names"] == ["tenant_id", "role_id", "code"] for k in keys):
+        _fail(
+            ROLE_RIGHTS_V1.name, "role_rights has no unique (tenant_id, role_id, code)"
+        )
+    held = bind.scalar(
+        sa.text(
+            "SELECT c.relrowsecurity AND c.relforcerowsecurity "
+            "AND has_table_privilege('app_user', c.oid, 'SELECT') "
+            "AND has_table_privilege('app_user', c.oid, 'INSERT') "
+            "AND has_table_privilege('app_user', c.oid, 'DELETE') "
+            "FROM pg_class c WHERE c.oid = to_regclass('public.role_rights')"
+        )
+    )
+    if not held:
+        _fail(
+            ROLE_RIGHTS_V1.name,
+            "role_rights lacks forced row security or app_user's privileges",
+        )
+
+
+def verify_role_grant_history(bind: Connection) -> None:
+    """``public.party_role_grant_history``: added to and read, per company."""
+    if bind.dialect.name != "postgresql":
+        return
+    held = bind.scalar(
+        sa.text(
+            "SELECT c.relrowsecurity AND c.relforcerowsecurity "
+            "AND has_table_privilege('app_user', c.oid, 'SELECT') "
+            "AND has_table_privilege('app_user', c.oid, 'INSERT') "
+            "AND NOT has_table_privilege('app_user', c.oid, 'UPDATE') "
+            "AND NOT has_table_privilege('app_user', c.oid, 'DELETE') "
+            "FROM pg_class c "
+            "WHERE c.oid = to_regclass('public.party_role_grant_history')"
+        )
+    )
+    if not held:
+        _fail(
+            ROLE_GRANT_HISTORY_V1.name,
+            "party_role_grant_history is missing, not isolated per company, or "
+            "can be changed",
+        )
+
+
+def verify_company_calendar(bind: Connection) -> None:
+    """Both calendar tables, under forced row security."""
+    if bind.dialect.name != "postgresql":
+        return
+    for table in ("company_calendars", "company_days_off"):
+        forced = bind.execute(
+            sa.text(
+                "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class "
+                "WHERE oid = to_regclass(:name)"
+            ),
+            {"name": f"{HOST_SCHEMA}.{table}"},
+        ).scalar()
+        if not forced:
+            _fail(
+                COMPANY_CALENDAR_V1.name,
+                f"{HOST_SCHEMA}.{table} is missing or lacks forced row security",
+            )
 
 
 _VERIFIERS: dict[str, Verifier] = {
@@ -1877,9 +2867,25 @@ _VERIFIERS: dict[str, Verifier] = {
     OUTBOX_RELAY_V1.name: verify_outbox_relay,
     PLATFORM_AUDIT_LOG_V1.name: verify_platform_audit_log,
     TENANT_AUDIT_LOG_V1.name: verify_tenant_audit_log,
+    TENANT_SETTINGS_V1.name: verify_tenant_settings,
+    TENANT_SETTINGS_SECRET_ROWS_V1.name: verify_tenant_settings_secret_rows,
     PARTY_PERSON_CATALOG_V1.name: verify_party_person_catalog,
     IDENTITY_ADMIN_V1.name: verify_identity_admin,
     OUTBOX_TYPED_CLAIM_V1.name: verify_outbox_typed_claim,
+    PLATFORM_OUTBOX_TYPED_CLAIM_V1.name: verify_platform_outbox_typed_claim,
+    OUTBOX_KEPT_FAMILIES_V1.name: verify_outbox_kept_families,
+    RECORD_REMOVAL_V1.name: verify_record_removal,
+    APP_KEY_GUARD_V1.name: verify_app_key_guard,
+    APP_RESTORES_V1.name: verify_app_restores,
+    TENANT_FEATURE_FLAGS_V1.name: verify_tenant_feature_flags,
+    TENANT_RECORD_FILES_V1.name: verify_tenant_record_files,
+    TREE_GUARD_V1.name: verify_tree_guard,
+    ROAD_ONLY_V1.name: verify_road_only,
+    PLACES_V1.name: verify_places,
+    REGIONS_V1.name: verify_regions,
+    ROLE_RIGHTS_V1.name: verify_role_rights,
+    ROLE_GRANT_HISTORY_V1.name: verify_role_grant_history,
+    COMPANY_CALENDAR_V1.name: verify_company_calendar,
 }
 
 
@@ -1998,11 +3004,17 @@ def require_runtime_prerequisites_at_heads(
 
 
 __all__ = [
+    "AppendOnlyLoginError",
+    "DECLARED_REMOVAL_FUNCTIONS",
+    "DeclaredRemovalFunction",
+    "REMOVE_BINNED_RECORD",
     "PrerequisiteNotSatisfiedError",
     "PrerequisiteVerifierMissingError",
     "Verifier",
     "register_verifier",
     "registered_verifiers",
+    "require_append_only_login",
+    "require_append_only_login_or_exit",
     "require_prerequisites",
     "require_runtime_prerequisites",
     "require_runtime_prerequisites_at_heads",
@@ -2016,4 +3028,6 @@ __all__ = [
     "verify_party_person_catalog",
     "verify_tenant_scope_catalog",
     "verify_tenant_audit_log",
+    "verify_tenant_feature_flags",
+    "verify_tenant_settings",
 ]

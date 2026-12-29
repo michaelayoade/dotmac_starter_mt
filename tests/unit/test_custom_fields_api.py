@@ -15,6 +15,7 @@ from collections.abc import Generator
 
 import pytest
 from dotmac_kernel.deps import get_db, require_user_auth
+from dotmac_kernel.entitlements import TenantEntitlementGrant
 from dotmac_kernel.errors import register_error_handlers
 from dotmac_kernel.models import (
     Party,
@@ -22,6 +23,7 @@ from dotmac_kernel.models import (
     PartyRoleGrant,
     PartyType,
     Role,
+    RoleRight,
     Tenant,
 )
 
@@ -30,8 +32,10 @@ from dotmac_kernel.models import (
 from dotmac_settings_admin import specs as _settings_spec  # noqa: F401
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.features.custom_fields.router import person_router
 from app.features.custom_fields.router import router as custom_fields_router
 
 
@@ -59,6 +63,7 @@ def app_client(db: Session, tenant_row: Tenant, admin_person: Party) -> TestClie
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(custom_fields_router)
+    app.include_router(person_router)
 
     @app.middleware("http")
     async def _inject_tenant(request: Request, call_next):
@@ -72,6 +77,10 @@ def app_client(db: Session, tenant_row: Tenant, admin_person: Party) -> TestClie
     app.dependency_overrides[require_user_auth] = lambda: admin_person
 
     return TestClient(app)
+
+
+def _values_etag(client: TestClient, party_id) -> str:
+    return client.get(f"/custom-fields/party/{party_id}/values").headers["ETag"]
 
 
 def _create_payload(**overrides) -> dict:
@@ -216,7 +225,8 @@ def test_get_definition_returns_it(app_client: TestClient) -> None:
 
 def test_get_definition_missing_is_404(app_client: TestClient) -> None:
     resp = app_client.get(
-        "/custom-fields/definitions/00000000-0000-0000-0000-000000000000"
+        "/custom-fields/definitions/00000000-0000-0000-0000-000000000000",
+        headers={"If-Match": "none"},
     )
     assert resp.status_code == 404
     assert resp.json()["code"] == "not_found"
@@ -232,6 +242,7 @@ def test_patch_only_updates_fields_explicitly_set(app_client: TestClient) -> Non
 
     resp = app_client.patch(
         f"/custom-fields/definitions/{created['id']}",
+        headers={"If-Match": created["etag"]},
         json={"field_name": "Renamed"},
     )
     assert resp.status_code == 200, resp.text
@@ -251,6 +262,7 @@ def test_patch_cannot_change_entity_type_or_field_code(app_client: TestClient) -
 
     resp = app_client.patch(
         f"/custom-fields/definitions/{created['id']}",
+        headers={"If-Match": created["etag"]},
         json={"entity_type": "other", "field_code": "renamed", "field_name": "X"},
     )
     assert resp.status_code == 200, resp.text
@@ -263,6 +275,7 @@ def test_patch_cannot_change_entity_type_or_field_code(app_client: TestClient) -
 def test_patch_missing_is_404(app_client: TestClient) -> None:
     resp = app_client.patch(
         "/custom-fields/definitions/00000000-0000-0000-0000-000000000000",
+        headers={"If-Match": "none"},
         json={"field_name": "X"},
     )
     assert resp.status_code == 404
@@ -281,6 +294,7 @@ def test_patch_explicit_null_for_non_nullable_field_is_bad_request(
 
     resp = app_client.patch(
         f"/custom-fields/definitions/{created['id']}",
+        headers={"If-Match": created["etag"]},
         json={"is_required": None},
     )
     assert resp.status_code == 400, resp.text
@@ -299,6 +313,7 @@ def test_patch_explicit_null_for_nullable_field_clears_it(
 
     resp = app_client.patch(
         f"/custom-fields/definitions/{created['id']}",
+        headers={"If-Match": created["etag"]},
         json={"help_text": None},
     )
     assert resp.status_code == 200, resp.text
@@ -315,7 +330,10 @@ def test_delete_definition_returns_204_and_soft_deactivates(
 ) -> None:
     created = _create(app_client)
 
-    resp = app_client.delete(f"/custom-fields/definitions/{created['id']}")
+    resp = app_client.delete(
+        f"/custom-fields/definitions/{created['id']}",
+        headers={"If-Match": created["etag"]},
+    )
     assert resp.status_code == 204
     assert resp.content == b""
 
@@ -332,7 +350,8 @@ def test_delete_definition_returns_204_and_soft_deactivates(
 
 def test_delete_definition_missing_is_404(app_client: TestClient) -> None:
     resp = app_client.delete(
-        "/custom-fields/definitions/00000000-0000-0000-0000-000000000000"
+        "/custom-fields/definitions/00000000-0000-0000-0000-000000000000",
+        headers={"If-Match": "none"},
     )
     assert resp.status_code == 404
 
@@ -368,6 +387,7 @@ def test_values_round_trip(app_client: TestClient, party_row: Party) -> None:
 
     put_resp = app_client.put(
         f"/custom-fields/party/{party_row.id}/values",
+        headers={"If-Match": _values_etag(app_client, party_row.id)},
         json={"eye_color": "brown"},
     )
     assert put_resp.status_code == 200, put_resp.text
@@ -383,6 +403,7 @@ def test_put_values_unknown_field_code_is_bad_request(
 ) -> None:
     resp = app_client.put(
         f"/custom-fields/party/{party_row.id}/values",
+        headers={"If-Match": _values_etag(app_client, party_row.id)},
         json={"never_defined": "x"},
     )
     assert resp.status_code == 400
@@ -407,6 +428,7 @@ def test_put_values_invalid_select_option_is_bad_request(
 
     resp = app_client.put(
         f"/custom-fields/party/{party_row.id}/values",
+        headers={"If-Match": _values_etag(app_client, party_row.id)},
         json={"eye_color": "green"},
     )
     assert resp.status_code == 400
@@ -416,6 +438,7 @@ def test_put_values_invalid_select_option_is_bad_request(
 def test_put_values_missing_entity_is_404(app_client: TestClient) -> None:
     resp = app_client.put(
         "/custom-fields/party/00000000-0000-0000-0000-000000000000/values",
+        headers={"If-Match": "none"},
         json={},
     )
     assert resp.status_code == 404
@@ -443,3 +466,66 @@ def test_non_admin_person_is_forbidden(
 
     resp = app_client.get("/custom-fields/definitions", params={"entity_type": "party"})
     assert resp.status_code == 403
+
+
+def test_without_the_licence_what_is_there_is_still_read(
+    app_client: TestClient, db: Session, tenant_row: Tenant
+) -> None:
+    grant = db.scalar(
+        select(TenantEntitlementGrant).where(
+            TenantEntitlementGrant.tenant_id == tenant_row.id,
+            TenantEntitlementGrant.capability_code == "custom_fields.use",
+        )
+    )
+    assert grant is not None
+    grant.granted = False
+    db.flush()
+
+    said = {"entity_type": "party"}
+    assert app_client.get("/custom-fields/definitions", params=said).status_code == 200
+    made = app_client.post("/custom-fields/definitions", json=_create_payload())
+    assert made.status_code == 403
+
+
+def test_outdated_definition_and_value_writes_are_refused(
+    app_client: TestClient, db: Session, tenant_row: Tenant, admin_person: Party
+) -> None:
+    created = _create(app_client)
+    url = f"/custom-fields/definitions/{created['id']}"
+    stale = {"If-Match": "2000-01-01T00:00:00+00:00"}
+    late = app_client.patch(url, json={"field_name": "X"}, headers=stale)
+    assert late.status_code == 409 and late.json()["code"] == "record_changed"
+    assert app_client.delete(url, headers=stale).status_code == 409
+    values = f"/custom-fields/party/{admin_person.id}/values"
+    late = app_client.put(values, json={"eye_color": "brown"}, headers=stale)
+    assert late.status_code == 409, late.text
+
+
+def test_the_field_designer_right_alone_reaches_no_persons_values(
+    app_client: TestClient, db: Session, tenant_row: Tenant, admin_person: Party
+) -> None:
+    designer = Party(
+        tenant_id=tenant_row.id,
+        party_type=PartyType.person,
+        display_name="Designer",
+        email="designer@acme.test",
+    )
+    db.add(designer)
+    db.flush()
+    role = Role(tenant_id=tenant_row.id, slug="designer", name="Designer")
+    db.add(role)
+    db.flush()
+    db.add(
+        RoleRight(tenant_id=tenant_row.id, role_id=role.id, code="custom_fields.manage")
+    )
+    db.add(
+        PartyRoleGrant(tenant_id=tenant_row.id, party_id=designer.id, role_id=role.id)
+    )
+    db.flush()
+    app_client.app.dependency_overrides[require_user_auth] = lambda: designer
+
+    values = f"/custom-fields/party/{admin_person.id}/values"
+    assert app_client.get(values).status_code == 403
+    written = app_client.put(values, json={}, headers={"If-Match": "none"})
+    assert written.status_code == 403
+    assert app_client.get("/custom-fields/definitions?entity_type=party").is_success

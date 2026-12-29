@@ -40,6 +40,9 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from tests.record_app_key import record_app_key
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KERNEL_VERSIONS = (
@@ -86,8 +89,9 @@ def migrated_scratch() -> Iterator[tuple[str, str]]:
 
     admin_url = _url_for(superuser, name, user="app_admin")
     try:
-        from alembic import command
         from alembic.config import Config
+
+        from alembic import command
 
         # A TEMPORARY composition. The shipped alembic.ini is untouched, because
         # this repository does not deploy the Integrator.
@@ -98,6 +102,9 @@ def migrated_scratch() -> Iterator[tuple[str, str]]:
         )
         os.environ["MIGRATION_DATABASE_URL"] = admin_url
         command.upgrade(cfg, "heads")
+        recorder = create_engine(_url_for(superuser, name))
+        record_app_key(recorder)
+        recorder.dispose()
         yield admin_url, _url_for(superuser, name, user="app_user")
     finally:
         with server.connect() as conn:
@@ -143,8 +150,8 @@ def test_the_live_schema_holds_exactly_what_the_manifest_declares(
     # but a manifest that declares NOTHING fails it.
     assert live, "mod_intg holds no table — the ig lineage did not apply"
     assert len(module.platform_tables) == len(set(module.platform_tables)) >= 9
-    assert live == set(module.platform_tables)
-    assert module.tables == (), "this module owns no tenant-plane table"
+    assert live == set(module.platform_tables) | set(module.tables)
+    assert not set(module.platform_tables) & set(module.tables)
 
 
 def test_the_module_registers_and_claims_only_its_own_schema(
@@ -172,11 +179,10 @@ def test_the_module_registers_and_claims_only_its_own_schema(
         # ineffective without schema USAGE, so a plane nobody can read is broken
         # even when every prohibition passes.
         ("platform_api", True),
-        # And the tenant role must not. Kernel 0.1.0a57 stopped REQUIRING this
-        # USAGE on a platform-only schema; nothing in the kernel forbids it, so
-        # the module's own migration is what must not grant it — which makes
-        # this an assertion the module owns, not one the kernel makes for it.
-        ("app_user", False),
+        # The application role reaches the schema for its organisation tables
+        # (`ig_0022`); it still holds nothing on any platform table, which
+        # `test_app_user_holds_nothing_on_any_table` asserts.
+        ("app_user", True),
     ],
 )
 def test_schema_usage_follows_reachability(
@@ -852,15 +858,16 @@ def test_the_ig_lineage_added_exactly_what_it_declared(
     from dotmac_kernel.migrations.catalog import audit_live_schemas
     from dotmac_kernel.namespaces import NamespaceRegistry
 
-    assert len(module.platform_tables) == 14
+    assert len(module.platform_tables) == 17
     assert "provision_operations" in module.platform_tables
     assert "provision_step_attempts" in module.platform_tables
+    assert "provision_step_secrets" in module.platform_tables
     assert "capability_destination_revisions" in module.platform_tables
     assert "receipt_legal_holds" in module.platform_tables
     assert "delivery_legal_holds" in module.platform_tables
     assert "shadow_comparison_evidence" in module.platform_tables
     assert "polling_attempt_failures" in module.platform_tables
-    assert module.tables == ()
+    assert len(module.tables) == 15
 
     admin_url, _ = migrated_scratch
     engine = create_engine(admin_url)
@@ -883,7 +890,7 @@ def test_the_ig_lineage_added_exactly_what_it_declared(
         )
     engine.dispose()
 
-    assert live == set(module.platform_tables)
+    assert live == set(module.platform_tables) | set(module.tables)
     assert column.is_nullable == "YES", "an unminted binding must stay unminted"
     assert not violations, "platform-plane violations:\n" + "\n".join(violations)
 
@@ -1509,9 +1516,9 @@ def test_a_collision_mid_batch_leaves_no_partial_row_in_postgres(
             )
         }
     engine.dispose()
-    assert surviving == {
-        "batch_b"
-    }, "an event recorded before the collision survived the rollback"
+    assert surviving == {"batch_b"}, (
+        "an event recorded before the collision survived the rollback"
+    )
 
 
 # ── `ig_0007`: the at-most-once ledger is DECLARED and VERIFIED ─────────────
@@ -1613,8 +1620,7 @@ def test_the_ledger_prerequisite_is_satisfied_by_the_migrated_database(
         # session's `app.current_tenant` decides whether a control-plane record
         # is visible — and an invisible record reads as "never ran".
         pytest.param(
-            "ALTER TABLE public.platform_idempotency_records "
-            "ENABLE ROW LEVEL SECURITY",
+            "ALTER TABLE public.platform_idempotency_records ENABLE ROW LEVEL SECURITY",
             "must carry no",
             id="platform-ledger-policied",
         ),
@@ -1760,7 +1766,7 @@ def test_the_checkpoint_floor_is_not_null_and_defaults_to_now(
     assert column.column_default is not None
     assert defaulted == 0
 
-    with pytest.raises(Exception, match="null value|not-null"):
+    with pytest.raises(IntegrityError, match="null value|not-null"):
         broken = create_engine(admin_url)
         try:
             with broken.begin() as conn:
@@ -1810,7 +1816,9 @@ def test_two_workers_recording_a_failure_cannot_both_be_the_first_attempt(
             # A holds the row lock; it has NOT committed.
             with Session(second) as b:
                 b.execute(text("SET LOCAL lock_timeout = '750ms'"))
-                with pytest.raises(Exception, match="lock timeout|LockNotAvailable"):
+                with pytest.raises(
+                    OperationalError, match="lock timeout|LockNotAvailable"
+                ):
                     record_poll_failure(
                         b, checkpoint_id=checkpoint_id, error=PollContractError("b")
                     )
@@ -2084,14 +2092,14 @@ def test_the_failure_vocabulary_is_enforced_by_the_database(
             with engine.begin() as conn:
                 conn.execute(insert, {"id": checkpoint_id, "code": code})
 
-        with pytest.raises(Exception, match="ck_polling_attempt_failures_code"):
+        with pytest.raises(IntegrityError, match="ck_polling_attempt_failures_code"):
             with engine.begin() as conn:
                 conn.execute(
                     insert, {"id": checkpoint_id, "code": "crm_customer_name_rejected"}
                 )
 
         # And an attempt number below one, which would read as a zeroth attempt.
-        with pytest.raises(Exception, match="ck_polling_attempt_failures_attempt"):
+        with pytest.raises(IntegrityError, match="ck_polling_attempt_failures_attempt"):
             with engine.begin() as conn:
                 conn.execute(
                     text(
@@ -2130,7 +2138,7 @@ def test_half_written_failure_state_is_refused_on_the_checkpoint(
         )
         for statement in (code_without_time, time_without_code):
             with pytest.raises(
-                Exception, match="ck_polling_checkpoints_failure_pairing"
+                IntegrityError, match="ck_polling_checkpoints_failure_pairing"
             ):
                 with engine.begin() as conn:
                     conn.execute(statement, {"id": checkpoint_id})
@@ -2260,3 +2268,70 @@ def test_deleting_a_checkpoint_takes_its_failure_history_with_it(
         engine.dispose()
 
     assert (before, after) == (1, 0)
+
+
+def test_the_step_secret_table_takes_no_clear_value(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    """The check and the key guard run before the foreign keys, so random ids
+    reach them; a well-formed row gets as far as the foreign key."""
+    from sqlalchemy.exc import IntegrityError
+
+    admin_url, _ = migrated_scratch
+    engine = create_engine(admin_url)
+    insert = text(
+        "INSERT INTO mod_intg.provision_step_secrets "
+        "(id, operation_id, step_id, step_key, name, sealed_value) "
+        "VALUES (:a, :b, :c, 's', 'n', :sealed)"
+    )
+
+    def refused(sealed: str) -> str:
+        ids = {key: uuid.uuid4() for key in "abc"}
+        with pytest.raises(IntegrityError) as caught, engine.begin() as conn:
+            conn.execute(insert, {**ids, "sealed": sealed})
+        return str(caught.value.orig)
+
+    assert "ck_provision_step_secrets_sealed" in refused("clear-literal")
+    assert "not the active key" in refused("sealed:v1:ak-none:y")
+    engine.dispose()
+
+
+def test_the_connection_secret_table_takes_no_clear_value(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    admin_url, _ = migrated_scratch
+    engine = create_engine(admin_url)
+    insert = text(
+        "INSERT INTO mod_intg.connector_secrets "
+        "(id, installation_id, name, sealed_value) VALUES (:a, :b, 'n', :sealed)"
+    )
+    for sealed, refusal in (
+        ("clear-literal", "ck_connector_secrets_sealed"),
+        ("sealed:v1:ak-none:y", "not the active key"),
+    ):
+        with pytest.raises(IntegrityError) as caught, engine.begin() as conn:
+            conn.execute(
+                insert, {"a": uuid.uuid4(), "b": uuid.uuid4(), "sealed": sealed}
+            )
+        assert refusal in str(caught.value.orig)
+    engine.dispose()
+
+
+def test_a_held_call_is_never_stored_readable(
+    migrated_scratch: tuple[str, str],
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    admin_url, app_url = migrated_scratch
+    engine = create_engine(admin_url)
+    insert = text(
+        "INSERT INTO mod_intg.held_calls (id, installation_id, "
+        "capability_binding_id, sealed_value, received_at) "
+        "VALUES (:a, :b, :c, 'clear-literal', now())"
+    )
+    with pytest.raises(IntegrityError) as caught, engine.begin() as conn:
+        conn.execute(insert, {key: uuid.uuid4() for key in ("a", "b", "c")})
+    assert "ck_held_calls_sealed" in str(caught.value.orig)
+    engine.dispose()

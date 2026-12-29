@@ -23,8 +23,6 @@ from dotmac_payroll import (
     build_run_accounting_consequence,
     build_settlement_reversal_consequence,
     effective_liability_amount,
-    record_liability_settlement,
-    reverse_liability_settlement,
 )
 from dotmac_payroll.models import (
     TENANT_MODELS,
@@ -35,6 +33,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tests.payroll_road import record_liability_settlement, reverse_liability_settlement
 from tests.unit.test_payroll_a4 import (
     _calc,
     _finalize,
@@ -42,7 +41,7 @@ from tests.unit.test_payroll_a4 import (
     _run,
     _setup,
 )
-from tests.unit.test_payroll_service import NGN, NOW, _tenant
+from tests.unit.test_payroll_service import NGN, NOW, _tenant, paid_from
 
 ACTOR = uuid4()
 OFFSET = "ledger:unclaimed-salary"
@@ -104,6 +103,7 @@ def _settle(db, tenant, liability, amount, ref="PAY-1"):
     return record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=liability.id,
         amount=Money.of(amount, NGN),
         settlement_ref=ref,

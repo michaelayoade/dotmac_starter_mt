@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from dotmac_collections import models
+from dotmac_collections.chasing_models import CHASING_TABLES
 from dotmac_collections.manifest import module
 from dotmac_kernel.planes import ModulePlane
 
@@ -43,12 +44,13 @@ def test_dual_plane_detector_proves_its_sensitivity() -> None:
 
 
 def test_manifest_declares_a_complete_selectable_platform_mirror() -> None:
+    # Chasing is about customers' invoices and has no platform plane.
     assert not _dual_plane_problems(
-        module.tables,
+        models.TENANT_TABLES,
         module.platform_tables,
         module.supported_plane_sets,
     )
-    assert module.tables == models.TENANT_TABLES
+    assert module.tables == (*models.TENANT_TABLES, *CHASING_TABLES)
     assert module.platform_tables == models.PLATFORM_TABLES
     assert models.PLATFORM_TABLES == EXPECTED_PLATFORM_TABLES
 
@@ -59,9 +61,11 @@ def test_tenant_and_platform_models_have_opposite_scope_shapes() -> None:
         for table in models.Base.metadata.tables.values()
         if table.schema == models.SCHEMA
     }
-    assert set(mapped) == set(models.TENANT_TABLES) | set(models.PLATFORM_TABLES)
+    assert set(mapped) == set(models.TENANT_TABLES) | set(models.PLATFORM_TABLES) | set(
+        CHASING_TABLES
+    )
 
-    for table_name in models.TENANT_TABLES:
+    for table_name in (*models.TENANT_TABLES, *CHASING_TABLES):
         assert mapped[table_name].c.tenant_id.nullable is False
     for table_name in models.PLATFORM_TABLES:
         assert "tenant_id" not in mapped[table_name].c

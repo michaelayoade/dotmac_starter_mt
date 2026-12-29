@@ -27,6 +27,10 @@ and may change without a contract bump.
   exist and exactly which variables each can supply. Template Studio owns the
   CHECKING; the product owns the VOCABULARY (ADR-0008). A deployment that
   registers no context can create no template.
+- `VARIABLE_TYPES` / `RenderContext(types=...)` — typed variables, written with
+  the organisation's display settings.
+- `settings_brand()` — brand variables from the tenant's brand settings, for an
+  assembly to pass to `layout.configure_brand`.
 - `template_dir()` — the packaged Jinja directory declared by the module's
   namespaced `WebSurfaceContribution` (also public for packaging inspection).
 - `migrations_dir()` — the packaged Alembic version location for the assembly's
@@ -62,6 +66,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from dotmac_template_studio import service
+    from dotmac_template_studio.brand import settings_brand
     from dotmac_template_studio.contexts import (
         RenderContext,
         register_contexts,
@@ -72,10 +77,51 @@ if TYPE_CHECKING:
         configure_test_send,
     )
     from dotmac_template_studio.manifest import module
+    from dotmac_template_studio.notice_service import (
+        ToldNotice,
+        cannot_send,
+        get_rule,
+        message_accepted_at,
+        message_never_left,
+        message_reason,
+        message_state,
+        message_unknown,
+        message_unknown_before,
+        messages_said,
+        notice_told,
+        raise_notice,
+        role_choices,
+        send_raised_again,
+        standing,
+    )
+    from dotmac_template_studio.notices import (
+        CHANNEL_POINT,
+        CONTACT_POINT,
+        NOTICE_POINT,
+        OWN_MONEY,
+        RECIPIENT_POINT,
+        ContactSource,
+        NoticeChannel,
+        NoticeType,
+        RecipientSource,
+        email_address,
+        people_contacts,
+        reach_address,
+        starting_text,
+    )
     from dotmac_template_studio.seeding import (
         SeedOutcome,
         TemplateSeed,
         seed_templates,
+    )
+    from dotmac_template_studio.service import (
+        RenderedTemplate,
+        get_by_slug,
+        get_published,
+        list_templates,
+        render_published,
+        render_published_parts,
+        render_starting_text,
     )
     from dotmac_template_studio.web import template_dir
 
@@ -100,9 +146,48 @@ def migrations_dir() -> Path:
 
 
 _LAZY_EXPORTS = {
+    "CHANNEL_POINT": ("notices", "CHANNEL_POINT"),
+    "CONTACT_POINT": ("notices", "CONTACT_POINT"),
+    "ContactSource": ("notices", "ContactSource"),
+    "RECIPIENT_POINT": ("notices", "RECIPIENT_POINT"),
+    "RecipientSource": ("notices", "RecipientSource"),
+    "NOTICE_POINT": ("notices", "NOTICE_POINT"),
+    "OWN_MONEY": ("notices", "OWN_MONEY"),
+    "NoticeChannel": ("notices", "NoticeChannel"),
+    "NoticeType": ("notices", "NoticeType"),
+    "raise_notice": ("notice_service", "raise_notice"),
+    "standing": ("notice_service", "standing"),
+    "ToldNotice": ("notice_service", "ToldNotice"),
+    "notice_told": ("notice_service", "notice_told"),
+    "get_rule": ("notice_service", "get_rule"),
+    "cannot_send": ("notice_service", "cannot_send"),
+    "message_reason": ("notice_service", "message_reason"),
+    "message_state": ("notice_service", "message_state"),
+    "messages_said": ("notice_service", "messages_said"),
+    "message_unknown": ("notice_service", "message_unknown"),
+    "send_raised_again": ("notice_service", "send_raised_again"),
+    "reach_address": ("notices", "reach_address"),
+    "email_address": ("notices", "email_address"),
+    "people_contacts": ("notices", "people_contacts"),
+    "starting_text": ("notices", "starting_text"),
+    "role_choices": ("notice_service", "role_choices"),
+    "get_by_slug": ("service", "get_by_slug"),
+    "get_published": ("service", "get_published"),
+    "list_templates": ("service", "list_templates"),
+    "render_published": ("service", "render_published"),
+    "render_published_parts": ("service", "render_published_parts"),
+    "render_starting_text": ("service", "render_starting_text"),
+    "RenderedTemplate": ("service", "RenderedTemplate"),
+    "published_words": ("service", "published_words"),
+    "published_text": ("service", "published_text"),
+    "message_never_left": ("notice_service", "message_never_left"),
+    "message_unknown_before": ("notice_service", "message_unknown_before"),
+    "message_accepted_at": ("notice_service", "message_accepted_at"),
     "RenderContext": ("contexts", "RenderContext"),
     "register_contexts": ("contexts", "register_contexts"),
     "registered_contexts": ("contexts", "registered_contexts"),
+    "settings_brand": ("brand", "settings_brand"),
+    "VARIABLE_TYPES": ("typed", "VARIABLE_TYPES"),
     "configure_test_send": ("delivery_seam", "configure_test_send"),
     "OwnAddressTestMessage": ("delivery_seam", "OwnAddressTestMessage"),
     "SeedOutcome": ("seeding", "SeedOutcome"),
@@ -129,17 +214,57 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "CHANNEL_POINT",
+    "ToldNotice",
+    "notice_told",
+    "CONTACT_POINT",
+    "NOTICE_POINT",
+    "OWN_MONEY",
+    "RECIPIENT_POINT",
+    "VARIABLE_TYPES",
+    "ContactSource",
+    "NoticeChannel",
+    "NoticeType",
     "OwnAddressTestMessage",
+    "RecipientSource",
     "RenderContext",
     "SeedOutcome",
     "TemplateSeed",
     "__version__",
+    "cannot_send",
     "configure_test_send",
+    "get_rule",
+    "message_accepted_at",
+    "message_never_left",
+    "message_reason",
+    "message_state",
+    "messages_said",
+    "message_unknown",
+    "send_raised_again",
+    "standing",
+    "message_unknown_before",
+    "reach_address",
+    "email_address",
+    "people_contacts",
+    "starting_text",
+    "role_choices",
+    "get_by_slug",
+    "get_published",
+    "list_templates",
+    "render_published",
+    "render_published_parts",
+    "render_starting_text",
+    "RenderedTemplate",
     "migrations_dir",
     "module",
+    "published_text",
+    "published_words",
+    "raise_notice",
     "register_contexts",
-    "seed_templates",
     "registered_contexts",
+    "seed_templates",
+    "send_raised_again",
     "service",
+    "settings_brand",
     "template_dir",
 ]

@@ -60,7 +60,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.features.auth.web import router as auth_web_router
+from tests.unit.staff_session_support import session_token
 
 PASSWORD = "correct horse battery staple"
 
@@ -123,7 +123,6 @@ def _install_reports_catalogue() -> None:
 def _build_app(db: Session, tenant: Tenant) -> FastAPI:
     app = FastAPI()
     register_error_handlers(app)
-    app.include_router(auth_web_router)
 
     # The SAME declared code, reached two ways. Nothing else differs.
     @app.get("/probe/api/reports")
@@ -169,7 +168,9 @@ def _build_app(db: Session, tenant: Tenant) -> FastAPI:
 @pytest.fixture()
 def seam_client(db: Session, tenant_row: Tenant) -> TestClient:
     _install_reports_catalogue()
-    return TestClient(_build_app(db, tenant_row), raise_server_exceptions=False)
+    app = _build_app(db, tenant_row)
+    app.state.db, app.state.tenant = db, tenant_row
+    return TestClient(app, raise_server_exceptions=False)
 
 
 def _actor_with_role(db: Session, tenant: Tenant, email: str, role_slug: str) -> None:
@@ -197,13 +198,8 @@ def _actor_with_role(db: Session, tenant: Tenant, email: str, role_slug: str) ->
 
 
 def _session_token(client: TestClient, email: str) -> str:
-    resp = client.post(
-        "/admin/login",
-        data={"username": email, "password": PASSWORD},
-        follow_redirects=False,
-    )
-    assert resp.status_code == 302, resp.text
-    return resp.cookies["access_token"]
+    state = client.app.state
+    return session_token(state.db, state.tenant, email, PASSWORD)
 
 
 # ── The parity proof (Workspace blocker B1) ─────────────────────────────────

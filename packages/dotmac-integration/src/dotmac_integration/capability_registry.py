@@ -128,9 +128,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Final
 
+from dotmac_kernel.display import default_display
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
 
@@ -297,7 +298,7 @@ def _today() -> date:
     deployment expires a contract on two different days depending on where its
     workers run.
     """
-    return datetime.now(UTC).date()
+    return datetime.now(default_display().timezone).date()
 
 
 def _require_valid_schema(capability_id: str, name: str, schema: object) -> None:
@@ -436,6 +437,10 @@ class CapabilityContract:
     deprecation: ContractDeprecation | None = None
     #: Set INSTEAD of the schemas, and only with a reason and a closing date.
     schema_grace: SchemaGrace | None = None
+    #: An observation that doesn't fit is recorded and set aside with its
+    #: reason, where its connection shows it, instead of refusing the batch. For
+    #: what somebody outside wrote: it is never lost. Not part of the digest.
+    keep_rejected: bool = False
 
     def __post_init__(self) -> None:
         # Raises `InvalidManifestError` on a malformed id — reused deliberately.
@@ -707,6 +712,16 @@ def install_capability_registry(registry: CapabilityRegistry) -> None:
     if previous is not None:
         _require_no_redefinition(previous, registry)
     _INSTALLED = registry
+    # an application that sends to equipment says who decides, or stops here
+    from dotmac_kernel.contributions import ContributionError, active_contributions
+
+    from dotmac_integration import equipment
+
+    try:
+        gates = active_contributions(equipment.GATE_POINT)
+    except ContributionError:
+        return  # checked when the modules are installed
+    equipment.require_gated(gates)
 
 
 def _require_no_redefinition(

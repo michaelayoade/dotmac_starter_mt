@@ -133,6 +133,8 @@ def test_root_migration_is_a_forced_rls_lineage_and_passes_the_gate() -> None:
         [
             REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions",
             REPO_ROOT / "alembic/versions",
+            REPO_ROOT
+            / "packages/dotmac-customers/src/dotmac_customers/migrations/versions",
             MIGRATION.parent,
         ],
         bindings=ASSEMBLY_PREREQUISITE_BINDINGS,

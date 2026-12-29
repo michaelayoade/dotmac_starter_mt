@@ -984,10 +984,9 @@ def test_reference_auth_actual_app_role_post_write_fault_recovers_same_root(
     from dotmac_kernel.models import AuthSession, PartyType, UserCredential
     from dotmac_kernel.security import hash_password, hash_token
     from dotmac_kernel.transactions import ConflictSavepointProtocolError
+    from dotmac_staff_workspace.signin import service as reference_auth
     from sqlalchemy import insert, select
 
-    from app.features.auth import service as reference_auth
-    from app.features.auth.schemas import LoginRequest
     from tests.unit.test_security_baseline import _legacy_pbkdf2_hash
 
     class Cancelled(BaseException):
@@ -1018,9 +1017,7 @@ def test_reference_auth_actual_app_role_post_write_fault_recovers_same_root(
         tenant = session.get(Tenant, tenant_a.id)
         token = None
         if command == "logout":
-            token = reference_auth.login(
-                session, tenant, LoginRequest(email=email, password=password)
-            ).access_token
+            token = reference_auth.api_sign_in(session, tenant, email, password)
             cached = session.scalar(
                 select(AuthSession).where(AuthSession.token_hash == hash_token(token))
             )
@@ -1066,11 +1063,9 @@ def test_reference_auth_actual_app_role_post_write_fault_recovers_same_root(
             Cancelled if fault == "cancel" else ConflictSavepointProtocolError
         ):
             if command == "login":
-                reference_auth.login(
-                    session, tenant, LoginRequest(email=email, password=password)
-                )
+                reference_auth.api_sign_in(session, tenant, email, password)
             else:
-                reference_auth.web_logout(session, tenant, token)
+                reference_auth.sign_out(session, tenant, token)
         event.remove(target, name, listener)
         listener = None
         assert invoked == [1]

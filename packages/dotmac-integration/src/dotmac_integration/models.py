@@ -1,19 +1,20 @@
 """The control-plane tables, bound to `mod_intg` (ADR-0006 D1, ADR-0023).
 
-## Platform plane only — and why that is a port, not a re-scoping
+## Two planes
 
-Every table here is PLATFORM-plane: no `tenant_id`, no RLS, granted to the
-platform roles and REVOKEd from `app_user`. A connector installation, its
-configuration revisions and its capability bindings are control-plane facts
-about the fleet's integrations. No product queries them — products receive
-provider-neutral capability messages over their own ports — and none of these
-rows belongs to a tenant of a product data plane.
+Connections exist twice. The ``tenant_`` tables hold an organisation's own,
+under row security; the tables without the prefix hold the platform's. The two
+share their columns and the functions that move them (``planes``), and never a
+row. The rest of the module is platform-plane only so far.
+
+A platform table has no ``tenant_id`` and no RLS, is granted to the platform
+roles and REVOKEd from ``app_user``. These rows are control-plane facts about
+the fleet's integrations, and none belongs to a tenant of a product.
 
 The source agrees. Not one of `dotmac_sub`'s seven integration tables carries a
 `tenant_id`: Sub runs one operator tenant and built this control-plane-scoped
-from the start. So the manifest declares `platform_tables` with an EMPTY tenant
-`tables` tuple — the first module in the fleet to do so — and that is a
-faithful port rather than a decision imposed on the source.
+from the start. An organisation's own connections came later, for applications
+that run the module in their own database.
 
 ## Binding multiplicity: enabled is not selected
 
@@ -48,21 +49,27 @@ refusal that keeps it that way.
 from __future__ import annotations
 
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
+from dotmac_kernel import table_words
+from dotmac_kernel.audit_columns import audited
+from dotmac_kernel.doctype import reference
+from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.record_secrets import Secret, SecretValue
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     Uuid,
+    func,
 )
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
@@ -85,27 +92,7 @@ INSTALLATION_STATES: tuple[str, ...] = (
 BINDING_STATES: tuple[str, ...] = ("disabled", "enabled")
 
 
-class ConnectorInstallation(Base, TimestampMixin):
-    """One configured instance of an installed connector distribution."""
-
-    __tablename__ = "connector_installations"
-    __table_args__ = (
-        UniqueConstraint(
-            "connector_key", "name", name="uq_connector_installations_key_name"
-        ),
-        CheckConstraint(
-            "state IN ('draft', 'validating', 'enabled', 'disabled', "
-            "'quarantined', 'retired')",
-            name="ck_connector_installations_state",
-        ),
-        CheckConstraint(
-            "environment IN ('production', 'sandbox', 'test')",
-            name="ck_connector_installations_environment",
-        ),
-        Index("ix_connector_installations_key_state", "connector_key", "state"),
-        schema_table_args(SCHEMA),
-    )
-
+class _InstallationColumns(TimestampMixin):
     id: Mapped[UUID] = uuid_pk()
     #: Matches a discovered `ConnectorManifest.connector_key`. Not an FK —
     #: connectors are independently released distributions, not rows.
@@ -127,20 +114,6 @@ class ConnectorInstallation(Base, TimestampMixin):
     )
     state_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
-    #: The only mutable pointer into the immutable revision history. A REAL
-    #: foreign key, `use_alter` because the two tables reference each other:
-    #: without it a deleted revision leaves an installation pointing at nothing
-    #: and "what is this connector configured with?" has no answer.
-    current_config_revision_id: Mapped[UUID | None] = mapped_column(
-        Uuid(),
-        ForeignKey(
-            f"{SCHEMA}.connector_config_revisions.id",
-            name="fk_connector_installations_current_revision",
-            use_alter=True,
-        ),
-        nullable=True,
-    )
-
     validated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
@@ -156,41 +129,44 @@ class ConnectorInstallation(Base, TimestampMixin):
     updated_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
 
-class ConnectorConfigRevision(Base):
-    """An immutable configuration revision. Inserted, never updated."""
+class ConnectorInstallation(Base, _InstallationColumns):
+    """One configured instance of an installed connector distribution."""
 
-    __tablename__ = "connector_config_revisions"
+    __tablename__ = "connector_installations"
     __table_args__ = (
         UniqueConstraint(
-            "installation_id", "revision", name="uq_connector_config_revisions_number"
-        ),
-        # Restored from the source. Re-submitting an IDENTICAL configuration
-        # must not mint a new revision — otherwise every reconcile inflates the
-        # history and "when did this last change?" stops being answerable.
-        UniqueConstraint(
-            "installation_id",
-            "config_digest",
-            name="uq_connector_config_revisions_digest",
+            "connector_key", "name", name="uq_connector_installations_key_name"
         ),
         CheckConstraint(
-            "validation_status IN ('pending', 'valid', 'invalid')",
-            name="ck_connector_config_revisions_validation",
+            "state IN ('draft', 'validating', 'enabled', 'disabled', "
+            "'quarantined', 'retired')",
+            name="ck_connector_installations_state",
         ),
-        CheckConstraint("revision >= 1", name="ck_connector_config_revisions_revision"),
-        Index(
-            "ix_connector_config_revisions_installation",
-            "installation_id",
-            "revision",
+        CheckConstraint(
+            "environment IN ('production', 'sandbox', 'test')",
+            name="ck_connector_installations_environment",
         ),
+        Index("ix_connector_installations_key_state", "connector_key", "state"),
         schema_table_args(SCHEMA),
     )
 
-    id: Mapped[UUID] = uuid_pk()
-    installation_id: Mapped[UUID] = mapped_column(
+    #: The only mutable pointer into the immutable revision history. A REAL
+    #: foreign key, `use_alter` because the two tables reference each other:
+    #: without it a deleted revision leaves an installation pointing at nothing
+    #: and "what is this connector configured with?" has no answer.
+    current_config_revision_id: Mapped[UUID | None] = mapped_column(
         Uuid(),
-        ForeignKey(f"{SCHEMA}.connector_installations.id", ondelete="CASCADE"),
-        nullable=False,
+        ForeignKey(
+            f"{SCHEMA}.connector_config_revisions.id",
+            name="fk_connector_installations_current_revision",
+            use_alter=True,
+        ),
+        nullable=True,
     )
+
+
+class _RevisionColumns:
+    id: Mapped[UUID] = uuid_pk()
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     schema_version: Mapped[str] = mapped_column(String(32), nullable=False)
 
@@ -219,45 +195,45 @@ class ConnectorConfigRevision(Base):
     )
 
 
-class CapabilityBinding(Base, TimestampMixin):
-    """This installation implements this capability.
+@audited(record=False, private=("secret_refs",))
+class ConnectorConfigRevision(Base, _RevisionColumns):
+    """An immutable configuration revision. Inserted, never updated."""
 
-    ENABLED, not SELECTED. Being enabled means capable and permitted; it does
-    not mean chosen. Many installations may be enabled for one capability, and
-    picking one is `dotmac_integration.selection`'s job.
-    """
-
-    __tablename__ = "capability_bindings"
+    __tablename__ = "connector_config_revisions"
     __table_args__ = (
-        # The ADR-0024 § 7 tuple: an installation binds a capability ONCE.
+        UniqueConstraint(
+            "installation_id", "revision", name="uq_connector_config_revisions_number"
+        ),
+        # Restored from the source. Re-submitting an IDENTICAL configuration
+        # must not mint a new revision — otherwise every reconcile inflates the
+        # history and "when did this last change?" stops being answerable.
         UniqueConstraint(
             "installation_id",
-            "capability_id",
-            name="uq_capability_bindings_installation_capability",
+            "config_digest",
+            name="uq_connector_config_revisions_digest",
         ),
         CheckConstraint(
-            "state IN ('disabled', 'enabled')", name="ck_capability_bindings_state"
+            "validation_status IN ('pending', 'valid', 'invalid')",
+            name="ck_connector_config_revisions_validation",
         ),
-        # Supports the selection query; deliberately NOT unique — see the module
-        # docstring.
-        Index("ix_capability_bindings_capability_state", "capability_id", "state"),
-        # A unique INDEX rather than a UniqueConstraint: Postgres treats NULLs
-        # as distinct in a unique index, so every UNMINTED binding coexists
-        # while a minted key can never be claimed by two bindings.
+        CheckConstraint("revision >= 1", name="ck_connector_config_revisions_revision"),
         Index(
-            "uq_capability_bindings_ingress_endpoint",
-            "ingress_endpoint_key",
-            unique=True,
+            "ix_connector_config_revisions_installation",
+            "installation_id",
+            "revision",
         ),
         schema_table_args(SCHEMA),
     )
 
-    id: Mapped[UUID] = uuid_pk()
     installation_id: Mapped[UUID] = mapped_column(
         Uuid(),
         ForeignKey(f"{SCHEMA}.connector_installations.id", ondelete="CASCADE"),
         nullable=False,
     )
+
+
+class _BindingColumns(TimestampMixin):
+    id: Mapped[UUID] = uuid_pk()
     #: A capability CONTRACT id, e.g. `ticket.observation.v1`. Must be declared
     #: by the installation's connector manifest — see `activation`.
     capability_id: Mapped[str] = mapped_column(String(160), nullable=False)
@@ -299,6 +275,179 @@ class CapabilityBinding(Base, TimestampMixin):
     )
     created_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
     updated_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+
+class CapabilityBinding(Base, _BindingColumns):
+    """This installation implements this capability.
+
+    ENABLED, not SELECTED. Being enabled means capable and permitted; it does
+    not mean chosen. Many installations may be enabled for one capability, and
+    picking one is `dotmac_integration.selection`'s job.
+    """
+
+    __tablename__ = "capability_bindings"
+    __table_args__ = (
+        # The ADR-0024 § 7 tuple: an installation binds a capability ONCE.
+        UniqueConstraint(
+            "installation_id",
+            "capability_id",
+            name="uq_capability_bindings_installation_capability",
+        ),
+        CheckConstraint(
+            "state IN ('disabled', 'enabled')", name="ck_capability_bindings_state"
+        ),
+        # Supports the selection query; deliberately NOT unique — see the module
+        # docstring.
+        Index("ix_capability_bindings_capability_state", "capability_id", "state"),
+        # A unique INDEX rather than a UniqueConstraint: Postgres treats NULLs
+        # as distinct in a unique index, so every UNMINTED binding coexists
+        # while a minted key can never be claimed by two bindings.
+        Index(
+            "uq_capability_bindings_ingress_endpoint",
+            "ingress_endpoint_key",
+            unique=True,
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    installation_id: Mapped[UUID] = mapped_column(
+        Uuid(),
+        ForeignKey(f"{SCHEMA}.connector_installations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+
+def _organisation() -> Mapped[UUID]:
+    return mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+
+
+def _own(table: str, column: str, target: str, name: str) -> ForeignKeyConstraint:
+    """A key that cannot reach into another organisation's rows."""
+    return ForeignKeyConstraint(
+        ["tenant_id", column],
+        [f"{SCHEMA}.{target}.tenant_id", f"{SCHEMA}.{target}.id"],
+        name=f"fk_{table}_{name}",
+        ondelete="CASCADE",
+    )
+
+
+class TenantConnectorInstallation(Base, _InstallationColumns):
+    """``ConnectorInstallation`` of one organisation."""
+
+    __tablename__ = "tenant_connector_installations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_installations_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "connector_key",
+            "name",
+            name="uq_tenant_installations_key_name",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "current_config_revision_id"],
+            [
+                f"{SCHEMA}.tenant_connector_config_revisions.tenant_id",
+                f"{SCHEMA}.tenant_connector_config_revisions.id",
+            ],
+            name="fk_tenant_installations_current_revision",
+            use_alter=True,
+        ),
+        CheckConstraint(
+            "state IN ('draft', 'validating', 'enabled', 'disabled', "
+            "'quarantined', 'retired')",
+            name="ck_tenant_installations_state",
+        ),
+        CheckConstraint(
+            "environment IN ('production', 'sandbox', 'test')",
+            name="ck_tenant_installations_environment",
+        ),
+        Index(
+            "ix_tenant_installations_key_state", "tenant_id", "connector_key", "state"
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    tenant_id: Mapped[UUID] = _organisation()
+    current_config_revision_id: Mapped[UUID | None] = mapped_column(
+        Uuid(), nullable=True
+    )
+
+
+@audited(record=False, private=("secret_refs",))
+class TenantConnectorConfigRevision(Base, _RevisionColumns):
+    """``ConnectorConfigRevision`` of one organisation's connection."""
+
+    __tablename__ = "tenant_connector_config_revisions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_revisions_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "installation_id",
+            "revision",
+            name="uq_tenant_revisions_number",
+        ),
+        UniqueConstraint(
+            "tenant_id",
+            "installation_id",
+            "config_digest",
+            name="uq_tenant_revisions_digest",
+        ),
+        _own(
+            "tenant_revisions",
+            "installation_id",
+            "tenant_connector_installations",
+            "installation",
+        ),
+        CheckConstraint(
+            "validation_status IN ('pending', 'valid', 'invalid')",
+            name="ck_tenant_revisions_validation",
+        ),
+        CheckConstraint("revision >= 1", name="ck_tenant_revisions_revision"),
+        schema_table_args(SCHEMA),
+    )
+
+    tenant_id: Mapped[UUID] = _organisation()
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+
+
+class TenantCapabilityBinding(Base, _BindingColumns):
+    """``CapabilityBinding`` of one organisation's connection."""
+
+    __tablename__ = "tenant_capability_bindings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_bindings_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "installation_id",
+            "capability_id",
+            name="uq_tenant_bindings_installation_capability",
+        ),
+        _own(
+            "tenant_bindings",
+            "installation_id",
+            "tenant_connector_installations",
+            "installation",
+        ),
+        CheckConstraint(
+            "state IN ('disabled', 'enabled')", name="ck_tenant_bindings_state"
+        ),
+        Index(
+            "ix_tenant_bindings_capability_state", "tenant_id", "capability_id", "state"
+        ),
+        # A callback address names the organisation and then the key.
+        Index(
+            "uq_tenant_bindings_ingress_endpoint",
+            "tenant_id",
+            "ingress_endpoint_key",
+            unique=True,
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    tenant_id: Mapped[UUID] = _organisation()
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
 
 
 class CapabilityDestinationRevision(Base):
@@ -408,10 +557,306 @@ class CapabilityDestinationRevision(Base):
     )
 
 
-#: This module owns no tenant-plane table. Declared as an explicit empty tuple
-#: rather than omitted, so "tenant-plane: none" is a statement in the manifest
-#: rather than an absence a reader has to infer (ADR-0023).
-TENANT_TABLES: tuple[str, ...] = ()
+class _SecretColumns:
+    id: Mapped[UUID] = uuid_pk()
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    #: The targets the value is bound to.
+    network_targets_json: Mapped[object] = mapped_column(sa.JSON(), nullable=True)
+    sealed_value: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+    )
+
+
+class ConnectorSecret(Base, _SecretColumns):
+    """One sealed value of one connection of the platform."""
+
+    __tablename__ = "connector_secrets"
+    __table_args__ = (
+        UniqueConstraint("installation_id", "name", name="uq_connector_secrets_name"),
+        schema_table_args(SCHEMA),
+    )
+
+    installation_id: Mapped[UUID] = mapped_column(
+        Uuid(),
+        ForeignKey(f"{SCHEMA}.connector_installations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+
+class TenantConnectorSecret(Base, _SecretColumns):
+    """One sealed value of one organisation's connection."""
+
+    __tablename__ = "tenant_connector_secrets"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "installation_id",
+            "name",
+            name="uq_tenant_connector_secrets_name",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "installation_id"],
+            [
+                f"{SCHEMA}.tenant_connector_installations.tenant_id",
+                f"{SCHEMA}.tenant_connector_installations.id",
+            ],
+            name="fk_tenant_connector_secrets_installation",
+            ondelete="CASCADE",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+
+
+class TenantBroughtContent(Base):
+    """One sealed export a connection brought in for one module."""
+
+    __tablename__ = "tenant_brought_content"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_brought_content_id"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    #: The module that asked; only it is handed the content.
+    owner: Mapped[str] = mapped_column(String(64), nullable=False)
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    capability_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size: Mapped[int] = mapped_column(Integer(), nullable=False)
+    brought_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    content_secret_sealed: Mapped[SecretValue | None] = mapped_column(Secret())
+
+
+class TenantOutsideFault(Base):
+    """One thing that keeps going wrong outside, on one connection. Counted,
+    not listed one by one; nothing of what was sent or received is kept."""
+
+    __tablename__ = "tenant_outside_faults"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_outside_faults_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "installation_id",
+            "kind",
+            "capability_id",
+            "code",
+            name="uq_tenant_outside_faults_one",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    connection: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: "action", "call" or "read".
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    capability_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    code: Mapped[str] = mapped_column(String(120), nullable=False)
+    reason: Mapped[str] = mapped_column(String(200), nullable=False)
+    times: Mapped[int] = mapped_column(Integer(), nullable=False)
+    #: How often since ``recent_since``; what a sudden rise is told from.
+    recent: Mapped[int] = mapped_column(Integer(), nullable=False)
+    recent_since: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    first_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: Size of the last rejected call, in bytes.
+    size: Mapped[int | None] = mapped_column(Integer())
+    #: The send or list that may safely be tried again; None: none may.
+    retry_id: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+class TenantAppliedRecord(Base):
+    """The newest version applied of one record another application publishes;
+    see ``feed_versions``."""
+
+    __tablename__ = "tenant_applied_records"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_applied_records_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "installation_id",
+            "resource",
+            "record_id",
+            name="uq_tenant_applied_records_one",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    #: The application the connection names; versions are compared across its
+    #: connections.
+    source_application: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default=""
+    )
+    resource: Mapped[str] = mapped_column(String(100), nullable=False)
+    record_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    #: The publisher's restore mark the version was counted under.
+    mark: Mapped[str] = mapped_column(String(128), nullable=False)
+    version: Mapped[int] = mapped_column(sa.BigInteger(), nullable=False)
+    #: When the applied record arrived here.
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class TenantSourceMark(Base):
+    """The restore mark of one application that sends change lists here; see
+    ``source_marks``."""
+
+    __tablename__ = "tenant_source_marks"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_source_marks_id"),
+        UniqueConstraint("tenant_id", "application", name="uq_tenant_source_marks_one"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    application: Mapped[str] = mapped_column(String(120), nullable=False)
+    #: The mark records are taken under. Empty: the publisher has none. NULL: a
+    #: person confirmed a restore, and the next record brings it.
+    mark: Mapped[str | None] = mapped_column(String(128))
+    #: The mark left at the last confirmation: the only one that is older while
+    #: the new one is not yet known.
+    left_mark: Mapped[str | None] = mapped_column(String(128))
+    #: Records received before this under another mark are older.
+    mark_since: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    #: Set while everything from this application waits for a person.
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    seen_mark: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="", server_default=""
+    )
+    seen_connection: Mapped[UUID | None] = mapped_column(Uuid())
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_by: Mapped[UUID | None] = mapped_column(Uuid())
+    #: When and by whom what was restored was compared and said ready (D-2057).
+    #: Older than ``confirmed_at``: not for this restore.
+    compared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    compared_by: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+class TenantRecordSubscription(Base):
+    """Which outside address is told about which records; see
+    ``record_telling``."""
+
+    __tablename__ = "tenant_record_subscriptions"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_record_subscriptions_id"),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    connection_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    record_kind: Mapped[str] = mapped_column(String(120), nullable=False)
+    on_event: Mapped[str] = mapped_column(String(16), nullable=False)
+    to_state: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    sent_fields: Mapped[str] = mapped_column(String(120), nullable=False)
+    #: only for "on a schedule": how often, and how far the last run came
+    every_hours: Mapped[int | None] = mapped_column(Integer())
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: the connection's address was changed: nothing is told until confirmed
+    address_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    new_address: Mapped[str | None] = mapped_column(String(300))
+    #: how many happenings were not told while the address waited
+    not_told: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=sa.text("0")
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_by_name: Mapped[str | None] = mapped_column(String(200))
+    #: the latest change told on the schedule
+    last_change_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer(), nullable=False, default=0)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class TenantRecordSend(Base):
+    """One event noted for one subscription. No value of the record is kept."""
+
+    __tablename__ = "tenant_record_sends"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_record_sends_id"),
+        _own(
+            "tenant_record_sends",
+            "subscription_id",
+            "tenant_record_subscriptions",
+            "subscription",
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    subscription_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    record_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    happened: Mapped[str] = mapped_column(String(200), nullable=False)
+    #: a scheduled one: the record's change that was noted
+    changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    occurred_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    #: waiting, sent, delivered, failed or dropped.
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    delivery_id: Mapped[UUID | None] = mapped_column(Uuid())
+
+
+#: An organisation's tables, each under forced row security.
+TENANT_TABLES: tuple[str, ...] = (
+    "tenant_connector_installations",
+    "tenant_connector_config_revisions",
+    "tenant_capability_bindings",
+    "tenant_connector_secrets",
+    "tenant_brought_content",
+    "tenant_outside_faults",
+    "tenant_applied_records",
+    "tenant_source_marks",
+    "tenant_record_subscriptions",
+    "tenant_record_sends",
+    "tenant_inbox_receipts",
+    "tenant_delivery_attempts",
+    "tenant_polling_checkpoints",
+)
 PLATFORM_TABLES: tuple[str, ...] = (
     "connector_installations",
     "connector_config_revisions",
@@ -423,13 +868,22 @@ PLATFORM_TABLES: tuple[str, ...] = (
     "polling_checkpoints",
 )
 
+
 __all__ = [
     "BINDING_STATES",
     "INSTALLATION_STATES",
     "PLATFORM_TABLES",
+    "TenantConnectorInstallation",
+    "TenantConnectorConfigRevision",
+    "TenantCapabilityBinding",
+    "TenantConnectorSecret",
+    "TenantDeliveryAttempt",
+    "TenantInboxReceipt",
+    "TenantPollingCheckpoint",
     "SCHEMA",
     "TENANT_TABLES",
     "CapabilityBinding",
+    "ConnectorSecret",
     "CapabilityDestinationRevision",
     "ConnectorConfigRevision",
     "ConnectorInstallation",
@@ -494,97 +948,8 @@ class EventSubscription(Base, TimestampMixin):
 # ── Execution machinery (slice 2) ───────────────────────────────────────────
 
 
-class InboxReceipt(Base):
-    """A verified inbound provider event, recorded once.
-
-    `(capability_binding_id, provider_event_id)` is the DEDUPLICATION key — the
-    BINDING, not the installation, matching both the constraint below and
-    `receive_verified`'s query. It is a database constraint rather than a
-    service check because two webhook workers racing the same redelivery is the
-    normal case, not the edge case.
-
-    `payload_digest` makes the stronger statement: the same event id arriving
-    with DIFFERENT content is a provider identity collision, and the service
-    raises rather than silently treating it as a duplicate. Deduping it would
-    discard real content on the assumption the provider is well-behaved.
-    """
-
-    __tablename__ = "inbox_receipts"
-    __table_args__ = (
-        # BINDING-scoped, as in the source. The binding is what determines
-        # which capability handles an event, so two bindings legitimately
-        # observing one upstream event are two receipts with two consequences —
-        # deduplicating them at the installation would silently drop one.
-        UniqueConstraint(
-            "capability_binding_id",
-            "provider_event_id",
-            name="uq_inbox_receipts_binding_event",
-        ),
-        CheckConstraint(
-            "state IN ('verified', 'processing', 'processed', 'retryable', "
-            "'reconciliation_required', 'dead_letter')",
-            name="ck_inbox_receipts_state",
-        ),
-        CheckConstraint(
-            "(verification_connector_key IS NULL "
-            "AND verification_manifest_digest IS NULL "
-            "AND verification_config_revision_id IS NULL "
-            "AND verification_config_digest IS NULL "
-            "AND verification_mode IS NULL) OR "
-            "(verification_connector_key IS NOT NULL "
-            "AND length(trim(verification_connector_key)) > 0 "
-            "AND verification_connector_key = trim(verification_connector_key) "
-            "AND verification_manifest_digest IS NOT NULL "
-            "AND length(verification_manifest_digest) = 64 "
-            "AND verification_mode IS NOT NULL "
-            "AND verification_mode IN ('ingress', 'poll') "
-            "AND ((verification_config_revision_id IS NULL "
-            "AND verification_config_digest IS NULL) OR "
-            "(verification_config_revision_id IS NOT NULL "
-            "AND verification_config_digest IS NOT NULL "
-            "AND length(verification_config_digest) = 64)))",
-            name="ck_inbox_receipts_verification_origin",
-        ),
-        CheckConstraint(
-            "verification_manifest_digest IS NULL "
-            "OR verification_manifest_digest ~ '^[0-9a-f]{64}$'",
-            name="ck_inbox_receipts_origin_digest",
-        ).ddl_if(dialect="postgresql"),
-        CheckConstraint(
-            "verification_config_digest IS NULL "
-            "OR verification_config_digest ~ '^[0-9a-f]{64}$'",
-            name="ck_inbox_receipts_origin_config_digest",
-        ).ddl_if(dialect="postgresql"),
-        CheckConstraint(
-            "mod_intg.valid_dispatch_snapshot(delivery_snapshot_json) IS TRUE",
-            name="ck_inbox_receipts_dispatch_snapshot",
-        ).ddl_if(dialect="postgresql"),
-        Index("ix_inbox_receipts_state_received", "state", "received_at"),
-        # The claim predicate's index. A sweeper scanning for due, unleased
-        # receipts is the hottest read on this table once delivery is running.
-        Index(
-            "ix_inbox_receipts_due",
-            "state",
-            "next_attempt_at",
-            "leased_until",
-        ),
-        schema_table_args(SCHEMA),
-    )
-
+class _ReceiptColumns:
     id: Mapped[UUID] = uuid_pk()
-    installation_id: Mapped[UUID] = mapped_column(
-        Uuid(),
-        ForeignKey(f"{SCHEMA}.connector_installations.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    #: NOT NULL, as in the source: an inbound event that is not routed to a
-    #: capability has nothing that could process it, and admitting one would
-    #: create a receipt no consequence can ever be attached to.
-    capability_binding_id: Mapped[UUID] = mapped_column(
-        Uuid(),
-        ForeignKey(f"{SCHEMA}.capability_bindings.id", ondelete="CASCADE"),
-        nullable=False,
-    )
     provider_event_id: Mapped[str] = mapped_column(String(240), nullable=False)
     event_type: Mapped[str] = mapped_column(String(160), nullable=False)
     payload_digest: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -682,49 +1047,100 @@ class InboxReceipt(Base):
     )
 
 
-class DeliveryAttempt(Base):
-    """One outbound delivery and its retry state — the outbox.
+class InboxReceipt(Base, _ReceiptColumns):
+    """A verified inbound provider event, recorded once.
 
-    `idempotency_key` is unique per installation: the same logical effect
-    enqueued twice is one row, which is what makes "at most once" a property of
-    the QUEUE rather than a hope about callers.
+    `(capability_binding_id, provider_event_id)` is the DEDUPLICATION key — the
+    BINDING, not the installation, matching both the constraint below and
+    `receive_verified`'s query. It is a database constraint rather than a
+    service check because two webhook workers racing the same redelivery is the
+    normal case, not the edge case.
 
-    Execution at-most-once is NOT owned here. `dotmac_integration.execution`
-    adapts `dotmac_kernel.idempotency.execute_once_platform`, because ADR-0014
-    gives that exactly one owner in the fleet and a second ledger beside it is
-    the failure that ADR records.
+    `payload_digest` makes the stronger statement: the same event id arriving
+    with DIFFERENT content is a provider identity collision, and the service
+    raises rather than silently treating it as a duplicate. Deduping it would
+    discard real content on the assumption the provider is well-behaved.
     """
 
-    __tablename__ = "delivery_attempts"
+    __tablename__ = "inbox_receipts"
     __table_args__ = (
+        # BINDING-scoped, as in the source. The binding is what determines
+        # which capability handles an event, so two bindings legitimately
+        # observing one upstream event are two receipts with two consequences —
+        # deduplicating them at the installation would silently drop one.
         UniqueConstraint(
-            "installation_id",
-            "idempotency_key",
-            name="uq_delivery_attempts_installation_key",
+            "capability_binding_id",
+            "provider_event_id",
+            name="uq_inbox_receipts_binding_event",
         ),
         CheckConstraint(
-            "state IN ('pending', 'in_flight', 'delivered', 'retryable', "
+            "state IN ('verified', 'processing', 'processed', 'retryable', "
             "'reconciliation_required', 'dead_letter')",
-            name="ck_delivery_attempts_state",
+            name="ck_inbox_receipts_state",
         ),
-        CheckConstraint("attempt_count >= 0", name="ck_delivery_attempts_attempts"),
         CheckConstraint(
-            "provider_status_code IS NULL OR provider_status_code BETWEEN 100 AND 599",
-            name="ck_delivery_attempts_provider_status",
+            "(verification_connector_key IS NULL "
+            "AND verification_manifest_digest IS NULL "
+            "AND verification_config_revision_id IS NULL "
+            "AND verification_config_digest IS NULL "
+            "AND verification_mode IS NULL) OR "
+            "(verification_connector_key IS NOT NULL "
+            "AND length(trim(verification_connector_key)) > 0 "
+            "AND verification_connector_key = trim(verification_connector_key) "
+            "AND verification_manifest_digest IS NOT NULL "
+            "AND length(verification_manifest_digest) = 64 "
+            "AND verification_mode IS NOT NULL "
+            "AND verification_mode IN ('ingress', 'poll') "
+            "AND ((verification_config_revision_id IS NULL "
+            "AND verification_config_digest IS NULL) OR "
+            "(verification_config_revision_id IS NOT NULL "
+            "AND verification_config_digest IS NOT NULL "
+            "AND length(verification_config_digest) = 64)))",
+            name="ck_inbox_receipts_verification_origin",
         ),
-        # The dispatcher's query: what is due, oldest first.
-        Index("ix_delivery_attempts_state_next", "state", "next_attempt_at"),
+        CheckConstraint(
+            "verification_manifest_digest IS NULL "
+            "OR verification_manifest_digest ~ '^[0-9a-f]{64}$'",
+            name="ck_inbox_receipts_origin_digest",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "verification_config_digest IS NULL "
+            "OR verification_config_digest ~ '^[0-9a-f]{64}$'",
+            name="ck_inbox_receipts_origin_config_digest",
+        ).ddl_if(dialect="postgresql"),
+        CheckConstraint(
+            "mod_intg.valid_dispatch_snapshot(delivery_snapshot_json) IS TRUE",
+            name="ck_inbox_receipts_dispatch_snapshot",
+        ).ddl_if(dialect="postgresql"),
+        Index("ix_inbox_receipts_state_received", "state", "received_at"),
+        # The claim predicate's index. A sweeper scanning for due, unleased
+        # receipts is the hottest read on this table once delivery is running.
+        Index(
+            "ix_inbox_receipts_due",
+            "state",
+            "next_attempt_at",
+            "leased_until",
+        ),
         schema_table_args(SCHEMA),
     )
 
-    id: Mapped[UUID] = uuid_pk()
     installation_id: Mapped[UUID] = mapped_column(
         Uuid(),
         ForeignKey(f"{SCHEMA}.connector_installations.id", ondelete="CASCADE"),
         nullable=False,
     )
-    capability_binding_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+    #: NOT NULL, as in the source: an inbound event that is not routed to a
+    #: capability has nothing that could process it, and admitting one would
+    #: create a receipt no consequence can ever be attached to.
+    capability_binding_id: Mapped[UUID] = mapped_column(
+        Uuid(),
+        ForeignKey(f"{SCHEMA}.capability_bindings.id", ondelete="CASCADE"),
+        nullable=False,
+    )
 
+
+class _DeliveryColumns:
+    id: Mapped[UUID] = uuid_pk()
     event_type: Mapped[str] = mapped_column(String(160), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(240), nullable=False)
     payload_digest: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -773,7 +1189,92 @@ class DeliveryAttempt(Base):
     )
 
 
-class PollingCheckpoint(Base):
+class DeliveryAttempt(Base, _DeliveryColumns):
+    """One outbound delivery and its retry state — the outbox.
+
+    `idempotency_key` is unique per installation: the same logical effect
+    enqueued twice is one row, which is what makes "at most once" a property of
+    the QUEUE rather than a hope about callers.
+
+    Execution at-most-once is NOT owned here. `dotmac_integration.execution`
+    adapts `dotmac_kernel.idempotency.execute_once_platform`, because ADR-0014
+    gives that exactly one owner in the fleet and a second ledger beside it is
+    the failure that ADR records.
+    """
+
+    __tablename__ = "delivery_attempts"
+    __table_args__ = (
+        UniqueConstraint(
+            "installation_id",
+            "idempotency_key",
+            name="uq_delivery_attempts_installation_key",
+        ),
+        CheckConstraint(
+            "state IN ('pending', 'in_flight', 'delivered', 'retryable', "
+            "'reconciliation_required', 'dead_letter')",
+            name="ck_delivery_attempts_state",
+        ),
+        CheckConstraint("attempt_count >= 0", name="ck_delivery_attempts_attempts"),
+        CheckConstraint(
+            "provider_status_code IS NULL OR provider_status_code BETWEEN 100 AND 599",
+            name="ck_delivery_attempts_provider_status",
+        ),
+        # The dispatcher's query: what is due, oldest first.
+        Index("ix_delivery_attempts_state_next", "state", "next_attempt_at"),
+        schema_table_args(SCHEMA),
+    )
+
+    installation_id: Mapped[UUID] = mapped_column(
+        Uuid(),
+        ForeignKey(f"{SCHEMA}.connector_installations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    capability_binding_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+
+
+class _CheckpointColumns:
+    id: Mapped[UUID] = uuid_pk()
+    #: Which poll this is. A binding may run several (backfill vs live tail).
+    job_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    cursor_json: Mapped[dict[str, object] | None] = mapped_column(_JSON, nullable=True)
+    advanced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+    )
+
+    # ── Retry state (owned by `dotmac_integration.poll_schedule`) ───────────
+    #: Consecutive FAILED attempts since the last success. Reset to 0 by
+    #: `record_poll_success`, incremented under a row lock by
+    #: `record_poll_failure`. The backoff curve reads this and nothing else.
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default="0"
+    )
+    #: The floor: this job is not eligible before this moment. NOT NULL so the
+    #: keyset ordering key is total — a nullable column would need a COALESCE in
+    #: every comparison, and a COALESCE in a keyset predicate is how a page
+    #: boundary silently stops using the index.
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+    )
+    last_attempt_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_success_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_failure_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: One of `poll_schedule.POLL_FAILURE_CODES` — this ENGINE's closed
+    #: vocabulary, never a connector's `error_code` and never a message. See
+    #: that module for why there is no free-text column here at all.
+    last_failure_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class PollingCheckpoint(Base, _CheckpointColumns):
     """Where a polling job got to, with an OPTIMISTIC LOCK and its RETRY STATE.
 
     `version` is the whole point of the first half. Two workers advancing one
@@ -838,47 +1339,400 @@ class PollingCheckpoint(Base):
         schema_table_args(SCHEMA),
     )
 
-    id: Mapped[UUID] = uuid_pk()
     capability_binding_id: Mapped[UUID] = mapped_column(
         Uuid(),
         ForeignKey(f"{SCHEMA}.capability_bindings.id", ondelete="CASCADE"),
         nullable=False,
     )
-    #: Which poll this is. A binding may run several (backfill vs live tail).
-    job_key: Mapped[str] = mapped_column(String(160), nullable=False)
-    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
-    cursor_json: Mapped[dict[str, object] | None] = mapped_column(_JSON, nullable=True)
-    advanced_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=sa.func.now(), nullable=False
+
+
+# ── An organisation's receipts, outbox and cursors ──────────────────────────
+
+
+class TenantInboxReceipt(Base, _ReceiptColumns):
+    """``InboxReceipt`` of one organisation."""
+
+    __tablename__ = "tenant_inbox_receipts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_receipts_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "capability_binding_id",
+            "provider_event_id",
+            name="uq_tenant_receipts_binding_event",
+        ),
+        _own(
+            "tenant_receipts",
+            "installation_id",
+            "tenant_connector_installations",
+            "installation",
+        ),
+        _own(
+            "tenant_receipts",
+            "capability_binding_id",
+            "tenant_capability_bindings",
+            "binding",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "verification_config_revision_id"],
+            [
+                f"{SCHEMA}.tenant_connector_config_revisions.tenant_id",
+                f"{SCHEMA}.tenant_connector_config_revisions.id",
+            ],
+            name="fk_tenant_receipts_origin_revision",
+        ),
+        CheckConstraint(
+            "state IN ('verified', 'processing', 'processed', 'retryable', "
+            "'reconciliation_required', 'dead_letter')",
+            name="ck_tenant_receipts_state",
+        ),
+        Index("ix_tenant_receipts_state_received", "tenant_id", "state", "received_at"),
+        Index(
+            "ix_tenant_receipts_due",
+            "tenant_id",
+            "state",
+            "next_attempt_at",
+            "leased_until",
+        ),
+        schema_table_args(SCHEMA),
     )
 
-    # ── Retry state (owned by `dotmac_integration.poll_schedule`) ───────────
-    #: Consecutive FAILED attempts since the last success. Reset to 0 by
-    #: `record_poll_success`, incremented under a row lock by
-    #: `record_poll_failure`. The backoff curve reads this and nothing else.
-    attempt_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default="0"
-    )
-    #: The floor: this job is not eligible before this moment. NOT NULL so the
-    #: keyset ordering key is total — a nullable column would need a COALESCE in
-    #: every comparison, and a COALESCE in a keyset predicate is how a page
-    #: boundary silently stops using the index.
-    next_attempt_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=sa.func.now(), nullable=False
-    )
-    last_attempt_at: Mapped[datetime | None] = mapped_column(
+    #: The list it was read from; empty for one that was not polled.
+    job_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+
+    #: When it first failed; how long it is tried again counts from here.
+    first_failed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    last_success_at: Mapped[datetime | None] = mapped_column(
+
+    tenant_id: Mapped[UUID] = _organisation()
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    capability_binding_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+
+
+class TenantDeliveryAttempt(Base, _DeliveryColumns):
+    """``DeliveryAttempt`` of one organisation."""
+
+    __tablename__ = "tenant_delivery_attempts"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_deliveries_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "installation_id",
+            "idempotency_key",
+            name="uq_tenant_deliveries_installation_key",
+        ),
+        _own(
+            "tenant_deliveries",
+            "installation_id",
+            "tenant_connector_installations",
+            "installation",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "capability_binding_id"],
+            [
+                f"{SCHEMA}.tenant_capability_bindings.tenant_id",
+                f"{SCHEMA}.tenant_capability_bindings.id",
+            ],
+            name="fk_tenant_deliveries_binding",
+        ),
+        CheckConstraint(
+            "state IN ('pending', 'in_flight', 'delivered', 'retryable', "
+            "'reconciliation_required', 'dead_letter')",
+            name="ck_tenant_deliveries_state",
+        ),
+        CheckConstraint("attempt_count >= 0", name="ck_tenant_deliveries_attempts"),
+        CheckConstraint(
+            "provider_status_code IS NULL OR provider_status_code BETWEEN 100 AND 599",
+            name="ck_tenant_deliveries_provider_status",
+        ),
+        Index(
+            "ix_tenant_deliveries_state_next", "tenant_id", "state", "next_attempt_at"
+        ),
+        schema_table_args(SCHEMA),
+    )
+
+    #: When it first failed; how long it is tried again counts from here.
+    first_failed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    last_failure_at: Mapped[datetime | None] = mapped_column(
+
+    tenant_id: Mapped[UUID] = _organisation()
+    installation_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    capability_binding_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
+
+
+class TenantPollingCheckpoint(Base, _CheckpointColumns):
+    """``PollingCheckpoint`` of one organisation."""
+
+    __tablename__ = "tenant_polling_checkpoints"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_tenant_checkpoints_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "capability_binding_id",
+            "job_key",
+            name="uq_tenant_checkpoints_binding_job",
+        ),
+        _own(
+            "tenant_checkpoints",
+            "capability_binding_id",
+            "tenant_capability_bindings",
+            "binding",
+        ),
+        CheckConstraint("version >= 1", name="ck_tenant_checkpoints_version"),
+        CheckConstraint(
+            "attempt_count >= 0", name="ck_tenant_checkpoints_attempt_count"
+        ),
+        CheckConstraint(
+            "(last_failure_code IS NULL) = (last_failure_at IS NULL)",
+            name="ck_tenant_checkpoints_failure_pairing",
+        ),
+        Index("ix_tenant_checkpoints_due", "tenant_id", "next_attempt_at", "id"),
+        schema_table_args(SCHEMA),
+    )
+
+    #: ``stop`` or ``ask_person``: the list is not read until somebody resumes
+    #: it. ``paused_code`` says why, from a fixed list.
+    paused_as: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    paused_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    paused_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    #: One of `poll_schedule.POLL_FAILURE_CODES` — this ENGINE's closed
-    #: vocabulary, never a connector's `error_code` and never a message. See
-    #: that module for why there is no free-text column here at all.
-    last_failure_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: The list stands still if it has not succeeded by then; empty when off.
+    success_due_by: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+    tenant_id: Mapped[UUID] = _organisation()
+    capability_binding_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    TenantCapabilityBinding,
+    read=("integration.connections.read",),
+    written_by=(
+        "dotmac_integration.lifecycle:add_binding",
+        "dotmac_integration.lifecycle:set_binding_scope",
+        "dotmac_integration.lifecycle:set_binding_selection_policy",
+        "dotmac_integration.lifecycle:set_binding_enabled",
+        "dotmac_integration.lifecycle:mint_ingress_endpoint",
+        "dotmac_integration.lifecycle:rotate_ingress_endpoint",
+        "dotmac_integration.lifecycle:revoke_ingress_endpoint",
+        "dotmac_integration.lifecycle:_invalidate_activation",
+        "dotmac_integration.connections:pause",
+    ),
+    sees=table_words.STAFF,
+)
+
+# A bank account's page offers each bank connection by the last four
+# characters of the account number in its settings (banking.statement_feed).
+table_words.say(
+    TenantConnectorConfigRevision,
+    read=("integration.connections.read", "banking.account.change"),
+    written_by=(
+        "dotmac_integration.lifecycle:put_config_revision",
+        "dotmac_integration.lifecycle:_record_validation_failure",
+        "dotmac_integration.lifecycle:enable",
+        "dotmac_integration.connection_test:run",
+        "dotmac_integration.connection_test:_changed",
+        "dotmac_integration.connections:mark_read",
+        "dotmac_integration.sealed_store:put_connector_secret",
+        "dotmac_integration.web:test_connection",
+    ),
+    sees=table_words.STAFF,
+)
+
+table_words.say(
+    TenantConnectorSecret,
+    written_by=(
+        "dotmac_integration.sealed_store:put_connector_secret",
+        "dotmac_integration.sealed_store:_rewrite",
+        "dotmac_integration.sealed_inputs:discard_sealed_rows",
+    ),
+    shown=False,
+)
+
+# Shown on the connection's page as a failure (what, why, when), never its content.
+table_words.say(
+    TenantDeliveryAttempt,
+    read=("integration.connections.read",),
+    written_by=(
+        "dotmac_integration.execution:enqueue_delivery",
+        "dotmac_integration.execution:ambiguate_expired_delivery_leases",
+        "dotmac_integration.execution:claim_delivery",
+        "dotmac_integration.execution:record_delivery_outcome",
+        "dotmac_integration.tasks:send",
+        "dotmac_integration.tasks:_later",
+        "dotmac_integration.dispatch:claim_question",
+        "dotmac_integration.dispatch:settle",
+        "dotmac_integration.outstanding:hold",
+        "dotmac_integration.outstanding:dont_send",
+        "dotmac_integration.operations:replay_delivery",
+        "dotmac_integration.retention:redact_delivery",
+        "dotmac_integration.admission:apply_provider_cooldown",
+        "dotmac_integration.failed:send_again",
+    ),
+    sees=table_words.STAFF,
+)
+
+table_words.say(
+    TenantInboxReceipt,
+    read=("integration.connections.read",),
+    written_by=(
+        "dotmac_integration.execution:receive_verified",
+        "dotmac_integration.execution:claim_receipt",
+        "dotmac_integration.execution:record_receipt_outcome",
+        "dotmac_integration.ingress:record_batch",
+        "dotmac_integration.polling:record_poll_batch",
+        "dotmac_integration.local:apply_waiting",
+        "dotmac_integration.messages:apply_reports",
+        "dotmac_integration.operations:replay_receipt",
+        "dotmac_integration.failed:send_again",
+        "dotmac_integration.retention:redact_receipt",
+        "dotmac_integration.retention:purge_expired_replay_evidence",
+    ),
+    sees=table_words.STAFF,
+)
+
+table_words.say(
+    TenantPollingCheckpoint,
+    read=("integration.connections.read",),
+    written_by=(
+        "dotmac_integration.polling:ensure_polling_checkpoint",
+        "dotmac_integration.execution:advance_checkpoint",
+        "dotmac_integration.poll_schedule:record_poll_failure",
+        "dotmac_integration.poll_schedule:_pause_if_needed",
+        "dotmac_integration.poll_schedule:resume_flow",
+        "dotmac_integration.poll_schedule:record_poll_success",
+        "dotmac_integration.tasks:poll",
+        "dotmac_integration.tasks:_next_time",
+        "dotmac_integration.connections:ready_lists",
+        "dotmac_integration.connections:_ready_report_list",
+        "dotmac_integration.copying:read_again",
+    ),
+    sees=table_words.STAFF,
+)
+
+# Shown as numbers only: what a subscription left untold, and what a connection
+# that is off still has waiting.
+table_words.say(
+    TenantRecordSend,
+    read=("integration.record_subscription.read", "integration.connections.read"),
+    written_by=(
+        "dotmac_integration.record_telling:_note",
+        "dotmac_integration.record_telling:_collect",
+        "dotmac_integration.record_telling:_send",
+        "dotmac_integration.record_telling:_ended",
+        "dotmac_integration.record_telling:tell_waiting",
+        "dotmac_integration.record_telling:address_changed",
+        "dotmac_integration.definitions:_confirm_address",
+        "dotmac_integration.outstanding:dont_send_all",
+        "dotmac_integration.restored:_restored_records",
+    ),
+    sees=table_words.STAFF,
+    goes=(
+        "once it has ended: after the days failures outside are kept, a scheduled "
+        "one once no run can meet it; never while its message may still be sent "
+        "again"
+    ),
+)
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        TenantAppliedRecord,
+        "installation_id",
+        reference(
+            "Connection",
+            why="The connection the applied record came by.",
+        ),
+    ),
+    (
+        TenantBroughtContent,
+        "installation_id",
+        reference(
+            "Connection",
+            why="The connection that brought the export in.",
+        ),
+    ),
+    (
+        TenantInboxReceipt,
+        "destination_revision_id",
+        reference(
+            "Destination",
+            why="The version of the destination the received message was for.",
+        ),
+    ),
+    (
+        TenantOutsideFault,
+        "installation_id",
+        reference(
+            "Connection",
+            why="The connection on which it keeps going wrong.",
+        ),
+    ),
+    (
+        TenantOutsideFault,
+        "retry_id",
+        reference(
+            "What may be retried",
+            why=(
+                "The send or list that may safely be tried again; empty when none "
+                "may."
+            ),
+        ),
+    ),
+    (
+        TenantRecordSend,
+        "record_id",
+        reference(
+            "Record",
+            why="The record that is told of; its subscription says of which kind.",
+        ),
+    ),
+    (
+        TenantRecordSend,
+        "delivery_id",
+        reference(
+            "Message",
+            why="The message it was handed over in; empty until then.",
+        ),
+    ),
+    (
+        TenantRecordSubscription,
+        "connection_id",
+        reference(
+            "Connection",
+            why="The connection that is told about the records.",
+        ),
+    ),
+    (
+        TenantSourceMark,
+        "seen_connection",
+        reference(
+            "Seen on",
+            why="The connection on which a newer restore mark was last seen.",
+        ),
+    ),
+    (
+        TenantSourceMark,
+        "confirmed_by",
+        reference(
+            "Confirmed by",
+            why="Who confirmed the restore mark.",
+        ),
+    ),
+    (
+        TenantSourceMark,
+        "compared_by",
+        reference(
+            "Compared by",
+            why="Who compared what was restored and said it is ready.",
+        ),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

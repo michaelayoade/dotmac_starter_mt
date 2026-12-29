@@ -1,0 +1,49 @@
+schema_version = 1
+package = "dotmac-connector-webchat"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+source_mode_note = "Sub has a website chat with one allowed address (docs/inventories/webchat-connector-sources.md). This package ports none of its code: it is a list of websites on the integrator's connections page."
+
+owner = "Which websites may show the company's chat window, as the settings of one connection."
+
+contract = "Implement dotmac-integration REQUEST SPI >=1.6,<2.0 for connector key webchat, capability messaging.visitor.v1. Hold up to twenty website origins, none meaning none, call nothing outside and hold no secret, table or message."
+
+source_repositories = ["dotmac_starter_mt", "dotmac_erp", "dotmac_sub"]
+source_revisions = [
+  "dotmac_erp:74fa788ae562905e4c8a1fcd46616585e4bf7694",
+  "dotmac_sub:c7707880232c9298ef89c24a1aea66d35bd3a1e6",
+]
+source_paths = [
+  "dotmac_sub@c7707880232c9298ef89c24a1aea66d35bd3a1e6:app/api/chat_widget.py",
+  "dotmac_sub@c7707880232c9298ef89c24a1aea66d35bd3a1e6:app/services/team_inbox_widget.py",
+]
+preserved_tests = [
+  "dotmac_starter_mt:tests/unit/test_web_chat.py",
+]
+
+contract_consumers = []
+candidate_consumers = ["dotmac_sub"]
+
+inventory_evidence = [
+  "docs/inventories/webchat-connector-sources.md",
+]
+
+first_cutover = "Sub's websites are entered on a connection and its own widget routes stop, when Sub takes the inbox module."
+shadow_and_drift = "The connector decides only which website is answered; compared by entering Sub's one address and reading the refusals."
+local_copy_retirement = "Sub retires fiber_chat_allowed_origin and its widget routes in the change that moves the websites."
+next_action = "Architect review; release stays disabled."
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "no_writer"
+retirement_required = false
+revision = "74fa788ae562905e4c8a1fcd46616585e4bf7694"
+evidence_paths = []
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "legacy_writer"
+retirement_required = true
+revision = "c7707880232c9298ef89c24a1aea66d35bd3a1e6"
+evidence_paths = ["app/api/chat_widget.py", "app/services/team_inbox_widget.py"]

@@ -37,6 +37,7 @@ from typing import Final
 from uuid import UUID
 
 from dotmac_kernel.fingerprints import fingerprint_of
+from dotmac_kernel.money import DEFAULT_ROUNDING
 
 __all__ = [
     "ADMISSIBILITY_RULES_SCHEMA",
@@ -703,7 +704,9 @@ def _fmt(value: Decimal, like: object = None) -> str:
     if isinstance(like, str):
         exponent = Decimal(like).as_tuple().exponent
         if isinstance(exponent, int) and exponent < 0:
-            value = value.quantize(Decimal(1).scaleb(exponent))
+            value = value.quantize(
+                Decimal(1).scaleb(exponent), rounding=DEFAULT_ROUNDING
+            )
     return format(value, "f")
 
 

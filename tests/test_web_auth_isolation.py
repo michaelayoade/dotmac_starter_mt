@@ -18,7 +18,7 @@ in mind: the rejection this module exists to prove is asserted on a SAFE
 `GET`, which `require_csrf` returns from before validating anything — so a
 302-to-login there can only be the authentication seam failing closed, and
 never a CSRF verdict wearing its costume. The logout canary additionally
-asserts its POST came back 302 (logout's always-succeeds contract) for the
+asserts its POST came back 303 (logout's always-succeeds contract) for the
 same reason: a 403 would mean the request never reached the tenant-scoped
 lookup it is supposed to be testing.
 
@@ -46,7 +46,7 @@ def test_web_login_cookie_from_tenant_a_rejected_on_tenant_b_host(
 
     provision_owner(admin_session, tenant_a, "web-canary@tenant-a.example.com")
 
-    # `web_login` asserts the 302 and its `/admin` landing internally.
+    # `web_login` asserts the 303 and its `/admin` landing internally.
     web_login(a, "web-canary@tenant-a.example.com")
     token = a.cookies["access_token"]
 
@@ -91,7 +91,8 @@ def test_web_logout_only_revokes_the_calling_tenants_session(
     # the issuing request), so a token minted before the replayed
     # `access_token` was present would not verify on the POST that carries
     # it, and the POST would 403 before ever reaching
-    # `auth_service.web_logout` — making the assertion below pass for the
+    # `dotmac_staff_workspace.signin.service.sign_out` — making the assertion
+    # below pass for the
     # wrong reason (blocked by CSRF, not "tenant-scoped lookup found
     # nothing under tenant B").
     b.cookies.set("access_token", token)
@@ -101,10 +102,10 @@ def test_web_logout_only_revokes_the_calling_tenants_session(
         headers={CSRF_HEADER: csrf_b},
         follow_redirects=False,
     )
-    # Logout's contract is "always succeeds" (`app.features.auth.web`), so a
-    # 302 here is the positive proof that the proof-carrying request really
+    # Logout's contract is "always succeeds" (`dotmac_staff_workspace.signin.web`), so a
+    # 303 here is the positive proof that the proof-carrying request really
     # did reach the handler and the tenant-scoped lookup ran.
-    assert logout.status_code == 302, logout.text
+    assert logout.status_code == 303, logout.text
 
     # Tenant A's session must still be valid — tenant B's logout call
     # (tenant-scoped lookup finds nothing under tenant B) must not have

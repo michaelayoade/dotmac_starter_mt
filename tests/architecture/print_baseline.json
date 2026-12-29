@@ -1,0 +1,10 @@
+{
+  "packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/cli.py": 157,
+  "packages/dotmac-deployment-foundation/src/dotmac_deployment_foundation/providers/compose_host.py": 1,
+  "packages/dotmac-durable-timers/src/dotmac_durable_timers/run.py": 2,
+  "packages/dotmac-kernel/scripts/verify_static_artifact.py": 3,
+  "packages/dotmac-kernel/src/dotmac_kernel/app_keys.py": 2,
+  "packages/dotmac-kernel/src/dotmac_kernel/messaging/relay_process.py": 3,
+  "packages/dotmac-template-studio/src/dotmac_template_studio/deploycheck.py": 2,
+  "packages/dotmac-ui/src/dotmac_ui/build.py": 3
+}

@@ -1,0 +1,93 @@
+{# csrf_field(token)
+   text_field(name, label, value="", error=none, required=false, kind="text", autocomplete=none)
+   textarea_field(name, label, value="", error=none, required=false, rows=4)
+   select_field(name, label, options, value="", error=none, required=false, blank_label=none)  options: (value, label) pairs
+   checkbox_field(name, label, checked=false, value="true", error=none)
+   lookup_field(name, label, text, options, value="", error=none, required=false)  one field: the typed text posts as name_text, the chosen id as name; options: (id, label) pairs offered as suggestions. Put class="dmui-form" on the form for the spacing.
+   file_field(name, label, id=none, accept="", required=false, disabled=false, hint=none, error=none)  a native file box; id defaults to f-name. The form needs enctype="multipart/form-data".
+   file_attributes(...) is the attributes of a file input, shared with image_field (settings_parts.html): not a field by itself.
+   form_actions(submit_label, cancel_href=none, cancel_label="Cancel", secondary_submit=none)  secondary_submit: mapping {name, value, label, tone}; drawn BEFORE the primary but placed after it in the document, so Enter in a field still presses the primary
+   live=true keeps the place of a field's message, so an answer given while typing can fill it with
+   field_message(name, text, swap=true).
+   shown_when(fields) with a {% call %} body: shown only while every named box is ticked ("include_year") and every named
+   choice has its value ("starts=date"); form-parts.js does it, and without script the body shows.
+   disclosure(label, note="", open=false, kind="") with a {% call %} body: a closed part that opens on its label; note says
+   what is set inside. Works without script.
+   A field with an error is marked invalid and the error is tied to the control; the typed value is kept. #}
+{% macro field_message(name, text=none, swap=false) -%}
+<p class="dmui-field__error" id="f-{{ name }}-error" role="alert"{% if swap %} hx-swap-oob="true"{% endif %}>{{ text or "" }}</p>
+{%- endmacro %}
+{% macro shown_when(fields) -%}
+<div class="dmui-shown-when" data-shown-when="{{ fields | join(' ') }}">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+{%- endmacro %}
+{% macro disclosure(label, note="", open=false, kind="") -%}
+<details class="dmui-disclosure{% if kind %} dmui-disclosure--{{ kind }}{% endif %}"{% if open %} open{% endif %}>
+<summary class="dmui-disclosure__title">{{ label }}{% if note %} <span class="dmui-disclosure__note">{{ note }}</span>{% endif %}</summary>
+<div class="dmui-disclosure__body">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+</details>
+{%- endmacro %}
+{% macro csrf_field(token) -%}
+<input type="hidden" name="csrf_token" value="{{ token }}">
+{%- endmacro %}
+{% macro text_field(name, label, value="", error=none, required=false, kind="text", autocomplete=none, placeholder=none, live=false) -%}
+{%- set field_type = "datetime-local" if kind == "datetime" else kind if kind in ("text", "email", "tel", "password", "search", "number", "date", "url") else "text" -%}
+<div class="dmui-field">
+<label class="dmui-field__label" for="f-{{ name }}">{{ label }}</label>
+<input class="dmui-field__control" id="f-{{ name }}" name="{{ name }}" type="{{ field_type }}" value="{{ value if value is not none else '' }}"{% if required %} required{% endif %}{% if autocomplete %} autocomplete="{{ autocomplete }}"{% endif %}{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if error %} aria-invalid="true"{% endif %}{% if error or live %} aria-describedby="f-{{ name }}-error"{% endif %}>
+{%- if live %}{{ field_message(name, error) }}{% elif error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro textarea_field(name, label, value="", error=none, required=false, rows=4, placeholder=none, live=false) -%}
+<div class="dmui-field">
+<label class="dmui-field__label" for="f-{{ name }}">{{ label }}</label>
+<textarea class="dmui-field__control" id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}{% if required %} required{% endif %}{% if error %} aria-invalid="true"{% endif %}{% if error or live %} aria-describedby="f-{{ name }}-error"{% endif %}>{{ value if value is not none else '' }}</textarea>
+{%- if live %}{{ field_message(name, error) }}{% elif error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro select_field(name, label, options, value="", error=none, required=false, blank_label=none, live=false) -%}
+<div class="dmui-field">
+<label class="dmui-field__label" for="f-{{ name }}">{{ label }}</label>
+<select class="dmui-field__control" id="f-{{ name }}" name="{{ name }}"{% if required %} required{% endif %}{% if error %} aria-invalid="true"{% endif %}{% if error or live %} aria-describedby="f-{{ name }}-error"{% endif %}>
+{%- if blank_label is not none %}<option value="">{{ blank_label }}</option>{% endif %}
+{%- for option_value, option_label in options %}
+<option value="{{ option_value }}"{% if option_value == value %} selected{% endif %}>{{ option_label }}</option>
+{%- endfor %}
+</select>
+{%- if live %}{{ field_message(name, error) }}{% elif error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro checkbox_field(name, label, checked=false, value="true", error=none, live=false) -%}
+<div class="dmui-field dmui-field--check">
+<label class="dmui-field__check" for="f-{{ name }}"><input class="dmui-field__box" id="f-{{ name }}" name="{{ name }}" type="checkbox" value="{{ value }}"{% if checked %} checked{% endif %}{% if error %} aria-invalid="true"{% endif %}{% if error or live %} aria-describedby="f-{{ name }}-error"{% endif %}><span>{{ label }}</span></label>
+{%- if live %}{{ field_message(name, error) }}{% elif error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro lookup_field(name, label, text, options, value="", error=none, required=false) -%}
+<div class="dmui-field">
+<label class="dmui-field__label" for="f-{{ name }}">{{ label }}</label>
+<input class="dmui-field__control" id="f-{{ name }}" name="{{ name }}_text" type="text" value="{{ text if text is not none else '' }}" list="f-{{ name }}-list" autocomplete="off"{% if required %} required{% endif %}{% if error %} aria-invalid="true" aria-describedby="f-{{ name }}-error"{% endif %}>
+<datalist id="f-{{ name }}-list">{% for option_value, option_label in options %}<option value="{{ option_label }}"></option>{% endfor %}</datalist>
+<input type="hidden" name="{{ name }}" value="{{ value if value is not none else '' }}">
+{%- if error %}<p class="dmui-field__error" id="f-{{ name }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro file_attributes(name, id, accept="", required=false, disabled=false, described_by="", invalid=false) -%}
+id="{{ id }}" name="{{ name }}" type="file"{% if accept %} accept="{{ accept }}"{% endif %}{% if required %} required{% endif %}{% if disabled %} disabled{% endif %}{% if described_by %} aria-describedby="{{ described_by }}"{% endif %}{% if invalid %} aria-invalid="true"{% endif %}
+{%- endmacro %}
+{% macro file_field(name, label, id=none, accept="", required=false, disabled=false, hint=none, error=none) -%}
+{%- set field_id = id or "f-" ~ name -%}
+{%- set described_by = ([field_id ~ "-hint"] if hint else []) + ([field_id ~ "-error"] if error else []) -%}
+<div class="dmui-field">
+<label class="dmui-field__label" for="{{ field_id }}">{{ label }}</label>
+<input class="dmui-field__control" {{ file_attributes(name, field_id, accept, required, disabled, described_by | join(" "), error) }}>
+{%- if hint %}<div class="dmui-field-notes"><span class="dmui-field-notes__hint" id="{{ field_id }}-hint">{{ hint }}</span></div>{% endif %}
+{%- if error %}<p class="dmui-field__error" id="{{ field_id }}-error">{{ error }}</p>{% endif %}
+</div>
+{%- endmacro %}
+{% macro form_actions(submit_label, cancel_href=none, cancel_label="Cancel", secondary_submit=none, sticky=false) -%}
+<div class="dmui-form-actions{% if sticky %} dmui-form-actions--sticky{% endif %}">
+<button type="submit" class="dmui-button dmui-button--primary">{{ submit_label }}</button>
+{%- if secondary_submit %}<button type="submit" class="dmui-button dmui-action dmui-action--{{ secondary_submit.tone if (secondary_submit.tone is defined and secondary_submit.tone in ('neutral', 'positive', 'info', 'warning', 'negative')) else 'neutral' }} dmui-form-actions__secondary" name="{{ secondary_submit.name }}" value="{{ secondary_submit.value }}" formnovalidate>{{ secondary_submit.label }}</button>{% endif %}
+{%- if cancel_href %}<a class="dmui-button" href="{{ cancel_href }}">{{ cancel_label }}</a>{% endif %}
+</div>
+{%- endmacro %}

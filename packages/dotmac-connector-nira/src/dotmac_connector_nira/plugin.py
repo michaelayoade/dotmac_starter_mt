@@ -128,6 +128,10 @@ class NiraConnector:
         {ConnectorMode.DELIVERY, ConnectorMode.POLL}
     )
 
+    def validate_asks(self, config: Mapping[str, object]) -> bool:
+        """The check below logs in and out at the registry: that is the test."""
+        return True
+
     def handler_for(self, capability_id: str) -> CapabilityHandler:
         self.manifest.require_declares(capability_id)
         return NiraDeliveryHandler(capability_id)

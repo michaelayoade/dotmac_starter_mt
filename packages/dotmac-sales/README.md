@@ -7,8 +7,9 @@ discount history, Quote lifecycle and exactly-once acceptance.
 Acceptance publishes `sales.accepted-quote.v1` with an
 `AcceptedQuoteHandoffV1`. The handoff contains a stable subject reference, exact
 lines and totals, and a canonical snapshot digest. It never contains or creates
-a subscriber, SalesOrder, project, work order, invoice or service. The consuming
-product owns every consequence beyond that boundary.
+a subscriber, project, work order, invoice or service. Acceptance also makes the
+module's own sales order and, through Customers, the customer; the consuming
+product owns every consequence beyond that.
 
 Services mutate and flush a caller-owned session. Acceptance reuses the kernel
 idempotency ledger and default transactional outbox adapter. Source authority

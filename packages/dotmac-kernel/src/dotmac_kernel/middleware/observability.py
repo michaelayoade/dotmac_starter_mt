@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from uuid import uuid4
 
@@ -14,10 +15,46 @@ from dotmac_kernel.request_evidence import (
     UNSET_EVIDENCE,
     RequestEvidence,
     current_evidence,
+    valid_request_id,
 )
 
 logger = logging.getLogger("app.requests")
 _EVIDENCE_SNAPSHOT_KEY = "_dotmac_observed_request_evidence"
+#: The server's own request lines, for a process that leaves them on.
+_ACCESS_LOGGERS = ("uvicorn.access", "gunicorn.access")
+#: What follows one of these prefixes is a credential.
+_secret_paths: dict[str, re.Pattern[str]] = {}
+
+
+def hide_path_below(prefix: str) -> None:
+    """Never log what follows ``prefix`` in an address: it holds a key.
+
+    Holds for this module's request line and for the access log of uvicorn and
+    gunicorn, whoever set that up. Safe to repeat.
+    """
+    prefix = prefix.rstrip("/")
+    # The query too: a provider's question carries its token there.
+    _secret_paths[prefix] = re.compile(re.escape(prefix) + r"/[^\s\"']+")
+    for name in _ACCESS_LOGGERS:
+        logging.getLogger(name).addFilter(_mask_access_line)
+
+
+def _shown_path(text: str) -> str:
+    for prefix, secret in _secret_paths.items():
+        text = secret.sub(f"{prefix}/[hidden]", text)
+    return text
+
+
+def _mask_access_line(record: logging.LogRecord) -> bool:
+    def masked(value: object) -> object:
+        return _shown_path(value) if isinstance(value, str) else value
+
+    record.msg = masked(record.msg)
+    if isinstance(record.args, tuple):
+        record.args = tuple(masked(value) for value in record.args)
+    elif isinstance(record.args, dict):  # gunicorn's named parts
+        record.args = {key: masked(value) for key, value in record.args.items()}
+    return True
 
 
 class _RequestEvidenceSnapshotMiddleware:
@@ -76,10 +113,12 @@ async def _observe(
         fields: dict[str, object] = {
             "request_id": request_id,
             "method": request.method,
-            "path": request.url.path,
+            "path": _shown_path(request.url.path),
             "status_code": status_code,
             "duration_ms": duration_ms,
             "tenant_id": str(tenant.id) if tenant is not None else None,
+            # The route template, for a formatter that must not log raw paths.
+            "route": getattr(scope.get("route"), "path", None),
         }
         if evidence is not None:
             observed = scope.get("state", {}).pop(_EVIDENCE_SNAPSHOT_KEY, evidence)
@@ -134,7 +173,7 @@ class ObservabilityMiddleware:
             await self.app(scope, receive, send)
             return
         request = Request(scope, receive)
-        inbound_request_id = request.headers.get("x-request-id")
+        inbound_request_id = valid_request_id(request.headers.get("x-request-id"))
         request_id = (
             inbound_request_id
             if self.trust_inbound_request_id and inbound_request_id
@@ -148,4 +187,8 @@ class ObservabilityMiddleware:
             request_id_var.reset(token)
 
 
-__all__ = ["ObservabilityMiddleware", "RequestEvidenceObserverMiddleware"]
+__all__ = [
+    "ObservabilityMiddleware",
+    "RequestEvidenceObserverMiddleware",
+    "hide_path_below",
+]

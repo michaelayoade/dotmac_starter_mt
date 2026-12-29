@@ -548,3 +548,39 @@ def test_database_count_column_is_integral_not_float(
         assert CountValue(1).value == 1
     finally:
         engine.dispose()
+
+
+def test_two_records_of_one_account_at_once_both_stand(
+    migrated_media_database: tuple[str, str],
+) -> None:
+    """Each rewrites the account's standing rows: the lock makes the second read
+    what the first wrote, so neither is wiped out."""
+    admin_url, _ = migrated_media_database
+    tenant_id, _ = _seed_tenants(admin_url)
+    engine = create_engine(admin_url)
+    with Session(engine) as session:
+        _declare_base(session, tenant_id)
+        session.commit()
+    ready = threading.Barrier(2)
+
+    def one(identity: str) -> None:
+        with Session(engine) as session:
+            ready.wait(timeout=30)
+            _record_one(session, tenant_id, identity)
+            session.commit()
+
+    try:
+        for turn in range(5):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                list(pool.map(one, (f"left-{turn}", f"right-{turn}")))
+        with engine.connect() as connection:
+            standing = connection.execute(
+                text(
+                    "SELECT count(*) FROM mod_mediaobs.current_entities "
+                    "WHERE tenant_id = :tenant"
+                ),
+                {"tenant": tenant_id},
+            ).scalar_one()
+        assert standing == 10
+    finally:
+        engine.dispose()

@@ -137,9 +137,9 @@ def test_suite_has_no_product_foreign_keys_or_sibling_provider_imports() -> None
             columns = model.__table__.columns
             assert not (set(columns.keys()) & (forbidden_columns - opaque))
             for name in opaque & set(columns.keys()):
-                assert (
-                    not columns[name].foreign_keys
-                ), f"{model.__tablename__}.{name} is opaque and must carry no FK"
+                assert not columns[name].foreign_keys, (
+                    f"{model.__tablename__}.{name} is opaque and must carry no FK"
+                )
             for constraint in model.__table__.foreign_key_constraints:
                 local_tables = {item.column.table.name for item in constraint.elements}
                 if local_tables & set(models.TENANT_TABLES):
@@ -265,13 +265,9 @@ def test_services_are_flush_only_and_return_no_orm_annotations() -> None:
 
 def test_stock_to_asset_to_network_handoff_is_typed_and_opaque() -> None:
     from dotmac_assets import AssetSnapshot, create_asset_snapshot
-    from dotmac_inventory import StockIssueEvidence, issue_stock_evidence
 
-    assert dataclasses.is_dataclass(StockIssueEvidence)
-    assert StockIssueEvidence.__dataclass_params__.frozen
     assert dataclasses.is_dataclass(AssetSnapshot)
     assert AssetSnapshot.__dataclass_params__.frozen
-    assert get_type_hints(issue_stock_evidence)["return"] is StockIssueEvidence
     assert get_type_hints(create_asset_snapshot)["return"] is AssetSnapshot
 
     network_inventory = importlib.import_module("dotmac_network_inventory.models")

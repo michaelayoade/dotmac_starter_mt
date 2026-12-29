@@ -9,11 +9,15 @@ from typing import Final
 
 class Status(StrEnum):
     DRAFT = "draft"
+    #: The customer was asked to choose a time.
+    OFFERED = "offered"
     SCHEDULED = "scheduled"
     DISPATCHED = "dispatched"
     IN_PROGRESS = "in_progress"
     PAUSED = "paused"
     COMPLETED = "completed"
+    #: Staff approved the finished visit: its material is booked.
+    APPROVED = "approved"
     CANCELED = "canceled"
 
     @property
@@ -22,7 +26,7 @@ class Status(StrEnum):
 
 
 TERMINAL_STATUSES: Final[frozenset[Status]] = frozenset(
-    {Status.COMPLETED, Status.CANCELED}
+    {Status.COMPLETED, Status.APPROVED, Status.CANCELED}
 )
 
 
