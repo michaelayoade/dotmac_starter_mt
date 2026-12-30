@@ -21,19 +21,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import pytest
-from dotmac_kernel import deps
+from dotmac_kernel import credential_lifecycle, deps
 from dotmac_kernel.exceptions import UnauthorizedError
 from dotmac_kernel.external_identity import (
     finalize_external_login,
     resolve_external_identity,
 )
 from dotmac_kernel.models import Party, Tenant
+from dotmac_staff_workspace.signin import service
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
 
-from app.features.auth import service as auth_service
-from app.features.auth.schemas import LoginRequest
 from tests.conftest import DEFAULT_TEST_PASSWORD, client_for, provision_owner
 from tests.test_admin_portal_e2e import web_login
 
@@ -106,21 +105,19 @@ def test_correct_password_for_an_inactive_party_is_the_same_refusal_as_a_wrong_o
     provision_owner(admin_session, tenant_a, EMAIL)
     _set_active(admin_session, tenant_a, False)
     calls: list[str] = []
-    real = auth_service.verify_password
+    real = credential_lifecycle.verify_password
 
     def counting(password: str, stored: str) -> bool:
         calls.append(stored)
         return real(password, stored)
 
-    monkeypatch.setattr(auth_service, "verify_password", counting)
+    monkeypatch.setattr(credential_lifecycle, "verify_password", counting)
 
     def attempt(password: str) -> tuple[str, int]:
         calls.clear()
         with _app_user_session(tenant_a.id) as db:
             with pytest.raises(UnauthorizedError) as refused:
-                auth_service.login(
-                    db, tenant_a, LoginRequest(email=EMAIL, password=password)
-                )
+                service.api_sign_in(db, tenant_a, EMAIL, password)
         return str(refused.value), len(calls)
 
     inactive_correct = attempt(DEFAULT_TEST_PASSWORD)
@@ -136,11 +133,7 @@ def attempt_unknown(tenant, *, attempt_calls: list[str]) -> tuple[str, int]:
     attempt_calls.clear()
     with _app_user_session(tenant.id) as db:
         with pytest.raises(UnauthorizedError) as refused:
-            auth_service.login(
-                db,
-                tenant,
-                LoginRequest(email="nobody@tenant-a.example.com", password="x" * 12),
-            )
+            service.api_sign_in(db, tenant, "nobody@tenant-a.example.com", "x" * 12)
     return str(refused.value), len(attempt_calls)
 
 
@@ -182,11 +175,7 @@ def test_login_racing_a_deactivation_issues_no_session(
                 db.execute(text("SET LOCAL statement_timeout = '20s'"))
                 ready.set()
                 try:
-                    auth_service.login(
-                        db,
-                        tenant_a,
-                        LoginRequest(email=EMAIL, password=DEFAULT_TEST_PASSWORD),
-                    )
+                    service.api_sign_in(db, tenant_a, EMAIL, DEFAULT_TEST_PASSWORD)
                     result["outcome"] = "issued"
                     db.commit()
                 except UnauthorizedError:
@@ -243,7 +232,7 @@ def test_authorize_party_is_false_for_an_inactive_party_holding_a_grant(
             tenant = db.get(Tenant, tenant_a.id)
             assert party is not None and tenant is not None
             return deps.authorize_party(
-                db, tenant=tenant, party=party, code="rbac.audit.read"
+                db, tenant=tenant, party=party, code="audit_history.read"
             )
 
     # The app is imported by `app_client`, which installs the declarations.

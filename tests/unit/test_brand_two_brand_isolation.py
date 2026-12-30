@@ -209,10 +209,16 @@ class TestOneArtifactTwoBrandsStayIsolated:
                 scope_type="tenant",
                 profile_code="operator",
                 fields=ProfileFields(display_name="Operator", **_DOTMAC),
+                saved_by="tester",
             ),
         )
         activate_tenant_profile(
-            db, command_id=_cmd(), tenant_id=_TENANT, profile_id=tenant_profile
+            db,
+            command_id=_cmd(),
+            tenant_id=_TENANT,
+            profile_id=tenant_profile,
+            saved_by="tester",
+            expected_version=1,
         )
 
         oem = resolve_by_host(db, "oem.example")

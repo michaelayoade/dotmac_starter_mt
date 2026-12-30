@@ -1,0 +1,14 @@
+{#
+  Staff sign-in page. The card and its styles are the shared `login_card` of
+  dotmac-ui, served with the published stylesheet (versioned by its digest).
+  Plain native form: the hidden `csrf_token` carries the signed proof, so no
+  script is needed.
+#}
+{% extends "staff_auth/_document.html" %}
+{% from "dotmac_ui/components/login_card.html" import login_card %}
+{% block title %}Sign in · {{ brand.name if brand and brand.name else "Staff" }}{% endblock %}
+{% block content %}
+{{ login_card(brand.name if brand and brand.name else "Staff", surface.login_path, csrf_token, next_url, error, brand=brand if brand and brand.logo_url else none) }}
+<p><a href="{{ surface.login_path }}?forgot=1">Forgot password</a></p>
+{% for code, name in providers %}<p><a href="{{ surface.login_path }}?provider={{ code | urlencode }}">Sign in with {{ name }}</a></p>{% endfor %}
+{% endblock %}

@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-import uuid
-from datetime import UTC, datetime, timedelta
-
+import pytest
 from dotmac_kernel.models import Party, PartyType
 from fastapi.testclient import TestClient
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from tests.conftest import client_for, provision_and_login
+from tests.own_code_stand_in import stand_in
 
 PASSWORD = "correct horse battery staple"
+
+
+@pytest.fixture(autouse=True)
+def _own_code_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are of tenant isolation, not of the person's own code."""
+    stand_in(monkeypatch)
 
 
 def test_cross_tenant_role_assignment_returns_404(
@@ -64,8 +68,10 @@ def test_roles_from_tenant_a_invisible_to_tenant_b(
     )
     assert a_roles.status_code == 200
     # "admin" was created by `provision_owner` when the tenant's owner was
-    # provisioned; "editor" is the one we made via the API.
-    assert {role["slug"] for role in a_roles.json()} == {"admin", "editor"}
+    # provisioned, "agent" and "supervisor" from the assembly's ticketing role
+    # grants; "editor" is the one we made via the API.
+    built_in = {"admin", "agent", "supervisor"}
+    assert {role["slug"] for role in a_roles.json()} == built_in | {"editor"}
 
     b = client_for(TestClient(app_client.app), tenant_b.slug)
     b_token = provision_and_login(
@@ -76,7 +82,7 @@ def test_roles_from_tenant_a_invisible_to_tenant_b(
     )
     assert b_roles.status_code == 200
     b_slugs = {role["slug"] for role in b_roles.json()}
-    assert b_slugs == {"admin"}
+    assert b_slugs == built_in
     assert "editor" not in b_slugs
 
 
@@ -90,81 +96,21 @@ def test_audit_events_from_tenant_a_invisible_to_tenant_b(
     a_token = provision_and_login(
         admin_session, tenant_a, a, "audit-a@tenant-a.example.com"
     )
-    _create_role(a, a_token, "audited-role")
+    role_id = _create_role(a, a_token, "audited-role")["id"]
 
-    a_events = a.get(
-        "/rbac/audit-events", headers={"Authorization": f"Bearer {a_token}"}
-    )
-    assert a_events.status_code == 200
-    assert [event["action"] for event in a_events.json()] == [
-        "access_admin.role.create"
-    ]
+    a.cookies.set("access_token", a_token)
+    seen = a.get("/admin/history")
+    assert seen.status_code == 200, seen.text
+    assert role_id in seen.text
 
     b = client_for(TestClient(app_client.app), tenant_b.slug)
     b_token = provision_and_login(
         admin_session, tenant_b, b, "audit-b@tenant-b.example.org"
     )
-    b_events = b.get(
-        "/rbac/audit-events", headers={"Authorization": f"Bearer {b_token}"}
-    )
-    assert b_events.status_code == 200
-    assert b_events.json() == []
-
-
-def test_audit_events_are_bounded_by_tenant_retention_days_setting(
-    app_client: TestClient,
-    tenant_a,
-    admin_session: Session,
-) -> None:
-    """`audit/retention_days` (Task 5) — the setting's only consumer:
-    `app.features.rbac.service.list_audit_events` drops events older than the
-    tenant's effective retention window. Set retention to 1 day via the real
-    settings API, insert an event backdated 2 days via `admin_session`
-    (RLS-bypassing — the API has no way to backdate `created_at`), then
-    confirm the listing excludes it while keeping a recent one.
-    """
-    a = client_for(app_client, tenant_a.slug)
-    a_token = provision_and_login(
-        admin_session, tenant_a, a, "retention-a@tenant-a.example.com"
-    )
-    _create_role(a, a_token, "recent-role")  # writes a recent audit event
-
-    set_retention = a.put(
-        "/settings/audit/retention_days",
-        headers={"Authorization": f"Bearer {a_token}"},
-        json={"value": 1, "reason": "integration test"},
-    )
-    assert set_retention.status_code == 200, set_retention.text
-    assert set_retention.json()["setting"]["value"] == 1
-
-    old_event_id = uuid.uuid4()
-    admin_session.execute(
-        text(
-            "INSERT INTO audit_events "
-            "(id, tenant_id, action, entity_type, details, created_at) "
-            "VALUES (:id, :tenant_id, 'old.event', 'test', '{}'::jsonb, :created_at)"
-        ),
-        {
-            "id": str(old_event_id),
-            "tenant_id": str(tenant_a.id),
-            "created_at": datetime.now(UTC) - timedelta(days=2),
-        },
-    )
-    admin_session.commit()
-
-    try:
-        events = a.get(
-            "/rbac/audit-events", headers={"Authorization": f"Bearer {a_token}"}
-        )
-        assert events.status_code == 200, events.text
-        actions = [event["action"] for event in events.json()]
-        assert "old.event" not in actions
-        assert "access_admin.role.create" in actions
-    finally:
-        admin_session.execute(
-            text("DELETE FROM audit_events WHERE id = :id"), {"id": str(old_event_id)}
-        )
-        admin_session.commit()
+    b.cookies.set("access_token", b_token)
+    other = b.get("/admin/history")
+    assert other.status_code == 200, other.text
+    assert role_id not in other.text
 
 
 def _create_role(client: TestClient, token: str, slug: str) -> dict[str, object]:

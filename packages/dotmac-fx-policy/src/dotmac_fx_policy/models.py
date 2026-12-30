@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
+from dotmac_kernel import table_words
+from dotmac_kernel.models import Base, Party, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -24,7 +26,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 SCHEMA = module_schema("fx_policy")
 
@@ -37,6 +39,8 @@ class FXRateType(Base, TimestampMixin):
         schema_table_args(SCHEMA),
     )
     id: Mapped[UUID] = uuid_pk()
+    #: Retired from this day; empty while in use.
+    retired_on: Mapped[date | None] = mapped_column(Date(), nullable=True)
     tenant_id: Mapped[UUID] = mapped_column(
         Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
     )
@@ -44,6 +48,10 @@ class FXRateType(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=False)
+    #: removed with the type by the ORM, so that each removal is in the history
+    selection_policies: Mapped[list[FXSelectionPolicy]] = relationship(
+        cascade="all, delete"
+    )
 
 
 class FXRateSource(Base, TimestampMixin):
@@ -148,6 +156,11 @@ class FXRateObservation(Base, TimestampMixin):
             "base_currency <> quote_currency",
             name="ck_fx_rate_observations_distinct_pair",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "recorded_by_id"],
+            [Party.__table__.c.tenant_id, Party.__table__.c.id],
+            name="fk_fx_rate_observations_recorded_by",
+        ),
         Index(
             "ix_fx_rate_observations_tenant_lookup",
             "tenant_id",
@@ -174,6 +187,8 @@ class FXRateObservation(Base, TimestampMixin):
         DateTime(timezone=True), nullable=False
     )
     source_event_reference: Mapped[str] = mapped_column(String(180), nullable=False)
+    #: Who entered it by hand or import; empty for a fetched one.
+    recorded_by_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
 
 
 class FXRateDetermination(Base, TimestampMixin):
@@ -253,6 +268,15 @@ _TABLES: dict[str, sa.Table] = {
 def metadata_table(name: str) -> sa.Table:
     return _TABLES[name]
 
+
+# who reads and writes it (stage 12.6)
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    FXRateDetermination,
+    written_by=("dotmac_fx_policy.service:determine_rate",),
+    shown=False,
+)
 
 __all__ = [
     "SCHEMA",

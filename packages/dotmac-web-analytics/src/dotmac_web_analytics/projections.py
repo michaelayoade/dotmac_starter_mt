@@ -190,7 +190,7 @@ def _session_rows(
                 tenant_id=command.tenant_id,
                 generation_id=UUID(int=0),
                 property_id=command.property_id,
-                session_key=key,
+                session_digest=key,
                 visitor_digest=visitor_digest,
                 rule_code=command.session_rule.code,
                 rule_version=command.session_rule.version,
@@ -205,11 +205,11 @@ def _session_rows(
                 generation_id=UUID(int=0),
                 property_id=command.property_id,
                 observation_id=observation.id,
-                session_key=key,
+                session_digest=key,
             )
             for observation in group
         )
-    sessions.sort(key=lambda row: (row.started_at, row.session_key))
+    sessions.sort(key=lambda row: (row.started_at, row.session_digest))
     links.sort(key=lambda row: str(row.observation_id))
     return sessions, links
 
@@ -286,7 +286,7 @@ def _projection_document(
         ],
         [
             (
-                row.session_key,
+                row.session_digest,
                 row.visitor_digest,
                 row.rule_code,
                 row.rule_version,
@@ -294,7 +294,7 @@ def _projection_document(
                 _instant(row.ended_at),
                 row.event_count,
             )
-            for row in sorted(sessions, key=lambda item: item.session_key)
+            for row in sorted(sessions, key=lambda item: item.session_digest)
         ],
         [
             (
@@ -532,13 +532,13 @@ def read_sessions(
             SessionProjectionRow.property_id == property_id,
             SessionProjectionRow.generation_id == prop.active_generation_id,
         )
-        .order_by(SessionProjectionRow.started_at, SessionProjectionRow.session_key)
+        .order_by(SessionProjectionRow.started_at, SessionProjectionRow.session_digest)
     )
     return tuple(
         SessionProjection(
             row.tenant_id,
             row.property_id,
-            row.session_key,
+            row.session_digest,
             row.visitor_digest,
             row.rule_code,
             row.rule_version,

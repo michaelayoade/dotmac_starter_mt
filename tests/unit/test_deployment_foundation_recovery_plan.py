@@ -807,6 +807,9 @@ SCRIPT_CANONICALIZING_MODULES: dict[str, int] = {
     # The ReleaseAuthority.v1 canonical digest document; owned by
     # release_authority.py, stored nowhere but as the ledger's digest.
     "release_authority.py": 1,
+    # scripts/test_impact.py (test tools owner) sorts keys in memory to compare
+    # two versions of a data file; it writes no record and owns no store.
+    "test_impact.py": 1,
     # Two release_module.py-owned workflow artifacts, neither a Foundation
     # store record: verify-wheel emits SmokeDependencyWheels.v1, and
     # _qualify_candidate_impl emits CandidateQualification.v1 for the checked

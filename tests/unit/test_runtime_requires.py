@@ -13,7 +13,11 @@ import pytest
 from dotmac_kernel.api_documentation import api_documentation_policy
 from dotmac_kernel.app_factory import create_app
 from dotmac_kernel.assembly import ProductAssemblySpec
-from dotmac_kernel.modules import ModuleManifest, ModuleRegistryError
+from dotmac_kernel.modules import (
+    ModuleManifest,
+    ModuleRegistry,
+    ModuleRegistryError,
+)
 from dotmac_kernel.prerequisites import (
     IDENTITY_ADMIN_V1,
     TENANT_AUDIT_LOG_V1,
@@ -85,8 +89,9 @@ def test_a_stateless_module_still_cannot_require_a_migration_effect() -> None:
 
 
 def test_runtime_requires_names_a_registered_effect_once() -> None:
+    unknown = ModuleManifest(code="x", version="1.0.0", runtime_requires=("nope.v1",))
     with pytest.raises(UnknownPrerequisiteError):
-        ModuleManifest(code="x", version="1.0.0", runtime_requires=("nope.v1",))
+        ModuleRegistry([unknown])
     with pytest.raises(DuplicatePrerequisiteError, match="declared twice"):
         ModuleManifest(code="x", version="1.0.0", runtime_requires=(NAME, NAME))
 

@@ -19,12 +19,12 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
-def request_catalogue(request: Request) -> JobCatalogue:
-    """The enabled tenant-plane jobs of the running app, built once per app."""
-    cached = getattr(request.app.state, "durable_timers_catalogue", None)
-    if cached is not None:
-        if isinstance(cached, JobCatalogue):
-            return cached
+def _catalogue(request: Request, plane: ModulePlane) -> JobCatalogue:
+    """The enabled jobs of one plane of the running app, built once per app."""
+    name = f"durable_timers_catalogue_{plane.value}"
+    cached = getattr(request.app.state, name, None)
+    if isinstance(cached, JobCatalogue):
+        return cached
     registry = request.app.state.module_registry
     disabled = {e.code for e in request.app.state.module_inventory if not e.enabled}
     catalogue = JobCatalogue(
@@ -32,10 +32,20 @@ def request_catalogue(request: Request) -> JobCatalogue:
         for code, spec in registry.jobs(
             disabled, module_planes=installed_module_plane_selections() or None
         )
-        if spec.plane == ModulePlane.TENANT
+        if spec.plane == plane
     )
-    request.app.state.durable_timers_catalogue = catalogue
+    setattr(request.app.state, name, catalogue)
     return catalogue
 
 
-__all__ = ["request_catalogue", "utc_now"]
+def request_catalogue(request: Request) -> JobCatalogue:
+    """The organisation jobs."""
+    return _catalogue(request, ModulePlane.TENANT)
+
+
+def request_platform_catalogue(request: Request) -> JobCatalogue:
+    """The platform's own jobs."""
+    return _catalogue(request, ModulePlane.PLATFORM)
+
+
+__all__ = ["request_catalogue", "request_platform_catalogue", "utc_now"]

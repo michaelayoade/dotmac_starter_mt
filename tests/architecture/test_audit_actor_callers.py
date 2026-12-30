@@ -160,14 +160,44 @@ def test_every_shipped_audit_writer_names_the_canonical_actor() -> None:
     # that names the authenticated Party as both party and id.
     # The relay transport's unknown-outcome record (K-8) adds one literal-`system`
     # caller (the relay, not a person, decided).
-    # dotmac-access-admin adds two literal-`user` callers: the service's
+    # dotmac-staff-workspace adds two literal-`user` callers: the service's
     # `_audit` helper and the credential-provisioned port, each naming the
     # authenticated Party as both party and id. Removing the old rbac role and
     # grant writers (two API, two web) takes four away: 31 + 2 - 4.
     # The durable-timers job runner adds three: the staff API and staff page
     # command audits (`user`, party id) and the dead-letter hook (`system`).
     # Merged: 28 (settings moved out) + 3 (job runner) + 2 - 4 = 29.
-    assert len(calls) == 29, "the ratchet must change when the caller set changes"
+    # The stage-1 staff screens add four: customers and ticketing each write one
+    # literal-`user` event naming the signed-in person as party and id, and
+    # staff-auth writes two, a literal-`user` one for a signed-in or signed-out
+    # person and a literal-`service` one (anonymous actor) for a failed attempt:
+    # 29 + 1 + 1 + 2 = 33.
+    # dotmac-approvals adds two literal-`user` callers, the `_audit` helpers of
+    # its processes and delegations: 33 + 2 = 35.
+    # Authority limits add one more literal-`user` caller, their `_audit`: 36.
+    # Moves since, none changing the count: the access-admin (2) and staff-auth
+    # (2) writers into dotmac-staff-workspace, the job runner's dead-letter
+    # writer from dispatch.py to job_runs.py, and ticketing's writer into the
+    # reference recorder under its tests.
+    # New since 36, each naming a literal kind: files _audit_retained (1); the
+    # kernel's audit-record test (1); records recycle bin set_removal_limit,
+    # set_type_setting and _audit (3); reporting exports _audit, figures _audit
+    # and forget_removed_owners (3); template-studio notice save_rule and
+    # set_preferences (2); staff-workspace bulk run and list export (2): 48.
+    # The bin's _audit, save_rule and the ticketing recorder write one call per
+    # kind of actor instead of choosing the kind at run time: 51.
+    # The job page's schedule commands add one literal-`user` caller: 52.
+    # The numbering page's record of a format or next-number change adds one
+    # literal-`user` caller through the kernel's writer, naming the signed-in
+    # Party as both party and id: 53.
+    # The job page's two callers are one now, shared by its staff and operator
+    # surfaces: 52.
+    # File layouts add one literal-`user` caller,
+    # dotmac_reporting/layouts.py::_audit, naming the signed-in person, and an
+    # integration operation writes one call per kind of actor: 55.
+    # A person leaving deletes no saved report any more, so
+    # forget_removed_owners writes no entry: 54.
+    assert len(calls) == 54, "the ratchet must change when the caller set changes"
 
     problems = [
         f"{path.relative_to(PROJECT_ROOT)}:{call.lineno}: {problem}"

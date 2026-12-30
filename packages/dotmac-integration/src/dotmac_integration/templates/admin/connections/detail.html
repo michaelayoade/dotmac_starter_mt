@@ -1,0 +1,185 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, field_message, form_actions %}
+{% from "dotmac_ui/components/settings_parts.html" import switch_field %}
+{% from "dotmac_ui/components/figures.html" import section_card %}
+{% from "integration/admin/connections/_fields.html" import connection_fields %}
+{% block admin_content %}
+{% call page_frame(connection.name, back_href=surface_url('list'), back_label="Connections", badges=badges) %}
+{% call section_card("Connection", "connection") %}
+<form class="dmui-form" method="post" action="{{ surface_url('save', connection_id=connection.id) }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="version" value="{{ version }}">
+{% if errors.get("") %}{{ field_message("form", errors.get("")) }}{% endif %}
+<fieldset{% if not may_change %} disabled{% endif %}>
+{{ connection_fields(fields, secrets if may_change else (), has_range, values, errors, range_label, range_note) }}
+{% if secrets and (connection.environment == "test" or needed|selectattr("holds", "equalto", "account")|list) %}
+{{ switch_field("same_account", "Same account, new key", on=false) }}
+{% endif %}
+</fieldset>
+{% if may_change %}{% if staff_use %}{{ text_field("own_code", "Staff sign in here: your authenticator code", required=true, autocomplete="one-time-code") }}{% endif %}{{ form_actions("Save") }}{% endif %}
+</form>
+{% if may_change and live %}
+<form method="post" action="{{ surface_url('test', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">Test connection</button></form>
+{% if connection.state == "enabled" %}
+<form method="post" action="{{ surface_url('pause', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}{% if staff_use %}{{ text_field("own_code", "Staff sign in here: your authenticator code", required=true, autocomplete="one-time-code") }}{% endif %}<button type="submit" class="dmui-button">Pause</button></form>
+{% elif waiting[0] %}
+<p>{% for ability, number in waiting[0] %}{{ status_badge(number ~ " " ~ ability, "warning") }} {% endfor %}{{ status_badge("since " ~ waiting[1].strftime("%Y-%m-%d %H:%M UTC"), "neutral") }}</p>
+<form method="post" action="{{ surface_url('test', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="activate" value="on"><input type="hidden" name="waiting" value="send">{% if staff_use %}{{ text_field("own_code", "Staff sign in here: your authenticator code", required=true, autocomplete="one-time-code") }}{% endif %}<button type="submit" class="dmui-button">Turn on and send them</button></form>
+<form class="dmui-form" method="post" action="{{ surface_url('test', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="activate" value="on"><input type="hidden" name="waiting" value="drop">
+{% if staff_use %}{{ text_field("own_code", "Staff sign in here: your authenticator code", required=true, autocomplete="one-time-code") }}{% endif %}{{ text_field("reason", "Reason for not sending", value="", error=errors.get("reason")) }}
+<button type="submit" class="dmui-button">Turn on without them</button></form>
+{% else %}
+<form method="post" action="{{ surface_url('test', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="activate" value="on">{% if staff_use %}{{ text_field("own_code", "Staff sign in here: your authenticator code", required=true, autocomplete="one-time-code") }}{% endif %}<button type="submit" class="dmui-button">Test and turn on</button></form>
+{% endif %}
+{% endif %}
+{% endcall %}
+{% if sends %}
+{% call section_card("Sends", "sends") %}
+<p>{% for channel in sends.channels %}{{ status_badge(channel, "info") }} {% endfor %}</p>
+<form class="dmui-form" method="post" action="{{ surface_url('save_sends', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}
+<input type="hidden" name="seen" value="{{ sends.seen }}">
+<fieldset{% if not may_change %} disabled{% endif %}>
+{{ text_field("kinds", "Kinds of message", value=sends.kinds) }}
+{{ switch_field("rest", "All other kinds", on=sends.rest) }}
+</fieldset>
+{% if may_change %}{{ form_actions("Save") }}{% endif %}
+</form>
+{% endcall %}
+{% endif %}
+{% if templates %}
+{% call section_card("Templates", "templates") %}
+{% if may_change %}
+<form method="post" action="{{ surface_url('read_templates', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">Get templates</button></form>
+{% endif %}
+{% if templates.rows %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_templates', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}
+<input type="hidden" name="seen" value="{{ templates.seen }}">
+<fieldset{% if not may_change %} disabled{% endif %}>
+{% for row in templates.rows %}
+<label class="dmui-field" for="template_{{ row.kind }}">{{ row.label }}
+<select id="template_{{ row.kind }}" name="template_{{ row.kind }}">
+{% for value, label in row.options %}<option value="{{ value }}"{% if value == row.value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+</select></label>
+{% endfor %}
+</fieldset>
+{% if may_change %}{{ form_actions("Save") }}{% endif %}
+</form>
+{% endif %}
+{% endcall %}
+{% endif %}
+{% if answers %}
+{% call section_card("Provides", "answers") %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_answers', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}
+<input type="hidden" name="seen" value="{{ answers_seen }}">
+<fieldset{% if not may_change %} disabled{% endif %}>
+{% for capability, on in answers %}{{ switch_field("answers_" ~ capability, capability, on=on) }}{% endfor %}
+</fieldset>
+{% if may_change %}{{ form_actions("Save") }}{% endif %}
+</form>
+{% endcall %}
+{% endif %}
+{% if receiving %}
+{% call section_card("Callback address", "callbacks") %}
+{% if callback_address %}{{ text_field("callback_address", "Address", value=callback_address) }}{% endif %}
+{% for binding, has_address in receiving %}
+<p>{{ binding.capability_id }} {{ status_badge("Address set" if has_address else "No address", "positive" if has_address else "neutral") }}</p>
+{% if may_change %}
+<form method="post" action="{{ surface_url('callback_address', connection_id=connection.id, binding_id=binding.id) }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">{{ "Replace address" if has_address else "Create address" }}</button></form>
+{% endif %}
+{% endfor %}
+{% endcall %}
+{% endif %}
+{% if needed or (may_change and live) %}
+{% call section_card("Still needs this connection", "needed") %}
+{% for use in needed %}<p>{{ status_badge(use.count ~ " " ~ use.words, "warning") }}</p>{% else %}<p>{{ status_badge("Nothing", "neutral") }}</p>{% endfor %}
+{% if errors.get("retire") %}{{ field_message("retire", errors.get("retire")) }}{% endif %}
+{% if may_change and live and not needed %}
+<form class="dmui-form" method="post" action="{{ surface_url('retire', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}
+{{ switch_field("for_good", "Retire for good", on=false) }}
+{% if staff_use %}{{ text_field("own_code", "Staff sign in here: your authenticator code", required=true, autocomplete="one-time-code") }}{% endif %}
+<button type="submit" class="dmui-button">Retire</button></form>
+{% endif %}
+{% endcall %}
+{% endif %}
+{% if takeovers %}
+{% call section_card("Links from another connection", "links") %}
+{% if errors.get("links") %}{{ field_message("links", errors.get("links")) }}{% endif %}
+{% for item in takeovers %}
+<p>{{ item.old_name }} {{ item.kind }}
+{{ status_badge(item.preview.new|length ~ " to take over", "info") }}
+{% if item.preview.conflicts %}{{ status_badge(item.preview.conflicts|length ~ " conflicts", "negative") }}{% endif %}</p>
+{% if may_change and not item.preview.conflicts %}
+<form class="dmui-form" method="post" action="{{ surface_url('take_over', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}
+<input type="hidden" name="old_id" value="{{ item.old_id }}">
+<input type="hidden" name="kind" value="{{ item.kind }}">
+{{ switch_field("same_app", "Same installation of the other app", on=false) }}
+{% if staff_use %}{{ text_field("own_code", "Staff sign in here: your authenticator code", required=true, autocomplete="one-time-code") }}{% endif %}
+<button type="submit" class="dmui-button">Take over the links</button></form>
+{% endif %}
+{% endfor %}
+{% endcall %}
+{% endif %}
+{% if failed %}
+{% call section_card("Failed messages", "failed") %}
+{% if errors.get("") %}{{ field_message("failed", errors.get("")) }}{% endif %}
+{% for item in failed %}
+<p>{{ item.when.strftime("%Y-%m-%d %H:%M UTC") }} {{ item.name or item.capability_id }}
+{{ status_badge("Received" if item.kind == "received" else "Sent" if item.kind == "sent" else "Not sent", "info") }}
+{% set paused_in = item.code == "received_while_paused" %}
+{{ status_badge("Waiting" if item.kind == "held" or paused_in else "May have arrived" if item.unknown else "Tried again" if item.again else "Failed", "warning" if item.unknown or item.kind == "held" or paused_in or item.again else "negative") }}
+{% if item.code %}{{ status_badge(item.code.replace("_", " "), "neutral") }}{% endif %}
+{{ item.why }}</p>
+{% if may_change and item.kind != "held" %}
+<form class="dmui-form" method="post" action="{{ surface_url('send_again', connection_id=connection.id, kind=item.kind, row_id=item.id) }}">{{ csrf_field(csrf_token) }}
+{% if item.unknown %}{{ switch_field("may_arrive_twice_" ~ item.id, "It may arrive twice", on=false) }}{% endif %}
+<button type="submit" class="dmui-button">{{ "Send again" if item.kind == "sent" else "Apply" if paused_in else "Try again" }}</button></form>
+{% endif %}
+{% endfor %}
+{% set held = failed | selectattr("kind", "equalto", "held") | list %}
+{% if may_close and held %}
+<form class="dmui-form" method="post" action="{{ surface_url('dont_send', connection_id=connection.id) }}">{{ csrf_field(csrf_token) }}
+{% for item in held %}{{ switch_field("held_" ~ item.id, item.when.strftime("%Y-%m-%d %H:%M UTC") ~ " " ~ item.capability_id, on=false) }}{% endfor %}
+{{ text_field("reason", "Reason", value="", error=errors.get("reason"), required=true) }}
+<button type="submit" class="dmui-button">Don't send</button></form>
+{% endif %}
+{% endcall %}
+{% endif %}
+{% for row in flow_rows %}
+{% call section_card(row.flow.label.default, "flow-" ~ row.flow.code) %}
+<p>{{ status_badge("From " ~ row.source, "info") }}
+{% for badge in row.state %}{{ status_badge(badge.label, badge.tone) }} {% endfor %}</p>
+{% if row.second %}{{ status_badge("Waits: two connections from " ~ row.source ~ " read this list", "negative") }}{% endif %}
+{% if row.confirm %}{{ status_badge(row.source ~ " was restored or is another one: everything from it waits", "negative") }}
+{% if row.confirm == "elsewhere" %}{{ status_badge("Another connection brings another mark: switch it off, or confirm it there", "negative") }}{% endif %}
+{% if may_change and row.confirm == "confirm" %}<form method="post" action="{{ surface_url('confirm_source', connection_id=connection.id, code=row.flow.code) }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="seen" value="{{ row.seen }}"><button type="submit" class="dmui-button">Confirm it is right</button></form>{% endif %}{% endif %}
+{% if row.comparison %}{{ status_badge(row.comparison.label, row.comparison.tone) }}{% endif %}
+{% if row.compare %}{{ status_badge(row.source ~ " was restored: not yet compared", "warning") }}
+{% if may_change %}<form method="post" action="{{ surface_url('compare_ready', connection_id=connection.id, code=row.flow.code) }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="seen" value="{{ row.compare }}"><button type="submit" class="dmui-button">Compared and ready</button></form>{% endif %}{% endif %}
+{% if may_change and live %}
+<form method="post" action="{{ surface_url('compare', connection_id=connection.id, code=row.flow.code) }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">Compare</button></form>
+<form method="post" action="{{ surface_url('read_again', connection_id=connection.id, code=row.flow.code) }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">Read all again</button></form>
+{% endif %}
+{% if row.paused and may_change %}
+<form method="post" action="{{ surface_url('resume', connection_id=connection.id, code=row.flow.code) }}">{{ csrf_field(csrf_token) }}<button type="submit" class="dmui-button">Resume</button></form>
+{% endif %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_flow', connection_id=connection.id, code=row.flow.code) }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="{{ row.flow.code }}__version" value="{{ row.version }}">
+{% if row.errors.get("") %}{{ field_message(row.flow.code ~ "-form", row.errors.get("")) }}{% endif %}
+<fieldset{% if not may_change %} disabled{% endif %}>
+{% for name, spec in row.settings.items() %}
+{% if name == "enabled" %}
+{{ switch_field(row.flow.code ~ "__enabled", spec.label, on=row["values"][name]) }}
+{% else %}
+{{ text_field(row.flow.code ~ "__" ~ name, spec.label, value=row["values"][name], error=row.errors.get(name), kind="number", required=true) }}
+{% endif %}
+{% endfor %}
+</fieldset>
+{% if may_change %}{{ form_actions("Save") }}{% endif %}
+</form>
+{% endcall %}
+{% endfor %}
+{% endcall %}
+{% endblock %}

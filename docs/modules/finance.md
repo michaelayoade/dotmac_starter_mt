@@ -40,13 +40,6 @@
 - **Keep in mind:** Eligibility is separate from actually paying or posting the reimbursement.
 - **Details:** [Package guide](../../packages/dotmac-expenses/README.md) · [Source and contract](../../packages/dotmac-expenses/EXTRACTION.toml).
 
-## Fixed-asset finance (`dotmac-finance`)
-
-- **What it does:** Manages asset financial books, depreciation, impairment and accounting consequences.
-- **Use it when:** Accounting for the financial value of fixed assets.
-- **Keep in mind:** Physical asset custody belongs to Assets.
-- **Details:** [Package guide](../../packages/dotmac-finance/README.md) · [Source and contract](../../packages/dotmac-finance/EXTRACTION.toml).
-
 ## Exchange-rate policy (`dotmac-fx-policy`)
 
 - **What it does:** Stores exchange-rate observations and records which rate a policy selected.

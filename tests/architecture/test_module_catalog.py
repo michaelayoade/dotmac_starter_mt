@@ -150,3 +150,30 @@ def test_catalog_reads_the_connector_release_lane() -> None:
     connector = records["dotmac-connector-whatsapp"]
     assert connector.release_policy == "connector allowlist"
     assert connector.persistence_plane == "n/a"
+
+
+def test_the_declaration_is_followed_within_its_package(tmp_path: Path) -> None:
+    """An imported ``module``, and one given again from itself."""
+    sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+    import module_catalog
+
+    package = tmp_path / "src" / "dotmac_x"
+    package.mkdir(parents=True)
+    (package / "pages.py").write_text(
+        "DECLARED = dict(short_code='x')\n"
+        "module = module_manifest(**DECLARED, tables=('a',))\n"
+        "module = replace(module, tables=('b',))\n"
+        "module = module_manifest(**{**{f.name: 1 for f in fields(module)}})\n"
+    )
+    manifest = package / "manifest.py"
+    manifest.write_text("from dotmac_x.pages import module\n")
+
+    assert module_catalog._persistence_from_manifest(manifest) == (
+        "tenant",
+        ("atomic",),
+        "mod_x",
+    )
+    manifest.write_text(
+        "module = module_manifest(resource(Thing), short_code='x')\n"
+    )
+    assert module_catalog._persistence_from_manifest(manifest)[0] == "tenant"

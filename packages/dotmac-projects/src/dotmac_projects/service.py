@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from uuid import UUID
 
+from dotmac_kernel.audit import write_audit_event
+from dotmac_kernel.audit_record import acting, record_type
+from dotmac_kernel.messaging.outbox import enqueue_event
 from sqlalchemy import delete, literal, select, tuple_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from dotmac_projects.contracts import (
     COMMENT_ERASE_PERMISSION,
+    VISIT_ASKED_EVENT,
     ActorPermissionReader,
     CommentCreate,
     CommentPage,
@@ -29,7 +33,14 @@ from dotmac_projects.contracts import (
     TemplateDependency,
     TemplateTask,
 )
+from dotmac_projects.finishing import (
+    NOT_WAITING,
+    finished_project,
+    say_installed,
+    unfinished,
+)
 from dotmac_projects.lifecycle import (
+    CHANGED_MEANWHILE,
     ProjectLifecycleError,
     RelationshipConflict,
     StaleState,
@@ -48,6 +59,11 @@ from dotmac_projects.models import (
     ProjectTemplateTask,
     ProjectTemplateTaskDependency,
 )
+from dotmac_projects.steps import document_missing, who_does
+
+
+class DocumentMissing(ProjectLifecycleError):
+    """The task collects a document and holds none."""
 
 
 class ProjectNotFound(LookupError):
@@ -66,6 +82,9 @@ class CommentAlreadyWithdrawn(ProjectLifecycleError):
     """Another withdrawal (or erasure) won; the record names that actor."""
 
 
+_OVER = (TaskStatus.DONE.value, TaskStatus.CANCELED.value)
+
+
 def _clean(value: str, label: str) -> str:
     cleaned = value.strip()
     if not cleaned:
@@ -78,6 +97,8 @@ def _project(db: Session, tenant_id: UUID, project_id: UUID) -> Project:
         select(Project)
         .where(Project.tenant_id == tenant_id, Project.id == project_id)
         .with_for_update()
+        # read again once held: the session may have read it before
+        .execution_options(populate_existing=True)
     )
     if row is None or not row.is_active:
         raise ProjectNotFound("active project not found")
@@ -86,24 +107,27 @@ def _project(db: Session, tenant_id: UUID, project_id: UUID) -> Project:
 
 def _task_scope(
     db: Session, tenant_id: UUID, task_id: UUID
-) -> tuple[Project, ProjectTask]:
-    project_id = db.scalar(
+) -> tuple[Project | None, ProjectTask]:
+    found = db.execute(
         select(ProjectTask.project_id).where(
             ProjectTask.tenant_id == tenant_id, ProjectTask.id == task_id
         )
-    )
-    if project_id is None:
+    ).first()
+    if found is None:
         raise ProjectNotFound("active project task not found")
-    project = _project(db, tenant_id, project_id)
+    project = None if found[0] is None else _project(db, tenant_id, found[0])
     task = db.scalar(
         select(ProjectTask)
         .where(ProjectTask.tenant_id == tenant_id, ProjectTask.id == task_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if task is None or not task.is_active:
         raise ProjectNotFound("active project task not found")
-    if task.project_id != project.id:
-        raise RelationshipConflict("task project changed while acquiring locks")
+    if task.project_id != (None if project is None else project.id):
+        raise RelationshipConflict(
+            "task project changed while acquiring locks", said=CHANGED_MEANWHILE
+        )
     return project, task
 
 
@@ -123,6 +147,27 @@ def create_project(db: Session, *, tenant_id: UUID, command: ProjectCreate) -> P
     db.add(row)
     db.flush()
     return row
+
+
+def cancel_rest(db: Session, project: Project) -> None:
+    """A list taken back: the project and what is left on it are cancelled by
+    their own actions; what was done stays done."""
+    # imported here: the manifest stands on this package
+    from dotmac_projects.manifest import module
+
+    with acting(db, module, ProjectTask, "cancel", cause="list_taken_back"):
+        for task in db.scalars(
+            select(ProjectTask)
+            .where(
+                ProjectTask.tenant_id == project.tenant_id,
+                ProjectTask.project_id == project.id,
+                ProjectTask.status.not_in(_OVER),
+            )
+            .with_for_update()
+        ):
+            task.status = TaskStatus.CANCELED.value
+    with acting(db, module, Project, "cancel", cause="list_taken_back"):
+        project.status, project.is_active = ProjectStatus.CANCELED.value, False
 
 
 def transition_project_status(
@@ -155,7 +200,10 @@ def _validate_parent(
     current_id: UUID | None = parent_task_id
     while current_id is not None:
         if current_id == task_id:
-            raise RelationshipConflict("parent relationship would create a cycle")
+            raise RelationshipConflict(
+                "parent relationship would create a cycle",
+                said="A task can't stand under itself.",
+            )
         if current_id in visited:
             raise RelationshipConflict("existing parent relationship contains a cycle")
         visited.add(current_id)
@@ -170,13 +218,25 @@ def _validate_parent(
         if parent is None or not parent.is_active:
             raise ProjectNotFound("active parent task not found")
         if parent.project_id != project_id:
-            raise RelationshipConflict("parent task must belong to the same project")
+            raise RelationshipConflict(
+                "parent task must belong to the same project",
+                said="Choose a parent task of the same project.",
+            )
         current_id = parent.parent_task_id
 
 
 def create_task(db: Session, *, tenant_id: UUID, command: TaskCreate) -> ProjectTask:
-    project = _project(db, tenant_id, command.project_id)
+    project = (
+        None
+        if command.project_id is None
+        else _project(db, tenant_id, command.project_id)
+    )
     if command.parent_task_id is not None:
+        if project is None:
+            raise RelationshipConflict(
+                "a task of its own has no parent task",
+                said="A task of its own has no parent task.",
+            )
         _validate_parent(
             db,
             tenant_id=tenant_id,
@@ -188,7 +248,7 @@ def create_task(db: Session, *, tenant_id: UUID, command: TaskCreate) -> Project
         raise ValueError("task effort_hours must be non-negative")
     row = ProjectTask(
         tenant_id=tenant_id,
-        project_id=project.id,
+        project_id=None if project is None else project.id,
         parent_task_id=command.parent_task_id,
         title=_clean(command.title, "task title"),
         description=command.description,
@@ -198,6 +258,9 @@ def create_task(db: Session, *, tenant_id: UUID, command: TaskCreate) -> Project
         starts_at=command.starts_at,
         due_at=command.due_at,
         created_by_id=command.created_by_id,
+        about_kind=command.about[0] if command.about else None,
+        about_id=command.about[1] if command.about else None,
+        assignee_id=command.assignee_id,
         is_active=True,
     )
     db.add(row)
@@ -215,25 +278,31 @@ def transition_task_status(
     occurred_at: datetime,
 ) -> ProjectTask:
     project, task = _task_scope(db, tenant_id, task_id)
-    blockers = db.scalars(
-        select(ProjectTaskDependency.depends_on_task_id)
-        .join(
-            ProjectTask,
-            (
-                (ProjectTask.tenant_id == ProjectTaskDependency.tenant_id)
-                & (ProjectTask.project_id == ProjectTaskDependency.project_id)
-                & (ProjectTask.id == ProjectTaskDependency.depends_on_task_id)
-            ),
-        )
-        .where(
-            ProjectTaskDependency.tenant_id == tenant_id,
-            ProjectTaskDependency.project_id == project.id,
-            ProjectTaskDependency.task_id == task.id,
-            (ProjectTask.is_active.is_(False))
-            | (ProjectTask.status != TaskStatus.DONE.value),
-        )
-        .order_by(ProjectTaskDependency.depends_on_task_id)
-    ).all()
+    if requested is TaskStatus.DONE and (why := document_missing(db, task)):
+        raise DocumentMissing(why, said=why)
+    blockers = (
+        ()
+        if project is None
+        else db.scalars(
+            select(ProjectTaskDependency.depends_on_task_id)
+            .join(
+                ProjectTask,
+                (
+                    (ProjectTask.tenant_id == ProjectTaskDependency.tenant_id)
+                    & (ProjectTask.project_id == ProjectTaskDependency.project_id)
+                    & (ProjectTask.id == ProjectTaskDependency.depends_on_task_id)
+                ),
+            )
+            .where(
+                ProjectTaskDependency.tenant_id == tenant_id,
+                ProjectTaskDependency.project_id == project.id,
+                ProjectTaskDependency.task_id == task.id,
+                (ProjectTask.is_active.is_(False))
+                | (ProjectTask.status != TaskStatus.DONE.value),
+            )
+            .order_by(ProjectTaskDependency.depends_on_task_id)
+        ).all()
+    )
     task.status = transition_task(
         TaskStatus(task.status),
         requested,
@@ -241,8 +310,97 @@ def transition_task_status(
         incomplete_dependency_ids=blockers,
     ).value
     task.completed_at = occurred_at if requested is TaskStatus.DONE else None
+    if requested is TaskStatus.DONE:
+        say_installed(db, task)
     db.flush()
     return task
+
+
+def hand_task(
+    db: Session, *, tenant_id: UUID, task_id: UUID, holder: UUID, to: UUID
+) -> bool:
+    """Give an open task of ``holder`` to somebody else; False when it is not
+    theirs or not open any more."""
+    _project_of, task = _task_scope(db, tenant_id, task_id)
+    if task.assignee_id != holder or task.status in _OVER:
+        return False
+    task.assignee_id = to
+    db.flush()
+    return True
+
+
+def hand_project(
+    db: Session, *, tenant_id: UUID, project_id: UUID, holder: UUID, to: UUID
+) -> bool:
+    project = _project(db, tenant_id, project_id)
+    if project.owner_id != holder:
+        return False
+    project.owner_id = to
+    db.flush()
+    return True
+
+
+def add_task_dependency(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    task_id: UUID,
+    dependency: DependencySpec,
+) -> ProjectTaskDependency:
+    """One more thing a task waits for, checked like a whole new set (same
+    project, no circle). The ones it has stay as they are."""
+    _, task = _task_scope(db, tenant_id, task_id)
+    tasks = db.scalars(
+        select(ProjectTask)
+        .where(
+            ProjectTask.tenant_id == tenant_id,
+            ProjectTask.project_id == task.project_id,
+        )
+        .order_by(ProjectTask.id)
+        .with_for_update()
+    ).all()
+    rows = db.scalars(
+        select(ProjectTaskDependency).where(
+            ProjectTaskDependency.tenant_id == tenant_id,
+            ProjectTaskDependency.project_id == task.project_id,
+        )
+    ).all()
+    edges: dict[UUID, set[UUID]] = {}
+    for row in rows:
+        edges.setdefault(row.task_id, set()).add(row.depends_on_task_id)
+    snapshots = {
+        row.id: TaskSnapshot(
+            id=row.id,
+            project_id=task.project_id,
+            status=TaskStatus(row.status),
+            active=row.is_active,
+        )
+        for row in tasks
+    }
+    held = [
+        DependencySpec(
+            row.depends_on_task_id, DependencyType(row.dependency_type), row.lag_days
+        )
+        for row in rows
+        if row.task_id == task.id
+    ]
+    validate_dependency_replacement(
+        snapshots[task.id],
+        [*held, dependency],
+        tasks=snapshots,
+        existing_edges=edges,
+    )
+    made = ProjectTaskDependency(
+        tenant_id=tenant_id,
+        project_id=task.project_id,
+        task_id=task.id,
+        depends_on_task_id=dependency.depends_on_task_id,
+        dependency_type=dependency.dependency_type.value,
+        lag_days=dependency.lag_days,
+    )
+    db.add(made)
+    db.flush()
+    return made
 
 
 def replace_task_dependencies(
@@ -253,16 +411,17 @@ def replace_task_dependencies(
     expected_status: TaskStatus,
     dependencies: Iterable[DependencySpec],
 ) -> ProjectTask:
-    project, task = _task_scope(db, tenant_id, task_id)
+    _, task = _task_scope(db, tenant_id, task_id)
     if TaskStatus(task.status) is not expected_status:
         raise StaleState(
-            f"task status expected {expected_status.value}, found {task.status}"
+            f"task status expected {expected_status.value}, found {task.status}",
+            said=CHANGED_MEANWHILE,
         )
     tasks = db.scalars(
         select(ProjectTask)
         .where(
             ProjectTask.tenant_id == tenant_id,
-            ProjectTask.project_id == project.id,
+            ProjectTask.project_id == task.project_id,
         )
         .order_by(ProjectTask.id)
         .with_for_update()
@@ -270,7 +429,7 @@ def replace_task_dependencies(
     snapshots = {
         row.id: TaskSnapshot(
             id=row.id,
-            project_id=row.project_id,
+            project_id=task.project_id,
             status=TaskStatus(row.status),
             active=row.is_active,
         )
@@ -279,7 +438,7 @@ def replace_task_dependencies(
     rows = db.scalars(
         select(ProjectTaskDependency).where(
             ProjectTaskDependency.tenant_id == tenant_id,
-            ProjectTaskDependency.project_id == project.id,
+            ProjectTaskDependency.project_id == task.project_id,
         )
     ).all()
     edges: dict[UUID, set[UUID]] = {}
@@ -301,7 +460,7 @@ def replace_task_dependencies(
         db.add(
             ProjectTaskDependency(
                 tenant_id=tenant_id,
-                project_id=project.id,
+                project_id=task.project_id,
                 task_id=task.id,
                 depends_on_task_id=item.depends_on_task_id,
                 dependency_type=item.dependency_type.value,
@@ -319,7 +478,7 @@ def replace_task_assignees(
     task_id: UUID,
     assignee_ids: Iterable[UUID],
 ) -> tuple[UUID, ...]:
-    project, task = _task_scope(db, tenant_id, task_id)
+    _, task = _task_scope(db, tenant_id, task_id)
     reviewed = tuple(dict.fromkeys(assignee_ids))
     db.execute(
         delete(ProjectTaskAssignee).where(
@@ -331,7 +490,7 @@ def replace_task_assignees(
         db.add(
             ProjectTaskAssignee(
                 tenant_id=tenant_id,
-                project_id=project.id,
+                project_id=task.project_id,
                 task_id=task.id,
                 assignee_id=assignee_id,
             )
@@ -367,6 +526,7 @@ def create_template(
             status=task_definition.status.value,
             priority=task_definition.priority.value,
             sort_order=task_definition.sort_order,
+            days=task_definition.days,
             effort_hours=task_definition.effort_hours,
             is_active=True,
         )
@@ -397,7 +557,10 @@ def instantiate_template(
     project_id: UUID,
     template_id: UUID,
     starts_at: datetime | None = None,
+    after: Callable[[datetime, int], datetime] | None = None,
 ) -> tuple[ProjectTask, ...]:
+    """``after(start, days)`` says when a step of so many days is due; without
+    it the days are calendar days."""
     project = _project(db, tenant_id, project_id)
     template = db.scalar(
         select(ProjectTemplate)
@@ -432,6 +595,7 @@ def instantiate_template(
             title=row.title,
             effort_hours=row.effort_hours,
             sort_order=row.sort_order,
+            days=row.days,
             description=row.description,
             status=TaskStatus(row.status),
             priority=Priority(row.priority),
@@ -450,31 +614,67 @@ def instantiate_template(
     schedule_start = starts_at or project.starts_at
     if schedule_start is None:
         raise RelationshipConflict(
-            "template instantiation needs an explicit or project start time"
+            "template instantiation needs an explicit or project start time",
+            said="Give a start date.",
         )
     schedule = {
         row.key: row
-        for row in schedule_template(schedule_start, task_values, dependency_values)
+        for row in schedule_template(
+            schedule_start, task_values, dependency_values, after=after
+        )
     }
     created_by_key: dict[str, ProjectTask] = {}
     for source in template_tasks:
         timing = schedule[source.key]
+        assignee_id, helpers, because = who_does(db, project, source)
         task = ProjectTask(
             tenant_id=tenant_id,
             project_id=project.id,
             template_task_id=source.id,
+            assignee_id=assignee_id,
+            document=source.document,
+            document_optional=source.document_optional,
+            given_because=because,
             title=source.title,
             description=source.description,
             status=source.status,
             priority=source.priority,
             effort_hours=source.effort_hours,
+            starts_service=source.starts_service,
             starts_at=timing.starts_at,
             due_at=timing.due_at,
             is_active=True,
         )
         db.add(task)
         db.flush()
+        db.add_all(
+            ProjectTaskAssignee(
+                tenant_id=tenant_id,
+                project_id=project.id,
+                task_id=task.id,
+                assignee_id=helper,
+            )
+            for helper in helpers
+        )
         created_by_key[source.key] = task
+        if source.opens_visit:
+            # whoever does visits hears it; without them nothing happens
+            enqueue_event(
+                db,
+                tenant_id=tenant_id,
+                event_type=VISIT_ASKED_EVENT,
+                payload={
+                    "project_id": str(project.id),
+                    "task_id": str(task.id),
+                    "title": task.title,
+                    "customer_id": (
+                        str(project.customer_id) if project.customer_id else None
+                    ),
+                    "order_line_id": (
+                        str(project.order_line_id) if project.order_line_id else None
+                    ),
+                },
+            )
     for item in dependency_values:
         db.add(
             ProjectTaskDependency(
@@ -551,7 +751,7 @@ def _share_active_project(db: Session, tenant_id: UUID, project_id: UUID) -> Pro
 
 
 def _share_active_task(
-    db: Session, tenant_id: UUID, project_id: UUID, task_id: UUID
+    db: Session, tenant_id: UUID, project_id: UUID | None, task_id: UUID
 ) -> ProjectTask:
     row = db.scalar(
         select(ProjectTask)
@@ -579,7 +779,10 @@ def add_comment(
     body = _comment_body(command.body)
     if not isinstance(command.is_internal, bool):
         raise TypeError("is_internal must be True or False")
-    _share_active_project(db, tenant_id, command.project_id)
+    if command.project_id is not None:
+        _share_active_project(db, tenant_id, command.project_id)
+    elif command.task_id is None:
+        raise ProjectNotFound("a comment is on a project or a task")
     if command.task_id is not None:
         _share_active_task(db, tenant_id, command.project_id, command.task_id)
     row = ProjectComment(
@@ -658,7 +861,7 @@ def list_comments(
     db: Session,
     *,
     tenant_id: UUID,
-    project_id: UUID,
+    project_id: UUID | None,
     task_id: UUID | None,
     include_internal: bool,
     limit: int = 100,
@@ -709,12 +912,72 @@ def list_comments(
     return CommentPage(items=items, next_after=next_after)
 
 
+#: The presses of the staff list on a step: (from, to).
+_LIST_STEPS: dict[str, tuple[str, str]] = {
+    "done": ("review", "done"),
+    "send_back": ("review", "todo"),
+    "reopen": ("done", "todo"),
+}
+#: The declared step each press of such a list is.
+_LIST_CODES = {"done": "done", "send_back": "send_back", "reopen": "reopen"}
+
+
+def work_list_step(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    task_id: UUID,
+    code: str,
+    reason: str,
+    now: datetime,
+    actor_id: str,
+    check: Callable[[ProjectTask], str | None],
+) -> str | None:
+    """One step of a list worked by who may for that list, not by the task's
+    own right. ``check`` is asked with the step held. Returns why not, or None
+    when it is done; the same refusals and effects as the task's own step."""
+    # imported here: the manifest stands on this package
+    from dotmac_projects.manifest import module
+
+    task: ProjectTask = _task_scope(db, tenant_id, task_id)[1]
+    if refused := check(task):
+        return refused
+    source, target = _LIST_STEPS[code]
+    if task.status != source:
+        return NOT_WAITING
+    if code == "done" and (why := unfinished(db, task)):
+        return why
+    if code == "reopen" and (why := finished_project(db, task)):
+        return why
+    with acting(db, module, ProjectTask, _LIST_CODES[code], cause="staff_list"):
+        task.status = target
+        if code == "send_back":
+            task.sent_back_because = reason[:400]
+        else:
+            task.completed_at = now if code == "done" else None
+    if code == "done":
+        say_installed(db, task)
+    db.flush()
+    write_audit_event(
+        db,
+        tenant_id=tenant_id,
+        actor_type="user",
+        actor_id=actor_id,
+        action=f"projects.task.{code}",
+        entity_type=record_type(ProjectTask.__table__),
+        entity_id=str(task.id),
+        details={"road": "staff_list"} | ({"reason": reason} if reason else {}),
+    )
+    return None
+
+
 __all__ = [
     "CommentAlreadyWithdrawn",
     "CommentNotFound",
     "CommentPermissionDenied",
     "ProjectNotFound",
     "add_comment",
+    "cancel_rest",
     "create_project",
     "create_task",
     "create_template",
@@ -725,4 +988,5 @@ __all__ = [
     "transition_project_status",
     "transition_task_status",
     "withdraw_comment",
+    "work_list_step",
 ]

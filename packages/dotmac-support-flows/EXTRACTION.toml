@@ -1,0 +1,54 @@
+schema_version = 1
+package = "dotmac-support-flows"
+classification = "optional-module"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+owner = "Dotmac support journey"
+
+contract = "The support journey wired once: ticketing, response obligations, operational escalations, surveys and workforce composed in one fixed order inside ticketing's save. It owns no table, schema or migration and is installed only by an application."
+
+source_repositories = ["dotmac_sub", "dotmac_erp", "dotmac_starter_mt"]
+source_revisions = [
+  "dotmac_sub:c7707880232c9298ef89c24a1aea66d35bd3a1e6",
+  "dotmac_erp:74fa788ae562905e4c8a1fcd46616585e4bf7694",
+]
+source_paths = ["dotmac_starter_mt:packages/dotmac-support-flows/src/dotmac_support_flows"]
+
+preserved_tests = [
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_lock_order_pg.py",
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_clocks_pg.py",
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_due_pg.py",
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_facts_pg.py",
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_chosen_pg.py",
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_reads_pg.py",
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_review_fixes_pg.py",
+  "dotmac_starter_mt:packages/dotmac-support-flows/tests/test_structure.py",
+]
+contract_consumers = []
+candidate_consumers = ["dotmac_sub"]
+
+authority_boundary = "The package composes its five owners through their public functions and holds no data or rule values of its own; the application supplies facts, wake, participant and fault ports."
+
+inventory_evidence = ["docs/inventories/support-flows-sources.md", "docs/inventories/ticket-sources.md"]
+
+first_cutover = "Not established. The intended first consumer is Sub's ticket journey."
+
+shadow_and_drift = "Verification is by saved ticket cases and real-record preview on Starter rails, not by a parallel run. No such cases exist for this package yet beyond its own tests."
+
+local_copy_retirement = "Sub's wiring in app/services/support.py (see the inventory) goes when the ticket journey switches. Its full extent is not established."
+
+next_action = "Release after its five owners publish the floors in pyproject.toml; then adopt in Sub by the ticket journey."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "legacy_writer"
+retirement_required = true
+revision = "c7707880232c9298ef89c24a1aea66d35bd3a1e6"
+evidence_paths = ["app/services/support.py"]
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "74fa788ae562905e4c8a1fcd46616585e4bf7694"
+evidence_paths = ["app/services/support/ticket.py"]

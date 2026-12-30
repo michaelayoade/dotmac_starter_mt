@@ -25,6 +25,7 @@ from dotmac_billing.service import (
 )
 from dotmac_kernel.cache import PlatformScope, TenantScope
 from dotmac_kernel.planes import ModulePlane
+from dotmac_kernel.testing.stand_ins import stand_in
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -201,7 +202,11 @@ def test_component_reuse_is_refused_by_the_service_when_no_claim_exists(
         # With the source-claim guard out of the way (as for a row accepted
         # before claims existed), the service's own component check refuses.
         monkeypatch.setattr(
-            service, "_require_historical_source_unclaimed", lambda *a, **k: None
+            service,
+            "_require_historical_source_unclaimed",
+            stand_in(
+                service._require_historical_source_unclaimed, lambda *a, **k: None
+            ),
         )
         with pytest.raises(BillingConflict) as reused:
             accept_withholding_discharge(
@@ -268,7 +273,11 @@ def test_database_caps_each_component_when_the_service_is_bypassed(
 ):
     admin_url, tenant_url, _ = scratch
     scope = _scope(admin_url)
-    monkeypatch.setattr(service, "_require_frozen_withholding", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service,
+        "_require_frozen_withholding",
+        stand_in(service._require_frozen_withholding, lambda *a, **k: None),
+    )
     with billing._session(tenant_url, scope) as session:
         account, invoice_id, evidence = _invoice(session, scope)
         with pytest.raises(DBAPIError, match="leaves its frozen component"):

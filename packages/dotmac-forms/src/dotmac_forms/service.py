@@ -9,7 +9,8 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 from uuid import UUID
 
-from sqlalchemy import func, select
+from dotmac_kernel.exceptions import BadRequestError, ConflictError
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -46,8 +47,16 @@ class FormUnavailable(FormError):
     """The tenant-local form subject is missing or in the wrong state."""
 
 
+class RefusedUnavailable(ConflictError, FormUnavailable):
+    """The form's state doesn't allow it, in words for the person."""
+
+
 class FormValidationError(FormError):
     """A submitted answer violates the published definition."""
+
+
+class Refused(BadRequestError, FormValidationError):
+    """An answer or a form that can't be, in words for the person."""
 
 
 class SubmissionConflict(FormError):
@@ -70,7 +79,7 @@ class ReviewedAnswer:
 def _form(db: Session, tenant_id: UUID, form_id: UUID) -> Form:
     row = db.scalar(select(Form).where(Form.tenant_id == tenant_id, Form.id == form_id))
     if row is None:
-        raise FormUnavailable("form not found")
+        raise FormUnavailable("fault: form not found")
     return row
 
 
@@ -81,14 +90,14 @@ def _version(db: Session, tenant_id: UUID, version_id: UUID) -> FormVersion:
         )
     )
     if row is None:
-        raise FormUnavailable("form version not found")
+        raise FormUnavailable("fault: form version not found")
     return row
 
 
 def _draft(db: Session, tenant_id: UUID, version_id: UUID) -> FormVersion:
     row = _version(db, tenant_id, version_id)
     if row.status != "draft":
-        raise FormUnavailable("only a draft form version may be changed")
+        raise RefusedUnavailable("only a draft form version may be changed")
     return row
 
 
@@ -181,7 +190,7 @@ def add_field(
         )
     )
     if section is None:
-        raise FormUnavailable("form section not found in this version")
+        raise FormUnavailable("fault: form section not found in this version")
     row = FormField(
         tenant_id=tenant_id,
         version_id=version_id,
@@ -213,10 +222,10 @@ def add_option(
         )
     )
     if field is None:
-        raise FormUnavailable("form field not found")
+        raise FormUnavailable("fault: form field not found")
     _draft(db, tenant_id, field.version_id)
     if FieldType(field.field_type) not in CHOICE_TYPES:
-        raise FormValidationError("only a choice field may declare options")
+        raise Refused("only a choice field may declare options")
     row = FormFieldOption(
         tenant_id=tenant_id,
         field_id=field_id,
@@ -228,6 +237,28 @@ def add_option(
     db.add(row)
     db.flush()
     return row
+
+
+def remove_field(db: Session, *, tenant_id: UUID, field_id: UUID) -> None:
+    """Takes a question out of a draft, its choices with it."""
+    field = db.scalar(
+        select(FormField).where(
+            FormField.tenant_id == tenant_id, FormField.id == field_id
+        )
+    )
+    if field is None:
+        raise FormUnavailable("form field not found")
+    _draft(db, tenant_id, field.version_id)
+    for option in db.scalars(
+        select(FormFieldOption).where(
+            FormFieldOption.tenant_id == tenant_id,
+            FormFieldOption.field_id == field_id,
+        )
+    ):
+        db.delete(option)
+    db.flush()
+    db.delete(field)
+    db.flush()
 
 
 def _definition_payload(db: Session, version: FormVersion) -> dict[str, object]:
@@ -309,14 +340,14 @@ def publish_version(
     sections = payload["sections"]
     fields = payload["fields"]
     if not isinstance(sections, list) or not sections:
-        raise FormValidationError("a published form requires a section")
+        raise Refused("a published form requires a section")
     if not isinstance(fields, list) or not fields:
-        raise FormValidationError("a published form requires a field")
+        raise Refused("a published form requires a field")
     for field in fields:
         if not isinstance(field, dict):
-            raise FormValidationError("form field definition is malformed")
+            raise FormValidationError("fault: form field definition is malformed")
         if FieldType(str(field["field_type"])) in CHOICE_TYPES and not field["options"]:
-            raise FormValidationError(f"choice field {field['key']} requires an option")
+            raise Refused(f"choice field {field['key']} requires an option")
     version.content_digest = fingerprint(payload)
     version.published_at = published_at
     version.status = "published"
@@ -335,32 +366,32 @@ def _parse_answer(field: FormField, value: AnswerValue) -> ReviewedAnswer:
             not isinstance(value, str)
             or re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value.strip()) is None
         ):
-            raise FormValidationError(f"{field.key} must be a valid email")
+            raise Refused(f"{field.key} must be a valid email")
         normalized = value.strip().lower()
         return ReviewedAnswer(normalized, normalized)
     if kind is FieldType.URL:
         if not isinstance(value, str):
-            raise FormValidationError(f"{field.key} must be a URL")
+            raise Refused(f"{field.key} must be a URL")
         parsed = urlparse(value.strip())
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise FormValidationError(f"{field.key} must be a valid URL")
+            raise Refused(f"{field.key} must be a valid URL")
         return ReviewedAnswer(value.strip(), value.strip())
     if kind is FieldType.NUMBER:
         try:
             number = Decimal(str(value))
         except (InvalidOperation, ValueError) as exc:
-            raise FormValidationError(f"{field.key} must be a number") from exc
+            raise Refused(f"{field.key} must be a number") from exc
         normalized = format(number, "f")
         return ReviewedAnswer(normalized, normalized)
     if kind is FieldType.DATE:
         if not isinstance(value, str):
-            raise FormValidationError(f"{field.key} must be an ISO date")
+            raise Refused(f"{field.key} must be an ISO date")
         try:
             parsed_date = date.fromisoformat(value)
         except ValueError as exc:
-            raise FormValidationError(f"{field.key} must be an ISO date") from exc
+            raise Refused(f"{field.key} must be an ISO date") from exc
         return ReviewedAnswer(parsed_date.isoformat(), parsed_date.isoformat())
-    raise FormValidationError(f"unsupported parser field type {kind.value}")
+    raise FormValidationError(f"fault: unsupported parser field type {kind.value}")
 
 
 def _value_snapshot(value: AnswerValue) -> tuple[str, bytes, list[bytes]]:
@@ -418,7 +449,7 @@ def _review_answers(
             file_ref.decode("utf-8", "surrogatepass") if file_ref is not None else None
         )
         if tag == "error":
-            raise FormValidationError(decoded)
+            raise Refused(decoded)
         if tag == "parser":
             reviewed.append(_parse_answer(field, value))
         else:
@@ -437,12 +468,35 @@ def _review_answers(
     return reviewed
 
 
+def forget_answers(db: Session, *, tenant_id: UUID, submission_id: UUID) -> None:
+    """For the module that took a hand-in and no longer keeps what was typed:
+    the answers go. That something was sent, and when, stays."""
+    db.execute(
+        delete(FormAnswer).where(
+            FormAnswer.tenant_id == tenant_id,
+            FormAnswer.submission_id == submission_id,
+        )
+    )
+
+
+#: the single tick, where nothing sets connections up: no channel was named
+ONE_TICK = "one_tick"
+
+
+def agreed_to(submission: FormSubmission) -> tuple[str, ...]:
+    """What the visitor agreed to on this hand-in: channel codes, or
+    :data:`ONE_TICK`; empty for nothing."""
+    if submission.submitted_by_ref == "public:agreed":  # how it was kept before
+        return (ONE_TICK,)
+    return tuple(c for c in (submission.agreed_channels or "").split(",") if c)
+
+
 def submit_form(
     db: Session, *, tenant_id: UUID, request: SubmissionRequest
 ) -> SubmissionReceipt:
     version = _version(db, tenant_id, request.form_version_id)
     if version.status != "published" or version.content_digest is None:
-        raise FormUnavailable("only a published form version accepts submissions")
+        raise RefusedUnavailable("only a published form version accepts submissions")
     fields = db.scalars(
         select(FormField)
         .where(
@@ -455,7 +509,7 @@ def submit_form(
     supplied = {answer.field_key: answer for answer in request.answers}
     unknown = sorted(set(supplied) - set(field_by_key))
     if unknown:
-        raise FormValidationError(f"unknown form field: {unknown[0]}")
+        raise FormValidationError(f"fault: unknown form field: {unknown[0]}")
     option_rows = db.scalars(
         select(FormFieldOption)
         .join(
@@ -497,12 +551,15 @@ def submit_form(
         if existing.request_fingerprint != request_fingerprint:
             raise SubmissionConflict("submission key was reused with different content")
         return SubmissionReceipt(existing, replayed=True)
+    if _form(db, tenant_id, version.form_id).retired_on is not None:
+        raise RefusedUnavailable("this form is retired")
     submission = FormSubmission(
         tenant_id=tenant_id,
         submission_key=request.submission_key,
         form_version_id=version.id,
         subject_ref=request.subject_ref,
         submitted_by_ref=request.submitted_by_ref,
+        agreed_channels=",".join(request.agreed_channels),
         request_fingerprint=request_fingerprint,
         status="submitted",
         submitted_at=request.submitted_at,
@@ -556,5 +613,6 @@ __all__ = [
     "create_draft_version",
     "create_form",
     "publish_version",
+    "remove_field",
     "submit_form",
 ]

@@ -24,6 +24,8 @@ from dotmac_network_access.contracts import (
     SessionStarted,
     SessionState,
 )
+from dotmac_network_access.definitions import READ
+from dotmac_network_access.login_search import services_by_login
 from dotmac_network_access.manifest import module
 from dotmac_network_access.migrations import versions_dir
 from dotmac_network_access.models import (
@@ -46,9 +48,11 @@ from dotmac_network_access.service import (
     register_nas_attachment,
 )
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 
 __all__ = [
+    "READ",
+    "services_by_login",
     "__version__",
     "AccessConflict",
     "AccessDriftReport",

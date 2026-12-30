@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -195,7 +196,8 @@ def register_site(
 
 
 def admit_node(db: Session, *, tenant_id: UUID, command: AdmitNode) -> AdmissionResult:
-    _site(db, tenant_id, command.site_id)
+    if _site(db, tenant_id, command.site_id).retired_on is not None:
+        raise NetworkInventoryConflict("a retired site cannot gain devices")
     existing = db.scalar(
         select(Node).where(
             Node.tenant_id == tenant_id,
@@ -353,6 +355,16 @@ def attach_vlan(db: Session, *, tenant_id: UUID, command: AttachVlan) -> UUID:
     )
     if vlan is None:
         raise NetworkInventoryNotFound("VLAN not found")
+    if vlan.retired_on is not None or (
+        command.port_id is not None
+        and db.scalar(
+            select(Port.retired_on).where(
+                Port.tenant_id == tenant_id, Port.id == command.port_id
+            )
+        )
+        is not None
+    ):
+        raise NetworkInventoryConflict("a retired VLAN or port takes no attachment")
     if (
         command.interface_id is not None
         and db.scalar(
@@ -512,6 +524,72 @@ def lookup_vlans(
     if query.site_ref is not None:
         statement = statement.where(Vlan.site_ref == query.site_ref)
     return tuple(_vlan_snapshot(row) for row in db.scalars(statement))
+
+
+def _revise(
+    db: Session,
+    tenant_id: UUID,
+    model: type,
+    record_id: UUID,
+    changes: Mapping[str, object],
+    *,
+    allowed: tuple[str, ...],
+    what: str,
+) -> None:
+    """One record's own wording and placing; identity and state have commands."""
+    if refused := sorted(set(changes) - set(allowed)):
+        raise NetworkInventoryError(f"{what}: {refused} is not changed here")
+    row = db.scalar(
+        select(model)
+        .where(model.tenant_id == tenant_id, model.id == record_id)
+        .with_for_update()
+    )
+    if row is None:
+        raise NetworkInventoryError(f"{what} not found")
+    for name, value in changes.items():
+        setattr(row, name, _clean(value, name) if isinstance(value, str) else value)
+    db.flush()
+    _event(
+        db,
+        tenant_id,
+        f"{what}:{record_id}",
+        f"{what}_changed",
+        {"fields": ",".join(sorted(changes))},
+    )
+    db.flush()
+
+
+def revise_site(
+    db: Session, *, tenant_id: UUID, site_id: UUID, changes: Mapping[str, object]
+) -> None:
+    allowed = ("name", "site_kind", "location_ref", "position")
+    _revise(db, tenant_id, Site, site_id, changes, allowed=allowed, what="site")
+
+
+def revise_node(
+    db: Session, *, tenant_id: UUID, node_id: UUID, changes: Mapping[str, object]
+) -> None:
+    if _node(db, tenant_id, node_id).state == NodeState.ARCHIVED.value:
+        raise NetworkInventoryConflict("an archived node is not changed")
+    if site_id := changes.get("site_id"):
+        _site(db, tenant_id, site_id)  # type: ignore[arg-type]
+    allowed = ("name", "site_id")
+    _revise(db, tenant_id, Node, node_id, changes, allowed=allowed, what="node")
+
+
+def revise_port(
+    db: Session, *, tenant_id: UUID, port_id: UUID, changes: Mapping[str, object]
+) -> None:
+    allowed = ("name", "port_kind")
+    _revise(db, tenant_id, Port, port_id, changes, allowed=allowed, what="port")
+
+
+def revise_vlan(
+    db: Session, *, tenant_id: UUID, vlan_id: UUID, changes: Mapping[str, object]
+) -> None:
+    """The number is never changed in use: a VLAN is defined under a new one."""
+    allowed = ("name", "purpose")
+    _revise(db, tenant_id, Vlan, vlan_id, changes, allowed=allowed, what="vlan")
 
 
 __all__ = [

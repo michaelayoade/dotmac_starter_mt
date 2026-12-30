@@ -309,6 +309,11 @@ class CommunicationDispatch(Base):
     terminal_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: Set when the text holds a one-time link or code: it is erased as soon as
+    #: the message is finished, and the message is not sent after this moment.
+    secret_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     redacted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

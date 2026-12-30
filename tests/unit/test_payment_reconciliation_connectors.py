@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 
 import httpx
 from dotmac_connector_flutterwave.plugin import (
@@ -28,21 +30,27 @@ def test_paystack_adds_poll_without_invalidating_the_published_manifest() -> Non
             lambda request: httpx.Response(200, json={"data": [], "meta": {}})
         )
     )
-    assert plugin.manifest.version == "0.1.0a3"
-    # a3, and BOTH published versions retained. The outbound slice changed
+    assert plugin.manifest.version == "0.1.0a4"
+    # a4, and every published version retained. The outbound slice changed
     # the manifest of the already-tagged a2, so a2 is preserved rather than
     # redefined — `docs/inventories/released-manifest-digests.json` holds the
     # digest each tag published and the sweep fails if either moves.
     assert tuple(item.version for item in plugin.historical_manifests) == (
         "0.1.0a1",
         "0.1.0a2",
+        "0.1.0a3",
     )
     assert plugin.historical_manifests[0].capabilities[0].config_schema == {
         "type": "object",
         "additionalProperties": False,
     }
     assert plugin.modes == frozenset(
-        {ConnectorMode.INGRESS, ConnectorMode.POLL, ConnectorMode.DELIVERY}
+        {
+            ConnectorMode.INGRESS,
+            ConnectorMode.POLL,
+            ConnectorMode.DELIVERY,
+            ConnectorMode.REQUEST,
+        }
     )
     assert plugin.manifest.egress is not None
     assert plugin.manifest.egress.hosts == ("api.paystack.co",)
@@ -163,3 +171,125 @@ def test_flutterwave_v4_reconciliation_uses_oauth_and_list_charges() -> None:
     assert events[0].payload["amount"] == {"amount": "2500.25", "currency": "KES"}
     assert events[0].payload["arrival_mode"] == "poll"
     assert cursor is not None
+
+
+# -- where the list is read from (D-1389) ------------------------------------
+
+
+@dataclass
+class _Clock:
+    at: datetime
+
+    def __call__(self) -> datetime:
+        return self.at
+
+
+def _reader(pages: int, seen: list[httpx.Request], clock: _Clock) -> object:
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, json={"status": True, "data": [], "meta": {"pageCount": pages}}
+        )
+
+    handler = PaystackConnector(
+        transport=httpx.MockTransport(respond)
+    ).poll_handler_for(PAYSTACK_CAPABILITY)
+    return replace(handler, now=clock)
+
+
+def _read(handler, cursor: str | None, **config: object):
+    return handler.poll_job(
+        "transactions",
+        cursor,
+        config=config,
+        secrets={API_SECRET_KEY: "held-api-secret"},
+    )
+
+
+def test_a_first_read_without_a_date_begins_one_hour_back() -> None:
+    seen: list[httpx.Request] = []
+    handler = _reader(1, seen, _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC)))
+    _read(handler, None)
+    assert seen[0].url.params["from"] == "2026-08-20T11:00:00Z"
+
+
+def test_the_next_round_asks_again_from_three_days_before_the_last_began() -> None:
+    # a payment made before a read and paid after it is still seen
+    seen: list[httpx.Request] = []
+    clock = _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC))
+    handler = _reader(1, seen, clock)
+    first = _read(handler, None, reconcile_from="2026-08-01T00:00:00Z")
+    _read(handler, first.next_cursor, reconcile_from="2026-08-01T00:00:00Z")
+    assert seen[1].url.params["from"] == "2026-08-17T12:00:00Z"
+    assert first.has_more is False
+
+
+def test_a_round_never_goes_back_before_where_it_is_read_from() -> None:
+    seen: list[httpx.Request] = []
+    handler = _reader(1, seen, _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC)))
+    first = _read(handler, None, reconcile_from="2026-08-19T00:00:00Z")
+    _read(handler, first.next_cursor, reconcile_from="2026-08-19T00:00:00Z")
+    assert seen[1].url.params["from"] == "2026-08-19T00:00:00Z"
+
+
+def test_three_pages_are_one_round_that_began_with_page_one() -> None:
+    seen: list[httpx.Request] = []
+    clock = _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC))
+    handler = _reader(3, seen, clock)
+    place = None
+    more = []
+    for day in (20, 24, 28, 29):
+        clock.at = datetime(2026, 8, day, 12, tzinfo=UTC)
+        page = _read(handler, place, reconcile_from="2026-08-01T00:00:00Z")
+        place = page.next_cursor
+        more.append(page.has_more)
+    assert [r.url.params["page"] for r in seen] == ["1", "2", "3", "1"]
+    assert more == [True, True, False, True]
+    # three days before page 1 of the first round was asked, not its last page
+    assert seen[3].url.params["from"] == "2026-08-17T12:00:00Z"
+
+
+def test_another_date_entered_later_begins_again_at_page_one() -> None:
+    seen: list[httpx.Request] = []
+    handler = _reader(3, seen, _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC)))
+    first = _read(handler, None, reconcile_from="2026-08-10T00:00:00Z")
+    _read(handler, first.next_cursor, reconcile_from="2026-08-05T00:00:00Z")
+    assert seen[1].url.params["page"] == "1"
+    assert seen[1].url.params["from"] == "2026-08-05T00:00:00Z"
+
+
+def test_a_date_taken_away_later_keeps_the_place() -> None:
+    seen: list[httpx.Request] = []
+    handler = _reader(3, seen, _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC)))
+    first = _read(handler, None, reconcile_from="2026-08-10T00:00:00Z")
+    _read(handler, first.next_cursor)
+    assert seen[1].url.params["page"] == "2"
+    assert seen[1].url.params["from"] == "2026-08-10T00:00:00Z"
+
+
+def test_an_old_place_is_begun_again_and_not_refused() -> None:
+    seen: list[httpx.Request] = []
+    handler = _reader(3, seen, _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC)))
+    old = json.dumps({"page": 2, "from": "2026-08-12T00:00:00Z"})
+    _read(handler, old, reconcile_from="2026-08-10T00:00:00Z")
+    assert seen[0].url.params["page"] == "1"
+
+
+def test_records_per_run_is_held_within_what_the_provider_takes() -> None:
+    seen: list[httpx.Request] = []
+    handler = _reader(1, seen, _Clock(datetime(2026, 8, 20, 12, tzinfo=UTC)))
+    _read(handler, None, _page_size=500)
+    assert seen[0].url.params["perPage"] == "100"
+
+
+def test_paystack_is_asked_about_a_reference_with_the_same_key() -> None:
+    plugin = PaystackConnector(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={}))
+    )
+    assert "payments.reference.status.v1" in plugin.manifest.capability_ids
+    assert plugin.request_handler_for("payments.reference.status.v1") is not None
+    # the published a3 is offered no such question
+    assert (
+        "payments.reference.status.v1"
+        not in plugin.historical_manifests[-1].capability_ids
+    )

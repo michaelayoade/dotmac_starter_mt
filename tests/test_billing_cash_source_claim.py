@@ -30,6 +30,7 @@ from alembic.operations import Operations
 from tests import test_billing_isolation as b
 from tests import test_billing_non_cash_credit as runtime
 from tests import test_billing_withholding_persistence as predecessor
+from tests.past_the_orm import write_past_the_orm
 
 REVISION = "bi_0006_cash_source_claim"
 
@@ -398,7 +399,9 @@ def test_direct_sql_claim_affinity_is_exact(scratch, plane, field):
             else f"wrong:{uuid4()}"
         )
         transaction = connection.begin()
-        connection.execute(_tables(plane)[1].__table__.insert().values(**receipt))
+        write_past_the_orm(
+            connection, _tables(plane)[1].__table__.insert().values(**receipt)
+        )
         with pytest.raises(DBAPIError) as error:
             connection.execute(_tables(plane)[0].__table__.insert().values(**proof))
         assert error.value.orig.sqlstate == "23503"
@@ -427,7 +430,7 @@ def test_direct_sql_uniqueness_immutability_and_deferred_missing_claim(scratch, 
             transaction.rollback()
         receipt.update(id=uuid4(), source_settlement_key=str(uuid4()))
         transaction = connection.begin()
-        connection.execute(settlement.__table__.insert().values(**receipt))
+        write_past_the_orm(connection, settlement.__table__.insert().values(**receipt))
         assert (
             connection.scalar(
                 select(func.count())
@@ -673,8 +676,8 @@ def test_direct_sql_claim_cannot_cross_tenant_and_online_insert_is_rls_bound(scr
             source_settlement_key=receipt["source_settlement_key"],
         )
         transaction = connection.begin()
-        connection.execute(
-            models.ConfirmedSettlement.__table__.insert().values(**receipt)
+        write_past_the_orm(
+            connection, models.ConfirmedSettlement.__table__.insert().values(**receipt)
         )
         with pytest.raises(DBAPIError) as error:
             connection.execute(

@@ -1,13 +1,13 @@
 # What each module does
 
 - Start here to understand the packages without reading their technical contracts.
-- This guide covers all **104 reusable packages** in the current checkout, plus the nine application features.
+- This guide covers all **104 reusable packages** in the current checkout, plus the eight application features.
 - Each entry explains **what it does**, **when to use it** and **its boundary**.
 - Groups below are reading aids, not new registries, product bundles or automatic installations.
 
 ## What is enabled in the reference app?
 
-- The app declares nine [application features](reference-features.md).
+- The app declares eight [application features](reference-features.md).
 - It also composes Template Studio and Ticketing, using the kernel and shared UI.
 - Feature switches can omit routes. Packages listed here are not all active in the app.
 - The [assembly](../../app/assembly.py) owns selection. The generated [catalog](../MODULE_CATALOG.md) records installation and evidence state.
@@ -15,7 +15,7 @@
 ## Browse by purpose
 
 - [Shared foundations](foundation.md): 7 packages.
-- [Finance and money](finance.md): 14 packages.
+- [Finance and money](finance.md): 13 packages.
 - [Sales, customers and subscriptions](commerce.md): 7 packages.
 - [People, work and shared workflows](work.md): 11 packages.
 - [Content, documents and analytics](content.md): 17 packages.

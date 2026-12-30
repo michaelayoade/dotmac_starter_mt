@@ -615,3 +615,23 @@ name must not pull the non-candidates in.
     (section 14). The notifications owner is resolved: templates belong to
     `dotmac-template-studio`, sending to kernel `messaging`/`delivery` with
     `consent`/`channel_policy`, and composition to an ADR-0075 assembly journey.
+
+## Amendment — 2026-12-22 (section 7, "Crossing to Integrator")
+
+**Status of this amendment:** Proposed in this change and accepted on merge.
+Agreed by the owner on 2026-12-22 for LOCAL versions. Live servers are unchanged
+until a tested move is approved; until then the text it amends still describes
+them.
+
+"Crossing to Integrator" is replaced. The integration module is composed in the
+application (ADR-0024 § 17), so there is no network fetch between applications.
+The secret is **opened in the worker**, never in a web process, once per open
+projection request issued by network-access for that
+`(credential_id, secret_version)`; any other open is refused and audited, and
+opens are rate-limited. The assembly still binds the owner's projection port (no
+sibling import).
+
+The other limits stand: the secret appears in no outbox row, delivery, retry or
+dead-letter row, event, log, exception or drift record, and the test obligation
+asserts that on every command path. Where the module runs as a separate program,
+envelope encryption to that worker's key is used and the same limits apply.

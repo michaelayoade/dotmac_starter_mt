@@ -41,6 +41,7 @@ from dotmac_learning.result_contracts import (
     ResultWrite,
 )
 from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from tests import test_learning_catalog as learning_catalog
@@ -263,7 +264,7 @@ def test_capability_constant_acl_and_raise_lint(lab_database):
         for role in ("public", "app_user", "platform_api"):
             assert conn.scalar(privilege, {"role": role}) is False
     with scoped(app, lab_database[2]) as db:
-        with pytest.raises(Exception) as caught:
+        with pytest.raises(ProgrammingError) as caught:
             db.execute(_CALL, _call_params(lab_database))
         assert caught.value.orig.sqlstate == "42501"
 
@@ -388,7 +389,7 @@ def test_sql_function_refuses_bad_shapes(lab_database, overrides, sqlstate):
     admin, _, tenant, *_ = lab_database
     with admin.begin() as conn:
         _scope(conn, tenant)
-        with pytest.raises(Exception) as caught:
+        with pytest.raises(DBAPIError) as caught:
             conn.execute(_CALL, _call_params(lab_database, **overrides))
         assert caught.value.orig.sqlstate == sqlstate
 

@@ -8,6 +8,8 @@ behaviour, so each must be the very object `dotmac_approvals.service` defines.
 
 from __future__ import annotations
 
+import importlib
+
 import dotmac_approvals
 import pytest
 from dotmac_approvals import outbox, service
@@ -43,3 +45,20 @@ def test_every_exported_name_resolves_and_is_unique() -> None:
     assert len(names) == len(set(names))
     for name in names:
         assert hasattr(dotmac_approvals, name), name
+
+
+@pytest.mark.parametrize(
+    ("module_name", "name"),
+    [
+        ("processes", "start_run"),
+        ("processes", "take_clearance"),
+        ("process_contracts", "ProcessDeclaration"),
+        ("process_contracts", "Definition"),
+        ("delegations", "create_delegation"),
+        ("conditions", "Condition"),
+    ],
+)
+def test_the_process_surface_is_public(module_name: str, name: str) -> None:
+    owner = importlib.import_module(f"dotmac_approvals.{module_name}")
+    assert name in dotmac_approvals.__all__
+    assert getattr(dotmac_approvals, name) is getattr(owner, name)

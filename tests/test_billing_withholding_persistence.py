@@ -32,6 +32,7 @@ from tests import test_billing_isolation as billing
 from tests.billing_frozen_fixtures import (
     withholding_command as frozen_withholding_command,
 )
+from tests.past_the_orm import write_past_the_orm
 
 REVISION = "bi_0004_withholding_discharge"
 MIGRATION = billing.BILLING_VERSIONS / f"{REVISION}.py"
@@ -71,7 +72,8 @@ def _invoice(connection, plane, tenant=None, *, legacy=False):
         "number": f"invoice:{document}",
         "now": billing.NOW,
     }
-    connection.execute(
+    write_past_the_orm(
+        connection,
         text(f"""
         INSERT INTO mod_billing.{prefix}billing_accounts
             (id, {scope_columns}external_account_ref, currency, minor_units)
@@ -79,7 +81,8 @@ def _invoice(connection, plane, tenant=None, *, legacy=False):
     """),
         values,
     )
-    connection.execute(
+    write_past_the_orm(
+        connection,
         text(f"""
         INSERT INTO mod_billing.{prefix}documents
             (id, {scope_columns}billing_account_id, document_kind, currency,
@@ -115,7 +118,8 @@ def _invoice(connection, plane, tenant=None, *, legacy=False):
         """),
             {**values, "digest": uuid.uuid4().hex + uuid.uuid4().hex},
         )
-    connection.execute(
+    write_past_the_orm(
+        connection,
         text(f"""
         INSERT INTO mod_billing.{prefix}document_lines
             (id, {scope_columns}{"" if legacy else "billing_account_id, "}document_id,
@@ -128,7 +132,8 @@ def _invoice(connection, plane, tenant=None, *, legacy=False):
     """),
         values,
     )
-    connection.execute(
+    write_past_the_orm(
+        connection,
         text(f"""
         UPDATE mod_billing.{prefix}documents SET lifecycle = 'issued',
             document_number = :number, issued_at = :now WHERE id = :document

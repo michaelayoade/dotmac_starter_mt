@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import pytest
 from dotmac_kernel import consent
-from dotmac_kernel.audit import AuditEvent
+from dotmac_kernel.audit import AuditEvent, MissingAuditActorError
 from dotmac_kernel.delivery import DeliveryDeferred, record_receipt
 from dotmac_kernel.delivery_dispatch import DispatchNotFound, create_dispatch
 from dotmac_kernel.delivery_models import (
@@ -33,6 +33,7 @@ from dotmac_kernel.delivery_requeue import (
 from dotmac_kernel.messaging import relay, worker
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.models import Tenant
+from dotmac_kernel.testing.stand_ins import stand_in
 from sqlalchemy import select
 
 ACTOR = {"actor_id": "operator-1"}
@@ -155,10 +156,14 @@ def test_failure_resets_the_run_and_garbage_counts_as_zero() -> None:
 def test_worker_routes_a_hold_to_deferral_not_failure(monkeypatch) -> None:
     seen: dict[str, object] = {}
     monkeypatch.setattr(
-        worker, "record_deferral", lambda *a, **k: seen.setdefault("defer", k)
+        worker,
+        "record_deferral",
+        stand_in(worker.record_deferral, lambda *a, **k: seen.setdefault("defer", k)),
     )
     monkeypatch.setattr(
-        worker, "record_failure", lambda *a, **k: seen.setdefault("fail", k)
+        worker,
+        "record_failure",
+        stand_in(worker.record_failure, lambda *a, **k: seen.setdefault("fail", k)),
     )
 
     class _Tenant:
@@ -191,7 +196,9 @@ def test_worker_routes_a_hold_to_deferral_not_failure(monkeypatch) -> None:
 def test_other_exceptions_still_charge_an_attempt(monkeypatch) -> None:
     seen: dict[str, object] = {}
     monkeypatch.setattr(
-        worker, "record_failure", lambda *a, **k: seen.setdefault("fail", k)
+        worker,
+        "record_failure",
+        stand_in(worker.record_failure, lambda *a, **k: seen.setdefault("fail", k)),
     )
 
     class _Tenant:
@@ -433,7 +440,7 @@ def test_requeue_refuses_non_dead_redacted_and_bad_input(db, tenant) -> None:
     with pytest.raises(RequeueRefused, match="exceeds"):
         requeue_dead_dispatch(db, tenant.id, dispatch_id=did, reason="x" * 501, **kw)
     # An actor is mandatory and nothing changed before it was refused.
-    with pytest.raises(Exception, match="actor_id"):
+    with pytest.raises(MissingAuditActorError, match="actor_id"):
         requeue_dead_dispatch(
             db,
             tenant.id,

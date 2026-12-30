@@ -1,0 +1,19 @@
+{# The words of one error, first and readable in any frame, styled or not.
+   refusal: {code, heading, text, signed_out, home, again}, set by each
+   `errors/*.html`. signed_out: the text when an app's frame found nobody signed
+   in; its link then signs in beside this page, so one step back is the form.
+   home: the word on the link to the start; a page with a menu passes `framed`.
+   again: the button loads the page once more instead of going back.
+   The button works by script and shows itself only then (components.js). #}
+{% set _said = (message or "")|trim %}
+{% set _in = nobody and refusal.signed_out %}
+{% set _plain = ["", "forbidden", "access denied", "access_denied", "not found", "bad request", "unauthorized", "csrf check failed", "internal error", "validation failed"] %}
+<section class="dmui-page-frame" role="alert">
+<h1 class="dmui-page-frame__title">{{ refusal.heading }}</h1>
+<p>{{ _in or (refusal.text if _said|lower in _plain else _said) }}</p>
+<p>
+{% if not framed %}<a class="dmui-button dmui-button--primary" href="{{ surface.landing_path or '/admin' }}"{% if _in %} target="_blank" rel="noopener"{% endif %}>{{ "Sign in" if _in else refusal.home or "Go to dashboard" }}</a>{% endif %}
+<button type="button" class="dmui-button" data-dmui-browser-action="{{ 'reload' if refusal.again else 'back' }}" hidden>{{ "Try again" if refusal.again else "Go back" }}</button>
+</p>
+<p><small>{{ status_code or refusal.code }}{% if request_id %} · Reference ID: {{ request_id }}{% endif %}</small></p>
+</section>

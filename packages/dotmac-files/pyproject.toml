@@ -12,8 +12,19 @@ include = [
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a98"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
+fastapi = ">=0.111,<0.141"
+# Staff photos are made anew before they are kept.
+pillow = ">=10"
+# Only for `dotmac_files.bin`, where an application composes the recycle bin.
+dotmac-records = { version = ">=0.1.0a2", optional = true }
+# Only the link ``files_connected`` needs it.
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+
+[tool.poetry.extras]
+files_connected = ["dotmac-integration"]
+files_bin = ["dotmac-records"]
 
 [build-system]
 requires = ["poetry-core"]

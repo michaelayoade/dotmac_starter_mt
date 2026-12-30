@@ -1,0 +1,15 @@
+{
+  "result": {
+    "status": "unreadable",
+    "reason": "truncated",
+    "detail": "the optical reading is not complete"
+  },
+  "sent": [
+    "config\n",
+    "interface gpon 0/2\n",
+    "{command}\n",
+    "quit\n",
+    "quit\n"
+  ],
+  "final_state": "privileged"
+}

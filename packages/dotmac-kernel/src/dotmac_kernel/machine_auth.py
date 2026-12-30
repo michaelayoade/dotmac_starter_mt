@@ -80,8 +80,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Final
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -89,9 +91,15 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from dotmac_kernel.config import machine_key_errors, settings
 from dotmac_kernel.exceptions import ForbiddenError, UnauthorizedError
 from dotmac_kernel.machine_models import MachineCredential
-from dotmac_kernel.secret_sources import get_secret
+from dotmac_kernel.models import AccessHold, Party
+from dotmac_kernel.secret_sources import (
+    get_secret,
+    install_secret_source,
+    secret_source_installed,
+)
 
 #: The header the fleet already speaks. Both source products use it, and
 #: changing it would strand every existing operator runbook for no gain.
@@ -108,6 +116,55 @@ MACHINE_KEY_SECRET_NAME = "machine_credential_hmac_key"  # noqa: S105 # nosec B1
 #: Marks the stored form so a future scheme change is detectable rather than
 #: silent. There is exactly one scheme today, and no fallback to another.
 _SCHEME = "hmac-sha256:"
+
+
+def _from_session_secret() -> str | None:
+    said = settings.session_hash_secret
+    # unset, or the value everybody can read in the source: none
+    if said.strip() in {"", "dev-insecure-change-me"}:
+        return None
+    return hmac.digest(said.encode(), b"dotmac.machine_credential.v1", "sha256").hex()
+
+
+class _InstallationSecrets:
+    """The hashing secret: MACHINE_CREDENTIAL_HMAC_KEY where the installation
+    sets it, else derived from its session secret under a label of its own.
+    Either way every process and every restart of one installation gets the same
+    one, and changing it ends every key."""
+
+    def load(self) -> Mapping[str, str]:
+        own = settings.machine_credential_hmac_key
+        if own.strip():
+            # one that can't be used is not quietly replaced by the derived one
+            if machine_key_errors(settings):
+                return {}
+            return {MACHINE_KEY_SECRET_NAME: own}
+        derived = _from_session_secret()
+        return {} if derived is None else {MACHINE_KEY_SECRET_NAME: derived}
+
+
+def hold_installation_secrets() -> None:
+    """Called when the application is composed. A source the product installed
+    itself stays."""
+    if not secret_source_installed():
+        install_secret_source(_InstallationSecrets())
+
+
+def machine_keys_ready() -> bool:
+    """Whether this process can make and check keys."""
+    return get_secret(MACHINE_KEY_SECRET_NAME) is not None
+
+
+def machine_key_source() -> str:
+    """Which secret is held, by name, never its value: "" when none is."""
+    held = get_secret(MACHINE_KEY_SECRET_NAME)
+    if held is None:
+        return ""
+    if held == settings.machine_credential_hmac_key:
+        return "MACHINE_CREDENTIAL_HMAC_KEY"
+    if held == _from_session_secret():
+        return "SESSION_HASH_SECRET"
+    return "the application's own secret source"
 
 
 class MachineKeyUnavailableError(RuntimeError):
@@ -158,6 +215,10 @@ class MachinePrincipal:
     label: str
     application: str
     scopes: frozenset[str]
+    #: Whether ``application`` is a real application's name, set by whoever made
+    #: the key. False for a person's key and for a connection key that names
+    #: none; a list that tells callers apart refuses those.
+    named: bool = False
 
     def has_scope(self, scope: str) -> bool:
         """EXACT membership. No wildcard, no prefix, no substring, no case fold.
@@ -201,6 +262,39 @@ def _has_expired(expires_at: datetime | None, moment: datetime) -> bool:
     return expires_at <= moment
 
 
+#: ``source_application`` of a key for a connection between two apps. It outlives
+#: the person who made it, so it opens no route as a person (``deps``).
+CONNECTION_KEY_APPLICATION: Final = "connection-key"
+#: ``source_application`` of a person's own key.
+PERSON_KEY_APPLICATION: Final = "api-key"
+
+
+@dataclass(frozen=True, slots=True)
+class KeyRight:
+    """One right a key for a connection may carry.
+
+    ``apart``: a list read with it tells callers apart, so its key must name an
+    application. ``lists`` are the published lists it opens, for people.
+    """
+
+    apart: bool = False
+    lists: tuple[str, ...] = ()
+
+
+_KEY_RIGHTS: dict[str, KeyRight] = {}
+
+
+def install_key_rights(rights: Mapping[str, KeyRight]) -> None:
+    """The set the composed routes declare (``app_factory``)."""
+    _KEY_RIGHTS.clear()
+    _KEY_RIGHTS.update(rights)
+
+
+def key_rights() -> Mapping[str, KeyRight]:
+    """Empty until installed: then a key for a connection gets nothing."""
+    return dict(_KEY_RIGHTS)
+
+
 def authenticate_machine(
     db: Session, raw_key: str, *, now: datetime | None = None
 ) -> MachinePrincipal:
@@ -231,6 +325,30 @@ def authenticate_machine(
             ),
             MachineCredential.is_active.is_(True),
             MachineCredential.revoked_at.is_(None),
+            # A key a person made works only while they do: not after they are
+            # switched off or suspended. A key for a connection between two
+            # apps serves the connection, not them; who made it stays recorded.
+            sa.or_(
+                MachineCredential.made_by_party_id.is_(None),
+                MachineCredential.source_application == CONNECTION_KEY_APPLICATION,
+                sa.and_(
+                    sa.exists().where(
+                        Party.tenant_id == MachineCredential.tenant_id,
+                        Party.id == MachineCredential.made_by_party_id,
+                        Party.is_active.is_(True),
+                    ),
+                    ~sa.exists().where(
+                        AccessHold.tenant_id == MachineCredential.tenant_id,
+                        AccessHold.party_id == MachineCredential.made_by_party_id,
+                        AccessHold.read_only.is_(False),
+                        AccessHold.lifted_at.is_(None),
+                        AccessHold.starts_at <= moment,
+                        sa.or_(
+                            AccessHold.ends_at.is_(None), AccessHold.ends_at > moment
+                        ),
+                    ),
+                ),
+            ),
         )
     ).scalar_one_or_none()
 
@@ -250,12 +368,17 @@ def authenticate_machine(
     if credential.source_application is None:
         raise UnauthorizedError("machine credential is not valid")
 
+    # The stored name, never anything the request says of itself.
+    application = credential.source_application
+    if application == CONNECTION_KEY_APPLICATION and credential.for_application:
+        application = credential.for_application
     return MachinePrincipal(
         credential_id=credential.id,
         tenant_id=credential.tenant_id,
         label=credential.label,
-        application=credential.source_application,
+        application=application,
         scopes=frozenset(credential.scopes or ()),
+        named=application not in (CONNECTION_KEY_APPLICATION, PERSON_KEY_APPLICATION),
     )
 
 
@@ -286,6 +409,10 @@ def require_machine_scope(scope: str):
     # still requires no DATABASE_URL — the same floor probe
     # `deps.py`/`app_factory.py` protect.
     from dotmac_kernel.deps import get_db
+    from dotmac_kernel.signed_in import (
+        HEADER_AUTHENTICATED_ATTR,
+        SIGNED_IN_GUARD_ATTR,
+    )
 
     def dependency(request: Request, db: Session = Depends(get_db)) -> MachinePrincipal:
         raw_key = request.headers.get(API_KEY_HEADER)
@@ -306,15 +433,25 @@ def require_machine_scope(scope: str):
         request.state.source_application = principal.application
         return principal
 
+    setattr(dependency, HEADER_AUTHENTICATED_ATTR, True)
+    setattr(dependency, SIGNED_IN_GUARD_ATTR, True)
     return dependency
 
 
 __all__ = [
     "API_KEY_HEADER",
+    "CONNECTION_KEY_APPLICATION",
+    "KeyRight",
     "MACHINE_KEY_SECRET_NAME",
     "MachineKeyUnavailableError",
     "MachinePrincipal",
+    "PERSON_KEY_APPLICATION",
     "authenticate_machine",
     "hash_machine_key",
+    "hold_installation_secrets",
+    "install_key_rights",
+    "key_rights",
+    "machine_key_source",
+    "machine_keys_ready",
     "require_machine_scope",
 ]

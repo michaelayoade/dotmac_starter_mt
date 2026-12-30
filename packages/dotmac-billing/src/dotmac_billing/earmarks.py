@@ -7,9 +7,10 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from decimal import Decimal, localcontext
 from functools import wraps
-from typing import Any, NoReturn, ParamSpec, TypeVar, cast
+from typing import Any, Final, NoReturn, ParamSpec, TypeVar, cast
 from uuid import UUID, uuid4
 
+from dotmac_kernel import command_guard
 from dotmac_kernel.cache import Scope, TenantScope
 from dotmac_kernel.fingerprints import fingerprint_of
 from dotmac_kernel.money import Money
@@ -17,7 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
-from dotmac_billing import models
+from dotmac_billing import holds, models, passing
 from dotmac_billing._document_facts import _decode
 from dotmac_billing._opening_values import cash_decimal_context
 from dotmac_billing.commands import (
@@ -42,6 +43,7 @@ from dotmac_billing.earmark_contracts import (
     FundingAvailabilityV1,
     GetConfirmedSettlementV1,
     GetFundingAvailabilityV1,
+    SettlementEarmarkTargetV1,
     SettlementEarmarkV1,
 )
 from dotmac_billing.errors import BillingConflict, BillingRuleViolation
@@ -176,6 +178,15 @@ def _held(db: Session, scope: Scope, claim: Any) -> Decimal:
 def _touch_account(db: Session, scope: Scope, account_id: UUID) -> None:
     """Write serialization rejects stale RR/SERIALIZABLE claim/spend snapshots."""
     model = _model(scope, "BillingAccount")
+    if command_guard.command_module() is not None:
+        # A command may not send a statement that changes a row: the row lock
+        # alone serialises, and the road runs at READ COMMITTED.
+        held = select(model.id).where(model.id == account_id).with_for_update()
+        if isinstance(scope, TenantScope):
+            held = held.where(model.tenant_id == scope.tenant_id)
+        if db.scalar(held) is None:
+            _fail("not_found", "billing account was not found")
+        return
     statement = (
         update(model.__table__).where(model.id == account_id).values(id=account_id)
     )
@@ -186,6 +197,134 @@ def _touch_account(db: Session, scope: Scope, account_id: UUID) -> None:
         _fail("earmark_corrupt", "account serialization did not return a DML result")
     if result.rowcount != 1:
         _fail("not_found", "billing account was not found")
+
+
+def held_of_claim(db: Session, scope: Scope, claim_id: UUID) -> Decimal:
+    """What one claim still holds."""
+    claim = _claim(db, scope, earmark_id=claim_id)
+    return Decimal(0) if claim is None else _held(db, scope, claim)
+
+
+def targets_of_claim(
+    db: Session, scope: Scope, claim_id: UUID
+) -> tuple[SettlementEarmarkTargetV1, ...]:
+    """What the money of one claim is set aside for."""
+    claim = _claim(db, scope, earmark_id=claim_id)
+    return () if claim is None else _fact(claim).targets
+
+
+@dataclass(frozen=True, slots=True)
+class SetAsideV1:
+    """Money of one payment still set aside for one thing."""
+
+    earmark_id: UUID
+    billing_account_id: UUID
+    settlement_id: UUID
+    held: Money
+
+
+def set_aside_for_target(
+    db: Session,
+    *,
+    scope: Scope,
+    source_system: str,
+    source_kind: str,
+    source_fact_id: str,
+    billing_account_id: UUID | None = None,
+) -> tuple[SetAsideV1, ...]:
+    """What is still set aside for this one thing and for nothing else, oldest
+    first; of one account when one is named. Money whose payment did not stay
+    (no active backing) is not there."""
+    from dotmac_billing import service
+
+    named = (source_system, source_kind, source_fact_id)
+    target = _model(scope, "SettlementEarmarkTarget")
+    conditions = [
+        target.source_system == source_system,
+        target.source_kind == source_kind,
+        target.source_fact_id == source_fact_id,
+    ]
+    if billing_account_id is not None:
+        conditions.append(target.billing_account_id == billing_account_id)
+    found: list[tuple[datetime, str, SetAsideV1]] = []
+    for earmark_id in {
+        row["earmark_id"] for row in _rows(db, scope, target, *conditions)
+    }:
+        claim = _claim(db, scope, earmark_id=earmark_id)
+        if claim is None:
+            continue
+        fact = _fact(claim)
+        if any(
+            (t.source_system, t.source_kind, t.source_fact_id) != named
+            for t in fact.targets
+        ):
+            continue
+        left = _held(db, scope, claim)
+        if left <= 0:
+            continue
+        settlement = service._one(
+            db,
+            scope=scope,
+            model=service._models(scope).settlement,
+            row_id=fact.settlement_id,
+        )
+        if not service._settlement_has_active_backing(
+            db, scope=scope, settlement=settlement
+        ):
+            continue
+        money = service._money(left, fact.amount.currency.code, claim["minor_units"])
+        found.append(
+            (
+                fact.occurred_at,
+                str(earmark_id),
+                SetAsideV1(
+                    earmark_id, fact.billing_account_id, fact.settlement_id, money
+                ),
+            )
+        )
+    return tuple(one for _, _, one in sorted(found, key=lambda row: row[:2]))
+
+
+def released_as(
+    db: Session, scope: Scope, settlement_id: UUID, ref_prefix: str
+) -> Decimal:
+    """What was freed from this payment's set-aside money under references that
+    start with ``ref_prefix``."""
+    claim = _claim(db, scope, settlement_id=settlement_id)
+    if claim is None:
+        return Decimal(0)
+    model = _model(scope, "SettlementEarmarkEffect")
+    rows = _rows(
+        db,
+        scope,
+        model,
+        model.earmark_id == claim["id"],
+        model.source_ref.startswith(ref_prefix),
+    )
+    return -sum((Decimal(row["held_delta"]) for row in rows), Decimal(0))
+
+
+def released_under(
+    db: Session, scope: Scope, ref_prefix: str
+) -> tuple[tuple[str, Decimal], ...]:
+    """``(reference, amount)`` of each freeing of set-aside money whose reference
+    starts with ``ref_prefix``."""
+    model = _model(scope, "SettlementEarmarkEffect")
+    rows = _rows(db, scope, model, model.source_ref.startswith(ref_prefix))
+    return tuple((row["source_ref"], -Decimal(row["held_delta"])) for row in rows)
+
+
+#: Money once taken from what was set aside is set aside again, its refund
+#: reversed: (db, tenant, settlement, the entry that is undone, the reversal).
+#: A listener gives back what it took for that entry, and nothing where it took
+#: none. While nobody listens, such a refund is not reversed.
+ON_PUT_BACK: Final[list[Callable[[Session, UUID, UUID, UUID, UUID], None]]] = []
+
+
+def claim_on(db: Session, scope: Scope, settlement_id: UUID) -> UUID | None:
+    """The claim that sets money of this payment aside, if there is one."""
+    claim = _claim(db, scope, settlement_id=settlement_id)
+    return None if claim is None else claim["id"]
 
 
 @_exact_capacity
@@ -215,6 +354,7 @@ def earmark_settlement(
         settlement = service._one(
             session, scope=scope, model=plane.settlement, row_id=command.settlement_id
         )
+        passing.refuse_part(settlement)
         if (
             settlement.billing_account_id != command.billing_account_id
             or service._money(
@@ -315,6 +455,7 @@ def earmark_settlement(
                 )
             )
         session.flush()
+        holds.require_covered(session, scope, command.billing_account_id)
         service._emit(
             session,
             scope=scope,
@@ -337,9 +478,25 @@ def earmark_settlement(
     return _fact(row)
 
 
-@_exact_capacity
 def get_funding_availability(
     db: Session, *, scope: Scope, request: GetFundingAvailabilityV1
+) -> FundingAvailabilityV1:
+    """The account's money, with the account held until the caller's save ends:
+    what anything that goes on to take it asks."""
+    return _availability(db, scope, request, hold=True)
+
+
+def read_funding_availability(
+    db: Session, *, scope: Scope, request: GetFundingAvailabilityV1
+) -> FundingAvailabilityV1:
+    """The same figure for showing only: nothing is changed or held, so it may
+    be out of date a moment later and nothing is taken on it."""
+    return _availability(db, scope, request, hold=False)
+
+
+@_exact_capacity
+def _availability(
+    db: Session, scope: Scope, request: GetFundingAvailabilityV1, *, hold: bool
 ) -> FundingAvailabilityV1:
     from dotmac_billing import service
 
@@ -347,7 +504,8 @@ def get_funding_availability(
         _fail("earmark_input_invalid", "expected GetFundingAvailabilityV1")
     request.__post_init__()
     service._require_scope_matches(routed=scope, declared=request.scope)
-    _touch_account(db, scope, request.billing_account_id)
+    if hold:
+        _touch_account(db, scope, request.billing_account_id)
     plane = service._models(scope)
     account = service._one(
         db, scope=scope, model=plane.account, row_id=request.billing_account_id
@@ -364,6 +522,8 @@ def get_funding_availability(
         settlement = service._one(
             db, scope=scope, model=plane.settlement, row_id=row["id"]
         )
+        if request.settlement_id is None and passing.is_part(settlement):
+            continue  # nobody's free money (`passing.unused_on_parts`)
         active = service._settlement_has_active_backing(
             db, scope=scope, settlement=settlement
         )
@@ -448,13 +608,21 @@ def get_funding_availability(
     def money(value: Decimal) -> Money:
         return service._money(value, account.currency, account.minor_units)
 
+    free = posted - held
+    if request.settlement_id is None:
+        # What is held for a paid charge is free to nobody else.
+        for hold in holds.open_holds(db, scope, account.id):
+            free -= Decimal(hold.amount)
+            fingerprint_material.append(("hold", str(hold.id), str(hold.amount)))
+        free = max(free, Decimal(0))
+
     return FundingAvailabilityV1(
         scope,
         account.id,
         request.settlement_id,
         money(posted),
         money(held),
-        money(posted - held),
+        money(free),
         fingerprint_of(fingerprint_material),
     )
 
@@ -614,13 +782,14 @@ def _exact_target(
             or obligation.billing_account_id != claim["billing_account_id"]
             or obligation.currency != claim["currency"]
             or obligation.minor_units != claim["minor_units"]
-            or obligation.total_amount != targets[identity]
-            or line["total_amount"] != targets[identity]
+            # The invoice may be bigger: the money set aside is part of it.
+            or obligation.total_amount < targets[identity]
+            or line["total_amount"] < targets[identity]
         ):
             return False
         seen.add(identity)
         total += targets[identity]
-    return total == amount and document.grand_total == amount
+    return total == amount and document.grand_total >= amount
 
 
 @dataclass(frozen=True, slots=True)
@@ -725,6 +894,7 @@ def guard_post_group(
                 "actual source does not cover its held capacity",
             )
         room = rooms.setdefault(claim["id"], room)
+        free = max(room - held, Decimal(0))
         raw = allocation.amount_delta
         if (
             type(raw) is not Decimal
@@ -842,8 +1012,10 @@ def guard_post_group(
                         "earmark_refund_held",
                         "refund exceeds unrestricted source capacity",
                     )
+                # Free money goes first; only what is beyond it was set aside.
+                beyond = max(amount - free, Decimal(0))
                 if authorized:
-                    plan(claim, "refund", -min(amount, held), allocation.allocation_id)
+                    plan(claim, "refund", -min(beyond, held), allocation.allocation_id)
             elif _exact_target(db, scope, claim, allocation.document_id, amount):
                 plan(claim, "consumption", -min(amount, held), allocation.allocation_id)
             elif kind == "reallocation" and authorized:
@@ -1048,6 +1220,8 @@ def correct_settlement_earmark(
     scope: Scope,
     command: CorrectSettlementEarmarkV1,
     verifier: EarmarkCorrectionVerifier,
+    _closed_by_caller: bool = False,
+    _pay_back: Any = None,
 ) -> models.PostingGroup | models.PlatformPostingGroup | UUID:
     """Verify fresh authority BEFORE replay or mutable capacity admission checks."""
     from dotmac_billing import service
@@ -1106,7 +1280,11 @@ def correct_settlement_earmark(
     def operation(session: Session) -> dict[str, object]:
         if isinstance(change, DeallocationCommand):
             group = service.deallocate_settlement(
-                session, scope=scope, command=change, _earmark_permit=permit
+                session,
+                scope=scope,
+                command=change,
+                _earmark_permit=permit,
+                _closed_by_caller=_closed_by_caller,
             )
         elif isinstance(change, ReallocationCommand):
             group = service.reallocate_settlement(
@@ -1114,7 +1292,11 @@ def correct_settlement_earmark(
             )
         elif isinstance(change, RefundCommand):
             group = service.refund_settlement(
-                session, scope=scope, command=change, _earmark_permit=permit
+                session,
+                scope=scope,
+                command=change,
+                _earmark_permit=permit,
+                _pay_back=_pay_back,
             )
         elif isinstance(change, ReversePostingGroupCommand):
             group = service.reverse_posting_group(
@@ -1231,6 +1413,8 @@ def _release_change(
             verification=permit.verification,
         )
         session.flush()
+        if delta > 0:
+            holds.require_covered(session, scope, claim["billing_account_id"])
         service._emit(
             session,
             scope=scope,

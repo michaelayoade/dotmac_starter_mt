@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-ai-operations"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Provider-neutral tenant AI policy, execution evidence and advisory insights"
 authors = ["DotMac"]
 readme = "README.md"
@@ -9,7 +9,9 @@ include = [{ path = "src/dotmac_ai_operations/py.typed", format = ["sdist", "whe
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a88"
+# The assistant: `stays_on` and record actions come with the next kernel.
+dotmac-kernel = ">=0.1.0a115"
+dotmac-durable-timers = ">=0.1.0a6"
 sqlalchemy = "^2.0"
 
 [build-system]

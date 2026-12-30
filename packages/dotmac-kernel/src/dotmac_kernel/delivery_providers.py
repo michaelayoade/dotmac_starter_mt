@@ -484,6 +484,20 @@ class AttachmentRef:
 
 
 @dataclass(frozen=True, slots=True)
+class ProviderTemplate:
+    """A template a provider approved, and the values of its variables in
+    order."""
+
+    name: str
+    language: str
+    values: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.name.strip() or not self.language.strip():
+            raise ValueError("a provider template has a name and a language")
+
+
+@dataclass(frozen=True, slots=True)
 class OutboundMessage:
     """What a provider is asked to send. Already rendered, already addressed.
 
@@ -517,6 +531,13 @@ class OutboundMessage:
     html: str | None = None
     headers: Mapping[str, str] | None = None
     attachments: Sequence[AttachmentRef] = ()
+    #: A template the provider approved, to send in place of free text (some
+    #: take nothing else once the person has been silent for a while). ``text``
+    #: still says what the person reads.
+    template: ProviderTemplate | None = None
+    #: The connection somebody chose. Only that one sends it; none: whichever
+    #: is set to send this kind.
+    connection: UUID | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.dispatch_id, UUID):
@@ -606,7 +627,13 @@ class OutboundMessage:
             "category": self.category.strip().lower(),
             "subject": self.subject,
         }
-        if self.html is None and not self.headers and not self.attachments:
+        if (
+            self.html is None
+            and not self.headers
+            and not self.attachments
+            and self.template is None
+            and self.connection is None
+        ):
             payload["body"] = self.text
         else:
             payload.update(
@@ -621,6 +648,14 @@ class OutboundMessage:
                     ],
                 }
             )
+            if self.template is not None:  # only then, so old digests still match
+                payload["template"] = [
+                    self.template.name,
+                    self.template.language,
+                    list(self.template.values),
+                ]
+            if self.connection is not None:
+                payload["connection"] = str(self.connection)
         return fingerprint_of(payload)
 
 
@@ -768,6 +803,8 @@ def send(
     Flush-only: the receipt and any suppression it triggers belong to the
     caller's transaction.
     """
+    if message.connection is not None:
+        raise ValueError("only the integrator sends on a chosen connection")
     fingerprint = message.request_fingerprint
     receipts = _receipts_for_dispatch(db, tenant_id, message.dispatch_id)
     if receipts:
@@ -863,7 +900,7 @@ EMAIL_SEND_COMMAND_SCHEMA: dict[str, object] = {
         "address": {
             "type": "string",
             "pattern": (
-                '^[^\\s<>"@,;:()\\[\\]\\\\]{1,64}@' '[^\\s<>"@,;:()\\[\\]\\\\]{1,255}$'
+                '^[^\\s<>"@,;:()\\[\\]\\\\]{1,64}@[^\\s<>"@,;:()\\[\\]\\\\]{1,255}$'
             ),
             "not": {"type": "string", "pattern": "[\\r\\n]"},
         },
@@ -921,6 +958,7 @@ EMAIL_SEND_COMMAND_SCHEMA: dict[str, object] = {
 
 
 __all__ = [
+    "ProviderTemplate",
     "EMAIL_SEND_CAPABILITY_ID",
     "EMAIL_SEND_COMMAND_SCHEMA",
     "ALLOWED_ATTACHMENT_CONTENT_TYPES",

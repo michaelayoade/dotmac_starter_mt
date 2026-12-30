@@ -1,0 +1,40 @@
+{# The operators' second sign-in step: a code, an enrolment, or the codes once. #}
+{% extends "base.html" %}
+
+{% block title %}Platform sign in{% endblock %}
+
+{% block content %}
+{% set field = "padding:var(--dmui-space-xs) var(--dmui-space-sm);
+  border:1px solid var(--dmui-border-default); border-radius:var(--dmui-radius-md);
+  background:var(--dmui-surface-primary); color:var(--dmui-text-primary);" %}
+<div style="min-height:100vh; display:flex; align-items:center; justify-content:center;
+            background:var(--dmui-color-semantic-neutral-900);">
+  <div style="width:22rem; background:var(--dmui-surface-elevated);
+              border-radius:var(--dmui-radius-lg); padding:var(--dmui-space-lg);
+              color:var(--dmui-text-primary);">
+    {% if error %}<p role="alert" style="color:var(--dmui-status-negative-foreground);">{{ error }}</p>{% endif %}
+    {% if codes %}
+    <h1>Recovery codes</h1>
+    <ul>{% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}</ul>
+    <a href="{{ surface_url('inventory') }}">Continue</a>
+    {% else %}
+    <form method="post" action="{{ surface_url('login_submit') }}"
+          style="display:flex; flex-direction:column; gap:var(--dmui-space-sm);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="step" value="1">
+      {% if secret %}<p><a href="{{ uri }}"><code>{{ secret }}</code></a></p>{% endif %}
+      {% if wants_enrolment_code %}
+      <label for="enrolment_code">Enrolment code</label>
+      <input type="text" id="enrolment_code" name="enrolment_code" required autocomplete="off" style="{{ field }}">
+      {% endif %}
+      <label for="code">{{ "Authenticator or recovery code" if code_only else "Authenticator code" }}</label>
+      <input type="text" id="code" name="code" required autofocus autocomplete="one-time-code" style="{{ field }}">
+      <button type="submit" style="border:none; border-radius:var(--dmui-radius-md);
+              background:var(--dmui-action-primary-default); color:var(--dmui-action-primary-on);
+              padding:var(--dmui-space-xs) var(--dmui-space-md); cursor:pointer;">Continue</button>
+    </form>
+    <a href="{{ surface_url('login_form') }}?restart=1">Cancel</a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -43,6 +43,9 @@ from __future__ import annotations
 import argparse
 from typing import Final
 
+from dotmac_kernel.logging import setup_logging
+from dotmac_kernel.monitoring.metrics import clear_stale_files
+
 #: The container-internal bind address. Every interface, deliberately, and NOT
 #: configurable.
 #:
@@ -81,6 +84,9 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="TCP port to listen on inside the container.",
     )
+    parser.add_argument(
+        "--app", default=APP, help="module:attribute of another assembly's app"
+    )
     return parser
 
 
@@ -98,10 +104,12 @@ def uvicorn_options(port: int) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> None:
+    setup_logging()
+    clear_stale_files()
     args = build_parser().parse_args(argv)
     import uvicorn
 
-    uvicorn.run(APP, **uvicorn_options(args.port))  # type: ignore[arg-type]
+    uvicorn.run(args.app, **uvicorn_options(args.port))  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":  # pragma: no cover - process entry point

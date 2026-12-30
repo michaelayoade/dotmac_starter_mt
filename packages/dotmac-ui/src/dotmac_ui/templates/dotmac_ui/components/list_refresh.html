@@ -1,0 +1,21 @@
+{# Loading and in-place refresh. Drawing only: every word and address arrives as an argument.
+   {% call list_refresh(region_id, words, delay_ms=300, retry_url="") %} ...the list... {% endcall %}
+   {% call list_part(name) %} ...tabs, table or pagination... {% endcall %}
+   words: refreshing, refresh_failed, retry.
+   The region holds the list. Inside it, each list_part is replaced in place by list-refresh.js
+   when a filter, tab, sort or page link changes the list; anything outside a part (the filter
+   form, with its typed text and focus) is never replaced. Without script, every control is a
+   normal link or form and the whole page loads. The busy and failed notices start hidden. #}
+{% macro list_refresh(region_id, words, delay_ms=300, retry_url="") -%}
+<div class="dmui-list-refresh" id="{{ region_id }}" data-list-refresh data-delay-ms="{{ delay_ms }}">
+{% if caller is defined %}{{ caller() }}{% endif %}
+<div class="dmui-list-refresh__status">
+<p class="dmui-list-refresh__busy" role="status" data-list-busy hidden><span class="dmui-list-refresh__spinner" aria-hidden="true"></span>{{ words.refreshing }}</p>
+<p class="dmui-list-refresh__failed" role="alert" data-list-failed hidden>{{ words.refresh_failed }}{% if retry_url %} <a class="dmui-button" href="{{ retry_url }}" data-list-again>{{ words.retry }}</a>{% endif %}</p>
+</div>
+<p class="dmui-list-refresh__announce" role="status" aria-live="polite" data-list-announce></p>
+</div>
+{%- endmacro %}
+{% macro list_part(name) -%}
+<div class="dmui-list-part" data-list-part="{{ name }}" tabindex="-1">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+{%- endmacro %}

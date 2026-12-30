@@ -1,6 +1,6 @@
 # ADR-0048: Finance owns asset books and accounting consequences
 
-- **Status:** Accepted
+- **Status:** Superseded (2026-12-27), see the end
 - **Date:** 2026-08-18
 
 ## Context
@@ -60,3 +60,26 @@ complete IAS 16 implementation. Component accounting, annual useful-life and
 residual-value review workflow, tax books, foreign-exchange policy and journal
 period controls remain explicit later slices. This keeps one coherent owner
 without creating a second incomplete accounting engine beside ERP.
+
+## Superseded, 2026-12-27
+
+Michael's decision: `dotmac-assets` is the only owner of fixed-asset values and
+`dotmac-finance` leaves the active composition. Everything above is history.
+
+The reason: use and value are two facts, not two packages. When this was written
+there was no one booking for all modules; now Accounting makes the journal, so a
+finance module would only be a store between Assets and Accounting. It never made
+a journal. What the split protected stays as a rule inside Assets: writing a
+value never changes what the thing is used for.
+
+| Responsibility | Owner |
+|---|---|
+| Registration, place, custody, maintenance | Assets |
+| Cost, write-off, impairment, revaluation, book value, disposal with gain or loss | Assets |
+| Supplier acquisition and what is owed | Payables |
+| Journal and general ledger | Accounting |
+| Tax treatment | Tax |
+
+The second person for impairment and revaluation is no longer compulsory: it is
+the write-off setting (Michael, 2026-11-17: never compulsory). The released step
+`fn_0001` and its reserved names stay; no table is dropped.

@@ -30,6 +30,7 @@ from sqlalchemy import ColumnElement, event, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, scoped_session
 
+from dotmac_expenses import claim_sending
 from dotmac_expenses.consequences import (
     LIABILITY_ADJUSTMENT_DOCUMENT_KIND,
     LIABILITY_DOCUMENT_KIND,
@@ -177,6 +178,9 @@ def derive_claim_liability_status(liability: ClaimLiability) -> ClaimLiabilitySt
 
 
 def claim_liability_outstanding(liability: ClaimLiability) -> Decimal:
+    """What is still owed to the person: nothing where the company's card paid."""
+    if liability.paid_by == "company_card":
+        return Decimal(0)
     return effective_claim_liability_amount(liability) - liability.amount_settled
 
 
@@ -258,6 +262,9 @@ def accept_claim_for_reimbursement(
     same facts returns the existing liability; any difference is a conflict.
     """
     tenant_id = scope.tenant_id
+    # the one road to a debt: a claim paid by another application has none here
+    if claim_sending.sent(db, tenant_id, command.claim_id) is not None:
+        raise InvalidLifecycle("this claim is paid by another application")
     liability_account = _clean(command.liability_account_ref, "liability account")
     reference = _clean(command.acceptance_reference, "acceptance reference")
     actor = _clean(command.accepted_by, "accepted by", 255)
@@ -425,6 +432,7 @@ def accept_claim_for_reimbursement(
             currency_code=claim.currency_code,
             minor_units=minor_units,
             liability_account_ref=liability_account,
+            paid_by=claim.paid_by,
             origin=LiabilityOrigin.ACCEPTED.value,
             input_vat_mode=mode.value,
             acceptance_reference=reference,
@@ -465,7 +473,6 @@ def accept_claim_for_reimbursement(
         _event(
             session,
             tenant_id=tenant_id,
-            request_id=None,
             claim_id=claim.id,
             from_status=claim.status.value,
             to_status="liability_open",
@@ -571,7 +578,6 @@ def reverse_claim_acceptance(
         _event(
             session,
             tenant_id=tenant_id,
-            request_id=None,
             claim_id=liability.claim_id,
             from_status="liability_open",
             to_status="liability_reversed",
@@ -888,7 +894,8 @@ def adjust_claim_liability(
     """Apply one signed, audited, append-only adjustment (payroll a6 contract).
 
     A negative amount writes the liability down (an abandoned claim, a leaver)
-    and may not exceed the outstanding balance; a positive amount increases it.
+    and may not exceed the outstanding balance; a positive amount restores what was
+    written down; it may not raise the liability above the claim's approved total.
     ``amount`` on the liability never changes; the signed sum lives in
     ``amount_adjusted``. Corrections are made forward with an opposite
     adjustment. No second person is required.
@@ -958,6 +965,18 @@ def adjust_claim_liability(
                 InvalidCommand,
                 "write-down exceeds the outstanding liability",
                 RefusalCode.ADJUSTMENT_EXCEEDS_OUTSTANDING,
+            )
+        # More than was approved needs approving, so it is its own claim.
+        approved = _claim(
+            session, tenant_id=tenant_id, claim_id=liability.claim_id
+        ).total_approved_amount
+        if amount.amount > 0 and (
+            liability.amount + (liability.amount_adjusted or Decimal(0)) + amount.amount
+            > (liability.amount if approved is None else approved)
+        ):
+            raise InvalidCommand(
+                "a liability cannot be raised above what was approved; claim the "
+                "extra so that it is approved"
             )
         row = ClaimLiabilityAdjustment(
             tenant_id=tenant_id,
@@ -1484,6 +1503,8 @@ def admit_historical_claim_liability(
         claim = _claim(
             session, tenant_id=tenant_id, claim_id=command.claim_id, lock=True
         )
+        if claim_sending.sent(session, tenant_id, command.claim_id) is not None:
+            raise InvalidLifecycle("this claim is paid by another application")
         existing = existing_receipt(session)
         if existing is not None:
             if not replay_matches(existing):

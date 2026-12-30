@@ -18,7 +18,7 @@ python = ">=3.11,<3.14"
 # HIGHEST consumed capability, then the first PUBLISHED release carrying it:
 # a106 additionally supplies the tenant-audit prerequisite consumed by this release.
 # It is published, independently registry-verified and tagged.
-dotmac-kernel = ">=0.1.0a106"
+dotmac-kernel = ">=0.1.0a113"
 sqlalchemy = "^2.0"
 
 [build-system]

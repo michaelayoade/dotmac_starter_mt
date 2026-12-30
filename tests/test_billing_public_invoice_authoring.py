@@ -10,9 +10,11 @@ from dotmac_billing import (
     IssuedRatedInvoiceV1,
     IssueRatedInvoiceV1,
     get_invoice_document_fact,
-    issue_rated_invoice,
     models,
     service,
+)
+from dotmac_billing.service import (
+    issue_rated_invoice,
 )
 from dotmac_billing.errors import BillingConflict, BillingRuleViolation
 from dotmac_billing.service import create_billing_account
@@ -36,6 +38,7 @@ from dotmac_numbering import (
 from sqlalchemy import func, select, text
 
 from tests import test_billing_isolation as billing
+from dotmac_kernel.testing.stand_ins import stand_in
 
 
 @pytest.fixture(scope="module")
@@ -359,7 +362,11 @@ def test_failure_rolls_back_only_authoring_operation(
                 original(*args, **kwargs)
                 raise ValueError("injected issuance failure")
 
-            monkeypatch.setattr(service, "_document_fact", fail_after_fact)
+            monkeypatch.setattr(
+                service,
+                "_document_fact",
+                stand_in(service._document_fact, fail_after_fact),
+            )
         with pytest.raises(ValueError):
             _issue(session, scope, command, RealNumbering(fail=failure == "numbering"))
         assert session.get_transaction() is root and root.is_active

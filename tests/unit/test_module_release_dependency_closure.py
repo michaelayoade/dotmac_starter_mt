@@ -65,17 +65,17 @@ def policy(release, monkeypatch, tmp_path):
 
 def test_real_fulfillment_closure_and_shared_root_are_deduplicated(release):
     closure = release._module_closure(
-        ["dotmac-fulfillment==0.1.0a3", "dotmac-durable-timers==0.1.0a5"]
+        ["dotmac-fulfillment==0.1.0a3", "dotmac-durable-timers==0.1.0a6"]
     )
     assert [entry["code"] for entry in closure] == ["durable_timers", "fulfillment"]
     assert closure[1]["dependencies"] == ("durable_timers",)
-    assert closure[0]["version"] == "0.1.0a5"
+    assert closure[0]["version"] == "0.1.0a6"
     assert (
         "dotmac-durable-timers" not in closure[1]["wheel_contents"]["allowed_requires"]
     )
     assert [
         path.name for path in release._smoke_dependencies(closure, "dotmac-fulfillment")
-    ] == ["dotmac-durable-timers"]
+    ] == ["dotmac-durable-timers", "dotmac-ui"]
 
 
 def test_dependency_free_and_existing_python_input(release):
@@ -351,6 +351,14 @@ def _smoke_wheels(release, tmp_path):
                 f"Name: {member['distribution']}\nVersion: {version}\n",
             )
         wheels.append(wheel)
+    # durable-timers draws its pages with dotmac-ui, so its wheel is smoked too.
+    ui = tmp_path / "dotmac_ui-0.1.0a10-py3-none-any.whl"
+    with zipfile.ZipFile(ui, "w") as archive:
+        archive.writestr(
+            "dotmac_ui-0.1.0a10.dist-info/METADATA",
+            "Name: dotmac-ui\nVersion: 0.1.0a10\n",
+        )
+    wheels.append(ui)
     return closure, wheels
 
 

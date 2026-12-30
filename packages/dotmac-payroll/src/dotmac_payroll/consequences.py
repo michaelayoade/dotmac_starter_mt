@@ -16,6 +16,7 @@ from datetime import date
 from decimal import Decimal
 from uuid import UUID
 
+from dotmac_kernel.money import DEFAULT_ROUNDING
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -118,8 +119,12 @@ def _seal(
     entries = tuple(
         PayrollAccountingEntry(
             account_ref,
-            debit=amount.quantize(quantum) if side == _DEBIT else Decimal(0),
-            credit=amount.quantize(quantum) if side == _CREDIT else Decimal(0),
+            debit=amount.quantize(quantum, rounding=DEFAULT_ROUNDING)
+            if side == _DEBIT
+            else Decimal(0),
+            credit=amount.quantize(quantum, rounding=DEFAULT_ROUNDING)
+            if side == _CREDIT
+            else Decimal(0),
         )
         for (account_ref, side), amount in ordered
     )

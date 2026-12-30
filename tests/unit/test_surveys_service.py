@@ -6,7 +6,17 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
+from cryptography.fernet import Fernet
+from dotmac_forms.models import (
+    Form,
+    FormField,
+    FormFieldOption,
+    FormSection,
+    FormVersion,
+)
+from dotmac_kernel import settings_crypto
 from dotmac_kernel.models import Base, Tenant
+from dotmac_kernel.settings_models import DomainSetting
 from dotmac_surveys import (
     Answer,
     InvitationRequest,
@@ -20,7 +30,9 @@ from dotmac_surveys import (
     create_survey,
     expire_invitation,
     issue_invitation,
+    open_invitation,
     rebuild_survey_metrics,
+    renew_invitation,
     submit_invited_response,
     transition_survey_status,
     update_draft_survey,
@@ -29,12 +41,21 @@ from dotmac_surveys.models import Survey, SurveyInvitation, SurveyResponse
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
+
+@pytest.fixture(autouse=True)
+def _app_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(settings_crypto.KEY_ENV_VAR, Fernet.generate_key().decode())
+
 
 @pytest.fixture
 def db() -> Session:
     engine = create_engine(
         "sqlite:///:memory:",
-        execution_options={"schema_translate_map": {"mod_surveys": None}},
+        execution_options={
+            "schema_translate_map": {"mod_surveys": None, "mod_forms": None}
+        },
     )
     Base.metadata.create_all(
         engine,
@@ -43,8 +64,15 @@ def db() -> Session:
             Survey.__table__,
             SurveyInvitation.__table__,
             SurveyResponse.__table__,
+            DomainSetting.__table__,
+            Form.__table__,
+            FormVersion.__table__,
+            FormSection.__table__,
+            FormField.__table__,
+            FormFieldOption.__table__,
         ],
     )
+    record_app_key(engine)
     session = Session(engine)
     try:
         yield session
@@ -142,7 +170,10 @@ def test_invitation_replay_uses_source_event_identity_not_a_product_fk(
 
     assert replay.replayed is True
     assert replay.invitation.id == first.invitation.id
-    assert replay.token == first.token
+    # only the hash is kept: a repeat has no link to give
+    assert replay.token == ""
+    assert first.token not in str(first.invitation.token_digest)
+    assert first.invitation.token_secret_sealed is None
     assert db.scalars(select(SurveyInvitation)).all() == [first.invitation]
 
 
@@ -257,3 +288,80 @@ def test_tracked_response_is_immutable_and_rebuilds_metrics(db: Session) -> None
     metrics = rebuild_survey_metrics(db, tenant_id=tenant.id, survey_id=survey.id)
     assert metrics.total_responses == 1
     assert float(metrics.avg_rating or 0) == 5.0
+
+
+def test_an_anonymous_answer_is_kept_apart_and_shown_only_from_the_minimum(
+    db: Session,
+) -> None:
+    tenant = _tenant(db)
+    definition = SurveyDefinition(
+        name="Staff pulse",
+        questions=(Question("rating", QuestionType.RATING, "Rate us"),),
+        anonymous=True,
+    )
+    survey = create_survey(db, tenant_id=tenant.id, definition=definition)
+    transition_survey_status(
+        db,
+        tenant_id=tenant.id,
+        survey_id=survey.id,
+        expected=SurveyStatus.DRAFT,
+        requested=SurveyStatus.ACTIVE,
+    )
+    issued = issue_invitation(
+        db,
+        tenant_id=tenant.id,
+        request=InvitationRequest(
+            survey_id=survey.id,
+            recipient_ref="party:one",
+            source_owner="test",
+            source_event_id="one",
+        ),
+    )
+    when = datetime.now(UTC).replace(hour=13, minute=5)
+    submit_invited_response(
+        db,
+        tenant_id=tenant.id,
+        token=issued.token,
+        submission=ResponseSubmission(
+            answers=(Answer("rating", "4"),), submitted_at=when
+        ),
+    )
+    answer = db.scalars(select(SurveyResponse)).one()
+    assert answer.invitation_id is None
+    assert (answer.submitted_at.hour, answer.submitted_at.minute) == (0, 0)
+    assert answer.created_at.hour == 0
+    assert issued.invitation.completed_at.hour == 0
+    assert survey.total_responses == 1 and survey.avg_rating is None
+
+
+def test_asking_again_makes_a_new_link_and_the_old_one_stops(db: Session) -> None:
+    tenant = _tenant(db)
+    survey = _active_survey(db, tenant.id)
+    first = issue_invitation(
+        db,
+        tenant_id=tenant.id,
+        request=InvitationRequest(
+            survey_id=survey.id,
+            recipient_ref="party:customer-43",
+            source_owner="support.ticket_lifecycle",
+            source_event_id="evt-2",
+        ),
+    )
+    now = datetime.now(UTC)
+    again = renew_invitation(
+        db, tenant_id=tenant.id, invitation_id=first.invitation.id, at=now
+    )
+    with pytest.raises(InvitationUnavailable):
+        open_invitation(db, tenant_id=tenant.id, token=first.token, at=now)
+    assert open_invitation(db, tenant_id=tenant.id, token=again.token, at=now)
+    assert again.invitation.asked_at == now  # a restore is measured against it
+
+
+def test_activating_publishes_the_questions_and_an_answer_says_the_version(
+    db: Session,
+) -> None:
+    tenant = _tenant(db)
+    survey = _active_survey(db, tenant.id)
+    assert survey.form_version_id is not None
+    version = db.get(FormVersion, survey.form_version_id)
+    assert version is not None and version.status == "published"

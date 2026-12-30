@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import enum
 from datetime import UTC, datetime
-from typing import ClassVar
+from typing import ClassVar, Final
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -37,6 +37,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import Mapped, mapped_column
 
+from dotmac_kernel.audit_columns import audited
 from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 from dotmac_kernel.setting_scopes import PLATFORM, TENANT
 from dotmac_kernel.setting_value_types import SettingValueType
@@ -76,6 +77,9 @@ class SettingDomain(str):
     branding: ClassVar[SettingDomain]
     custom_fields: ClassVar[SettingDomain]
     display: ClassVar[SettingDomain]
+    wording: ClassVar[SettingDomain]
+    personal: ClassVar[SettingDomain]
+    lists: ClassVar[SettingDomain]
 
     @property
     def value(self) -> str:
@@ -90,13 +94,36 @@ class SettingDomain(str):
 # rather than editing this tuple.
 KERNEL_SETTING_DOMAINS: tuple[SettingDomain, ...] = tuple(
     SettingDomain(name)
-    for name in ("auth", "audit", "branding", "custom_fields", "display")
+    for name in (
+        "auth",
+        "audit",
+        "branding",
+        "command_road",
+        "custom_fields",
+        "display",
+        "wording",
+        "personal",
+        "lists",
+        "map",
+        "installation",
+        "phone",
+        "relay",
+    )
 )
 for _domain in KERNEL_SETTING_DOMAINS:
     setattr(SettingDomain, str(_domain), _domain)
 del _domain
 
 
+#: The area a person's own choices live in (columns, view, home cards). The
+#: history table records tenant, area and key but NOT the scope, so a person's
+#: row in a tenant area (`wording`) would mix with the tenant's and could be
+#: restored over it. Tenant settings pages, search, export, history and the
+#: tenant admin writers leave this area out.
+PERSONAL_DOMAIN: Final[SettingDomain] = SettingDomain("personal")
+
+
+@audited(record=False, harmless=("is_secret",))
 class DomainSetting(Base, TimestampMixin):
     """A single setting row, either tenant-owned or a platform default.
 
@@ -219,6 +246,7 @@ class SettingChangeAction(str, enum.Enum):
     delete = "delete"
 
 
+@audited(record=False, harmless=("secret_changed",))
 class DomainSettingHistory(Base):
     """One recorded transition of a setting's value.
 
@@ -301,9 +329,9 @@ class DomainSettingHistory(Base):
     # CLI genuinely has no actor, and recording "unknown" honestly beats
     # inventing one. A caller with request context passes a
     # `SettingChangeContext`; one without simply does not.
-    changed_by_party_id: Mapped[UUID | None] = mapped_column(
-        Uuid(), ForeignKey("parties.id", ondelete="SET NULL"), nullable=True
-    )
+    # No foreign key, like the audit actor: an app with its own people table
+    # records its person here (migration 0039).
+    changed_by_party_id: Mapped[UUID | None] = mapped_column(Uuid(), nullable=True)
     change_reason: Mapped[str | None] = mapped_column(Text)
     # 45 characters holds an IPv6 address with an embedded IPv4 suffix.
     ip_address: Mapped[str | None] = mapped_column(String(45))
@@ -314,6 +342,7 @@ class DomainSettingHistory(Base):
 
 __all__ = [
     "KERNEL_SETTING_DOMAINS",
+    "PERSONAL_DOMAIN",
     "DomainSetting",
     "DomainSettingHistory",
     "SettingChangeAction",

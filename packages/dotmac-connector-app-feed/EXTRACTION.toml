@@ -1,0 +1,51 @@
+schema_version = 1
+package = "dotmac-connector-app-feed"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+
+owner = "Reading another Dotmac application's change list: one page per poll over the connection's address, sealed read key and bound network targets, and refusal of any page that is not exactly the published format or would repeat or lose a change."
+
+contract = "Implement dotmac-integration POLL SPI >=1.8,<2.0 for connector key app_feed, capability app.feed.changes.v1, declared by the composing application. Read the page the kernel publishes, deletions included, and answer every failure as try again, stop or needs a person. Own no table, queue, retry, checkpoint, setting store or business decision, and expose no arbitrary URL, path or query."
+
+# The publisher already exists in the kernel; no application reads its page yet,
+# so there is no reader to port.
+source_repositories = ["dotmac_starter_mt", "dotmac_erp", "dotmac_sub"]
+source_revisions = [
+  "dotmac_erp:ed49df940601f7a7fea56efa3c70e3be1496ab5f",
+  "dotmac_sub:7455b732d6c41f66c6a6ee1858f5637b5de7eee8",
+  "dotmac_starter_mt:8e12519816147f9aa00e6659c48755321442ddd9",
+]
+source_paths = [
+  "dotmac_starter_mt@8e12519816147f9aa00e6659c48755321442ddd9:packages/dotmac-kernel/src/dotmac_kernel/resource_api.py",
+]
+preserved_tests = [
+  "dotmac_starter_mt:packages/dotmac-connector-app-feed/tests/test_app_feed.py",
+  "dotmac_starter_mt:tests/test_app_feed_postgres.py",
+]
+
+contract_consumers = []
+candidate_consumers = ["dotmac_sub", "dotmac_erp"]
+
+inventory_evidence = [
+  "docs/adr/0024-apps-compose-by-synchronizing-data.md",
+]
+
+first_cutover = "After the integrator can run inside an application and apply what it receives, one low-risk flow moves from its webhook and pull to this connector. This dossier authorizes none of that."
+shadow_and_drift = "Proof is the test against the real publisher on PostgreSQL, then a preview on real records from a database copy. No side-by-side sending."
+local_copy_retirement = "Each application removes the replaced webhook and pull in the change that moves the flow."
+next_action = "Architect review; release stays disabled."
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "ed49df940601f7a7fea56efa3c70e3be1496ab5f"
+evidence_paths = ["app/services/dotmac_sub/staff_sync.py", "app/tasks/staff_sync.py"]
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "inventory_only"
+retirement_required = false
+revision = "7455b732d6c41f66c6a6ee1858f5637b5de7eee8"
+evidence_paths = ["app/api/staff_sync.py", "app/api/erp_staff_access_webhooks.py"]

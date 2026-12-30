@@ -1,7 +1,16 @@
 # Changelog
 
+## What makes these records (unreleased, not tested)
+
+- The records nothing names a maker of say in words what makes them
+  (`made_note=`); none of them claims one the register could not check.
+  Declarations only: no right, road or write changes.
+
 ## 0.2.0a1 — unreleased
 
+- The `session_key` column is now `session_digest`, what it always held
+  (`wa_0002`; not tested).
+- Kernel floor `>=0.1.0a113`: the models declare their audit columns (`dotmac_kernel.audit_columns`).
 - Replace domain computation with a private batched Rust extension behind the existing Python API.
 - Ship a platform-specific CPython wheel and a complete locked native source archive.
 - Keep authorization, persistence, transactions and audit with their existing Python owners.

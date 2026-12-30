@@ -8,12 +8,40 @@ packages = [{ include = "dotmac_sales", from = "src" }]
 include = [
     { path = "src/dotmac_sales/py.typed", format = ["sdist", "wheel"] },
     { path = "src/dotmac_sales/migrations/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_sales/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a88"
+dotmac-customers = ">=0.1.0a5"
+dotmac-party = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+# Only its links need it.
+dotmac-commercial-agreements = { version = "*", optional = true }
+# Only its links need it.
+dotmac-document-rendering = { version = ">=0.1.0a2", optional = true }
+dotmac-template-studio = ">=0.2.0a5"
+dotmac-billing = { version = ">=0.1.0a1", optional = true }
+dotmac-forms = { version = ">=0.1.0a1", optional = true }
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+dotmac-money-flows = { version = ">=0.1.0a1", optional = true }
+dotmac-payments = { version = ">=0.1.0a1", optional = true }
+dotmac-projects = { version = ">=0.1.0a1", optional = true }
+dotmac-work-orders = { version = ">=0.1.0a2", optional = true }
+dotmac-ui = ">=0.1.0a7"
+dotmac-people = { version = ">=0.1.0a3", optional = true }
+
+[tool.poetry.extras]
+sales_signing = ["dotmac-commercial-agreements", "dotmac-document-rendering"]
+papers = ["dotmac-document-rendering"]
+public_forms = ["dotmac-forms"]
+sales_lead_forms = ["dotmac-integration"]
+follow_ups = ["dotmac-projects"]
+projects_sale_customer = ["dotmac-projects"]
+work_orders_sale_customer = ["dotmac-work-orders"]
+people_sales = ["dotmac-people"]
+sales_pay_link = ["dotmac-billing", "dotmac-money-flows", "dotmac-payments"]
 
 [build-system]
 requires = ["poetry-core"]

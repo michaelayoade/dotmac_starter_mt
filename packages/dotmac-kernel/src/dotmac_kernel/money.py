@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from dotmac_kernel.exceptions import BadRequestError
+
 # What a Money amount may be constructed from — never `float` (inexact).
 Amountable = int | str | Decimal
 
@@ -59,26 +61,68 @@ class Currency:
         return Decimal(1).scaleb(-self.minor_units)  # e.g. 2 -> 0.01
 
 
-# A small registry of the currencies the fleet uses; extend as needed. Unknown
-# codes are still constructable via `Currency(code, minor_units)` — this is a
-# convenience lookup, not an allowlist.
+# ISO 4217, list one (current currencies), published 2026-09-17 by SIX, its
+# maintenance agency: the number of decimals of each code. Codes it gives none
+# (metals, funds of account, test codes) are not listed. A listed currency is one
+# the system can reckon in; which ones a company uses is a setting.
+_ISO_4217: dict[int, str] = {
+    0: ("BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF"),
+    2: (
+        "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BOV BRL "
+        "BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CNY COP COU CRC CUP CVE CZK "
+        "DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GTQ GYD HKD "
+        "HNL HTG HUF IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP LKR "
+        "LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN "
+        "NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR "
+        "SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT "
+        "TOP TRY TTD TWD TZS UAH USD USN UYU UZS VED VES WST XAD XCD XCG YER "
+        "ZAR ZMW ZWG"
+    ),
+    3: ("BHD IQD JOD KWD LYD OMR TND"),
+    4: ("CLF UYW"),
+}
 _REGISTRY: dict[str, Currency] = {
-    c.code: c
-    for c in (
-        Currency("NGN", 2),
-        Currency("USD", 2),
-        Currency("EUR", 2),
-        Currency("GBP", 2),
-        Currency("JPY", 0),
-    )
+    code: Currency(code, units)
+    for units, codes in _ISO_4217.items()
+    for code in codes.split()
 }
 
 
+def listed_currencies() -> tuple[Currency, ...]:
+    """Every listed currency, by code: what a form offers."""
+    return tuple(_REGISTRY[code] for code in sorted(_REGISTRY))
+
+
+def registered_currency(code: str) -> Currency | None:
+    """The listed `Currency` of this code, or None: for input that must not be
+    guessed at. Never raises on a word that is no code."""
+    return _REGISTRY.get(code.strip().upper())
+
+
 def currency(code: str) -> Currency:
-    """Look up a registered `Currency` by code, else a 2-minor-unit default.
-    Construct `Currency(code, minor_units)` directly for a non-2-digit currency
-    not in the registry."""
+    """Look up a listed `Currency` by code, else a 2-minor-unit default."""
     return _REGISTRY.get(code.upper(), Currency(code, 2))
+
+
+def _known(unit: Currency) -> Currency:
+    """A code as text reaches here from a row or a file, past the type."""
+    if not isinstance(unit, Currency):
+        raise MoneyError(f"{unit!r} is no Currency: look its code up with currency()")
+    return unit
+
+
+def exact_amount(amount: Amountable, unit: Currency) -> Decimal:
+    """``amount`` as it is, or refused: never rounded on the way in."""
+    refused = f"not an exact {unit.code} amount ({unit.minor_units} decimal places)"
+    if isinstance(amount, (float, bool)):
+        raise BadRequestError(refused)
+    try:
+        found = Decimal(amount)
+        if not found.is_finite() or found != found.quantize(unit._quantum):
+            raise BadRequestError(refused)
+    except (InvalidOperation, ValueError) as exc:
+        raise BadRequestError(refused) from exc
+    return found
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +135,7 @@ class Money:
     currency: Currency
 
     def __post_init__(self) -> None:
+        _known(self.currency)
         object.__setattr__(self, "amount", self._quantize(self.amount))
 
     # ── construction ─────────────────────────────────────────────────────────
@@ -106,7 +151,7 @@ class Money:
             dec = Decimal(amount)
         except (InvalidOperation, ValueError) as exc:
             raise MoneyError(f"not a valid amount: {amount!r}") from exc
-        quantum = currency._quantum
+        quantum = _known(currency)._quantum
         return cls(dec.quantize(quantum, rounding=rounding), currency)
 
     @classmethod
@@ -261,4 +306,6 @@ __all__ = [
     "Money",
     "MoneyError",
     "currency",
+    "exact_amount",
+    "registered_currency",
 ]

@@ -100,6 +100,9 @@ class SubAccountingConnector:
     historical_manifests: tuple[ConnectorManifest, ...] = ()
     modes: frozenset[ConnectorMode] = frozenset({ConnectorMode.POLL})
 
+    #: The test reads one invoice of the feed and keeps nothing.
+    test_poll: tuple[str, Mapping[str, object]] = (CAPABILITY_ID, {"limit": 1})
+
     def poll_handler_for(self, capability_id: str) -> PollHandler:
         self.manifest.require_declares(capability_id)
         return SubAccountingPollHandler(self.transport, self.timeout_seconds)

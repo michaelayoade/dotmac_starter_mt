@@ -8,10 +8,10 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -237,7 +237,9 @@ def record_entity(db: Session, command: EntityObservation) -> RecordOutcome:
             )
         )
         db.flush()
-        _refresh_projections(db, command.source.tenant_id)
+        _refresh_projections(
+            db, command.source.tenant_id, _account_of(command), envelope.id
+        )
     return RecordOutcome(envelope.id, envelope.content_fingerprint, status)
 
 
@@ -275,7 +277,9 @@ def record_hierarchy(db: Session, command: HierarchyObservation) -> RecordOutcom
             )
         )
         db.flush()
-        _refresh_projections(db, command.source.tenant_id)
+        _refresh_projections(
+            db, command.source.tenant_id, _account_of(command), envelope.id
+        )
     return RecordOutcome(envelope.id, envelope.content_fingerprint, status)
 
 
@@ -337,7 +341,7 @@ def record_metric(db: Session, command: MetricObservation) -> RecordOutcome:
             )
             db.flush()
     if created:
-        _refresh_projections(db, command.source.tenant_id)
+        _refresh_metric(db, command.source.tenant_id, period.id)
     return RecordOutcome(envelope.id, envelope.content_fingerprint, status)
 
 
@@ -985,12 +989,102 @@ def _get_or_create_period(db: Session, command: MetricObservation) -> MetricPeri
     return period
 
 
-def _refresh_projections(db: Session, tenant_id: UUID) -> None:
-    _replace_projections(db, tenant_id, _expected_projections(db, tenant_id))
+#: (installation, source system, account): what a record of one advert touches.
+_Account = tuple[str, str, str]
+
+
+def _account_of(command: EntityObservation | HierarchyObservation) -> _Account:
+    return (
+        command.source.installation_ref,
+        command.source.source_system,
+        command.external_account_ref,
+    )
+
+
+def _within(
+    fact: Any, account: _Account | None, standing: Any, new: UUID | None
+) -> tuple[Any, ...]:
+    """Narrows a query over ``fact`` joined with its envelope to one account,
+    and with ``new`` to what stands there now (``standing``, the projection) and
+    the new observation: the latest of those two is the latest of all."""
+    if account is None:
+        return ()
+    found = (
+        ObservationEnvelope.installation_ref == account[0],
+        ObservationEnvelope.source_system == account[1],
+        fact.external_account_ref == account[2],
+    )
+    if new is None:
+        return found
+    held = select(standing.observation_id).where(
+        standing.installation_ref == account[0],
+        standing.source_system == account[1],
+        standing.external_account_ref == account[2],
+    )
+    return (*found, or_(fact.observation_id == new, fact.observation_id.in_(held)))
+
+
+def _lock_account(db: Session, tenant_id: UUID, account: _Account) -> None:
+    """Its standing rows are read, removed and written again: one at a time."""
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    identity = "\x1f".join(("account", str(tenant_id), *account))
+    lock = int.from_bytes(
+        hashlib.sha256(identity.encode()).digest()[:8], byteorder="big", signed=True
+    )
+    db.execute(select(func.pg_advisory_xact_lock(lock)))
+
+
+def _refresh_projections(
+    db: Session,
+    tenant_id: UUID,
+    account: _Account | None = None,
+    new: UUID | None = None,
+) -> None:
+    if account is not None:
+        _lock_account(db, tenant_id, account)
+    expected = _expected_projections(db, tenant_id, account, new)
+    _replace_projections(db, tenant_id, expected, account)
+
+
+def _refresh_metric(db: Session, tenant_id: UUID, period_id: UUID) -> None:
+    """One figure of one day: the other periods are left as they are."""
+    rows = db.execute(
+        select(MetricFact, ObservationEnvelope)
+        .join(
+            ObservationEnvelope,
+            (ObservationEnvelope.tenant_id == MetricFact.tenant_id)
+            & (ObservationEnvelope.id == MetricFact.observation_id),
+        )
+        .where(MetricFact.tenant_id == tenant_id, MetricFact.period_id == period_id)
+    ).all()
+    db.execute(
+        delete(CurrentMetric).where(
+            CurrentMetric.tenant_id == tenant_id,
+            CurrentMetric.period_id == period_id,
+        )
+    )
+    for fact, envelope in [max(rows, key=lambda row: _effective_key(row[1]))]:
+        db.add(CurrentMetric(tenant_id=tenant_id, **_current_metric(fact, envelope)))
+    db.flush()
+
+
+def _current_metric(
+    fact: MetricFact, envelope: ObservationEnvelope
+) -> dict[str, object]:
+    return {
+        "observation_id": envelope.id,
+        "period_id": fact.period_id,
+        "source_observed_at": _aware(envelope.source_observed_at),
+        "projection_fingerprint": envelope.content_fingerprint,
+    }
 
 
 def _expected_projections(
-    db: Session, tenant_id: UUID
+    db: Session,
+    tenant_id: UUID,
+    account: _Account | None = None,
+    new: UUID | None = None,
 ) -> dict[str, dict[tuple[str, ...], dict[str, object]]]:
     entity_candidates: dict[_EntityKey, tuple[EntityFact, ObservationEnvelope]] = {}
     entity_rows = db.execute(
@@ -1000,7 +1094,10 @@ def _expected_projections(
             (ObservationEnvelope.tenant_id == EntityFact.tenant_id)
             & (ObservationEnvelope.id == EntityFact.observation_id),
         )
-        .where(EntityFact.tenant_id == tenant_id)
+        .where(
+            EntityFact.tenant_id == tenant_id,
+            *_within(EntityFact, account, CurrentEntity, new),
+        )
     ).all()
     for entity_fact, entity_envelope in entity_rows:
         entity_key = (
@@ -1043,7 +1140,10 @@ def _expected_projections(
             (ObservationEnvelope.tenant_id == HierarchyFact.tenant_id)
             & (ObservationEnvelope.id == HierarchyFact.observation_id),
         )
-        .where(HierarchyFact.tenant_id == tenant_id)
+        .where(
+            HierarchyFact.tenant_id == tenant_id,
+            *_within(HierarchyFact, account, CurrentHierarchy, new),
+        )
     ).all()
     for hierarchy_fact, hierarchy_envelope in hierarchy_rows:
         hierarchy_key = (
@@ -1106,15 +1206,20 @@ def _expected_projections(
     metric_candidates: dict[
         tuple[str, ...], tuple[MetricFact, ObservationEnvelope]
     ] = {}
-    metric_rows = db.execute(
-        select(MetricFact, ObservationEnvelope)
-        .join(
-            ObservationEnvelope,
-            (ObservationEnvelope.tenant_id == MetricFact.tenant_id)
-            & (ObservationEnvelope.id == MetricFact.observation_id),
-        )
-        .where(MetricFact.tenant_id == tenant_id)
-    ).all()
+    # an entity or a hierarchy edge changes no figure
+    metric_rows = (
+        []
+        if account is not None
+        else db.execute(
+            select(MetricFact, ObservationEnvelope)
+            .join(
+                ObservationEnvelope,
+                (ObservationEnvelope.tenant_id == MetricFact.tenant_id)
+                & (ObservationEnvelope.id == MetricFact.observation_id),
+            )
+            .where(MetricFact.tenant_id == tenant_id)
+        ).all()
+    )
     for metric_fact, metric_envelope in metric_rows:
         metric_key = (str(metric_fact.period_id),)
         metric_previous = metric_candidates.get(metric_key)
@@ -1127,12 +1232,9 @@ def _expected_projections(
         projected_metric_fact,
         projected_metric_envelope,
     ) in metric_candidates.items():
-        metrics[projected_metric_key] = {
-            "observation_id": projected_metric_envelope.id,
-            "period_id": projected_metric_fact.period_id,
-            "source_observed_at": _aware(projected_metric_envelope.source_observed_at),
-            "projection_fingerprint": (projected_metric_envelope.content_fingerprint),
-        }
+        metrics[projected_metric_key] = _current_metric(
+            projected_metric_fact, projected_metric_envelope
+        )
     return {"entities": entities, "hierarchy": hierarchy, "metrics": metrics}
 
 
@@ -1155,10 +1257,19 @@ def _replace_projections(
     db: Session,
     tenant_id: UUID,
     expected: dict[str, dict[tuple[str, ...], dict[str, object]]],
+    account: _Account | None = None,
 ) -> None:
-    db.execute(delete(CurrentMetric).where(CurrentMetric.tenant_id == tenant_id))
-    db.execute(delete(CurrentHierarchy).where(CurrentHierarchy.tenant_id == tenant_id))
-    db.execute(delete(CurrentEntity).where(CurrentEntity.tenant_id == tenant_id))
+    if account is None:
+        db.execute(delete(CurrentMetric).where(CurrentMetric.tenant_id == tenant_id))
+    for held in (CurrentHierarchy, CurrentEntity):
+        statement = delete(held).where(held.tenant_id == tenant_id)
+        if account is not None:
+            statement = statement.where(
+                held.installation_ref == account[0],
+                held.source_system == account[1],
+                held.external_account_ref == account[2],
+            )
+        db.execute(statement)
     for row in expected["entities"].values():
         db.add(CurrentEntity(tenant_id=tenant_id, **row))
     for row in expected["hierarchy"].values():

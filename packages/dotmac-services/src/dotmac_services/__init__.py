@@ -12,14 +12,14 @@ from dotmac_services.migrations import versions_dir
 from dotmac_services.models import ServiceInstance, ServiceLifecycleEvent
 from dotmac_services.service import create_service, transition_service
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 __all__ = [
     "Conflict",
     "CreateService",
     "ServiceInstance",
     "ServiceLifecycleEvent",
-    "ServicesError",
     "ServiceStatus",
+    "ServicesError",
     "TransitionService",
     "__version__",
     "create_service",

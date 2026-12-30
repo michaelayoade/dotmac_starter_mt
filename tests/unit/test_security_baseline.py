@@ -21,11 +21,9 @@ from dotmac_kernel.middleware.security_headers import (
 )
 from dotmac_kernel.models import Party, PartyPerson, PartyType, Tenant, UserCredential
 from dotmac_kernel.web_surfaces import BrowserSecurityRequirement
+from dotmac_staff_workspace.signin import service as auth_service
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-from app.features.auth import service as auth_service
-from app.features.auth.schemas import LoginRequest
 
 _TIGHTER_CSP = _STRICT_CSP.replace(
     "img-src 'self' data: https:", "img-src 'self' data:"
@@ -95,14 +93,10 @@ class TestLoginHardening:
         self, db, tenant_with_legacy_credential
     ):
         tenant, credential = tenant_with_legacy_credential
-        result = auth_service.login(
-            db,
-            tenant,
-            LoginRequest(
-                email="legacy@argon.example.com", password="legacy-password-123"
-            ),
+        token = auth_service.api_sign_in(
+            db, tenant, "legacy@argon.example.com", "legacy-password-123"
         )
-        assert result.access_token
+        assert token
         assert credential.password_hash.startswith("$argon2id$")
         # ... and the upgraded hash still verifies the same password.
         assert security.verify_password("legacy-password-123", credential.password_hash)
@@ -112,16 +106,13 @@ class TestLoginHardening:
 
         tenant, credential = tenant_with_legacy_credential
         with pytest.raises(UnauthorizedError):
-            auth_service.login(
-                db,
-                tenant,
-                LoginRequest(email="legacy@argon.example.com", password="wrong"),
-            )
+            auth_service.api_sign_in(db, tenant, "legacy@argon.example.com", "wrong")
         assert credential.password_hash.startswith("pbkdf2_sha256$")
 
     def test_unknown_email_burns_a_dummy_verification(self, db, monkeypatch):
         """Constant-work: the miss path must run exactly one verify, against
-        the module dummy hash (asserted via counter, not wall-clock)."""
+        a dummy hash (asserted via counter, not wall-clock)."""
+        from dotmac_kernel import credential_lifecycle
         from dotmac_kernel.exceptions import UnauthorizedError
 
         tenant = Tenant(slug="cw", name="Constant Work")
@@ -129,20 +120,16 @@ class TestLoginHardening:
         db.flush()
 
         calls: list[str] = []
-        real_verify = auth_service.verify_password
+        real_verify = credential_lifecycle.verify_password
 
         def counting_verify(password: str, password_hash: str) -> bool:
             calls.append(password_hash)
             return real_verify(password, password_hash)
 
-        monkeypatch.setattr(auth_service, "verify_password", counting_verify)
+        monkeypatch.setattr(credential_lifecycle, "verify_password", counting_verify)
         with pytest.raises(UnauthorizedError):
-            auth_service.login(
-                db,
-                tenant,
-                LoginRequest(email="nobody@cw.example.com", password="whatever"),
-            )
-        assert calls == [auth_service._DUMMY_HASH]
+            auth_service.api_sign_in(db, tenant, "nobody@cw.example.com", "whatever")
+        assert len(calls) == 1 and calls[0].startswith("$argon2id$")
 
 
 def _headers_app(**mw_kwargs) -> TestClient:
@@ -307,3 +294,23 @@ class TestBoundedRateLimitStore:
         client.get("/no-such-route/2" + "x" * 200)
         for key in captured:
             assert "unmatched:" in key  # bounded hash bucket, never raw path
+
+
+def test_nosniff_is_sent_once_when_the_response_already_carries_it() -> None:
+    from fastapi import FastAPI, Response
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.get("/picture")
+    def picture() -> Response:
+        return Response(b"x", headers={"X-Content-Type-Options": "nosniff"})
+
+    @app.get("/plain")
+    def plain() -> Response:
+        return Response(b"x")
+
+    app.add_middleware(SecurityHeadersMiddleware)
+    client = TestClient(app)
+    assert client.get("/picture").headers["x-content-type-options"] == "nosniff"
+    assert client.get("/plain").headers["x-content-type-options"] == "nosniff"

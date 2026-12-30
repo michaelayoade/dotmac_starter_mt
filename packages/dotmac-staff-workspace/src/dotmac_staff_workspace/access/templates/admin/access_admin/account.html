@@ -1,0 +1,136 @@
+{# One's own sessions, remembered devices and password. #}
+{% extends surface.shell or "layouts/admin.html" %}
+
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, form_actions %}
+{% block admin_content %}
+{% call page_frame("My devices") %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% if notice %}<p role="status">{{ notice }}</p>{% endif %}
+{% call(row) data_table(
+  [{"key": "device", "label": "Device"}, {"key": "ip", "label": "Address", "priority": 3}, {"key": "since", "label": "Signed in", "priority": 2}, {"key": "used", "label": "Last used", "priority": 2}, {"key": "end", "label": ""}],
+  sessions, label="My devices", empty_title="No devices") %}
+{% set s = row[0] %}
+{% call data_cell("title") %}{{ s.user_agent or "Unknown" }}{% if row[1] %} (this one){% endif %}{% endcall %}
+{% call data_cell() %}{{ s.ip or "" }}{% endcall %}
+{% call data_cell("nowrap") %}{{ s.created_at.strftime("%Y-%m-%d %H:%M") }}{% endcall %}
+{% call data_cell("nowrap") %}{{ s.last_seen_at.strftime("%Y-%m-%d %H:%M") if s.last_seen_at else "" }}{% endcall %}
+{% call data_cell("end") %}<form method="post" action="{{ surface_url('account_end_session', session_id=s.id) }}">
+  {{ csrf_field(csrf_token) }}<button class="dmui-button" type="submit">Sign out</button>
+</form>{% endcall %}
+{% endcall %}
+<form method="post" action="{{ surface_url('account_end_all') }}">
+  {{ csrf_field(csrf_token) }}
+  <button class="dmui-button" type="submit">Sign out everywhere</button>
+</form>
+{% if remembered %}
+<h2>Remembered devices</h2>
+<ul>
+{% for d in remembered %}
+<li>{{ d.created_at.strftime("%Y-%m-%d") }} to {{ d.expires_at.strftime("%Y-%m-%d") }}
+  <form method="post" action="{{ surface_url('account_forget_device', device_id=d.id) }}">
+    {{ csrf_field(csrf_token) }}<button class="dmui-button" type="submit">Forget</button>
+  </form>
+</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if confirms %}
+<h2>Your e-mail and phone</h2>
+{% if sent %}
+<form method="post" action="{{ surface_url('account_address_code') }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="sent" value="{{ sent }}">
+  {{ text_field("code", "Code", required=true, autocomplete="one-time-code") }}
+  {% if not has_password and not has_second_step %}
+  {{ text_field("proof", "Code sent to your sign-in address", required=true) }}
+  {% endif %}
+  {{ form_actions("Confirm") }}
+</form>
+{% endif %}
+{% if has_password or has_second_step %}
+{% for which, address in held %}
+<form method="post" action="{{ surface_url('account_address_stop') }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="which" value="{{ which }}">
+  <p>{{ address }}</p>
+  {% if has_password %}
+  <label for="p{{ loop.index }}">Current password</label>
+  <input id="p{{ loop.index }}" name="password" type="password" required autocomplete="current-password">
+  {% else %}
+  <label for="p{{ loop.index }}">Authenticator code</label>
+  <input id="p{{ loop.index }}" name="authenticator_code" required autocomplete="one-time-code">
+  {% endif %}
+  {{ form_actions("Stop using") }}
+</form>
+{% endfor %}
+{% endif %}
+<form method="post" action="{{ surface_url('account_address_send') }}">
+  {{ csrf_field(csrf_token) }}
+  <label for="channel">Kind</label>
+  <select id="channel" name="channel"><option value="email">E-mail</option><option value="phone">Phone</option></select>
+  {{ text_field("address", "Address or number", required=true) }}
+  {% if has_password %}
+  {{ text_field("password", "Current password", kind="password", required=true, autocomplete="current-password") }}
+  {% elif has_second_step %}
+  {{ text_field("authenticator_code", "Authenticator code", required=true, autocomplete="one-time-code") }}
+  {% endif %}
+  {{ form_actions("Send me a code") }}
+</form>
+{% endif %}
+{% if photo %}
+<h2>Your photo</h2>
+<p>Everybody on the staff sees this.</p>
+{% if photo.address %}<img src="{{ photo.address }}" alt="" width="96" height="96">{% endif %}
+<form method="post" action="{{ photo.give }}" enctype="multipart/form-data">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="back" value="{{ photo.back }}">
+  <input type="file" name="photo" accept="image/jpeg,image/png" required aria-label="Your photo">
+  <button class="dmui-button" type="submit">Give a photo</button>
+</form>
+{% if photo.remove %}<form method="post" action="{{ photo.remove }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="back" value="{{ photo.back }}">
+  <button class="dmui-button" type="submit">Remove</button>
+</form>{% endif %}
+{% endif %}
+{% if may_set_up %}
+<h2>Second sign-in step</h2>
+<form method="post" action="{{ surface_url('account_second_step') }}">
+  {{ csrf_field(csrf_token) }}
+  <label for="step-password">Current password</label>
+  <input id="step-password" name="password" type="password" required autocomplete="current-password">
+  {{ form_actions("Set up") }}
+</form>
+{% endif %}
+{% if outside.links or outside.offered or outside.waiting %}
+<h2>Sign in with another provider</h2>
+{% if outside.waiting %}
+<p>{{ outside.waiting[0] }}: {{ outside.waiting[1] }}. Is this you?</p>
+<form method="post" action="{{ surface_url('outside_confirm') }}">
+  {{ csrf_field(csrf_token) }}
+  {{ text_field("code", "Your authenticator code", required=true, autocomplete="one-time-code") }}
+  {{ form_actions("Yes, link it") }}
+</form>
+{% endif %}
+{% for link_id, name in outside.links %}
+<form method="post" action="{{ surface_url('outside_unlink', link_id=link_id) }}">
+  {{ csrf_field(csrf_token) }}
+  <p>{{ name }}</p>
+  <label for="unlink{{ loop.index }}">Authenticator code</label>
+  <input id="unlink{{ loop.index }}" name="code" required autocomplete="one-time-code">
+  {{ form_actions("Unlink") }}
+</form>
+{% endfor %}
+{% for code, name in outside.offered %}
+{% if has_second_step %}<p><a href="{{ surface.login_path }}?provider={{ code | urlencode }}&link=1">Link {{ name }}</a></p>
+{% else %}<p>{{ name }}: set up the second sign-in step first.</p>{% endif %}
+{% endfor %}
+{% endif %}
+<h2>Password</h2>
+<form method="post" action="{{ surface_url('account_password') }}">
+  {{ csrf_field(csrf_token) }}
+  {{ text_field("current", "Current password", kind="password", required=true, autocomplete="current-password") }}
+  {{ text_field("password", "New password", kind="password", required=true, autocomplete="new-password") }}
+  {{ text_field("confirm", "New password again", kind="password", required=true, autocomplete="new-password") }}
+  {{ form_actions("Change password") }}
+</form>
+{% endcall %}
+{% endblock %}

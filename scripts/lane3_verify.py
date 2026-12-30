@@ -95,7 +95,13 @@ def _git(checkout: pathlib.Path, *args: str) -> str:
             timeout=60,
             check=False,
             shell=False,
-            env={"LC_ALL": "C", "PATH": "/usr/bin:/bin", "TZ": "UTC"},
+            # never fetches what a partial clone lacks (D-1369)
+            env={
+                "GIT_NO_LAZY_FETCH": "1",
+                "LC_ALL": "C",
+                "PATH": "/usr/bin:/bin",
+                "TZ": "UTC",
+            },
         )
     except (OSError, subprocess.TimeoutExpired):
         _refuse("verify-checkout-unavailable")

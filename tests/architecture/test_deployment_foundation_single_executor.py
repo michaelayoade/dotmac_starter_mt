@@ -108,8 +108,8 @@ def test_every_execute_subcommand_offers_an_authorization() -> None:
     """
     unauthorized = _unauthorized_execute_subcommands(build_parser())
     assert unauthorized == set(UNAUTHORIZED_EXECUTE_BACKLOG), (
-        "the set of `--execute` subcommands with no `--authorization` moved.\n"
-        f"  now:      {sorted(unauthorized)}\n"
+        "the set of `--execute` subcommands with no `--authorization` moved: "
+        f"now {sorted(unauthorized)}.\n"
         f"  recorded: {sorted(UNAUTHORIZED_EXECUTE_BACKLOG)}\n"
         "A NEW entry is a second path from a flag to a mutation, which is the "
         "whole defect this guard exists for. A REMOVED entry is good news that "

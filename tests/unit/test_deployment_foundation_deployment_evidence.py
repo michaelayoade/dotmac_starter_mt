@@ -460,6 +460,6 @@ def test_the_belt_is_still_fastened() -> None:
     """`require_no_secrets` runs over the finished document. It is not the
     braces — it cannot see stderr or SQL — but it catches a PERMITTED field
     carrying an impermissible value, which the closed type cannot."""
-    with pytest.raises(Exception) as exc:
+    with pytest.raises(SpecError) as exc:
         _evidence(product="AKIAIOSFODNN7EXAMPLE_secret=hunter2hunter2").as_document()
     assert exc.type.__name__ in {"SecretValueError", "SpecError"}

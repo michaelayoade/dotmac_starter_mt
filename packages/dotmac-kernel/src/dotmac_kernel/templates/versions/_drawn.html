@@ -1,0 +1,10 @@
+{# What a version looks like. Context: drawn. The document goes only into the sandboxed frame. #}
+{% from "dotmac_ui/components/record_layout.html" import record_facts %}
+{% from "dotmac_ui/components/preformatted_text.html" import preformatted_text %}
+{% from "dotmac_ui/components/preview_frame.html" import preview_frame %}
+<div id="drawn">
+{% if drawn.problem %}<p class="dmui-notice" role="alert">{{ drawn.problem }}</p>{% endif %}
+{% for label, route, params in drawn.images %}<p>{{ label }}</p><img class="dmui-image-field__image" src="{{ surface_url(route, **params) }}" alt="{{ label }}">{% endfor %}
+{% for label, text in drawn.parts %}{{ preformatted_text(label, text) }}{% endfor %}
+{% if drawn.html %}{{ preview_frame("HTML preview", drawn.html) }}{% endif %}
+</div>

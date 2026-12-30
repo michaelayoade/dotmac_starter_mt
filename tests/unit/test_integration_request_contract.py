@@ -32,10 +32,16 @@ from dotmac_integration.query_contract import (
     execute_query,
     prepare_query,
 )
+from dotmac_integration.sealed_store import ConnectorSecret
 from dotmac_integration.spi import ConnectorMode, QueryRequest, QueryResult, QueryStatus
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+from tests.record_app_key import record_app_key
+
+execute_prepared_query = with_reader(execute_prepared_query)
 
 CAPABILITY = "fleet.tracking.position.history.v1"
 SECRET = "QUERY-SECRET-SENTINEL-8c22b2"
@@ -123,8 +129,14 @@ def engine() -> Engine:
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_intg": None}},
     )
-    for model in (ConnectorInstallation, ConnectorConfigRevision, CapabilityBinding):
+    for model in (
+        ConnectorInstallation,
+        ConnectorSecret,
+        ConnectorConfigRevision,
+        CapabilityBinding,
+    ):
         cast(Any, model.__table__).create(value)
+    record_app_key(value)
     return value
 
 
@@ -157,7 +169,7 @@ def _seed_binding(
             schema_version="1",
             config_digest="q" * 64,
             config_json={"base_url": "https://tracking.invalid"},
-            secret_refs={"service_password": "file:///run/secrets/traccar_password"},
+            secret_refs={"service_password": "traccar_password"},
         )
         db.add(revision)
         db.flush()
@@ -291,9 +303,7 @@ def test_prepare_query_captures_current_pin_without_holding_a_session(
     assert prepared.binding_id == binding_id
     assert prepared.connector_key == plugin.manifest.connector_key
     assert prepared.config == {"base_url": "https://tracking.invalid"}
-    assert prepared.secret_refs == {
-        "service_password": "file:///run/secrets/traccar_password"
-    }
+    assert prepared.secret_refs == {"service_password": "traccar_password"}
     assert prepared.config_revision_id is not None
 
     seen_refs: list[object] = []

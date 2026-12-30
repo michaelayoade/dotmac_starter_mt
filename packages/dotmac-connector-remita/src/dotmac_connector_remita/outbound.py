@@ -121,7 +121,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Final
 
 import httpx
@@ -313,7 +313,7 @@ def exact_amount(value: object, minor_units: int) -> str:
         raise CommandContractError("amount_precision_invalid")
     # ONE string, used for both the payload and the hash. `format(..., "f")`
     # writes the digits held: never exponent notation, never an approximation.
-    return format(amount.quantize(quantum), "f")
+    return format(amount.quantize(quantum, rounding=ROUND_HALF_UP), "f")
 
 
 def issuance_payload(

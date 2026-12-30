@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased — signed orders instead of the lease and secret path
+
+- Orders carry `confirm_seconds`; a deploy nobody confirms goes back and is
+  reported again as `went_back`.
+- Finish reports say `database` (`unchanged`, `changed`, `cannot_tell`) and
+  `restore_loses_work_since`; an abandoned deploy no longer claims the database
+  is unchanged. The order format is on one page, `ORDER-FORMAT.md`.
+
+Breaking.
+
+- The contact report carries `backups`, the backup check's results (not tested).
+
+- Fetches `dotmac.deployment-order/v1` orders and drives `dotmac-deploy app`.
+- `dotmac-server` commands; a launcher that takes back a bad agent update.
+- The settled order and report format: every order is answered, the same order
+  delivered again gets its answer again, and a contact report goes every 15
+  seconds.
+- Needs `dotmac-deploy app carry-out` from the engine, which runs apart from the
+  agent. Older agents are refused; one stuck order blocks only its app;
+  `enroll --key` takes the order key's whole fingerprint in place of the short
+  number; `resume`, `close` and `agent-go-back` on the server.
+- **Removed:** OpenBao, host leases, attestation, image transfer, role jobs,
+  dispatch envelopes, the legacy env bridge and the vendored target-API contracts.
+
 ## 0.1.0a1 (unreleased)
 
 - New package. Lane A: product-neutral launcher, HTTPS signed fetch and

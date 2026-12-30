@@ -20,7 +20,7 @@ from dotmac_network_assurance.service import (
     update_incident,
 )
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 from dotmac_network_assurance.contracts import (
     ImpactSeverity,
     IncidentState,

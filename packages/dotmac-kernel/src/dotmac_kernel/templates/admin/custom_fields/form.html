@@ -40,6 +40,7 @@
         {% endif %}
 
         <form hx-post="{{ '/admin/custom-fields/' ~ field.id ~ '/edit' if field else '/admin/custom-fields' }}" class="space-y-4">
+            {% if seen %}<input type="hidden" name="seen" value="{{ seen }}">{% endif %}
             <div class="grid grid-cols-2 gap-4">
                 {{ select_field("entity_type", "Entity type", options=entity_type_options, selected=form.get("entity_type", "")) }}
                 {{ text_input("field_code", "Field code", value=form.get("field_code", ""), required=true, readonly=(field is not none), help_text="Letters, numbers, underscores. Immutable once created.") }}

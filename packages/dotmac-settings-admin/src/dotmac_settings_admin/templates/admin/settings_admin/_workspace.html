@@ -1,0 +1,39 @@
+{# One field of a settings page. row: FieldRow; words: the workspace words; history_href(row).
+   Under the value: where it comes from, History and "Use the default", in one line. #}
+{% from "dotmac_ui/components/form_fields.html" import text_field %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/settings_parts.html" import choice_field, color_field, settings_item, switch_field %}
+{% macro line(row, words, history_href) %}
+<div class="dmui-field-notes">
+{%- if row.secret %}{{ status_badge(words.secret_unreadable if row.unreadable else (words.secret_set if row.secret_set else words.secret_unset), "warning" if row.unreadable else ("info" if row.secret_set else "neutral")) }}
+{%- else %}{{ status_badge(words["source_" ~ row.state], "info" if row.state == "company" else "neutral") }}{% endif %}
+{%- if row.held_back is not none %}<span>{{ words.link_held.replace("{count}", row.held_back.count|string) }}</span>
+{%- if row.held_back.since %}<span>{{ words.link_since.replace("{date}", row.held_back.since.strftime("%Y-%m-%d")) }}</span>{% endif %}
+{%- if row.held_back.unreadable %}{{ status_badge(words.link_unreadable, "warning") }}{% endif %}{% endif %}
+{%- if not row.secret %}<a class="dmui-entity-link" href="{{ history_href(row) }}">{{ words.history }}</a>{% endif %}
+{%- if row.writable and (row.has_override or row.secret and row.secret_set) %}
+<label class="dmui-field__check" for="f-d{{ row.token }}"><input class="dmui-field__box" id="f-d{{ row.token }}" name="d_{{ row.token }}" type="checkbox" value="1"><span>{{ words.use_default }}</span></label>
+{%- endif %}
+</div>
+{% endmacro %}
+{% macro draw(row, words, history_href) %}
+{%- set name = "v_" ~ row.token -%}
+{%- set off = not row.writable -%}
+{% call settings_item("s_" ~ row.token, row.kind) %}
+{%- if row.secret %}
+{{ text_field(name, row.label, "", row.error, kind="password", autocomplete="new-password") }}
+{%- elif row.widget == "switch" %}
+{%- if off %}<fieldset class="dmui-switch-off" disabled>{{ switch_field(name, row.label, row.value == "1", true) }}</fieldset>
+{%- else %}{{ switch_field(name, row.label, row.value == "1", false) }}{% endif %}
+{%- elif row.widget in ("choice", "searchable_choice") %}
+{{ choice_field(name, row.label, row.options, row.value, row.error, off, words) }}
+{%- elif row.widget == "colour" %}
+{{ color_field(name, row.label, row.value, row.error, off, words) }}
+{%- else %}
+{%- if off %}<fieldset class="dmui-switch-off" disabled>{% endif %}
+{{ text_field(name, row.label, row.value, row.error, kind="number" if row.widget == "number" else "text", placeholder=(words.not_set if not row.value else none)) }}
+{%- if off %}</fieldset>{% endif %}
+{%- endif %}
+{{ line(row, words, history_href) }}
+{% endcall %}
+{% endmacro %}

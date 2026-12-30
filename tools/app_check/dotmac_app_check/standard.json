@@ -1,0 +1,984 @@
+{
+  "building_blocks": {
+    "alembic": "1.18.5",
+    "fastapi": "0.115.14",
+    "pydantic": "2.13.4",
+    "python": "3.12",
+    "sqlalchemy": "2.0.51",
+    "starlette": "0.46.2"
+  },
+  "distributions": {
+    "dotmac-accounting": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a5"
+    },
+    "dotmac-ai-operations": {
+      "needs": [
+        "dotmac-durable-timers",
+        "dotmac-integration",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-analytics": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-app-sync": {
+      "needs": [],
+      "version": "0.1.0a1"
+    },
+    "dotmac-application-directory": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-approvals": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a11"
+    },
+    "dotmac-assets": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-party",
+        "dotmac-ui"
+      ],
+      "open_work_unsaid": true,
+      "version": "0.1.0a1"
+    },
+    "dotmac-auth-oidc": {
+      "needs": [],
+      "version": "0.1.0a2"
+    },
+    "dotmac-banking": {
+      "needs": [
+        "dotmac-imports",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-billing": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-posting-contracts"
+      ],
+      "version": "0.1.0a19"
+    },
+    "dotmac-brand-profiles": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a1+dev"
+    },
+    "dotmac-campaigns": {
+      "needs": [
+        "dotmac-durable-timers",
+        "dotmac-kernel",
+        "dotmac-party",
+        "dotmac-template-studio"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-collections": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a4"
+    },
+    "dotmac-commercial-agreements": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a4"
+    },
+    "dotmac-compliance-reporting": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-config-layers": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-app-feed": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-currency-api": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-fcm": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-flutterwave": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-connector-freeradius": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-connector-genieacs": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-google": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-linkedin": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-connector-mailcow": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-map-tiles": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-meta-social": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-connector-model": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-mono": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-nira": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-oidc": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-olt-cli": {
+      "needs": [
+        "dotmac-device-cli",
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-paystack": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-connector-remita": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-connector-routeros": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-s3": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-sentry": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-smtp": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-snmp": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-sub-accounting": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-traccar": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-connector-twilio": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-webchat": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-webhook": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-connector-whatsapp": {
+      "needs": [
+        "dotmac-integration"
+      ],
+      "version": "0.1.0a4"
+    },
+    "dotmac-content": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-customers": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-party",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a5"
+    },
+    "dotmac-delivery-resend": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-deploy-agent": {
+      "needs": [],
+      "version": "0.1.0a1"
+    },
+    "dotmac-deployment-control": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a17+dev"
+    },
+    "dotmac-deployment-foundation": {
+      "needs": [],
+      "version": "0.4.0a2"
+    },
+    "dotmac-device-cli": {
+      "needs": [],
+      "version": "0.1.0a2"
+    },
+    "dotmac-document-rendering": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-documents": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-durable-timers": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a6"
+    },
+    "dotmac-entitlement-allocation": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a7+dev"
+    },
+    "dotmac-expenses": {
+      "needs": [
+        "dotmac-approvals",
+        "dotmac-files",
+        "dotmac-kernel",
+        "dotmac-numbering",
+        "dotmac-ui"
+      ],
+      "open_work_unsaid": true,
+      "version": "0.1.0a2"
+    },
+    "dotmac-fiber-plant": {
+      "needs": [
+        "dotmac-approvals",
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a1"
+    },
+    "dotmac-files": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a8"
+    },
+    "dotmac-forms": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.2.0a1"
+    },
+    "dotmac-fulfillment": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-fx-policy": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-imports": {
+      "needs": [
+        "dotmac-files",
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.2.0a2"
+    },
+    "dotmac-inbox": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-inbox-operations": {
+      "needs": [
+        "dotmac-inbox",
+        "dotmac-kernel",
+        "dotmac-template-studio"
+      ],
+      "version": "0.1.0a5"
+    },
+    "dotmac-integration": {
+      "needs": [
+        "dotmac-durable-timers",
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a23"
+    },
+    "dotmac-inventory": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "open_work_unsaid": true,
+      "version": "0.3.0a1"
+    },
+    "dotmac-ipam": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a1"
+    },
+    "dotmac-kernel": {
+      "needs": [],
+      "version": "0.1.0a115+dev"
+    },
+    "dotmac-learning": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a6+dev"
+    },
+    "dotmac-licensing": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-media-observations": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a1"
+    },
+    "dotmac-money-flows": {
+      "needs": [
+        "dotmac-billing",
+        "dotmac-durable-timers",
+        "dotmac-integration",
+        "dotmac-kernel",
+        "dotmac-payments",
+        "dotmac-service-access-policy"
+      ],
+      "version": "0.1.0a5"
+    },
+    "dotmac-network-access": {
+      "needs": [
+        "dotmac-customers",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-network-assurance": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-template-studio"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-network-control": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-network-inventory": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-network-observability": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-operational-escalations",
+        "dotmac-template-studio"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-network-topology": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a1"
+    },
+    "dotmac-numbering": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a8"
+    },
+    "dotmac-operational-escalations": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-template-studio",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-party": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-payables": {
+      "needs": [
+        "dotmac-approvals",
+        "dotmac-banking",
+        "dotmac-kernel",
+        "dotmac-party",
+        "dotmac-tax"
+      ],
+      "open_work_unsaid": true,
+      "version": "0.2.0a1"
+    },
+    "dotmac-payments": {
+      "needs": [
+        "dotmac-integration",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a4"
+    },
+    "dotmac-payroll": {
+      "needs": [
+        "dotmac-durable-timers",
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "open_work_unsaid": true,
+      "version": "0.1.0a9"
+    },
+    "dotmac-people": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-performance": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-people"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-platform-health": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a1"
+    },
+    "dotmac-pon-access": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-portal": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-positioning": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a2"
+    },
+    "dotmac-posting-contracts": {
+      "needs": [],
+      "version": "0.1.0a1"
+    },
+    "dotmac-procurement": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-party"
+      ],
+      "open_work_unsaid": true,
+      "version": "0.1.0a1"
+    },
+    "dotmac-projects": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-party"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-publishing": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-qualification": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-records": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-referrals": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-release-catalog": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a6"
+    },
+    "dotmac-remote-access": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-reporting": {
+      "needs": [
+        "dotmac-durable-timers",
+        "dotmac-files",
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-reseller-management": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-party"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-response-obligations": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-runner-transport": {
+      "needs": [],
+      "version": "0.1.0a2"
+    },
+    "dotmac-runner-transport-github-actions": {
+      "needs": [
+        "dotmac-runner-transport"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-sales": {
+      "needs": [
+        "dotmac-customers",
+        "dotmac-kernel",
+        "dotmac-party"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-service-access-policy": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a4"
+    },
+    "dotmac-service-changes": {
+      "needs": [
+        "dotmac-customers",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-service-orders": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-services": {
+      "needs": [
+        "dotmac-customers",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-settings-admin": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-sites": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-staff-workspace": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-subscriptions": {
+      "needs": [
+        "dotmac-customers",
+        "dotmac-durable-timers",
+        "dotmac-kernel",
+        "dotmac-money-flows",
+        "dotmac-template-studio"
+      ],
+      "version": "0.1.0a4"
+    },
+    "dotmac-support-access": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-support-flows": {
+      "needs": [
+        "dotmac-forms",
+        "dotmac-kernel",
+        "dotmac-operational-escalations",
+        "dotmac-party",
+        "dotmac-response-obligations",
+        "dotmac-surveys",
+        "dotmac-ticketing",
+        "dotmac-workforce"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-surveys": {
+      "needs": [
+        "dotmac-forms",
+        "dotmac-kernel",
+        "dotmac-ui"
+      ],
+      "version": "0.2.0a2"
+    },
+    "dotmac-tax": {
+      "needs": [
+        "dotmac-durable-timers",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a7"
+    },
+    "dotmac-template-studio": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a6+dev"
+    },
+    "dotmac-ticketing": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a5"
+    },
+    "dotmac-ui": {
+      "needs": [],
+      "version": "0.1.0a10"
+    },
+    "dotmac-usage": {
+      "needs": [
+        "dotmac-customers",
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a3"
+    },
+    "dotmac-usage-rating": {
+      "needs": [
+        "dotmac-billing",
+        "dotmac-customers",
+        "dotmac-kernel",
+        "dotmac-money-flows"
+      ],
+      "open_work_unsaid": true,
+      "version": "0.1.0a3"
+    },
+    "dotmac-web-analytics": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.2.0a1"
+    },
+    "dotmac-work-orders": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-party"
+      ],
+      "version": "0.1.0a2"
+    },
+    "dotmac-workflow-runtime": {
+      "needs": [
+        "dotmac-kernel"
+      ],
+      "version": "0.1.0a1"
+    },
+    "dotmac-workforce": {
+      "needs": [
+        "dotmac-kernel",
+        "dotmac-template-studio"
+      ],
+      "version": "0.1.0a1"
+    }
+  },
+  "environment": [
+    "ACCEPTED_SOURCE_APPLICATIONS",
+    "ANONYMOUS_RATE_LIMIT_KEY_SECRET",
+    "ANONYMOUS_RATE_LIMIT_REQUESTS",
+    "ANONYMOUS_RATE_LIMIT_ROUTES",
+    "ANONYMOUS_RATE_LIMIT_STORE",
+    "ANONYMOUS_RATE_LIMIT_STORES",
+    "ANONYMOUS_RATE_LIMIT_WINDOW_SECONDS",
+    "APP_IMAGE",
+    "APP_MEM_LIMIT",
+    "APP_PIDS_LIMIT",
+    "APP_PORT",
+    "BACKUP_DIR",
+    "BRAND_ACCENT_COLOR",
+    "BRAND_APP_URL",
+    "BRAND_CONFIG_PATH",
+    "BRAND_NAME",
+    "BRAND_PRIMARY_COLOR",
+    "BRAND_SUPPORT_EMAIL",
+    "BRAND_TAGLINE",
+    "COMPOSE_FILE_PROD",
+    "CONTENT_SECURITY_POLICY",
+    "CSRF_ENABLED",
+    "CSRF_SECRET",
+    "CSRF_TOKEN_TTL_SECONDS",
+    "DATABASE_URL",
+    "DEPLOY_HEALTH_HOST",
+    "DISABLED_FEATURES",
+    "DOTMAC_APP_KEY_DIR",
+    "DOTMAC_APP_KEY_MIN_PASSPHRASE",
+    "DOTMAC_APP_NAME",
+    "DOTMAC_MIGRATION_BINDINGS",
+    "DOTMAC_WEB_KEYS_FILE",
+    "DOTMAC_WORKER_KEYS_FILE",
+    "ENVIRONMENT",
+    "HEALTH_CURL_TIMEOUT",
+    "HEALTH_INTERVAL",
+    "HEALTH_RETRIES",
+    "JWT_SECRET",
+    "JWT_TTL_SECONDS",
+    "LICENCE_DEPLOYMENT_ID",
+    "LICENCE_REQUIRE_BINDING",
+    "LICENCE_VERIFICATION_KEYS",
+    "MIGRATION_DATABASE_URL",
+    "OUTBOX_RELAY_",
+    "PLATFORM_DATABASE_URL",
+    "PLATFORM_ROOT_DOMAIN",
+    "RATE_LIMIT_ENABLED",
+    "RATE_LIMIT_MAX_KEYS",
+    "RATE_LIMIT_REDIS_URL",
+    "RATE_LIMIT_REQUESTS",
+    "RATE_LIMIT_WINDOW_SECONDS",
+    "SECURITY_HEADERS_ENABLED",
+    "SEED_ON_STARTUP",
+    "SESSION_HASH_SECRET",
+    "SETTINGS_ENCRYPTION_KEY",
+    "SETTINGS_ENCRYPTION_KEYS",
+    "SETTINGS_ENCRYPTION_KEY_FILE",
+    "SOURCE_APPLICATION",
+    "TENANT_LOOKUP_CONCURRENCY",
+    "TRUSTED_HOSTS",
+    "TRUSTED_PROXY_NETWORKS",
+    "TRUST_INBOUND_REQUEST_ID",
+    "WEB_ENABLED"
+  ],
+  "logins": [
+    "app_admin",
+    "app_user",
+    "outbox_dispatcher",
+    "platform_api",
+    "platform_outbox_dispatcher"
+  ],
+  "tables": [
+    "access_holds",
+    "access_links",
+    "app_key_checks",
+    "app_restores",
+    "audit_events",
+    "audit_seal_checks",
+    "audit_seals",
+    "auth_push_addresses",
+    "auth_sessions",
+    "booking_orders",
+    "booking_orders_sent",
+    "claimed_event_prefixes",
+    "communication_deliveries",
+    "communication_dispatches",
+    "communication_suppressions",
+    "company_calendars",
+    "company_days_off",
+    "domain_setting_history",
+    "domain_settings",
+    "external_identity_bindings",
+    "external_sign_in_states",
+    "feature_flag_overrides",
+    "idempotency_records",
+    "machine_credentials",
+    "missing_notes",
+    "module_states",
+    "one_time_links",
+    "outbox_events",
+    "page_drafts",
+    "parties",
+    "party_organizations",
+    "party_persons",
+    "party_role_grant_history",
+    "party_role_grants",
+    "places",
+    "platform_admins",
+    "platform_audit_events",
+    "platform_idempotency_records",
+    "platform_outbox_events",
+    "platform_second_factor_recovery_codes",
+    "platform_second_factors",
+    "platform_second_step_tickets",
+    "platform_sessions",
+    "portal_accesses",
+    "portal_links",
+    "portal_second_factors",
+    "portal_sessions",
+    "rate_limit_buckets",
+    "record_removal_guards",
+    "record_removal_tables",
+    "regions",
+    "role_rights",
+    "roles",
+    "second_factor_recovery_codes",
+    "second_factors",
+    "second_step_devices",
+    "second_step_role_rules",
+    "second_step_tickets",
+    "session_role_limits",
+    "tenant_domains",
+    "tenant_entitlement_grants",
+    "tenants",
+    "user_credentials"
+  ]
+}

@@ -1,11 +1,11 @@
 """``accounting.posting.*`` settings: declarations, defaults and pure validators.
 
-Mapping rules are settings with defaults (design sections 3 and 5.8). This module
-only DECLARES them, like ``dotmac_expenses.settings``: nothing is registered at
-import time, because the Starter assembly does not compose accounting and a
-registered spec naming an undeclared domain would fail the assembly's own
-declaration gate. The adopting assembly calls ``register_posting_settings`` once
-(after installing the module manifest, which declares the domain).
+Mapping rules are settings with defaults (design sections 3 and 5.8). The
+settings that belong to no owner (``STATIC_SPECS``) are registered at import,
+as the module's other settings are: its page names them, also where the module
+is installed and switched off. ``rules.<owner>`` and ``enabled.<owner>`` exist
+only for who books by role: ``register_posting_settings`` adds them at
+composing (``ledger.compose_ledger``).
 
 ``rules.<owner>``, ``enabled.<owner>`` and ``output_tax_timing`` are written
 only through the accounting commands in ``posting_config`` (they run
@@ -22,13 +22,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from dotmac_kernel.contributions import ContributionError, active_contributions
+from dotmac_kernel.display import company_currency
+from dotmac_kernel.models import Tenant
+from dotmac_kernel.setting_scopes import SettingScope
 from dotmac_kernel.setting_value_types import SettingValueType
 from dotmac_kernel.settings_models import SettingDomain
-from dotmac_kernel.settings_resolver import SettingSpec, register_specs
+from dotmac_kernel.settings_resolver import SettingSpec, register_specs, resolve_strict
+from sqlalchemy import select
 
 from dotmac_accounting.contracts import PostingConfigRefused
 
@@ -187,6 +193,15 @@ def owner_name(owner: str) -> str:
 
 # ---- declarations -----------------------------------------------------------
 
+#: Where a person changes a command-owned posting setting; the generic settings
+#: editor refuses these keys and names this place.
+COMMAND_PLACE: Final = "the accounting posting commands"
+COMMAND_NAME: Final = "accounting.posting"
+
+
+def _owned(spec: SettingSpec[Any]) -> SettingSpec[Any]:
+    return replace(spec, owned_by=COMMAND_NAME, change_in=COMMAND_PLACE)
+
 
 def rules_spec(owner: str) -> SettingSpec[dict[str, Any]]:
     """``rules.<owner>``. ``inherits=False``: account ids identify one tenant's
@@ -205,6 +220,8 @@ def rules_spec(owner: str) -> SettingSpec[dict[str, Any]]:
         ),
         inherits=False,
         validator=_validate_rules_shape,
+        owned_by=COMMAND_NAME,
+        change_in=COMMAND_PLACE,
     )
 
 
@@ -217,60 +234,76 @@ def enabled_spec(owner: str) -> SettingSpec[bool]:
         label=f"Post consequences from {owner}",
         description="Off by default (inert). Facts queue at the producer while off.",
         inherits=False,
+        owned_by=COMMAND_NAME,
+        change_in=COMMAND_PLACE,
     )
 
 
-POSTING_TIMEZONE: SettingSpec[str] = SettingSpec(
-    domain=DOMAIN,
-    key="posting_timezone",
-    value_type=SettingValueType.string,
-    default="",
-    label="Posting timezone",
-    description=(
-        "IANA timezone that turns an instant into the business date. Empty "
-        "means the tenant's display timezone."
-    ),
-    validator=_validate_timezone,
+POSTING_TIMEZONE: SettingSpec[str] = _owned(
+    SettingSpec(
+        domain=DOMAIN,
+        key="posting_timezone",
+        value_type=SettingValueType.string,
+        default="",
+        label="Posting timezone",
+        description=(
+            "IANA timezone that turns an instant into the business date. Empty "
+            "means the tenant's display timezone."
+        ),
+        validator=_validate_timezone,
+    )
 )
 CLOSED_PERIOD_POLICY: SettingSpec[str] = SettingSpec(
     domain=DOMAIN,
     key="closed_period_policy",
     value_type=SettingValueType.string,
-    default=NEXT_OPEN_PERIOD,
-    label="Closed-period policy",
+    default=HOLD,
+    label="A daily total or a payment for a closed month",
     description=(
-        "next_open_period: a consequence dated in a soft-closed, locked or "
-        "adjustment period posts on the first date of the next open period. "
-        "hold: a soft-closed period waits; a locked period still moves."
+        "hold: it waits for the month to be reopened. next_open_period: it is "
+        "booked in the first open month and keeps its own date. A locked month "
+        "can't be reopened, so what is dated in it is always booked in the first "
+        "open one."
     ),
     allowed={NEXT_OPEN_PERIOD, HOLD},
 )
-OUTPUT_TAX_TIMING: SettingSpec[list[Any]] = SettingSpec(
+TOTAL_WAIT_DAYS: SettingSpec[int] = SettingSpec(
     domain=DOMAIN,
-    key="output_tax_timing",
-    value_type=SettingValueType.list,
-    default=[dict(row) for row in DEFAULT_TIMING_ROWS],
-    label="Output VAT timing",
-    description=(
-        "Effective-dated list of {effective_from, timing}; timing is at_issue "
-        "or on_settlement. The regime in force on a document's issue date "
-        "applies to it. Written only through the schedule command. Never "
-        "inherited: a platform row must not answer for a tenant's periods."
-    ),
-    inherits=False,
-    validator=_validate_timing_rows,
+    key="total_wait_days",
+    value_type=SettingValueType.integer,
+    default=2,
+    label="Days a total may wait for the total it pays off before it is an exception",
 )
-OPENING_ITEMS: SettingSpec[str] = SettingSpec(
-    domain=DOMAIN,
-    key="opening_items",
-    value_type=SettingValueType.string,
-    default="clearing",
-    label="Opening items",
-    description=(
-        "carried: opening items already sit in a signed opening trial balance. "
-        "clearing: they post against a visible clearing account."
-    ),
-    allowed={"carried", "clearing"},
+OUTPUT_TAX_TIMING: SettingSpec[list[Any]] = _owned(
+    SettingSpec(
+        domain=DOMAIN,
+        key="output_tax_timing",
+        value_type=SettingValueType.list,
+        default=[dict(row) for row in DEFAULT_TIMING_ROWS],
+        label="Output VAT timing",
+        description=(
+            "Effective-dated list of {effective_from, timing}; timing is at_issue "
+            "or on_settlement. The regime in force on a document's issue date "
+            "applies to it. Written only through the schedule command. Never "
+            "inherited: a platform row must not answer for a tenant's periods."
+        ),
+        inherits=False,
+        validator=_validate_timing_rows,
+    )
+)
+OPENING_ITEMS: SettingSpec[str] = _owned(
+    SettingSpec(
+        domain=DOMAIN,
+        key="opening_items",
+        value_type=SettingValueType.string,
+        default="clearing",
+        label="Opening items",
+        description=(
+            "carried: opening items already sit in a signed opening trial balance. "
+            "clearing: they post against a visible clearing account."
+        ),
+        allowed={"carried", "clearing"},
+    )
 )
 SETTLE_SECONDS: SettingSpec[int] = SettingSpec(
     domain=DOMAIN,
@@ -278,6 +311,9 @@ SETTLE_SECONDS: SettingSpec[int] = SettingSpec(
     value_type=SettingValueType.integer,
     default=300,
     label="Window settle seconds",
+    description=(
+        "Seconds after a day ends before the intake compares that day's summary."
+    ),
     min_value=0,
     max_value=86400,
 )
@@ -287,6 +323,10 @@ RESUMMARIZE_DAYS: SettingSpec[int] = SettingSpec(
     value_type=SettingValueType.integer,
     default=45,
     label="Re-summarise days",
+    description=(
+        "How many days back the intake looks over producer day summaries; it goes"
+        " further back while an older period is still open."
+    ),
     min_value=1,
     max_value=3650,
 )
@@ -296,6 +336,10 @@ RESCAN_DAYS: SettingSpec[int] = SettingSpec(
     value_type=SettingValueType.integer,
     default=7,
     label="Rescan days",
+    description=(
+        "A day already reconciled is checked again once its last check is this many"
+        " days old."
+    ),
     min_value=1,
     max_value=3650,
 )
@@ -305,17 +349,20 @@ RESCAN_BATCH: SettingSpec[int] = SettingSpec(
     value_type=SettingValueType.integer,
     default=24,
     label="Rescan batch size",
+    description=("The most day summaries one rescan pulls, shared between producers."),
     min_value=1,
     max_value=1000,
 )
-HISTORY_FLOOR: SettingSpec[str] = SettingSpec(
-    domain=DOMAIN,
-    key="history_floor",
-    value_type=SettingValueType.string,
-    default=DEFAULT_HISTORY_FLOOR,
-    label="History floor",
-    description="Earliest business date the intake reconciles (ISO date).",
-    validator=_validate_iso_date,
+HISTORY_FLOOR: SettingSpec[str] = _owned(
+    SettingSpec(
+        domain=DOMAIN,
+        key="history_floor",
+        value_type=SettingValueType.string,
+        default=DEFAULT_HISTORY_FLOOR,
+        label="History floor",
+        description="Earliest business date the intake reconciles (ISO date).",
+        validator=_validate_iso_date,
+    )
 )
 JOURNAL_NUMBER_PREFIX: SettingSpec[str] = SettingSpec(
     domain=DOMAIN,
@@ -323,25 +370,208 @@ JOURNAL_NUMBER_PREFIX: SettingSpec[str] = SettingSpec(
     value_type=SettingValueType.string,
     default=DEFAULT_JOURNAL_NUMBER_PREFIX,
     label="Journal number prefix",
+    description=("Text put before the number of each journal the intake posts."),
     validator=_validate_prefix,
 )
-FUNCTIONAL_CURRENCY: SettingSpec[str] = SettingSpec(
-    domain=DOMAIN,
-    key="functional_currency",
-    value_type=SettingValueType.string,
-    default="",
-    label="Functional currency",
-    description=(
-        "ISO 4217 code of the ledger's functional currency. The intake posts "
-        "only consequences in this currency (rate 1); any other currency waits "
-        "fx_unsupported. Empty by default: enabling a producer is refused until "
-        "it is set. Frozen once the tenant has an intake row."
-    ),
-    validator=_validate_currency,
+FUNCTIONAL_CURRENCY: SettingSpec[str] = _owned(
+    SettingSpec(
+        domain=DOMAIN,
+        key="functional_currency",
+        value_type=SettingValueType.string,
+        default="",
+        label="Functional currency",
+        description=(
+            "ISO 4217 code of the ledger's functional currency. The intake posts "
+            "a consequence in another currency with the rate it carries; without "
+            "a rate it waits fx_unsupported. Empty by default: enabling a producer is "
+            "refused until it is set. Frozen once the tenant has an intake row."
+        ),
+        validator=_validate_currency,
+    )
 )
+JOURNAL_SECOND_PERSON: SettingSpec[bool] = SettingSpec(
+    domain=DOMAIN,
+    key="journal_second_person",
+    value_type=SettingValueType.boolean,
+    default=False,
+    label="Somebody else must approve a journal",
+    description=(
+        "A journal made by hand is posted only after a person other than its "
+        "maker has approved it. 'Book again' and 'Take out' type nothing and "
+        "are not asked."
+    ),
+)
+HAND_ON_MODULE_ACCOUNTS: SettingSpec[bool] = SettingSpec(
+    domain=DOMAIN,
+    key="hand_on_module_accounts",
+    value_type=SettingValueType.boolean,
+    default=False,
+    label="Journals by hand may book on accounts a module keeps",
+    description=(
+        "Owed to us, owed by us and tax. When on, the journal's reference says why. "
+        "Not needed for 'Take out' and 'Book again' after a restore of a sender: "
+        "who may post entries moves a total's own entries there, as they are shown."
+    ),
+)
+VOID_SECOND_PERSON: SettingSpec[bool] = SettingSpec(
+    domain=DOMAIN,
+    key="void_second_person",
+    value_type=SettingValueType.boolean,
+    default=False,
+    label="Somebody else must approve voiding a journal",
+    description="A draft journal is voided only when its approver is not who asked.",
+)
+CLOSE_WITH_OPEN_ITEMS: SettingSpec[bool] = SettingSpec(
+    domain=DOMAIN,
+    key="close_with_open_items",
+    value_type=SettingValueType.boolean,
+    default=False,
+    label="A month may close with entries not booked",
+    description=(
+        "When on, a month closes although something of it waits or was refused; "
+        "who closed it and what was left open is recorded."
+    ),
+)
+MONTH_TELL: SettingSpec[bool] = SettingSpec(
+    domain=DOMAIN,
+    key="month_tell",
+    value_type=SettingValueType.boolean,
+    default=False,
+    label="Send a message when a month is closed or opened again",
+    description="Who gets it is chosen on the notices page.",
+)
+#: Who takes the asking and clearing of a month's approval (``month_approval``).
+MONTH_APPROVALS_POINT: Final = "accounting.month_approvals"
+APPROVALS_NEEDED: Final = (
+    "Closing a month with approval needs the Approvals module: add it first."
+)
+
+
+def _approvals_there(db: Any, tenant_id: object, value: object) -> None:
+    if not value:
+        return
+    try:
+        found = active_contributions(MONTH_APPROVALS_POINT)
+    except ContributionError:  # nothing is composed
+        found = ()
+    if not found:
+        raise ValueError(APPROVALS_NEEDED)
+
+
+MONTH_CLOSE_APPROVAL: SettingSpec[bool] = SettingSpec(
+    domain=DOMAIN,
+    key="month_close_needs_approval",
+    value_type=SettingValueType.boolean,
+    default=False,
+    label="Somebody else must approve closing a month",
+    description=(
+        "When on, closing, reopening and locking a month is asked for, and "
+        "another person approves it in Approvals. Needs the Approvals module."
+    ),
+    write_check=_approvals_there,
+)
+_CONTROLS: Final = {"block", "reason"}
+MONTH_TOTALS_CONTROL: SettingSpec[str] = SettingSpec(
+    domain=DOMAIN,
+    key="month_totals_control",
+    value_type=SettingValueType.string,
+    default="block",
+    label="Daily totals that differ or are missing, at month close",
+    description=(
+        "block: the month does not close while any stands. reason: it closes "
+        "when whoever closes it says why."
+    ),
+    allowed=_CONTROLS,
+)
+MONTH_VAT_CONTROL: SettingSpec[str] = SettingSpec(
+    domain=DOMAIN,
+    key="month_vat_control",
+    value_type=SettingValueType.string,
+    default="block",
+    label="VAT register that differs from the ledger, at month close",
+    description=(
+        "block: the month does not close while it stands. reason: it closes "
+        "when whoever closes it says why."
+    ),
+    allowed=_CONTROLS,
+)
+MONTH_OPENS_BY_ITSELF: SettingSpec[bool] = SettingSpec(
+    domain=DOMAIN,
+    key="month_opens_by_itself",
+    value_type=SettingValueType.boolean,
+    default=True,
+    label="A month opens by itself",
+    description=(
+        "A month still in the future opens when its time comes, by the daily job "
+        "or the first posting. A closed month is never opened this way."
+    ),
+)
+MONTH_OPEN_DAYS_BEFORE: SettingSpec[int] = SettingSpec(
+    domain=DOMAIN,
+    key="month_open_days_before",
+    value_type=SettingValueType.integer,
+    default=0,
+    min_value=0,
+    max_value=31,
+    label="Days a month opens before its first day",
+)
+_LEVELS: Final = {"nothing", "warn", "block"}
+MONTH_FINDINGS: SettingSpec[str] = SettingSpec(
+    domain=DOMAIN,
+    key="month_findings",
+    value_type=SettingValueType.string,
+    default="warn",
+    label="Money check findings at month close",
+    description="nothing, warn, or block: the month does not close while any stands.",
+    allowed=_LEVELS,
+)
+MONTH_REVALUATION: SettingSpec[str] = SettingSpec(
+    domain=DOMAIN,
+    key="month_revaluation",
+    value_type=SettingValueType.string,
+    default="warn",
+    label="A revaluation not booked at month close",
+    description="nothing, warn, or block: the month does not close without it.",
+    allowed=_LEVELS,
+)
+MONTH_FOREIGN_BALANCES: SettingSpec[str] = SettingSpec(
+    domain=DOMAIN,
+    key="month_foreign_balances",
+    value_type=SettingValueType.string,
+    default="warn",
+    label="A balance in another currency neither revalued nor marked never",
+    description="nothing, warn, or block: the month does not close while one stands.",
+    allowed=_LEVELS,
+)
+MONTH_YEAR_OPEN: SettingSpec[str] = SettingSpec(
+    domain=DOMAIN,
+    key="month_year_open",
+    value_type=SettingValueType.string,
+    default="warn",
+    label="The year not closed at its last month's close",
+    description="nothing, warn, or block: the month does not close without it.",
+    allowed=_LEVELS,
+)
+
+
 STATIC_SPECS: Final[tuple[SettingSpec[Any], ...]] = (
+    MONTH_FINDINGS,
+    MONTH_TOTALS_CONTROL,
+    MONTH_VAT_CONTROL,
+    MONTH_REVALUATION,
+    MONTH_FOREIGN_BALANCES,
+    MONTH_YEAR_OPEN,
+    MONTH_OPENS_BY_ITSELF,
+    MONTH_OPEN_DAYS_BEFORE,
+    JOURNAL_SECOND_PERSON,
+    VOID_SECOND_PERSON,
+    HAND_ON_MODULE_ACCOUNTS,
+    CLOSE_WITH_OPEN_ITEMS,
+    MONTH_TELL,
+    MONTH_CLOSE_APPROVAL,
     POSTING_TIMEZONE,
     CLOSED_PERIOD_POLICY,
+    TOTAL_WAIT_DAYS,
     OUTPUT_TAX_TIMING,
     OPENING_ITEMS,
     SETTLE_SECONDS,
@@ -352,6 +582,7 @@ STATIC_SPECS: Final[tuple[SettingSpec[Any], ...]] = (
     JOURNAL_NUMBER_PREFIX,
     FUNCTIONAL_CURRENCY,
 )
+register_specs(list(STATIC_SPECS))
 
 #: Settings that cannot change once the tenant has an intake row (they would
 #: reinterpret evidence already received); written by ``SetFrozenPostingSetting``.
@@ -375,7 +606,7 @@ def posting_setting_specs(owners: Iterable[str]) -> list[SettingSpec[Any]]:
 
 
 def register_posting_settings(owners: Iterable[str]) -> list[SettingSpec[Any]]:
-    """Register the specs (idempotent). Called by the adopting assembly."""
+    """Register the specs (idempotent). Called at composing."""
     specs = posting_setting_specs(owners)
     register_specs(list(specs))
     return specs
@@ -392,7 +623,37 @@ def command_owned_keys(owners: Iterable[str]) -> frozenset[tuple[str, str]]:
     return frozenset(keys)
 
 
+def one_currency(own: str, company: str) -> str:
+    """The books are in the company's currency: accounting's own setting and the
+    company's say the same, or nothing is booked until they do."""
+    own, company = own.strip().upper(), company.strip().upper()
+    if own and company and own != company:
+        raise PostingConfigRefused(
+            "functional_currency_differs",
+            f"accounting says {own}, the company settings say {company}; make "
+            "them the same",
+        )
+    return own or company
+
+
+def currencies_agree() -> bool:
+    """Readiness: no organisation has two different company currencies."""
+    from dotmac_kernel.session_runtime import resolve_database_runtime
+
+    runtime = resolve_database_runtime()
+    with runtime.platform_session() as db:
+        tenants = list(db.scalars(select(Tenant.id)))
+    for tenant_id in tenants:
+        with runtime.tenant_session(tenant_id) as db:
+            own = resolve_strict(
+                db, FUNCTIONAL_CURRENCY, scope=SettingScope.tenant(tenant_id)
+            )
+            one_currency(str(own or ""), company_currency(db, tenant_id))
+    return True
+
+
 __all__ = [
+    "APPROVALS_NEEDED",
     "AT_ISSUE",
     "CLOSED_PERIOD_POLICY",
     "DOMAIN",
@@ -400,6 +661,10 @@ __all__ = [
     "FUNCTIONAL_CURRENCY",
     "HISTORY_FLOOR",
     "HOLD",
+    "MONTH_APPROVALS_POINT",
+    "MONTH_CLOSE_APPROVAL",
+    "MONTH_TOTALS_CONTROL",
+    "MONTH_VAT_CONTROL",
     "NEXT_OPEN_PERIOD",
     "ON_SETTLEMENT",
     "OPENING_ITEMS",
@@ -407,8 +672,10 @@ __all__ = [
     "POSTING_TIMEZONE",
     "STATIC_SPECS",
     "command_owned_keys",
+    "currencies_agree",
     "enabled_spec",
     "normalise_rules",
+    "one_currency",
     "parse_timing_rows",
     "posting_setting_specs",
     "register_posting_settings",

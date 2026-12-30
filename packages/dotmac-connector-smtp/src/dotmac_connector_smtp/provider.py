@@ -421,6 +421,8 @@ class SmtpTransport:
         for name in _HEADER_ORDER:
             if name in chosen:
                 msg[name] = chosen[name]
+        if cfg.reference_header:
+            msg[cfg.reference_header] = message.dispatch_id
         text, html = message.text, message.html
         if text is not None and html is not None:
             msg.set_content(text)

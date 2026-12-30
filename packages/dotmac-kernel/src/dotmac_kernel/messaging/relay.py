@@ -32,17 +32,39 @@ Submodule-only (pulls in the DB layer): `from dotmac_kernel.messaging.relay impo
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from dotmac_kernel.delivery import DEFERRED_OUTSIDE_PAUSED
+from dotmac_kernel.monitoring import events
+
 _ERR_MAX = 500  # last_error column width
 _DEFER_PREFIX = "deferred:"
+#: In the `last_error` of a held event whose listener fails: how often, and
+#: since when. Kept there for the same reason the deferral count is.
+FAILING_MARK: Final = "; listener failed "
+_FAILING: Final = re.compile(
+    re.escape(FAILING_MARK) + r"(\d+) times since (\S+) \((\w+)\)"
+)
+
+
+def parse_failing(last_error: str | None) -> tuple[int, datetime, str] | None:
+    """``(times, since, error class)`` of a held event's failing listener."""
+    found = _FAILING.search(last_error or "")
+    if found is None:
+        return None
+    return int(found[1]), datetime.fromisoformat(found[2]), found[3]
+
+
+def failing_said(times: int, since: datetime, error: str) -> str:
+    return f"{FAILING_MARK}{times} times since {since.isoformat()} ({error})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,14 +222,19 @@ def claim_batch_by_type(
     return _claimed(rows)
 
 
-def record_success(db: Session, *, event_id: UUID, worker_id: str) -> bool:
+def record_success(
+    db: Session, *, event_id: UUID, worker_id: str, attempts: int = 0
+) -> bool:
     """Settle a delivered event to `sent`. Returns False if this worker no longer
     holds the lease (e.g. it was reclaimed as stale) — the delivery still
-    happened, so the row is left to the current lease holder."""
+    happened, so the row is left to the current lease holder.
+
+    Pass the claimed `attempts` so failures and crashes before the delivery stay
+    visible on the row; without it the count is written as 0."""
     return bool(
         db.execute(
-            text("SELECT settle_outbox_event(:id, :w, 'sent', NULL, 0, NULL)"),
-            {"id": str(event_id), "w": worker_id},
+            text("SELECT settle_outbox_event(:id, :w, 'sent', NULL, :a, NULL)"),
+            {"id": str(event_id), "w": worker_id, "a": attempts},
         ).scalar()
     )
 
@@ -236,6 +263,7 @@ def record_failure(
             text("SELECT settle_outbox_event(:id, :w, 'dead', NULL, :a, :e)"),
             {"id": str(event_id), "w": worker_id, "a": next_attempts, "e": trimmed},
         )
+        events.dead_lettered()
         return FailureOutcome(event_id, next_attempts, True, None)
     retry_at = datetime.now(UTC) + timedelta(seconds=_backoff_seconds(attempts, policy))
     db.execute(
@@ -282,6 +310,7 @@ def record_dead_letter(
             "e": error[:_ERR_MAX],
         },
     )
+    events.dead_lettered()
 
 
 def _parse_deferrals(last_error: str | None) -> int:
@@ -315,9 +344,10 @@ def record_deferral(
     retained, attempts unchanged) so a permanent hold surfaces instead of
     looping silently; the audited requeue is the way back in.
     """
-    next_deferrals = deferrals + 1
+    counted = reason != DEFERRED_OUTSIDE_PAUSED
+    next_deferrals = deferrals + 1 if counted else deferrals
     trimmed_reason = reason[: _ERR_MAX - 40]
-    if next_deferrals > policy.max_deferrals:
+    if counted and next_deferrals > policy.max_deferrals:
         error = f"deferral bound exceeded ({policy.max_deferrals}): {trimmed_reason}"
         db.execute(
             text("SELECT settle_outbox_event(:id, :w, 'dead', NULL, :a, :e)"),
@@ -328,6 +358,7 @@ def record_deferral(
                 "e": error[:_ERR_MAX],
             },
         )
+        events.dead_lettered()
         return DeferralOutcome(event_id, deferrals, True, None)
     delay = policy.default_defer_seconds if retry_after is None else retry_after
     delay = min(max(delay, policy.min_defer_seconds), policy.max_defer_seconds)

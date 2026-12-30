@@ -185,6 +185,39 @@ def record_observed_link(
     return _link_snapshot(row)
 
 
+def set_feeds(
+    db: Session, *, tenant_id: UUID, link_id: UUID, feeder: str | None, by: str
+) -> None:
+    """Say which end feeds the other; ``None``: neither, a two-way link."""
+    row = db.scalar(
+        select(Link)
+        .where(Link.tenant_id == tenant_id, Link.id == link_id)
+        .with_for_update()
+    )
+    if row is None or row.state == LinkState.WITHDRAWN.value:
+        raise TopologyConflict("link is withdrawn or gone")
+    if feeder is not None and feeder not in (row.left_ref, row.right_ref):
+        raise TopologyError("the feeder is one of the link's ends")
+    from dotmac_kernel.transactions import conflict_savepoint
+
+    try:
+        with conflict_savepoint(db):
+            if feeder == row.right_ref:  # From is always the feeding end
+                row.left_ref, row.right_ref = row.right_ref, row.left_ref
+            row.direction = "bidirectional" if feeder is None else "directed"
+            row.suggested_feeder = None
+            _event(
+                db,
+                tenant_id,
+                f"link:{row.id}",
+                "link_direction_said",
+                {"feeder": feeder or "", "by": by},
+            )
+            db.flush()
+    except IntegrityError as exc:
+        raise TopologyConflict("link identity already exists") from exc
+
+
 def withdraw_link(
     db: Session, *, tenant_id: UUID, command: WithdrawLink
 ) -> LinkSnapshot:

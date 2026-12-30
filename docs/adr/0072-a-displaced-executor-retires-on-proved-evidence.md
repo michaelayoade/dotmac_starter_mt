@@ -539,3 +539,11 @@ and force a baseline bump for a key that did not change.
 It performs no retirement, touches no `authorized_keys` file anywhere, and makes
 no SSH connection. It defines what a retained credential must prove and what
 counts as having proved it.
+
+## Amendment — 2026-12-22: the rule stays, the receipts go
+
+Approved by Michael, 22 December. **No two deployers at once** stays: an app's
+old deploy script and workflow are removed from a server before that server
+takes its first order for the app (the two use different locks and would not
+exclude each other). The retirement receipts, displacement windows and their
+inventories and ratchets are withdrawn. Nothing replaces them.

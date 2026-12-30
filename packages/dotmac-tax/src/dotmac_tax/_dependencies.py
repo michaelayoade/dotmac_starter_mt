@@ -208,7 +208,7 @@ def resolve_prior_results(
         if row is None:
             raise TaxNotFound("prior tax result was not found in this tenant")
         if row.contract_version != 2:
-            raise TaxConflict("prior tax result has no V2 commercial binding")
+            raise TaxConflict("fault: prior tax result has no V2 commercial binding")
         result = cast(TaxDeterminationSetV2, _determination_set_contract(row, _v2=True))
         if (
             result.source_ref,
@@ -221,7 +221,9 @@ def resolve_prior_results(
             ref.source_fingerprint,
             ref.result_fingerprint,
         ):
-            raise TaxConflict("prior tax reference does not match sealed evidence")
+            raise TaxConflict(
+                "fault: prior tax reference does not match sealed evidence"
+            )
         if (
             result.commercial_source != command.commercial_source
             or result.occurred_on != fact.occurred_on
@@ -233,14 +235,16 @@ def resolve_prior_results(
                 for key in ("counterparty_ref", "supply_ref", "place_ref")
             )
         ):
-            raise TaxConflict("prior tax result describes a different commercial fact")
+            raise TaxConflict(
+                "fault: prior tax result describes a different commercial fact"
+            )
         # Jurisdictions may differ but the statutory authority must be identical.
         from dotmac_tax.service import _jurisdiction
 
         prior_jurisdiction = _jurisdiction(db, tenant_id, result.jurisdiction_id)
         current_jurisdiction = _jurisdiction(db, tenant_id, fact.jurisdiction_id)
         if prior_jurisdiction.authority_id != current_jurisdiction.authority_id:
-            raise TaxConflict("prior tax result uses a different authority")
+            raise TaxConflict("fault: prior tax result uses a different authority")
         results.append(result)
     return tuple(results)
 
@@ -263,12 +267,13 @@ def select_dependency_components(
     ]
     if len(matches) != 1:
         raise TaxRuleViolation(
-            "dependency policy requires exactly one matching complete prior result"
+            "fault: dependency policy requires exactly one "
+            "matching complete prior result"
         )
     result = matches[0]
     by_code = {component.tax_code_id: component for component in result.components}
     if len(by_code) != len(result.components):
-        raise TaxRuleViolation("prior tax code identity is ambiguous")
+        raise TaxRuleViolation("fault: prior tax code identity is ambiguous")
     selected = (
         result.components
         if policy.selection == "all_prior"
@@ -281,10 +286,13 @@ def select_dependency_components(
     if policy.selection == "tax_code_ids" and set(by_code).intersection(
         policy.tax_code_ids
     ) != set(policy.tax_code_ids):
-        raise TaxRuleViolation("dependency policy selected a missing prior tax code")
+        raise TaxRuleViolation(
+            "fault: dependency policy selected a missing prior tax code"
+        )
     if not selected:
         raise TaxRuleViolation(
-            "dependency policy requires a prior component including explicit zero"
+            "fault: dependency policy requires a prior "
+            "component including explicit zero"
         )
     return tuple(
         TaxDependencyComponentV1(

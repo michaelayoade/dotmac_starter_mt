@@ -76,7 +76,10 @@ def test_learning_registration_uses_the_shipped_allocation_and_exact_tables():
             "offering_activities",
             "class_sessions",
             "announcements",
+            "announcement_departments",
             "success_queue_entries",
+            "session_attendance",
+            "attendance_completions",
         }
     )
     assert registry.namespaces().declared_tables("mod_learning") == frozenset(

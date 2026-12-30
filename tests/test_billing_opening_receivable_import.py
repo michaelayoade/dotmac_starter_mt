@@ -39,6 +39,7 @@ from dotmac_billing.queries import get_receivable_position_v2
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.planes import ModulePlane
+from dotmac_kernel.testing.stand_ins import stand_in
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
@@ -1154,7 +1155,7 @@ def test_atomic_fault_after_cash_ar_claims_and_outbox_preserves_outer_work(
             raise RuntimeError("fault after both opening lanes")
 
         with monkeypatch.context() as fault:
-            fault.setattr(s, "_emit", fail_after_actual_event)
+            fault.setattr(s, "_emit", stand_in(s._emit, fail_after_actual_event))
             with pytest.raises(RuntimeError, match="fault after both opening lanes"):
                 cash._prepare_window(db, scope, cmd)
                 cash._import_command(
@@ -1219,7 +1220,11 @@ def test_concurrent_same_key_retries_converge_or_refuse_changed_evidence(
         admission_barrier.wait(timeout=20)
         return real_admit(*args, **kwargs)
 
-    monkeypatch.setattr(s, "_admit_opening_window", synchronize_admission)
+    monkeypatch.setattr(
+        s,
+        "_admit_opening_window",
+        stand_in(s._admit_opening_window, synchronize_admission),
+    )
     results, failures = [], []
 
     def run(cmd):
@@ -2185,23 +2190,42 @@ def test_real_bi7_upgrade_preserves_cash_and_accounting_v1_through_v4_history(
         with predecessor_obligation_columns(), monkeypatch.context() as historical:
             # Source-compatibility for the verified bi7 fixture only. Its real
             # role, trust, money and existing SQL guards remain unchanged.
-            historical.setattr(s, "_admit_opening_window", lambda *args, **kwargs: None)
+            historical.setattr(
+                s,
+                "_admit_opening_window",
+                stand_in(s._admit_opening_window, lambda *args, **kwargs: None),
+            )
             historical.setattr(
                 s, "resolve_receivable_backing", native_predecessor_backing
             )
             historical.setattr(
-                s, "_require_historical_source_unclaimed", lambda *args, **kwargs: None
+                s,
+                "_require_historical_source_unclaimed",
+                stand_in(
+                    s._require_historical_source_unclaimed, lambda *args, **kwargs: None
+                ),
             )
             # bi7 predates the frozen withholding component table (bi_0016).
-            historical.setattr(s, "_require_frozen_withholding", lambda *a, **k: None)
+            historical.setattr(
+                s,
+                "_require_frozen_withholding",
+                stand_in(s._require_frozen_withholding, lambda *a, **k: None),
+            )
             # bi7 predates opening_late_items (bi_0021): no late credit can exist.
             historical.setattr(
                 opening_late_items,
                 "opening_late_net_credit",
-                lambda *a, **k: Decimal(0),
+                stand_in(
+                    opening_late_items.opening_late_net_credit,
+                    lambda *a, **k: Decimal(0),
+                ),
             )
             historical.setattr(
-                s, "_undischarged_frozen_withholding", lambda *a, **k: Decimal(0)
+                s,
+                "_undischarged_frozen_withholding",
+                stand_in(
+                    s._undischarged_frozen_withholding, lambda *a, **k: Decimal(0)
+                ),
             )
             with b._session(url, scope) as db:
                 account = cash._new_account(db, scope)

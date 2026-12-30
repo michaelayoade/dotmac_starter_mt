@@ -16,6 +16,8 @@ import pytest
 from dotmac_billing import (
     RecordAccountTermsV1,
     get_document_exposure,
+)
+from dotmac_billing.account_terms import (
     record_account_terms,
 )
 from dotmac_collections import (
@@ -41,20 +43,17 @@ from dotmac_collections import (
     get_collection_case,
     get_collection_subject_state,
 )
+from dotmac_collections.billing_link import BillingReceivablesReader, subject_ref_for
 from dotmac_kernel.messaging.models import OutboxEvent
-from dotmac_money_flows import (
-    BillingReceivablesReader,
-    InvoiceIssuedV1,
-    apply_balance_on_invoice_issued,
-    subject_ref_for,
-)
+from dotmac_money_flows import InvoiceIssuedV1, apply_balance_on_invoice_issued
 from dotmac_service_access_policy import (
+    AccessInputDecision,
     AccessSignal,
     DesiredAccess,
     RecordAccessInputV2,
-    ResolveDesiredAccess,
-    record_access_input_v2,
-    resolve_desired_access,
+    StoredAccessStamp,
+    decide,
+    decide_access_input,
 )
 from sqlalchemy import select
 
@@ -254,6 +253,7 @@ class _Chain:
         self.ref = f"document:{document_id}"
         self.sequence = 0
         self.delivered: set[int] = set()  # the outbox delivers each event once
+        self.held: dict[str, StoredAccessStamp] = {}
 
     def _command(self, observation) -> AssessCollectionExposureV1:
         self.sequence += 1
@@ -353,7 +353,7 @@ class _Chain:
             ]
 
     def fan_out(self, service_ref: str) -> DesiredAccess:
-        """Fake Sub-thin: write COLLECTIONS_HOLD (V2) from every event, then decide."""
+        """Fake consumer: apply COLLECTIONS_HOLD reports in order, then decide."""
 
         with session(self.scratch, self.scope) as db:
             for event in self.events_in(db):
@@ -361,26 +361,28 @@ class _Chain:
                 if payload["source_version"] in self.delivered:
                     continue
                 self.delivered.add(payload["source_version"])
-                record_access_input_v2(
-                    db,
-                    scope=self.scope,
-                    command=RecordAccessInputV2(
-                        service_reference=service_ref,
-                        signal=AccessSignal.COLLECTIONS_HOLD,
-                        active=payload["active"],
-                        source_reference=payload["source_reference"],
-                        observed_at=datetime.fromisoformat(payload["observed_at"]),
-                        source_version=payload["source_version"],
-                        policy_version=payload["policy_version"],
-                    ),
+                report = RecordAccessInputV2(
+                    service_reference=service_ref,
+                    signal=AccessSignal.COLLECTIONS_HOLD,
+                    active=payload["active"],
+                    source_reference=payload["source_reference"],
+                    observed_at=datetime.fromisoformat(payload["observed_at"]),
+                    source_version=payload["source_version"],
+                    policy_version=payload["policy_version"],
                 )
-            decision = resolve_desired_access(
-                db,
-                scope=self.scope,
-                command=ResolveDesiredAccess(service_ref, DUE + timedelta(days=100)),
-            )
+                held = self.held.get(service_ref)
+                if decide_access_input(held, report) is AccessInputDecision.APPLY:
+                    self.held[service_ref] = StoredAccessStamp(
+                        report.source_version,
+                        report.active,
+                        report.source_reference,
+                        report.observed_at,
+                        report.policy_version,
+                    )
             db.commit()
-            return decision.desired_access
+        held = self.held.get(service_ref)
+        active = held is not None and held.active
+        return decide([AccessSignal.COLLECTIONS_HOLD] if active else [])[0]
 
     @staticmethod
     def events_in(db) -> list[OutboxEvent]:

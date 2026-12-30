@@ -189,8 +189,7 @@ def upgrade() -> None:
         "GRANT SELECT, INSERT, UPDATE, DELETE ON mod_tstudio.templates TO app_user;"
     )
     op.execute(
-        "GRANT SELECT, INSERT, UPDATE, DELETE ON mod_tstudio.templates "
-        "TO platform_api;"
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON mod_tstudio.templates TO platform_api;"
     )
 
     op.execute("ALTER TABLE mod_tstudio.template_versions ENABLE ROW LEVEL SECURITY;")

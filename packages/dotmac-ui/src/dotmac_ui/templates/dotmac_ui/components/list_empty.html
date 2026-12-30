@@ -1,0 +1,29 @@
+{# List states. Drawing only: every word and address arrives as an argument.
+   list_empty(words, failed=false, filtered=false, empty_title="", empty_message="", create_label="", create_url="", clear_url="", retry_url="")
+   list_empty_row(colspan, words, ...same...)   the same, as one table row, for the body of a data_table
+   The kind is chosen here: failed wins, then filtered (no match), else empty.
+   words: no_match_title, no_match_message, failed_title, failed_message, clear_filters, retry.
+   A failure is announced at once (role alert); the others are polite (role status).
+   Clear filters and Retry are plain links, so they work without script; list-refresh.js
+   makes Retry fetch in place when it is present. #}
+{% macro list_empty(words, failed=false, filtered=false, empty_title="", empty_message="", create_label="", create_url="", clear_url="", retry_url="") -%}
+{%- set kind = "failed" if failed else ("no_match" if filtered else "empty") %}
+<div class="dmui-list-empty dmui-list-empty--{{ kind }}" role="{{ 'alert' if kind == 'failed' else 'status' }}" data-list-empty="{{ kind }}">
+<span class="dmui-list-empty__mark" aria-hidden="true"></span>
+<p class="dmui-list-empty__title" data-list-empty-text>{{ words.failed_title if kind == "failed" else (words.no_match_title if kind == "no_match" else empty_title) }}</p>
+{%- set message = words.failed_message if kind == "failed" else (words.no_match_message if kind == "no_match" else empty_message) %}
+{%- if message %}
+<p class="dmui-list-empty__message">{{ message }}</p>
+{%- endif %}
+{%- if kind == "failed" and retry_url %}
+<div class="dmui-list-empty__actions"><a class="dmui-button" href="{{ retry_url }}" data-list-retry>{{ words.retry }}</a></div>
+{%- elif kind == "no_match" and clear_url %}
+<div class="dmui-list-empty__actions"><a class="dmui-button" href="{{ clear_url }}" data-filter-reset>{{ words.clear_filters }}</a></div>
+{%- elif kind == "empty" and create_label and create_url %}
+<div class="dmui-list-empty__actions"><a class="dmui-button dmui-button--primary" href="{{ create_url }}">{{ create_label }}</a></div>
+{%- endif %}
+</div>
+{%- endmacro %}
+{% macro list_empty_row(colspan, words, failed=false, filtered=false, empty_title="", empty_message="", create_label="", create_url="", clear_url="", retry_url="") -%}
+<tr class="dmui-table__empty-row"><td colspan="{{ colspan }}">{{ list_empty(words, failed, filtered, empty_title, empty_message, create_label, create_url, clear_url, retry_url) }}</td></tr>
+{%- endmacro %}
