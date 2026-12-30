@@ -1,0 +1,32 @@
+{# Context: corrections (request, name), placed, error. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block admin_content %}
+{% call page_frame("To decide") %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+<h2>Attendance</h2>
+{% call(row) data_table([{"key": "n", "label": "Staff member"}, {"key": "q", "label": "What"}, {"key": "f", "label": "From"}, {"key": "u", "label": "Until"}, {"key": "t", "label": "Came, left"}, {"key": "x", "label": "What happened"}, {"key": "p", "label": "Pay already made"}, {"key": "a", "label": ""}], corrections, label="Attendance to decide", empty_title="Nothing waiting") %}
+{% call data_cell("title") %}{{ row[1] }}{% endcall %}
+{% call data_cell() %}{{ row[0].ask.value.replace("_", " ") | capitalize }}{% endcall %}
+{% call data_cell() %}{{ row[0].from_day }}{% endcall %}
+{% call data_cell() %}{{ row[0].until_day }}{% endcall %}
+{% call data_cell() %}{{ row[2] }}{% endcall %}
+{% call data_cell() %}{{ row[0].explanation }}{% endcall %}
+{% call data_cell() %}{{ row[3] }}{% endcall %}
+{% call data_cell("end") %}<form method="post" action="{{ surface_url('decide_submit') }}" class="dmui-form-actions">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="what" value="correction"><input type="hidden" name="id" value="{{ row[0].id }}">
+  <button class="dmui-button" type="submit" name="verdict" value="approve">Approve</button>
+  <button class="dmui-button" type="submit" name="verdict" value="refuse">Refuse</button>
+</form>{% endcall %}
+{% endcall %}
+{% if placed %}<h2>Check-ins</h2>
+{% call(row) data_table([{"key": "n", "label": "Staff member"}, {"key": "d", "label": "Day"}, {"key": "i", "label": "In"}, {"key": "o", "label": "Out"}], placed, label="Check-ins", empty_title="None") %}
+{% call data_cell("title") %}{{ row[1] }}{% endcall %}
+{% call data_cell() %}{{ row[0].on_day }}{% endcall %}
+{% call data_cell() %}{% if row[0].came_latitude is not none %}{{ row[0].came_latitude }}, {{ row[0].came_longitude }}{% elif row[0].came_at %}No position{% endif %}{% endcall %}
+{% call data_cell() %}{% if row[0].left_latitude is not none %}{{ row[0].left_latitude }}, {{ row[0].left_longitude }}{% elif row[0].left_at %}No position{% endif %}{% endcall %}
+{% endcall %}{% endif %}
+{% endcall %}
+{% endblock %}

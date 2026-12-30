@@ -1,0 +1,29 @@
+{# quick_view_dialog(peek_url): the one dialog per page, filled by static/dotmac-ui/js/quick-view.js
+   from peek_url ("{kind}" and "{id}" are replaced).
+   quick_view_body(preview, href, links): preview is a RecordPreview; href the full-record address or none;
+   links maps each EntityRef used by an "entity" fact to its resolved EntityLink. #}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/record_layout.html" import record_fact_value %}
+{% from "dotmac_ui/components/relation_panel.html" import relation_panel %}
+{% macro quick_view_dialog(peek_url) -%}
+<dialog id="quick-view" class="dmui-quick-view" aria-labelledby="quick-view-title" data-peek-url="{{ peek_url }}">
+<header class="dmui-quick-view__header">
+<h2 class="dmui-quick-view__title" id="quick-view-title" tabindex="-1" data-qv-title></h2>
+<span class="dmui-quick-view__status" data-qv-status-slot></span>
+<span class="dmui-quick-view__actions"><button type="button" class="dmui-button" data-qv-back hidden>Back</button><a class="dmui-button dmui-button--primary dmui-quick-view__open" data-qv-open href="#" aria-label="Open full record"><span class="dmui-quick-view__open-text">Open full record</span><span class="dmui-quick-view__open-icon" aria-hidden="true">&nearr;</span></a><button type="button" class="dmui-button" data-qv-close>Close</button></span>
+</header>
+<div class="dmui-quick-view__body" data-qv-body aria-live="polite"></div>
+</dialog>
+{%- endmacro %}
+{% macro quick_view_body(preview, href, links, actions=()) -%}
+<div data-qv-record data-qv-title-text="{{ preview.ref.label }}"{% if href %} data-qv-href="{{ href }}"{% endif %}>
+{%- for a in actions %}<a class="dmui-button" data-qv-extra href="{{ a.href }}">{{ a.label }}</a>{% endfor %}
+{%- if preview.status %}<span data-qv-status>{{ status_badge(preview.status.label, preview.status.tone) }}</span>{% endif %}
+<dl class="dmui-quick-view__facts">
+{%- for fact in preview.facts %}
+<div class="dmui-quick-view__fact"><dt class="dmui-quick-view__term">{{ fact.label }}</dt><dd class="dmui-quick-view__value">{{ record_fact_value(fact, links) }}</dd></div>
+{%- endfor %}
+</dl>
+{{ relation_panel(preview.relations) }}
+</div>
+{%- endmacro %}

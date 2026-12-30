@@ -81,10 +81,11 @@ settles the dispatch `dead` with the audit row in the same locked transaction
 and ends in `DeliveryTerminal`. A worker that reclaimed a stale lease waits on
 the lock and then finds the dispatch dead.
 
-**One transport per worker claims every outbox event type** (the claim function
-is not type-scoped): a foreign event type is dead-lettered at once, so a relay
-wired with this transport must not share an outbox with other event types until
-a type-scoped claim exists (follow-up, Academy A4 gate).
+**Given to `run_once`/`run_forever` alone, this transport claims every outbox
+event type** and dead-letters a foreign one. To share an outbox, register it for
+`delivery.dispatch.v1` in a `messaging.handlers.EventHandlerRegistry` with
+`manages_transaction=True` and run `messaging.relay_process`, which claims only
+registered types.
 """
 
 from __future__ import annotations
@@ -98,9 +99,11 @@ from uuid import UUID
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from dotmac_kernel.app_keys import outside_paused
 from dotmac_kernel.audit import write_audit_event
 from dotmac_kernel.audit_actions import active_audit_actions
 from dotmac_kernel.delivery import (
+    DEFERRED_OUTSIDE_PAUSED,
     DeliveryDeferred,
     DeliveryError,
     DeliveryOutcomeUnknown,
@@ -111,8 +114,9 @@ from dotmac_kernel.delivery_dispatch import (
     DISPATCH_EVENT_TYPE,
     DispatchError,
     DispatchIntegrityError,
+    DispatchWithdrawn,
     LoadedDispatch,
-    load_dispatch,
+    load_for_sending,
     settle_dispatch,
 )
 from dotmac_kernel.delivery_models import (
@@ -494,8 +498,18 @@ class DispatchRelayTransport:
             self._project(tenant_db, tenant_id, row, hooks)
             return
 
+        # A restored or copied database sends nothing (D-1558): held, not
+        # counted, until it is confirmed on the server.
+        if outside_paused(tenant_db):
+            raise DeliveryDeferred(DEFERRED_OUTSIDE_PAUSED)
+
         try:
-            loaded = load_dispatch(tenant_db, tenant_id, dispatch_id)
+            loaded = load_for_sending(tenant_db, tenant_id, dispatch_id)
+        except DispatchWithdrawn:
+            # The check has recorded why, in this save.
+            settle_dispatch(tenant_db, tenant_id, dispatch_id, DISPATCH_FAILED)
+            tenant_db.commit()
+            return
         except DispatchIntegrityError:
             settle_dispatch(tenant_db, tenant_id, dispatch_id, DISPATCH_DEAD)
             tenant_db.commit()

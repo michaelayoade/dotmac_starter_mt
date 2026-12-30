@@ -73,7 +73,7 @@ def test_merge_is_a_deep_ordered_merge() -> None:
 
 def test_operations_are_declared_per_profile_and_undeclared_is_unsupported() -> None:
     assert MA5608T.claims("list_onts") and MA5608T.claims("version")
-    assert not MA5608T.claims("ont_detail")
+    assert MA5608T.claims("ont_detail")
     assert not MA5608T.claims("not_an_operation")
 
 
@@ -236,6 +236,8 @@ def test_a_neutral_ref_keeps_the_vendor_native_string() -> None:
 
 
 def test_operations_fail_closed_with_unsupported() -> None:
+    import dataclasses
+
     from dotmac_device_cli import CliSession, list_onts, ont_detail, service_ports
     from dotmac_device_cli.testing import FakeClock, ReplayChannel
 
@@ -246,8 +248,10 @@ def test_operations_fail_closed_with_unsupported() -> None:
     assert huawei is not None and zte is not None
     ont = huawei.parse_ref("0/2/1 5")
     port = huawei.parse_ref("0/2/1")
-    assert isinstance(ont_detail(session, ont), Unsupported)  # not declared
-    assert isinstance(service_ports(session, ont), Unsupported)
+    bare = dataclasses.replace(MA5608T, operations={"list_onts": True})
+    silent = CliSession.attach(ReplayChannel(clock), bare, clock=clock)
+    assert isinstance(ont_detail(silent, ont), Unsupported)  # not declared
+    assert isinstance(service_ports(silent, ont), Unsupported)
     # a reference from another dialect never reaches a command
     assert isinstance(list_onts(session, zte.parse_ref("gpon-olt_0/2/1")), Unsupported)
     # a port operation refuses an ONT reference

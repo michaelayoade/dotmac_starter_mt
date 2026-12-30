@@ -1,0 +1,170 @@
+{
+ "source": "Wanted differences from today (design 14, rows 1, 2 and 4): the clock stops on waiting, pending and on hold; a reopened ticket gets a new round; a typed due time wins over type hours.",
+ "policy": {
+  "code": "ticket-resolution",
+  "subject_type": "ticket",
+  "match_order": [
+   "typed",
+   "category",
+   "priority"
+  ]
+ },
+ "stops": {
+  "waiting_on_customer": true,
+  "pending": true,
+  "on_hold": true
+ },
+ "targets": [
+  {
+   "match_kind": "category",
+   "list_code": "type",
+   "match_ref": "Cabinet Disconnection",
+   "hours": 24
+  },
+  {
+   "match_kind": "category",
+   "list_code": "type",
+   "match_ref": "Customer Link Disconnection",
+   "hours": 24
+  },
+  {
+   "match_kind": "category",
+   "list_code": "type",
+   "match_ref": "Core Link Disconnection",
+   "hours": 48
+  },
+  {
+   "match_kind": "priority",
+   "match_ref": "urgent",
+   "hours": 8
+  },
+  {
+   "match_kind": "priority",
+   "match_ref": "high",
+   "hours": 24
+  },
+  {
+   "match_kind": "priority",
+   "match_ref": "normal",
+   "hours": 72
+  },
+  {
+   "match_kind": "priority",
+   "match_ref": "medium",
+   "hours": 72
+  },
+  {
+   "match_kind": "priority",
+   "match_ref": "low",
+   "hours": 120
+  }
+ ],
+ "cases": [
+  {
+   "name": "typed due wins over type hours",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start",
+     "due_h": 100
+    }
+   ],
+   "expect": {
+    "due_h": 100,
+    "due_source": "typed"
+   },
+   "facts": {
+    "priority": "normal",
+    "categories": [
+     [
+      "type",
+      "Cabinet Disconnection"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "waiting on the customer stops the clock",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 10,
+     "op": "stop",
+     "code": "waiting_on_customer"
+    },
+    {
+     "h": 20,
+     "op": "stop",
+     "code": "open"
+    },
+    {
+     "h": 30,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "MET",
+    "due_h": 34,
+    "running_h": 20
+   },
+   "facts": {
+    "priority": "urgent",
+    "categories": [
+     [
+      "type",
+      "Cabinet Disconnection"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "a reopened ticket gets a new round",
+   "steps": [
+    {
+     "h": 0,
+     "op": "start"
+    },
+    {
+     "h": 20,
+     "op": "finish"
+    },
+    {
+     "h": 30,
+     "op": "round"
+    },
+    {
+     "h": 36,
+     "op": "finish"
+    }
+   ],
+   "expect": {
+    "status": "MET",
+    "round": 2,
+    "due_h": 54,
+    "running_h": 6,
+    "history": [
+     {
+      "round": 1,
+      "status": "MET"
+     },
+     {
+      "round": 2,
+      "status": "MET"
+     }
+    ]
+   },
+   "facts": {
+    "priority": "urgent",
+    "categories": [
+     [
+      "type",
+      "Cabinet Disconnection"
+     ]
+    ]
+   }
+  }
+ ]
+}

@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
+from dotmac_kernel.display import company_day
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -166,6 +167,24 @@ def create_library(
     return row
 
 
+def retire_library(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    library_id: UUID,
+    retired: bool,
+    recorded_at: datetime,
+) -> DocumentLibrary:
+    """Retired: its documents stay as they are and no new one goes into it.
+    ``retired=False`` brings it back."""
+    row = _library(db, tenant_id, library_id)
+    if (row.retired_on is not None) == retired:
+        raise DocumentError("this is not possible for this library")
+    row.retired_on = company_day(db, tenant_id, recorded_at) if retired else None
+    db.flush()
+    return row
+
+
 def create_document_type_version(
     db: Session,
     *,
@@ -201,7 +220,8 @@ def create_document(
     actor_id: UUID,
     recorded_at: datetime,
 ) -> Document:
-    _library(db, tenant_id, command.library_id)
+    if _library(db, tenant_id, command.library_id).retired_on is not None:
+        raise DocumentError("this library is retired")
     definition = _type_version(db, tenant_id, command.type_code, command.type_version)
     _validate_metadata(definition, command.metadata)
     row = Document(
@@ -940,6 +960,7 @@ __all__ = [
     "release_checkout",
     "renew_checkout",
     "resolve_annotation",
+    "retire_library",
     "schedule_document_transition",
     "transition_document",
 ]

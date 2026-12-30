@@ -27,10 +27,10 @@ from dotmac_collections import (
     PositionUnavailable,
     PositionUnknown,
 )
+from dotmac_collections import billing_link as x1
+from dotmac_collections.billing_link import BillingReceivablesReader, subject_ref_for
 from dotmac_kernel.cache import PlatformScope, TenantScope
 from dotmac_kernel.money import Currency, Money
-from dotmac_money_flows import BillingReceivablesReader, subject_ref_for
-from dotmac_money_flows import receivables as x1
 
 NOW = datetime(2026, 11, 1, tzinfo=UTC)
 ISSUED = NOW

@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
+
+from tests.tree_paths import isolated_python
 
 ROOT = Path(__file__).resolve().parents[2]
 KERNEL_SOURCE = ROOT / "packages" / "dotmac-kernel" / "src"
@@ -40,7 +41,7 @@ def _run_source_probe(
         f"runpy.run_path({str(probe)!r}, run_name='__main__')"
     )
     return subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", program],
+        isolated_python(program),
         cwd=tmp_path,
         env=env,
         capture_output=True,

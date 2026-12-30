@@ -60,6 +60,11 @@ from typing import Any
 
 import pytest
 from dotmac_kernel.audit import ACTOR_TYPES
+from dotmac_kernel.config import (
+    Settings,
+    validate_attached_settings,
+    validate_settings,
+)
 from dotmac_kernel.logging import request_id_var
 
 # `_evidence_var` is imported privately and deliberately: the real creator and
@@ -1248,3 +1253,47 @@ def test_repeated_forwarded_for_lines_are_one_comma_joined_chain() -> None:
     merged = _headers(scope)
     assert merged["x-forwarded-for"] == "9.9.9.9, 198.51.100.20"
     assert TRUSTING.client_address(PEER, merged) == "198.51.100.20"
+
+
+@pytest.mark.parametrize(
+    "entry", ["0.0.0.0/0", "::/0", "192.0.2.7/0", "192.0.2.1, ::/0"]
+)
+def test_a_proxy_entry_that_trusts_every_address_is_refused(entry: str) -> None:
+    with pytest.raises(TrustedProxyConfigurationError, match="cover every address"):
+        TrustedProxyPolicy.from_declaration(entry)
+
+
+def test_every_address_is_refused_from_parsed_networks_too() -> None:
+    with pytest.raises(TrustedProxyConfigurationError, match="cover every address"):
+        TrustedProxyPolicy.of([ipaddress.ip_network("0.0.0.0/0")])
+
+
+@pytest.mark.parametrize("environment", ["production", "development"])
+def test_the_settings_check_names_a_trust_everything_proxy_in_production(
+    environment: str,
+) -> None:
+    settings = Settings(environment=environment, trusted_proxy_networks="0.0.0.0/0")
+    named = [e for e in validate_settings(settings) if "TRUSTED_PROXY_NETWORKS" in e]
+    assert bool(named) is (environment == "production")
+    attached = validate_attached_settings(settings)
+    assert any("TRUSTED_PROXY_NETWORKS" in e for e in attached) is bool(named)
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "0.0.0.0/1, 128.0.0.0/1",
+        "128.0.0.0/1, 192.0.2.1, 0.0.0.0/2, 64.0.0.0/2",
+        "::/1, 8000::/1",
+    ],
+)
+def test_ranges_that_add_up_to_every_address_are_refused(declaration: str) -> None:
+    with pytest.raises(TrustedProxyConfigurationError, match="cover every address"):
+        TrustedProxyPolicy.from_declaration(declaration)
+
+
+@pytest.mark.parametrize(
+    "declaration", ["0.0.0.0/1", "0.0.0.0/1, 8000::/1", "192.0.2.0/24, ::1"]
+)
+def test_ranges_that_leave_addresses_out_are_accepted(declaration: str) -> None:
+    assert TrustedProxyPolicy.from_declaration(declaration).networks

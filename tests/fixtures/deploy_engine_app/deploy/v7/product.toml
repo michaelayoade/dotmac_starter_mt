@@ -1,0 +1,106 @@
+schema = "ProductDeploymentSpec.v1"
+product = "demo"
+
+[assembly]
+manifest_path = "deploy/product-manifest.json"
+manifest_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[runtime_materials]
+names = ["DATABASE_URL", "BREAK", "BACKUP_DATABASE_URL"]
+
+[[roles]]
+code = "app"
+command = ["python", "/app/app.py", "web"]
+stop_grace_seconds = 1
+materials = ["DATABASE_URL", "BREAK"]
+[roles.resources]
+cpus = "1.0"
+memory = "256m"
+[roles.health.ready]
+path = "/health/ready"
+port = 8000
+
+[[roles]]
+code = "worker"
+command = ["python", "/app/app.py", "work"]
+stop_grace_seconds = 1
+materials = ["DATABASE_URL", "BREAK"]
+[roles.resources]
+cpus = "1.0"
+memory = "256m"
+[roles.worker]
+ping_command = ["python", "-c", "pass"]
+
+[migration]
+command = ["python", "/app/migrate.py", "upgrade"]
+heads_command = ["python", "/app/migrate.py", "current"]
+owner_material = "MIGRATION_DATABASE_URL"
+expected_heads = ["r2"]
+compatibility = "online"
+lock_timeout_seconds = 30
+lock_retries = 1
+preflight_command = ["true"]
+
+[backup]
+[[backup.datasets]]
+code = "primary"
+kind = "postgres"
+material = "BACKUP_DATABASE_URL"
+retention_days = 14
+checksum = "sha256"
+encryption = "none"
+restore_proof_max_age_days = 30
+expected_backup_interval_seconds = 86400
+lineage = "demo-primary-1a2b3c4d"
+verify = ["schema", "migration_heads", "roles", "ownership"]
+
+[[backup.datasets]]
+code = "secondary"
+kind = "postgres"
+material = "BACKUP_DATABASE_URL"
+retention_days = 14
+checksum = "sha256"
+encryption = "none"
+restore_proof_max_age_days = 30
+expected_backup_interval_seconds = 86400
+lineage = "demo-secondary-5e6f7a8b"
+verify = ["schema", "migration_heads", "roles", "ownership"]
+
+[backup.datasets.server]
+container = "replaced-by-the-server"
+database = "replaced_by_the_server"
+not_empty = ["public.notes"]
+
+[[external_dependencies]]
+code = "postgres"
+kind = "postgres"
+required_for = ["ready", "migrate", "backup"]
+material = "DATABASE_URL"
+
+[rollout]
+stability_window_seconds = 30
+rollback_images_retained = 2
+
+[[checks]]
+code = "database-page"
+kind = "database_page"
+role = "app"
+command = ["python", "/app/check.py", "page"]
+
+[[checks]]
+code = "sign-in"
+kind = "signin_page"
+role = "app"
+command = ["python", "/app/check.py", "signin"]
+
+[[checks]]
+code = "one-job"
+kind = "background_job"
+role = "worker"
+command = ["python", "/app/check.py", "job"]
+
+[[values]]
+name = "GREETING"
+type = "text"
+default = "from-the-image"
+restart = true

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body>
+<main>
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, checkbox_field %}
+{% from "forms/questions.html" import questions %}
+<h1>{{ title }}</h1>
+{% if state in ("asking", "refused") %}
+{% if state == "refused" %}<p role="alert">{{ why or "Check your answers." }}</p>{% endif %}
+<form class="dmui-form" method="post" action="/public-form/{{ opening_id }}">
+{{ csrf_field(csrf_token) }}<input type="hidden" name="submission_key" value="{{ key }}">
+{% for name, value in link.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+{{ questions(sections, values) }}
+{% if point %}
+<p hidden data-here><label><input type="checkbox" data-here-ask> Use where I am now as the point on the map</label></p>
+<input type="hidden" name="here.latitude"><input type="hidden" name="here.longitude">
+<script src="/static/forms/here.js" defer></script>
+{% endif %}
+{% if consent %}{{ checkbox_field("_agree", consent, checked=agreed) }}{% endif %}
+{% for code, words, ticked in boxes or () %}{{ checkbox_field("_agree_" ~ code, words, checked=ticked) }}{% endfor %}
+<button type="submit" class="dmui-button">Send</button>
+</form>
+{% endif %}
+{% if message %}<p role="status">{{ message }}</p>{% endif %}
+{% if button %}
+<form class="dmui-form" method="post" action="/public-form/{{ opening_id }}/more">
+{{ csrf_field(csrf_token) }}<input type="hidden" name="submission" value="{{ submission_id }}">
+<button type="submit" class="dmui-button">{{ button }}</button>
+</form>
+{% endif %}
+</main>
+</body>
+</html>

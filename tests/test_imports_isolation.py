@@ -15,15 +15,13 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from dotmac_imports import (
     ColumnMapping,
-    FieldSet,
-    FieldSpec,
-    ImportIssue,
+    ImportMode,
     RunStatus,
     SourceDocument,
     create_dry_run,
@@ -33,8 +31,10 @@ from dotmac_imports import (
 )
 from dotmac_imports.models import ImportRunRow
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session
+
+from tests.imports_kit import RIGHT, People, composed, make_kind
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = (
@@ -47,13 +47,20 @@ IMPORTS_VERSIONS = (
 _RUNS = "mod_imports.import_runs"
 _ROWS = "mod_imports.import_run_rows"
 _PARTITIONS = "mod_imports.import_partitions"
+_CANCELS = "mod_imports.import_cancel_requests"
 _DIGEST = "a" * 64
 _ROW_FINGERPRINT = "b" * 64
 
 
-class _AlwaysValid:
-    def validate(self, row: Mapping[str, str]) -> Sequence[ImportIssue]:
-        return ()
+def _always_valid(context, record):  # type: ignore[no-untyped-def]
+    return ()
+
+
+def _kind(code: str, **changes):  # type: ignore[no-untyped-def]
+    return make_kind(code, check=_always_valid, **changes)
+
+
+_MAPPING = ColumnMapping((("amount", "Amount Paid"), ("reference", "Ref No")))
 
 
 def _superuser_url() -> str:
@@ -123,10 +130,10 @@ def _insert_run(conn, tenant_id: uuid.UUID) -> uuid.UUID:  # type: ignore[no-unt
             "INSERT INTO mod_imports.import_runs ("
             "id, tenant_id, kind, status, dry_run, source_file_id, "
             "source_checksum_sha256, source_layout, source_delimiter, "
-            "source_encoding"
+            "source_encoding, mode, audience"
             ") VALUES ("
-            ":id, :tenant, 'receipts', 'dry_run_ready', true, :file, "
-            ":digest, 'csv', ',', 'utf-8'"
+            ":id, :tenant, 'widgets.receipts', 'dry_run_ready', true, :file, "
+            ":digest, 'csv', ',', 'utf-8', 'good_rows', 'staff'"
             ")"
         ),
         {
@@ -166,6 +173,14 @@ def _insert_run(conn, tenant_id: uuid.UUID) -> uuid.UUID:  # type: ignore[no-unt
             "digest": _DIGEST,
         },
     )
+    conn.execute(
+        text(
+            "INSERT INTO mod_imports.import_cancel_requests "
+            "(id, tenant_id, run_id, requested_by) "
+            "VALUES (:id, :tenant, :run, 'somebody')"
+        ),
+        {"id": uuid.uuid4(), "tenant": tenant_id, "run": run_id},
+    )
     return run_id
 
 
@@ -194,6 +209,7 @@ def _seed_two_tenants(admin_url: str) -> tuple[uuid.UUID, uuid.UUID]:
         (_RUNS, "import_runs"),
         (_ROWS, "import_run_rows"),
         (_PARTITIONS, "import_partitions"),
+        (_CANCELS, "import_cancel_requests"),
     ),
 )
 def test_rls_is_enabled_forced_and_has_the_tenant_policy(
@@ -273,6 +289,12 @@ def test_online_role_sees_only_the_bound_tenants_runs(
             assert runs == [tenant_a]
             assert rows == [tenant_a]
             assert partitions == [tenant_a]
+            cancels = list(
+                conn.execute(
+                    text("SELECT tenant_id FROM mod_imports.import_cancel_requests")
+                ).scalars()
+            )
+            assert cancels == [tenant_a]
             assert tenant_b not in runs
     finally:
         engine.dispose()
@@ -315,14 +337,18 @@ def test_online_role_cannot_create_a_run_for_another_tenant(
         engine.dispose()
 
 
-def test_two_workers_claim_different_partitions_without_waiting(
+def test_two_workers_claim_different_partitions_one_after_the_other(
     migrated_scratch: tuple[str, str],
 ) -> None:
-    """The second worker skips the first worker's uncommitted row lock."""
+    """A claim holds the run for its own short transaction, so that no part
+    starts after a stored cancel request; the next worker then gets the next
+    part."""
     from dotmac_imports.partitioning import claim_partition
 
     admin_url, app_user_url = migrated_scratch
     tenant_id = uuid.uuid4()
+    people = People(tenant_id)
+    caller = people.add(RIGHT, "imports.runs.see_all")
     admin = create_engine(admin_url)
     try:
         with admin.begin() as conn:
@@ -334,6 +360,15 @@ def test_two_workers_claim_different_partitions_without_waiting(
                 {"id": tenant_id},
             )
             run_id = _insert_run(conn, tenant_id)
+            # A trial still at work, as the claim lane leaves it, with its owner.
+            conn.execute(
+                text(
+                    "UPDATE mod_imports.import_runs SET status = 'running', "
+                    "created_by = :who WHERE id = :run"
+                ),
+                {"who": str(caller.person_id), "run": run_id},
+            )
+            conn.execute(text("DELETE FROM mod_imports.import_cancel_requests"))
             conn.execute(
                 text(
                     "UPDATE mod_imports.import_partitions SET status = 'pending' "
@@ -375,12 +410,26 @@ def test_two_workers_claim_different_partitions_without_waiting(
             text("SELECT set_config('app.current_tenant', :tenant, true)"),
             {"tenant": str(tenant_id)},
         )
-        with Session(first_connection) as first_session:
-            first = claim_partition(first_session, tenant_id=tenant_id, run_id=run_id)
+        with (
+            composed(_kind("widgets.receipts")),
+            Session(first_connection) as first_session,
+        ):
+            first = claim_partition(first_session, caller, run_id=run_id)
             with Session(second_connection) as second_session:
-                second = claim_partition(
-                    second_session, tenant_id=tenant_id, run_id=run_id
-                )
+                second_session.execute(text("SET LOCAL lock_timeout = '500ms'"))
+                with pytest.raises(OperationalError, match="lock timeout"):
+                    claim_partition(second_session, caller, run_id=run_id)
+                second_session.rollback()
+            first_session.commit()
+            first_transaction.commit()
+            second_transaction.rollback()
+            second_transaction = second_connection.begin()
+            second_connection.execute(
+                text("SELECT set_config('app.current_tenant', :tenant, true)"),
+                {"tenant": str(tenant_id)},
+            )
+            with Session(second_connection) as second_session:
+                second = claim_partition(second_session, caller, run_id=run_id)
                 assert first is not None and second is not None
                 assert {first.ordinal, second.ordinal} == {0, 1}
                 assert first.partition_id != second.partition_id
@@ -416,10 +465,10 @@ def test_a_validated_run_can_be_promoted_only_once(
                         "INSERT INTO mod_imports.import_runs ("
                         "id, tenant_id, kind, status, dry_run, source_run_id, "
                         "source_file_id, source_checksum_sha256, source_layout, "
-                        "source_delimiter, source_encoding"
+                        "source_delimiter, source_encoding, audience"
                         ") VALUES ("
                         ":id, :tenant, 'receipts', 'pending', false, :source, "
-                        ":file, :digest, 'csv', ',', 'utf-8'"
+                        ":file, :digest, 'csv', ',', 'utf-8', 'staff'"
                         ")"
                     ),
                     {
@@ -449,77 +498,55 @@ def test_postgres_validation_resumes_from_a_committed_running_checkpoint(
     source = SourceDocument(
         file_id=uuid.uuid4(), checksum_sha256=hashlib.sha256(data).hexdigest()
     )
-    fields = FieldSet(
-        (
-            FieldSpec("reference", required=True, aliases=frozenset({"Ref No"})),
-            FieldSpec("amount", required=True, aliases=frozenset({"Amount Paid"})),
-        )
-    )
-    mapping = ColumnMapping((("amount", "Amount Paid"), ("reference", "Ref No")))
+    people = People(tenant_a)
+    caller = people.add(RIGHT)
     engine = create_engine(app_user_url)
     try:
-        with Session(engine) as first_worker:
-            first_worker.execute(
-                text("SELECT set_config('app.current_tenant', :tenant, false)"),
-                {"tenant": str(tenant_a)},
-            )
-            run = create_dry_run(
-                first_worker,
-                tenant_id=tenant_a,
-                kind="receipts",
-                source=source,
-                mapping=mapping,
-            )
-            run_id = run.id
-            first_worker.commit()
-            first = validate_next_chunk(
-                first_worker,
-                tenant_id=tenant_a,
-                run_id=run_id,
-                data=data,
-                fields=fields,
-                validator=_AlwaysValid(),
-                chunk_size=2,
-            )
-            assert (first.processed, first.status) == (2, RunStatus.RUNNING)
-            first_worker.commit()
+        with composed(_kind("widgets.receipts")):
+            with Session(engine) as first_worker:
+                first_worker.execute(
+                    text("SELECT set_config('app.current_tenant', :tenant, false)"),
+                    {"tenant": str(tenant_a)},
+                )
+                run = create_dry_run(
+                    first_worker,
+                    caller,
+                    kind="widgets.receipts",
+                    source=source,
+                    mapping=_MAPPING,
+                )
+                run_id = run.id
+                first_worker.commit()
+                first = validate_next_chunk(
+                    first_worker, caller, run_id=run_id, data=data, chunk_size=2
+                )
+                assert (first.processed, first.status) == (2, RunStatus.RUNNING)
+                first_worker.commit()
 
-        with Session(engine) as resumed_worker:
-            resumed_worker.execute(
-                text("SELECT set_config('app.current_tenant', :tenant, false)"),
-                {"tenant": str(tenant_a)},
-            )
-            final = validate_next_chunk(
-                resumed_worker,
-                tenant_id=tenant_a,
-                run_id=run_id,
-                data=data,
-                fields=fields,
-                validator=_AlwaysValid(),
-                chunk_size=2,
-            )
-            assert (final.processed, final.status) == (
-                3,
-                RunStatus.DRY_RUN_READY,
-            )
-            resumed_worker.commit()
+            with Session(engine) as resumed_worker:
+                resumed_worker.execute(
+                    text("SELECT set_config('app.current_tenant', :tenant, false)"),
+                    {"tenant": str(tenant_a)},
+                )
+                final = validate_next_chunk(
+                    resumed_worker, caller, run_id=run_id, data=data, chunk_size=2
+                )
+                assert (final.processed, final.status) == (
+                    3,
+                    RunStatus.DRY_RUN_READY,
+                )
+                resumed_worker.commit()
 
-            replay = validate_next_chunk(
-                resumed_worker,
-                tenant_id=tenant_a,
-                run_id=run_id,
-                data=data,
-                fields=fields,
-                validator=_AlwaysValid(),
-                chunk_size=2,
-            )
-            assert replay.is_complete
-            assert (
-                resumed_worker.query(ImportRunRow)
-                .filter(ImportRunRow.run_id == run_id)
-                .count()
-                == 3
-            )
+                replay = validate_next_chunk(
+                    resumed_worker, caller, run_id=run_id, data=data, chunk_size=2
+                )
+                assert replay.is_complete
+                assert (
+                    resumed_worker.query(ImportRunRow)
+                    .filter(ImportRunRow.run_id == run_id)
+                    .count()
+                    == 3
+                )
     finally:
         engine.dispose()
 
@@ -589,8 +616,20 @@ def _bind(session: Session, tenant_id: uuid.UUID) -> None:
         )
 
 
+@pytest.fixture
+def opening_kind() -> Iterator[list[str]]:
+    seen: list[str] = []
+
+    def write(context, record):  # type: ignore[no-untyped-def]
+        seen.append(record.first["reference"])
+        return {"reference": record.first["reference"]}
+
+    with composed(_kind("widgets.opening", write=write)):
+        yield seen
+
+
 def test_postgres_concurrent_manifest_registration_is_idempotent(
-    migrated_scratch: tuple[str, str],
+    migrated_scratch: tuple[str, str], opening_kind: list[str]
 ) -> None:
     """Two loaders delivering one manifest: the run row lock serialises them,
     the loser sees the winner's plan and returns it; exactly one plan exists."""
@@ -601,18 +640,19 @@ def test_postgres_concurrent_manifest_registration_is_idempotent(
     admin_url, app_user_url = migrated_scratch
     tenant_id, source, _stored, rendered = _manifest_fixture(admin_url)
     manifest = parse_partition_manifest_unpinned(rendered)
+    people = People(tenant_id)
+    caller = people.add(RIGHT)
     engine = create_engine(app_user_url)
     try:
         with Session(engine) as setup:
             _bind(setup, tenant_id)
             run = create_dry_run(
                 setup,
-                tenant_id=tenant_id,
-                kind="opening",
+                caller,
+                kind="widgets.opening",
                 source=source,
-                mapping=ColumnMapping(
-                    (("amount", "Amount Paid"), ("reference", "Ref No"))
-                ),
+                mapping=_MAPPING,
+                mode=ImportMode.GOOD_ROWS,
             )
             run_id = run.id
             setup.commit()
@@ -620,7 +660,7 @@ def test_postgres_concurrent_manifest_registration_is_idempotent(
         winner = Session(engine)
         _bind(winner, tenant_id)
         first = register_manifest_plan(
-            winner, tenant_id=tenant_id, run_id=run_id, source=source, manifest=manifest
+            winner, caller, run_id=run_id, source=source, manifest=manifest
         )
         outcome: dict[str, object] = {}
 
@@ -629,7 +669,7 @@ def test_postgres_concurrent_manifest_registration_is_idempotent(
                 _bind(session, tenant_id)
                 rows = register_manifest_plan(
                     session,
-                    tenant_id=tenant_id,
+                    caller,
                     run_id=run_id,
                     source=source,
                     manifest=manifest,
@@ -662,7 +702,7 @@ def test_postgres_concurrent_manifest_registration_is_idempotent(
 
 
 def test_postgres_manifest_plan_is_immutable_and_drives_claims_and_apply(
-    migrated_scratch: tuple[str, str],
+    migrated_scratch: tuple[str, str], opening_kind: list[str]
 ) -> None:
     import io
 
@@ -677,26 +717,14 @@ def test_postgres_manifest_plan_is_immutable_and_drives_claims_and_apply(
         verify_manifest_partitions,
     )
 
-    class _Applier:
-        def __init__(self) -> None:
-            self.seen: list[str] = []
-
-        def apply(self, row: Mapping[str, str]) -> Mapping[str, object]:
-            self.seen.append(row["reference"])
-            return {"reference": row["reference"]}
-
     admin_url, app_user_url = migrated_scratch
     tenant_id, source, stored, rendered = _manifest_fixture(admin_url)
     manifest = parse_partition_manifest_unpinned(rendered)
     verify_manifest_partitions(
         manifest, open_partition=lambda file_id: io.BytesIO(stored[file_id])
     )
-    fields = FieldSet(
-        (
-            FieldSpec("reference", required=True, aliases=frozenset({"Ref No"})),
-            FieldSpec("amount", required=True, aliases=frozenset({"Amount Paid"})),
-        )
-    )
+    people = People(tenant_id)
+    caller = people.add(RIGHT)
     engine = create_engine(app_user_url)
     opener = lambda file_id: io.BytesIO(stored[file_id])  # noqa: E731
     try:
@@ -704,17 +732,16 @@ def test_postgres_manifest_plan_is_immutable_and_drives_claims_and_apply(
             _bind(session, tenant_id)
             run = create_dry_run(
                 session,
-                tenant_id=tenant_id,
-                kind="opening",
+                caller,
+                kind="widgets.opening",
                 source=source,
-                mapping=ColumnMapping(
-                    (("amount", "Amount Paid"), ("reference", "Ref No"))
-                ),
+                mapping=_MAPPING,
+                mode=ImportMode.GOOD_ROWS,
             )
             run_id = run.id
             register_manifest_plan(
                 session,
-                tenant_id=tenant_id,
+                caller,
                 run_id=run_id,
                 source=source,
                 manifest=manifest,
@@ -724,7 +751,7 @@ def test_postgres_manifest_plan_is_immutable_and_drives_claims_and_apply(
             with pytest.raises(PartitionPlanInvalid):
                 register_manifest_plan(
                     session,
-                    tenant_id=tenant_id,
+                    caller,
                     run_id=run_id,
                     source=source,
                     manifest=parse_partition_manifest_unpinned(
@@ -733,57 +760,48 @@ def test_postgres_manifest_plan_is_immutable_and_drives_claims_and_apply(
                 )
             session.rollback()
 
-            # Two workers lease distinct manifest partitions without waiting.
+            # Two workers lease distinct manifest partitions.
             with Session(engine) as other_worker:
                 _bind(other_worker, tenant_id)
-                first = claim_partition(session, tenant_id=tenant_id, run_id=run_id)
-                second = claim_partition(
-                    other_worker, tenant_id=tenant_id, run_id=run_id
-                )
+                first = claim_partition(session, caller, run_id=run_id)
+                session.commit()
+                second = claim_partition(other_worker, caller, run_id=run_id)
+                other_worker.commit()
                 assert first is not None and second is not None
                 assert {first.ordinal, second.ordinal} == {0, 1}
                 for claim, worker in ((first, session), (second, other_worker)):
                     validate_claimed_partition(
                         worker,
+                        caller,
                         read_claimed_partition(claim, open_partition=opener),
-                        fields=fields,
-                        validator=_AlwaysValid(),
                     )
                     worker.commit()
             while (
-                claim := claim_partition(session, tenant_id=tenant_id, run_id=run_id)
+                claim := claim_partition(session, caller, run_id=run_id)
             ) is not None:
                 validate_claimed_partition(
                     session,
+                    caller,
                     read_claimed_partition(claim, open_partition=opener),
-                    fields=fields,
-                    validator=_AlwaysValid(),
                 )
                 session.commit()
-            assert get_run(session, tenant_id=tenant_id, run_id=run_id).status == (
+            assert get_run(session, caller, run_id=run_id).status == (
                 RunStatus.DRY_RUN_READY
             )
 
-            applied = promote(
-                session, tenant_id=tenant_id, run_id=run_id, source=source
-            )
+            applied_id = promote(session, caller, run_id=run_id, source=source).run.id
             session.commit()
-            applier = _Applier()
             while (
-                claim := claim_partition(
-                    session, tenant_id=tenant_id, run_id=applied.id
-                )
+                claim := claim_partition(session, caller, run_id=applied_id)
             ) is not None:
                 apply_claimed_partition(
                     session,
+                    caller,
                     read_claimed_partition(claim, open_partition=opener),
-                    fields=fields,
-                    validator=_AlwaysValid(),
-                    applier=applier,
                 )
                 session.commit()
-            assert sorted(applier.seen) == ["R-1", "R-2", "R-3"]
-            assert get_run(session, tenant_id=tenant_id, run_id=applied.id).status == (
+            assert sorted(opening_kind) == ["R-1", "R-2", "R-3"]
+            assert get_run(session, caller, run_id=applied_id).status == (
                 RunStatus.COMPLETED
             )
     finally:

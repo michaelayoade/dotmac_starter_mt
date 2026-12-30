@@ -1,6 +1,16 @@
 # Changelog
 
+## 0.1.0a3 — unreleased
+
+- One odd lead is put aside and named on the connection; the rest of its form is read (not tested).
+- Reads new leads of a page's lead forms (`leads.receive.v1`, list `leads`).
+  Read only. a2 was never published, so its manifest is not offered.
+- Reads advert figures by day with campaign, set and advert (`adverts.read.v1`,
+  list `adverts`). Read only; needs `meta_oauth_access_token` with `ads_read`.
+
 ## 0.1.0a2 — unreleased
+
+- Claims the published `messaging.receive.v1` schema.
 
 Declared as a2, not folded into a1. a1 IS published (peeled tag
 `dotmac-connector-meta-social-v0.1.0a1` points at commit

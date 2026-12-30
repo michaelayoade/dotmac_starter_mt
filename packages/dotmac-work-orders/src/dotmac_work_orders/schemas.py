@@ -141,27 +141,12 @@ class AddNote(BaseModel):
     metadata: dict[str, object] = Field(default_factory=dict)
 
 
-class RecordWorkLog(BaseModel):
-    actor_id: UUID
-    started_at: datetime
-    ended_at: datetime
-    client_worklog_id: UUID
-    notes: str | None = None
-
-    @model_validator(mode="after")
-    def valid_interval(self) -> RecordWorkLog:
-        if self.ended_at <= self.started_at:
-            raise ValueError("ended_at must be after started_at")
-        return self
-
-
 __all__ = [
     "AddEvidence",
     "AddNote",
     "AssignWorkOrder",
     "CreateWorkOrder",
     "ExecutionEvent",
-    "RecordWorkLog",
     "UnassignWorkOrder",
     "UpdateWorkOrder",
 ]

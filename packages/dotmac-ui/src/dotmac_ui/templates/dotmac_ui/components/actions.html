@@ -1,0 +1,136 @@
+{# Action parts. Drawing only: every word, address and decision arrives as an argument.
+   An action is read by shape (a mapping or an object):
+     code, label, tone (neutral, positive, info, warning, negative), allowed (the permission result),
+     applies (legal for this record; absent means legal), reason (why it does not apply), confirm (the effect in
+     words, or none), url (where the command is posted), confirm_url (the confirmation as a normal page),
+     bulk (true when it may run on many records), fields (mappings {name, label, kind, required, options}).
+   An action without allowed=true is not drawn at all; the command checks again when it runs.
+   words: mapping of declared words: cancel, confirm, more (row menu), selected (bulk template with {count}),
+     title (template with {action} and {target}), target (bulk template with {count} and {noun}).
+   An action never stands alone where it changes records: the confirmation title and button, and every bulk button,
+   read "Close 2 accounts" (title with the action and the target). The target comes from the declaration:
+   target_text for one record ("account C-0001"), noun and noun_plural for a bulk bar. Without a target the label alone is drawn.
+   action_bar(actions, words, csrf_token, subject, count_text, record_ids=(), scope="page", target_text=none)
+   row_menu(actions, words, csrf_token, subject, count_text, record_id, scope, target_text=none)
+   confirm_dialog(action, words, csrf_token, subject, count, count_text, record_ids=(), dialog_id="", page=false, cancel_href=none, target_text=none)
+   bulk_bar sits AFTER the table and stays visible at the bottom of the window while rows are ticked; a focused control is scrolled clear of it.
+   bulk_bar(actions, words, csrf_token, form_id, preview_url, selection_text, noun=none, noun_plural=none, count=0)
+   Links are never taken over by a boosted part around them: the dialog or a full load answers them.
+   An action with page=true is a plain link to confirm_url; with peek ("kind:id") it opens the side panel.
+   action_section(code, label, group, open=false) with a {% call %} body: one action of a record with its form. The
+   sections of one group follow each other and only the opened one shows its body. Works without script.
+   result_list(results, summary)   results: mappings {label, outcome, outcome_label, reason, href} #}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, textarea_field, select_field %}
+{% macro _tone(action) -%}{{ action.tone if action.tone in ("neutral", "positive", "info", "warning", "negative") else "neutral" }}{%- endmacro %}
+{% macro _phrase(action, words, target) -%}
+{%- if target and words.get("title") -%}{{ words.get("title") | replace("{action}", action.label) | replace("{target}", target) }}{%- else -%}{{ action.label }}{%- endif -%}
+{%- endmacro %}
+{% macro _ids(record_ids) -%}
+{%- for record_id in record_ids %}<input type="hidden" name="ids" value="{{ record_id }}">{% endfor -%}
+{%- endmacro %}
+{% macro _fields(action) -%}
+{%- if action.fields is defined and action.fields %}
+<div class="dmui-confirm__fields">
+{%- for field in action.fields %}
+{%- if field.kind == "textarea" %}{{ textarea_field(field.name, field.label, required=(field.required is defined and field.required)) }}
+{%- elif field.kind == "select" %}{{ select_field(field.name, field.label, field.options, required=(field.required is defined and field.required), blank_label="") }}
+{%- else %}{{ text_field(field.name, field.label, required=(field.required is defined and field.required)) }}{% endif %}
+{%- endfor %}
+</div>
+{%- endif %}
+{%- endmacro %}
+{% macro confirm_dialog(action, words, csrf_token, subject, count, count_text, record_ids=(), dialog_id="", page=false, cancel_href=none, target_text=none) -%}
+{%- if page %}<section class="dmui-confirm dmui-confirm--page" aria-labelledby="{{ dialog_id }}-title" aria-describedby="{{ dialog_id }}-effect">
+{%- else %}<dialog id="{{ dialog_id }}" class="dmui-confirm" aria-labelledby="{{ dialog_id }}-title" aria-describedby="{{ dialog_id }}-effect" data-confirm-dialog>
+{%- endif %}
+<form class="dmui-confirm__form" method="post" action="{{ action.url }}" data-confirm-form>
+{% if not csrf_token %}{{ csrf_token.csrf_token_is_required() }}{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="code" value="{{ action.code }}">{{ _ids(record_ids) }}
+<h2 class="dmui-confirm__title" id="{{ dialog_id }}-title">{{ _phrase(action, words, target_text) }}</h2>
+<p class="dmui-confirm__subject">{{ subject }}</p>
+<p class="dmui-confirm__effect" id="{{ dialog_id }}-effect">{{ action.confirm }}</p>
+<p class="dmui-confirm__count" data-count="{{ count }}">{{ count_text }}</p>
+{{ _fields(action) }}
+<div class="dmui-confirm__footer">
+{%- if page %}
+<a class="dmui-button" href="{{ cancel_href }}">{{ words.cancel }}</a>
+{%- else %}
+<button type="button" class="dmui-button" data-confirm-cancel autofocus>{{ words.cancel }}</button>
+{%- endif %}
+<button type="submit" class="dmui-button dmui-action dmui-action--{{ _tone(action) }}" data-confirm-submit>{{ _phrase(action, words, target_text) }}</button>
+</div>
+</form>
+{%- if page %}</section>{% else %}</dialog>{% endif %}
+{%- endmacro %}
+{% macro _item(action, words, csrf_token, subject, count_text, record_ids, scope, kind) -%}
+{%- set cls = "dmui-row-menu__item" if kind == "menu" else "dmui-button dmui-action" %}
+{%- set dialog_id = scope ~ "-" ~ action.code %}
+{%- if action.applies is defined and not action.applies %}
+<button type="button" class="{{ cls }} dmui-action--{{ _tone(action) }}" disabled aria-disabled="true"{% if action.reason is defined and action.reason %} title="{{ action.reason }}"{% endif %}>{{ action.label }}</button>
+{%- elif action.page is defined and action.page %}
+<a class="{{ cls }} dmui-action--{{ _tone(action) }}" href="{{ action.confirm_url }}" hx-boost="false"{% if action.peek is defined and action.peek %} data-peek="{{ action.peek }}" aria-haspopup="dialog"{% endif %}>{{ action.label }}</a>
+{%- elif action.confirm is defined and action.confirm %}
+<a class="{{ cls }} dmui-action--{{ _tone(action) }}" href="{{ action.confirm_url }}" hx-boost="false" data-confirm-open="{{ dialog_id }}" aria-haspopup="dialog">{{ action.label }}</a>
+{%- else %}
+<form class="dmui-action__form" method="post" action="{{ action.url }}" data-once>{% if not csrf_token %}{{ csrf_token.csrf_token_is_required() }}{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="code" value="{{ action.code }}">{{ _ids(record_ids) }}<button type="submit" class="{{ cls }} dmui-action--{{ _tone(action) }}">{{ action.label }}</button></form>
+{%- endif %}
+{%- endmacro %}
+{% macro _dialogs(actions, words, csrf_token, subject, count_text, record_ids, scope, target_text=none) -%}
+{%- for action in actions if action.allowed is defined and action.allowed and action.confirm is defined and action.confirm and (action.applies is not defined or action.applies) %}
+{{ confirm_dialog(action, words, csrf_token, subject, record_ids | length or 1, count_text, record_ids, scope ~ "-" ~ action.code, target_text=target_text) }}
+{%- endfor %}
+{%- endmacro %}
+{% macro action_bar(actions, words, csrf_token, subject, count_text, record_ids=(), scope="page", target_text=none) -%}
+<div class="dmui-action-bar">
+{%- for action in actions if action.allowed is defined and action.allowed %}
+{{ _item(action, words, csrf_token, subject, count_text, record_ids, scope, "bar") }}
+{%- endfor %}
+{{ _dialogs(actions, words, csrf_token, subject, count_text, record_ids, scope, target_text) }}
+</div>
+{%- endmacro %}
+{% macro row_menu(actions, words, csrf_token, subject, count_text, record_id, scope, target_text=none) -%}
+<details class="dmui-row-menu" data-row-menu>
+<summary class="dmui-row-menu__summary" aria-label="{{ words.more }}"><span class="dmui-row-menu__dots" aria-hidden="true"></span></summary>
+<div class="dmui-row-menu__list">
+{%- for action in actions if action.allowed is defined and action.allowed %}
+{{ _item(action, words, csrf_token, subject, count_text, (record_id,), scope, "menu") }}
+{%- endfor %}
+</div>
+</details>
+{{ _dialogs(actions, words, csrf_token, subject, count_text, (record_id,), scope, target_text) }}
+{%- endmacro %}
+{% macro bulk_bar(actions, words, csrf_token, form_id, preview_url, selection_text, noun=none, noun_plural=none, count=0, export_url="") -%}
+<form class="dmui-bulk-bar" id="{{ form_id }}" method="post" action="{{ preview_url }}" data-bulk-bar data-selected-template="{{ words.selected }}"{% if noun and words.get("title") and words.get("target") %} data-title-template="{{ words.title }}" data-target-template="{{ words.target }}" data-noun="{{ noun }}" data-noun-plural="{{ noun_plural or noun }}"{% endif %}>
+{% if not csrf_token %}{{ csrf_token.csrf_token_is_required() }}{% endif %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<p class="dmui-bulk-bar__count" data-bulk-count aria-live="polite">{{ selection_text }}</p>
+<div class="dmui-bulk-bar__actions">
+{%- for action in actions if action.allowed is defined and action.allowed and action.bulk is defined and action.bulk %}
+<button type="submit" class="dmui-button dmui-action dmui-action--{{ _tone(action) }}" name="code" value="{{ action.code }}" data-bulk-action data-label="{{ action.label }}">{% if noun and words.get("title") and words.get("target") %}{{ _phrase(action, words, words.get("target") | replace("{count}", count ~ "") | replace("{noun}", (noun if count == 1 else (noun_plural or noun)))) }}{% else %}{{ action.label }}{% endif %}</button>
+{%- endfor %}
+{%- if export_url %}{% for kind in ("csv", "xlsx") %}{% set label = words.export ~ " " ~ words["export_" ~ kind] %}
+<button type="submit" class="dmui-button" name="format" value="{{ kind }}" formaction="{{ export_url }}" data-bulk-action data-label="{{ label }}">{{ label }}</button>
+{%- endfor %}{% endif %}
+</div>
+</form>
+{%- endmacro %}
+{% macro action_section(code, label, group, open=false) -%}
+<details class="dmui-action-section" id="{{ group }}-{{ code }}" name="{{ group }}"{% if open %} open{% endif %}>
+<summary class="dmui-action-section__title">{{ label }}</summary>
+<div class="dmui-action-section__body">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+</details>
+{%- endmacro %}
+{% macro result_list(results, summary) -%}
+<section class="dmui-result-list" aria-label="{{ summary }}">
+<p class="dmui-result-list__summary">{{ summary }}</p>
+<ul class="dmui-result-list__items">
+{%- for result in results %}
+{%- set tone = {"done": "positive", "refused": "negative", "changed": "warning"}.get(result.outcome, "neutral") %}
+<li class="dmui-result-list__item">
+<span class="dmui-result-list__label">{% if result.href is defined and result.href %}<a class="dmui-entity-link" href="{{ result.href }}">{{ result.label }}</a>{% else %}{{ result.label }}{% endif %}</span>
+{{ status_badge(result.outcome_label, tone) }}
+{%- if result.reason is defined and result.reason %}<span class="dmui-result-list__reason">{{ result.reason }}</span>{% endif %}
+</li>
+{%- endfor %}
+</ul>
+</section>
+{%- endmacro %}

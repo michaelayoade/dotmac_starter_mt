@@ -1,5 +1,5 @@
 """Single write-owner for the `Party` identity invariants shared by its two
-writers — `app.features.auth.service.register` (self-service signup) and
+writers — `dotmac_staff_workspace.signin.accounts.register` (self-service signup) and
 `app.features.parties.service` (the tenant-admin parties API's create AND
 update paths). See `docs/ARCHITECTURE.md`'s "Known dual-writer: Parties"
 section: the writers themselves stay two (that split is deliberate — one
@@ -50,4 +50,10 @@ def person_display_name(first_name: str, last_name: str) -> str:
     return f"{first_name} {last_name}"
 
 
-__all__ = ["normalize_email", "person_display_name"]
+def normalize_serial(serial: str) -> str:
+    """The form a device's serial number is stored and compared in: trimmed, in
+    capitals. A column is compared as ``func.upper(func.trim(column))``."""
+    return serial.strip().upper()
+
+
+__all__ = ["normalize_email", "normalize_serial", "person_display_name"]

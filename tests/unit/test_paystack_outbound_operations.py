@@ -148,13 +148,18 @@ def _record(**overrides: object) -> dict[str, object]:
 
 
 def test_refund_is_a_delivery_capability_separate_from_observation() -> None:
-    assert MANIFEST.version == __version__ == "0.1.0a3"
-    assert MANIFEST.spi_range.minimum.minor == 4
+    assert MANIFEST.version == __version__ == "0.1.0a4"
+    assert MANIFEST.spi_range.minimum.minor == 8
     assert PLUGIN.modes == frozenset(
-        {ConnectorMode.INGRESS, ConnectorMode.POLL, ConnectorMode.DELIVERY}
+        {
+            ConnectorMode.INGRESS,
+            ConnectorMode.POLL,
+            ConnectorMode.DELIVERY,
+            ConnectorMode.REQUEST,
+        }
     )
     declared = {c.capability_id: c.modes for c in MANIFEST.capabilities}
-    assert set(declared) == {CAPABILITY_ID, REFUND}
+    assert set(declared) == {CAPABILITY_ID, REFUND, "payments.reference.status.v1"}
     assert declared[CAPABILITY_ID] == frozenset(
         {ConnectorMode.INGRESS, ConnectorMode.POLL}
     )

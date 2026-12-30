@@ -1,0 +1,780 @@
+# The sort of the tables without a definition (27 December; a first sort by name and keys).
+# The owner confirms by editing: detail | table | parent, or technical | table | why.
+# A table in neither, and not defined, is listed by scripts/table_sort.py.
+# accounting
+detail | accounting.posted_ledger_lines | accounting.accounts
+detail | accounting.posting_intake_rows | accounting.journal_entries
+# ai-operations
+detail | ai-operations.ai_policy_versions | ai-operations.ai_policies
+# approvals
+detail | approvals.process_run_steps | approvals.process_runs
+# assets
+detail | assets.write_off_lines | assets.write_off_runs
+# banking
+detail | banking.match_allocations | banking.match_decisions
+# billing
+technical | billing.payout_bookings | written with its payout
+technical | billing.provider_losses | written with the answer it is the loss of
+detail | billing.applied_fx_snapshots | billing.documents
+detail | billing.applied_tax_snapshots | billing.documents
+detail | billing.party_tax_identity_snapshots | billing.documents
+detail | billing.platform_applied_fx_snapshots | billing.platform_documents
+detail | billing.platform_applied_tax_snapshots | billing.platform_documents
+detail | billing.platform_document_lines | billing.platform_documents
+detail | billing.platform_party_tax_identity_snapshots | billing.platform_documents
+# campaigns
+detail | campaigns.campaign_recipient_steps | campaigns.campaign_recipients
+detail | campaigns.campaign_revisions | campaigns.campaigns
+detail | campaigns.campaign_steps | campaigns.campaign_revisions
+# collections
+detail | collections.collection_policy_steps | collections.collection_policy_versions
+detail | collections.collection_policy_versions | collections.collection_policies
+detail | collections.platform_collection_policy_steps | collections.platform_collection_policy_versions
+detail | collections.platform_collection_policy_versions | collections.platform_collection_policies
+# content
+# deployment-control
+detail | deployment-control.deployment_steps | deployment-control.deployments
+detail | deployment-control.deployment_targets | deployment-control.servers
+# documents
+detail | documents.document_versions | documents.documents
+# expenses
+detail | expenses.claim_liability_lines | expenses.expense_claim_lines
+# files
+detail | files.file_links | files.stored_files
+detail | files.platform_file_links | files.platform_stored_files
+# finance
+# forms
+detail | forms.form_answers | forms.form_fields
+detail | forms.form_field_options | forms.form_fields
+detail | forms.form_fields | forms.form_sections
+detail | forms.form_versions | forms.forms
+# fulfillment
+detail | fulfillment.fulfillment_steps | fulfillment.fulfillment_runs
+# imports
+detail | imports.import_run_rows | imports.import_runs
+# inbox-operations
+detail | inbox.web_chats | inbox.conversations
+detail | inbox-operations.inbox_queue_entries | inbox-operations.inbox_queues
+# integration
+detail | integration.capability_destination_revisions | integration.capability_bindings
+detail | integration.connector_config_revisions | integration.connector_installations
+# inventory
+detail | inventory.valuation_snapshots | inventory.items
+# ipam
+detail | ipam.ip_pool_utilization_snapshots | ipam.ip_pools
+# learning
+detail | learning.question_bank_versions | learning.question_banks
+# media-observations
+# network-inventory
+detail | network-inventory.configuration_snapshots | network-inventory.nodes
+# operational-escalations
+detail | operational-escalations.escalation_policy_versions | operational-escalations.escalation_policies
+# payables
+detail | payables.credit_note_lines | payables.credit_notes
+detail | payables.supplier_invoice_lines | payables.supplier_invoices
+detail | payables.supplier_payment_allocations | payables.supplier_payments
+# payments
+detail | payments.provider_payout_lines | payments.provider_payouts
+# payroll
+detail | payroll.payroll_calculation_lines | payroll.payroll_calculations
+# records
+detail | records.disposition_items | records.disposition_batches
+detail | records.legal_hold_targets | records.legal_hold_cases
+detail | records.pick_values | records.pick_lists
+detail | records.record_comment_revisions | records.record_comments
+detail | records.record_field_values | records.record_fields
+detail | records.record_fields | records.pick_lists
+detail | records.record_series_versions | records.retention_schedule_versions
+# referrals
+detail | referrals.referral_programme_versions | referrals.referral_programmes
+# reseller-management
+detail | reseller-management.reseller_authority_revisions | reseller-management.reseller_accounts
+# response-obligations
+detail | response-obligations.sla_targets | response-obligations.sla_policies
+# sales
+detail | sales.lead_moments | sales.leads
+detail | sales.lead_origins | sales.leads
+detail | sales.quote_discount_revisions | sales.quotes
+# sites
+detail | sites.page_revisions | sites.pages
+detail | sites.site_revisions | sites.sites
+# subscriptions
+detail | subscriptions.platform_offer_versions | subscriptions.platform_offers
+detail | subscriptions.platform_subscription_contract_lines | subscriptions.platform_offer_versions
+detail | subscriptions.platform_subscription_contract_versions | subscriptions.platform_subscription_contracts
+detail | subscriptions.subscription_contract_lines | subscriptions.subscription_contract_versions
+detail | subscriptions.subscription_contract_versions | subscriptions.subscription_contracts
+# tax
+detail | tax.statutory_report_lines | tax.statutory_reports
+detail | tax.statutory_report_values | tax.statutory_reports
+detail | tax.tax_determination_lines | tax.tax_determinations
+detail | tax.tax_return_lines | tax.tax_determination_sets
+# template-studio
+detail | template-studio.template_versions | template-studio.templates
+# ticketing
+detail | ticketing.ticket_category_links | ticketing.ticket_categories
+# workflow-runtime
+detail | workflow-runtime.automation_rule_versions | workflow-runtime.automation_rules
+# accounting
+technical | accounting.money_check_runs | one run of background work
+detail | accounting.period_events | accounting.fiscal_periods
+# ai-operations
+technical | ai-operations.ai_execution_attempts | one run of background work
+# analytics
+# approvals
+# assets
+detail | assets.asset_lifecycle_events | assets.assets
+# billing
+technical | billing.opening_check_queue | a message waiting to be handled, and what became of it
+technical | billing.opening_import_receipts | a line of evidence written by the system
+technical | billing.platform_document_events | a line of evidence written by the system
+technical | billing.platform_opening_authority_switch_receipts | a line of evidence written by the system
+technical | billing.platform_opening_check_queue | a message waiting to be handled, and what became of it
+technical | billing.platform_opening_control_gap_events | a line of evidence written by the system
+technical | billing.platform_opening_import_receipts | a line of evidence written by the system
+technical | billing.platform_opening_variance_events | a line of evidence written by the system
+# campaigns
+technical | campaigns.campaign_consent_receipts | a line of evidence written by the system
+detail | campaigns.campaign_counters | campaigns.campaigns
+technical | campaigns.campaign_date_sends | a message waiting to be handled, and what became of it
+technical | campaigns.campaign_delivery_intents | a message waiting to be handled, and what became of it
+# collections
+technical | collections.collection_action_receipts | a line of evidence written by the system
+technical | collections.collection_notice_receipts | a line of evidence written by the system
+technical | collections.collection_step_attempts | one run of background work
+technical | collections.payment_arrangement_settlement_receipts | a line of evidence written by the system
+technical | collections.platform_collection_action_receipts | a line of evidence written by the system
+technical | collections.platform_collection_notice_receipts | a line of evidence written by the system
+technical | collections.platform_collection_step_attempts | one run of background work
+technical | collections.platform_payment_arrangement_settlement_receipts | a line of evidence written by the system
+# commercial-agreements
+detail | commercial-agreements.signed_agreement_evidence | commercial-agreements.signed_agreements
+# documents
+detail | documents.document_events | documents.documents
+# durable-timers
+technical | durable-timers.platform_task_runs | one run of background work
+technical | durable-timers.platform_timers | one run of background work
+technical | durable-timers.timers | one run of background work
+# expenses
+trail | expenses.claim_accounting_receipts | dotmac_expenses/liability.py; kept for good, nothing removes a row
+detail | expenses.expense_lifecycle_events | expenses.expense_claims
+detail | expenses.expense_receipts | expenses.expense_claim_lines
+detail | expenses.historical_claim_receipts | expenses.expense_claims
+# fiber-plant
+technical | fiber-plant.fiber_events | a line of evidence written by the system
+# finance
+# fulfillment
+detail | fulfillment.fulfillment_attempts | fulfillment.fulfillment_steps
+technical | fulfillment.fulfillment_compensation_receipts | a line of evidence written by the system
+detail | fulfillment.fulfillment_outcome_receipts | fulfillment.fulfillment_attempts
+technical | fulfillment.fulfillment_runs | one run of background work
+# imports
+# inbox-operations
+detail | inbox-operations.inbox_round_robin_cursors | inbox-operations.inbox_queues
+detail | inbox-operations.inbox_workflow_events | inbox-operations.conversation_assignments
+# integration
+technical | integration.delivery_attempts | a message waiting to be handled, and what became of it
+platform | integration.delivery_legal_holds | the operator's control plane: no company
+technical | integration.inbox_receipts | a line of evidence written by the system
+technical | integration.polling_checkpoints | the machine's place or count while working
+technical | integration.provision_step_attempts | one run of background work
+technical | integration.shadow_comparison_evidence | a line of evidence written by the system
+technical | integration.tenant_delivery_attempts | a message waiting to be handled, and what became of it
+technical | integration.tenant_inbox_receipts | a line of evidence written by the system
+technical | integration.tenant_polling_checkpoints | the machine's place or count while working
+technical | integration.tenant_provision_step_attempts | one run of background work
+detail | integration.tenant_record_sends | integration.tenant_record_subscriptions
+# ipam
+detail | ipam.ip_blocks | ipam.ip_pools
+# kernel
+detail | approvals.approval_put_aside | kernel.parties
+platform | kernel.module_states | which modules are on in this installation
+detail | kernel.party_role_grant_history | kernel.party_role_grants
+# Stay listed: outbox_events and communication_dispatches are shown and a person
+# changes rows (closes or releases a waiting event, sends a dead message again),
+# so neither is internal nor a trail.
+# kernel.parties stays listed: every customer, supplier and contact is in it, and
+# it is read through staff, customer or contact; a definition of its own would
+# show all of them to whoever may read one kind.
+platform | kernel.tenant_entitlement_grants | what the operator says the organisation may use; no company right exists for it
+trail | kernel.audit_events | dotmac_kernel/audit.py, dotmac_kernel/audit_record.py, dotmac_kernel/commands.py (a person's road: write_audit_event), dotmac_kernel/record_versions.py (a person's road: write_audit_event); kept for good, nothing removes a row
+technical | kernel.auth_sessions | signing in
+detail | kernel.communication_deliveries | kernel.communication_dispatches
+technical | kernel.communication_dispatches | a message waiting to be handled, and what became of it
+detail | kernel.domain_setting_history | kernel.domain_settings
+technical | kernel.idempotency_records | kept so a repeated request does nothing, or a key
+technical | kernel.outbox_events | a message waiting to be handled, and what became of it
+platform | kernel.platform_audit_events | the operator's own evidence
+technical | kernel.platform_idempotency_records | kept so a repeated request does nothing, or a key
+technical | kernel.platform_outbox_events | a message waiting to be handled, and what became of it
+technical | kernel.platform_second_factor_recovery_codes | signing in
+technical | kernel.platform_second_step_tickets | signing in
+platform | kernel.platform_sessions | the operator's sign-ins
+detail | kernel.portal_sessions | kernel.portal_accesses
+technical | kernel.rate_limit_buckets | the machine's place or count while working
+technical | kernel.second_factor_recovery_codes | signing in
+detail | kernel.second_step_devices | kernel.parties
+technical | kernel.second_step_role_rules | signing in
+detail | kernel.second_step_tickets | kernel.parties
+technical | kernel.session_role_limits | signing in
+# learning
+detail | learning.learning_events | learning.courses
+detail | learning.attendance_completions | learning.cohorts
+detail | learning.session_attendance | learning.class_sessions
+# media-observations
+technical | media-observations.observation_receipts | a line of evidence written by the system
+# money-flows
+technical | money-flows.credit_pay_back_sends | a message waiting to be handled, and what became of it
+# network-access
+technical | network-access.access_events | a line of evidence written by the system
+trail | network-access.reconciliation_runs | dotmac_network_access/service.py; kept for good, nothing removes a row
+# network-assurance
+technical | network-assurance.incident_events | a line of evidence written by the system
+trail | network-assurance.notification_evidence | dotmac_network_assurance/hit.py, dotmac_network_assurance/service.py; kept for good, nothing removes a row
+trail | network-assurance.sla_evidence | dotmac_network_assurance/service.py; kept for good, nothing removes a row
+# network-control
+technical | network-control.command_events | a line of evidence written by the system
+trail | network-control.dispatches | dotmac_network_control/service.py; kept for good, nothing removes a row
+trail | network-control.execution_evidence | dotmac_network_control/service.py; kept for good, nothing removes a row
+trail | network-control.reconciliation_runs | dotmac_network_control/service.py; kept for good, nothing removes a row
+# network-inventory
+technical | network-inventory.network_inventory_events | a line of evidence written by the system
+# network-observability
+detail | network-observability.alert_evidence | network-observability.alerts
+# network-topology
+technical | network-topology.topology_events | a line of evidence written by the system
+# numbering
+technical | numbering.allocation_receipts | a line of evidence written by the system
+technical | numbering.platform_allocation_receipts | a line of evidence written by the system
+technical | numbering.platform_series_counters | the machine's place or count while working
+technical | numbering.series_counters | the machine's place or count while working
+# payables
+trail | payables.accounting_receipts | dotmac_payables/service.py; kept for good, nothing removes a row
+trail | payables.credit_application_tax_releases | dotmac_payables/service.py; kept for good, nothing removes a row
+technical | payables.supplier_advance_tax_releases | the machine's place or count while working
+trail | payables.historical_credit_receipts | dotmac_payables/service.py; kept for good, nothing removes a row
+trail | payables.historical_invoice_receipts | dotmac_payables/service.py; kept for good, nothing removes a row
+trail | payables.liability_events | dotmac_payables/actions.py (a person's road), dotmac_payables/refunds.py, dotmac_payables/service.py, dotmac_payables/supplier_reports.py; kept for good, nothing removes a row
+technical | payables.supplier_payment_tax_releases | the machine's place or count while working
+# pon-access
+trail | pon-access.backup_evidence | dotmac_pon_access/service.py; kept for good, nothing removes a row
+technical | pon-access.pon_events | a line of evidence written by the system
+trail | pon-access.reconciliation_runs | dotmac_pon_access/service.py; kept for good, nothing removes a row
+# procurement
+trail | procurement.procurement_evidence | dotmac_procurement/documents.py; kept for good, nothing removes a row
+# publishing
+technical | publishing.publication_attempts | one run of background work
+detail | publishing.publication_deliveries | publishing.publication_releases
+# qualification
+detail | qualification.qualification_evidence | qualification.qualification_cases
+# records
+detail | records.record_events | records.records
+# response-obligations
+detail | response-obligations.sla_clock_pauses | response-obligations.sla_clocks
+# service-changes
+detail | service-changes.service_change_checkpoints | service-changes.service_change_requests
+# services
+detail | services.service_lifecycle_events | services.service_instances
+# support-access
+detail | support-access.support_access_events | support-access.support_access_requests
+# tax
+detail | tax.tax_return_events | tax.tax_returns
+detail | tax.tax_rule_supersessions | tax.tax_rules
+# usage
+trail | usage.usage_session_reports | dotmac_usage/counting.py; kept for good, nothing removes a row
+# web-analytics
+detail | web-analytics.event_classification_evidence | web-analytics.event_observations
+detail | web-analytics.event_conflict_evidence | web-analytics.analytics_properties
+detail | web-analytics.privacy_deletion_evidence | web-analytics.analytics_properties
+detail | web-analytics.projection_drift_evidence | web-analytics.analytics_properties
+detail | web-analytics.session_event_links | web-analytics.projection_generations
+detail | web-analytics.session_projections | web-analytics.projection_generations
+detail | web-analytics.sessionization_rules | web-analytics.analytics_properties
+# work-orders
+detail | work-orders.work_order_events | work-orders.work_orders
+detail | work-orders.work_order_evidence | work-orders.work_orders
+# workflow-runtime
+detail | workflow-runtime.automation_runs | workflow-runtime.automation_rules
+detail | workflow-runtime.workflow_checkpoints | workflow-runtime.workflow_executions
+# workforce
+detail | workforce.dispatch_decisions | workforce.workforce_teams
+# the operator's control plane
+platform | approvals.platform_approval_decisions | the operator's control plane: no company, so no company's record
+platform | approvals.platform_approval_policies | the operator's control plane: no company, so no company's record
+platform | approvals.platform_approval_requests | the operator's control plane: no company, so no company's record
+platform | approvals.platform_approval_withdrawals | the operator's control plane: no company, so no company's record
+platform | billing.platform_accounting_facts | the operator's control plane: no company, so no company's record
+platform | billing.platform_allocation_effects | the operator's control plane: no company, so no company's record
+platform | billing.platform_billing_account_terms_versions | the operator's control plane: no company, so no company's record
+platform | billing.platform_billing_accounts | the operator's control plane: no company, so no company's record
+platform | billing.platform_billing_terms_defaults_versions | the operator's control plane: no company, so no company's record
+platform | billing.platform_cash_source_claims | the operator's control plane: no company, so no company's record
+platform | billing.platform_confirmed_settlements | the operator's control plane: no company, so no company's record
+platform | billing.platform_document_artifacts | the operator's control plane: no company, so no company's record
+platform | billing.platform_document_withholding_components | the operator's control plane: no company, so no company's record
+platform | billing.platform_documents | the operator's control plane: no company, so no company's record
+platform | billing.platform_invoice_document_facts | the operator's control plane: no company, so no company's record
+platform | billing.platform_non_cash_credit_effects | the operator's control plane: no company, so no company's record
+platform | billing.platform_non_cash_credit_grants | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_cash_effects | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_cash_lots | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_control_gaps | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_historical_discharge_claims | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_hold_admissions | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_receivable_bases | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_variances | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_window_admissions | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_window_seals | the operator's control plane: no company, so no company's record
+platform | billing.platform_opening_windows | the operator's control plane: no company, so no company's record
+platform | billing.platform_posting_effects | the operator's control plane: no company, so no company's record
+platform | billing.platform_posting_groups | the operator's control plane: no company, so no company's record
+platform | billing.platform_rated_obligations | the operator's control plane: no company, so no company's record
+platform | billing.platform_receivable_exposure_facts | the operator's control plane: no company, so no company's record
+platform | billing.platform_receivable_exposure_facts_v2 | the operator's control plane: no company, so no company's record
+platform | billing.platform_receivable_position_facts | the operator's control plane: no company, so no company's record
+platform | billing.platform_receivable_position_facts_v2 | the operator's control plane: no company, so no company's record
+platform | billing.platform_receivable_source_claims | the operator's control plane: no company, so no company's record
+platform | billing.platform_settlement_earmark_effects | the operator's control plane: no company, so no company's record
+platform | billing.platform_settlement_earmark_targets | the operator's control plane: no company, so no company's record
+platform | billing.platform_settlement_earmarks | the operator's control plane: no company, so no company's record
+platform | billing.platform_withholding_discharges | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_action_requests | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_case_exposures | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_case_transitions | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_cases | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_grace_grants | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_hold_lifts | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_holds | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_notice_requests | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_policies | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_reconciliations | the operator's control plane: no company, so no company's record
+platform | collections.platform_collection_subject_access | the operator's control plane: no company, so no company's record
+platform | collections.platform_payment_arrangement_exposures | the operator's control plane: no company, so no company's record
+platform | collections.platform_payment_arrangement_installments | the operator's control plane: no company, so no company's record
+platform | collections.platform_payment_arrangement_settlement_reversals | the operator's control plane: no company, so no company's record
+platform | collections.platform_payment_arrangements | the operator's control plane: no company, so no company's record
+platform | deployment-control.deployments | the operator's control plane: no company, so no company's record
+platform | deployment-control.server_enrolments | the operator's control plane: no company, so no company's record
+platform | deployment-control.servers | the operator's control plane: no company, so no company's record
+platform | durable-timers.platform_job_states | the operator's control plane: no company, so no company's record
+platform | durable-timers.platform_timer_acceptances | the operator's control plane: no company, so no company's record
+platform | durable-timers.platform_timer_rejections | the operator's control plane: no company, so no company's record
+platform | files.platform_file_holds | the operator's control plane: no company, so no company's record
+platform | files.platform_stored_files | the operator's control plane: no company, so no company's record
+platform | kernel.platform_admins | the operator's control plane: no company, so no company's record
+platform | kernel.platform_second_factors | the operator's control plane: no company, so no company's record
+platform | numbering.platform_number_claims | the operator's control plane: no company, so no company's record
+platform | numbering.platform_number_domains | the operator's control plane: no company, so no company's record
+platform | numbering.platform_number_series | the operator's control plane: no company, so no company's record
+platform | numbering.platform_series_formats | the operator's control plane: no company, so no company's record
+platform | numbering.platform_series_repairs | the operator's control plane: no company, so no company's record
+platform | platform-health.health_components | the operator's control plane: no company, so no company's record
+platform | platform-health.health_eligibility_assessments | the operator's control plane: no company, so no company's record
+platform | platform-health.health_grant_closures | the operator's control plane: no company, so no company's record
+platform | platform-health.health_grant_components | the operator's control plane: no company, so no company's record
+platform | platform-health.health_grants | the operator's control plane: no company, so no company's record
+platform | platform-health.health_observations | the operator's control plane: no company, so no company's record
+platform | platform-health.health_projections | the operator's control plane: no company, so no company's record
+platform | subscriptions.platform_offer_version_prices | the operator's control plane: no company, so no company's record
+platform | subscriptions.platform_offers | the operator's control plane: no company, so no company's record
+platform | subscriptions.platform_recurring_charge_occurrences | the operator's control plane: no company, so no company's record
+platform | subscriptions.platform_subscription_billing_arrangements | the operator's control plane: no company, so no company's record
+platform | subscriptions.platform_subscription_billing_grants | the operator's control plane: no company, so no company's record
+platform | subscriptions.platform_subscription_contracts | the operator's control plane: no company, so no company's record
+platform | ticketing.platform_ticket_changes | the operator's control plane: no company, so no company's record
+platform | ticketing.platform_ticket_comments | the operator's control plane: no company, so no company's record
+platform | ticketing.platform_tickets | the operator's control plane: no company, so no company's record
+# sorted by reading, 27 December (documents, timers, files, kernel, media, numbering, positioning, records, web analytics)
+detail | documents.document_access_grants | documents.documents
+detail | documents.document_annotations | documents.documents
+detail | documents.document_checkouts | documents.documents
+detail | documents.document_classifications | documents.documents
+detail | documents.document_relations | documents.documents
+detail | documents.document_acknowledgements | documents.document_versions
+detail | documents.document_renditions | documents.document_versions
+technical | durable-timers.timer_acceptances | evidence that a timer was taken
+technical | durable-timers.timer_rejections | evidence that a timer was stale
+detail | files.file_holds | files.stored_files
+technical | files.removed_objects | bytes waiting to be deleted
+technical | kernel.app_key_checks | what a process compares its key files with
+technical | kernel.app_restores | when this database was put back, written by the key command
+technical | kernel.claimed_event_prefixes | names of event families, written by migrations
+technical | kernel.external_sign_in_states | one outside sign-in on its way
+technical | kernel.missing_notes | a step a job could not take, for the list of what is missing
+detail | kernel.one_time_links | kernel.parties
+detail | kernel.page_drafts | kernel.parties
+technical | kernel.record_removal_guards | function names for the recycle bin, written by migrations
+technical | kernel.record_removal_tables | what goes with a removed record, written by migrations
+technical | kernel.second_factors | the second sign-in step
+detail | kernel.user_credentials | kernel.parties
+detail | kernel.domain_settings | kernel.tenants
+platform | kernel.feature_flag_overrides | switches the operator sets, for all or for one company
+detail | kernel.party_organizations | kernel.parties
+detail | kernel.party_persons | kernel.parties
+detail | kernel.party_role_grants | kernel.parties
+detail | kernel.external_identity_bindings | kernel.parties
+detail | kernel.portal_links | kernel.portal_accesses
+detail | kernel.portal_second_factors | kernel.portal_accesses
+detail | kernel.role_rights | kernel.roles
+platform | kernel.tenants | the companies of one installation: the operator's, no company's record
+technical | media-observations.current_hierarchy | worked out from the observations
+technical | media-observations.current_metrics | worked out from the observations
+detail | media-observations.metric_periods | media-observations.metric_definitions
+technical | media-observations.observations | what a network reported, written by the machine
+detail | media-observations.entity_observations | media-observations.observations
+detail | media-observations.hierarchy_observations | media-observations.observations
+detail | media-observations.metric_observations | media-observations.observations
+technical | numbering.number_claims | proof that a number is taken
+detail | numbering.series_formats | numbering.number_series
+detail | numbering.series_repairs | numbering.number_series
+technical | positioning.current_positions | worked out from the positions
+technical | positioning.geofence_facts | a crossing seen by the machine
+technical | positioning.geofence_states | where a unit is now, worked out
+trail | positioning.observation_hold_releases | dotmac_positioning/service.py (a person lets a hold go); kept for good
+detail | positioning.observation_holds | positioning.position_observations
+detail | positioning.position_observations | positioning.tracked_units
+technical | positioning.source_identities | how a device names itself
+detail | positioning.source_assignments | positioning.tracked_units
+detail | records.custody_transfers | records.records
+detail | records.preservation_checks | records.records
+detail | records.record_trigger_observations | records.records
+detail | web-analytics.aggregate_metrics | web-analytics.projection_generations
+detail | web-analytics.event_observations | web-analytics.analytics_streams
+technical | web-analytics.event_replay_tombstones | a deleted event is not taken again
+detail | web-analytics.funnel_results | web-analytics.projection_generations
+detail | web-analytics.visitor_projections | web-analytics.projection_generations
+detail | web-analytics.projection_generations | web-analytics.analytics_properties
+detail | web-analytics.analytics_streams | web-analytics.analytics_properties
+# accounting (sorted for its owner; correct here)
+detail | accounting.journal_line_dimensions | accounting.journal_lines
+detail | accounting.posted_ledger_dimensions | accounting.posted_ledger_lines
+detail | accounting.month_file_replacements | accounting.fiscal_periods
+detail | accounting.month_signatures | accounting.fiscal_periods
+detail | accounting.account_changes | accounting.accounts
+technical | accounting.posting_intake_conflicts | evidence written by the system
+technical | accounting.posting_opening_seals | evidence written by the system
+technical | accounting.totals_booking_nothing | evidence written by the system
+technical | accounting.control_figures | evidence written by the system
+technical | accounting.received_totals | evidence written by the system
+technical | accounting.unsettled_payments | worked out from other records
+technical | accounting.posting_intake_windows | worked out from other records
+technical | accounting.money_findings_solved | evidence written by the system
+technical | accounting.opening_uses | evidence written by the system
+technical | accounting.opening_words | evidence written by the system
+# ai-operations (sorted for its owner; correct here)
+technical | ai-operations.ai_operations | written by the machine many times
+detail | ai-operations.ai_insights | ai-operations.ai_operations
+# analytics (sorted for its owner; correct here)
+detail | analytics.metric_observations | analytics.metric_ingest_receipts
+detail | analytics.metric_points | analytics.metric_catalog_entries
+technical | analytics.metric_catalog_entries | a setting, changed on its settings page
+# application-directory (sorted for its owner; correct here)
+# app (sorted for its owner; correct here)
+technical | app.tenant_applied_licences | a setting, changed on its settings page
+technical | app.tenant_revocation_lists | a setting, changed on its settings page
+# approvals (sorted for its owner; correct here)
+detail | approvals.approval_decisions | approvals.approval_requests
+detail | approvals.approval_withdrawals | approvals.approval_requests
+# assets (sorted for its owner; correct here)
+detail | assets.asset_assignments | assets.assets
+detail | assets.asset_books | assets.assets
+# banking (sorted for its owner; correct here)
+detail | banking.bank_file_takes | banking.bank_files
+detail | banking.payment_claims | banking.bank_file_lines
+# billing (sorted for its owner; correct here)
+technical | billing.accounting_facts | evidence written by the system
+technical | billing.cash_source_claims | evidence written by the system
+technical | billing.control_figures | evidence written by the system
+technical | billing.document_artifacts | evidence written by the system
+technical | billing.opening_cash_effects | evidence written by the system
+technical | billing.opening_historical_discharge_claims | evidence written by the system
+technical | billing.opening_late_items | evidence written by the system
+technical | billing.paid_time_changes | evidence written by the system
+technical | billing.posting_tax_movements | evidence written by the system
+technical | billing.receivable_exposure_facts | evidence written by the system
+technical | billing.receivable_exposure_facts_v2 | evidence written by the system
+technical | billing.receivable_source_claims | evidence written by the system
+technical | billing.settlement_earmark_effects | evidence written by the system
+technical | billing.opening_window_admissions | evidence written by the system
+technical | billing.receivable_position_facts | worked out from other records
+technical | billing.receivable_position_facts_v2 | worked out from other records
+technical | billing.posting_tax_positions | worked out from other records
+detail | billing.billing_account_terms_versions | billing.billing_accounts
+detail | billing.document_withholding_components | billing.documents
+detail | billing.invoice_document_facts | billing.documents
+detail | billing.opening_cash_lots | billing.opening_import_receipts
+detail | billing.opening_control_gaps | billing.opening_windows
+detail | billing.opening_receivable_bases | billing.opening_import_receipts
+detail | billing.opening_variances | billing.opening_windows
+detail | billing.settlement_cash_destinations | billing.confirmed_settlements
+detail | billing.settlement_earmark_targets | billing.settlement_earmarks
+# campaigns (sorted for its owner; correct here)
+detail | campaigns.campaign_audiences | campaigns.campaigns
+detail | campaigns.campaign_recipients | campaigns.campaigns
+detail | campaigns.campaign_recipient_stops | campaigns.campaign_recipients
+detail | campaigns.campaign_responses | campaigns.campaign_recipients
+detail | campaigns.campaign_unsubscribe_requests | campaigns.campaign_recipients
+technical | campaigns.campaign_observations | written by the machine many times
+# collections (sorted for its owner; correct here)
+detail | collections.collection_case_exposures | collections.collection_cases
+detail | collections.collection_case_transitions | collections.collection_cases
+detail | collections.collection_grace_grants | collections.collection_cases
+detail | collections.collection_hold_lifts | collections.collection_holds
+detail | collections.payment_arrangement_exposures | collections.payment_arrangements
+technical | collections.collection_action_requests | work waiting for a job, or done by one
+technical | collections.collection_notice_requests | work waiting for a job, or done by one
+technical | collections.collection_reconciliations | evidence written by the system
+technical | collections.payment_arrangement_settlement_reversals | evidence written by the system
+technical | collections.collection_subject_access | worked out from other records
+# compliance-reporting (sorted for its owner; correct here)
+detail | compliance-reporting.duty_terms | compliance-reporting.reporting_obligations
+# content (sorted for its owner; correct here)
+detail | content.content_item_creatives | content.content_items
+detail | content.content_plan_creatives | content.content_plans
+# customers (sorted for its owner; correct here)
+detail | customers.customer_party_references | customers.customer_accounts
+detail | customers.customer_profiles | customers.customer_accounts
+detail | customers.customer_offline_messages | customers.customer_accounts
+# document-rendering (sorted for its owner; correct here)
+# expenses (sorted for its owner; correct here)
+detail | expenses.claim_liability_adjustments | expenses.claim_liabilities
+detail | expenses.claim_liability_reversals | expenses.claim_liabilities
+detail | expenses.claim_liability_settlements | expenses.claim_liabilities
+detail | expenses.claim_settlement_reversals | expenses.claim_liabilities
+detail | expenses.claim_liabilities | expenses.expense_claims
+detail | expenses.expense_advance_uses | expenses.expense_cash_advances
+detail | expenses.expense_card_holdings | expenses.expense_cards
+detail | expenses.expense_card_refunds | expenses.expense_card_lines
+technical | expenses.expense_policy_evaluations | evidence written by the system
+detail | expenses.expense_payee_accounts | expenses.expense_claims
+# fiber-plant (sorted for its owner; correct here)
+# finance (sorted for its owner; correct here)
+# forms (sorted for its owner; correct here)
+detail | forms.form_sections | forms.form_versions
+# fulfillment (sorted for its owner; correct here)
+detail | fulfillment.fulfillment_compensation_requests | fulfillment.fulfillment_attempts
+# fx-policy (sorted for its owner; correct here)
+detail | fx-policy.fx_rate_determinations | fx-policy.fx_selection_policies
+# imports (sorted for its owner; correct here)
+detail | imports.import_cancel_requests | imports.import_runs
+detail | imports.import_partitions | imports.import_runs
+# inbox (sorted for its owner; correct here)
+detail | inbox.message_attachments | inbox.messages
+detail | inbox.conversation_moves | inbox.conversations
+detail | inbox.conversation_read_states | inbox.conversations
+detail | inbox.message_transport_refs | inbox.messages
+technical | inbox.web_chat_names | a setting, changed on its settings page
+# inbox-operations (sorted for its owner; correct here)
+detail | inbox-operations.inbox_routing_decisions | inbox-operations.inbox_queue_entries
+# integration (sorted for its owner; correct here)
+platform | integration.capability_bindings | the operator's control plane: no company
+platform | integration.connector_installations | the operator's control plane: no company
+platform | integration.connector_secrets | the operator's control plane: no company
+platform | integration.event_subscriptions | the operator's control plane: no company
+platform | integration.held_calls | the operator's control plane: no company
+platform | integration.polling_attempt_failures | the operator's control plane: no company
+platform | integration.provision_operations | the operator's control plane: no company
+platform | integration.provision_step_secrets | the operator's control plane: no company
+platform | integration.receipt_legal_holds | the operator's control plane: no company
+detail | integration.tenant_capability_bindings | integration.tenant_connector_installations
+detail | integration.tenant_connector_config_revisions | integration.tenant_connector_installations
+technical | integration.tenant_brought_content | work waiting for a job, or done by one
+technical | integration.tenant_held_calls | work waiting for a job, or done by one
+technical | integration.tenant_provision_operations | work waiting for a job, or done by one
+detail | integration.tenant_polling_attempt_failures | integration.tenant_polling_checkpoints
+technical | integration.tenant_connector_secrets | a secret or a hash
+technical | integration.tenant_provision_step_secrets | a secret or a hash
+technical | integration.tenant_record_links | a link between records, changed from them
+# inventory (sorted for its owner; correct here)
+detail | inventory.lot_balances | inventory.lots
+detail | inventory.movement_serials | inventory.stock_movements
+technical | inventory.sale_cancellations | evidence written by the system
+trail | inventory.stock_movements | dotmac_inventory/actions.py (a person's road: movement), dotmac_inventory/posting.py; kept for good, a movement is reversed by another, never removed
+# ipam (sorted for its owner; correct here)
+detail | ipam.ip_assignments | ipam.ipv4_addresses
+# learning (sorted for its owner; correct here)
+detail | learning.cohort_tracks | learning.cohorts
+detail | learning.course_offerings | learning.cohorts
+detail | learning.course_prerequisites | learning.courses
+detail | learning.offering_activities | learning.course_offerings
+detail | learning.scores | learning.submissions
+detail | learning.submissions | learning.activities
+detail | learning.track_courses | learning.tracks
+detail | learning.attempt_grants | learning.activities
+detail | learning.chapter_bookmarks | learning.chapters
+detail | learning.chapter_notes | learning.chapters
+detail | learning.chapter_reads | learning.chapters
+detail | learning.subtopic_reads | learning.chapters
+detail | learning.course_completions | learning.courses
+# licensing (sorted for its owner; correct here)
+platform | licensing.licence_requests | the operator's control plane: no company
+# money-flows (sorted for its owner; correct here)
+detail | money-flows.credit_pay_back_lines | money-flows.credit_pay_backs
+# network-access (sorted for its owner; correct here)
+trail | network-access.accounting_observations | dotmac_network_access/service.py; kept for good, nothing removes a row
+trail | network-access.authentication_observations | dotmac_network_access/service.py; kept for good, nothing removes a row
+trail | network-access.access_projections | dotmac_network_access/service.py; kept one row for each subject, written over when worked out again
+technical | network-access.access_login_moves | evidence written by the system
+# network-control (sorted for its owner; correct here)
+# network-inventory (sorted for its owner; correct here)
+detail | network-inventory.interfaces | network-inventory.nodes
+detail | network-inventory.vlan_attachments | network-inventory.vlans
+# network-observability (sorted for its owner; correct here)
+trail | network-observability.availability_facts | dotmac_network_observability/collector.py, dotmac_network_observability/service.py; kept for the company's days for up and down records, each subject's newest stays
+trail | network-observability.observations | dotmac_network_observability/service.py; kept for good, nothing removes a row
+trail | network-observability.health_projections | dotmac_network_observability/service.py; kept one row for each subject, written over when worked out again
+# network-topology (sorted for its owner; correct here)
+trail | network-topology.coverage_gaps | dotmac_network_topology/service.py; kept until the topology is worked out again
+trail | network-topology.reachability_projections | dotmac_network_topology/service.py; kept until the topology is worked out again
+# operational-escalations (sorted for its owner; correct here)
+# party (sorted for its owner; correct here)
+detail | party.party_external_references | party.party_roles
+detail | party.party_roles | kernel.parties
+# payables (sorted for its owner; correct here)
+detail | payables.credit_application_reversals | payables.credit_applications
+detail | payables.credit_applications | payables.credit_notes
+detail | payables.credit_note_reversals | payables.credit_notes
+detail | payables.credit_note_tax_splits | payables.credit_notes
+detail | payables.historical_credit_settlements | payables.historical_credit_receipts
+detail | payables.historical_settlements | payables.historical_invoice_receipts
+detail | payables.historical_tax_deferrals | payables.supplier_invoices
+detail | payables.invoice_recognitions | payables.supplier_invoices
+detail | payables.payment_obligations | payables.supplier_invoices
+detail | payables.supplier_payment_withholdings | payables.supplier_payments
+trail | payables.settlement_observations | dotmac_payables/service.py; kept for good, nothing removes a row
+# payments (sorted for its owner; correct here)
+detail | payments.merchant_context_ends | payments.merchant_contexts
+detail | payments.payment_cash_outcomes | payments.refund_instructions
+detail | payments.payment_confirmations | payments.payment_intents
+technical | payments.provider_cash_qualifications | evidence written by the system
+# payroll (sorted for its owner; correct here)
+detail | payroll.loan_dues | payroll.loans
+detail | payroll.loan_repayments | payroll.loans
+detail | payroll.pay_rule_bases | payroll.pay_structure_rules
+detail | payroll.pay_structure_rules | payroll.pay_structure_revisions
+detail | payroll.payroll_calculations | payroll.payroll_runs
+detail | payroll.payroll_liability_adjustments | payroll.payroll_liabilities
+detail | payroll.payroll_liability_settlements | payroll.payroll_liabilities
+detail | payroll.payroll_settlement_reversals | payroll.payroll_liabilities
+detail | payroll.payroll_liabilities | payroll.payroll_runs
+# pon-access (sorted for its owner; correct here)
+detail | pon-access.desired_services | pon-access.onts
+trail | pon-access.pon_observations | dotmac_pon_access/service.py, dotmac_pon_access/signals.py; kept until the next reading of a unit replaces it where the module reads; others for good
+# procurement (sorted for its owner; correct here)
+detail | procurement.bid_evaluations | procurement.sourcing_events
+technical | procurement.receipt_observations | evidence written by the system
+# projects (sorted for its owner; correct here)
+detail | projects.project_comments | projects.projects
+detail | projects.project_task_assignees | projects.project_tasks
+detail | projects.project_template_task_dependencies | projects.project_template_tasks
+# publishing (sorted for its owner; correct here)
+detail | publishing.publication_observations | publishing.publication_attempts
+# qualification (sorted for its owner; correct here)
+detail | qualification.qualification_decisions | qualification.qualification_cases
+# referrals (sorted for its owner; correct here)
+detail | referrals.referral_conversions | referrals.referrals
+# remote-access (sorted for its owner; correct here)
+detail | remote-access.remote_access_observations | remote-access.remote_access_grants
+# reporting (sorted for its owner; correct here)
+detail | reporting.file_layout_seen | reporting.file_layouts
+detail | reporting.file_layout_versions | reporting.file_layouts
+detail | reporting.period_close_signatures | reporting.period_closes
+detail | reporting.view_schedules | reporting.saved_views
+# response-obligations (sorted for its owner; correct here)
+detail | response-obligations.sla_policy_stops | response-obligations.sla_policies
+detail | response-obligations.sla_observations | response-obligations.sla_clocks
+# sales (sorted for its owner; correct here)
+detail | sales.lead_moments | sales.leads
+detail | sales.lead_origins | sales.leads
+# service-access-policy (sorted for its owner; correct here)
+technical | service-access-policy.plan_policy_links | a link between records, changed from them
+# service-orders (sorted for its owner; correct here)
+detail | service-orders.service_order_readiness_checks | service-orders.service_order_readiness_decisions
+detail | service-orders.service_order_readiness_decisions | service-orders.service_orders
+# sites (sorted for its owner; correct here)
+detail | sites.pages | sites.sites
+detail | sites.site_revision_pages | sites.site_revisions
+# subscriptions (sorted for its owner; correct here)
+detail | subscriptions.recurring_charge_occurrences | subscriptions.subscription_contracts
+detail | subscriptions.subscription_billing_grants | subscriptions.subscription_billing_arrangements
+detail | subscriptions.subscription_billing_arrangements | subscriptions.subscription_contracts
+detail | subscriptions.subscription_plan_changes | subscriptions.subscription_contracts
+detail | subscriptions.subscription_sold_lines | subscriptions.subscription_contracts
+detail | subscriptions.subscription_line_charges | subscriptions.subscription_contracts
+# support-access (sorted for its owner; correct here)
+platform | support-access.support_access_grants | the operator's control plane: no company
+platform | support-access.support_access_requests | the operator's control plane: no company
+# support-flows (sorted for its owner; correct here)
+technical | support-flows.flow_faults | work waiting for a job, or done by one
+# surveys (sorted for its owner; correct here)
+detail | surveys.survey_responses | surveys.surveys
+# tax (sorted for its owner; correct here)
+detail | tax.tax_determination_dependencies | tax.tax_determinations
+detail | tax.tax_determination_prior_sets | tax.tax_determination_sets
+detail | tax.tax_determinations | tax.tax_determination_sets
+detail | tax.tax_determinations_sent | tax.tax_determination_sets
+detail | tax.tax_return_file_replacements | tax.tax_returns
+detail | tax.tax_rule_bands | tax.tax_rules
+detail | tax.tax_rule_dependency_codes | tax.tax_rules
+technical | tax.tax_determination_sets | evidence written by the system
+# template-studio (sorted for its owner; correct here)
+# ticketing (sorted for its owner; correct here)
+detail | ticketing.ticket_changes | ticketing.tickets
+detail | ticketing.ticket_confirmations | ticketing.tickets
+detail | ticketing.ticket_links | ticketing.tickets
+detail | ticketing.ticket_mentions | ticketing.ticket_comments
+detail | ticketing.ticket_people | ticketing.tickets
+detail | ticketing.ticket_relations | ticketing.tickets
+# usage (sorted for its owner; correct here)
+detail | usage.usage_day_corrections | usage.usage_days
+# usage-rating (sorted for its owner; correct here)
+# work-orders (sorted for its owner; correct here)
+detail | work-orders.work_order_assignments | work-orders.work_orders
+detail | work-orders.work_order_notes | work-orders.work_orders
+detail | work-orders.work_order_worklogs | work-orders.work_orders
+# workflow-runtime (sorted for its owner; correct here)
+detail | workflow-runtime.workflow_repairs | workflow-runtime.workflow_executions
+# workforce (sorted for its owner; correct here)
+detail | workforce.assignment_outcomes | workforce.assignment_decisions
+detail | workforce.assignment_rule_people | workforce.assignment_rules
+detail | workforce.assignment_decisions | workforce.assignment_rules
+technical | workforce.assignment_rule_turns | worked out from other records
+technical | workforce.assignment_settings | a setting, changed on its settings page
+technical | people.date_runs | the machine's place or count while working
+trail | billing.document_approval_asks | dotmac_billing/approvals_link.py; kept for good, nothing removes a row
+trail | payments.payment_choices | dotmac_payments/provider.py; kept for good, nothing removes a row
+trail | ticketing.ticket_facts | dotmac_ticketing/facts.py; kept for good, nothing removes a row
+detail | records.record_mentions | records.record_comments
+
+# came with STARTS 37d4e1d17
+detail | assets.asset_cost_changes | assets.asset_books
+detail | assets.asset_disposal_books | assets.asset_disposals
+detail | expenses.expense_card_holdings | expenses.expense_cards
+trail | collections.reminder_days | dotmac_collections/chasing.py; kept for good, nothing removes a row
+trail | ipam.ipam_events | dotmac_ipam/_common.py; kept for good, nothing removes a row
+technical | kernel.auth_push_addresses | where one sign-in's device takes messages; goes with the sign-in
+detail | projects.project_billing_rates | projects.projects
+detail | services.service_former_holders | services.service_instances
+# inbox and surveys (stage 12.4): what is kept, and how long
+# Read marks, facts, moves, files, references and chats stay as long as their conversation.
+detail | inbox.conversation_facts | inbox.conversations
+
+# came with batch/starter-line 95f799899
+detail | billing.paid_time_waits | billing.documents
+detail | expenses.expense_card_refunds | expenses.expense_card_lines
+trail | kernel.booking_orders_sent | dotmac_kernel/booking.py, dotmac_accounting/kept.py; kept for good, nothing removes a mark
+# left over (owner, 28 December): no record; the table and its rows are kept
+left | approvals.approval_policies | dotmac_approvals/service.py; kept without a record since 28 December
+left | collections.collection_cases | dotmac_collections/service.py; kept without a record since 28 December
+left | collections.collection_policies | dotmac_collections/service.py; kept without a record since 28 December
+left | durable-timers.task_schedules | nothing; kept without a record since 28 December
+left | integration.tenant_delivery_legal_holds | dotmac_integration/retention.py; kept without a record since 28 December
+left | integration.tenant_receipt_legal_holds | dotmac_integration/retention.py; kept without a record since 28 December
+left | media-observations.reconciliation_evidence | dotmac_media_observations/service.py; kept without a record since 28 December
+left | network-control.commands | dotmac_network_control/service.py; kept without a record since 28 December
+left | operational-escalations.escalation_participants | dotmac_operational_escalations/service.py; kept without a record since 28 December
+left | party.party_memberships | nothing; kept without a record since 28 December
+left | party.party_relationships | nothing; kept without a record since 28 December
+left | payments.merchant_contexts | dotmac_payments/service.py; kept without a record since 28 December
+left | surveys.rating_settings | dotmac_surveys/ratings.py; kept without a record since 28 December
+left | workflow-runtime.workflow_executions | dotmac_workflow_runtime/service.py; kept without a record since 28 December

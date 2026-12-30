@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import TypeVar, cast
 from uuid import UUID
 
+from dotmac_kernel.audit_record import acting
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency import IdempotencyConflict, execute_once, fingerprint_of
 from dotmac_kernel.messaging.outbox import enqueue_event
@@ -29,6 +30,7 @@ from dotmac_publishing.contracts import (
     PublicationSnapshotV1,
     PublicationTimerPort,
     PublicationTimerTrigger,
+    Refused,
     RequestPublication,
     StaleTimer,
 )
@@ -61,17 +63,24 @@ def _one(db: Session, statement: Select[tuple[_Model]], *, detail: str) -> _Mode
     return result
 
 
-def _release(db: Session, tenant_id: UUID, release_id: UUID) -> PublicationRelease:
-    return _one(
-        db,
+def _release(
+    db: Session, tenant_id: UUID, release_id: UUID, *, lock: bool = False
+) -> PublicationRelease:
+    """``lock``: the row is held and read again, so that a hand-over and a
+    cancellation of one release can't both happen."""
+    statement = (
         select(PublicationRelease)
         .options(selectinload(PublicationRelease.deliveries))
         .where(
             PublicationRelease.tenant_id == tenant_id,
             PublicationRelease.id == release_id,
-        ),
-        detail=f"publication release {release_id} was not found",
+        )
     )
+    if lock:
+        statement = statement.with_for_update().execution_options(
+            populate_existing=True
+        )
+    return _one(db, statement, detail=f"publication release {release_id} was not found")
 
 
 def _delivery(db: Session, tenant_id: UUID, delivery_id: UUID) -> PublicationDelivery:
@@ -126,7 +135,7 @@ def _snapshot(release: PublicationRelease) -> PublicationSnapshotV1:
         or not all(isinstance(value, str) for value in creative_refs)
     ):
         raise Conflict(
-            f"publication release {release.id} has an invalid persisted snapshot"
+            f"fault: publication release {release.id} has an invalid persisted snapshot"
         )
     return PublicationSnapshotV1(
         source_ref=source_ref,
@@ -138,9 +147,43 @@ def _snapshot(release: PublicationRelease) -> PublicationSnapshotV1:
     )
 
 
-def _reconcile(release: PublicationRelease) -> PublicationState:
+#: The declared step that takes a release from one status to another.
+_STEPS = {
+    (PublicationState.SCHEDULED, PublicationState.DISPATCHING): "hand_over",
+    (PublicationState.SCHEDULED, PublicationState.CANCELLED): "cancel",
+    (PublicationState.DISPATCHING, PublicationState.PUBLISHED): "went_out",
+    (PublicationState.DISPATCHING, PublicationState.PARTIAL): "partly",
+    (PublicationState.DISPATCHING, PublicationState.FAILED): "not_out",
+    (PublicationState.DISPATCHING, PublicationState.CANCELLED): "cancelled_there",
+    (PublicationState.FAILED, PublicationState.DISPATCHING): "retry",
+    (PublicationState.PARTIAL, PublicationState.DISPATCHING): "retry",
+}
+
+
+def _reconcile(
+    db: Session, release: PublicationRelease, cause: str = ""
+) -> PublicationState:
+    """The release's status from its deliveries, always by a declared step.
+    ``cause``: nobody pressed for this status, and the step follows the cause.
+    Without one it moves only inside the press's own command (cancel, try
+    again), and is refused anywhere else."""
     state = derive_publication_state(delivery.state for delivery in release.deliveries)
-    release.state = state
+    if state == release.state:
+        return state
+    step = (
+        "cancel"
+        if not cause and state is PublicationState.CANCELLED
+        else _STEPS.get((release.state, state))
+    )
+    if step is None:
+        raise Refused(
+            f"publication in {release.state.value} has no step to {state.value}"
+        )
+    # imported here: the manifest stands on the services
+    from dotmac_publishing.manifest import module
+
+    with acting(db, module, PublicationRelease, step, cause=cause):
+        release.state = state
     return state
 
 
@@ -160,6 +203,7 @@ def request_publication(
             request_key=command.request_key,
             request_fingerprint=command.fingerprint,
             source_ref=command.snapshot.source_ref,
+            title=command.snapshot.title[:300],
             actor_ref=command.actor_ref,
             requested_for=command.requested_for,
             snapshot_version=command.snapshot.schema_version,
@@ -205,11 +249,13 @@ def request_publication(
         )
     except IdempotencyConflict as exc:
         raise Conflict(
-            "publication key was already used with a different request"
+            "fault: publication key was already used with a different request"
         ) from exc
     release_ref = outcome.result.get("publication_release_id")
     if not isinstance(release_ref, str):
-        raise Conflict("publication idempotency result is missing its release id")
+        raise Conflict(
+            "fault: publication idempotency result is missing its release id"
+        )
     return _release(db, tenant_id, UUID(release_ref))
 
 
@@ -297,7 +343,7 @@ def dispatch_due_publication(
     recorded_at: datetime,
 ) -> PublicationRelease:
     tenant_id = _tenant(scope)
-    release = _release(db, tenant_id, trigger.publication_release_id)
+    release = _release(db, tenant_id, trigger.publication_release_id, lock=True)
     if release.timer_generation != trigger.generation:
         raise StaleTimer("stale publication timer generation")
     acceptance = timers.accept(
@@ -319,7 +365,7 @@ def dispatch_due_publication(
                 release=release,
                 recorded_at=recorded_at,
             )
-    _reconcile(release)
+    _reconcile(db, release, "time_come")
     db.flush()
     return release
 
@@ -341,7 +387,7 @@ def retry_delivery(
 
     def operation(session: Session) -> dict[str, object]:
         if delivery.state != DeliveryState.FAILED:
-            raise Conflict("only a failed publication delivery can be retried")
+            raise Refused("only a failed publication delivery can be retried")
         attempt = _create_attempt(
             session,
             tenant_id=tenant_id,
@@ -349,7 +395,7 @@ def retry_delivery(
             release=release,
             recorded_at=recorded_at,
         )
-        _reconcile(release)
+        _reconcile(session, release)
         session.flush()
         return {"publication_attempt_id": str(attempt.id)}
 
@@ -365,10 +411,12 @@ def retry_delivery(
             correlation_id=str(release.id),
         )
     except IdempotencyConflict as exc:
-        raise Conflict("retry key was already used with a different request") from exc
+        raise Conflict(
+            "fault: retry key was already used with a different request"
+        ) from exc
     attempt_ref = outcome.result.get("publication_attempt_id")
     if not isinstance(attempt_ref, str):
-        raise Conflict("retry idempotency result is missing its attempt id")
+        raise Conflict("fault: retry idempotency result is missing its attempt id")
     return _attempt(db, tenant_id, UUID(attempt_ref))
 
 
@@ -395,6 +443,7 @@ def record_delivery_observation(
     scope: TenantScope,
     command: DeliveryObservationV1,
     recorded_at: datetime,
+    cause: str = "channel_answered",
 ) -> ObservationResult:
     tenant_id = _tenant(scope)
     existing = db.scalar(
@@ -405,7 +454,9 @@ def record_delivery_observation(
     )
     if existing is not None:
         if existing.fingerprint != command.fingerprint:
-            raise Conflict("receipt_ref was already used for a different observation")
+            raise Conflict(
+                "fault: receipt_ref was already used for a different observation"
+            )
         return _result_for(db, existing)
 
     try:
@@ -415,7 +466,7 @@ def record_delivery_observation(
             f"publication attempt {command.attempt_ref!r} was not found"
         ) from exc
     attempt = _attempt(db, tenant_id, attempt_id)
-    delivery = attempt.delivery
+    delivery: PublicationDelivery = attempt.delivery
     release = delivery.release
     desired = _observation_state(command.outcome)
     check_delivery_transition(attempt.state, desired)
@@ -445,7 +496,7 @@ def record_delivery_observation(
                 attempt.completed_at = command.observed_at
             delivery.remote_ref = command.remote_ref
             delivery.error_detail = command.error_detail
-            publication_state = _reconcile(release)
+            publication_state = _reconcile(db, release, cause)
             db.flush()
     except IntegrityError as exc:
         winner = db.scalar(
@@ -458,13 +509,41 @@ def record_delivery_observation(
             raise
         if winner.fingerprint != command.fingerprint:
             raise Conflict(
-                "receipt_ref was already used for a different observation"
+                "fault: receipt_ref was already used for a different observation"
             ) from exc
         return _result_for(db, winner)
     return ObservationResult(
         observation_id=observation.id,
         publication_state=publication_state,
     )
+
+
+def cancel_unsent(
+    db: Session, *, scope: TenantScope, publication_release_id: UUID
+) -> PublicationRelease:
+    """Cancel what was handed over but no connection has had. The caller has
+    taken every send back first."""
+    tenant_id = _tenant(scope)
+    release = _release(db, tenant_id, publication_release_id, lock=True)
+    # imported here: the manifest stands on the services
+    from dotmac_publishing.manifest import module
+
+    # deliveries and attempts have no steps of their own: parts of this one
+    with acting(db, module, PublicationRelease, "cancel"):
+        for held in release.deliveries:
+            delivery: PublicationDelivery = held
+            if delivery.state != DeliveryState.INTENT_PUBLISHED:
+                continue
+            check_delivery_transition(delivery.state, DeliveryState.CANCELLED)
+            delivery.state = DeliveryState.CANCELLED
+            for one in delivery.attempts:
+                attempt: PublicationAttempt = one
+                if attempt.state == DeliveryState.INTENT_PUBLISHED:
+                    check_delivery_transition(attempt.state, DeliveryState.CANCELLED)
+                    attempt.state = DeliveryState.CANCELLED
+        _reconcile(db, release)
+    db.flush()
+    return release
 
 
 def cancel_publication(
@@ -474,14 +553,16 @@ def cancel_publication(
     publication_release_id: UUID,
     timers: PublicationTimerPort,
     recorded_at: datetime,
+    cause: str = "",
 ) -> PublicationRelease:
+    """``cause``: for what nobody pressed."""
     tenant_id = _tenant(scope)
-    release = _release(db, tenant_id, publication_release_id)
+    release = _release(db, tenant_id, publication_release_id, lock=True)
     if release.state == PublicationState.CANCELLED:
         return release
     if release.state != PublicationState.SCHEDULED:
-        raise Conflict(
-            f"publication in {release.state.value!r} cannot be cancelled locally; "
+        raise Refused(
+            f"publication in {release.state.value} cannot be cancelled locally; "
             "a dispatched target requires a withdrawal intent"
         )
     timers.cancel(
@@ -490,16 +571,18 @@ def cancel_publication(
         publication_release_id=release.id,
         recorded_at=recorded_at,
     )
-    for delivery in release.deliveries:
+    for held in release.deliveries:
+        delivery: PublicationDelivery = held
         check_delivery_transition(delivery.state, DeliveryState.CANCELLED)
         delivery.state = DeliveryState.CANCELLED
-    _reconcile(release)
+    _reconcile(db, release, cause)
     db.flush()
     return release
 
 
 __all__ = [
     "cancel_publication",
+    "cancel_unsent",
     "dispatch_due_publication",
     "get_publication",
     "list_publications",

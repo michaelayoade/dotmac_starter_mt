@@ -44,7 +44,10 @@ from dotmac_kernel.prerequisites import (
     TENANT_SCOPE_CATALOG_V1,
 )
 
+from dotmac_application_directory import record_kinds as _record_kinds
+
 module = ModuleManifest(
+    permissions=_record_kinds.RIGHTS,
     code="application_directory",
     version="0.1.0a3",
     core=False,

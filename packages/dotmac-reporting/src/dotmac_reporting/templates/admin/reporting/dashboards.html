@@ -1,0 +1,26 @@
+{# Saved reports by dashboard. Context: words, boards, back_url. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+
+{% block admin_content %}
+{% call page_frame(words.dashboards, back_href=back_url, back_label=words.back) %}
+{% if not boards %}<p>{{ words.no_dashboards }}</p>{% endif %}
+{% for board, parts in boards.items() %}
+<h2>{{ board }}</h2>
+{% for part in parts %}
+{% call record_panel(part.name) %}
+{{ record_link(part.href, words.show) }}
+{% if part.error %}<p class="dmui-field__error" role="alert">{{ part.error }}</p>{% else %}
+<p>{{ words.records }}: {{ part.count }}</p>
+{% call(row) data_table(part.totals.columns, part.totals.rows, label=part.name, empty_title=words.no_records, layout="table") %}
+{% for cell in row %}{% call data_cell("end" if part.totals.columns[loop.index0].align == "end" else "") %}{{ cell }}{% endcall %}{% endfor %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endfor %}
+{% endfor %}
+{% endcall %}
+{% endblock %}

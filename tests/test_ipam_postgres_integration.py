@@ -17,12 +17,12 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import create_engine, insert, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
 from tests.test_network_suite_isolation import (
     ASSEMBLY_VERSIONS,
     KERNEL_VERSIONS,
@@ -176,6 +176,7 @@ EXTRACTED = {
     "subscriber_additional_routes",
     "ipv6_delegated_prefixes",
     "ip_pool_utilization_snapshots",
+    "ip_differences",
 }
 
 
@@ -221,7 +222,7 @@ def test_a_seeded_template_row_refuses_the_upgrade_and_changes_nothing(
     with _database(monkeypatch) as db:
         command.upgrade(db.config, "ip_0001_ipam")
         _seed_template_row(db)
-        with pytest.raises(Exception, match="holds data"):
+        with pytest.raises(RuntimeError, match="holds data"):
             command.upgrade(db.config, "ip_0002_extracted")
         assert _tables(db.admin_url) == TEMPLATE | {"ipam_events"}
 

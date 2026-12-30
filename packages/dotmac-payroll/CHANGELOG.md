@@ -1,5 +1,105 @@
 # Changelog — dotmac-payroll
 
+## Left-out records are not read as nothing (unreleased, not tested)
+
+- With Payments here and no reader of its open references, nothing is paid or
+  recorded by hand. **Narrowing.**
+- D-1970: released without Payments or Banking while the database keeps them,
+  deductions, salaries and loans are not paid by hand. **Narrowing.**
+
+## Taking back keeps its key (unreleased, not tested)
+
+- D-2081: taking a payment or a returned part back sends the caller's key to the
+  command, not a new one each time. The same press again is answered from the
+  first; the same key with other words is refused.
+
+## Payments never used (unreleased, not tested)
+
+- D-1958: where Payments is switched off and never held anything, paying is no
+  longer refused for a reference that may be open. Used and off still refuses.
+
+## Record buttons take the id they are handed (unreleased, not tested)
+
+- D-1907: these ended in an error at every press: the payroll buttons that use the module's own command, take back a payment, correct a payslip. No check, right or amount changes.
+
+## A printed day is the company's (unreleased, not tested)
+
+- D-1880, D-1881: a day printed or taken from a stored moment is the company's
+  (was world time). Ahead of world time, from 23:00 to 00:00 world time, it now
+  says the next day. Files and records already made stay as they are.
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: _approved_alone,
+  _changed_months, _has_left, _on_this_version, _what_they_get, approve_loan,
+  missed_instalments, own_approvals, own_take_backs, payable,
+  payslip_taken_back, repay_by_hand, take_back, take_back_repayment,
+  take_back_write_off, write_off_loan. In a company ahead of world time,
+  between midnight and one o'clock: a date of today is taken where it was
+  refused as later than today (wider), and what ended yesterday counts as
+  ended (narrower). Stored moments and days already stored stay as they are.
+- D-1875: a half is rounded up, by the kernel's one rule, in: _seal,
+  _taken_back, paid_days_since. Only new figures; none already agreed, stored
+  or posted changes.
+
+## The payslip address can be confirmed (unreleased, not tested)
+
+- D-1802: recording an address for somebody without a sign-in ended in an
+  error instead of sending the confirming link.
+
+## Banking is used by its front door (unreleased, not tested)
+
+- What this module takes from Banking comes from `dotmac_banking` itself.
+
+## Document rendering is used by its front door (unreleased, not tested)
+
+- What this module takes from document rendering comes from `dotmac_document_rendering` itself.
+
+## Payroll's pieces beside the staff records (unreleased, not tested)
+
+- The refusal to move an account no longer names who left unpaid, or their last day (not tested).
+- `payroll_days`, `payslip_mail` and `payroll_final_papers` come from
+  dotmac-people, unchanged: same codes, notices, settings and links. They load
+  only with People and Party (extra `staff`).
+
+## Messages something waits for (unreleased, not tested)
+
+- "Pay paid too much is to be taken back" can't be switched off by the
+  person: nothing is taken back before it was handed over (D-1417; not tested).
+## Pay and bank details out of the history (unreleased, not tested)
+
+- **Narrows:** the history keeps only THAT a payroll payment's amount and unused part changed, by whom and when.
+  Older lines are hidden the same way when read; no migration (D-1482).
+
+## 0.1.0a9 — unreleased
+
+- Publishes the standing payslip over a day, so that the last-payslip link no longer reads payroll's tables (not tested).
+- Publishes what is outstanding of a paid month, so that the staff records import it from the top (not tested).
+- A cancelled run's payslips no longer count as paying a month (W1; not tested).
+- Taking back a payslip shows the later months already made, and a month taken back keeps its old pay structure version until it is made again (not tested).
+- A payslip taken back no longer counts as paid, and somebody never paid stops holding an old version once left out of that month or gone before the first run; the refusal names who is waited for (not tested).
+- A pay structure version keeps holding its accounts until the time people were on it has a final run (not tested).
+- Only active components, pay structure versions in use and runs not yet final hold a ledger account; replaced versions no longer do (not tested).
+- Says which ledger accounts it names, so accounting doesn't move or retire one in use (not tested).
+- Payments, settlements and their reversals are written through payroll's
+  commands only, also by the database (`py_0008`); a part paid before payments
+  were records comes back by command too; an action's own after-step no longer
+  falls inside the kept ledger entries (not tested).
+- Pay setup page; dated reliefs, and no run while a rate's table is empty;
+  money paid too much taken back as a claim or loan; loan drop, write-off,
+  bank payout and leavers list; payslips as issued documents and a message
+  without amounts; statutory file data; pay figures kept out of the history
+  (not tested).
+
+## 0.1.0a8 — unreleased
+
+- Payslips with one standing per person and day, named correction, reversal of
+  one payslip, pay in parts, staff loans, dated rates and bands, agreed pay,
+  salary accounts and pages (`py_0005`). Composed modules: days from the staff
+  records, the bank file and the ledger. One recorded part of a salary can be
+  taken back. Locked rows are read again before a settlement or adjustment
+  (not tested).
+
 ## 0.1.0a7 — declared successor
 
 D-9 (Michael, 2026-11-17/18: two-person approval is never compulsory; separation of

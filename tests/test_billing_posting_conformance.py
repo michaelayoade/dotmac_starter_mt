@@ -24,7 +24,6 @@ from uuid import uuid4
 from dotmac_accounting import posting_conformance as kit
 from dotmac_accounting.posting_catalogue import RoleCatalogue
 from dotmac_accounting.posting_contract import SCHEMA_DIGEST_V1
-from dotmac_billing import posting_catalogue as cat
 from dotmac_billing.posting_contract import (
     ConsequenceLine,
     OpeningInfo,
@@ -33,6 +32,8 @@ from dotmac_billing.posting_contract import (
     digest_of,
 )
 from dotmac_billing.posting_pin import A1_SCHEMA_DIGEST_V1
+from dotmac_posting_contracts import billing as cat
+from dotmac_posting_contracts.released import fingerprint
 
 
 def from_logical(content: dict[str, Any]) -> dict[str, Any]:
@@ -119,7 +120,8 @@ def test_catalogue_data_is_json_able_and_stable():
     import json
 
     assert json.loads(json.dumps(cat.catalogue_data())) == cat.catalogue_data()
-    assert re.fullmatch(r"[0-9a-f]{64}", cat.catalogue_digest())
+    said = fingerprint(cat.catalogue_data(), cat.SINCE, cat.CATALOGUE_VERSION)
+    assert said == cat.RELEASED[cat.CATALOGUE_VERSION]
 
 
 def test_the_pin_is_isolated_in_one_constant():

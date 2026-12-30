@@ -10,6 +10,8 @@ from uuid import UUID
 
 
 class IncidentState(StrEnum):
+    #: From an alarm: nobody is told until a person confirms it.
+    PROPOSED = "proposed"
     OPEN = "open"
     INVESTIGATING = "investigating"
     MONITORING = "monitoring"
@@ -38,6 +40,7 @@ class OpenIncident:
     detected_at: datetime
     detection_ref: str
     source_observation_refs: tuple[str, ...]
+    state: IncidentState = IncidentState.OPEN
 
 
 @dataclass(frozen=True, slots=True)

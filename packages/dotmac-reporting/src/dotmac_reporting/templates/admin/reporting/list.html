@@ -1,0 +1,23 @@
+{# Reports a person may see, and closed periods. Context: words, entries, closed, exports_url, files_url (empty when no file can be made). #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+
+{% block admin_content %}
+{% call page_frame(words.reports, actions=([{"label": words.make_file, "href": files_url, "variant": "secondary"}] if files_url else []) + [{"label": words.dashboards, "href": dashboards_url, "variant": "secondary"}, {"label": words.past_exports, "href": exports_url, "variant": "secondary"}]) %}
+{% call(row) data_table([{"key": "report", "label": words.report}, {"key": "kind", "label": words.kind}], entries, label=words.reports, empty_title=words.no_reports) %}
+{% call data_cell("title") %}{{ record_link(row.href, row.label) }}{% endcall %}
+{% call data_cell() %}{{ row.kind }}{% endcall %}
+{% endcall %}
+{% call record_panel(words.closed_periods) %}
+{% call(row) data_table([{"key": "report", "label": words.report}, {"key": "from", "label": words["from"]}, {"key": "to", "label": words.to}, {"key": "closed_at", "label": words.closed_at}], closed, label=words.closed_periods, empty_title=words.no_closed) %}
+{% call data_cell("title") %}{{ record_link(row.href, row.label) }}{% endcall %}
+{% call data_cell("nowrap") %}{{ row.start | local_date }}{% endcall %}
+{% call data_cell("nowrap") %}{{ row.end | local_date }}{% endcall %}
+{% call data_cell("nowrap") %}{{ row.closed_at | local_datetime }}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

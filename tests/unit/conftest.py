@@ -15,6 +15,7 @@ from datetime import date
 # schema it finds in `Base.metadata`, so the import must happen before the
 # engine fixture runs or the qualified CREATE TABLE has nowhere to land.
 import dotmac_settings_admin as settings_admin
+import dotmac_staff_workspace as staff_workspace
 import dotmac_template_studio as template_studio
 import pytest
 
@@ -82,6 +83,7 @@ from dotmac_kernel.templating import compose_templates, install_surface_globals
 # test kit (`dotmac_kernel.testing`, kernel-boundary Task 5) — this assembly
 # consumes it instead of hand-rolling the harness it used to define here.
 from dotmac_kernel.testing import create_test_engine, isolated_session
+from dotmac_party import manifest as party_manifest
 from dotmac_template_studio import models as template_studio_models  # noqa: F401
 from sqlalchemy.orm import Session
 
@@ -92,6 +94,7 @@ from app.features import FEATURE_MODULES
 # dotmac_kernel.models in control-plane security Task 2).
 from app.features.custom_fields import models as custom_fields  # noqa: F401
 from app.features.licensing import models as licensing_models  # noqa: F401
+from tests.record_app_key import record_app_key
 
 # Test collection imports models from every package whose independent contract
 # is inspected in this repository. That does not compose those packages into
@@ -150,6 +153,8 @@ def _all_manifests():
         *load_manifests(FEATURE_MODULES),
         template_studio.module,
         settings_admin.module,
+        staff_workspace.module,
+        party_manifest.module,  # the persons pages ask its rights
     ]
 
 
@@ -245,6 +250,7 @@ def unit_engine():
     # hand-build, including the check_same_thread=False relaxation TestClient
     # needs. See dotmac_kernel.testing.harness.
     engine = create_test_engine(tables=_unit_tables())
+    record_app_key(engine)
     yield engine
     engine.dispose()
 
@@ -375,3 +381,16 @@ def _installed_capability_registry() -> Iterator[None]:
     install_capability_registry(_test_capability_registry())
     yield
     _reset_capability_registry()
+
+
+@pytest.fixture
+def signing(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """Every `cli.main(... --execute)` of a backup test runs under a good order."""
+    from dotmac_deployment_foundation import cli
+
+    from tests.unit.foundation_backup_orders import Orders, Signing
+
+    made = Signing(Orders(tmp_path_factory.mktemp("orders"), monkeypatch))
+    real = cli.main
+    monkeypatch.setattr(cli, "main", lambda argv: real(made.arguments(list(argv))))
+    return made

@@ -1,0 +1,34 @@
+{# One rule's last runs. Context: rule, rows. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/notice_banner.html" import notice_banner %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+
+{% block admin_content %}
+{% call page_frame(rule.name, back_href=surface_url('list')) %}
+{% if problem %}<div role="alert">{{ notice_banner(title=problem) }}</div>{% endif %}
+{% if preview %}
+{% if preview.why %}<div role="alert">{{ notice_banner(title=preview.why) }}</div>{% endif %}
+{% call(row) data_table([{"key": "rule", "label": "Already done, not done again"}, {"key": "what", "label": "What happened"}], preview.happened, label="Already done", empty_title="Nothing was done for this event") %}
+  {% call data_cell("title") %}{{ row[0] }}{% endcall %}
+  {% call data_cell() %}{{ row[1] }}{% endcall %}
+{% endcall %}
+{% if not preview.why %}
+<p>Will be done: {{ preview.would }}, on {{ preview.record }}.</p>
+<form method="post" action="{{ surface_url('again', rule_id=rule.id, run_id=run_id) }}">
+  {{ csrf_field(csrf_token) }}
+  <button type="submit" class="dmui-button">Try again</button>
+</form>
+{% endif %}
+{% endif %}
+{% set columns = [{"key": "when", "label": "When"}, {"key": "record", "label": "Record"}, {"key": "status", "label": "Result"}, {"key": "outcome", "label": "What happened"}, {"key": "again", "label": ""}] %}
+{% call(row) data_table(columns, rows, label="Runs", empty_title="No runs") %}
+  {% call data_cell("nowrap") %}{{ row.when | local_datetime }}{% endcall %}
+  {% call data_cell() %}<code>{{ row.record }}</code>{% endcall %}
+  {% call data_cell() %}{{ row.status }}{% endcall %}
+  {% call data_cell() %}{{ row.outcome }}{% endcall %}
+  {% call data_cell() %}{% if row.may_again %}<a class="dmui-entity-link" href="{{ surface_url('runs', rule_id=rule.id) }}?again={{ row.id }}">Try again</a>{% elif row.tried %}Tried again{% elif row.asked_by %}Asked by {{ row.asked_by }}{% endif %}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

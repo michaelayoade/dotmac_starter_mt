@@ -96,6 +96,8 @@ from typing import Any, Final
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
+from dotmac_kernel.keeping_times import removal_held
 from dotmac_kernel.models import Base, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -105,11 +107,22 @@ from sqlalchemy import (
     Text,
     Uuid,
 )
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Mapped, mapped_column
 
 from dotmac_integration.execution import payload_digest
-from dotmac_integration.models import DeliveryAttempt, InboxReceipt
+from dotmac_integration.models import _organisation, _own
 from dotmac_integration.operations import record_operation
+from dotmac_integration.planes import (
+    PLATFORM,
+    Delivery,
+    Receipt,
+    deliveries,
+    owner,
+    receipts,
+    scope_of,
+)
+from dotmac_integration.spi import canonical_digest
 
 __all__ = [
     "REDACTION_MARKER",
@@ -226,6 +239,9 @@ RETENTION_LEGAL_POLICY_OWNER_VAR: Final = "INTEGRATION_RETENTION_LEGAL_POLICY_OW
 RETENTION_BATCH_SIZE_VAR: Final = "INTEGRATION_RETENTION_BATCH_SIZE"
 
 _DEFAULT_BATCH_SIZE: Final = 500
+#: An organisation's receipts are removed by no login before this age (the
+#: database's own rule), so a shorter setting would silently remove nothing.
+_MIN_EVIDENCE_DAYS: Final = 30
 _MAX_BATCH_SIZE: Final = 10_000
 
 
@@ -245,6 +261,31 @@ class RetentionRefused(RuntimeError):
         super().__init__(detail)
         self.receipt_id = receipt_id
         self.reason = reason
+
+
+#: What the database's rule on an organisation's content says when it refuses a
+#: row the sweep chose (a hold placed meanwhile, or this clock running ahead).
+_DATABASE_REFUSALS: Final = {
+    "integration_content_not_expired": "not_expired",
+    "integration_content_held": "legal_hold",
+}
+
+
+def _blank(db: Any, statement: Any, row_id: UUID) -> Any:
+    """Run one redaction so that the database refusing it costs that row only."""
+    from dotmac_kernel.transactions import conflict_savepoint
+
+    try:
+        with conflict_savepoint(db):
+            return db.execute(statement)
+    except DBAPIError as exc:
+        said = str(exc.orig)
+        for message, reason in _DATABASE_REFUSALS.items():
+            if message in said:
+                raise RetentionRefused(
+                    row_id, reason, f"the database keeps {row_id}: {reason}"
+                ) from None
+        raise
 
 
 # ── Policy ──────────────────────────────────────────────────────────────────
@@ -288,6 +329,13 @@ class RetentionPolicy:
                 "payload_retention_days. Otherwise a provider redelivery can "
                 "arrive after its identity was destroyed but while its content "
                 "period still says the event is known"
+            )
+        if self.replay_evidence_retention_days < _MIN_EVIDENCE_DAYS:
+            raise ValueError(
+                "replay_evidence_retention_days="
+                f"{self.replay_evidence_retention_days} is too short: it must be "
+                f"at least {_MIN_EVIDENCE_DAYS}, the time a sender may still "
+                "repeat an event"
             )
         if not self.legal_policy_owner.strip():
             raise ValueError(
@@ -371,42 +419,8 @@ def resolve_retention_policy(source: Mapping[str, str]) -> RetentionPolicy:
 # ── Legal hold ──────────────────────────────────────────────────────────────
 
 
-class ReceiptLegalHold(Base):
-    """A standing instruction that one receipt's content must not age out.
-
-    PLATFORM plane, like every other `mod_intg` table: no `tenant_id`, no RLS,
-    GRANTed to the platform roles and REVOKEd from `app_user` (ADR-0023).
-
-    A hold is INSERTED and later released; it is never deleted, because "was
-    this ever held, and by whom?" is the question a disclosure request asks
-    after the hold has been lifted. `released_at IS NULL` is what makes a hold
-    active, and a partial unique index enforces at most one active hold per
-    receipt so "is it held?" has one answer.
-    """
-
-    __tablename__ = "receipt_legal_holds"
-    __table_args__ = (
-        # PARTIAL unique: many released holds may accumulate on one receipt over
-        # the years, but two ACTIVE holds would give "is it held?" two rows and
-        # two owners, and releasing one would look like releasing the hold.
-        Index(
-            "uq_receipt_legal_holds_active",
-            "receipt_id",
-            unique=True,
-            postgresql_where=sa.text("released_at IS NULL"),
-            sqlite_where=sa.text("released_at IS NULL"),
-        ),
-        Index("ix_receipt_legal_holds_released", "released_at"),
-        schema_table_args(SCHEMA),
-    )
-
+class _HoldColumns:
     id: Mapped[UUID] = uuid_pk()
-    # A deliberate durable reference, not a cascading FK. `ig_0011` adds two
-    # database triggers: a hold may only be created for a live receipt, and an
-    # actively held receipt may not be deleted. Once a hold is released, the
-    # receipt's replay evidence may reach its own retention limit and disappear
-    # while this exact UUID and the hold history survive.
-    receipt_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
     #: Why. Required — a hold with no stated reason cannot be reviewed, and the
     #: person who could explain it has left by the time anyone asks.
     reason: Mapped[str] = mapped_column(Text, nullable=False)
@@ -425,7 +439,64 @@ class ReceiptLegalHold(Base):
     release_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-class DeliveryLegalHold(Base):
+def _active_only(name: str, column: str) -> Index:
+    """One active hold per row; released ones accumulate."""
+    return Index(
+        name,
+        column,
+        unique=True,
+        postgresql_where=sa.text("released_at IS NULL"),
+        sqlite_where=sa.text("released_at IS NULL"),
+    )
+
+
+class ReceiptLegalHold(Base, _HoldColumns):
+    """A standing instruction that one receipt's content must not age out.
+
+    PLATFORM plane, like every other `mod_intg` table: no `tenant_id`, no RLS,
+    GRANTed to the platform roles and REVOKEd from `app_user` (ADR-0023).
+
+    A hold is INSERTED and later released; it is never deleted, because "was
+    this ever held, and by whom?" is the question a disclosure request asks
+    after the hold has been lifted. `released_at IS NULL` is what makes a hold
+    active, and a partial unique index enforces at most one active hold per
+    receipt so "is it held?" has one answer.
+    """
+
+    __tablename__ = "receipt_legal_holds"
+    __table_args__ = (
+        # PARTIAL unique: many released holds may accumulate on one receipt over
+        # the years, but two ACTIVE holds would give "is it held?" two rows and
+        # two owners, and releasing one would look like releasing the hold.
+        _active_only("uq_receipt_legal_holds_active", "receipt_id"),
+        Index("ix_receipt_legal_holds_released", "released_at"),
+        schema_table_args(SCHEMA),
+    )
+
+    # A deliberate durable reference, not a cascading FK. `ig_0011` adds two
+    # database triggers: a hold may only be created for a live receipt, and an
+    # actively held receipt may not be deleted. Once a hold is released, the
+    # receipt's replay evidence may reach its own retention limit and disappear
+    # while this exact UUID and the hold history survive.
+    receipt_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+
+
+class TenantReceiptLegalHold(Base, _HoldColumns):
+    """``ReceiptLegalHold`` of one organisation, under the same two triggers."""
+
+    __tablename__ = "tenant_receipt_legal_holds"
+    __table_args__ = (
+        sa.UniqueConstraint("tenant_id", "id", name="uq_tenant_receipt_holds_id"),
+        _active_only("uq_tenant_receipt_holds_active", "receipt_id"),
+        Index("ix_tenant_receipt_holds_released", "tenant_id", "released_at"),
+        schema_table_args(SCHEMA),
+    )
+
+    tenant_id: Mapped[UUID] = _organisation()
+    receipt_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+
+
+class DeliveryLegalHold(Base, _HoldColumns):
     """A standing instruction that one outbound payload must not age out.
 
     The table parallels :class:`ReceiptLegalHold` because the two ledgers have
@@ -435,92 +506,127 @@ class DeliveryLegalHold(Base):
 
     __tablename__ = "delivery_legal_holds"
     __table_args__ = (
-        Index(
-            "uq_delivery_legal_holds_active",
-            "delivery_id",
-            unique=True,
-            postgresql_where=sa.text("released_at IS NULL"),
-            sqlite_where=sa.text("released_at IS NULL"),
-        ),
+        _active_only("uq_delivery_legal_holds_active", "delivery_id"),
         Index("ix_delivery_legal_holds_released", "released_at"),
         schema_table_args(SCHEMA),
     )
 
-    id: Mapped[UUID] = uuid_pk()
     delivery_id: Mapped[UUID] = mapped_column(
         Uuid(),
         sa.ForeignKey(f"{SCHEMA}.delivery_attempts.id", ondelete="CASCADE"),
         nullable=False,
     )
-    reason: Mapped[str] = mapped_column(Text, nullable=False)
-    policy_owner: Mapped[str] = mapped_column(String(160), nullable=False)
-    placed_by: Mapped[str] = mapped_column(String(160), nullable=False)
-    placed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=sa.func.now(), nullable=False
-    )
-    released_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
-    released_by: Mapped[str | None] = mapped_column(String(160), nullable=True)
-    release_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-def _active_delivery_hold_exists() -> Any:
+class TenantDeliveryLegalHold(Base, _HoldColumns):
+    """``DeliveryLegalHold`` of one organisation."""
+
+    __tablename__ = "tenant_delivery_legal_holds"
+    __table_args__ = (
+        sa.UniqueConstraint("tenant_id", "id", name="uq_tenant_delivery_holds_id"),
+        _own(
+            "tenant_delivery_holds",
+            "delivery_id",
+            "tenant_delivery_attempts",
+            "delivery",
+        ),
+        _active_only("uq_tenant_delivery_holds_active", "delivery_id"),
+        Index("ix_tenant_delivery_holds_released", "tenant_id", "released_at"),
+        schema_table_args(SCHEMA),
+    )
+
+    tenant_id: Mapped[UUID] = _organisation()
+    delivery_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+
+
+def _receipt_holds(tenant_id: UUID) -> Any:
+    return ReceiptLegalHold if tenant_id == PLATFORM else TenantReceiptLegalHold
+
+
+def _delivery_holds(tenant_id: UUID) -> Any:
+    return DeliveryLegalHold if tenant_id == PLATFORM else TenantDeliveryLegalHold
+
+
+def _hold_scope(hold: object) -> UUID:
+    """Whose hold this is. A row of neither side is refused."""
+    if isinstance(hold, ReceiptLegalHold | DeliveryLegalHold):
+        return PLATFORM
+    if not isinstance(hold, TenantReceiptLegalHold | TenantDeliveryLegalHold):
+        raise TypeError(f"{type(hold).__name__} is not a hold of either side")
+    if hold.tenant_id is None or hold.tenant_id == PLATFORM:
+        raise ValueError("an organisation's hold without its organisation")
+    return hold.tenant_id
+
+
+def _mine(table: Any, tenant_id: UUID) -> tuple[Any, ...]:
+    """The organisation's rows, also for a login that sees all of them."""
+    return () if tenant_id == PLATFORM else (table.tenant_id == tenant_id,)
+
+
+def _active_delivery_hold_exists(tenant_id: UUID) -> Any:
     """Correlated SQL predicate for an active hold on a delivery."""
+    holds, outbox = _delivery_holds(tenant_id), deliveries(tenant_id)
 
     return (
         sa.select(sa.literal(1))
-        .select_from(DeliveryLegalHold)
+        .select_from(holds)
         .where(
-            DeliveryLegalHold.delivery_id == DeliveryAttempt.id,
-            DeliveryLegalHold.released_at.is_(None),
+            holds.delivery_id == outbox.id,
+            holds.released_at.is_(None),
         )
         .exists()
     )
 
 
-def active_delivery_hold_for(db: Any, delivery_id: UUID) -> DeliveryLegalHold | None:
+def active_delivery_hold_for(
+    db: Any, delivery_id: UUID, *, tenant_id: UUID = PLATFORM
+) -> Any:
+    holds = _delivery_holds(tenant_id)
     hold = db.execute(
-        sa.select(DeliveryLegalHold).where(
-            DeliveryLegalHold.delivery_id == delivery_id,
-            DeliveryLegalHold.released_at.is_(None),
+        sa.select(holds).where(
+            holds.delivery_id == delivery_id,
+            *_mine(holds, tenant_id),
+            holds.released_at.is_(None),
         )
     ).scalar_one_or_none()
-    if hold is None or isinstance(hold, DeliveryLegalHold):
+    if hold is None or isinstance(hold, holds):
         return hold
     raise TypeError(f"expected a DeliveryLegalHold, got {type(hold).__name__}")
 
 
-def _active_hold_exists() -> Any:
+def _active_hold_exists(tenant_id: UUID) -> Any:
     """`EXISTS (an unreleased hold on this receipt)`, as SQL.
 
     A correlated subquery rather than a Python set of held ids: the set would be
     read once and then be wrong for the rest of the sweep, and the whole point of
     a legal hold is that it wins even when it arrives late.
     """
+    holds, inbox = _receipt_holds(tenant_id), receipts(tenant_id)
     return (
         sa.select(sa.literal(1))
-        .select_from(ReceiptLegalHold)
+        .select_from(holds)
         .where(
-            ReceiptLegalHold.receipt_id == InboxReceipt.id,
-            ReceiptLegalHold.released_at.is_(None),
+            holds.receipt_id == inbox.id,
+            holds.released_at.is_(None),
         )
         .exists()
     )
 
 
-def active_hold_for(db: Any, receipt_id: UUID) -> ReceiptLegalHold | None:
+def active_hold_for(db: Any, receipt_id: UUID, *, tenant_id: UUID = PLATFORM) -> Any:
     """The active hold on a receipt, or None."""
+    holds = _receipt_holds(tenant_id)
     hold = db.execute(
-        sa.select(ReceiptLegalHold).where(
-            ReceiptLegalHold.receipt_id == receipt_id,
-            ReceiptLegalHold.released_at.is_(None),
+        sa.select(holds).where(
+            holds.receipt_id == receipt_id,
+            *_mine(holds, tenant_id),
+            holds.released_at.is_(None),
         )
     ).scalar_one_or_none()
     # A checked narrowing rather than a cast: `db` is `Any` here, as everywhere
     # in this package, so the session's return type is unprovable and a cast
     # would ASSERT what this asks.
-    if hold is None or isinstance(hold, ReceiptLegalHold):
+    if hold is None or isinstance(hold, holds):
         return hold
     raise TypeError(f"expected a ReceiptLegalHold, got {type(hold).__name__}")
 
@@ -540,13 +646,13 @@ RETENTION_AUDIT_ACTIONS: tuple[str, ...] = (
 
 def place_legal_hold(
     db: Any,
-    receipt: InboxReceipt,
+    receipt: Receipt,
     *,
     policy: RetentionPolicy,
     reason: str,
     placed_by: str,
     actor_admin_id: UUID | None = None,
-) -> ReceiptLegalHold:
+) -> Any:
     """Hold one receipt's content indefinitely. Idempotent per receipt.
 
     Placing a hold on an already-held receipt returns the existing hold rather
@@ -554,6 +660,7 @@ def place_legal_hold(
     instruction, not an error, and refusing it invites someone to release the
     first one to "fix" it.
     """
+    tenant_id = scope_of(receipt)
     stated = reason.strip()
     if not stated:
         raise ValueError(
@@ -563,11 +670,12 @@ def place_legal_hold(
     if not placed_by.strip():
         raise ValueError("a legal hold requires the identity that placed it")
 
-    existing = active_hold_for(db, receipt.id)
+    existing = active_hold_for(db, receipt.id, tenant_id=tenant_id)
     if existing is not None:
         return existing
 
-    hold = ReceiptLegalHold(
+    hold = _receipt_holds(tenant_id)(
+        **owner(tenant_id),
         receipt_id=receipt.id,
         reason=stated,
         policy_owner=policy.legal_policy_owner,
@@ -583,6 +691,7 @@ def place_legal_hold(
         entity_type="inbox_receipt",
         entity_id=str(receipt.id),
         actor_admin_id=actor_admin_id,
+        tenant_id=tenant_id,
         # No `provider_event_id` and no payload. An audit detail is read by more
         # people and shipped to more places than the row it describes; the
         # internal receipt id identifies it without carrying a provider's
@@ -599,13 +708,14 @@ def place_legal_hold(
 
 def release_legal_hold(
     db: Any,
-    hold: ReceiptLegalHold,
+    hold: Any,
     *,
     released_by: str,
     reason: str,
     actor_admin_id: UUID | None = None,
-) -> ReceiptLegalHold:
+) -> Any:
     """Lift a hold, keeping the row as the record that it existed."""
+    tenant_id = _hold_scope(hold)
     stated = reason.strip()
     if not stated:
         raise ValueError("releasing a legal hold requires a stated reason")
@@ -626,6 +736,7 @@ def release_legal_hold(
         entity_type="inbox_receipt",
         entity_id=str(hold.receipt_id),
         actor_admin_id=actor_admin_id,
+        tenant_id=tenant_id,
         details={
             "reason": stated,
             "released_by": released_by.strip(),
@@ -637,14 +748,15 @@ def release_legal_hold(
 
 def place_delivery_legal_hold(
     db: Any,
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     *,
     policy: RetentionPolicy,
     reason: str,
     placed_by: str,
     actor_admin_id: UUID | None = None,
-) -> DeliveryLegalHold:
+) -> Any:
     """Hold one outbound payload. Idempotent while a hold is active."""
+    tenant_id = scope_of(delivery)
 
     stated = reason.strip()
     actor = placed_by.strip()
@@ -652,10 +764,11 @@ def place_delivery_legal_hold(
         raise ValueError("a delivery legal hold requires a stated reason")
     if not actor:
         raise ValueError("a delivery legal hold requires the identity that placed it")
-    existing = active_delivery_hold_for(db, delivery.id)
+    existing = active_delivery_hold_for(db, delivery.id, tenant_id=tenant_id)
     if existing is not None:
         return existing
-    hold = DeliveryLegalHold(
+    hold = _delivery_holds(tenant_id)(
+        **owner(tenant_id),
         delivery_id=delivery.id,
         reason=stated,
         policy_owner=policy.legal_policy_owner,
@@ -670,6 +783,7 @@ def place_delivery_legal_hold(
         entity_type="delivery_attempt",
         entity_id=str(delivery.id),
         actor_admin_id=actor_admin_id,
+        tenant_id=tenant_id,
         details={
             "reason": stated,
             "policy_owner": policy.legal_policy_owner,
@@ -682,13 +796,14 @@ def place_delivery_legal_hold(
 
 def release_delivery_legal_hold(
     db: Any,
-    hold: DeliveryLegalHold,
+    hold: Any,
     *,
     released_by: str,
     reason: str,
     actor_admin_id: UUID | None = None,
-) -> DeliveryLegalHold:
+) -> Any:
     """Release an outbound hold while preserving its history row."""
+    tenant_id = _hold_scope(hold)
 
     stated = reason.strip()
     actor = released_by.strip()
@@ -711,6 +826,7 @@ def release_delivery_legal_hold(
         entity_type="delivery_attempt",
         entity_id=str(hold.delivery_id),
         actor_admin_id=actor_admin_id,
+        tenant_id=tenant_id,
         details={
             "reason": stated,
             "released_by": actor,
@@ -735,7 +851,7 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def is_redacted(receipt: InboxReceipt) -> bool:
+def is_redacted(receipt: Receipt) -> bool:
     """Has this receipt's payload already aged out.
 
     Checks for the marker OBJECT, not merely the key: a provider that happened
@@ -749,7 +865,7 @@ def is_redacted(receipt: InboxReceipt) -> bool:
 
 
 def classify_receipt(
-    receipt: InboxReceipt,
+    receipt: Receipt,
     *,
     policy: RetentionPolicy,
     now: datetime,
@@ -786,8 +902,27 @@ def classify_receipt(
 # ── Redaction ───────────────────────────────────────────────────────────────
 
 
+#: How much of the digest a repeated statement is kept under (`ingress`).
+STATEMENT_DIGEST: Final = 20
+
+
+def said_digest(payload: Mapping[str, object]) -> str:
+    """What a statement said, apart from when it was read."""
+    return canonical_digest({k: v for k, v in payload.items() if k != "observed_at"})
+
+
+def said_before(payload: object) -> str:
+    """The fingerprint of a statement, from its content or what is left of it."""
+    if not isinstance(payload, Mapping):
+        return ""
+    marker = payload.get(REDACTION_MARKER)
+    if isinstance(marker, Mapping):
+        return str(marker.get("said_digest") or "")
+    return said_digest(payload)
+
+
 def _tombstone(
-    receipt: InboxReceipt, *, policy: RetentionPolicy, moment: datetime
+    receipt: Receipt, *, policy: RetentionPolicy, moment: datetime
 ) -> dict[str, object]:
     """What replaces the payload: evidence about the payload, never the payload.
 
@@ -796,8 +931,19 @@ def _tombstone(
     schema's clothes — see this module's docstring.
     """
     payload = receipt.payload_json
+    # A repeated statement (kept under "<subject>|<digest>") is told from a new
+    # one by what it said; its fingerprint stays, the content doesn't.
+    said: dict[str, object] = {}
+    _, mark, suffix = str(receipt.provider_event_id).rpartition("|")
+    if (
+        mark
+        and isinstance(payload, dict)
+        and suffix == canonical_digest(payload)[:STATEMENT_DIGEST]
+    ):
+        said = {"said_digest": said_digest(payload)}
     return {
         REDACTION_MARKER: {
+            **said,
             "redacted_at": moment.isoformat(),
             "retention_days": policy.payload_retention_days,
             "legal_policy_owner": policy.legal_policy_owner,
@@ -811,7 +957,7 @@ def _tombstone(
 
 
 def _redacted_headers(
-    receipt: InboxReceipt, *, moment: datetime
+    receipt: Receipt, *, moment: datetime
 ) -> dict[str, object] | None:
     """Header NAMES survive; header VALUES do not.
 
@@ -833,7 +979,7 @@ def _redacted_headers(
 
 
 def _redacted_consequence(
-    receipt: InboxReceipt, *, moment: datetime
+    receipt: Receipt, *, moment: datetime
 ) -> dict[str, object] | None:
     """The OUTCOME survives as a digest and its key names; its values do not.
 
@@ -858,11 +1004,11 @@ def _redacted_consequence(
 
 def redact_receipt(
     db: Any,
-    receipt: InboxReceipt,
+    receipt: Receipt,
     *,
     policy: RetentionPolicy,
     now: datetime | None = None,
-) -> InboxReceipt:
+) -> Receipt:
     """Age out one receipt's content. Raises `RetentionRefused` if it may not.
 
     Two gates, deliberately, and the second is the one that matters under
@@ -878,8 +1024,10 @@ def redact_receipt(
     `rowcount == 1` is the redaction, in the same idiom as
     `execution.claim_delivery`.
     """
+    tenant_id = scope_of(receipt)
+    inbox = receipts(tenant_id)
     moment = now or datetime.now(UTC)
-    held = active_hold_for(db, receipt.id) is not None
+    held = active_hold_for(db, receipt.id, tenant_id=tenant_id) is not None
     reason = classify_receipt(receipt, policy=policy, now=moment, held=held)
     if reason is not None:
         raise RetentionRefused(
@@ -889,14 +1037,15 @@ def redact_receipt(
             f"(state={receipt.state!r})",
         )
 
-    result = db.execute(
-        sa.update(InboxReceipt)
+    result = _blank(
+        db,
+        sa.update(inbox)
         .where(
-            InboxReceipt.id == receipt.id,
-            InboxReceipt.state == _RESOLVED_STATE,
-            InboxReceipt.received_at < policy.cutoff(moment),
-            InboxReceipt.payload_json.is_not(None),
-            ~_active_hold_exists(),
+            inbox.id == receipt.id,
+            inbox.state == _RESOLVED_STATE,
+            inbox.received_at < policy.cutoff(moment),
+            inbox.payload_json.is_not(None),
+            ~_active_hold_exists(tenant_id),
         )
         .values(
             payload_json=_tombstone(receipt, policy=policy, moment=moment),
@@ -906,7 +1055,8 @@ def redact_receipt(
         # The DATABASE evaluates the predicate. Letting SQLAlchemy re-run it in
         # Python to synchronise the session would move the decision back into
         # the process that lost the race.
-        .execution_options(synchronize_session=False)
+        .execution_options(synchronize_session=False),
+        receipt.id,
     )
     if result.rowcount != 1:
         raise RetentionRefused(
@@ -963,16 +1113,18 @@ class RetentionSweep:
         }
 
 
-def _expired_with_content(cutoff: datetime) -> list[Any]:
+def _expired_with_content(cutoff: datetime, tenant_id: UUID) -> list[Any]:
     """The window retention cares about: aged, and still holding real content.
 
     `received_at`, not `processed_at`: a receipt that never processed still
     ages, and keying age on processing would make a permanently stuck receipt
     immortal — the exact row most likely to hold a message body.
     """
+    inbox = receipts(tenant_id)
     return [
-        InboxReceipt.received_at < cutoff,
-        InboxReceipt.payload_json.is_not(None),
+        *_mine(inbox, tenant_id),
+        inbox.received_at < cutoff,
+        inbox.payload_json.is_not(None),
         # Already-redacted rows leave the population. This is what makes the
         # sweep idempotent: the second run has no candidates, writes nothing and
         # records no audit event.
@@ -985,11 +1137,11 @@ def _expired_with_content(cutoff: datetime) -> list[Any]:
         # correctly on Postgres, which is what made it survive: the canaries
         # that run against real Postgres were unaffected, and only the SQLite
         # unit suite could see it.
-        InboxReceipt.payload_json[REDACTION_MARKER].as_string().is_(None),
+        inbox.payload_json[REDACTION_MARKER].as_string().is_(None),
     ]
 
 
-def _refusal_counts(db: Any, cutoff: datetime) -> dict[str, int]:
+def _refusal_counts(db: Any, cutoff: datetime, tenant_id: UUID) -> dict[str, int]:
     """Count the expired population by the reason it is being kept.
 
     Aggregates rather than a row scan, and computed over the WHOLE expired
@@ -997,22 +1149,21 @@ def _refusal_counts(db: Any, cutoff: datetime) -> dict[str, int]:
     reporting, and reporting per batch would let 4,000 stuck receipts hide
     behind a batch size of 500.
     """
-    base = _expired_with_content(cutoff)
-    held = _active_hold_exists()
+    inbox = receipts(tenant_id)
+    base = _expired_with_content(cutoff, tenant_id)
+    held = _active_hold_exists(tenant_id)
 
     def _count(*where: Any) -> int:
-        query = (
-            sa.select(sa.func.count()).select_from(InboxReceipt).where(*base, *where)
-        )
+        query = sa.select(sa.func.count()).select_from(inbox).where(*base, *where)
         return int(db.execute(query).scalar_one() or 0)
 
     counts = {
         "legal_hold": _count(held),
-        "leased": _count(~held, InboxReceipt.state.in_(sorted(_LEASED_STATES))),
+        "leased": _count(~held, inbox.state.in_(sorted(_LEASED_STATES))),
         "reconciliation_required": _count(
-            ~held, InboxReceipt.state == "reconciliation_required"
+            ~held, inbox.state == "reconciliation_required"
         ),
-        "unresolved": _count(~held, InboxReceipt.state.in_(sorted(_UNRESOLVED_STATES))),
+        "unresolved": _count(~held, inbox.state.in_(sorted(_UNRESOLVED_STATES))),
     }
     # Zeroes are dropped so a report reads as a list of problems rather than a
     # table of mostly-noughts; `refused_total` still sums correctly.
@@ -1025,28 +1176,34 @@ def purge_expired_payloads(
     policy: RetentionPolicy,
     now: datetime | None = None,
     actor_admin_id: UUID | None = None,
+    tenant_id: UUID = PLATFORM,
+    only: tuple[Any, ...] = (),
 ) -> RetentionSweep:
-    """Redact one batch of expired payloads. Idempotent, batched, audited.
+    """Redact one batch of expired payloads. ``only`` narrows which receipts
+    are looked at. Idempotent, batched, audited.
 
     Safe to run on a timer and safe to run twice: the marker written by the
     first run removes those rows from the candidate set, so a second run finds
     nothing, writes nothing and — deliberately — records no audit event. A
     cleanup that audited its own no-ops would bury the runs that did something.
     """
+    inbox = receipts(tenant_id)
     moment = now or datetime.now(UTC)
     cutoff = policy.cutoff(moment)
 
     candidates = list(
         db.execute(
-            sa.select(InboxReceipt)
+            sa.select(inbox)
             .where(
-                *_expired_with_content(cutoff),
-                InboxReceipt.state == _RESOLVED_STATE,
-                ~_active_hold_exists(),
+                *_expired_with_content(cutoff, tenant_id),
+                inbox.state == _RESOLVED_STATE,
+                ~_active_hold_exists(tenant_id),
+                *_unless_held(db, tenant_id),
+                *only,
             )
             # Oldest first. A sweep that cannot finish should have retired the
             # oldest content, not an arbitrary slice.
-            .order_by(InboxReceipt.received_at)
+            .order_by(inbox.received_at)
             .limit(policy.batch_size)
         )
         .scalars()
@@ -1072,7 +1229,7 @@ def purge_expired_payloads(
         redacted=len(redacted),
         redacted_ids=tuple(redacted),
         refusals=tuple(refusals),
-        refused_by_reason=_refusal_counts(db, cutoff),
+        refused_by_reason=_refusal_counts(db, cutoff, tenant_id),
     )
 
     if redacted or refusals:
@@ -1081,6 +1238,7 @@ def purge_expired_payloads(
             action="retention.payloads.redacted",
             entity_type="inbox_receipt",
             actor_admin_id=actor_admin_id,
+            tenant_id=tenant_id,
             details={
                 **sweep.as_dict(),
                 "receipt_ids": [str(identifier) for identifier in redacted],
@@ -1101,7 +1259,7 @@ def purge_expired_payloads(
 # ── Outbound payload retention ─────────────────────────────────────────────
 
 
-def is_delivery_redacted(delivery: DeliveryAttempt) -> bool:
+def is_delivery_redacted(delivery: Delivery) -> bool:
     """Whether the outbox payload has been replaced by a retention tombstone."""
 
     payload = delivery.payload_json
@@ -1118,7 +1276,7 @@ _TERMINAL_DELIVERY_STATES: tuple[str, ...] = (
 
 
 def classify_delivery(
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     *,
     policy: RetentionPolicy,
     now: datetime,
@@ -1154,7 +1312,7 @@ def classify_delivery(
 
 
 def _delivery_tombstone(
-    delivery: DeliveryAttempt, *, policy: RetentionPolicy, moment: datetime
+    delivery: Delivery, *, policy: RetentionPolicy, moment: datetime
 ) -> dict[str, object]:
     payload = delivery.payload_json
     return {
@@ -1170,15 +1328,17 @@ def _delivery_tombstone(
 
 def redact_delivery(
     db: Any,
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     *,
     policy: RetentionPolicy,
     now: datetime | None = None,
-) -> DeliveryAttempt:
+) -> Delivery:
     """Redact one terminal delivery's payload with a hold-aware conditional update."""
+    tenant_id = scope_of(delivery)
+    outbox = deliveries(tenant_id)
 
     moment = now or datetime.now(UTC)
-    held = active_delivery_hold_for(db, delivery.id) is not None
+    held = active_delivery_hold_for(db, delivery.id, tenant_id=tenant_id) is not None
     refusal = classify_delivery(delivery, policy=policy, now=moment, held=held)
     if refusal is not None:
         detail = (
@@ -1188,15 +1348,16 @@ def redact_delivery(
         )
         raise RetentionRefused(delivery.id, refusal, detail)
 
-    result = db.execute(
-        sa.update(DeliveryAttempt)
+    result = _blank(
+        db,
+        sa.update(outbox)
         .where(
-            DeliveryAttempt.id == delivery.id,
-            DeliveryAttempt.state.in_(_TERMINAL_DELIVERY_STATES),
-            DeliveryAttempt.terminal_at.is_not(None),
-            DeliveryAttempt.terminal_at < policy.cutoff(moment),
-            DeliveryAttempt.payload_json.is_not(None),
-            ~_active_delivery_hold_exists(),
+            outbox.id == delivery.id,
+            outbox.state.in_(_TERMINAL_DELIVERY_STATES),
+            outbox.terminal_at.is_not(None),
+            outbox.terminal_at < policy.cutoff(moment),
+            outbox.payload_json.is_not(None),
+            ~_active_delivery_hold_exists(tenant_id),
         )
         .values(
             payload_json=_delivery_tombstone(delivery, policy=policy, moment=moment),
@@ -1205,7 +1366,8 @@ def redact_delivery(
             # expiry and legal hold as the command that produced it.
             result_json=None,
         )
-        .execution_options(synchronize_session=False)
+        .execution_options(synchronize_session=False),
+        delivery.id,
     )
     if result.rowcount != 1:
         raise RetentionRefused(
@@ -1250,56 +1412,60 @@ class DeliveryRetentionSweep:
         }
 
 
-def _expired_delivery_content(cutoff: datetime) -> list[Any]:
+def _expired_delivery_content(cutoff: datetime, tenant_id: UUID) -> list[Any]:
     """Aged, unredacted content (terminal by `terminal_at`, live by `created_at`)."""
+    outbox = deliveries(tenant_id)
     return [
+        *_mine(outbox, tenant_id),
         sa.or_(
             sa.and_(
-                DeliveryAttempt.state.in_(_TERMINAL_DELIVERY_STATES),
-                DeliveryAttempt.terminal_at < cutoff,
+                outbox.state.in_(_TERMINAL_DELIVERY_STATES),
+                outbox.terminal_at < cutoff,
             ),
             sa.and_(
-                DeliveryAttempt.state.not_in(_TERMINAL_DELIVERY_STATES),
-                DeliveryAttempt.created_at < cutoff,
+                outbox.state.not_in(_TERMINAL_DELIVERY_STATES),
+                outbox.created_at < cutoff,
             ),
         ),
-        DeliveryAttempt.payload_json.is_not(None),
-        DeliveryAttempt.payload_json[REDACTION_MARKER].as_string().is_(None),
+        outbox.payload_json.is_not(None),
+        outbox.payload_json[REDACTION_MARKER].as_string().is_(None),
     ]
 
 
-def _delivery_refusal_counts(db: Any, cutoff: datetime) -> dict[str, int]:
-    base = _expired_delivery_content(cutoff)
-    held = _active_delivery_hold_exists()
+def _delivery_refusal_counts(
+    db: Any, cutoff: datetime, tenant_id: UUID
+) -> dict[str, int]:
+    outbox = deliveries(tenant_id)
+    base = _expired_delivery_content(cutoff, tenant_id)
+    held = _active_delivery_hold_exists(tenant_id)
 
     def _count(*where: Any) -> int:
         return int(
             db.execute(
-                sa.select(sa.func.count())
-                .select_from(DeliveryAttempt)
-                .where(*base, *where)
+                sa.select(sa.func.count()).select_from(outbox).where(*base, *where)
             ).scalar_one()
             or 0
         )
 
     counts = {
         "legal_hold": _count(held),
-        "leased": _count(~held, DeliveryAttempt.state == "in_flight"),
+        "leased": _count(~held, outbox.state == "in_flight"),
         "unresolved": _count(
             ~held,
-            DeliveryAttempt.state.not_in((*_TERMINAL_DELIVERY_STATES, "in_flight")),
+            outbox.state.not_in((*_TERMINAL_DELIVERY_STATES, "in_flight")),
         ),
     }
     unstamped = int(
         db.execute(
             sa.select(sa.func.count())
-            .select_from(DeliveryAttempt)
+            .select_from(outbox)
             .where(
-                DeliveryAttempt.state.in_(_TERMINAL_DELIVERY_STATES),
-                DeliveryAttempt.terminal_at.is_(None),
-                DeliveryAttempt.created_at < cutoff,
-                DeliveryAttempt.payload_json.is_not(None),
-                DeliveryAttempt.payload_json[REDACTION_MARKER].as_string().is_(None),
+                *_mine(outbox, tenant_id),
+                outbox.state.in_(_TERMINAL_DELIVERY_STATES),
+                outbox.terminal_at.is_(None),
+                outbox.created_at < cutoff,
+                outbox.payload_json.is_not(None),
+                outbox.payload_json[REDACTION_MARKER].as_string().is_(None),
                 ~held,
             )
         ).scalar_one()
@@ -1316,20 +1482,23 @@ def purge_expired_delivery_payloads(
     policy: RetentionPolicy,
     now: datetime | None = None,
     actor_admin_id: UUID | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> DeliveryRetentionSweep:
     """Redact one oldest-first batch of terminal outbox payloads."""
+    outbox = deliveries(tenant_id)
 
     moment = now or datetime.now(UTC)
     cutoff = policy.cutoff(moment)
     candidates = list(
         db.execute(
-            sa.select(DeliveryAttempt)
+            sa.select(outbox)
             .where(
-                *_expired_delivery_content(cutoff),
-                DeliveryAttempt.state.in_(_TERMINAL_DELIVERY_STATES),
-                ~_active_delivery_hold_exists(),
+                *_expired_delivery_content(cutoff, tenant_id),
+                outbox.state.in_(_TERMINAL_DELIVERY_STATES),
+                ~_active_delivery_hold_exists(tenant_id),
+                *_unless_held(db, tenant_id),
             )
-            .order_by(DeliveryAttempt.terminal_at, DeliveryAttempt.id)
+            .order_by(outbox.terminal_at, outbox.id)
             .limit(policy.batch_size)
         )
         .scalars()
@@ -1351,7 +1520,7 @@ def purge_expired_delivery_payloads(
         redacted=len(redacted),
         redacted_ids=tuple(redacted),
         refusals=tuple(refusals),
-        refused_by_reason=_delivery_refusal_counts(db, cutoff),
+        refused_by_reason=_delivery_refusal_counts(db, cutoff, tenant_id),
     )
     if redacted or refusals:
         record_operation(
@@ -1359,6 +1528,7 @@ def purge_expired_delivery_payloads(
             action="retention.payloads.redacted",
             entity_type="delivery_attempt",
             actor_admin_id=actor_admin_id,
+            tenant_id=tenant_id,
             details={
                 **sweep.as_dict(),
                 "delivery_ids": [str(identifier) for identifier in redacted],
@@ -1400,35 +1570,47 @@ class ReplayEvidenceSweep:
         }
 
 
-def _has_redaction_marker() -> Any:
+def _unless_held(db: Any, tenant_id: UUID) -> tuple[Any, ...]:
+    """Nothing is picked while a legal hold stands (the platform's own rows
+    have no organisation a hold could be opened for)."""
+    if tenant_id != PLATFORM and removal_held(db, tenant_id):
+        return (sa.false(),)
+    return ()
+
+
+def _has_redaction_marker(tenant_id: UUID) -> Any:
     """SQL predicate for a payload whose content-retention sweep completed."""
+    inbox = receipts(tenant_id)
 
-    return InboxReceipt.payload_json[REDACTION_MARKER].as_string().is_not(None)
+    return inbox.payload_json[REDACTION_MARKER].as_string().is_not(None)
 
 
-def _evidence_refusal_counts(db: Any, cutoff: datetime) -> dict[str, int]:
+def _evidence_refusal_counts(
+    db: Any, cutoff: datetime, tenant_id: UUID
+) -> dict[str, int]:
     """Explain why aged replay evidence remains instead of hiding the backlog."""
+    inbox = receipts(tenant_id)
 
-    expired = InboxReceipt.received_at < cutoff
-    held = _active_hold_exists()
+    expired = inbox.received_at < cutoff
+    held = _active_hold_exists(tenant_id)
 
     def _count(*where: Any) -> int:
         return int(
             db.execute(
                 sa.select(sa.func.count())
-                .select_from(InboxReceipt)
-                .where(expired, *where)
+                .select_from(inbox)
+                .where(expired, *_mine(inbox, tenant_id), *where)
             ).scalar_one()
             or 0
         )
 
     counts = {
         "legal_hold": _count(held),
-        "unresolved": _count(~held, InboxReceipt.state != _RESOLVED_STATE),
+        "unresolved": _count(~held, inbox.state != _RESOLVED_STATE),
         "not_redacted": _count(
             ~held,
-            InboxReceipt.state == _RESOLVED_STATE,
-            ~_has_redaction_marker(),
+            inbox.state == _RESOLVED_STATE,
+            ~_has_redaction_marker(tenant_id),
         ),
     }
     return {reason: count for reason, count in counts.items() if count}
@@ -1440,6 +1622,7 @@ def purge_expired_replay_evidence(
     policy: RetentionPolicy,
     now: datetime | None = None,
     actor_admin_id: UUID | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> ReplayEvidenceSweep:
     """Delete one batch of closed replay evidence after its finite lifetime.
 
@@ -1454,19 +1637,22 @@ def purge_expired_replay_evidence(
     deletion. A released hold is history, so its receipt UUID remains after the
     receipt evidence reaches this limit.
     """
+    inbox = receipts(tenant_id)
 
     moment = now or datetime.now(UTC)
     cutoff = policy.evidence_cutoff(moment)
     candidate_ids = tuple(
         db.execute(
-            sa.select(InboxReceipt.id)
+            sa.select(inbox.id)
             .where(
-                InboxReceipt.received_at < cutoff,
-                InboxReceipt.state == _RESOLVED_STATE,
-                _has_redaction_marker(),
-                ~_active_hold_exists(),
+                *_mine(inbox, tenant_id),
+                inbox.received_at < cutoff,
+                inbox.state == _RESOLVED_STATE,
+                _has_redaction_marker(tenant_id),
+                ~_active_hold_exists(tenant_id),
+                *_unless_held(db, tenant_id),
             )
-            .order_by(InboxReceipt.received_at, InboxReceipt.id)
+            .order_by(inbox.received_at, inbox.id)
             .limit(policy.batch_size)
         )
         .scalars()
@@ -1477,27 +1663,32 @@ def purge_expired_replay_evidence(
     if candidate_ids:
         purged_ids = tuple(
             db.execute(
-                sa.delete(InboxReceipt)
+                sa.delete(inbox)
                 .where(
-                    InboxReceipt.id.in_(candidate_ids),
-                    InboxReceipt.received_at < cutoff,
-                    InboxReceipt.state == _RESOLVED_STATE,
-                    _has_redaction_marker(),
-                    ~_active_hold_exists(),
+                    inbox.id.in_(candidate_ids),
+                    inbox.received_at < cutoff,
+                    inbox.state == _RESOLVED_STATE,
+                    _has_redaction_marker(tenant_id),
+                    ~_active_hold_exists(tenant_id),
                 )
-                .returning(InboxReceipt.id)
+                .returning(inbox.id)
                 .execution_options(synchronize_session="fetch")
             )
             .scalars()
             .all()
         )
 
+    refused = _evidence_refusal_counts(db, cutoff, tenant_id)
+    # Chosen here and kept by the database's own rule, which has its own clock.
+    if len(purged_ids) < len(candidate_ids):
+        refused["not_expired"] = len(candidate_ids) - len(purged_ids)
+
     sweep = ReplayEvidenceSweep(
         cutoff=cutoff,
         batch_size=policy.batch_size,
         purged=len(purged_ids),
         purged_ids=purged_ids,
-        refused_by_reason=_evidence_refusal_counts(db, cutoff),
+        refused_by_reason=refused,
     )
     if purged_ids:
         record_operation(
@@ -1505,6 +1696,7 @@ def purge_expired_replay_evidence(
             action="retention.evidence.purged",
             entity_type="inbox_receipt",
             actor_admin_id=actor_admin_id,
+            tenant_id=tenant_id,
             details={
                 **sweep.as_dict(),
                 "receipt_ids": [str(identifier) for identifier in purged_ids],
@@ -1557,7 +1749,11 @@ class RetentionBacklog:
 
 
 def retention_backlog(
-    db: Any, *, policy: RetentionPolicy, now: datetime | None = None
+    db: Any,
+    *,
+    policy: RetentionPolicy,
+    now: datetime | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> RetentionBacklog:
     """How much content is being kept past its period, and why.
 
@@ -1566,36 +1762,37 @@ def retention_backlog(
     writer over facts the ledger already holds, and it goes stale the instant a
     sweep dies half-way — which is the moment it is read.
     """
+    inbox, holding = receipts(tenant_id), _receipt_holds(tenant_id)
     moment = now or datetime.now(UTC)
     cutoff = policy.cutoff(moment)
-    base = _expired_with_content(cutoff)
+    base = _expired_with_content(cutoff, tenant_id)
 
     expired = int(
         db.execute(
-            sa.select(sa.func.count()).select_from(InboxReceipt).where(*base)
+            sa.select(sa.func.count()).select_from(inbox).where(*base)
         ).scalar_one()
         or 0
     )
     eligible = int(
         db.execute(
             sa.select(sa.func.count())
-            .select_from(InboxReceipt)
+            .select_from(inbox)
             .where(
                 *base,
-                InboxReceipt.state == _RESOLVED_STATE,
-                ~_active_hold_exists(),
+                inbox.state == _RESOLVED_STATE,
+                ~_active_hold_exists(tenant_id),
             )
         ).scalar_one()
         or 0
     )
     oldest = db.execute(
-        sa.select(sa.func.min(InboxReceipt.received_at)).where(*base)
+        sa.select(sa.func.min(inbox.received_at)).where(*base)
     ).scalar_one_or_none()
     holds = int(
         db.execute(
             sa.select(sa.func.count())
-            .select_from(ReceiptLegalHold)
-            .where(ReceiptLegalHold.released_at.is_(None))
+            .select_from(holding)
+            .where(holding.released_at.is_(None), *_mine(holding, tenant_id))
         ).scalar_one()
         or 0
     )
@@ -1607,7 +1804,34 @@ def retention_backlog(
     return RetentionBacklog(
         expired_with_payload=expired,
         eligible_now=eligible,
-        refused_by_reason=_refusal_counts(db, cutoff),
+        refused_by_reason=_refusal_counts(db, cutoff, tenant_id),
         oldest_expired_age_seconds=age,
         active_legal_holds=holds,
     )
+
+
+table_words.say(
+    TenantDeliveryLegalHold,
+    written_by=(
+        "dotmac_integration.retention:place_delivery_legal_hold",
+        "dotmac_integration.retention:release_delivery_legal_hold",
+    ),
+    shown=False,
+    goes=(
+        "with its delivery or the organisation; no program removes a "
+        "delivery or a hold, releasing only marks it"
+    ),
+)
+
+table_words.say(
+    TenantReceiptLegalHold,
+    written_by=(
+        "dotmac_integration.retention:place_legal_hold",
+        "dotmac_integration.retention:release_legal_hold",
+    ),
+    shown=False,
+    goes=(
+        "with the organisation only: releasing marks the hold, and it stays "
+        "also after its receipt is gone"
+    ),
+)

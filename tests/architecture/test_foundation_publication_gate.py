@@ -1393,10 +1393,10 @@ UNCHANGED = {
         "8f94a69f8f44540c12881f020036f32ca3fd328d88ae4d49cfeac43f98af9e1b"
     ),
     ".github/workflows/release-module.yml": (
-        "e875864e06bacb45d78a6987a94a0e1c43aa5669765b5360440ae35ab60792fb"
+        "0118a494a81858d1aca64e35e8d684036aebcda70d69a140c8eda2920dc55d96"
     ),
     ".github/workflows/release-ui.yml": (
-        "d464e395f7a794042adee194dc184c48f642fea6d5149fb37bf91db6fdfc5f27"
+        "65e4bc5b7be463a079bf8b74bd372f90dc3b0a9af605f5663da7ceb251318c8d"
     ),
     ".github/workflows/foundation-candidate.yml": (
         "c0568925e545195ba72ed5bc4671fc7b31c39d9334dc86bfe9a603a2a28598ba"

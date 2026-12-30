@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,6 +22,7 @@ from dotmac_fiber_plant.contracts import (
     ContinuityPath,
     ContinuityQuery,
     FieldObservationSnapshot,
+    PortUse,
     ProposeChange,
     RecordFieldObservation,
     RecordSplice,
@@ -40,6 +42,7 @@ from dotmac_fiber_plant.models import (
     FiberEvent,
     FieldObservation,
     Splice,
+    SplitterPort,
     Strand,
     Structure,
     Termination,
@@ -188,7 +191,12 @@ def register_structure(
 
 
 def register_cable(
-    db: Session, *, tenant_id: UUID, command: RegisterCable
+    db: Session,
+    *,
+    tenant_id: UUID,
+    command: RegisterCable,
+    cable_id: UUID | None = None,
+    route_path: str | None = None,
 ) -> CableSnapshot:
     if (
         command.start_structure_id == command.end_structure_id
@@ -197,8 +205,9 @@ def register_cable(
         raise FiberPlantError(
             "cable needs distinct endpoints and positive strand count"
         )
-    _structure(db, tenant_id, command.start_structure_id)
-    _structure(db, tenant_id, command.end_structure_id)
+    for end in (command.start_structure_id, command.end_structure_id):
+        if _structure(db, tenant_id, end).retired_on is not None:
+            raise FiberPlantConflict("a cable cannot end on a retired point")
     row = Cable(
         tenant_id=tenant_id,
         code=_clean(command.code, "cable code"),
@@ -208,8 +217,11 @@ def register_cable(
         end_structure_id=command.end_structure_id,
         route_ref=command.route_ref,
         asset_ref=command.asset_ref,
+        route_path=route_path,
         created_at=datetime.now(UTC),
     )
+    if cable_id is not None:
+        row.id = cable_id
     from dotmac_kernel.db import conflict_savepoint
 
     try:
@@ -236,6 +248,7 @@ def register_strand(
         cable_id=cable.id,
         ordinal=command.ordinal,
         colour_code=_clean(command.colour_code, "strand colour"),
+        label=f"{cable.code} / {command.ordinal} {command.colour_code.strip()}"[:140],
         state=StrandState.AVAILABLE.value,
         created_at=datetime.now(UTC),
     )
@@ -319,10 +332,62 @@ def record_splice(db: Session, *, tenant_id: UUID, command: RecordSplice) -> UUI
     return row.id
 
 
+def _room_at(
+    db: Session, tenant_id: UUID, structure: Structure, port_ref: str | None
+) -> None:
+    """The point still takes a cable end; on a splitter the end names one of its
+    ports, which holds one end."""
+    ends = (
+        select(func.count())
+        .select_from(Termination)
+        .where(
+            Termination.tenant_id == tenant_id,
+            Termination.structure_id == structure.id,
+        )
+    )
+    if structure.capacity is not None and db.scalar(ends) >= structure.capacity:
+        raise FiberPlantConflict("this point has no room for another cable end")
+    if structure.kind != StructureKind.SPLITTER.value or not port_ref:
+        return
+    # locked, so that no reservation lands between this and the end
+    ports = db.scalars(
+        select(SplitterPort.id)
+        .where(
+            SplitterPort.tenant_id == tenant_id,
+            SplitterPort.structure_id == structure.id,
+            SplitterPort.retired_on.is_(None),
+        )
+        .with_for_update()
+    )
+    if port_ref not in {str(port) for port in ports}:
+        raise FiberPlantError("name one of this splitter's ports")
+    if db.scalar(ends.where(Termination.port_ref == port_ref)):
+        raise FiberPlantConflict("that splitter port already has a cable end")
+    port = db.get(SplitterPort, UUID(port_ref))
+    if port.use == PortUse.RESERVED.value:
+        raise FiberPlantConflict("that splitter port is reserved; release it first")
+    port.use = PortUse.USED.value
+    _event(
+        db,
+        tenant_id,
+        f"splitter_port:{port.id}",
+        "port_used",
+        port.label,
+        {},
+    )
+
+
 def record_termination(
     db: Session, *, tenant_id: UUID, command: RecordTermination
 ) -> UUID:
-    _structure(db, tenant_id, command.structure_id)
+    structure = db.scalar(
+        select(Structure)
+        .where(Structure.tenant_id == tenant_id, Structure.id == command.structure_id)
+        .with_for_update()
+    )
+    if structure is None:
+        raise FiberPlantNotFound("structure not found")
+    _room_at(db, tenant_id, structure, command.port_ref)
     strand = db.scalar(
         select(Strand)
         .where(Strand.tenant_id == tenant_id, Strand.id == command.strand_id)
@@ -561,6 +626,117 @@ def lookup_changes(
     if query.code is not None:
         statement = statement.where(Change.code == query.code)
     return tuple(_change_snapshot(row) for row in db.scalars(statement))
+
+
+def add_splitter_port(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    structure_id: UUID,
+    role: str,
+    number: int,
+    label: str,
+) -> UUID:
+    structure = _structure(db, tenant_id, structure_id)
+    if structure.retired_on is not None:
+        raise FiberPlantConflict("a retired splitter cannot gain ports")
+    if structure.kind != StructureKind.SPLITTER.value:
+        raise FiberPlantError("only a splitter has splitter ports")
+    if role not in ("input", "output") or number <= 0:
+        raise FiberPlantError("a port is input or output, numbered from one")
+    row = SplitterPort(
+        tenant_id=tenant_id,
+        structure_id=structure_id,
+        role=role,
+        number=number,
+        label=_clean(label, "port label"),
+        created_at=datetime.now(UTC),
+    )
+    from dotmac_kernel.transactions import conflict_savepoint
+
+    try:
+        with conflict_savepoint(db):
+            db.add(row)
+            db.flush()
+            _event(
+                db,
+                tenant_id,
+                f"splitter_port:{row.id}",
+                "splitter_port_added",
+                row.label,
+                {"role": role, "number": str(number)},
+            )
+            db.flush()
+    except IntegrityError as exc:
+        raise FiberPlantConflict(
+            "that port is taken, or the splitter has its input already"
+        ) from exc
+    return row.id
+
+
+def set_port_reservation(
+    db: Session, *, tenant_id: UUID, port_id: UUID, holder: str | None
+) -> None:
+    """Reserve a free port for ``holder``, or with none release a reserved one."""
+    port = db.scalar(
+        select(SplitterPort)
+        .where(SplitterPort.tenant_id == tenant_id, SplitterPort.id == port_id)
+        .with_for_update()
+    )
+    if port is None or port.retired_on is not None:
+        raise FiberPlantNotFound("splitter port not found")
+    held, wanted = port.use, PortUse.FREE if holder is None else PortUse.RESERVED
+    if held != (PortUse.RESERVED if holder is None else PortUse.FREE).value:
+        raise FiberPlantConflict("that splitter port is not in a state for that")
+    named = None if holder is None else _clean(holder, "reserved for")[:200]
+    port.use, port.reserved_for = wanted.value, named
+    _event(
+        db,
+        tenant_id,
+        f"splitter_port:{port.id}",
+        "port_released" if named is None else "port_reserved",
+        named or port.label,
+        {"port": str(port.id)},
+    )
+    db.flush()
+
+
+def revise(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    model: type[Structure] | type[Cable] | type[SplitterPort],
+    record_id: UUID,
+    changes: Mapping[str, object],
+) -> None:
+    """Wording only. What is joined to what changes through a plant change."""
+    allowed = {
+        Structure: ("name", "location_ref", "position"),
+        Cable: ("name", "route_ref", "route_path"),
+        SplitterPort: ("label",),
+    }[model]
+    if refused := sorted(set(changes) - set(allowed)):
+        raise FiberPlantError(f"{refused} is not changed here")
+    row = db.scalar(
+        select(model)
+        .where(model.tenant_id == tenant_id, model.id == record_id)
+        .with_for_update()
+    )
+    if row is None:
+        raise FiberPlantNotFound("record not found")
+    for name, value in changes.items():
+        setattr(row, name, _clean(value, name) if isinstance(value, str) else value)
+    db.flush()
+    _event(
+        db,
+        tenant_id,
+        f"{model.__tablename__}:{record_id}",
+        "wording_changed",
+        # a port's history says what it is called now
+        str(changes.get("label") or record_id)[:240],
+        {"fields": ",".join(sorted(changes))},
+    )
+    db.flush()
 
 
 __all__ = [

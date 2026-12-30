@@ -54,6 +54,9 @@ if TYPE_CHECKING:  # avoids a runtime cycle: `features` imports this module
 # tenant reads; `tenant` is a value set for one whole tenant.
 PLATFORM = "platform"
 TENANT = "tenant"
+# One signed-in person inside a tenant. Holds personal choices only: the settings
+# area (`personal`) keeps them apart from every tenant setting.
+PERSON = "person"
 
 # Precedence positions for the built-ins. A declared kind names a `rank`; higher
 # is MORE specific and therefore wins. The gap between them is deliberate —
@@ -61,6 +64,7 @@ TENANT = "tenant"
 # above tenant, needs no renumbering of the kernel's own.
 PLATFORM_RANK = 0
 TENANT_RANK = 100
+PERSON_RANK = 300
 
 
 class ScopeError(Exception):
@@ -125,6 +129,11 @@ class SettingScope:
                 f"{PLATFORM!r} lives inside a tenant, and that is what keeps "
                 "isolation a stored fact rather than an inference"
             )
+        elif self.kind == PERSON and self.scope_id is None:
+            raise ScopeError(
+                "the person scope names the person: pass scope_id, taken from "
+                "the signed-in session and never from a form"
+            )
         elif self.kind == TENANT and self.scope_id is not None:
             raise ScopeError(
                 "the tenant scope applies to the whole tenant and has no "
@@ -139,6 +148,10 @@ class SettingScope:
     def tenant(cls, tenant_id: UUID) -> SettingScope:
         return cls(kind=TENANT, tenant_id=tenant_id)
 
+    @classmethod
+    def person(cls, tenant_id: UUID, person_id: UUID) -> SettingScope:
+        return cls(kind=PERSON, tenant_id=tenant_id, scope_id=person_id)
+
 
 KERNEL_SCOPE_KINDS: tuple[ScopeKindSpec, ...] = (
     ScopeKindSpec(
@@ -150,6 +163,11 @@ KERNEL_SCOPE_KINDS: tuple[ScopeKindSpec, ...] = (
         kind=TENANT,
         rank=TENANT_RANK,
         description="One whole tenant.",
+    ),
+    ScopeKindSpec(
+        kind=PERSON,
+        rank=PERSON_RANK,
+        description="One signed-in person; personal choices only.",
     ),
 )
 
@@ -259,6 +277,8 @@ def active_scope_kinds() -> ScopeKindRegistry:
 __all__ = [
     "KERNEL_SCOPE_KINDS",
     "PLATFORM",
+    "PERSON",
+    "PERSON_RANK",
     "PLATFORM_RANK",
     "TENANT",
     "TENANT_RANK",

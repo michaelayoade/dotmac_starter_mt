@@ -1,0 +1,29 @@
+{# The signed-in person's messages. Context: `messages`, `page_number`, `more`. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+{% from "dotmac_ui/components/form_fields.html" import form_actions %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+
+{% block admin_content %}
+{% call page_frame("My messages") %}
+{% if messages %}
+<form class="dmui-form" method="post" action="{{ surface_url('read_messages') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ form_actions("Mark all as read") }}
+</form>
+{% for message in messages %}
+{% call record_panel(message.subject) %}
+{% if not message.read_at %}{{ status_badge("New", "info") }}{% endif %}
+<p>{{ message.body }}</p>
+<p>{{ message.visible_at | local_datetime }}</p>
+{% endcall %}
+{% endfor %}
+{% if page_number > 1 %}<a href="{{ surface_url('my_messages') }}?page={{ page_number - 1 }}">Newer</a>{% endif %}
+{% if more %}<a href="{{ surface_url('my_messages') }}?page={{ page_number + 1 }}">Older</a>{% endif %}
+{% else %}
+{{ empty_state(title="No messages") }}
+{% endif %}
+{% endcall %}
+{% endblock %}

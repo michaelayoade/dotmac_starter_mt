@@ -67,9 +67,9 @@ def _charge_success(**overrides: object) -> dict[str, object]:
 
 def test_manifest_is_the_versioned_ingress_runtime_contract() -> None:
     assert MANIFEST.connector_key == "paystack"
-    # a3: the outbound slice changed the manifest of the already-tagged a2,
-    # whose exact contract is retained as SETTLEMENT_MANIFEST.
-    assert MANIFEST.version == __version__ == "0.1.0a3"
+    # a4: the connection can be asked about one reference; every published
+    # contract before it is retained exactly.
+    assert MANIFEST.version == __version__ == "0.1.0a4"
     # The observation contract is unchanged by the outbound slice, and it is
     # still mapped to the two modes that OBSERVE. The command capabilities and
     # their DELIVERY mapping are asserted in
@@ -84,9 +84,14 @@ def test_manifest_is_the_versioned_ingress_runtime_contract() -> None:
     # SPI 1.4 is what makes a per-capability mode mapping expressible, and a
     # multi-mode connector without one has conformance calling an ingress
     # factory for a delivery-only contract.
-    assert MANIFEST.spi_range.minimum.minor == 4
+    assert MANIFEST.spi_range.minimum.minor == 8
     assert PLUGIN.modes == frozenset(
-        {ConnectorMode.INGRESS, ConnectorMode.POLL, ConnectorMode.DELIVERY}
+        {
+            ConnectorMode.INGRESS,
+            ConnectorMode.POLL,
+            ConnectorMode.DELIVERY,
+            ConnectorMode.REQUEST,
+        }
     )
     assert tuple(binding.name for binding in MANIFEST.secret_bindings or ()) == (
         WEBHOOK_SIGNING_SECRET,
@@ -416,9 +421,7 @@ def test_an_in_flight_refund_event_is_recorded_only(name):
 @pytest.mark.parametrize(
     "name",
     [
-        "charge.dispute.create",
         "charge.dispute.remind",
-        "charge.dispute.resolve",
     ],
 )
 def test_dispute_ingress_is_deferred_and_stays_record_only(name):
@@ -427,6 +430,27 @@ def test_dispute_ingress_is_deferred_and_stays_record_only(name):
     )
     assert event.disposition is InboundDisposition.RECORD_ONLY
     assert event.payload["reason_code"] == "event_not_in_ingress_slice"
+
+
+def test_an_opened_dispute_is_told_so_a_person_looks():
+    event = _normalize(
+        {
+            "event": "charge.dispute.create",
+            "data": {
+                "id": 9,
+                "status": "awaiting-merchant-feedback",
+                "transaction": {
+                    "reference": "ref-1",
+                    "amount": 150000,
+                    "currency": "NGN",
+                },
+            },
+        }
+    )
+    assert event.payload["observation_kind"] == "dispute"
+    assert event.payload["merchant_reference"] == "ref-1"
+    assert event.payload["amount"] == {"amount": "1500.00", "currency": "NGN"}
+    assert event.payload["provider_dispute_reference"] == "9"
 
 
 def test_a_refund_observation_carries_no_product_vocabulary():

@@ -171,3 +171,15 @@ def test_rows_match_masks_only_the_password_value() -> None:
         group_rows=list(rendered.group_rows),
         password_attribute=CONFIG.password_attribute,
     )
+
+
+def test_a_routed_block_keeps_its_own_metric() -> None:
+    step = {
+        "username": "made-up",
+        "desired_state": "enabled",
+        "attributes": [{"key": "framed_route", "value": "10.9.0.0/29 5"}],
+    }
+    rows = render_projection(step, config=RenderConfig(), cleartext_secret="x")
+    assert [
+        r["value"] for r in rows.reply_rows if r["attribute"] == "Framed-Route"
+    ] == ["10.9.0.0/29 0.0.0.0 5"]

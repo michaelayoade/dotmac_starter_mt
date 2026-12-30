@@ -1,0 +1,80 @@
+{# Figures, sections and levels: drawing only. Every word is a declared id (see dotmac_ui.words); a host may replace any.
+   figure_card(figure, words=none): figure is a dotmac_ui.figures.FigureView (label, value, state, href, period, comparison, retry_href).
+     live: the value alone (a live count needs no comparison); period: value, period and comparison;
+     unavailable: the declared "Unavailable" word and a Retry link, never a zero. A figure with a link is a real link.
+   section_card(heading, heading_id="", link_label="", link_url=""): a titled card around a {% call %} body.
+   layout_grid(variant="small", label=""): equal columns that wrap; "small", "large", "aside" or "form" (two columns aligned at the top, one on a phone).
+   figure_section(section, words=none): a section_card of figure cards; draws nothing when it has no figures.
+   figure_home(sections, words=none): the sections, or one finished empty panel when there are none.
+   figure_levels(levels, words=none): the central home. levels are dotmac_ui.figures.LevelView in the order given, each with
+     its own label and style (strong, normal, compact); a level with nothing to show is not drawn; none at all gives the empty panel.
+     A strong level shows a zero calmly. On a phone short figures sit two to a row. A workspace's own dashboard keeps figure_home. #}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+{% macro layout_grid(variant="small", label="") -%}
+{% set grid_variant = variant if variant in ("small", "large", "aside", "form") else "small" %}
+<div class="dmui-layout-grid dmui-layout-grid--{{ grid_variant }}"{% if label %} role="group" aria-label="{{ label }}"{% endif %}>
+  {% if caller is defined %}{{ caller() }}{% endif %}
+</div>
+{%- endmacro %}
+{% macro section_card(heading="", heading_id="", link_label="", link_url="") -%}
+<section class="dmui-section-card"{% if heading_id %} aria-labelledby="{{ heading_id }}"{% endif %}>
+  <h2 class="dmui-section-card__heading"{% if heading_id %} id="{{ heading_id }}"{% endif %}>
+    {% if link_url %}<a class="dmui-section-card__heading-link" href="{{ link_url }}">{{ heading }}</a>{% else %}{{ heading }}{% endif %}
+  </h2>
+  <div class="dmui-section-card__body">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+  {% if link_label and link_url %}<a class="dmui-section-card__link" href="{{ link_url }}">{{ link_label }}</a>{% endif %}
+</section>
+{%- endmacro %}
+{% macro figure_card(figure, words=none) -%}
+{%- set w = words or {} -%}
+<article class="dmui-figure dmui-figure--{{ figure.state }}{% if figure.state == 'live' and figure.value == '0' %} dmui-figure--zero{% endif %}" data-figure-state="{{ figure.state }}">
+<h3 class="dmui-figure__label">{% if figure.href %}<a class="dmui-figure__link" href="{{ figure.href }}"{% if figure.state != 'unavailable' and figure.value %} aria-label="{{ figure.label }}: {{ figure.value }}"{% endif %}>{{ figure.label }}</a>{% else %}{{ figure.label }}{% endif %}</h3>
+{%- if figure.state == "unavailable" %}
+<p class="dmui-figure__state">{{ w.get('figure.unavailable', 'Unavailable') }}</p>
+{%- if figure.retry_href %}<a class="dmui-figure__retry" href="{{ figure.retry_href }}">{{ w.get('figure.retry', 'Retry') }}</a>{% endif %}
+{%- else %}
+<p class="dmui-figure__value">{{ figure.value }}</p>
+{%- if figure.state == "period" %}
+<p class="dmui-figure__note">{{ figure.period }}</p>
+<p class="dmui-figure__note">{{ figure.comparison }}</p>
+{%- endif %}
+{%- endif %}
+</article>
+{%- endmacro %}
+{% macro figure_section(section, words=none) -%}
+{%- if section.figures %}
+{% call section_card(section.title, link_url=section.href) %}
+{% call layout_grid("small", section.title) %}
+{%- for figure in section.figures %}{{ figure_card(figure, words) }}{% endfor %}
+{% endcall %}
+{% endcall %}
+{%- endif %}
+{%- endmacro %}
+{% macro figure_home(sections, words=none) -%}
+{%- set w = words or {} -%}
+{%- set shown = sections | selectattr("figures") | list -%}
+{%- if shown %}
+<div class="dmui-figure-home" aria-label="{{ w.get('figure.sections', 'Sections') }}">
+{%- for section in shown %}{{ figure_section(section, words) }}{% endfor %}
+</div>
+{%- else %}
+{{ empty_state(title=w.get('figure.empty_title', 'Nothing to show yet'), message=w.get('figure.empty_message', 'Figures appear here as the modules that supply them are installed.')) }}
+{%- endif %}
+{%- endmacro %}
+{% macro figure_levels(levels, words=none) -%}
+{%- set w = words or {} -%}
+{%- set shown = levels | selectattr("figures") | list -%}
+{%- if shown %}
+<div class="dmui-levels" aria-label="{{ w.get('figure.sections', 'Sections') }}">
+{%- for level in shown %}
+<section class="dmui-level dmui-level--{{ level.style if level.style in ('strong', 'normal', 'compact') else 'normal' }}" aria-labelledby="level-{{ level.key }}">
+<h2 class="dmui-level__heading" id="level-{{ level.key }}">{{ level.label }}</h2>
+{%- set shorts = level.figures | rejectattr("state", "equalto", "period") | list %}
+<div class="dmui-level__grid">{% for figure in level.figures %}{% if shorts | length is odd and figure is sameas shorts[-1] %}<div class="dmui-level__fill">{{ figure_card(figure, words) }}</div>{% else %}{{ figure_card(figure, words) }}{% endif %}{% endfor %}</div>
+</section>
+{%- endfor %}
+</div>
+{%- else %}
+{{ empty_state(title=w.get('figure.empty_title', 'Nothing to show yet'), message=w.get('figure.empty_message', 'Figures appear here as the modules that supply them are installed.')) }}
+{%- endif %}
+{%- endmacro %}

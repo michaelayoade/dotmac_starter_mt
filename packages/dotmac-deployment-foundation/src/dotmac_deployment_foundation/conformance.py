@@ -18,7 +18,7 @@ assumed to.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 from .errors import DeploymentFoundationError
@@ -73,12 +73,15 @@ def check_rendered_assets_match(
     return problems
 
 
-def check_no_product_branch(module_paths: Sequence[str | Path]) -> list[str]:
+def check_no_product_branch(
+    module_paths: Sequence[str | Path], product_names: Collection[str]
+) -> list[str]:
     """No shared execution path branches on product or provider identity.
 
     ADR-0024 § 4 applied to infrastructure, and ADR-0070 § 3 restates it: every
-    difference between ERP, Sub, Integrator and Starter is a value in the
-    descriptor, never an `if` in shared code.
+    difference between products is a value in the descriptor, never an `if` in
+    shared code. The caller names its products (`product_names`, every spelling
+    code might compare against); this library knows none.
 
     An AST walk rather than a substring scan, for the reason
     `executable-invariants-use-ast-not-text` records: the Workspace `.dmui-*`
@@ -89,7 +92,9 @@ def check_no_product_branch(module_paths: Sequence[str | Path]) -> list[str]:
     """
     import ast
 
-    known = {"erp", "sub", "integrator", "starter", "dotmac_erp", "dotmac_sub"}
+    known = frozenset(product_names)
+    if not known:
+        return ["no product names were given, so no branch could be found"]
     problems: list[str] = []
     for raw in module_paths:
         path = Path(raw)

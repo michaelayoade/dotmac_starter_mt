@@ -64,16 +64,16 @@ def test_bulk_agrees_with_single_key_resolution(db, tenant_row) -> None:
 
 
 def test_bulk_honours_precedence(db, tenant_row) -> None:
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 90, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 90, tenant_id=None)
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
     assert sr.resolve_many(
-        db, SettingDomain.audit, ["retention_days"], tenant_id=tenant_row.id
-    ) == {"retention_days": 30}
+        db, SettingDomain.audit, ["bulk_row_limit"], tenant_id=tenant_row.id
+    ) == {"bulk_row_limit": 30}
     assert sr.resolve_many(
-        db, SettingDomain.audit, ["retention_days"], tenant_id=None
-    ) == {"retention_days": 90}
+        db, SettingDomain.audit, ["bulk_row_limit"], tenant_id=None
+    ) == {"bulk_row_limit": 90}
 
 
 def test_bulk_with_no_keys_returns_the_whole_domain(db, tenant_row) -> None:
@@ -87,7 +87,7 @@ def test_bulk_with_no_keys_returns_the_whole_domain(db, tenant_row) -> None:
 
 def test_bulk_ignores_an_unregistered_key(db, tenant_row) -> None:
     resolved = sr.resolve_many(
-        db, SettingDomain.audit, ["retention_days", "no-such-key"], tenant_id=None
+        db, SettingDomain.audit, ["bulk_row_limit", "no-such-key"], tenant_id=None
     )
     assert "no-such-key" not in resolved
 
@@ -108,12 +108,12 @@ def _events(db):
 
 def test_a_tenant_write_announces_itself(db, tenant_row, events_on) -> None:
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
     (emitted,) = _events(db)
     assert emitted.tenant_id == tenant_row.id
     assert emitted.payload["domain"] == "audit"
-    assert emitted.payload["key"] == "retention_days"
+    assert emitted.payload["key"] == "bulk_row_limit"
     assert emitted.payload["action"] == "create"
     assert emitted.payload["scope_kind"] == "tenant"
 
@@ -123,7 +123,7 @@ def test_the_event_never_carries_the_value(db, tenant_row, events_on) -> None:
     reader of the value, and no secret travelling through a delivery pipeline
     with its own retention and logging."""
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
     (emitted,) = _events(db)
     assert "value" not in emitted.payload
@@ -133,7 +133,7 @@ def test_the_event_never_carries_the_value(db, tenant_row, events_on) -> None:
 def test_no_events_unless_enabled(db, tenant_row) -> None:
     """An event with no relay running is a row that accumulates forever."""
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
     assert _events(db) == []
 
@@ -151,11 +151,11 @@ def test_a_failed_enqueue_does_not_roll_back_the_write(
     # emit, so patching the resolver's own namespace would miss.
     monkeypatch.setattr("dotmac_kernel.messaging.outbox.enqueue_event", boom)
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
     assert (
         sr.resolve_value(
-            db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+            db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
         )
         == 30
     )
@@ -163,9 +163,9 @@ def test_a_failed_enqueue_does_not_roll_back_the_write(
 
 def test_an_update_is_distinguishable_from_a_create(db, tenant_row, events_on) -> None:
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 60, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 60, tenant_id=tenant_row.id
     )
     assert [e.payload["action"] for e in _events(db)] == ["create", "update"]

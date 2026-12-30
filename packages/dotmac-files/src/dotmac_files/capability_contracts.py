@@ -1,0 +1,28 @@
+"""The connections files asks for: what is sent and what comes back.
+Plain declarations; the application says whose they are. A published schema is
+never edited: a change is a new ``.vN`` id."""
+
+from __future__ import annotations
+
+from typing import Any, Final
+
+
+def _object(required: list[str], **properties: Any) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": required,
+        "properties": properties,
+    }
+
+
+CONTRACTS: Final[dict[str, tuple[str, str, dict[str, Any], dict[str, Any] | None]]] = {
+    "storage.object.v1": (
+        "files",
+        "Keep files in outside storage",
+        _object([]),
+        _object(["read_back"], read_back={"type": "boolean"}),
+    ),
+}
+
+__all__ = ["CONTRACTS"]

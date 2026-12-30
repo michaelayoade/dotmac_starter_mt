@@ -218,6 +218,33 @@ def _source_exports(source: Path) -> tuple[str, ...] | None:
                 resolved.add(comparison.comparators[0].value)
         return resolved
 
+    def defines_module_getattr(statements: list[ast.stmt]) -> bool:
+        """True when these statements define a module `__getattr__`, directly
+        or under `if not TYPE_CHECKING:` (the form that hides it from type
+        checkers)."""
+        for statement in statements:
+            if (
+                isinstance(statement, ast.FunctionDef)
+                and statement.name == "__getattr__"
+            ):
+                return True
+            if (
+                isinstance(statement, ast.If)
+                and isinstance(statement.test, ast.UnaryOp)
+                and isinstance(statement.test.op, ast.Not)
+                and isinstance(statement.test.operand, ast.Name)
+                and statement.test.operand.id == "TYPE_CHECKING"
+                and not statement.orelse
+                and defines_module_getattr(statement.body)
+            ):
+                return True
+        return False
+
+    def statement_bindings(statement: ast.stmt) -> set[str]:
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            return {statement.name}
+        return assigned_names(statement)
+
     for node in tree.body:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             bindings.add(node.name)
@@ -226,6 +253,26 @@ def _source_exports(source: Path) -> tuple[str, ...] | None:
                 and node.name == "__getattr__"
             ):
                 bindings.update(lazy_exports(node))
+        elif (
+            isinstance(node, ast.If)
+            # The condition must be a CALL (the atomic claim), so a test that is
+            # never true at run time -- `TYPE_CHECKING`, `typing.TYPE_CHECKING`,
+            # `False`, a version comparison -- cannot launder names that do not
+            # exist.
+            and isinstance(node.test, ast.Call)
+            and defines_module_getattr(node.orelse)
+        ):
+            # The one accepted conditional shape: `if <claim>: <bind names>
+            # else: <module __getattr__ refusing them>`. The names bound in the
+            # body are real, statically visible exports of the form that has
+            # them; the `else` form serves them through a refusing
+            # `__getattr__`, so a name is never exported without a definition
+            # in the body. A name bound only in the `else`, or an `if` whose
+            # `else` has no `__getattr__`, or whose condition is not a call,
+            # gets no credit (it is not a top-level
+            # binding and this branch is not taken).
+            for statement in node.body:
+                bindings.update(statement_bindings(statement))
         else:
             bindings.update(assigned_names(node))
     declaration: ast.Assign | ast.AnnAssign | None = None

@@ -30,6 +30,7 @@ from dotmac_ipam.models import (
     IpPool,
     IPv4Address,
     IPv6Address,
+    SubscriberAdditionalRoute,
 )
 
 
@@ -216,6 +217,37 @@ def events(
         EventRecord(r.aggregate_ref, r.event_type, dict(r.payload), r.occurred_at)
         for r in rows
     )
+
+
+def routed_prefixes_of(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    subscription_id: UUID,
+    subscriber_id: UUID | None = None,
+) -> tuple[tuple[str, int], ...]:
+    """The extra blocks routed to a service, as (block, metric).
+
+    ``subscriber_id``: only for a subscriber with this one service; blocks
+    recorded against no service are then its, where the service has none."""
+    base = select(
+        SubscriberAdditionalRoute.cidr, SubscriberAdditionalRoute.metric
+    ).where(
+        SubscriberAdditionalRoute.tenant_id == tenant_id,
+        SubscriberAdditionalRoute.is_active.is_(True),
+    )
+    base = base.order_by(SubscriberAdditionalRoute.cidr)
+    rows = db.execute(
+        base.where(SubscriberAdditionalRoute.subscription_id == subscription_id)
+    ).all()
+    if not rows and subscriber_id is not None:
+        rows = db.execute(
+            base.where(
+                SubscriberAdditionalRoute.subscriber_id == subscriber_id,
+                SubscriberAdditionalRoute.subscription_id.is_(None),
+            )
+        ).all()
+    return tuple((str(cidr), int(metric or 1)) for cidr, metric in rows)
 
 
 def audit_consistency(db: Session, *, tenant_id: UUID) -> ConsistencyReport:

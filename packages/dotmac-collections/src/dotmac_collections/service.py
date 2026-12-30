@@ -39,6 +39,7 @@ from dotmac_collections.actions import (
     CollectionActionRequestedV1,
 )
 from dotmac_collections.arrangements import PaymentArrangementDraftV1
+from dotmac_collections.chasing_models import ChasingCase
 from dotmac_collections.contracts import AssessCollectionExposureV1
 from dotmac_collections.grace import GraceGrantV1
 from dotmac_collections.holds import (
@@ -138,6 +139,7 @@ class _PlaneModels:
     hold: Any
     hold_lift: Any
     subject_access: Any
+    arrangement_reversal: Any
 
 
 _TENANT = _PlaneModels(
@@ -161,6 +163,7 @@ _TENANT = _PlaneModels(
     models.CollectionHold,
     models.CollectionHoldLift,
     models.CollectionSubjectAccess,
+    models.PaymentArrangementSettlementReversal,
 )
 _PLATFORM = _PlaneModels(
     models.PlatformCollectionPolicy,
@@ -183,6 +186,7 @@ _PLATFORM = _PlaneModels(
     models.PlatformCollectionHold,
     models.PlatformCollectionHoldLift,
     models.PlatformCollectionSubjectAccess,
+    models.PlatformPaymentArrangementSettlementReversal,
 )
 
 
@@ -1289,6 +1293,33 @@ def _next_access_version(db: Session, scope: Scope) -> int:
     return int(highest or 0) + 1
 
 
+#: How an arrangement's hold names itself.
+ARRANGEMENT_HOLD_PREFIX = "arrangement:"
+
+
+#: Filled once an application binds chasing; its table is not read before.
+_CHASING: list[bool] = []
+
+
+def read_chasing_stops() -> None:
+    _CHASING[:] = [True]
+
+
+def _chasing_stop(db: Session, scope: TenantScope, subject_ref: str) -> bool:
+    """Whether an open chasing case asks for a stop of this account."""
+    return (
+        db.scalar(
+            select(ChasingCase.id).where(
+                ChasingCase.tenant_id == scope.tenant_id,
+                ChasingCase.subject_ref == subject_ref,
+                ChasingCase.closed_on.is_(None),
+                ChasingCase.stopped_at.is_not(None),
+            )
+        )
+        is not None
+    )
+
+
 def _recompute_subject(
     db: Session,
     *,
@@ -1323,8 +1354,17 @@ def _recompute_subject(
         )
         or 0
     ) > 0
-    suppressed = bool(_live_hold_refs(db, scope, subject_ref))
-    state = decide_subject_access(demanded=demanded, suppressed=suppressed)
+    holds = _live_hold_refs(db, scope, subject_ref)
+    chased = (
+        bool(_CHASING)
+        and isinstance(scope, TenantScope)
+        and _chasing_stop(db, scope, subject_ref)
+    )
+    state = decide_subject_access(demanded=demanded or chased, suppressed=bool(holds))
+    # Chasing leaves arranged invoices out one by one, so an arrangement's hold
+    # on the whole account does not lift its stop.
+    if chased and all(ref.startswith(ARRANGEMENT_HOLD_PREFIX) for ref in holds):
+        state = "held"
     row = db.execute(
         _where_scope(
             select(plane.subject_access)
@@ -1392,6 +1432,42 @@ def _access_event_payload(
         "policy_version": SUBJECT_ACCESS_POLICY_VERSION,
         "reason_code": reason_code,
     }
+
+
+def standing_stop(
+    db: Session, scope: Scope, subject_ref: str, *, keep: bool = False
+) -> int | None:
+    """The version of the subject's stop as last said; ``None``: it is not held.
+    ``keep``: it can't be lifted before this save ends, so a release finds what
+    is written on the strength of it."""
+    plane = _models(scope)
+    query = _where_scope(
+        select(plane.subject_access).where(
+            plane.subject_access.subject_ref == subject_ref
+        ),
+        scope,
+        plane.subject_access,
+    )
+    if keep:
+        query = query.with_for_update(read=True)
+    row = db.scalar(query)
+    return None if row is None or row.state != "held" else row.version
+
+
+def ended_stop(db: Session, scope: Scope, subject_ref: str) -> int | None:
+    """The version of the saying that the subject is not held; ``None``: it is
+    held, or nothing was ever said."""
+    plane = _models(scope)
+    row = db.scalar(
+        _where_scope(
+            select(plane.subject_access).where(
+                plane.subject_access.subject_ref == subject_ref
+            ),
+            scope,
+            plane.subject_access,
+        )
+    )
+    return None if row is None or row.state == "held" else row.version
 
 
 def republish_subject_state(
@@ -3505,22 +3581,9 @@ class PaymentArrangementService:
                 plane.arrangement_installment,
             )
         )
-        total_settled = db.scalar(
-            _where_scope(
-                select(
-                    func.coalesce(
-                        func.sum(plane.arrangement_settlement.settled_amount), 0
-                    )
-                ).where(
-                    plane.arrangement_settlement.arrangement_id
-                    == receipt.arrangement_id
-                ),
-                receipt.scope,
-                plane.arrangement_settlement,
-            )
-        )
+        total_settled = _settled(db, receipt.scope, receipt.arrangement_id)
         due = Decimal(total_due or 0)
-        settled = Decimal(total_settled or 0) + receipt.settled_amount.amount
+        settled = total_settled + receipt.settled_amount.amount
         if settled > due:
             raise CollectionsConflict(
                 "arrangement_overpayment",
@@ -3547,6 +3610,192 @@ class PaymentArrangementService:
             row.lifecycle = "completed"
         db.flush()
         return ArrangementWriteResult(row.id, row.lifecycle, False)
+
+    @staticmethod
+    def reverse_settlement(
+        db: Session,
+        *,
+        scope: Scope,
+        arrangement_id: UUID,
+        source_owner: str,
+        settlement_ref: str,
+        evidence_ref: str,
+        reversed_at: datetime,
+    ) -> ArrangementWriteResult:
+        """The money of a receipt was taken back: it no longer counts, and a
+        schedule it had completed is open again. Once; a repeat changes nothing."""
+        require_text("evidence_ref", evidence_ref)
+        require_aware("reversed_at", reversed_at)
+        plane = _models(scope)
+        _serialize_identity(db, scope, "arrangement", arrangement_id)
+        row = _arrangement(db, scope, arrangement_id, lock=True)
+        receipt = db.execute(
+            _where_scope(
+                select(plane.arrangement_settlement).where(
+                    plane.arrangement_settlement.arrangement_id == arrangement_id,
+                    plane.arrangement_settlement.source_owner == source_owner,
+                    plane.arrangement_settlement.settlement_ref == settlement_ref,
+                ),
+                scope,
+                plane.arrangement_settlement,
+            )
+        ).scalar_one_or_none()
+        if receipt is None:
+            raise CollectionsNotFound(
+                "arrangement_settlement_not_found",
+                "No settlement of that identity is on this arrangement.",
+            )
+        done = db.execute(
+            _where_scope(
+                select(plane.arrangement_reversal.id).where(
+                    plane.arrangement_reversal.receipt_id == receipt.id
+                ),
+                scope,
+                plane.arrangement_reversal,
+            )
+        ).scalar_one_or_none()
+        if done is not None:
+            return ArrangementWriteResult(row.id, row.lifecycle, True)
+        db.add(
+            plane.arrangement_reversal(
+                **_values(
+                    scope,
+                    {
+                        "id": uuid4(),
+                        "receipt_id": receipt.id,
+                        "evidence_ref": evidence_ref,
+                        "reversed_at": reversed_at,
+                    },
+                )
+            )
+        )
+        if row.lifecycle == "completed":
+            row.lifecycle = "accepted"
+        db.flush()
+        return ArrangementWriteResult(row.id, row.lifecycle, False)
+
+
+def _settled(db: Session, scope: Scope, arrangement_id: UUID) -> Decimal:
+    """What the receipts that stand come to: money taken back does not count."""
+    plane = _models(scope)
+    reversed_ids = _where_scope(
+        select(plane.arrangement_reversal.receipt_id),
+        scope,
+        plane.arrangement_reversal,
+    )
+    total = db.scalar(
+        _where_scope(
+            select(
+                func.coalesce(func.sum(plane.arrangement_settlement.settled_amount), 0)
+            ).where(
+                plane.arrangement_settlement.arrangement_id == arrangement_id,
+                plane.arrangement_settlement.id.not_in(reversed_ids),
+            ),
+            scope,
+            plane.arrangement_settlement,
+        )
+    )
+    return Decimal(total or 0)
+
+
+@dataclass(frozen=True, slots=True)
+class ArrangementStandingV1:
+    """What an agreed arrangement has been paid, and on which debts."""
+
+    arrangement_id: UUID
+    subject_ref: str
+    lifecycle: str
+    accepted_at: datetime
+    currency: str
+    remaining: Decimal
+    exposures: tuple[tuple[str, str], ...]  # (source owner, exposure ref)
+    #: (source owner, settlement ref) of the receipts that still count, and
+    #: of every receipt ever recorded.
+    standing: frozenset[tuple[str, str]]
+    recorded: frozenset[tuple[str, str]]
+    #: The agreed parts, oldest first: (when due, amount).
+    parts: tuple[tuple[datetime, Decimal], ...] = ()
+
+
+def arrangement_subjects(db: Session, *, scope: Scope) -> tuple[str, ...]:
+    """Whose arrangements a payment or a payment taken back can still change."""
+    model = _models(scope).arrangement
+    statement = _where_scope(
+        select(model.subject_ref)
+        .where(model.lifecycle.in_(("accepted", "completed")))
+        .distinct(),
+        scope,
+        model,
+    )
+    return tuple(db.scalars(statement))
+
+
+def arrangements_of(
+    db: Session, *, scope: Scope, subject_ref: str
+) -> tuple[ArrangementStandingV1, ...]:
+    """A subject's accepted and completed arrangements, oldest first, locked."""
+    plane = _models(scope)
+    model = plane.arrangement
+    rows = db.execute(
+        _where_scope(
+            select(model)
+            .where(
+                model.subject_ref == subject_ref,
+                model.lifecycle.in_(("accepted", "completed")),
+            )
+            .order_by(model.accepted_at, model.id)
+            .with_for_update(),
+            scope,
+            model,
+        )
+    ).scalars()
+    found = []
+    for row in rows:
+
+        def of(table: Any) -> Any:
+            return db.scalars(
+                _where_scope(
+                    select(table).where(table.arrangement_id == row.id), scope, table
+                )
+            ).all()
+
+        receipts = of(plane.arrangement_settlement)
+        undone = set(
+            db.scalars(
+                _where_scope(
+                    select(plane.arrangement_reversal.receipt_id),
+                    scope,
+                    plane.arrangement_reversal,
+                )
+            )
+        )
+        parts = sorted(
+            (i.ordinal, _stored_utc(i.due_at), i.amount)
+            for i in of(plane.arrangement_installment)
+        )
+        due = sum((amount for _, _, amount in parts), Decimal(0))
+        found.append(
+            ArrangementStandingV1(
+                row.id,
+                row.subject_ref,
+                row.lifecycle,
+                _stored_utc(row.accepted_at),
+                row.currency,
+                due - _settled(db, scope, row.id),
+                tuple(
+                    (e.source_owner, e.exposure_ref)
+                    for e in of(plane.arrangement_exposure)
+                ),
+                frozenset(
+                    (r.source_owner, r.settlement_ref)
+                    for r in receipts
+                    if r.id not in undone
+                ),
+                frozenset((r.source_owner, r.settlement_ref) for r in receipts),
+                tuple((due_at, amount) for _, due_at, amount in parts),
+            )
+        )
+    return tuple(found)
 
 
 class CollectionGraceService:

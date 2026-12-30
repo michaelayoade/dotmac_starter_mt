@@ -1,0 +1,38 @@
+{# Which sign-in connections staff may use, and who would be left before one goes off. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, form_actions %}
+{% block admin_content %}
+{% call page_frame("Outside sign-in", back_href=surface_url('list'), back_label="Back to users") %}
+{% if not connections %}<p>No sign-in connection is on.</p>{% endif %}
+{% for c in connections %}
+<h2>{{ c.name }}</h2>
+{% if not c.on and not may_switch %}
+<p>Off. A super administrator switches it on.</p>
+{% elif not c.on %}
+<form method="post" action="{{ surface_url('outside_on') }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="connection" value="{{ c.code }}">
+  {{ text_field("claim_name", "Only accounts whose claim (empty: any account)") }}
+  {{ text_field("claim_value", "has the value") }}
+  {{ text_field("code", "Your authenticator code", required=true, autocomplete="one-time-code") }}
+  {{ form_actions("Staff may sign in here") }}
+</form>
+{% else %}
+<p>Signed in through another: {{ c.ready.through_new | join(", ") or "nobody" }}</p>
+<p>Signed in with a password only: {{ c.ready.by_password | join(", ") or "nobody" }}</p>
+<p>Neither (send them a password link): {{ c.ready.neither | join(", ") or "nobody" }}</p>
+{% if may_stop %}
+<form method="post" action="{{ surface_url('outside_off') }}">
+  {{ csrf_field(csrf_token) }}<input type="hidden" name="connection" value="{{ c.code }}">
+  {{ text_field("password", "Your password", kind="password", required=true, autocomplete="current-password") }}
+  {{ text_field("code", "Your authenticator code", required=true, autocomplete="one-time-code") }}
+  {{ text_field("reason", "Why", required=true) }}
+  {{ form_actions("Stop signing in here") }}
+</form>
+{% else %}
+<p>A super administrator who signed in with a password can stop this.</p>
+{% endif %}
+{% endif %}
+{% endfor %}
+{% endcall %}
+{% endblock %}

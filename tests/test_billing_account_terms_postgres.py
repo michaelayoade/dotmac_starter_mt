@@ -20,6 +20,8 @@ from dotmac_billing import (
     RecordAccountTermsV1,
     RecordDefaultTermsV1,
     get_effective_account_terms,
+)
+from dotmac_billing.account_terms import (
     record_account_terms,
     record_default_terms,
 )

@@ -181,6 +181,15 @@ def _build_requirements() -> tuple[ContrastRequirement, ...]:
         "inverted text on the neutral filled surface (toasts, tooltips)",
     )
 
+    for sidebar_text in ("text-sidebar", "text-sidebar-muted"):
+        for sidebar_surface in ("surface-sidebar", "surface-sidebar-active"):
+            require(
+                sidebar_text,
+                sidebar_surface,
+                TEXT_CONTRAST_MINIMUM,
+                "navigation text on the dark sidebar (SC 1.4.3)",
+            )
+
     # Filled actions: the label must survive both resting and hover fills. The
     # hover pair is the one that silently breaks, because it is only visible
     # under the pointer.

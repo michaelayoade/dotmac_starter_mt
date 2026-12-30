@@ -42,6 +42,7 @@ TABLES = (
     "inbox_transfer_requests",
     "inbox_escalation_requests",
     "inbox_offline_dispositions",
+    "inbox_queue_members",
 )
 NOW = datetime(2026, 8, 22, 12, 0, tzinfo=UTC)
 
@@ -74,8 +75,9 @@ def migrated() -> Iterator[tuple[str, str]]:
     setup.dispose()
     admin = _url(superuser, name, "app_admin")
     try:
-        from alembic import command
         from alembic.config import Config
+
+        from alembic import command
 
         cfg = Config(str(ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(ROOT / "alembic"))

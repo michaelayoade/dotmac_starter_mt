@@ -66,6 +66,16 @@ def check_delivery_transition(current: DeliveryState, desired: DeliveryState) ->
         )
 
 
+def delivery_moves() -> dict[str, tuple[str, ...]]:
+    """The table above, as the record kinds of a delivery and its attempts
+    declare it, so the kernel judges every write of their state."""
+    return {
+        held.value: tuple(sorted(state.value for state in after))
+        for held, after in _DELIVERY_TRANSITIONS.items()
+        if after
+    }
+
+
 def derive_publication_state(states: Iterable[DeliveryState]) -> PublicationState:
     values = tuple(states)
     if not values:

@@ -62,10 +62,16 @@ def test_effective_rule_creates_a_pre_tax_obligation(db: Session) -> None:
     obligation = rate_usage(
         db,
         scope=scope,
-        command=RateUsage("usage:1", "service:1", rule.id, Decimal("2"), NOW, NOW),
+        command=RateUsage("usage:1", str(TENANT_A), rule.id, Decimal("2"), NOW, NOW),
     )
     assert obligation.net_amount == Decimal("25.00")
     assert obligation.currency == "NGN"
+    with pytest.raises(Conflict, match="can be charged"):
+        rate_usage(
+            db,
+            scope=scope,
+            command=RateUsage("usage:3", "service:1", rule.id, Decimal("1"), NOW, NOW),
+        )
 
 
 def test_expired_rule_duplicate_usage_and_cross_tenant_rule_are_refused(

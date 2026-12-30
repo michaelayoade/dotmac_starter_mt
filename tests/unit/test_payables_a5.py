@@ -224,8 +224,9 @@ def test_reversal_refusals(db: Session) -> None:
     with pytest.raises(InvalidTransition, match="recorded supplier payment"):
         _reverse(db, payment, key="rev:2")  # APPROVED
     _record(db, payment)
-    with pytest.raises(InvalidTransition, match="payment_not_in_ledger"):
+    with pytest.raises(InvalidTransition) as caught:
         _reverse(db, payment, key="rev:3")  # no accounting receipt yet
+    assert caught.value.code == "payment_not_in_ledger"
     with pytest.raises(PayablesError, match="reversal reason is required"):
         _reverse(db, payment, key="rev:4", why=" ")
 

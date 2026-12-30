@@ -21,6 +21,10 @@ vocabulary and are never rendered here; see the contract module in Sub.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -234,8 +238,12 @@ def render_projection(
         # the incumbent's wipe-hazard guard, preserved.
         primary_host = f"{ipv4}/32" if ipv4 else None
         seen: set[str] = set()
-        for route in grouped.get("framed_route", []):
-            route = route.strip()
+        for said in grouped.get("framed_route", []):
+            # "<block>" or "<block> <metric>"
+            route, _, metric = said.strip().partition(" ")
+            metric = metric.strip() or "1"
+            if not metric.isdigit():
+                raise RenderRefused("a routed block's metric is a number")
             if not route or route == primary_host or route in seen:
                 continue
             seen.add(route)
@@ -244,7 +252,7 @@ def render_projection(
                     "username": username,
                     "attribute": "Framed-Route",
                     "op": "+=",
-                    "value": f"{route} 0.0.0.0 1",
+                    "value": f"{route} 0.0.0.0 {metric}",
                 }
             )
 
@@ -329,6 +337,146 @@ def rows_match(
         and normalized(group_rows, ("username", "groupname", "priority"))
         == normalized(rendered.group_rows, ("username", "groupname", "priority"))
     )
+
+
+#: (radcheck, radreply, radusergroup) rows of one username.
+Held = tuple[
+    Sequence[Mapping[str, object]],
+    Sequence[Mapping[str, object]],
+    Sequence[Mapping[str, object]],
+]
+_COLUMNS: Final = (
+    ("username", "attribute", "op", "value"),
+    ("username", "attribute", "op", "value"),
+    ("username", "groupname", "priority"),
+)
+OWNER: Final = "starter"
+_RATE_ATTRIBUTE: Final = "Mikrotik-Rate-Limit"
+_UNIT: Final = {"": 1, "k": 1_000, "m": 1_000_000, "g": 1_000_000_000}
+
+
+class Refused(Exception):
+    """Nothing is written; ``code`` says why."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class Mark:
+    """One login's row in the owner table on the sign-in server itself."""
+
+    owner: str
+    login_id: str
+    row_mac: str
+
+
+@dataclass(frozen=True, slots=True)
+class Claim:
+    """What a write is allowed by."""
+
+    login_id: str
+    #: Keys the marks. Held by the connection, never on the sign-in server.
+    key: str
+    #: The connection writing, in the mark: another one's rows are not ours.
+    connection: str
+    password_attribute: str = "Cleartext-Password"
+    new_password: bool = False
+    #: A person's act: adopt rows that already are as wished, writing none.
+    take_over: bool = False
+    #: Only Starter writes this server: a name nobody holds may be taken.
+    unmarked_free: bool = False
+    #: Keep the password the server holds instead of writing one.
+    keep_password: bool = False
+
+
+def _canonical(held: Held, *, rates: bool = False) -> bytes:
+    def said(row: Mapping[str, object], column: str) -> str:
+        value = str(row.get(column, ""))
+        if rates and column == "value" and row.get("attribute") == _RATE_ATTRIBUTE:
+            # "10M" and "10000k" are one speed
+            return re.sub(
+                r"(\d+)([kKmMgG])",
+                lambda m: str(int(m[1]) * _UNIT[m[2].lower()]),
+                value,
+            )
+        return value
+
+    return json.dumps(
+        [
+            sorted([said(row, c) for c in columns] for row in rows)
+            for rows, columns in zip(held, _COLUMNS, strict=True)
+        ]
+    ).encode()
+
+
+def row_mac(key: str, connection: str, held: Held) -> str:
+    """What a connection knows the rows it wrote for a login by, no rows too."""
+    said = connection.encode() + b"\x00" + _canonical(held)
+    return hmac.new(key.encode(), said, hashlib.sha256).hexdigest()
+
+
+def _password(held: Held, attribute: str) -> list[str]:
+    return [
+        str(row.get("value", "")) for row in held[0] if row["attribute"] == attribute
+    ]
+
+
+def rows_of(rendered: RenderedProjection) -> Held:
+    return rendered.check_rows, rendered.reply_rows, rendered.group_rows
+
+
+def decide(
+    held: Mapping[str, Held],
+    marks: Mapping[str, Mark | None],
+    rendered: RenderedProjection,
+    username: str,
+    claim: Claim,
+) -> bool:
+    """Whether the rows of these usernames are to be replaced; ``False`` when
+    the server is left as it is. No mark means another program's login."""
+    wanted = rows_of(rendered)
+    mine = marks.get(username)
+    if (
+        claim.take_over
+        and mine is not None
+        and mine.owner == OWNER
+        and mine.login_id == claim.login_id
+        and hmac.compare_digest(
+            mine.row_mac, row_mac(claim.key, claim.connection, held[username])
+        )
+    ):
+        return False
+    for name, rows in held.items():
+        mark = marks.get(name)
+        if mark is None:
+            if any(rows) and not (claim.take_over and name == username):
+                raise Refused("not_ours")
+        elif mark.owner != OWNER:
+            raise Refused("not_ours")
+        elif mark.login_id != claim.login_id:
+            raise Refused("another_login")
+    new = _password(wanted, claim.password_attribute)
+    for rows in held.values():
+        old = _password(rows, claim.password_attribute)
+        if old and new and not claim.new_password:
+            if not hmac.compare_digest(old[0].encode(), new[0].encode()):
+                raise Refused("password_differs")
+    if claim.take_over:
+        if _canonical(held[username], rates=True) != _canonical(wanted, rates=True):
+            raise Refused("differs")
+        return False
+    for name, rows in held.items():
+        mark = marks.get(name)
+        if mark is not None and not hmac.compare_digest(
+            mark.row_mac, row_mac(claim.key, claim.connection, rows)
+        ):
+            raise Refused("changed_by_others")
+    if marks.get(username) is None and not claim.unmarked_free:
+        if not any(marks.get(name) for name in held):
+            raise Refused("not_marked")
+    return len(held) > 1 or _canonical(held[username]) != _canonical(wanted)
 
 
 __all__ = [

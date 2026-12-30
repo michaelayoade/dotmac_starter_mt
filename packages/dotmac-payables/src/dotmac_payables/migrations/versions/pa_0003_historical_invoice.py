@@ -97,8 +97,7 @@ def downgrade() -> None:
     # Permanent recognition evidence cannot be discarded by a schema rollback.
     # Once populated, recovery requires a forward correction.
     op.execute(
-        "LOCK TABLE mod_payables.historical_invoice_receipts "
-        "IN ACCESS EXCLUSIVE MODE"
+        "LOCK TABLE mod_payables.historical_invoice_receipts IN ACCESS EXCLUSIVE MODE"
     )
     if op.get_bind().scalar(
         sa.text(

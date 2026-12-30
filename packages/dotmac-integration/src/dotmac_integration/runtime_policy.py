@@ -43,6 +43,9 @@ class ConnectorRuntimePolicy:
     #: traffic" and pre-1.7 manifests — in policy both read as deny-all;
     #: the manifest digest distinguishes them where that matters.
     fleet_port_ranges: tuple[FleetPortRange, ...] = ()
+    #: It also reaches the address typed on each connection, which no list of
+    #: hosts can name.
+    typed_address: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +56,8 @@ class RuntimePolicy:
 
     @property
     def egress_hosts(self) -> tuple[str, ...]:
-        """The exact, deterministic union a deployment may allow."""
+        """The exact, deterministic union a deployment may allow. A connector
+        with ``typed_address`` needs the typed addresses on top of these."""
 
         return tuple(
             sorted(
@@ -135,13 +139,10 @@ def derive_runtime_policy(registry: ConnectorRegistry) -> RuntimePolicy:
                     sorted(secret_bindings, key=lambda item: item.name)
                 ),
                 egress_hosts=tuple(sorted(egress.hosts)),
+                typed_address=egress.typed_address,
                 fleet_port_ranges=tuple(
                     sorted(
-                        (
-                            manifest.fleet_targets.port_ranges
-                            if manifest.fleet_targets
-                            else ()
-                        ),
+                        manifest.fleet_port_ranges,
                         key=lambda item: (item.protocol, item.first_port),
                     )
                 ),

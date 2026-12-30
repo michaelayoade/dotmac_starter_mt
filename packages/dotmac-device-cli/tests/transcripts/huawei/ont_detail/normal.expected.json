@@ -1,0 +1,21 @@
+{
+  "result": {
+    "status": "ok",
+    "value": {
+      "kind": "OntDetail",
+      "ref": "0/2/1 0",
+      "serial": "4857544300000001",
+      "control_flag": "active",
+      "run_state": "online",
+      "config_state": "normal",
+      "match_state": "match",
+      "description": "CUSTOMER_01_zone_Zone_1_authd_20240101",
+      "last_down_cause": null,
+      "distance_m": 1250
+    }
+  },
+  "sent": [
+    "{command}\n"
+  ],
+  "final_state": "privileged"
+}

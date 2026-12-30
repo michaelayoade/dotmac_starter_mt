@@ -1,0 +1,22 @@
+schema_version = 1
+package = "dotmac-connector-sentry"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+
+owner = "Carry error reports to a monitoring service."
+contract = "monitoring.errors.v1 and the kernel error sender. Own no report content or policy."
+
+source_repositories = ["dotmac_starter_mt"]
+source_revisions = ["dotmac_starter_mt:798ba2ee1"]
+source_paths = ["dotmac_starter_mt:packages/dotmac-kernel/src/dotmac_kernel/monitoring/errors.py"]
+preserved_tests = ["dotmac_starter_mt:tests/unit/test_kernel_monitoring_m4.py"]
+
+contract_consumers = []
+candidate_consumers = ["dotmac_erp", "dotmac_sub"]
+inventory_evidence = ["docs/adr/0024-apps-compose-by-synchronizing-data.md"]
+
+first_cutover = "None yet."
+shadow_and_drift = "None: nothing runs through it yet."
+local_copy_retirement = "Delete the app's own client when it uses the connection."
+next_action = "Add the package to the workspace, then run its tests."

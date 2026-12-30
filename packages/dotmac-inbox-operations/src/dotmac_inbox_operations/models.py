@@ -7,8 +7,11 @@ from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import holds, ignored, moves, says
 from sqlalchemy import (
     Boolean,
     DateTime,
@@ -21,11 +24,12 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from dotmac_inbox_operations.contracts import (
     AssignmentStatus,
     DispositionStatus,
+    MemberKind,
     OfflineDisposition,
     PresenceSource,
     PresenceState,
@@ -51,6 +55,62 @@ class InboxQueue(Base, TimestampMixin):
     code: Mapped[str] = mapped_column(String(80), nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     active: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
+    #: Asked before one of this team's conversations is closed; all off at start.
+    closing_outcomes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    closing_tag: Mapped[bool] = mapped_column(
+        Boolean(), nullable=False, default=False, server_default=sa.false()
+    )
+    closing_record: Mapped[bool] = mapped_column(
+        Boolean(), nullable=False, default=False, server_default=sa.false()
+    )
+
+    #: Loaded and handled by the program, so the history sees them go.
+    routing_rules: Mapped[list[InboxRoutingRule]] = relationship(
+        cascade="all, delete-orphan"
+    )
+    members: Mapped[list[InboxQueueMember]] = relationship(cascade="all, delete-orphan")
+
+
+class InboxQueueMember(Base, TimestampMixin):
+    """Who may claim from a queue: a person, a role or a department. A queue
+    with none is open to everybody who has the right."""
+
+    __tablename__ = "inbox_queue_members"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_inbox_queue_members_tenant_id_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "queue_id",
+            "member_kind",
+            "member_id",
+            name="uq_inbox_queue_members_tenant_queue_member",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "queue_id"],
+            [f"{SCHEMA}.inbox_queues.tenant_id", f"{SCHEMA}.inbox_queues.id"],
+            ondelete="CASCADE",
+            name="fk_inbox_queue_members_tenant_queue",
+        ),
+        schema_table_args(SCHEMA),
+    )
+    id: Mapped[UUID] = uuid_pk()
+    tenant_id: Mapped[UUID] = mapped_column(
+        Uuid(), ForeignKey(Tenant.__table__.c.id, ondelete="CASCADE"), nullable=False
+    )
+    queue_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    member_kind: Mapped[MemberKind] = mapped_column(
+        sa.Enum(
+            MemberKind,
+            name="inbox_member_kind",
+            native_enum=False,
+            values_callable=lambda cls: [member.value for member in cls],
+            create_constraint=True,
+        ),
+        nullable=False,
+    )
+    #: A party, a role or a department, by ``member_kind``.
+    member_id: Mapped[UUID] = mapped_column(Uuid(), nullable=False)
+    member_name: Mapped[str] = mapped_column(String(160), nullable=False)
 
 
 class InboxRoutingRule(Base, TimestampMixin):
@@ -206,6 +266,21 @@ class InboxWorkflowEvent(Base, TimestampMixin):
     actor_reference: Mapped[str | None] = mapped_column(String(160), nullable=True)
 
 
+# Evidence of assigning and releasing; no page shows it.
+table_words.say(
+    InboxWorkflowEvent,
+    written_by=(
+        "dotmac_inbox_operations.service:insert_assignment",
+        "dotmac_inbox_operations.service:release_conversation",
+        "dotmac_inbox_operations.sessions:end_agent_session",
+        "dotmac_inbox_operations.transfers:_move_ownership",
+        "dotmac_inbox_operations.transfers:requeue_conversation",
+        "dotmac_inbox_operations.transfers:escalate_conversation",
+    ),
+    shown=False,
+)
+
+
 class InboxQueueEntry(Base, TimestampMixin):
     """Durable FIFO admission evidence for one conversation in one queue.
 
@@ -275,6 +350,21 @@ class InboxQueueEntry(Base, TimestampMixin):
     )
 
 
+# The inbox list shows the waiting team and the place in line.
+table_words.say(
+    InboxQueueEntry,
+    read=("inbox.read",),
+    written_by=(
+        "dotmac_inbox_operations.service:admit_to_queue",
+        "dotmac_inbox_operations.service:cancel_queue_entry",
+        "dotmac_inbox_operations.service:_promote_optional",
+        "dotmac_inbox_operations.transfers:claim_conversation",
+        "dotmac_inbox_operations.history:import_queue_entry",
+    ),
+    sees=table_words.STAFF,
+)
+
+
 class InboxRoundRobinCursor(Base, TimestampMixin):
     """Durable per-queue rotation state.
 
@@ -308,6 +398,17 @@ class InboxRoundRobinCursor(Base, TimestampMixin):
         String(160), nullable=True
     )
     rotation_count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+# Whose turn is next.
+table_words.say(
+    InboxRoundRobinCursor,
+    written_by=(
+        "dotmac_inbox_operations.service:_promote_optional",
+        "dotmac_inbox_operations.history:import_round_robin_rotation",
+    ),
+    shown=False,
+)
 
 
 class InboxRoutingDecision(Base, TimestampMixin):
@@ -366,6 +467,14 @@ class InboxRoutingDecision(Base, TimestampMixin):
     decided_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+
+# Which rule admitted it; routing reads it so as not to route twice.
+table_words.say(
+    InboxRoutingDecision,
+    written_by=("dotmac_inbox_operations.service:route_conversation",),
+    shown=False,
+)
 
 
 def _enum(python_type: type, name: str) -> sa.Enum:
@@ -687,6 +796,7 @@ TENANT_TABLES = (
     "inbox_transfer_requests",
     "inbox_escalation_requests",
     "inbox_offline_dispositions",
+    "inbox_queue_members",
 )
 _TABLES: dict[str, sa.Table] = {
     model.__tablename__: cast(sa.Table, model.__table__)
@@ -703,6 +813,7 @@ _TABLES: dict[str, sa.Table] = {
         InboxTransferRequest,
         InboxEscalationRequest,
         InboxOfflineDisposition,
+        InboxQueueMember,
     )
 }
 
@@ -710,6 +821,19 @@ _TABLES: dict[str, sa.Table] = {
 def metadata_table(name: str) -> sa.Table:
     return _TABLES[name]
 
+
+# Ids that are no key in the database, and what each one is.
+for _model, _named, _said in (
+    (
+        InboxEscalationRequest,
+        "assignment_id",
+        reference(
+            "Assignment",
+            why="The holding of the conversation the request was made on.",
+        ),
+    ),
+):
+    _model.__table__.c[_named].info.update(_said.column.info)
 
 __all__ = [
     "SCHEMA",
@@ -728,3 +852,38 @@ __all__ = [
     "InboxWorkflowEvent",
     "metadata_table",
 ]
+
+# who these name when two are put together or one is retired (party_held)
+_HELD = "status = 'ASSIGNED'"
+says(
+    ConversationAssignment.agent_reference,
+    moves("conversation they handle", _HELD, in_merge=_HELD),
+)
+_WAITING = "status = 'REQUESTED'"
+for _column in (
+    InboxTransferRequest.from_agent_reference,
+    InboxTransferRequest.to_agent_reference,
+):
+    says(_column, moves("conversation handover waiting", _WAITING, in_merge=_WAITING))
+says(
+    InboxOfflineDisposition.agent_reference,
+    holds("offline follow-up waiting", "status = 'PENDING'"),
+)
+says(
+    InboxQueueMember.member_id,
+    moves(
+        "place in a queue",
+        "false",
+        in_merge="member_kind = 'person'",
+        keeps_one=True,
+    ),
+)
+says(
+    InboxAgentPresence.agent_reference,
+    ignored("at the desk or not; a switched-off person is given no work"),
+)
+says(InboxPresenceEvent.agent_reference, ignored("history, kept as it was"))
+says(
+    InboxRoundRobinCursor.last_assigned_agent_reference,
+    ignored("where the rotation stands"),
+)

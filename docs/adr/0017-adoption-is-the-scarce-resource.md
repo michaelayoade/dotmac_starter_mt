@@ -217,6 +217,7 @@ already owns `claim_outbox_batch` / `settle_outbox_event` (`SECURITY DEFINER`,
 dead-letter, on both planes, proven on real PostgreSQL. Sub contributes identity,
 generation, supersede/cancel and decision-free firing; that is the entire delta.
 A second claim loop is forbidden.
+(Amended 2026-12-22, ADR-0030 4a: due work is claimed in one place.)
 
 Gates before the first behaviour commit are in ADR-0030 § 4a: this amendment
 merged, a kernel `outbox_relay.v1` prerequisite with a structural verifier

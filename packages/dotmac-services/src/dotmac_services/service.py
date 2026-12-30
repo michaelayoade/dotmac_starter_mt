@@ -8,6 +8,7 @@ from dotmac_kernel.cache import TenantScope
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from dotmac_services import acceptance
 from dotmac_services.contracts import (
     Conflict,
     CreateService,
@@ -19,10 +20,13 @@ from dotmac_services.models import ServiceInstance, ServiceLifecycleEvent
 _TRANSITIONS: dict[ServiceStatus, frozenset[ServiceStatus]] = {
     ServiceStatus.ORDERED: frozenset({ServiceStatus.ACTIVE, ServiceStatus.TERMINATED}),
     ServiceStatus.ACTIVE: frozenset(
-        {ServiceStatus.SUSPENDED, ServiceStatus.TERMINATED}
+        {ServiceStatus.PAUSED, ServiceStatus.SUSPENDED, ServiceStatus.TERMINATED}
+    ),
+    ServiceStatus.PAUSED: frozenset(
+        {ServiceStatus.ACTIVE, ServiceStatus.SUSPENDED, ServiceStatus.TERMINATED}
     ),
     ServiceStatus.SUSPENDED: frozenset(
-        {ServiceStatus.ACTIVE, ServiceStatus.TERMINATED}
+        {ServiceStatus.ACTIVE, ServiceStatus.PAUSED, ServiceStatus.TERMINATED}
     ),
     ServiceStatus.TERMINATED: frozenset(),
 }
@@ -92,6 +96,7 @@ def transition_service(
         row.activated_at = command.occurred_at
     if command.to_status == ServiceStatus.TERMINATED:
         row.terminated_at = command.occurred_at
+        acceptance.ended(row)
     db.add(event)
     db.flush()
     return event

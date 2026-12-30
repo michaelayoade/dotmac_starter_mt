@@ -1,0 +1,20 @@
+{# What fields and lists there are. Context: kinds, lists. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, checkbox_field, form_actions %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+
+{% block admin_content %}
+{% call page_frame("Fields and lists") %}
+<h2>Fields</h2>
+<ul>{% for code, title in kinds %}<li><a href="{{ surface_url('field_kind', code=code) }}">{{ title }}</a></li>{% endfor %}</ul>
+<h2>Lists</h2>
+<ul>{% for item in lists %}<li><a href="{{ surface_url('field_list', list_id=item.id) }}">{{ item.name }}</a>{% if item.retired_on %} · retired{% endif %}</li>{% endfor %}</ul>
+<form class="dmui-form" method="post" action="{{ surface_url('list_add') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ text_field("name", "New list", required=true) }}
+  <label>Depends on <select class="dmui-field__control" name="parent_id"><option value=""></option>{% for item in lists if not item.parent_id and not item.retired_on %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</select></label>
+  {{ form_actions("Add") }}
+</form>
+{% endcall %}
+{% endblock %}

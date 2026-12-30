@@ -52,12 +52,16 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import pathlib
 import subprocess
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Final
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 PROJECT_ROOT: Final[pathlib.Path] = pathlib.Path(__file__).resolve().parents[1]
 BASELINE_PATH: Final[pathlib.Path] = (

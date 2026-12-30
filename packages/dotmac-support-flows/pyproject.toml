@@ -1,0 +1,33 @@
+[tool.poetry]
+name = "dotmac-support-flows"
+version = "0.1.0a1"
+description = "Composition of the support journey over ticketing, response obligations, escalations, surveys and workforce: no tables"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_support_flows", from = "src" }]
+include = [
+    { path = "src/dotmac_support_flows/py.typed", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_support_flows/migrations/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_support_flows/templates/**/*", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-kernel = ">=0.1.0a98"
+dotmac-ticketing = ">=0.1.0a5"
+dotmac-response-obligations = ">=0.1.0a2"
+dotmac-operational-escalations = ">=0.1.0a2"
+dotmac-surveys = ">=0.2.0a2"
+dotmac-workforce = ">=0.1.0a1"
+dotmac-forms = ">=0.1.0a1"
+dotmac-party = ">=0.1.0a2"
+sqlalchemy = "^2.0"
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+dotmac-ui = ">=0.1.0a7"
+
+[tool.poetry.extras]
+support_flows_customers = ["dotmac-customers"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

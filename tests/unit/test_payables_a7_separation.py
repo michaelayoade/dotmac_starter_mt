@@ -21,9 +21,11 @@ from dotmac_payables.contracts import (
     SupplierPaymentStatus,
 )
 from dotmac_payables.service import (
+    _record_supplier_payment as record_supplier_payment,
+)
+from dotmac_payables.service import (
     approve_supplier_payment,
     create_supplier_payment,
-    record_supplier_payment,
     reverse_supplier_payment,
 )
 from sqlalchemy import update
@@ -125,7 +127,7 @@ def _ledger_receipt(db: Session, payment) -> None:
     [
         service.create_supplier_payment,
         service.approve_supplier_payment,
-        service.record_supplier_payment,
+        service._record_supplier_payment,
         service.reverse_supplier_payment,
     ],
 )

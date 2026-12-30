@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.middleware.csrf import CSRF_PROTECTED_ATTR
 from fastapi.routing import APIRoute
 
@@ -27,8 +28,10 @@ def _dependency_has_attribute(dependant: object, attribute: str) -> bool:
 def test_every_composed_unsafe_browser_route_has_explicit_csrf_dependency() -> None:
     missing: list[str] = []
     checked: list[str] = []
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or not route.name.startswith("web:"):
+    for route in iter_effective_routes(app.routes):
+        if not isinstance(route.original, APIRoute) or not route.name.startswith(
+            "web:"
+        ):
             continue
         if not MUTATING.intersection(route.methods or set()):
             continue

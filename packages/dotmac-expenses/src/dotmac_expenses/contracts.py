@@ -19,15 +19,6 @@ from dotmac_kernel.semantic_encoding import (
 from sqlalchemy.orm import Session
 
 
-class RequestStatus(StrEnum):
-    DRAFT = "draft"
-    SUBMITTED = "submitted"
-    APPROVED = "approved"
-    REJECTED = "rejected"
-    CANCELLED = "cancelled"
-    CONVERTED = "converted"
-
-
 class ClaimStatus(StrEnum):
     DRAFT = "draft"
     SUBMITTED = "submitted"
@@ -44,7 +35,6 @@ class PolicyStatus(StrEnum):
 
 
 class PolicyTarget(StrEnum):
-    REQUEST = "request"
     CLAIM = "claim"
 
 
@@ -55,6 +45,13 @@ class LimitPeriod(StrEnum):
     MONTH = "month"
     QUARTER = "quarter"
     YEAR = "year"
+
+
+class Beyond(StrEnum):
+    """What a category does with a line over its limit or without its receipt."""
+
+    REFUSE = "refuse"
+    WARN = "warn"
 
 
 class LimitAction(StrEnum):
@@ -72,6 +69,13 @@ class EvaluationResult(StrEnum):
 
 class Decision(StrEnum):
     APPROVED = "approved"
+    REJECTED = "rejected"
+
+
+class ReceiptOutcome(StrEnum):
+    """What checking a receipt found."""
+
+    VERIFIED = "verified"
     REJECTED = "rejected"
 
 
@@ -112,6 +116,10 @@ class InvalidCommand(ExpensesError):
     pass
 
 
+class NotPermitted(ExpensesError):
+    """This person may not do this."""
+
+
 @dataclass(frozen=True, slots=True)
 class CreateCategory:
     code: str
@@ -122,6 +130,9 @@ class CreateCategory:
     max_amount_per_line: Decimal | None = None
     max_amount_per_claim: Decimal | None = None
     is_active: bool = True
+    over_limit: str = Beyond.REFUSE
+    missing_receipt: str = Beyond.REFUSE
+    tax_code: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,35 +169,6 @@ class PolicyContext:
 
 
 @dataclass(frozen=True, slots=True)
-class RequestLineDraft:
-    category_id: UUID
-    description: str
-    amount: Decimal
-    expected_on: date
-    vendor_name: str | None = None
-    notes: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class CreateRequest:
-    reference: str
-    requester_party_id: UUID
-    purpose: str
-    currency_code: str
-    needed_by: date
-    lines: tuple[RequestLineDraft, ...]
-    notes: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ReviseRequest:
-    purpose: str
-    needed_by: date
-    lines: tuple[RequestLineDraft, ...]
-    notes: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class ClaimLineDraft:
     category_id: UUID
     description: str
@@ -194,11 +176,21 @@ class ClaimLineDraft:
     expense_date: date
     vendor_name: str | None = None
     notes: str | None = None
+    #: VAT inside ``claimed_amount``; booked apart only when the setting is on.
+    tax_amount: Decimal = Decimal("0")
+    #: The visit and the project the money was spent on, where installed.
+    visit_id: UUID | None = None
+    project_id: UUID | None = None
+    vehicle_id: UUID | None = None
+    #: A job of the other application: what the form's box sends, or the name
+    #: a line of the draft already holds (``dotmac_kernel.other_work``).
+    other_work: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class CreateClaim:
-    reference: str
+    #: None takes the next number from the organisation's claim series.
+    reference: str | None
     claimant_party_id: UUID
     purpose: str
     claim_date: date
@@ -206,7 +198,8 @@ class CreateClaim:
     lines: tuple[ClaimLineDraft, ...]
     expense_period_start: date | None = None
     expense_period_end: date | None = None
-    request_id: UUID | None = None
+    #: None: a new one. A form sent twice passes the same.
+    claim_id: UUID | None = None
     notes: str | None = None
 
 
@@ -221,10 +214,16 @@ class ReviseClaim:
 
 
 @dataclass(frozen=True, slots=True)
-class CreateClaimFromRequest:
-    request_id: UUID
-    reference: str
-    claim_date: date
+class AttachStoredReceipt:
+    """Attach a file that ``dotmac-files`` holds; its facts come from there."""
+
+    claim_line_id: UUID
+    file_id: UUID
+    receipt_number: str | None = None
+    merchant_name: str | None = None
+    issued_on: date | None = None
+    gross_amount: Decimal | None = None
+    currency_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,6 +245,8 @@ class AttachReceipt:
 class ApprovedLineAmount:
     line_id: UUID
     amount: Decimal
+    #: Why it is less than claimed; the requester sees it.
+    reason: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -527,14 +528,13 @@ __all__ = [
     "ApplyDecision",
     "ApprovedLineAmount",
     "AttachReceipt",
+    "AttachStoredReceipt",
     "ClaimLineDraft",
     "ClaimStatus",
     "Conflict",
     "CreateCategory",
     "CreateClaim",
-    "CreateClaimFromRequest",
     "CreatePolicyRevision",
-    "CreateRequest",
     "Decision",
     "EvaluationFinding",
     "EvaluationResult",
@@ -544,14 +544,12 @@ __all__ = [
     "LimitAction",
     "LimitPeriod",
     "NotFound",
+    "NotPermitted",
     "PolicyContext",
     "PolicyStatus",
     "PolicyTarget",
     "ReceiptVerificationStatus",
     "ReimbursementEligibility",
     "ReviseClaim",
-    "ReviseRequest",
-    "RequestLineDraft",
-    "RequestStatus",
     "SubmissionOutcome",
 ]

@@ -1,0 +1,230 @@
+{
+ "app": {
+  "hidden_description_with_public_and_internal_comments": {
+   "comments": [
+    "public"
+   ],
+   "description": null,
+   "fields": [
+    "assigned_to_person_id",
+    "attachments",
+    "channel",
+    "closed_at",
+    "created_at",
+    "created_by_person_id",
+    "csat_rating",
+    "customer_account_id",
+    "customer_person_id",
+    "description",
+    "description_is_internal",
+    "due_at",
+    "id",
+    "lead_id",
+    "merged_into_ticket_id",
+    "metadata",
+    "ncc_category",
+    "ncc_category_source",
+    "ncc_subcategory",
+    "ncc_subcategory_source",
+    "number",
+    "priority",
+    "region",
+    "resolution_actions",
+    "resolved_at",
+    "service_team_id",
+    "site_coordinator_person_id",
+    "status",
+    "status_presentation",
+    "subscriber_id",
+    "tags",
+    "technician_person_id",
+    "ticket_manager_person_id",
+    "ticket_type",
+    "title",
+    "updated_at"
+   ],
+   "fields_not_null": [
+    "channel",
+    "created_at",
+    "description_is_internal",
+    "id",
+    "number",
+    "priority",
+    "resolution_actions",
+    "status",
+    "status_presentation",
+    "subscriber_id",
+    "title",
+    "updated_at"
+   ],
+   "visible": true
+  },
+  "list": [
+   "hidden_description_with_public_and_internal_comments",
+   "published_description"
+  ],
+  "nobodys": {
+   "visible": false
+  },
+  "published_description": {
+   "comments": [],
+   "description": "d2",
+   "fields": [
+    "assigned_to_person_id",
+    "attachments",
+    "channel",
+    "closed_at",
+    "created_at",
+    "created_by_person_id",
+    "csat_rating",
+    "customer_account_id",
+    "customer_person_id",
+    "description",
+    "description_is_internal",
+    "due_at",
+    "id",
+    "lead_id",
+    "merged_into_ticket_id",
+    "metadata",
+    "ncc_category",
+    "ncc_category_source",
+    "ncc_subcategory",
+    "ncc_subcategory_source",
+    "number",
+    "priority",
+    "region",
+    "resolution_actions",
+    "resolved_at",
+    "service_team_id",
+    "site_coordinator_person_id",
+    "status",
+    "status_presentation",
+    "subscriber_id",
+    "tags",
+    "technician_person_id",
+    "ticket_manager_person_id",
+    "ticket_type",
+    "title",
+    "updated_at"
+   ],
+   "fields_not_null": [
+    "channel",
+    "created_at",
+    "description",
+    "description_is_internal",
+    "id",
+    "number",
+    "priority",
+    "resolution_actions",
+    "status",
+    "status_presentation",
+    "subscriber_id",
+    "title",
+    "updated_at"
+   ],
+   "visible": true
+  },
+  "second_account_of_mine": {
+   "visible": false
+  },
+  "someone_elses": {
+   "visible": false
+  }
+ },
+ "portal": {
+  "hidden_description_with_public_and_internal_comments": {
+   "author_names": [
+    "Support Team"
+   ],
+   "comments": [
+    "public"
+   ],
+   "description": "",
+   "fields": [
+    "attachments",
+    "closed_at",
+    "created_at",
+    "csat_rating",
+    "description",
+    "description_available_to_customer",
+    "due_at",
+    "id",
+    "priority",
+    "resolution_actions",
+    "resolved_at",
+    "status",
+    "status_presentation",
+    "subscriber_id",
+    "ticket_number",
+    "title",
+    "updated_at"
+   ],
+   "visible": true
+  },
+  "list": [
+   "hidden_description_with_public_and_internal_comments",
+   "published_description",
+   "second_account_of_mine"
+  ],
+  "nobodys": {
+   "visible": false
+  },
+  "published_description": {
+   "author_names": [],
+   "comments": [],
+   "description": "d2",
+   "fields": [
+    "attachments",
+    "closed_at",
+    "created_at",
+    "csat_rating",
+    "description",
+    "description_available_to_customer",
+    "due_at",
+    "id",
+    "priority",
+    "resolution_actions",
+    "resolved_at",
+    "status",
+    "status_presentation",
+    "subscriber_id",
+    "ticket_number",
+    "title",
+    "updated_at"
+   ],
+   "visible": true
+  },
+  "second_account_of_mine": {
+   "author_names": [
+    "Support Team"
+   ],
+   "comments": [
+    "reply on second"
+   ],
+   "description": "d4",
+   "fields": [
+    "attachments",
+    "closed_at",
+    "created_at",
+    "csat_rating",
+    "description",
+    "description_available_to_customer",
+    "due_at",
+    "id",
+    "priority",
+    "resolution_actions",
+    "resolved_at",
+    "status",
+    "status_presentation",
+    "subscriber_id",
+    "ticket_number",
+    "title",
+    "updated_at"
+   ],
+   "visible": true
+  },
+  "someone_elses": {
+   "visible": false
+  }
+ }
+}

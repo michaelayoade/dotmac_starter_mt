@@ -14,8 +14,18 @@ include = [
 python = ">=3.11,<3.14"
 # a84 allocates mod_procurement/pc/procurement and publishes the tenant-scope
 # and online-role prerequisite contracts consumed by this lineage.
-dotmac-kernel = ">=0.1.0a85"
+dotmac-kernel = ">=0.1.0a115"
+# A purchase order names its supplier in the party directory.
+dotmac-party = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+dotmac-document-rendering = { version = ">=0.1.0a2", optional = true }
+# Only the link ``procurement_approvals`` needs it.
+dotmac-approvals = { version = ">=0.1.0a11", optional = true }
+
+[tool.poetry.extras]
+papers = ["dotmac-template-studio", "dotmac-document-rendering"]
+procurement_approvals = ["dotmac-approvals"]
 
 [build-system]
 requires = ["poetry-core"]

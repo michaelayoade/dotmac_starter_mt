@@ -2,7 +2,7 @@
 
 Date: 2026-11-24
 
-Product-first evidence for `dotmac-access-admin` (Starter parity programme, Wave 0
+Product-first evidence for access administration (now `dotmac_staff_workspace.access`; then `dotmac-access-admin`) (Starter parity programme, Wave 0
 lane D). It is repository-local evidence, not a release, adoption or production
 claim. The permission model is inventoried in
 [`permission-provisioning-sources.md`](permission-provisioning-sources.md).

@@ -33,7 +33,7 @@ Regenerate with::
 ## Scope
 
 Every starter-owned template root is discovered, not one convenient directory:
-`packages/*/src/*/templates`.  That is the kernel's tree (admin, auth,
+`packages/*/src/*/**/templates`.  That is the kernel's tree (admin, auth,
 components — including the shared `form_macros.html` and `table_macros.html` —
 layouts, errors, platform) and every in-repo module's tree.  Discovery is
 asserted non-empty and the known roots are pinned, so a new package's templates
@@ -55,7 +55,7 @@ BASELINE_PATH: Final[Path] = Path(__file__).parent / "palette_debt_baseline.json
 
 #: Where starter-owned Jinja templates live.  Glob, not a hardcoded list, so a
 #: new in-repo package cannot ship templates outside the gate's view.
-TEMPLATE_ROOT_GLOB: Final[str] = "packages/*/src/*/templates"
+TEMPLATE_ROOT_GLOB: Final[str] = "packages/*/src/*/**/templates"
 
 #: Roots that are already token-native and must never acquire palette debt.
 #: Anchored on real evidence: both regions measure zero today.
@@ -72,7 +72,7 @@ TOKEN_NATIVE_PREFIXES: Final[tuple[str, ...]] = (
     "packages/dotmac-kernel/src/dotmac_kernel/templates/platform/",
     "packages/dotmac-kernel/src/dotmac_kernel/templates/layouts/platform.html",
     "packages/dotmac-template-studio/src/dotmac_template_studio/templates/",
-    "packages/dotmac-access-admin/src/dotmac_access_admin/templates/",
+    "packages/dotmac-staff-workspace/src/dotmac_staff_workspace/access/templates/",
     # The job runner's staff page is styled with `var(--dmui-*)` tokens only.
     "packages/dotmac-durable-timers/src/dotmac_durable_timers/templates/",
     # `dotmac-ui`'s published components. Zero is not merely their current
@@ -263,10 +263,22 @@ def test_template_roots_are_discovered_and_pinned() -> None:
     discovered = {root.relative_to(PROJECT_ROOT).as_posix() for root in roots}
     assert discovered == {
         "packages/dotmac-kernel/src/dotmac_kernel/templates",
-        "packages/dotmac-access-admin/src/dotmac_access_admin/templates",
+        "packages/dotmac-staff-workspace/src/dotmac_staff_workspace/access/templates",
         "packages/dotmac-settings-admin/src/dotmac_settings_admin/templates",
         "packages/dotmac-template-studio/src/dotmac_template_studio/templates",
         "packages/dotmac-durable-timers/src/dotmac_durable_timers/templates",
+        # Stage-1 staff screens. Brought under the ratchet with NO recorded debt:
+        # they are authored against the design-system variables.
+        "packages/dotmac-customers/src/dotmac_customers/templates",
+        "packages/dotmac-staff-workspace/src/dotmac_staff_workspace/signin/templates",
+        "packages/dotmac-staff-workspace/src/dotmac_staff_workspace/templates",
+        # Staff screens that came later, also with no recorded debt.
+        "packages/dotmac-brand-profiles/src/dotmac_brand_profiles/templates",
+        "packages/dotmac-integration/src/dotmac_integration/templates",
+        "packages/dotmac-numbering/src/dotmac_numbering/templates",
+        "packages/dotmac-records/src/dotmac_records/templates",
+        "packages/dotmac-reporting/src/dotmac_reporting/templates",
+        "packages/dotmac-ticketing/src/dotmac_ticketing/screens/templates",
         # The design system's own component templates. Added deliberately when
         # `empty_state` shipped -- this assertion firing on that change is the
         # gate working, not an obstacle to route around.

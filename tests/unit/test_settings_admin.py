@@ -20,7 +20,7 @@ from dotmac_kernel import settings_resolver as sr
 from dotmac_kernel.audit import AuditEvent
 from dotmac_kernel.deps import get_db, require_user_auth
 from dotmac_kernel.errors import register_error_handlers
-from dotmac_kernel.exceptions import BadRequestError, NotFoundError
+from dotmac_kernel.exceptions import BadRequestError, ConflictError, NotFoundError
 from dotmac_kernel.models import (
     Party,
     PartyPerson,
@@ -32,6 +32,7 @@ from dotmac_kernel.models import (
 from dotmac_kernel.modules import ModuleManifest
 from dotmac_kernel.setting_domains import (
     SettingDomainRegistry,
+    active_setting_domains,
     install_setting_domains,
 )
 from dotmac_kernel.settings_models import (
@@ -46,6 +47,8 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from tests.ui_branding_spec import ui_branding_spec  # noqa: F401
 
 
 def _party(db: Session, tenant: Tenant, email: str, *, admin: bool = True) -> Party:
@@ -106,6 +109,19 @@ def _write(db, tenant, actor, domain, key, value, reason="because", **kw):
         reason=reason,
         **kw,
     )
+
+
+def _etag(client, domain: str, key: str) -> str:
+    listed = client.get(f"/settings/{domain}")
+    if listed.status_code != 200:
+        return "0"
+    return next((s["etag"] for s in listed.json() if s["key"] == key), "0")
+
+
+def _put(client, url: str, **kwargs):
+    """A write names the version it read."""
+    domain, key = url.split("/")[-2:]
+    return client.put(url, headers={"If-Match": _etag(client, domain, key)}, **kwargs)
 
 
 def _audit(db, tenant) -> list[AuditEvent]:
@@ -177,11 +193,6 @@ def test_invalid_value_is_refused_before_anything_is_stored(db, tenant_row, acto
     assert not db.scalars(select(DomainSettingHistory)).all()
 
 
-def test_retired_branding_key_is_refused(db, tenant_row, actor):
-    with pytest.raises(BadRequestError, match="no longer accepts"):
-        _write(db, tenant_row, actor, "branding", "ui_branding", {"custom_css": "x{}"})
-
-
 # ── History and restore ─────────────────────────────────────────────────────
 
 
@@ -244,6 +255,14 @@ def test_restore_needs_a_reason(db, tenant_row, actor):
         )
 
 
+def test_no_module_offers_the_old_branding_value(db, tenant_row, actor):
+    """The brand profile's page owns branding; an editor for a value nothing
+    reads would mislead."""
+    with pytest.raises(NotFoundError):
+        _write(db, tenant_row, actor, "branding", "ui_branding", {"name": "x"})
+
+
+@pytest.mark.usefixtures("ui_branding_spec")
 def test_restore_of_a_json_setting_round_trips(db, tenant_row, actor):
     _write(db, tenant_row, actor, "branding", "ui_branding", {"name": "One"})
     _write(db, tenant_row, actor, "branding", "ui_branding", {"name": "Two"})
@@ -496,14 +515,20 @@ def test_maker_checker_refuses_staged_secrets_and_supports_rejection(
 
 def test_every_declared_spec_is_listed_generically_grouped_by_owner(db, tenant_row):
     domains = {d.domain: d for d in service.list_domains(db)}
-    assert {"branding", "display", "organisation", "custom_fields"} <= set(domains)
+    assert {"display", "organisation", "custom_fields"} <= set(domains)
     assert domains["display"].owner == "settings_admin"
     assert domains["custom_fields"].owner != "settings_admin"
     declared = {
         (str(s.domain), s.key)
         for s in sr.all_specs()
         if (str(s.domain), s.key) != ("settings_admin", "pending_changes")
+        # A person's own choice is never offered to an administrator.
+        and str(s.domain) != "personal"
+        # A module imported by another test but not composed here registers
+        # specs too; its domain is not declared, so they are not this app's.
+        and active_setting_domains().is_declared(str(s.domain))
     }
+    assert {d for d, _ in declared} >= set(domains) - {"settings_admin"}
     listed = {
         (v.domain, v.key)
         for d in domains
@@ -540,9 +565,10 @@ def app_client(db, tenant_row, admin) -> TestClient:
 
 
 def test_api_put_requires_a_reason_and_audits(app_client, db, tenant_row):
-    bad = app_client.put("/settings/display/timezone", json={"value": "Asia/Tokyo"})
+    bad = _put(app_client, "/settings/display/timezone", json={"value": "Asia/Tokyo"})
     assert bad.status_code == 422
-    ok = app_client.put(
+    ok = _put(
+        app_client,
         "/settings/display/timezone",
         json={"value": "Asia/Tokyo", "reason": "move office"},
     )
@@ -554,26 +580,29 @@ def test_api_put_requires_a_reason_and_audits(app_client, db, tenant_row):
 
 def test_api_undeclared_key_is_404_and_invalid_is_400(app_client):
     assert (
-        app_client.put(
-            "/settings/display/nope", json={"value": 1, "reason": "r"}
+        _put(
+            app_client, "/settings/display/nope", json={"value": 1, "reason": "r"}
         ).status_code
         == 404
     )
     assert (
-        app_client.put(
-            "/settings/nope/nope", json={"value": 1, "reason": "r"}
+        _put(
+            app_client, "/settings/nope/nope", json={"value": 1, "reason": "r"}
         ).status_code
         == 404
     )
     assert app_client.get("/settings/nope").status_code == 404
-    bad = app_client.put(
-        "/settings/display/timezone", json={"value": "Mars/Olympus", "reason": "r"}
+    bad = _put(
+        app_client,
+        "/settings/display/timezone",
+        json={"value": "Mars/Olympus", "reason": "r"},
     )
     assert bad.status_code == 400
 
 
 def test_api_secret_never_returns_a_value(app_client, secret_spec):
-    put = app_client.put(
+    put = _put(
+        app_client,
         "/settings/auth/test_secret_token",
         json={"value": "sekret-value", "reason": "rotate"},
     )
@@ -585,16 +614,22 @@ def test_api_secret_never_returns_a_value(app_client, secret_spec):
 
 
 def test_api_history_restore_export_import(app_client):
-    app_client.put(
-        "/settings/display/timezone", json={"value": "Europe/London", "reason": "a"}
+    _put(
+        app_client,
+        "/settings/display/timezone",
+        json={"value": "Europe/London", "reason": "a"},
     )
-    app_client.put(
-        "/settings/display/timezone", json={"value": "Asia/Tokyo", "reason": "b"}
+    _put(
+        app_client,
+        "/settings/display/timezone",
+        json={"value": "Asia/Tokyo", "reason": "b"},
     )
     hist = app_client.get("/settings/display/timezone/history").json()
     upd = next(h for h in hist if h["action"] == "update")
     restored = app_client.post(
-        f"/settings/history/{upd['id']}/restore", json={"reason": "undo"}
+        f"/settings/history/{upd['id']}/restore",
+        json={"reason": "undo"},
+        headers={"If-Match": _etag(app_client, "display", "timezone")},
     )
     assert (
         restored.status_code == 200
@@ -615,8 +650,10 @@ def test_api_non_admin_is_forbidden(app_client, db, tenant_row):
     app_client.app.dependency_overrides[require_user_auth] = lambda: outsider
     assert app_client.get("/settings/display").status_code == 403
     assert (
-        app_client.put(
-            "/settings/display/timezone", json={"value": "Asia/Tokyo", "reason": "r"}
+        _put(
+            app_client,
+            "/settings/display/timezone",
+            json={"value": "Asia/Tokyo", "reason": "r"},
         ).status_code
         == 403
     )
@@ -697,8 +734,10 @@ def test_erp_v2_ar_prerequisite_keys_are_settable_with_no_per_module_code(
     listed = {s["key"] for s in app_client.get("/settings/ar_producer").json()}
     assert set(values) <= listed
     for key, value in values.items():
-        resp = app_client.put(
-            f"/settings/ar_producer/{key}", json={"value": value, "reason": "ar setup"}
+        resp = _put(
+            app_client,
+            f"/settings/ar_producer/{key}",
+            json={"value": value, "reason": "ar setup"},
         )
         assert resp.status_code == 200, (key, resp.text)
         assert resp.json()["setting"]["source"] == "tenant"
@@ -706,8 +745,10 @@ def test_erp_v2_ar_prerequisite_keys_are_settable_with_no_per_module_code(
         got = sr.resolve_value(db, _AR, key, tenant_id=tenant_row.id)
         assert got == value
     # Its own validator still guards the write (no per-module code needed).
-    notdict = app_client.put(
-        "/settings/ar_producer/ar.payment_terms", json={"value": [1], "reason": "r"}
+    notdict = _put(
+        app_client,
+        "/settings/ar_producer/ar.payment_terms",
+        json={"value": [1], "reason": "r"},
     )
     assert notdict.status_code == 400
 
@@ -731,11 +772,11 @@ def test_the_staff_surface_is_contract_two_and_stateless():
 
 
 def test_without_a_bound_audit_writer_every_write_refuses_and_stores_nothing(
-    db, tenant_row, actor
+    db, tenant_row, actor, monkeypatch
 ):
     from dotmac_settings_admin import audit_seam
 
-    audit_seam.configure_audit_writer(None)
+    monkeypatch.setattr(audit_seam, "_writer", None)
     with pytest.raises(audit_seam.AuditWriterNotConfiguredError):
         _write(db, tenant_row, actor, "display", "timezone", "Asia/Tokyo")
     assert not db.scalars(select(DomainSettingHistory)).all()
@@ -876,3 +917,53 @@ def test_pending_changes_never_inherits_and_the_manifest_carries_no_seed():
     spec = sr.get_spec(SettingDomain("settings_admin"), "pending_changes")
     assert spec.inherits is False
     assert settings_admin_module.seed is None
+
+
+@pytest.mark.parametrize("value", ["***MASKED***", "••••••••", "sealed:v1:k:abc"])
+def test_a_mask_or_a_sealed_value_is_no_secret(value: str) -> None:
+    from dotmac_settings_admin.service import _is_no_secret
+
+    assert _is_no_secret(value)
+    assert not _is_no_secret("a real one*")
+
+
+def test_api_refuses_an_outdated_setting_write(app_client):
+    older = _etag(app_client, "display", "timezone")
+    url = "/settings/display/timezone"
+    first = app_client.put(
+        url, json={"value": "Asia/Tokyo", "reason": "a"}, headers={"If-Match": older}
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["setting"]["etag"] != older
+    late = app_client.put(
+        url,
+        json={"value": "Europe/London", "reason": "b"},
+        headers={"If-Match": older},
+    )
+    assert late.status_code == 409 and late.json()["code"] == "record_changed"
+
+
+def test_a_proposal_is_refused_when_the_setting_changed_since(db, tenant_row, actor):
+    _write(db, tenant_row, actor, "settings_admin", "maker_checker", True)
+    maker = _party(db, tenant_row, "maker@acme.test")
+    proposed = service.write_setting(
+        db,
+        tenant_row.id,
+        actor=service.Actor(party_id=maker.id),
+        domain="display",
+        key="timezone",
+        value="Asia/Tokyo",
+        reason="move",
+        may_approve=False,
+    )
+    _write(db, tenant_row, actor, "display", "timezone", "Europe/London")
+    with pytest.raises(ConflictError, match="changed since this was proposed"):
+        service.approve_proposal(
+            db,
+            tenant_row.id,
+            actor=actor,
+            proposal_id=proposed.proposal_id,
+            reason="ok",
+        )
+    held = service.get_setting(db, tenant_row.id, "display", "timezone")
+    assert held.value == "Europe/London"

@@ -42,6 +42,8 @@ __all__ = ["DEFAULT_POLICY", "ExecutionPolicy"]
 
 _MIN_ATTEMPTS: Final[int] = 1
 _MAX_ATTEMPTS: Final[int] = 20
+#: With ``give_up_after_seconds`` the time bounds the retries, not the count.
+_MAX_TIMED_ATTEMPTS: Final[int] = 100_000
 _MIN_HTTP_STATUS: Final[int] = 100
 _MAX_HTTP_STATUS: Final[int] = 599
 
@@ -52,6 +54,9 @@ class ExecutionPolicy:
 
     #: Attempts before a retryable delivery is dead-lettered.
     max_attempts: int = 10
+    #: An organisation's work is given up this long after its first failure;
+    #: `None`: only the number of attempts decides.
+    give_up_after_seconds: int | None = None
     #: First retry delay; doubles per attempt.
     base_delay_seconds: int = 60
     #: Ceiling. Beyond this a queue is not retrying, it is hoarding.
@@ -124,13 +129,18 @@ class ExecutionPolicy:
     metrics_sample_limit: int = 5_000
 
     def __post_init__(self) -> None:
-        if not _MIN_ATTEMPTS <= self.max_attempts <= _MAX_ATTEMPTS:
+        ceiling = (
+            _MAX_ATTEMPTS if self.give_up_after_seconds is None else _MAX_TIMED_ATTEMPTS
+        )
+        if not _MIN_ATTEMPTS <= self.max_attempts <= ceiling:
             raise ValueError(
                 f"max_attempts={self.max_attempts} is outside "
-                f"[{_MIN_ATTEMPTS}, {_MAX_ATTEMPTS}]. Zero would dead-letter "
+                f"[{_MIN_ATTEMPTS}, {ceiling}]. Zero would dead-letter "
                 "every delivery on its first attempt; an unbounded value makes "
                 "a permanently failing delivery immortal"
             )
+        if self.give_up_after_seconds is not None and self.give_up_after_seconds < 1:
+            raise ValueError("give_up_after_seconds must be at least 1")
         if self.base_delay_seconds < 1:
             raise ValueError("base_delay_seconds must be at least 1")
         if self.max_backoff_seconds < self.base_delay_seconds:

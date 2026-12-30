@@ -65,7 +65,7 @@ context.
    `request.state.branding` before the route body runs. That covers every
    authenticated portal page. The two pre-auth surfaces that also render
    HTML but never go through `require_web_auth` -- `GET`/`POST
-   /admin/login` (`app.features.auth.web`) -- call it explicitly (2 call
+   /admin/login` (`dotmac_staff_workspace.signin.web`) -- call it explicitly (2 call
    sites, commented at each). Total: 3 call sites for the whole app,
    independent of how many features exist. `dotmac_kernel.templating.render()`
    then reads `request.state.branding` centrally (see that module's
@@ -79,6 +79,7 @@ import json
 import logging
 import os
 import re
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,12 @@ from uuid import UUID
 from fastapi import Request
 from sqlalchemy.orm import Session
 
+from dotmac_kernel.brand_identity import (
+    BrandIdentity,
+    BrandScope,
+    BrandSource,
+    identity_as_brand,
+)
 from dotmac_kernel.exceptions import BadRequestError
 from dotmac_kernel.settings_models import SettingDomain
 from dotmac_kernel.settings_resolver import resolve_value
@@ -115,8 +122,9 @@ _DEFAULTS: dict[str, str] = {
     "tagline": "A DotMac starter application",
     "primary_color": "#206A07",
     "accent_color": "#06B6D4",
-    "support_email": "support@example.com",
-    "app_url": "https://example.com",
+    "support_email": "",
+    # No address is made up: one that isn't ours must never go out in a link.
+    "app_url": "",
 }
 
 # Keys the branding editor (`app.features.settings.web._branding_form`)
@@ -268,10 +276,59 @@ def reject_retired_brand_keys(value: Any) -> None:
         )
 
 
+def brand_source_of(request: Request) -> BrandSource | None:
+    """The brand source this app was composed with, or ``None`` (legacy path)."""
+    app = getattr(request, "scope", {}).get("app")
+    return getattr(getattr(app, "state", None), "brand_source", None)
+
+
+def default_brand_for(request: Request) -> dict[str, Any]:
+    """The brand for a request that must not touch the database (error pages,
+    platform hosts): the source's product default, else the static brand."""
+    source = brand_source_of(request)
+    if source is None:
+        return get_brand()
+    return identity_as_brand(source.defaults(), _DEFAULTS)
+
+
+def get_request_identity(
+    request: Request,
+    db: Session,
+    *,
+    scopes: tuple[BrandScope, ...] = (),
+    as_of: datetime | None = None,
+) -> BrandIdentity | None:
+    """This request's resolved ``BrandIdentity``, or ``None`` with no source.
+
+    Memoized on the request for the plain (no scopes, no ``as_of``) question
+    only; any other question is asked afresh.
+    """
+    source = brand_source_of(request)
+    if source is None:
+        return None
+    plain = not scopes and as_of is None
+    cached = getattr(request.state, "brand_identity", None) if plain else None
+    if cached is not None:
+        return cached
+    tenant = getattr(request.state, "tenant", None)
+    identity = (
+        source.resolve(db, tenant.id, scopes, as_of)
+        if tenant is not None
+        else source.defaults()
+    )
+    if plain:
+        request.state.brand_identity = identity
+    return identity
+
+
 def get_request_branding(request: Request, db: Session) -> dict[str, Any]:
     """Resolve THIS request's effective branding exactly once, memoized on
     `request.state.branding` (Task 4 / F4 fix -- see this module's docstring
     for the wiring/seam decision and the three call sites).
+
+    With a brand source on the app (``ProductAssemblySpec.branding``) the
+    answer comes from it and ``brand.json``, ``BRAND_*`` and ``ui_branding`` have
+    no effect. Without one it is the legacy answer, unchanged.
 
     Falls back to the deployment-static `get_brand()` when
     `request.state.tenant` is `None` or absent -- platform-host requests and
@@ -283,16 +340,23 @@ def get_request_branding(request: Request, db: Session) -> dict[str, Any]:
     cached = getattr(request.state, "branding", None)
     if cached is not None:
         return cached
-    tenant = getattr(request.state, "tenant", None)
-    branding = load_branding(db, tenant.id) if tenant is not None else get_brand()
+    identity = get_request_identity(request, db)
+    if identity is not None:
+        branding = identity_as_brand(identity, _DEFAULTS)
+    else:
+        tenant = getattr(request.state, "tenant", None)
+        branding = load_branding(db, tenant.id) if tenant is not None else get_brand()
     request.state.branding = branding
     return branding
 
 
 __all__ = [
     "RETIRED_BRAND_KEYS",
+    "brand_source_of",
+    "default_brand_for",
     "get_brand",
     "get_request_branding",
+    "get_request_identity",
     "load_branding",
     "reject_retired_brand_keys",
     "reset_brand_cache",

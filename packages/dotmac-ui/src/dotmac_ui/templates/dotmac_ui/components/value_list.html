@@ -1,0 +1,43 @@
+{# value_list(rows, tones, words, errors, name="values") draws one tenant-editable list of values (statuses, priorities,
+   segments). Drawing only: every word is an argument.
+   rows: mappings {code, word, tone, order, enabled, meaning, optional, locked_on, error}
+     meaning: shown read-only beside the word (its words are the host's); optional false or locked_on true: the switch is
+     drawn on and cannot be turned off. error: a host-worded sentence for this row, or none.
+   tones: (value, label) pairs, the five tones. words: heading, word, tone, order, enabled, meaning, required, move_up, move_down.
+   Fields post as <name>-<code>-word, -tone, -order, -enabled. No script needed; with script the rows get move buttons. #}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% macro value_list(rows, tones, words, name="values") -%}
+<div class="dmui-value-list" data-value-list data-move-up="{{ words.move_up }}" data-move-down="{{ words.move_down }}">
+<ol class="dmui-value-list__rows" aria-label="{{ words.heading }}">
+{%- for row in rows %}
+{%- set key = name ~ "-" ~ row.code %}
+<li class="dmui-value-list__row" data-value-row>
+<span class="dmui-value-list__meaning"><span class="dmui-value-list__label">{{ words.meaning }}</span> {{ row.meaning }}</span>
+<div class="dmui-field">
+<label class="dmui-field__label" for="f-{{ key }}-word">{{ words.word }}</label>
+<input class="dmui-field__control" id="f-{{ key }}-word" name="{{ key }}-word" type="text" value="{{ row.word }}" maxlength="80" required{% if row.error is defined and row.error %} aria-invalid="true" aria-describedby="f-{{ key }}-error"{% endif %}>
+</div>
+<div class="dmui-field">
+<label class="dmui-field__label" for="f-{{ key }}-tone">{{ words.tone }}</label>
+<select class="dmui-field__control" id="f-{{ key }}-tone" name="{{ key }}-tone">
+{%- for tone_value, tone_label in tones %}
+<option value="{{ tone_value }}"{% if tone_value == row.tone %} selected{% endif %}>{{ tone_label }}</option>
+{%- endfor %}
+</select>
+</div>
+<div class="dmui-field">
+<label class="dmui-field__label" for="f-{{ key }}-order">{{ words.order }}</label>
+<input class="dmui-field__control dmui-value-list__order" id="f-{{ key }}-order" name="{{ key }}-order" type="number" min="0" max="9999" value="{{ row.order }}" data-value-order>
+</div>
+<div class="dmui-field dmui-field--check">
+{%- set fixed = (row.optional is defined and not row.optional) or (row.locked_on is defined and row.locked_on) %}
+<label class="dmui-field__check" for="f-{{ key }}-enabled"><input class="dmui-field__box" id="f-{{ key }}-enabled" name="{{ key }}-enabled" type="checkbox" value="true"{% if row.enabled or fixed %} checked{% endif %}{% if fixed %} disabled aria-describedby="f-{{ key }}-required"{% endif %}><span>{{ words.enabled }}</span></label>
+{%- if fixed %}<span class="dmui-value-list__required" id="f-{{ key }}-required">{{ words.required }}</span>{% endif %}
+</div>
+{%- if fixed %}<input type="hidden" name="{{ key }}-enabled" value="true">{% endif %}
+{%- if row.error is defined and row.error %}<p class="dmui-field__error" id="f-{{ key }}-error">{{ row.error }}</p>{% endif %}
+</li>
+{%- endfor %}
+</ol>
+</div>
+{%- endmacro %}
