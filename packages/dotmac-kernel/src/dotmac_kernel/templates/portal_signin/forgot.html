@@ -1,0 +1,12 @@
+{% extends "portal_signin/_document.html" %}
+{% block content %}
+{% if message %}<p class="dmui-login__error" role="alert">{{ message }}</p>{% endif %}
+<form class="dmui-login__form" method="post" action="{{ surface.login_path }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="forgot" value="1">
+<label class="dmui-login__label" for="username">Email</label>
+<input class="dmui-login__input" type="email" id="username" name="username" required autofocus autocomplete="username">
+<button class="dmui-login__button" type="submit">Send link</button>
+</form>
+<p><a href="{{ surface.login_path }}">Sign in</a></p>
+{% endblock %}

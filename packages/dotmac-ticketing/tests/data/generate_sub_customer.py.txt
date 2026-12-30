@@ -1,0 +1,126 @@
+"""Run today's Sub customer-facing ticket code over the made-up tickets in
+``customer_cases.json`` and save what a customer gets, from the app API and from
+the portal. Read-only use of Sub (a ``git archive`` of the commit, never the
+checkout itself):
+
+    git archive 7455b732d app | tar -x -C <scratch>
+    cd <scratch>; PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. \
+      DATABASE_URL=postgresql+psycopg://x:x@127.0.0.1:1/x \
+      SUB_CASES_IN=<customer_cases.json> SUB_CASES_OUT=<sub_customer.json> \
+      <sub venv>/bin/python <this file as .py>
+
+Only Sub's ticket and comment tables are built, in memory (SQLite). Real code
+run: ``app.schemas.customer_support`` (the field lists), ``support.Tickets.get``
+and ``list_response``, ``support.TicketComments.list`` and
+``crm_portal.ticket_detail_context`` / ``tickets_list_context``.
+"""
+from __future__ import annotations
+
+import json
+import os
+import uuid
+
+from sqlalchemy import create_engine
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Session
+from sqlalchemy.sql import sqltypes
+
+# The same two SQLite shims Sub's own tests/conftest.py installs (UUID values as
+# text, JSONB as JSON); needed only because this runs on SQLite, not Postgres.
+_bind, _result = sqltypes.Uuid.bind_processor, sqltypes.Uuid.result_processor
+
+
+def _uuid_bind(self, dialect):
+    if dialect.name == "sqlite":
+        return lambda v: None if not v else str(v if isinstance(v, uuid.UUID) else uuid.UUID(v))
+    return _bind(self, dialect)
+
+
+def _uuid_result(self, dialect, coltype):
+    if dialect.name == "sqlite":
+        return lambda v: None if not v else (v if isinstance(v, uuid.UUID) else uuid.UUID(v))
+    return _result(self, dialect, coltype)
+
+
+sqltypes.Uuid.bind_processor, sqltypes.Uuid.result_processor = _uuid_bind, _uuid_result
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_sqlite(type_, compiler, **kw):
+    return "JSON"
+
+
+from app.models.support import Ticket, TicketComment
+from app.schemas.customer_support import customer_ticket, customer_ticket_comment
+from app.services import crm_portal
+from app.services import support as support_service
+
+IN, OUT = os.environ["SUB_CASES_IN"], os.environ["SUB_CASES_OUT"]
+ME, ME2, OTHER = (uuid.uuid5(uuid.NAMESPACE_URL, n) for n in ("me", "me2", "other"))
+OWNERS = {"me": ME, "me2": ME2, "other": OTHER, None: None}
+
+
+def main():
+    engine = create_engine("sqlite://")
+    for table in Ticket.metadata.sorted_tables:
+        if table.name.startswith("support_ticket") or table.name == "support_tickets":
+            table.create(engine)
+    db = Session(engine)
+    cases = json.load(open(IN))["tickets"]
+    made = {}
+    for i, case in enumerate(cases, 1):
+        t = Ticket(
+            id=uuid.uuid5(uuid.NAMESPACE_URL, case["name"]),
+            number=f"S-{i}",
+            title=case["name"],
+            description=case["description"],
+            description_is_internal=case["description_internal"],
+            subscriber_id=OWNERS[case["owner"]],
+            status="open",
+            priority="normal",
+            channel="web",
+            is_active=True,
+        )
+        db.add(t)
+        db.flush()
+        for c in case["comments"]:
+            db.add(TicketComment(ticket_id=t.id, body=c["body"], is_internal=c["internal"], author_type="staff"))
+        db.flush()
+        made[case["name"]] = t
+    out = {"app": {}, "portal": {}}
+    # The app API for the person whose subscriber is ME (support/tickets, one id).
+    listed = support_service.Tickets.list_response(db, subscriber_id=str(ME), limit=50)
+    out["app"]["list"] = sorted(t.title for t in listed["items"])
+    for name, t in made.items():
+        owned = str(t.subscriber_id or "") == str(ME)  # app/api/me.py::_owned_ticket
+        entry = {"visible": owned}
+        if owned:
+            shown = customer_ticket(t)
+            entry["fields"] = sorted(shown.model_dump().keys())
+            entry["fields_not_null"] = sorted(k for k, v in shown.model_dump().items() if v not in (None, [], {}, ""))
+            entry["description"] = shown.description
+            entry["comments"] = [
+                customer_ticket_comment(c).body
+                for c in support_service.TicketComments.list(db, str(t.id), include_internal=False)
+            ]
+        out["app"][name] = entry
+    # The portal for a customer who has two subscriber accounts.
+    allowed = [str(ME), str(ME2)]
+    listed = crm_portal.tickets_list_context(None, db, {}, allowed)
+    out["portal"]["list"] = sorted(t["title"] for t in listed["tickets"])
+    for name, t in made.items():
+        ctx = crm_portal.ticket_detail_context(None, db, {}, allowed, str(t.id))
+        shown = ctx["ticket"]
+        entry = {"visible": shown is not None}
+        if shown is not None:
+            entry["fields"] = sorted(shown.keys())
+            entry["description"] = shown["description"]
+            entry["comments"] = [c["body"] for c in ctx["comments"]]
+            entry["author_names"] = sorted({c["author_name"] for c in ctx["comments"]})
+        out["portal"][name] = entry
+    json.dump(out, open(OUT, "w"), indent=1, sort_keys=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -25,9 +25,13 @@ from dotmac_kernel.setting_scopes import SettingScope
 from dotmac_kernel.settings_models import DomainSetting, SettingDomain, SettingValueType
 
 # Import for the side effect: registers custom_fields/max_per_entity,
-# branding/ui_branding, audit/retention_days.
+# branding/ui_branding, audit/bulk_row_limit (the kernel's own).
 from dotmac_settings_admin import specs as _settings_spec  # noqa: F401
 from sqlalchemy import func, select
+
+from tests.ui_branding_spec import ui_branding_spec  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("ui_branding_spec")
 
 # ---------------------------------------------------------------------------
 # Registry
@@ -35,8 +39,8 @@ from sqlalchemy import func, select
 
 
 def test_get_spec_returns_registered_spec():
-    spec = sr.get_spec(SettingDomain.audit, "retention_days")
-    assert spec.default == 365
+    spec = sr.get_spec(SettingDomain.audit, "bulk_row_limit")
+    assert spec.default == 5000
     assert spec.min_value == 1
     assert spec.value_type == SettingValueType.integer
 
@@ -49,8 +53,7 @@ def test_get_spec_unregistered_key_raises_keyerror():
 def test_all_specs_includes_feature_declared_specs():
     keys = {(s.domain, s.key) for s in sr.all_specs()}
     assert (SettingDomain.custom_fields, "max_per_entity") in keys
-    assert (SettingDomain.branding, "ui_branding") in keys
-    assert (SettingDomain.audit, "retention_days") in keys
+    assert (SettingDomain.audit, "bulk_row_limit") in keys
 
 
 # ---------------------------------------------------------------------------
@@ -85,9 +88,9 @@ def test_resolve_value_unknown_key_with_default_none_returns_none(db):
 
 def test_resolve_value_falls_back_to_spec_default_when_no_rows(db, tenant_row):
     value = sr.resolve_value(
-        db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
     )
-    assert value == 365
+    assert value == 5000
 
 
 def test_resolve_value_platform_row_wins_over_spec_default(db, tenant_row):
@@ -95,14 +98,14 @@ def test_resolve_value_platform_row_wins_over_spec_default(db, tenant_row):
         DomainSetting(
             tenant_id=None,
             domain=SettingDomain.audit,
-            key="retention_days",
+            key="bulk_row_limit",
             value_type=SettingValueType.integer,
             value_text="200",
         )
     )
     db.flush()
     value = sr.resolve_value(
-        db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
     )
     assert value == 200
 
@@ -112,14 +115,14 @@ def test_resolve_value_tenant_row_present_no_platform_row(db, tenant_row):
         DomainSetting(
             tenant_id=tenant_row.id,
             domain=SettingDomain.audit,
-            key="retention_days",
+            key="bulk_row_limit",
             value_type=SettingValueType.integer,
             value_text="45",
         )
     )
     db.flush()
     value = sr.resolve_value(
-        db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
     )
     assert value == 45
 
@@ -133,7 +136,7 @@ def test_resolve_value_deactivated_tenant_row_falls_through_to_default(db, tenan
         DomainSetting(
             tenant_id=tenant_row.id,
             domain=SettingDomain.audit,
-            key="retention_days",
+            key="bulk_row_limit",
             value_type=SettingValueType.integer,
             value_text="45",
             is_active=False,
@@ -141,9 +144,9 @@ def test_resolve_value_deactivated_tenant_row_falls_through_to_default(db, tenan
     )
     db.flush()
     value, source = sr.resolve_with_source(
-        db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
     )
-    assert value == 365
+    assert value == 5000
     assert source == "default"
 
 
@@ -154,7 +157,7 @@ def test_resolve_value_deactivated_platform_row_falls_through_to_default(
         DomainSetting(
             tenant_id=None,
             domain=SettingDomain.audit,
-            key="retention_days",
+            key="bulk_row_limit",
             value_type=SettingValueType.integer,
             value_text="200",
             is_active=False,
@@ -162,9 +165,9 @@ def test_resolve_value_deactivated_platform_row_falls_through_to_default(
     )
     db.flush()
     value, source = sr.resolve_with_source(
-        db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
     )
-    assert value == 365
+    assert value == 5000
     assert source == "default"
 
 
@@ -177,14 +180,14 @@ def test_resolve_value_tenant_row_wins_over_platform_row(db, tenant_row, monkeyp
     platform_setting = DomainSetting(
         tenant_id=None,
         domain=SettingDomain.audit,
-        key="retention_days",
+        key="bulk_row_limit",
         value_type=SettingValueType.integer,
         value_text="200",
     )
     tenant_setting = DomainSetting(
         tenant_id=tenant_row.id,
         domain=SettingDomain.audit,
-        key="retention_days",
+        key="bulk_row_limit",
         value_type=SettingValueType.integer,
         value_text="45",
     )
@@ -194,7 +197,7 @@ def test_resolve_value_tenant_row_wins_over_platform_row(db, tenant_row, monkeyp
 
     monkeypatch.setattr(sr, "_select_row", fake_select_row)
     value = sr.resolve_value(
-        db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
     )
     assert value == 45
 
@@ -274,13 +277,13 @@ def test_resolve_value_coerces_integer_from_string(db):
         DomainSetting(
             tenant_id=None,
             domain=SettingDomain.audit,
-            key="retention_days",
+            key="bulk_row_limit",
             value_type=SettingValueType.integer,
             value_text="90",
         )
     )
     db.flush()
-    value = sr.resolve_value(db, SettingDomain.audit, "retention_days", tenant_id=None)
+    value = sr.resolve_value(db, SettingDomain.audit, "bulk_row_limit", tenant_id=None)
     assert value == 90
 
 
@@ -386,14 +389,14 @@ def test_resolve_value_unparseable_int_falls_back_to_default(db):
         DomainSetting(
             tenant_id=None,
             domain=SettingDomain.audit,
-            key="retention_days",
+            key="bulk_row_limit",
             value_type=SettingValueType.integer,
             value_text="not-a-number",
         )
     )
     db.flush()
-    value = sr.resolve_value(db, SettingDomain.audit, "retention_days", tenant_id=None)
-    assert value == 365
+    value = sr.resolve_value(db, SettingDomain.audit, "bulk_row_limit", tenant_id=None)
+    assert value == 5000
 
 
 # ---------------------------------------------------------------------------
@@ -450,7 +453,7 @@ def test_ensure_by_key_race_safe_reselects_winner(db, monkeypatch):
     winner = DomainSetting(
         tenant_id=None,
         domain=SettingDomain.audit,
-        key="retention_days",
+        key="bulk_row_limit",
         value_type=SettingValueType.integer,
         value_text="400",
     )
@@ -469,12 +472,12 @@ def test_ensure_by_key_race_safe_reselects_winner(db, monkeypatch):
     monkeypatch.setattr(sr, "_select_row", fake_select_row)
 
     result = sr.ensure_by_key(
-        db, SettingDomain.audit, "retention_days", 999, tenant_id=None
+        db, SettingDomain.audit, "bulk_row_limit", 999, tenant_id=None
     )
     assert result.id == winner.id
     assert result.value_text == "400"
     assert calls["n"] == 2
-    assert _row_count(db, SettingDomain.audit, "retention_days") == 1
+    assert _row_count(db, SettingDomain.audit, "bulk_row_limit") == 1
 
 
 def test_upsert_by_key_creates_row(db):
@@ -677,10 +680,10 @@ def _history_rows(db, key: str):
 
 
 def test_a_create_then_update_is_two_history_rows(db):
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 30, tenant_id=None)
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 90, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 90, tenant_id=None)
 
-    rows = _history_rows(db, "retention_days")
+    rows = _history_rows(db, "bulk_row_limit")
     assert [(r.action.value, r.value_before, r.value_after) for r in rows] == [
         ("create", None, "30"),
         ("update", "30", "90"),
@@ -689,9 +692,9 @@ def test_a_create_then_update_is_two_history_rows(db):
 
 def test_history_records_the_scope_it_happened_in(db, tenant_row):
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
-    (row,) = _history_rows(db, "retention_days")
+    (row,) = _history_rows(db, "bulk_row_limit")
     assert row.tenant_id == tenant_row.id
     assert row.domain == "audit"
 
@@ -710,18 +713,18 @@ def test_a_json_setting_records_both_states(db):
 
 def test_history_points_at_the_row_it_describes(db):
     setting = sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=None
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=None
     )
-    (row,) = _history_rows(db, "retention_days")
+    (row,) = _history_rows(db, "bulk_row_limit")
     assert row.setting_id == setting.id
 
 
 def test_ensure_by_key_records_only_the_real_insert(db):
     """Seeding runs on every boot; only the boot that actually inserts is a
     transition."""
-    sr.ensure_by_key(db, SettingDomain.audit, "retention_days", 30, tenant_id=None)
-    sr.ensure_by_key(db, SettingDomain.audit, "retention_days", 99, tenant_id=None)
-    rows = _history_rows(db, "retention_days")
+    sr.ensure_by_key(db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=None)
+    sr.ensure_by_key(db, SettingDomain.audit, "bulk_row_limit", 99, tenant_id=None)
+    rows = _history_rows(db, "bulk_row_limit")
     assert [(r.action.value, r.value_after) for r in rows] == [("create", "30")]
 
 
@@ -779,35 +782,6 @@ def test_a_tenant_that_has_set_it_is_not_reported(
     assert sr.missing_required_settings(db, tenant_id=tenant_row.id) == []
 
 
-def test_history_older_than_the_window_is_pruned(db, tenant_row):
-    from dotmac_kernel.settings_models import DomainSettingHistory
-
-    """Append-only is about who may rewrite history, not about keeping it
-    forever."""
-    from datetime import UTC, datetime, timedelta
-
-    sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
-    )
-    old = db.query(DomainSettingHistory).one()
-    old.changed_at = datetime.now(UTC) - timedelta(days=400)
-    db.flush()
-
-    assert sr.prune_setting_history(db, older_than_days=365) == 1
-    assert db.query(DomainSettingHistory).count() == 0
-
-
-def test_recent_history_survives_pruning(db, tenant_row):
-    from dotmac_kernel.settings_models import DomainSettingHistory
-
-    sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
-    )
-    assert sr.prune_setting_history(db, older_than_days=365) == 0
-    assert db.query(DomainSettingHistory).count() == 1
-
-
-def test_pruning_needs_a_real_window(db):
-    """`older_than_days=0` would delete the change someone just made."""
-    with pytest.raises(ValueError):
-        sr.prune_setting_history(db, older_than_days=0)
+def test_nothing_clears_the_history_of_settings():
+    """Who switched a protection off stays answerable."""
+    assert not [name for name in dir(sr) if "history" in name and "prune" in name]

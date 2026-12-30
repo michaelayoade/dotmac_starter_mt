@@ -616,6 +616,17 @@ both planes, behind least-privilege roles, proven on real PostgreSQL in
 its own claim loop puts a second scheduler ledger inside one deployment, which
 is the precise failure this ADR names owners to prevent.
 
+**Amendment, 2026-12-22: due work is claimed in one place.** The module now
+runs tasks, and a run's state is its own row, leased and recovered there. The
+rule above stands for the outbox: wake-ups are claimed only through the
+kernel's type-scoped claim. It no longer forbids locking a run: the module's
+`execution.py`, and there only `start_run`, `renew_runs` and
+`recover_expired`, may lock task runs and skip locked ones; `yield_turn`, which
+claims nothing, may skip a wake-up another runner holds while it moves an
+organisation's wake-ups back. Everything else stays forbidden in every file. The guard in
+`tests/architecture/test_durable_timers_module.py` enforces exactly this. This
+replaces "A second claim loop is forbidden" here and in ADR-0017.
+
 **Gates before the first behaviour commit.**
 
 1. This amendment and the matching ADR-0017 amendment are merged.

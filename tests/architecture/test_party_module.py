@@ -29,12 +29,19 @@ def test_manifest_matches_the_same_change_namespace_allocation() -> None:
         "party_memberships",
         "party_contact_points",
         "party_external_references",
+        "party_identity",
+        "company_contacts",
+        "party_merges",
+        "party_openers",
     )
     assert tuple(module.platform_tables) == ()
     assert set(module.requires) == {
         "tenant_scope_catalog.v1",
         "module_database_roles.v1",
         "party_person_catalog.v1",
+        "tenant_audit_log.v1",
+        "tenant_settings.v1",
+        "app_key_guard.v1",
     }
 
 

@@ -38,6 +38,15 @@ class EmployeeStatus(enum.StrEnum):
     RETIRED = "RETIRED"
 
 
+class Standing(enum.StrEnum):
+    """What people read of where somebody stands (``employees.standing``)."""
+
+    NOT_STARTED = "not_started"
+    WORKS_HERE = "works_here"
+    AWAY = "away"
+    HAS_LEFT = "has_left"
+
+
 class AssignmentType(enum.StrEnum):
     PRIMARY = "PRIMARY"
     ACTING = "ACTING"
@@ -143,7 +152,6 @@ class CreateEmployee:
     party_id: UUID
     employee_code: str
     date_of_joining: date
-    status: EmployeeStatus = EmployeeStatus.DRAFT
     department_id: UUID | None = None
     designation_id: UUID | None = None
     employment_type_id: UUID | None = None
@@ -189,6 +197,19 @@ class ResolutionResult:
     alerts: tuple[VacancyRoutingAlert, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class EmployeePerson:
+    """One person's employment in one organisation."""
+
+    employee_id: UUID
+    party_id: UUID
+    status: EmployeeStatus
+
+    @property
+    def active(self) -> bool:
+        return self.status is EmployeeStatus.ACTIVE
+
+
 __all__ = [
     "ActivateEmploymentType",
     "AssignmentType",
@@ -198,6 +219,7 @@ __all__ = [
     "CreateEmploymentType",
     "CreatePosition",
     "DeactivateEmploymentType",
+    "EmployeePerson",
     "EmployeeStatus",
     "EmploymentTypePage",
     "EmploymentTypeQuery",

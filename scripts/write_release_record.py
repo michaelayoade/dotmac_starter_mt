@@ -86,7 +86,7 @@ import subprocess
 import sys
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import cast
+from typing import Final, cast
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LEDGER = REPO_ROOT / "docs" / "inventories" / "declared-publication-baseline.json"
@@ -430,6 +430,22 @@ def module_release_targets() -> set[str]:
     return set(modules)
 
 
+#: Modules taken out of the release allowlist whose tags exist. Their tags stay
+#: in the evidence inventory (the legacy file is frozen), so tag history still
+#: governs them. They can't publish or gain a verified row, and a new tag of
+#: one is refused as missing from the inventory.
+RETIRED_MODULE_DISTRIBUTIONS: Final = frozenset(
+    {"dotmac-finance", "dotmac-service-catalog"}
+)
+
+#: The verified releases of retired modules, one tag each, tag -> distribution.
+#: The ledger is history and keeps their rows, so it must go on reading them
+#: once the module is off the allowlist; otherwise no module could be recorded.
+#: Only these exact tags: any other row of such a module is refused, and none of
+#: these can be written anew.
+RETIRED_VERIFIED_RELEASES: Final = {"dotmac-finance-v0.2.0a1": "dotmac-finance"}
+
+
 def _coordinate(tag: str, *, targets: set[str]) -> tuple[str, str]:
     if not isinstance(tag, str):
         raise ReleaseRecordError("module release tag must be a string")
@@ -527,7 +543,10 @@ def parse_module_release_verifications(
                 "adopting_run_id"
             )
         tag = row["tag"]
-        distribution, version = _coordinate(tag, targets=governed)
+        retired = RETIRED_VERIFIED_RELEASES.get(tag) if isinstance(tag, str) else None
+        distribution, version = _coordinate(
+            tag, targets=governed if retired is None else governed | {retired}
+        )
         if row["distribution"] != distribution or row["version"] != version:
             raise ReleaseRecordError(
                 f"module verification {tag} has mismatched identity"
@@ -597,6 +616,7 @@ def parse_legacy_module_tags(
 ) -> dict[str, dict[str, str]]:
     """Historical tag coordinates only; never a verified/pinnable wheel."""
     governed = module_release_targets() if targets is None else targets
+    governed = governed | RETIRED_MODULE_DISTRIBUTIONS
     document = _json_without_duplicate_keys(text, name="legacy module tags")
     if (
         not isinstance(document, dict)
@@ -636,6 +656,7 @@ def live_module_tag_refs(
 ) -> dict[str, tuple[str, str]]:
     """Use the same complete local Git tag oracle as the release-history gate."""
     governed = module_release_targets() if targets is None else targets
+    governed = governed | RETIRED_MODULE_DISTRIBUTIONS
     if _git("rev-parse", "--is-shallow-repository").strip() != "false":
         raise ReleaseRecordError("module tag oracle is shallow or unavailable")
     rows = _git(
@@ -881,6 +902,10 @@ def add_module_release_verification(
         raise ReleaseRecordError(
             f"module release verification for {distribution} {version} "
             "already exists with different coordinates"
+        )
+    if tag in RETIRED_VERIFIED_RELEASES:
+        raise ReleaseRecordError(
+            f"{distribution} is retired: its release row is history, not written anew"
         )
     releases = cast(list[object], document["releases"])
     releases.append(row)

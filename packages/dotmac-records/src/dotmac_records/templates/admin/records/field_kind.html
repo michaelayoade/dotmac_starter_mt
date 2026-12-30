@@ -1,0 +1,40 @@
+{# The fields of one kind. Context: code, title, fields, lists, types, audiences, error. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, checkbox_field, form_actions %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+
+{% block admin_content %}
+{% call page_frame(title, back_href=surface_url('fields')) %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% for field in fields %}
+<form class="dmui-form" method="post" action="{{ surface_url('field_save', code=code) }}" aria-label="{{ field.label }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="field_id" value="{{ field.id }}">
+  <input type="hidden" name="seen" value="{{ seen[field.id] }}">
+  <h2>{{ field.label }} ({{ field.kind }})</h2>
+  {{ text_field("section", "Section", value=field.section) }}
+  {{ text_field("position", "Order", value=field.position, kind="number") }}
+  {{ checkbox_field("required", "Must be filled", checked=field.required) }}
+  {{ checkbox_field("private", "Not in lists and files", checked=field.private) }}
+  {% for a in audiences %}{{ checkbox_field("to_" ~ a, "Shown to " ~ a, checked=a in field.audiences.split()) }}{% endfor %}
+  {{ checkbox_field("active", "In use", checked=field.active) }}
+  {{ form_actions("Save") }}
+</form>
+{% else %}
+{{ empty_state(title="No fields") }}
+{% endfor %}
+<form class="dmui-form" method="post" action="{{ surface_url('field_save', code=code) }}" aria-label="New field">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>New field</h2>
+  {{ text_field("label", "Name", required=true) }}
+  <label>Kind <select class="dmui-field__control" name="kind">{% for type in types %}<option value="{{ type }}">{{ type }}</option>{% endfor %}</select></label>
+  <label>List <select class="dmui-field__control" name="list_id"><option value=""></option>{% for item in lists %}<option value="{{ item.id }}">{{ item.name }}</option>{% endfor %}</select></label>
+  {{ text_field("section", "Section") }}
+  {{ checkbox_field("required", "Must be filled") }}
+  {{ checkbox_field("private", "Not in lists and files") }}
+  {% for a in audiences %}{{ checkbox_field("to_" ~ a, "Shown to " ~ a) }}{% endfor %}
+  {{ form_actions("Add") }}
+</form>
+{% endcall %}
+{% endblock %}

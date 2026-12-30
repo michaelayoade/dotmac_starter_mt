@@ -10,6 +10,7 @@ import pytest
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.messaging.models import OutboxEvent
 from dotmac_kernel.models import Base, Tenant
+from dotmac_kernel.settings_models import DomainSetting
 from dotmac_referrals import (
     CaptureReferral,
     CaptureReferralV2,
@@ -19,11 +20,13 @@ from dotmac_referrals import (
     IssueCode,
     NotFound,
     RecordConversion,
+    ReferralError,
     capture_referral,
     capture_referral_v2,
     create_programme,
     issue_code,
     record_conversion,
+    reject_referral,
 )
 from dotmac_referrals.models import ALL_MODELS
 from sqlalchemy import create_engine, select
@@ -47,6 +50,7 @@ def db() -> Iterator[Session]:
         tables=(
             Tenant.__table__,
             OutboxEvent.__table__,
+            DomainSetting.__table__,
             *(model.__table__ for model in ALL_MODELS),
         ),
     )
@@ -228,7 +232,7 @@ def test_v2_capture_stores_the_opaque_location_and_is_idempotent(
     assert first.id == replay.id
     assert first.service_location_ref == "loc:site-0001"
     assert first.referred_subject_ref == "prospect:opaque-1"
-    assert first.status == "attributed"
+    assert first.status == "waiting"
 
 
 def test_v2_capture_location_is_optional_and_a_replay_cannot_change_it(
@@ -302,4 +306,21 @@ def test_v2_capture_refuses_an_unknown_code_and_other_tenants(db: Session) -> No
     with pytest.raises(NotFound):
         capture_referral_v2(
             db, scope=TenantScope(TENANT_B), command=_v2(), recorded_at=NOW
+        )
+
+
+def test_a_rejected_referral_keeps_its_reason_and_cannot_qualify(db: Session) -> None:
+    scope = TenantScope(TENANT_A)
+    _live_code(db, scope)
+    row = capture_referral_v2(db, scope=scope, command=_v2(), recorded_at=NOW)
+    with pytest.raises(ReferralError):
+        reject_referral(db, scope=scope, referral_id=row.id, reason=" ")
+    reject_referral(db, scope=scope, referral_id=row.id, reason="not a new person")
+    assert (row.status, row.reward_state) == ("rejected", "none")
+    with pytest.raises(Conflict):
+        record_conversion(
+            db,
+            scope=scope,
+            command=RecordConversion(row.id, "c-1", "c" * 64),
+            recorded_at=NOW,
         )

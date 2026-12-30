@@ -46,6 +46,7 @@ from dotmac_kernel.app_factory import (
     _referenced_permissions,
 )
 from dotmac_kernel.deps import require_capability, require_permission
+from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.features import FeatureManifest
 from dotmac_kernel.middleware.security_headers import _STRICT_CSP
 from dotmac_kernel.modules import UNVERSIONED
@@ -68,7 +69,11 @@ _TIGHTER_CSP = _STRICT_CSP.replace(
 
 
 def _paths(app) -> set[str]:
-    return {r.path for r in app.routes if isinstance(r, APIRoute)}
+    return {
+        r.path
+        for r in iter_effective_routes(app.routes)
+        if isinstance(r.original, APIRoute)
+    }
 
 
 def _has_static_mount(app) -> bool:
@@ -240,7 +245,7 @@ def test_disabled_module_routes_are_absent():
     paths = _paths(app)
     assert not any(p.startswith("/parties") for p in paths)
     # A different feature is unaffected.
-    assert any(p.startswith("/rbac") or "/admin/roles" in p for p in paths)
+    assert any(p.startswith("/custom-fields") for p in paths)
 
 
 def test_security_headers_middleware_is_wired():
@@ -435,7 +440,11 @@ def test_route_code_walker_expands_fastapi_lazy_route_contexts():
     def probe() -> dict[str, bool]:
         return {"ok": True}
 
-    route = next(item for item in eager_app.routes if isinstance(item, APIRoute))
+    route = next(
+        item
+        for item in iter_effective_routes(eager_app.routes)
+        if isinstance(item.original, APIRoute)
+    )
     context = SimpleNamespace(
         dependant=route.dependant,
         methods={"GET"},
@@ -487,10 +496,51 @@ def test_assembly_template_override_takes_precedence(tmp_path: Path):
 
 def _reference_modules() -> list[FeatureManifest]:
     from dotmac_kernel.features import load_manifests
+    from dotmac_kernel.modules import ModuleManifest
+    from dotmac_kernel.settings_pages import (
+        SettingsField,
+        SettingsGroup,
+        SettingsPageSpec,
+        SettingsSection,
+    )
+    from dotmac_kernel.web_surfaces import LocalizedText
 
+    from app import reference_settings
     from app.features import FEATURE_MODULES
 
-    return list(load_manifests(FEATURE_MODULES))
+    # Every composed module is checked at start: the features' own settings are
+    # placed by the product's settings module, with the permissions and groups
+    # its pages name.
+    places = ModuleManifest(
+        code="test_settings_places",
+        version="0.0.0",
+        permissions=(
+            PermissionSpec("settings_admin.read"),
+            PermissionSpec("settings_admin.manage"),
+        ),
+        settings_groups=tuple(
+            SettingsGroup(code, LocalizedText(f"test.group.{code}", code.title()))
+            for code in ("security", "records")
+        ),
+        settings_pages=(
+            SettingsPageSpec(
+                code="test.limits",
+                title="Limits",
+                group="records",
+                fields=(
+                    SettingsField(
+                        "audit", "bulk_row_limit", "number", section="limits"
+                    ),
+                ),
+                sections=(
+                    SettingsSection("limits", LocalizedText("test.limits", "Limits")),
+                ),
+                read="settings_admin.read",
+                manage="settings_admin.manage",
+            ),
+        ),
+    )
+    return [*load_manifests(FEATURE_MODULES), places, reference_settings.module]
 
 
 # ---------------------------------------------------------------------------
@@ -565,7 +615,7 @@ def test_disabled_module_is_installed_but_not_enabled_in_the_inventory():
     )
     by_code = {e.code: e for e in app.state.module_inventory}
     assert by_code["parties"].enabled is False
-    assert by_code["auth"].enabled is True
+    assert by_code["rbac"].enabled is True
 
 
 def test_create_app_fails_closed_on_an_incoherent_module_set():
@@ -694,6 +744,30 @@ def test_create_app_attaches_the_read_only_assembly_permission_plan() -> None:
     assert app.state.permission_plan.diff(PermissionState()).missing_roles == (
         "finance_manager",
     )
+
+
+def test_the_permission_plan_holds_the_rights_of_the_kernels_kinds() -> None:
+    router = APIRouter()
+
+    @router.get("/places", dependencies=[Depends(require_permission("place.read"))])
+    def places() -> None:
+        return None
+
+    profile = RoleGrantProfile("p", (RoleGrant("admin", "place.read"),))
+    app = create_app(
+        ProductAssemblySpec(
+            api_documentation=_DOCS_POLICY,
+            name="kind-rights",
+            modules=(FeatureManifest(name="expense", routers=(router,)),),
+            role_definitions=(RoleDefinition("admin"),),
+            role_grant_profiles=(profile,),
+            web_enabled=False,
+            platform_surface_enabled=False,
+        )
+    )
+    plan = app.state.permission_plan
+    assert {"place.read", "place.change"} <= {d.code for d in plan.definitions}
+    assert plan.grants == profile.grants
 
 
 def test_create_app_rejects_profile_reference_to_undeclared_permission() -> None:

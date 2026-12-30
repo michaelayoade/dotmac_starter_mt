@@ -145,7 +145,10 @@ def test_the_renderer_reproduces_the_checked_in_baseline_byte_for_byte():
     """The post-tag recorder and the manual Make target share one renderer."""
 
     _require_tags()
-    assert _drift.render_baseline() == BASELINE_PATH.read_text()
+    rendered, committed = _drift.render_baseline(), BASELINE_PATH.read_text()
+    assert rendered == committed, "lines that differ: " + " | ".join(
+        sorted(set(rendered.splitlines()) ^ set(committed.splitlines()))
+    )
 
 
 def test_the_comparison_actually_reaches_released_distributions():

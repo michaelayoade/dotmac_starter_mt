@@ -1,0 +1,17 @@
+# /etc/dotmac-deploy/server.toml: root-owned, 0600, folder not writable by others.
+# Read by the engine and the agent. `dotmac-server` writes [agent] and
+# [environments]; an order can change neither.
+state_dir = "/var/lib/dotmac-deploy"
+docker = "/usr/bin/docker"
+
+[signer]
+cosign = ["/usr/local/bin/cosign"]
+identity = "<build workflow identity>"
+issuer = "https://token.actions.githubusercontent.com"
+
+[environments]
+# erp = "/etc/dotmac-deploy/erp"
+
+[agent]
+# engine = ["/opt/dotmac-agent/venv/bin/dotmac-deploy"]
+# cp_url, server_id and order_keys are written by `dotmac-server enroll`.

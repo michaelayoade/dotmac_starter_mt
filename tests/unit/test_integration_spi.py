@@ -189,14 +189,20 @@ def test_a_literal_secret_in_config_is_refused_at_any_depth() -> None:
         validate_config_revision({"auth": {"api_key": "sk_live_abc123"}}, {})
 
 
-def test_a_reference_in_the_same_place_is_accepted() -> None:
-    validate_config_revision({"auth": {"api_key": "bao://kv/stripe#key"}}, {})
+def test_a_reference_in_config_is_refused_too() -> None:
+    """A connection's secrets are listed by name in `secret_refs`, nowhere else."""
+    with pytest.raises(SecretValueError, match="put_connector_secret"):
+        validate_config_revision({"auth": {"api_key": "bao://kv/stripe#key"}}, {})
 
 
 def test_secret_refs_must_hold_references_not_values() -> None:
-    with pytest.raises(SecretValueError, match="not a reference"):
-        validate_config_revision({}, {"token": "hunter2"})
-    validate_config_revision({}, {"token": "bao://kv/x#t"})
+    with pytest.raises(SecretValueError, match="not a name"):
+        validate_config_revision({}, {"token": "p@ssw0rd!"})
+    validate_config_revision({}, {"token": "stripe-token"})
+    for where in ("bao://kv/x#t", "env://X", "file:///etc/x", "a/b", "worker.keys"):
+        with pytest.raises(SecretValueError) as caught:
+            validate_config_revision({}, {"token": where})
+        assert "token" in str(caught.value) and where not in str(caught.value)
 
 
 def test_an_unrecognised_scheme_is_not_a_reference() -> None:

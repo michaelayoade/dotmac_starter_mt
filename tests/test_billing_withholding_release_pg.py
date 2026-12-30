@@ -38,6 +38,7 @@ from dotmac_billing.withholding_release import (
 from dotmac_kernel.cache import PlatformScope
 from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.planes import ModulePlane
+from dotmac_kernel.testing.stand_ins import stand_in
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -279,7 +280,9 @@ def test_a_discharge_after_a_release_is_refused_by_service_and_by_database(
             )
         assert _code(refused) == "billing.withholding_exceeds_frozen_component"
         monkeypatch.setattr(
-            service, "_require_frozen_withholding", lambda *a, **k: None
+            service,
+            "_require_frozen_withholding",
+            stand_in(service._require_frozen_withholding, lambda *a, **k: None),
         )
         with pytest.raises(DBAPIError, match="leaves its frozen component"):
             accept_withholding_discharge(

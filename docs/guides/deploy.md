@@ -20,7 +20,14 @@
 - Use [.env.example](../../.env.example) to prepare the root `.env`.
 - Set `ENVIRONMENT=prod` and all three database URLs.
 - Set the real `PLATFORM_ROOT_DOMAIN` and `TRUSTED_HOSTS`.
+- One company: the application also answers to the host name of `BRAND_APP_URL`; list that name in `TRUSTED_HOSTS`.
 - Supply strong `JWT_SECRET`, `SESSION_HASH_SECRET` and `CSRF_SECRET` values.
+- While `MACHINE_CREDENTIAL_HMAC_KEY` is not set, API keys are hashed with a secret
+  derived from `SESSION_HASH_SECRET`. Changing it ends every API key, connections
+  between applications included.
+- Optional: `MACHINE_CREDENTIAL_HMAC_KEY`, at least 32 bytes and distinct from the other
+  secrets. Changing it ends every API key, connections between applications included; so
+  does setting it after keys were made without it.
 - Keep CSRF enabled. Its secret must be at least 32 bytes and different from the other two.
 - Set registry-qualified `IMAGE_NAME` and the initial `APP_IMAGE` pin.
 - Match `APP_PORT` with the listener and probe; the default is 8000.

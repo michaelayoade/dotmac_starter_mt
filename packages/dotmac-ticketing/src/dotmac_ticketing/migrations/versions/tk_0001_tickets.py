@@ -389,8 +389,7 @@ def _upgrade_platform_plane() -> None:
         "TO platform_api;"
     )
     op.execute(
-        "GRANT SELECT, INSERT, UPDATE, DELETE ON mod_tkt.platform_tickets "
-        "TO app_admin;"
+        "GRANT SELECT, INSERT, UPDATE, DELETE ON mod_tkt.platform_tickets TO app_admin;"
     )
     op.execute(
         "GRANT SELECT, INSERT, UPDATE, DELETE ON mod_tkt.platform_ticket_comments "

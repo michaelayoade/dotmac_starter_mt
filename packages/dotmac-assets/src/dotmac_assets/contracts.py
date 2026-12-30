@@ -4,19 +4,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from enum import Enum
+from decimal import Decimal
+from enum import StrEnum
 from uuid import UUID
 
 
-class AssetState(str, Enum):
+class AssetState(StrEnum):
     REGISTERED = "registered"
     IN_SERVICE = "in_service"
+    IN_STORE = "in_store"
+    FAULTY = "faulty"
+    UNDER_REPAIR = "under_repair"
     OUT_OF_SERVICE = "out_of_service"
     RETIRED = "retired"
     DISPOSED = "disposed"
 
 
-class AssetCondition(str, Enum):
+class AssetCondition(StrEnum):
     NEW = "new"
     GOOD = "good"
     FAIR = "fair"
@@ -24,28 +28,28 @@ class AssetCondition(str, Enum):
     DAMAGED = "damaged"
 
 
-class AssignmentStatus(str, Enum):
+class AssignmentStatus(StrEnum):
     ACTIVE = "active"
     RETURNED = "returned"
     TRANSFERRED = "transferred"
     LOST = "lost"
 
 
-class MaintenanceKind(str, Enum):
+class MaintenanceKind(StrEnum):
     PREVENTIVE = "preventive"
     CORRECTIVE = "corrective"
     INSPECTION = "inspection"
     OTHER = "other"
 
 
-class MaintenanceStatus(str, Enum):
+class MaintenanceStatus(StrEnum):
     SCHEDULED = "scheduled"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 
 
-class DisposalMethod(str, Enum):
+class DisposalMethod(StrEnum):
     SALE = "sale"
     SCRAP = "scrap"
     DONATION = "donation"
@@ -55,11 +59,40 @@ class DisposalMethod(str, Enum):
     TRANSFER = "transfer"
 
 
-class DisposalStatus(str, Enum):
+class DisposalStatus(StrEnum):
     REQUESTED = "requested"
     APPROVED = "approved"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+    BOOKED = "booked"
+    REVERSED = "reversed"
+
+
+@dataclass(frozen=True, slots=True)
+class BoughtAsset:
+    """What a goods receipt or a supplier's bill hands over for one asset.
+
+    ``bought_ref`` names the line that bought it, so the same line never makes
+    two assets. The bill books the cost; nothing is booked here."""
+
+    bought_ref: str
+    code: str
+    name: str
+    category_id: UUID
+    #: None: made again without a cost, as it was before it went back.
+    cost: Decimal | None
+    currency: str
+    acquired_on: date
+    supplier_ref: str | None = None
+    actor_id: UUID | None = None
+    serial_number: str | None = None
+
+
+class AnotherPrice(StrEnum):
+    """What happens to a later bill's difference on an asset already in use."""
+
+    COST = "cost"
+    EXPENSE = "expense"
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,39 +206,19 @@ class DisposalRequest:
     method: DisposalMethod
     requested_on: date
     reason: str
-    actor_id: UUID
     recipient_ref: str | None = None
     external_authorization_ref: str | None = None
     notes: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class DisposalApprove:
-    disposal_id: UUID
-    expected: DisposalStatus
-    actor_id: UUID
-    approved_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class DisposalComplete:
-    disposal_id: UUID
-    expected: DisposalStatus
-    disposed_on: date
-    actor_id: UUID
-    external_finance_ref: str | None = None
-    notes: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class DisposalCancel:
-    disposal_id: UUID
-    expected: DisposalStatus
-    reason: str
-    actor_id: UUID
+    #: What comes in and what selling costs, in the asset's currency, and the
+    #: account that receives it: the bank, or what we are owed.
+    proceeds: Decimal = Decimal(0)
+    selling_costs: Decimal = Decimal(0)
+    money_account_id: UUID | None = None
+    invoice_ref: str | None = None
 
 
 __all__ = [
+    "BoughtAsset",
     "AssetCondition",
     "AssetCreate",
     "AssetSnapshot",
@@ -214,9 +227,6 @@ __all__ = [
     "AssignmentEnd",
     "AssignmentStatus",
     "AssignmentTransfer",
-    "DisposalApprove",
-    "DisposalCancel",
-    "DisposalComplete",
     "DisposalMethod",
     "DisposalRequest",
     "DisposalStatus",

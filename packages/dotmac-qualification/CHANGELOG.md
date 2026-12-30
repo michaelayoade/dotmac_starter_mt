@@ -1,6 +1,19 @@
 # Changelog — dotmac-qualification
 
+## What makes these records (unreleased, not tested)
+
+- The records nothing names a maker of say in words what makes them
+  (`made_note=`); none of them claims one the register could not check.
+  Declarations only: no right, road or write changes.
+
 ## 0.1.0a2 — unreleased
+
+- Also answers sales for a point (not tested).
+
+- Without a point, a distance limit answers "check"; with no area in use there is no opinion (not tested).
+
+- Answers `sales.coverage` and `customers.coverage`; an area may be a place; without data the answer is check, never no; an optional distance to a mast or access point (qu_0003, not tested).
+- A coverage check can be asked to be built from its page; the application may lock a check and still never change it (qu_0004, not tested).
 
 - Add a decision read for warrant verification: `read_decision` returns a
   `DecisionRead` (decision and case ids, subject and specification references,

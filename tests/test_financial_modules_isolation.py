@@ -15,14 +15,36 @@ from pathlib import Path
 
 import pytest
 from dotmac_banking.manifest import module as banking_module
+from dotmac_kernel.audit_record import _steps_by_action
 from dotmac_kernel.migrations.catalog import audit_live_schemas
 from dotmac_kernel.modules import ModuleManifest
 from dotmac_kernel.namespaces import NamespaceRegistry
 from dotmac_payroll.manifest import module as payroll_module
+from dotmac_payroll.models import PayrollRun
+from dotmac_payroll.records import Loan, Payslip
+from dotmac_payroll.service import PayrollRuleViolation
 from dotmac_tax.manifest import module as tax_module
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Session
+
+from tests.unit.test_payroll_service import paid_from
+
+
+@pytest.fixture(autouse=True)
+def _as_an_action() -> Iterator[None]:
+    """A status changes by its actions only. These tests are of the functions
+    the actions run, so the command road is stood in for."""
+    tables = [PayrollRun.__table__, Loan.__table__, Payslip.__table__]
+    with _steps_by_action(tables, tables):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _books_not_under_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run's entry has its own test; these are not about the ledger."""
+    monkeypatch.setattr("dotmac_payroll.books.run_final", lambda *a, **k: None)
+
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = (
@@ -247,11 +269,11 @@ def test_payroll_consequence_facts_round_trip_on_postgres(
         calculate_employee_payroll,
         create_payroll_run,
         finalize_payroll_run,
-        record_liability_settlement,
     )
     from dotmac_payroll.models import PayrollLiability
     from sqlalchemy import select
 
+    from tests.payroll_road import record_liability_settlement
     from tests.unit.test_payroll_service import _configured_payroll
 
     case, admin_url, app_url = migrated_module
@@ -326,6 +348,7 @@ def test_payroll_consequence_facts_round_trip_on_postgres(
         settlement = record_liability_settlement(
             session,
             tenant_id=tenant_a,
+            payment_id=paid_from(session, tenant_a),
             liability_id=net.id,
             amount=Money.of("10.01", ngn),
             settlement_ref="pg-pay:1",
@@ -368,10 +391,11 @@ def test_payroll_internal_recovery_and_cancel_on_postgres(
         create_payroll_run,
         finalize_payroll_run,
         publish_pay_structure_revision,
-        record_liability_settlement,
     )
     from dotmac_payroll.models import PayrollLiability
     from sqlalchemy import select
+
+    from tests.payroll_road import record_liability_settlement
 
     case, admin_url, app_url = migrated_module
     if case.manifest.code != "payroll":
@@ -475,10 +499,11 @@ def test_payroll_internal_recovery_and_cancel_on_postgres(
             "1410": Decimal("200.05"),
             "2040": Decimal("800.05"),
         }
-        with pytest.raises(Exception, match="internal recovery"):
+        with pytest.raises(PayrollRuleViolation, match="internal recovery"):
             record_liability_settlement(
                 session,
                 tenant_id=tenant_a,
+                payment_id=paid_from(session, tenant_a),
                 liability_id=recovery.id,
                 amount=Money.of("1.00", ngn),
                 settlement_ref="x",
@@ -540,8 +565,6 @@ def test_payroll_settlement_reversal_on_postgres(
         create_payroll_run,
         finalize_payroll_run,
         publish_pay_structure_revision,
-        record_liability_settlement,
-        reverse_liability_settlement,
     )
     from dotmac_payroll.models import (
         PayrollLiability,
@@ -549,6 +572,12 @@ def test_payroll_settlement_reversal_on_postgres(
         PayrollSettlementReversal,
     )
     from sqlalchemy import select
+
+    from tests.payroll_road import (
+        record_liability_settlement,
+        reverse_liability_settlement,
+        the_road,
+    )
 
     case, admin_url, app_url = migrated_module
     if case.manifest.code != "payroll":
@@ -661,6 +690,7 @@ def test_payroll_settlement_reversal_on_postgres(
         settlement = record_liability_settlement(
             session,
             tenant_id=tenant_a,
+            payment_id=paid_from(session, tenant_a),
             liability_id=net.id,
             amount=Money.of("800.05", ngn),
             settlement_ref="PAY-PG-1",
@@ -684,8 +714,8 @@ def test_payroll_settlement_reversal_on_postgres(
             recorded_by_id=recorder,
             recorded_at=now,
         )
-        session.add(forged)
-        session.flush()
+        with the_road(session):
+            session.add(forged)
         with pytest.raises(PayrollRuleViolation, match="internal recovery"):
             reverse(session, forged)
 
@@ -718,6 +748,7 @@ def test_payroll_settlement_reversal_on_postgres(
         again = record_liability_settlement(
             session,
             tenant_id=tenant_a,
+            payment_id=paid_from(session, tenant_a),
             liability_id=net.id,
             amount=Money.of("800.05", ngn),
             settlement_ref="PAY-PG-2",
@@ -732,6 +763,7 @@ def test_payroll_settlement_reversal_on_postgres(
         part = record_liability_settlement(
             session,
             tenant_id=tenant_a,
+            payment_id=paid_from(session, tenant_a),
             liability_id=net.id,
             amount=Money.of("300.00", ngn),
             settlement_ref="PAY-PG-3",
@@ -766,7 +798,7 @@ def test_payroll_settlement_reversal_on_postgres(
     admin.dispose()
 
     # Downgrade guard: refused while reversals exist (even though the schema
-    # is otherwise unchanged), and the lineage is still at py_0003.
+    # is otherwise unchanged), and the lineage is still at its head.
     from alembic import command
 
     os.environ["MIGRATION_DATABASE_URL"] = admin_url
@@ -775,7 +807,7 @@ def test_payroll_settlement_reversal_on_postgres(
     admin = create_engine(admin_url)
     with admin.connect() as conn:
         heads = conn.execute(text("SELECT version_num FROM public.alembic_version"))
-        assert "py_0004_liability_adjustments" in heads.scalars().all()
+        assert "py_0021_told_by_hand" in heads.scalars().all()
     admin.dispose()
 
 
@@ -820,12 +852,12 @@ def test_payroll_a6_liability_adjustment_on_postgres(
         create_payroll_run,
         effective_liability_amount,
         finalize_payroll_run,
-        record_liability_settlement,
     )
     from dotmac_payroll.models import PayrollLiability, PayrollLiabilityAdjustment
     from sqlalchemy import select
     from sqlalchemy.exc import IntegrityError
 
+    from tests.payroll_road import record_liability_settlement
     from tests.unit.test_payroll_service import _configured_payroll
 
     case, admin_url, app_url = migrated_module
@@ -925,6 +957,7 @@ def test_payroll_a6_liability_adjustment_on_postgres(
             record_liability_settlement(
                 session,
                 tenant_id=tenant_a,
+                payment_id=paid_from(session, tenant_a),
                 liability_id=net.id,
                 amount=Money.of(str(original), ngn),
                 settlement_ref="PG-PAY-FULL",
@@ -935,6 +968,7 @@ def test_payroll_a6_liability_adjustment_on_postgres(
         record_liability_settlement(
             session,
             tenant_id=tenant_a,
+            payment_id=paid_from(session, tenant_a),
             liability_id=net.id,
             amount=Money.of(str(effective_liability_amount(net)), ngn),
             settlement_ref="PG-PAY-EFF",
@@ -1006,3 +1040,42 @@ def test_payroll_a6_downgrade_succeeds_when_no_adjustment_exists(
         assert cols == 0
     admin.dispose()
     command.upgrade(config, "heads")
+
+
+def test_payroll_payment_tables_are_closed_by_the_database(
+    migrated_module: tuple[ModuleCase, str, str],
+) -> None:
+    """py_0008: past the command road the database refuses, also a statement the
+    session's own check never sees."""
+    from dotmac_kernel.command_guard import _road_open
+    from dotmac_payroll.manifest import module
+    from dotmac_payroll.models import PayrollPayment
+
+    case, admin_url, app_url = migrated_module
+    if case.manifest.code != "payroll":
+        pytest.skip("payroll-only proof")
+    tenant_a, _ = _seed_tenants(admin_url)
+    add = text(
+        "INSERT INTO mod_payroll.payroll_payments (id, tenant_id, kind, "
+        "account_ref, beneficiary_ref, bank_account_id, cash_account_id, "
+        "currency_code, minor_units, paid_on, amount, unused, reference, "
+        "request_key, status, recorded_by_id, recorded_at) VALUES "
+        "(gen_random_uuid(), :tenant, 'salaries', '', '', gen_random_uuid(), "
+        "gen_random_uuid(), 'NGN', 2, DATE '2026-08-05', 0, 0, 'REF', 'key', "
+        "'recorded', gen_random_uuid(), now())"
+    )
+    engine = create_engine(app_url)
+    where = text("SELECT set_config('app.current_tenant', :t, true)")
+    for statement in (add, text("DELETE FROM mod_payroll.payroll_payments")):
+        with engine.connect() as connection, connection.begin():
+            connection.execute(where, {"t": str(tenant_a)})
+            with pytest.raises(
+                ProgrammingError, match="commands only|permission denied"
+            ):
+                connection.execute(statement, {"tenant": tenant_a})
+    with _tenant_session(app_url, tenant_a) as session:
+        with _road_open(session, module, (PayrollPayment,)):
+            session.execute(add, {"tenant": tenant_a})
+        with pytest.raises(ProgrammingError, match="commands only"):
+            session.execute(add, {"tenant": tenant_a})
+    engine.dispose()

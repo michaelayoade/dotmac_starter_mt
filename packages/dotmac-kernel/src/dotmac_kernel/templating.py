@@ -60,6 +60,11 @@ from dotmac_kernel.branding import get_brand
 from dotmac_kernel.display import DisplaySettings, default_display
 from dotmac_kernel.features import NavItem
 from dotmac_kernel.modules import AnyManifest
+from dotmac_kernel.point_calls import left_out_said
+from dotmac_kernel.status_vocabulary import (
+    StatusPresentation,
+    StatusVocabulariesNotInstalledError,
+)
 from dotmac_kernel.web_surfaces import SurfaceContext, surface_route_name
 
 # Templates and static assets are shipped as KERNEL PACKAGE DATA and resolved
@@ -249,24 +254,54 @@ templates.env.globals.setdefault("nav_items", ())
 templates.env.globals.setdefault("extra_stylesheets", ())
 
 
-@lru_cache(maxsize=256)
-def _asset_version(path: str) -> str:
-    """sha256 of the asset's content, truncated — a cache-busting token.
+#: (URL prefix, directories searched in order). `create_app` installs exactly the
+#: layers it mounts, so a link names the version of the file that will be served.
+_static_layers: tuple[tuple[str, tuple[Path, ...]], ...] = (
+    ("/static/", (_PKG_DIR / "static",)),
+)
 
-    Ported from ST:app/templates.py::_asset_version. A missing/unbuilt
-    asset (e.g. `static/css/main.css` before `npm run css:build` has ever
-    run) degrades to "missing" instead of raising, so a template render
-    never 500s over an absent static file.
+
+def compose_static(layers: Sequence[tuple[str, Sequence[Path]]]) -> None:
+    """Install the static layers, in mount order (first matching prefix wins)."""
+    global _static_layers
+    _static_layers = tuple((prefix, tuple(dirs)) for prefix, dirs in layers)
+
+
+@lru_cache(maxsize=1024)
+def _version_of(file: str, mtime_ns: int, size: int) -> str:
+    return sha256(Path(file).read_bytes()).hexdigest()[:12]
+
+
+def file_version(file: str) -> str:
+    """The version of one served file: the start of its sha256.
+
+    Cached on the file's stat, so a changed file is hashed again.
     """
-    normalized = path.split("?", 1)[0].lstrip("/")
-    if not normalized.startswith("static/"):
-        return "missing"
-    # Resolve against the kernel's packaged static/ (package path), not CWD.
-    asset = _PKG_DIR / normalized
-    try:
-        return sha256(asset.read_bytes()).hexdigest()[:12]
-    except OSError:
-        return "missing"
+    stat = Path(file).stat()
+    return _version_of(file, stat.st_mtime_ns, stat.st_size)
+
+
+def _asset_version(path: str) -> str:
+    """The version of the file a `/static/...` link will be served from.
+
+    Looks through the same layers, in the same order, that `create_app` mounts,
+    so a file of `dotmac-ui`, of another package or of the app has a real
+    version. A file that is not there (e.g. `static/css/main.css` before the
+    stylesheet has been built) degrades to "missing" instead of raising, so a
+    template render never 500s over an absent static file.
+    """
+    normalized = "/" + path.split("?", 1)[0].lstrip("/")
+    for prefix, directories in _static_layers:
+        if normalized.startswith(prefix):
+            for directory in directories:
+                asset = directory / normalized[len(prefix) :]
+                try:
+                    if asset.is_file():
+                        return file_version(str(asset.resolve()))
+                except OSError:
+                    return "missing"
+            break  # a mount answers for everything under its prefix
+    return "missing"
 
 
 def static_asset_url(path: str) -> str:
@@ -274,6 +309,16 @@ def static_asset_url(path: str) -> str:
     normalized = "/" + path.lstrip("/")
     separator = "&" if "?" in normalized else "?"
     return f"{normalized}{separator}v={_asset_version(normalized)}"
+
+
+@pass_context
+def _static_asset_url_global(context: Any, path: str) -> str:
+    """`static_asset_url`, under the prefix when the app was attached to
+    another one (`dotmac_kernel.attach`). Empty prefix for a whole app."""
+    request = context.get("request")
+    app = getattr(request, "scope", {}).get("app") if request is not None else None
+    prefix = getattr(getattr(app, "state", None), "asset_prefix", "")
+    return f"{prefix}{static_asset_url(path)}"
 
 
 def current_year() -> int:
@@ -284,7 +329,7 @@ def current_year() -> int:
 # static/tenant-override split. `get_brand()` is `lru_cache`d, so this is a
 # cheap dict lookup after the first call, not a re-read of brand.json.
 templates.env.globals["brand"] = get_brand()
-templates.env.globals["static_asset_url"] = static_asset_url
+templates.env.globals["static_asset_url"] = _static_asset_url_global
 templates.env.globals["current_year"] = current_year
 
 
@@ -305,6 +350,44 @@ def surface_url(context: Any, local_route_name: str, **path_params: object) -> s
 
 
 templates.env.globals["surface_url"] = surface_url
+
+
+@pass_context
+def status_of(context: Any, vocabulary: str, value: object) -> StatusPresentation:
+    """Label and tone of a stored status, from the app's declared vocabularies.
+
+    Refuses an undeclared vocabulary or value rather than printing the stored
+    word; see `dotmac_kernel.status_vocabulary`.
+    """
+
+    request = context.get("request")
+    if request is None:
+        raise StatusVocabulariesNotInstalledError(
+            "status_of requires a request template context; inside an imported "
+            "macro, import it `with context` or resolve the status in the caller"
+        )
+    app = getattr(request, "scope", {}).get("app")
+    registry = getattr(getattr(app, "state", None), "status_vocabulary_registry", None)
+    if registry is None:
+        raise StatusVocabulariesNotInstalledError(
+            "status_of requires an app built by create_app, which installs the "
+            "status vocabulary registry on app.state"
+        )
+    return registry.present(vocabulary, value)
+
+
+templates.env.globals["status_of"] = status_of
+templates.env.globals["left_out"] = left_out_said
+
+
+def titled(request: Request, title: str) -> dict[str, str]:
+    """``page_title`` for a page that isn't declared, nothing where the route's
+    ``WebPage`` names it: for a function that draws a page and also answers the
+    press on it, whose route declares none."""
+    surface = getattr(request.state, "surface_context", None)
+    if getattr(surface, "page", None) is None:
+        return {"page_title": title}
+    return {}
 
 
 def render(
@@ -359,6 +442,13 @@ def render(
         )
 
     ctx = dict(context or {})
+    if "page_title" in ctx and getattr(
+        getattr(request.state, "surface_context", None), "page", None
+    ):
+        raise ValueError(
+            "page_title is declared once, on the surface's WebPage; a route "
+            "must not also pass it"
+        )
     surface: SurfaceContext | None = getattr(request.state, "surface_context", None)
     if surface is None:
         # Request.app indexes scope["app"] and raises for a bare request.
@@ -379,12 +469,23 @@ def render(
     # unaffected: `mount_web_surfaces` sets both the per-request context and
     # `app.state.default_surface_context`, so `surface` is never None there.
     ctx.setdefault("surface", surface or SurfaceContext.empty())
+    if surface is not None and surface.page is not None:
+        ctx["page_title"] = surface.page.title
     if surface is not None:
         ctx.setdefault("enabled_features", surface.enabled_modules)
         ctx.setdefault("nav_items", surface.navigation)
         ctx.setdefault("extra_stylesheets", surface.stylesheets)
     ctx.setdefault("csrf_token", getattr(request.state, "csrf_token", ""))
     branding = getattr(request.state, "branding", None)
+    if branding is None:
+        # A page that never resolved the brand (error pages, platform hosts)
+        # reads the product default of the app's brand source, never the
+        # process-static global fixed at import. No source: nothing is set and
+        # the global answers, exactly as before.
+        from dotmac_kernel.branding import brand_source_of, default_brand_for
+
+        if brand_source_of(request) is not None:
+            branding = default_brand_for(request)
     if branding is not None:
         ctx.setdefault("brand", branding)
     return renderer.TemplateResponse(request, name, ctx, status_code=status_code)
@@ -396,6 +497,7 @@ __all__ = [
     "install_surface_globals",
     "render",
     "static_dir",
+    "titled",
     "use_assembly_templates",
     "validate_template_names",
 ]

@@ -28,6 +28,9 @@ def test_manifest_owns_only_the_tenant_sales_lineage() -> None:
         "module_database_roles.v1",
         "idempotency_ledger.v1",
         "outbox_relay.v1",
+        "tenant_audit_log.v1",
+        "tenant_settings.v1",
+        "party_person_catalog.v1",
     }
 
 
@@ -49,6 +52,8 @@ def test_every_sales_model_is_tenant_scoped_in_its_own_schema() -> None:
         Quote,
         QuoteDiscountRevision,
         QuoteLine,
+        SalesOrder,
+        SalesOrderLine,
     )
 
     models = (
@@ -59,6 +64,8 @@ def test_every_sales_model_is_tenant_scoped_in_its_own_schema() -> None:
         Quote,
         QuoteLine,
         QuoteDiscountRevision,
+        SalesOrder,
+        SalesOrderLine,
     )
     assert {model.__tablename__ for model in models} == set(TENANT_TABLES)
     for model in models:
@@ -72,9 +79,9 @@ def test_every_sales_model_is_tenant_scoped_in_its_own_schema() -> None:
 
 
 def test_handoff_cannot_carry_downstream_owner_ids() -> None:
-    from dotmac_sales import AcceptedQuoteHandoffV1
+    from dotmac_sales import AcceptedQuoteHandoffV2
 
-    names = {field.name for field in fields(AcceptedQuoteHandoffV1)}
+    names = {field.name for field in fields(AcceptedQuoteHandoffV2)}
     forbidden = {
         "sales_order_id",
         "subscriber_id",
@@ -123,4 +130,4 @@ def test_extraction_dossier_names_sub_as_first_cutover_and_campaigns_out() -> No
     assert 'source_mode = "product-first"' in dossier
     assert "dotmac_sub is cutover 1" in dossier
     assert "Keep campaigns unverified and untouched" in dossier
-    assert "SalesOrder/order-line ownership outside" in dossier
+    assert "SalesOrder and its lines are owned here" in dossier

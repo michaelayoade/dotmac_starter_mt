@@ -1,0 +1,87 @@
+{# shell_frame(menu, search_url, query="", search_label="Search everything", sign_out_url=none, csrf_token="",
+              skip_label="Skip to main content", menu_label="Menu", rail_label="Collapse menu", sign_out_label="Sign out",
+              brand_name="", user_name=none, brand=none, messages=(), message_words=none, leave_ms=6000,
+              sign_out_link=none)
+   message_words: a mapping (it may be empty) draws the message host; it replaces single words of it.
+   with a {% call %} body: the whole staff page frame. Dark sidebar (product name, rail button, workspace menu), top bar
+   (drawer button, trail from the active workspace and page, the one search with an icon when search_url is given, a
+   small person menu holding Sign out: a form, or a plain link when the app's own sign-out is one), then main. Behaviour: workspace-menu.js and nav-search.js.
+   search_group(group_id) and workspace_home() wraps the cards; search_group(group_id) and workspace_home_group(group_id) wrap a heading and a list, each with a {% call %} body. #}
+{% from "dotmac_ui/components/workspace_menu.html" import workspace_menu %}
+{% from "dotmac_ui/components/brand_mark.html" import brand_mark %}
+{% from "dotmac_ui/components/message_host.html" import message_host %}
+{% set _paths = {
+  "menu": "M4 6h16M4 12h16M4 18h16",
+  "rail": "M11 17l-5-5 5-5M18 17l-5-5 5-5",
+  "search": "M11 18a7 7 0 100-14 7 7 0 000 14zM21 21l-4.5-4.5",
+  "user": "M16 8a4 4 0 11-8 0 4 4 0 018 0zM4 21a8 8 0 0116 0"
+} %}
+{% set _message_words = {
+  "messages": "Messages",
+  "dismiss": "Dismiss",
+  "expired": "This page was opened under another sign-in. Reload it.",
+  "signed_out": "You are signed out. Nothing was sent.",
+  "forbidden": "You are not allowed to do this.",
+  "invalid": "That was not accepted. Check the values.",
+  "failed": "That did not work. Try again."
+} %}
+{% macro shell_icon(name) -%}
+<svg class="dmui-shell__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ _paths[name] }}"/></svg>
+{%- endmacro %}
+{% macro shell_frame(menu, search_url, query="", search_label="Search everything", sign_out_url=none, csrf_token="", skip_label="Skip to main content", menu_label="Menu", rail_label="Collapse menu", sign_out_label="Sign out", brand_name="", user_name=none, brand=none, messages=(), message_words=none, leave_ms=6000, sign_out_link=none, bell_url=none, photo_url=none) -%}
+{%- set pos = namespace(workspace=none, entry=none) -%}
+{%- for w in menu.workspaces if w.active and not w.empty -%}
+{%- set pos.workspace = w -%}
+{%- for e in w.entries if e.active %}{% set pos.entry = e %}{% endfor -%}
+{%- endfor -%}
+<div class="dmui-shell" data-shell>
+<a class="dmui-shell__skip" href="#main-content">{{ skip_label }}</a>
+<aside class="dmui-shell__sidebar" id="workspace-navigation">
+<div class="dmui-shell__brandbar">
+<span class="dmui-shell__brand">{% if brand %}{{ brand_mark(brand) }}{% else %}{{ brand_name }}{% endif %}</span>
+<button type="button" class="dmui-shell__rail" data-nav-rail aria-controls="workspace-navigation" aria-pressed="false" aria-label="{{ rail_label }}" title="{{ rail_label }}">{{ shell_icon("rail") }}</button>
+</div>
+{{ workspace_menu(menu, search_url) }}
+</aside>
+<div class="dmui-shell__body">
+<header class="dmui-shell__topbar">
+<button type="button" class="dmui-shell__drawer" data-nav-drawer aria-controls="workspace-navigation" aria-expanded="false" aria-label="{{ menu_label }}" title="{{ menu_label }}">{{ shell_icon("menu") }}</button>
+{%- if pos.workspace %}
+<nav class="dmui-shell__trail" aria-label="{{ pos.workspace.label }}"><ol class="dmui-shell__trail-list"><li>{{ pos.workspace.label }}</li>{% if pos.entry and pos.entry.label|lower != pos.workspace.label|lower %}<li aria-current="page">{{ pos.entry.label }}</li>{% endif %}</ol></nav>
+{%- endif %}
+{%- if search_url %}
+<form class="dmui-shell__search dmui-shell__search--global" role="search" method="get" action="{{ search_url }}" data-nav-search>
+{{ shell_icon("search") }}<input type="search" name="q" minlength="2" maxlength="100" autocomplete="off" aria-label="{{ search_label }}" placeholder="{{ search_label }}" value="{{ query }}">
+</form>
+{%- endif %}
+{%- if bell_url %}
+<span hx-get="{{ bell_url }}" hx-trigger="load"></span>
+{%- endif %}
+{%- if sign_out_url or sign_out_link %}
+<details class="dmui-shell__user">
+<summary class="dmui-shell__user-summary">{% if photo_url %}<span hx-get="{{ photo_url }}" hx-trigger="load">{{ shell_icon("user") }}</span>{% else %}{{ shell_icon("user") }}{% endif %}<span class="dmui-shell__user-name">{{ user_name or sign_out_label }}</span></summary>
+{%- if sign_out_link %}
+<div class="dmui-shell__signout"><a class="dmui-button" href="{{ sign_out_link }}">{{ sign_out_label }}</a></div>
+{%- else %}
+<form class="dmui-shell__signout" method="post" action="{{ sign_out_url }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<button type="submit" class="dmui-button">{{ sign_out_label }}</button>
+</form>
+{%- endif %}
+</details>
+{%- endif %}
+</header>
+{%- if message_words is not none %}{{ message_host(messages, dict(_message_words, **message_words), leave_ms) }}{% endif %}
+<main id="main-content" class="dmui-shell__main" tabindex="-1">{% if caller is defined %}{{ caller() }}{% endif %}</main>
+</div>
+</div>
+{%- endmacro %}
+{% macro search_group(group_id) -%}
+<section class="dmui-search-group" aria-labelledby="{{ group_id }}">{% if caller is defined %}{{ caller() }}{% endif %}</section>
+{%- endmacro %}
+{% macro workspace_home() -%}
+<div class="dmui-workspace-home">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+{%- endmacro %}
+{% macro workspace_home_group(group_id) -%}
+<section class="dmui-workspace-home__group" aria-labelledby="{{ group_id }}">{% if caller is defined %}{{ caller() }}{% endif %}</section>
+{%- endmacro %}

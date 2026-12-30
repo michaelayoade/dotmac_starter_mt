@@ -45,6 +45,7 @@ from dotmac_billing.withholding_release import (
 )
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.planes import ModulePlane
+from dotmac_kernel.testing.stand_ins import stand_in
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
@@ -798,7 +799,7 @@ def test_tax_snapshot_read_covers_both_modes_and_refuses_native_and_missing(scra
         assert _code(caught) == "open_item_tax_snapshots_native_document"
         db.rollback()
         # Tax is non-zero but no rows exist (the writer is suppressed): refused.
-        with mock.patch.object(mi, "write_tax_snapshots", lambda *a, **k: None):
+        with mock.patch.object(mi, "write_tax_snapshots", stand_in(mi.write_tax_snapshots, lambda *a, **k: None)):
             item = _record(db, w, _debit(w, account, "notax-1"))
         assert _debit(w, account, "x").original.tax_total.amount > 0
         with pytest.raises(BillingRuleViolation) as caught:
@@ -850,7 +851,7 @@ def test_held_partitions_take_no_item_and_no_key_of_the_sealed_population(scratc
         assert _code(caught) == "opening_late_item_account_held"
         db.rollback()
         # Defeat the Python guard: the admission trigger still refuses.
-        with mock.patch.object(mi, "_require_not_held", lambda *a, **k: None):
+        with mock.patch.object(mi, "_require_not_held", stand_in(mi._require_not_held, lambda *a, **k: None)):
             with pytest.raises(DBAPIError) as caught:
                 _record(db, w, _debit(w, held_id, "held-2"))
         assert "held opening partition" in str(caught.value)
@@ -869,7 +870,7 @@ def test_held_partitions_take_no_item_and_no_key_of_the_sealed_population(scratc
             window_id=real.window_id,
             manifest=SimpleNamespace(capture=real.manifest.capture, receivables=()),
         )
-        with mock.patch.object(mi, "get_opening_window", lambda *a, **k: stripped):
+        with mock.patch.object(mi, "get_opening_window", stand_in(mi.get_opening_window, lambda *a, **k: stripped)):
             with pytest.raises(DBAPIError) as caught:
                 _record(db, w, _debit(w, other, key, command_id=f"sql-{uuid4()}"))
         assert "sealed opening population" in str(caught.value)

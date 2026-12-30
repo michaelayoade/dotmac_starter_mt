@@ -1,0 +1,551 @@
+{
+ "cases": [
+  {
+   "kind": "project",
+   "name": "no due time, no clock",
+   "steps": [
+    {
+     "due_h": null,
+     "h": 0,
+     "op": "set"
+    }
+   ],
+   "today": [
+    []
+   ]
+  },
+  {
+   "kind": "project",
+   "name": "a due time starts a running clock",
+   "steps": [
+    {
+     "due_h": 200,
+     "h": 0,
+     "op": "set"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 200.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "project",
+   "name": "editing the due time moves the clock",
+   "steps": [
+    {
+     "due_h": 200,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "due_h": 260,
+     "h": 5,
+     "op": "set"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 200.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": null,
+      "due_h": 260.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "project",
+   "name": "a late clock whose due time moves ahead runs again",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "due_h": 40,
+     "h": 13,
+     "op": "set"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": null,
+      "due_h": 40.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "project",
+   "name": "completed in time",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 9,
+     "op": "finish"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "project",
+   "name": "completed after the due time",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 19,
+     "op": "finish"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 19.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "project",
+   "name": "a reopened one gets a new clock",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 9,
+     "op": "finish"
+    },
+    {
+     "due_h": 60,
+     "h": 20,
+     "op": "reopen"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     },
+     {
+      "completed_h": null,
+      "due_h": 60.0,
+      "started_h": 20.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "project",
+   "name": "a reopened one whose typed due time is already past",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 9,
+     "op": "finish"
+    },
+    {
+     "due_h": 15,
+     "h": 20,
+     "op": "reopen"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     },
+     {
+      "completed_h": null,
+      "due_h": 15.0,
+      "started_h": 20.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "no due time, no clock",
+   "steps": [
+    {
+     "due_h": null,
+     "h": 0,
+     "op": "set"
+    }
+   ],
+   "today": [
+    []
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "a due time starts a running clock",
+   "steps": [
+    {
+     "due_h": 200,
+     "h": 0,
+     "op": "set"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 200.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "editing the due time moves the clock",
+   "steps": [
+    {
+     "due_h": 200,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "due_h": 260,
+     "h": 5,
+     "op": "set"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 200.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": null,
+      "due_h": 260.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "a late clock whose due time moves ahead runs again",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "due_h": 40,
+     "h": 13,
+     "op": "set"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": null,
+      "due_h": 40.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "completed in time",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 9,
+     "op": "finish"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "completed after the due time",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 19,
+     "op": "finish"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 19.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "a reopened one gets a new clock",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 9,
+     "op": "finish"
+    },
+    {
+     "due_h": 60,
+     "h": 20,
+     "op": "reopen"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     },
+     {
+      "completed_h": null,
+      "due_h": 60.0,
+      "started_h": 20.0,
+      "status": "running"
+     }
+    ]
+   ]
+  },
+  {
+   "kind": "task",
+   "name": "a reopened one whose typed due time is already past",
+   "steps": [
+    {
+     "due_h": 10,
+     "h": 0,
+     "op": "set"
+    },
+    {
+     "h": 9,
+     "op": "finish"
+    },
+    {
+     "due_h": 15,
+     "h": 20,
+     "op": "reopen"
+    }
+   ],
+   "today": [
+    [
+     {
+      "completed_h": null,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "running"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     }
+    ],
+    [
+     {
+      "completed_h": 9.0,
+      "due_h": 10.0,
+      "started_h": 0.0,
+      "status": "completed"
+     },
+     {
+      "completed_h": null,
+      "due_h": 15.0,
+      "started_h": 20.0,
+      "status": "running"
+     }
+    ]
+   ]
+  }
+ ],
+ "origin": "made-up steps run through today's Sub project and task clock code (_sync_project_sla_clock, _sync_task_sla_clock); 'today' is the clock rows after each step"
+}

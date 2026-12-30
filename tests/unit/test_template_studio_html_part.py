@@ -16,11 +16,13 @@ from dotmac_kernel.models import Tenant
 from dotmac_template_studio import TemplateSeed, router, seed_templates, service
 from dotmac_template_studio.contexts import RenderContext, _reset_for_tests
 from dotmac_template_studio.schemas import (
+    PublishRequest,
     RenderResult,
     VersionCreate,
     VersionRead,
     VersionUpdate,
 )
+from fastapi.responses import JSONResponse
 
 CTX = RenderContext(
     name="hp",
@@ -195,13 +197,27 @@ def _create(api, template, payload):
     )
 
 
+def _publish(api, template, version):
+    """Publish what was compared: the answer is the version, never "changed"."""
+    compared = router.compare_version(
+        template.id, version, db=api.db, tenant=api.tenant, _=None
+    )
+    published = router.publish_version(
+        template.id,
+        version,
+        PublishRequest(seen=compared.seen),
+        db=api.db,
+        tenant=api.tenant,
+        actor=api.actor,
+    )
+    assert not isinstance(published, JSONResponse), published.body
+
+
 def test_api_round_trip_without_html_is_unchanged(api, template):
     payload = VersionCreate.model_validate({"body": TEXT, "subject": "S"})
     created = VersionRead.model_validate(_create(api, template, payload))
     assert created.html_body is None
-    router.publish_version(
-        template.id, created.version, db=api.db, tenant=api.tenant, actor=api.actor
-    )
+    _publish(api, template, created.version)
     result = router.render_template(
         "welcome",
         "email",
@@ -219,9 +235,7 @@ def test_api_round_trip_with_html(api, template):
     payload = VersionCreate.model_validate({"body": TEXT, "html_body": HTML})
     created = VersionRead.model_validate(_create(api, template, payload))
     assert created.html_body and "{portal_url}" in created.html_body
-    router.publish_version(
-        template.id, created.version, db=api.db, tenant=api.tenant, actor=api.actor
-    )
+    _publish(api, template, created.version)
     result = router.render_template(
         "welcome",
         "email",

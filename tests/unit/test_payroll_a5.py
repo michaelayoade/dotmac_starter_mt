@@ -17,8 +17,6 @@ from dotmac_payroll import (
     PayrollRuleViolation,
     build_liability_settlement_consequence,
     build_settlement_reversal_consequence,
-    record_liability_settlement,
-    reverse_liability_settlement,
 )
 from dotmac_payroll.models import (
     TENANT_MODELS,
@@ -28,6 +26,11 @@ from dotmac_payroll.models import (
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from tests.payroll_road import (
+    record_liability_settlement,
+    reverse_liability_settlement,
+    the_road,
+)
 from tests.unit.test_payroll_a4 import (
     _calc,
     _finalize,
@@ -35,7 +38,7 @@ from tests.unit.test_payroll_a4 import (
     _run,
     _setup,
 )
-from tests.unit.test_payroll_service import NGN, NOW, _tenant
+from tests.unit.test_payroll_service import NGN, NOW, _tenant, paid_from
 
 RECORDER = uuid4()
 REVERSER = uuid4()
@@ -72,6 +75,7 @@ def _settled_net_pay(db: Session, *, loan_mode: str | None = None):
     settlement = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of(str(net.amount), NGN),
         settlement_ref="PAY-1",
@@ -118,6 +122,7 @@ def test_liability_is_resettleable_after_reversal(db: Session) -> None:
     again = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of("900", NGN),
         settlement_ref="PAY-2",
@@ -155,6 +160,7 @@ def test_repay_under_the_reversed_reference_is_a_conflict(db: Session) -> None:
         record_liability_settlement(
             db,
             tenant_id=tenant.id,
+            payment_id=paid_from(db, tenant.id),
             liability_id=net.id,
             amount=Money.of("900", NGN),
             settlement_ref="PAY-1",
@@ -227,8 +233,8 @@ def test_internal_recovery_is_refused(db: Session) -> None:
         recorded_by_id=RECORDER,
         recorded_at=NOW,
     )
-    db.add(forged)
-    db.flush()
+    with the_road(db):
+        db.add(forged)
     with pytest.raises(PayrollRuleViolation, match="internal recovery"):
         _reverse(db, tenant, forged)
     assert (recovery.status, recovery.amount_settled) == ("settled", recovery.amount)
@@ -252,6 +258,7 @@ def test_partially_settled_liability_is_refused(db: Session) -> None:
     part = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of("400", NGN),
         settlement_ref="PART-1",
@@ -266,6 +273,7 @@ def test_partially_settled_liability_is_refused(db: Session) -> None:
     rest = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of("500", NGN),
         settlement_ref="PART-2",

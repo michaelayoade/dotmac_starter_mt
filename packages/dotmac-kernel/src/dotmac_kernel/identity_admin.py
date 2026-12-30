@@ -66,7 +66,13 @@ from dotmac_kernel.identity_storage import (
     RoleFact,
 )
 from dotmac_kernel.models import AuthSession, Party, Role
-from dotmac_kernel.permissions import active_permissions
+from dotmac_kernel.permissions import SUPER_ROLE, active_permissions
+from dotmac_kernel.role_rights import (
+    RoleRightsRefusal,
+    is_super_administrator,
+    keeping_an_administrator,
+    lock_access,
+)
 
 __all__ = (
     "GrantFact",
@@ -263,8 +269,37 @@ def lock_grants(
     return facts
 
 
+def _refuse_super(
+    db: Session,
+    tenant_id: UUID,
+    role_ids: tuple[UUID, ...],
+    super_actor_id: UUID | None,
+) -> None:
+    """Super administrator is given and taken by one of them only."""
+    held = db.scalar(
+        select(Role.id).where(
+            Role.tenant_id == tenant_id,
+            Role.id.in_(role_ids),
+            Role.slug == SUPER_ROLE,
+        )
+    )
+    if held is None:
+        return
+    if super_actor_id is None or not is_super_administrator(
+        db, tenant_id, super_actor_id
+    ):
+        raise IdentityAdminRefusal(
+            "only a Super administrator gives or takes Super administrator"
+        )
+
+
 def ensure_grant(
-    db: Session, *, tenant_id: UUID, party_id: UUID, role_id: UUID
+    db: Session,
+    *,
+    tenant_id: UUID,
+    party_id: UUID,
+    role_id: UUID,
+    super_actor_id: UUID | None = None,
 ) -> GrantFact:
     """Grant a role to an ACTIVE, locked party; idempotent.
 
@@ -287,6 +322,8 @@ def ensure_grant(
     )
     if role is None:
         raise IdentityAdminRefusal("the role is not in this tenant")
+    lock_access(db, tenant_id)
+    _refuse_super(db, tenant_id, (role_id,), super_actor_id)
     state.children.append(_scope(db))
     return _storage.ensure_grant(
         db,
@@ -305,6 +342,9 @@ def remove_grants(
     tenant_id: UUID,
     party_id: UUID,
     expected: tuple[GrantFact, ...],
+    super_actor_id: UUID | None = None,
+    ended_by: UUID | None = None,
+    job: str = "",
 ) -> tuple[GrantFact, ...]:
     """Remove exactly the grants `lock_grants` just inventoried for this party.
 
@@ -321,9 +361,22 @@ def remove_grants(
             "in this transaction scope"
         )
     db.connection()  # materialise the caller's physical SAVEPOINT, as storage requires
-    return _storage.remove_grants(
-        db, tenant_id=tenant_id, party_id=party_id, expected=expected
+    _refuse_super(
+        db, tenant_id, tuple(grant.role_id for grant in expected), super_actor_id
     )
+    try:
+        with keeping_an_administrator(db, tenant_id):
+            removed = _storage.remove_grants(
+                db,
+                tenant_id=tenant_id,
+                party_id=party_id,
+                expected=expected,
+                ended_by=ended_by,
+                job=job,
+            )
+    except RoleRightsRefusal as exc:
+        raise IdentityAdminRefusal(str(exc)) from exc
+    return removed
 
 
 def revoke_party_sessions(
@@ -400,9 +453,15 @@ def set_party_active(
         )
 
     before = fact()
-    if party.is_active is not active:
-        party.is_active = active
+    if party.is_active is not active and active:
+        party.is_active = True
         db.flush()
+    elif party.is_active is not active:
+        try:
+            with keeping_an_administrator(db, tenant_id):
+                party.is_active = False
+        except RoleRightsRefusal as exc:
+            raise IdentityAdminRefusal(str(exc)) from exc
     return before, fact()
 
 
@@ -418,12 +477,7 @@ def _code_role_slugs() -> frozenset[str]:
             "roles cannot be told from tenant roles — install it (create_app "
             "does) before creating or renaming a role"
         )
-    slugs: set[str] = set()
-    for code in catalogue.codes():
-        spec = catalogue.spec(code)
-        if spec is not None:
-            slugs.update(spec.default_roles)
-    return frozenset(slugs)
+    return catalogue.declared_role_slugs() | {SUPER_ROLE}
 
 
 def _role_fact(row: Role) -> RoleFact:
@@ -455,6 +509,25 @@ def create_tenant_role(
     row = Role(tenant_id=tenant_id, slug=slug, name=_role_name(name))
     db.add(row)
     db.flush()
+    return _role_fact(row)
+
+
+def ensure_code_role(db: Session, *, tenant_id: UUID, slug: str) -> RoleFact:
+    """The company's row for a role declared in code, made when it is first
+    given. Refuses any slug no declared permission binds."""
+    _uuid(tenant_id, "tenant_id")
+    if slug not in _code_role_slugs() or len(slug) > 63:
+        raise IdentityAdminRefusal("the slug names no code role")
+    catalogue = active_permissions()
+    if catalogue.is_declared(slug) and catalogue.require(slug).outsiders:
+        raise IdentityAdminRefusal("the slug is an outsider's right")
+    row = db.scalars(
+        select(Role).where(Role.tenant_id == tenant_id, Role.slug == slug)
+    ).first()
+    if row is None:
+        row = Role(tenant_id=tenant_id, slug=slug, name=slug)
+        db.add(row)
+        db.flush()
     return _role_fact(row)
 
 

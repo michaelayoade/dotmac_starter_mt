@@ -1,0 +1,39 @@
+{% extends "layouts/platform.html" %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, select_field, text_field %}
+{% set page_title = "Licences" %}
+{% block platform_content %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% set columns = [{"key": "who", "label": "Customer"}, {"key": "product", "label": "Product"}, {"key": "state", "label": "State"}, {"key": "do", "label": "Withdraw"}] %}
+{% call(row) data_table(columns, licences, label="Licences", empty_title="No licences") %}
+{% call data_cell("title") %}<a class="dmui-entity-link" href="/platform/licences/{{ row.id }}/file">{{ row.subject_ref }}</a>{% endcall %}
+{% call data_cell() %}{{ row.product_code }}{% endcall %}
+{% call data_cell() %}{{ "Withdrawn" if row.revoked else (row.current_status or "") }}{% endcall %}
+{% call data_cell() %}{% if not row.revoked %}<form method="post" action="/platform/licences/{{ row.id }}/revoke">{{ csrf_field(csrf_token) }}
+{{ text_field("reason", "Reason", required=true) }}{{ text_field("name", "Type the customer's reference", required=true) }}
+<button type="submit" class="dmui-button">Withdraw</button></form>{% endif %}{% endcall %}
+{% endcall %}
+{% call record_panel("Issue") %}
+<form method="post" action="/platform/licences">
+{{ csrf_field(csrf_token) }}
+{{ select_field("allocation", "Agreed allocation", choices, required=true, blank_label="") }}
+{{ text_field("valid_from", "Valid from", kind="date") }}
+{{ text_field("valid_until", "Valid until", kind="date") }}
+{{ text_field("grace_days", "Days of grace", value="0", kind="number", required=true) }}
+{{ text_field("deployment_ref", "Bound to installation") }}
+<p>An earlier licence bound to no installation is not replaced by a bound one: withdraw it here.</p>
+<div class="dmui-form-actions"><button type="submit" class="dmui-button dmui-button--primary">Issue</button></div>
+</form>
+{% endcall %}
+{% set asked = [{"key": "when", "label": "Asked"}, {"key": "what", "label": "Request"}, {"key": "result", "label": "Result"}] %}
+{% call(item) data_table(asked, requests, label="Requests", empty_title="No requests") %}
+{% call data_cell("title") %}{{ item.requested_at.strftime("%d %b %H:%M UTC") if item.requested_at else "" }}{% endcall %}
+{% call data_cell() %}{{ "Issue" if item.kind == "issue" else "Withdraw" }}{% endcall %}
+{% call data_cell() %}{{ item.failure or ("Signed" if item.done_at else "Waiting to be signed") }}{% endcall %}
+{% endcall %}
+{% call record_panel("Verification key") %}
+<p><a class="dmui-entity-link" href="/platform/licences-withdrawn">Withdrawn licences file</a></p>
+<p><code>{{ key_id }} {{ public_key or "Not made yet: start the signer" }}</code></p>
+{% endcall %}
+{% endblock %}

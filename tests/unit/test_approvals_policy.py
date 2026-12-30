@@ -200,9 +200,13 @@ def test_a_role_level_reads_membership_from_the_actor_not_a_database() -> None:
 # ── Separation of duties and self-approval ──────────────────────────────────
 
 
-def test_self_approval_is_refused_by_default() -> None:
-    """Vendor CP's `allow_self_approval` defaults to False, and so does this:
-    the unsafe case must not be the one a policy author has to remember."""
+def test_own_approval_is_allowed_unless_the_policy_says_otherwise() -> None:
+    assert PolicyRevision(
+        policy_code="p.q", version=1, levels=(_level(),)
+    ).allow_self_approval
+
+
+def test_self_approval_is_refused_where_the_policy_says_so() -> None:
     policy = _policy()
     with pytest.raises(SelfApprovalRefused):
         authorise_approval(

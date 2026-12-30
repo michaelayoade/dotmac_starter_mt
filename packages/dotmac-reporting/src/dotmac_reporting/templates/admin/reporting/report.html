@@ -1,0 +1,175 @@
+{# One report. Context: words, title, back_url, error, result, table, totals; for stored figures
+   closed_filters; otherwise carried, controls, the addresses of each command and latest export. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, select_field, checkbox_field, form_actions %}
+{% from "dotmac_ui/components/filter_advanced.html" import date_range %}
+{% from "dotmac_ui/components/metric_card.html" import metric_card %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts %}
+{% from "dotmac_ui/components/list_refresh.html" import list_refresh, list_part %}
+
+{% macro hidden(values) %}{% for name, value in values.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}{% endmacro %}
+
+{% macro lines(data, label) %}
+{% call(row) data_table(data.columns, data.rows, label=label, empty_title=words.no_records, layout="table") %}
+{% for cell in row %}{% call data_cell("end" if data.columns[loop.index0].align == "end" else "") %}{{ cell }}{% endcall %}{% endfor %}
+{% endcall %}
+{% endmacro %}
+
+{% macro email_panel() %}
+{% if email_url %}
+{% call record_panel(words.email) %}
+{% if sent_to %}<p role="status">{% if sent_before %}{{ words.email_sent_before }} {{ sent_before }}: {% else %}{{ words.email_sent }} {% endif %}{{ sent_to }}</p>{% endif %}
+<form class="dmui-form" method="post" action="{{ email_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+{{ text_field("send_to", words.email_to, kind="email", required=true) }}
+{{ form_actions(words.email) }}
+</form>
+{% endcall %}
+{% endif %}
+{% endmacro %}
+
+{% macro keep_buttons() %}
+{% if kept_on %}<p role="status">{{ words.kept_done }} {{ kept_on }}</p>{% endif %}
+{% for kind, record_id, where in keep_places %}<form class="dmui-form" method="post" action="{{ keep_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+<input type="hidden" name="record_kind" value="{{ kind }}"><input type="hidden" name="record_id" value="{{ record_id }}">
+{{ form_actions(words.keep_this ~ " " ~ where) }}
+</form>{% endfor %}
+{% endmacro %}
+
+{% macro figures_button() %}
+{% if figures_url %}<form class="dmui-form" method="post" action="{{ figures_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+{{ form_actions(words.download_figures) }}
+</form>{% endif %}
+{% endmacro %}
+
+{% macro body() %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% if result %}
+{{ metric_card(words.records, result.record_count, primary_detail=(words.closed_at ~ " " ~ (result.closed_at | local_datetime)) if result.closed_at else (words.figures_from ~ " " ~ (result.as_of | local_date)) if past else (words.live ~ " " ~ (result.as_of | local_datetime)), secondary_detail=((result.period_start | local_date) ~ " - " ~ (result.period_end | local_date)) if result.period_start else "") }}
+{{ lines(table, words.figures) }}
+{% if result.totals %}{% call record_panel(words.totals) %}{{ lines(totals, words.totals) }}{% endcall %}{% endif %}
+{% endif %}
+{% endmacro %}
+
+{% block admin_content %}
+{% call page_frame(title, back_href=back_url, back_label=words.back, badges=[{"label": words.closed, "tone": "positive"}] if result and result.closed_at else []) %}
+{% if result and result.closed_at %}
+{% if closed_filters %}{% call record_panel(words.filters) %}{{ record_facts(closed_filters) }}{% endcall %}{% endif %}
+{% call record_panel(words.copy) %}{{ record_facts(copy_facts) }}
+{% for link in copy_links %}<a class="dmui-button" href="{{ link.href }}">{{ link.label }}</a>{% endfor %}
+{% if download_url %}<a class="dmui-button" href="{{ download_url }}">{{ words.download_copy }}</a>{% endif %}
+{% for link in file_links %}<a class="dmui-button" href="{{ link.href }}">{{ link.label }}</a>{% endfor %}
+{% if sign_url %}<form class="dmui-form" method="post" action="{{ sign_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(copy_query) }}<input type="hidden" name="close_id" value="{{ close_id }}">
+{{ form_actions(words.sign_off) }}
+</form>{% endif %}
+{% if again_url %}<form class="dmui-form" method="post" action="{{ again_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(copy_query) }}<input type="hidden" name="again" value="true">
+{{ checkbox_field("confirmed", words.confirm_close) }}
+{{ form_actions(words.keep_again) }}
+</form>{% endif %}
+{% endcall %}
+{{ body() }}
+{{ email_panel() }}
+{{ figures_button() }}
+{{ keep_buttons() }}
+{% if differences %}{% call record_panel(words.differences) %}
+<p>{{ words.mark }}: {{ marks | join(" ") }}</p>
+{{ lines(differences, words.differences) }}
+{% endcall %}{% endif %}
+{% else %}
+{% call list_refresh("report-figures", words, retry_url=refresh_url) %}
+<form class="dmui-form" method="get" action="{{ report_url }}" data-list-form>
+<input type="hidden" name="ref" value="{{ carried.ref }}"><input type="hidden" name="shaped" value="1">
+{% for field in controls.filters %}{{ text_field(field.name, field.label, value=field.value, kind=field.kind) }}{% endfor %}
+{% if dated %}{{ date_range("from", "to", words.period, words, from_value=from_value, to_value=to_value) }}{% endif %}
+{% for field in controls.columns %}{{ select_field(field.name, field.label, field.options, value=field.value, blank_label=words.none) }}{% endfor %}
+{% for field in controls.groups %}{{ select_field(field.name, field.label, field.options, value=field.value, blank_label=words.none) }}{% endfor %}
+{% for field in controls.totals %}{{ select_field(field.name, field.label, field.options, value=field.value, blank_label=words.none) }}{% endfor %}
+{{ form_actions(words.show) }}
+</form>
+{% call list_part("figures") %}{{ body() }}{% endcall %}
+{# Replaced with the figures, so that no command carries the previous filters. #}
+{% call list_part("commands") %}
+
+{{ email_panel() }}
+{% call record_panel(words.export) %}
+{{ figures_button() }}
+{{ keep_buttons() }}
+{% if export_url %}<form class="dmui-form" method="post" action="{{ export_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+{{ select_field("format", words.format, [("csv", "CSV"), ("xlsx", "XLSX")], value="csv") }}
+{{ form_actions(words.export) }}
+</form>{% endif %}
+{% if latest %}
+{% with shown=[latest], label=words.export, by=false %}{% include "reporting/admin/reporting/_export_table.html" %}{% endwith %}
+{% if latest.waiting %}<a class="dmui-button" href="{{ refresh_url }}">{{ words.refresh }}</a>{% endif %}
+{% endif %}
+<a class="dmui-button" href="{{ exports_url }}">{{ words.past_exports }}</a>
+{% endcall %}
+
+{% call record_panel(words.save_view) %}
+<form class="dmui-form" method="post" action="{{ save_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+{{ text_field("name", words.view_name, value=view_name, required=true) }}
+{% if may_share %}{{ checkbox_field("shared", words.shared, checked=view_shared) }}
+{{ text_field("shared_roles", words.shared_roles, value=view_roles) }}{% endif %}
+{{ text_field("dashboard", words.dashboard, value=view_dashboard) }}
+{{ form_actions(words.save_view) }}
+</form>
+{% if delete_url %}
+<form class="dmui-form" method="post" action="{{ delete_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+<div class="dmui-form-actions"><button type="submit" class="dmui-button dmui-action dmui-action--negative">{{ words.delete_view }}</button></div>
+</form>
+{% endif %}
+{% if ready_url %}
+<form class="dmui-form" method="post" action="{{ ready_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+{{ text_field("name", words.ready_name, value=title) }}
+{{ text_field("dashboard", words.dashboard, value=ready.definition.dashboard) }}
+<div class="dmui-form-actions">
+<button type="submit" name="do" value="keep" class="dmui-button dmui-action">{{ words.ready_keep }}</button>
+<button type="submit" name="do" value="{{ 'show' if ready.hidden else 'hide' }}" class="dmui-button dmui-action">{{ words.ready_show if ready.hidden else words.ready_hide }}</button>
+{% if ready.changed or ready.hidden %}<button type="submit" name="do" value="restore" class="dmui-button dmui-action">{{ words.ready_restore }}</button>{% endif %}
+</div>
+</form>
+{% endif %}
+{% endcall %}
+
+{% if schedule_url %}
+{% call record_panel(words.schedule) %}
+<form class="dmui-form" method="post" action="{{ schedule_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+{{ select_field("cadence", words.cadence, [("daily", words.daily), ("weekly", words.weekly), ("monthly", words.monthly)], value="weekly") }}
+{{ text_field("day", words.day, value="0", kind="number") }}
+{{ checkbox_field("me", words.schedule_me) }}
+{% if may_share %}{{ text_field("roles", words.schedule_roles) }}{% endif %}
+{{ form_actions(words.schedule) }}
+</form>
+{% endcall %}
+{% endif %}
+
+{% if close_url %}
+{% call record_panel(words.close_period) %}
+<form class="dmui-form" method="post" action="{{ close_url }}">
+{{ csrf_field(csrf_token) }}{{ hidden(carried) }}
+{{ checkbox_field("confirmed", words.confirm_close) }}
+{{ form_actions(words.close_period) }}
+</form>
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_asset_url('/static/dotmac-ui/js/list-refresh.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/form-parts.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/table-fit.js') }}" defer></script>
+{% endblock %}

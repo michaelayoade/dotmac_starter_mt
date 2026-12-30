@@ -65,11 +65,15 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess  # nosec B404 -- argv list, shell=False; git only
 import sys
 from pathlib import Path
 from typing import Any, Final
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 LOG_PATH: Final = (

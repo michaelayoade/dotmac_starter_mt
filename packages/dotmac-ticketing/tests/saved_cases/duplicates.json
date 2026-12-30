@@ -1,0 +1,636 @@
+[
+ {
+  "name": "unassigned_status_alone_does_not_flag",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "Karasana OLT 1 Port 1",
+    "description": "Pon 1 customers affected",
+    "category": "cabinet-fault",
+    "links": [],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "GPON-JABI-3-pon-8 & 4",
+   "description": "jabi",
+   "category": "cabinet-fault",
+   "links": [],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": []
+ },
+ {
+  "name": "unlinked_ticket_matches_on_strong_issue_content",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "GPON JABI PON 8 and 4 outage",
+    "description": "Customers on GPON JABI PON 8 and 4 are down",
+    "category": "cabinet-fault",
+    "links": [],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "GPON JABI PON 8 and 4 outage",
+   "description": "Customers on GPON JABI PON 8 and 4 are down",
+   "category": "cabinet-fault",
+   "links": [],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": [
+   {
+    "ref": "a",
+    "reasons": [
+     "unlinked active ticket has a similar issue"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "different_base_stations_do_not_match_on_generic_text",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "Karasana OLT 1 Port 1",
+    "description": "Cabinet link disconnection.",
+    "category": "cabinet-fault",
+    "links": [
+     [
+      "base_station",
+      "Karasana OLT 1 (Port 1)"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "SPDC OLT Port 5",
+   "description": "Cabinet link disconnection.",
+   "category": "cabinet-fault",
+   "links": [
+    [
+     "base_station",
+     "SPDC OLT (PORT 5)"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": []
+ },
+ {
+  "name": "same_base_station_is_a_duplicate_signal",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "SPDC OLT Port 5",
+    "description": "Cabinet link disconnection.",
+    "category": "cabinet-fault",
+    "links": [
+     [
+      "base_station",
+      "SPDC OLT (PORT 5)"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "SPDC OLT Port 5",
+   "description": "Cabinet link disconnection.",
+   "category": "cabinet-fault",
+   "links": [
+    [
+     "base_station",
+     "spdc olt port 5"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": [
+   {
+    "ref": "a",
+    "reasons": [
+     "same base_station"
+    ]
+   }
+  ]
+ },
+ {
+  "name": "same_customer_open_ticket_is_flagged_and_likely",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ],
+     [
+      "account",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "Router keeps rebooting",
+   "description": null,
+   "category": "router",
+   "links": [
+    [
+     "customer",
+     "c1"
+    ],
+    [
+     "account",
+     "c1"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": [
+   {
+    "ref": "a",
+    "reasons": [
+     "same customer",
+     "same account",
+     "very similar title"
+    ],
+    "min_score": 55,
+    "likely": true
+   }
+  ]
+ },
+ {
+  "name": "other_customers_ticket_is_not_flagged",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "No internet at premises",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c2"
+     ],
+     [
+      "account",
+      "c2"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "Billing question about my invoice",
+   "description": null,
+   "category": null,
+   "links": [
+    [
+     "customer",
+     "c1"
+    ],
+    [
+     "account",
+     "c1"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": []
+ },
+ {
+  "name": "closed_tickets_are_ignored",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ],
+     [
+      "account",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "resolved"
+   }
+  ],
+  "probe": {
+   "title": "Router keeps rebooting",
+   "description": null,
+   "category": "router",
+   "links": [
+    [
+     "customer",
+     "c1"
+    ],
+    [
+     "account",
+     "c1"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": []
+ },
+ {
+  "name": "the_named_ticket_is_excluded",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ],
+     [
+      "account",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "Router keeps rebooting",
+   "description": null,
+   "category": "router",
+   "links": [
+    [
+     "customer",
+     "c1"
+    ],
+    [
+     "account",
+     "c1"
+    ]
+   ],
+   "tags": [],
+   "exclude": "a"
+  },
+  "expect": []
+ },
+ {
+  "name": "same_customer_with_an_unrelated_ticket_still_warns_at_the_threshold",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "Invoice question",
+    "description": null,
+    "category": "billing",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "Router keeps rebooting",
+   "description": null,
+   "category": "router",
+   "links": [
+    [
+     "customer",
+     "c1"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": [
+   {
+    "ref": "a",
+    "reasons": [
+     "same customer already has an active ticket"
+    ],
+    "min_score": 55,
+    "max_score": 55,
+    "likely": false
+   }
+  ]
+ },
+ {
+  "name": "manual_infrastructure_same_name_and_similar_issue_warns",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "FDH 12 link down",
+    "description": "Cabinet uplink has failed",
+    "category": "cabinet-down",
+    "links": [
+     [
+      "infrastructure",
+      "FDH 12"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "FDH 12 link down",
+   "description": "Cabinet uplink has failed",
+   "category": "cabinet-down",
+   "links": [
+    [
+     "infrastructure",
+     "fdh-12"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": [
+   {
+    "ref": "a",
+    "reasons": [
+     "same infrastructure"
+    ],
+    "min_score": 100
+   }
+  ]
+ },
+ {
+  "name": "manual_infrastructure_other_name_does_not_warn",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "FDH 12 link down",
+    "description": "Cabinet uplink has failed",
+    "category": "cabinet-down",
+    "links": [
+     [
+      "infrastructure",
+      "FDH 12"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "FDH 12 link down",
+   "description": "Cabinet uplink has failed",
+   "category": "cabinet-down",
+   "links": [
+    [
+     "infrastructure",
+     "FDH 13"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": []
+ },
+ {
+  "name": "manual_infrastructure_same_name_needs_a_similar_issue",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "FDH 12 link down",
+    "description": "Cabinet uplink has failed",
+    "category": "cabinet-down",
+    "links": [
+     [
+      "infrastructure",
+      "FDH 12"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "Power equipment inspection",
+   "description": "Routine inspection of batteries",
+   "category": "cabinet-down",
+   "links": [
+    [
+     "infrastructure",
+     "FDH 12"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect": []
+ },
+ {
+  "name": "matching_tags_count_up_to_the_cap",
+  "tickets": [
+   {
+    "ref": "a",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [
+     "x",
+     "y",
+     "z"
+    ],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "Totally different words here",
+   "description": null,
+   "category": null,
+   "links": [
+    [
+     "customer",
+     "c1"
+    ]
+   ],
+   "tags": [
+    "x",
+    "y",
+    "z"
+   ],
+   "exclude": null
+  },
+  "expect": [
+   {
+    "ref": "a",
+    "reasons": [
+     "matching tags"
+    ],
+    "min_score": 55
+   }
+  ]
+ },
+ {
+  "name": "at_most_five_are_shown_best_first",
+  "tickets": [
+   {
+    "ref": "t0",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   },
+   {
+    "ref": "t1",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   },
+   {
+    "ref": "t2",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   },
+   {
+    "ref": "t3",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   },
+   {
+    "ref": "t4",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   },
+   {
+    "ref": "t5",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   },
+   {
+    "ref": "t6",
+    "title": "Router keeps rebooting",
+    "description": null,
+    "category": "router",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   },
+   {
+    "ref": "weak",
+    "title": "Invoice question",
+    "description": null,
+    "category": "billing",
+    "links": [
+     [
+      "customer",
+      "c1"
+     ]
+    ],
+    "tags": [],
+    "status": "open"
+   }
+  ],
+  "probe": {
+   "title": "Router keeps rebooting",
+   "description": null,
+   "category": "router",
+   "links": [
+    [
+     "customer",
+     "c1"
+    ]
+   ],
+   "tags": [],
+   "exclude": null
+  },
+  "expect_count": 5,
+  "expect_not": [
+   "weak"
+  ]
+ }
+]

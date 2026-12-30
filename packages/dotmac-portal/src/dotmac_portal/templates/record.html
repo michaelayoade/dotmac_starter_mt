@@ -1,0 +1,187 @@
+{% extends "portal/shell.html" %}
+{% from "portal/_facts.html" import facts %}
+{% from "portal/_inputs.html" import inputs, searches %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block scripts %}<script src="{{ static_asset_url('/static/portal/map.js') }}" defer></script>{% endblock %}
+{% block portal_content %}
+<h1 class="mb-3 text-xl font-semibold">{{ record.title }}</h1>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if pressed %}
+<section class="mt-4 rounded border p-3" data-preview>
+<h2 class="font-semibold">{{ pressed.label }}</h2>
+{% if pressed.differs %}<p role="alert">{{ words.changed }}</p>{% endif %}
+{% if pressed.preview.worked %}
+<div class="overflow-x-auto"><table class="w-full">
+  {% if pressed.preview.worked.columns %}<thead><tr>{% for column in pressed.preview.worked.columns %}<th class="py-1 text-left" scope="col">{{ column }}</th>{% endfor %}</tr></thead>{% endif %}
+  <tbody>{% for row in pressed.preview.worked.rows %}<tr>{% for cell in row %}<td class="py-1">{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% for label, amount in pressed.preview.worked.totals %}<p><strong>{{ label }}: {{ "{:,f}".format(amount) }}</strong></p>{% endfor %}
+{% endif %}
+{% for change in pressed.preview.changes %}
+<p><strong>{{ words["preview_" ~ change.how] }}: {{ change.kind }} {{ change.title }}</strong></p>
+{% for label, old, new in change.fields %}<p>{{ label }}: {% if new is none %}{{ words.preview_changed }}{% else %}{% if old %}{{ old }} &rarr; {% endif %}{{ new }}{% endif %}</p>{% endfor %}
+{% endfor %}
+{% for module, count in pressed.preview.others %}<p>{{ words.preview_others.replace("{count}", count|string).replace("{module}", module.replace("_", " ")|capitalize) }}</p>{% endfor %}
+<form method="post" action="{{ pressed.url }}">
+  {{ csrf_field(csrf_token) }}
+  {% for name, value in pressed.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <input type="hidden" name="_seal" value="{{ pressed.preview.seal }}">
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.confirm }}</button>
+</form>
+</section>
+{% endif %}
+{{ facts(record.facts) }}
+{% if private %}{{ facts(private) }}{% endif %}
+{% if detail %}
+{% if detail.figures %}{{ facts(detail.figures) }}{% endif %}
+{% for label, url in links %}<p><a class="underline" href="{{ url }}">{{ label }}</a></p>{% endfor %}
+{% for table in detail.tables %}
+<h2 class="mt-4 font-semibold">{{ table.title }}</h2>
+<div class="overflow-x-auto"><table class="w-full">
+  <thead><tr>{% for column in table.columns %}<th class="py-1 text-left" scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in table.rows %}<tr>{% for cell in row %}<td class="py-1">{% if cell.href is defined %}<a class="underline" href="{{ cell.href }}" data-place="{{ cell }}">{{ cell }}</a>{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% endfor %}
+{% endif %}
+{% for paper in papers %}
+<form class="mt-4" method="post" action="{{ paper.url }}">
+  {{ csrf_field(csrf_token) }}
+  {% if paper.questions %}{{ inputs(paper.questions) }}{% endif %}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ paper.label }}</button>
+</form>
+{% endfor %}
+{% for each in does %}
+<form class="mt-3" method="post" action="{{ each.url }}">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="shown" value="{{ each.shown }}">
+  <button class="w-full rounded border p-3" type="submit">{{ each.label }}</button>
+</form>
+{% endfor %}
+{% if answering %}
+<h2 class="mt-4 font-semibold">{{ answering.name }}</h2>
+<form class="mt-2" method="post" action="{{ answering.url }}">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="submission_key" value="{{ answering.token }}">
+  {% for q in answering.questions %}
+  {% if q.type in ("choice", "multi") %}
+  <fieldset class="mt-2"><legend>{{ q.label }}</legend>
+    {% for value, label in q.options %}<label class="block"><input type="{{ 'checkbox' if q.type == 'multi' else 'radio' }}" name="{{ q.key }}" value="{{ value }}"{% if q.required and q.type == 'choice' %} required{% endif %}> {{ label }}</label>{% endfor %}
+  </fieldset>
+  {% elif q.type == "yesno" %}
+  <label class="mt-2 block"><input type="checkbox" name="{{ q.key }}" value="true"{% if q.required %} required{% endif %}> {{ q.label }}</label>
+  {% elif q.type == "long" %}
+  <label class="mt-2 block">{{ q.label }}<textarea class="block w-full rounded border p-2" name="{{ q.key }}"{% if q.required %} required{% endif %}></textarea></label>
+  {% else %}
+  <label class="mt-2 block">{{ q.label }}<input class="block w-full rounded border p-2" type="{{ q.type }}" name="{{ q.key }}"{% if q.required %} required{% endif %}></label>
+  {% endif %}
+  {% endfor %}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.save }}</button>
+</form>
+{% endif %}
+{% for label, value in further %}
+<p class="mt-2"><span class="block text-sm">{{ label }}</span>{{ value }}</p>
+{% endfor %}
+{% for day, text in comments %}
+<p class="mt-2"><span class="block text-sm">{{ day }}</span>{{ text }}</p>
+{% endfor %}
+{% if files %}
+<ul class="mt-4">
+  {% for file in files %}<li><a class="underline" href="{{ file.url }}">{{ file.name }}</a>{% for each in file.marks %}<form method="post" action="{{ each.url }}">{{ csrf_field(csrf_token) }}<button class="rounded border p-2" type="submit">{{ each.label }}</button></form>{% endfor %}{% if file.remove %}<form method="post" action="{{ file.remove }}">{{ csrf_field(csrf_token) }}<button class="rounded border p-2" type="submit">{{ words.remove }}</button></form>{% endif %}</li>{% endfor %}
+</ul>
+{% endif %}
+{% if attach %}
+<form class="mt-4" method="post" action="{{ attach }}" enctype="multipart/form-data">
+  {{ csrf_field(csrf_token) }}
+  <input class="block w-full rounded border p-2" type="file" name="file" accept=".jpg,.jpeg,.png,.webp,.pdf" required aria-label="{{ words.file }}">
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.add_file }}</button>
+</form>
+{% endif %}
+{% if edit %}
+<form class="mt-4" method="post" action="{{ edit.url }}">
+  <h2 class="font-semibold">{{ words.change }}</h2>
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="version" value="{{ edit.version }}">
+  {{ inputs(edit.inputs) }}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.save }}</button>
+</form>
+{{ searches(edit.inputs, here, words.find, find_url, csrf_token) }}
+{% endif %}
+{% for part in lines %}
+<h2 class="mt-4 font-semibold">{{ part.title }}</h2>
+{% for row in part.rows %}
+{{ facts(row.facts) }}
+{% if row.inputs or row.remove %}
+<form method="post" action="{{ row.url }}">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="version" value="{{ row.version }}">
+  {% if row.inputs %}{{ inputs(row.inputs) }}<button class="mt-2 w-full rounded border p-3" type="submit">{{ words.save }}</button>{% endif %}
+  {% if row.remove %}<button class="mt-2 w-full rounded border p-3" type="submit" name="remove" value="1" formnovalidate>{{ words.remove }}</button>{% endif %}
+</form>
+{% endif %}
+{% if row.files %}
+<ul>
+  {% for file in row.files %}<li><a class="underline" href="{{ file.url }}">{{ file.name }}</a>{% if file.remove %}<form method="post" action="{{ file.remove }}">{{ csrf_field(csrf_token) }}<button class="rounded border p-2" type="submit">{{ words.remove }}</button></form>{% endif %}</li>{% endfor %}
+</ul>
+{% endif %}
+{% if row.attach %}
+<form method="post" action="{{ row.attach }}" enctype="multipart/form-data">
+  {{ csrf_field(csrf_token) }}
+  <input class="block w-full rounded border p-2" type="file" name="file" accept=".jpg,.jpeg,.png,.webp,.pdf" required aria-label="{{ words.file }}">
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.add_file }}</button>
+</form>
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for add in adds %}
+<form class="mt-4" method="post" action="{{ add.url }}">
+  <h2 class="font-semibold">{{ words.new }}: {{ add.title }}</h2>
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="token" value="{{ add.token }}">
+  {{ inputs(add.inputs) }}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.send }}</button>
+</form>
+{{ searches(add.inputs, here, words.find, find_url, csrf_token) }}
+{% endfor %}
+{% for item in secrets %}
+<form class="mt-4" method="post" action="{{ item.url }}" autocomplete="off">
+  {{ csrf_field(csrf_token) }}
+  <label class="block">{{ item.label.default }}: {{ words.set if item.is_set else words.not_set }}
+    {% for line in item.said %}<span class="block">{{ line }}</span>{% endfor %}
+    {% if item.closed %}<span class="block">{{ item.closed.default }}</span>{% else %}
+    <input class="mt-2 block w-full rounded border p-2" type="{{ 'text' if item.plain else 'password' }}" name="value" autocomplete="new-password" aria-label="{{ words.new_value }}" placeholder="{{ words.new_value }}" required>
+    {% endif %}
+  </label>
+  {% if not item.closed %}
+  {% if item.twice %}<input class="mt-2 block w-full rounded border p-2" type="password" name="again" autocomplete="new-password" aria-label="{{ words.again }}" placeholder="{{ words.again }}" required>{% endif %}
+  {% if item.confirm %}<label class="mt-2 block"><input type="checkbox" name="agreed" value="yes" required> {{ item.confirm.default }}</label>{% endif %}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.save }}</button>
+  {% endif %}
+</form>
+{% endfor %}
+{% for action in actions %}
+<form class="mt-4" method="post" action="{{ action.url }}"{% if action.inputs|selectattr("kind", "equalto", "file")|list %} enctype="multipart/form-data"{% endif %}>
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="token" value="{{ action.token }}">
+  {% if action.seal %}<input type="hidden" name="shown" value="{{ action.seal }}">{% endif %}
+  {{ inputs(action.inputs) }}
+  {% if action.needs_reason %}<label class="block">{{ words.reason }}<input class="block w-full rounded border p-2" name="reason" required maxlength="500"></label>{% endif %}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ action.label }}</button>
+</form>
+{{ searches(action.inputs, here, words.find, find_url, csrf_token) }}
+{% endfor %}
+{% if reply %}
+<form class="mt-4" method="post" action="{{ reply.url }}"{% if reply.accept %} enctype="multipart/form-data"{% endif %}>
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="token" value="{{ reply.token }}">
+  <label class="block">{{ reply.label }}<textarea class="block w-full rounded border p-2" name="text" required maxlength="{{ reply.max_length }}"></textarea></label>
+  {% if reply.accept %}<input class="mt-2 block w-full" type="file" name="files" multiple accept="{{ reply.accept }}" aria-label="{{ reply.label }}">{% endif %}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ reply.label }}</button>
+</form>
+{% endif %}
+{% for block in under if block.rows %}
+<section class="mt-6">
+  <h2 class="font-semibold">{{ block.heading }}</h2>
+  {% for row in block.rows %}<div class="mt-2 rounded border p-3">{{ facts(row.facts) }}</div>{% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

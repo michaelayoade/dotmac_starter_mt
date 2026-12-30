@@ -1,0 +1,82 @@
+{# The rights pack: what applying it would do, and applying exactly that. #}
+{% extends surface.shell or "layouts/admin.html" %}
+
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+
+{% block admin_content %}
+<h1 class="dmui-page-frame__title">Rights pack</h1>
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+{% if shown %}
+{% for role in shown.roles %}
+<details>
+  <summary>{{ role.name }}{% if role.new %} (new){% endif %}: {{ role.gains|length }} added ({{ role.sensitive|length }} sensitive), {{ role.loses|length }} taken away, {{ role.kept|length }} kept as they are, {{ role.people }} people</summary>
+  {% if role.slug == "admin" %}<p>Administrator starts with every right, except those held by nobody.</p>{% endif %}
+  <ul>
+    {% for code in role.gains if code not in role.sensitive %}<li>{{ words.get(code, code) }} <small>{{ code }}</small></li>{% endfor %}
+  </ul>
+  {% if role.sensitive %}
+  <p><strong>Sensitive</strong></p>
+  <ul>
+    {% for code in role.sensitive %}<li>{{ words.get(code, code) }} <small>{{ code }}</small></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if role.loses %}
+  <p>Taken away</p>
+  <ul>
+    {% for code in role.loses %}<li>{{ words.get(code, code) }} <small>{{ code }}</small></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% for first, second in role.warnings %}<p role="alert">Both held: {{ first }}, {{ second }}</p>{% endfor %}
+</details>
+{% endfor %}
+
+<form method="get" action="{{ surface_url('role_pack') }}">
+  {% for title, lists in (("Held by nobody, proposed", false), ("Lists taken out or loaded", true)) %}
+  {% set here = [] %}
+  {% for code, roles in shown.waiting %}{% if (code.endswith(".export") or code.endswith(".import")) == lists %}{% set _ = here.append((code, roles)) %}{% endif %}{% endfor %}
+  {% if here %}
+  <h2>{{ title }}</h2>
+  {% for code, roles in here %}
+  <label><input type="checkbox" name="accept" value="{{ code }}"{% if code in accept %} checked{% endif %}>
+    {{ words.get(code, code) }} <small>{{ code }}</small>: {% for slug in roles %}{{ role_names.get(slug, slug) }}{% if not loop.last %}, {% endif %}{% endfor %}</label><br>
+  {% endfor %}
+  {% endif %}
+  {% endfor %}
+  {% if shown.roles|selectattr("unwanted")|list %}
+  <h2>The pack would take back</h2>
+  {% for role in shown.roles %}{% for code in role.unwanted %}
+  <label><input type="checkbox" name="take" value="{{ role.slug }}:{{ code }}"{% if role.slug ~ ":" ~ code in take %} checked{% endif %}>
+    {{ role.name }}: {{ words.get(code, code) }} <small>{{ code }}</small></label><br>
+  {% endfor %}{% endfor %}
+  {% endif %}
+  {% if shown.unnamed or shown.left %}
+  <h2>Not decided by the pack: leave with nobody</h2>
+  {% for code in shown.unnamed + shown.left %}
+  <label><input type="checkbox" name="leave" value="{{ code }}"{% if code in shown.left %} checked{% endif %}>
+    {{ words.get(code, code) }} <small>{{ code }}</small></label><br>
+  {% endfor %}
+  {% endif %}
+  <button class="dmui-button" type="submit">Preview</button>
+</form>
+{% if super_only %}
+<details>
+  <summary>Held by the Super administrator only: {{ super_only|length }}</summary>
+  <ul>{% for code in super_only %}<li>{{ words.get(code, code) }} <small>{{ code }}</small></li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% if shown.off %}<h2>Module switched off</h2><ul>{% for code in shown.off %}<li>{{ code }}</li>{% endfor %}</ul>{% endif %}
+{% if shown.unplaced %}<h2>In no role</h2><ul>{% for code in shown.unplaced %}<li>{{ code }}</li>{% endfor %}</ul>{% endif %}
+{% if shown.unknown %}<h2>Not in this app</h2><ul>{% for code in shown.unknown %}<li>{{ code }}</li>{% endfor %}</ul>{% endif %}
+
+<form method="post" action="{{ surface_url('role_pack_apply') }}" class="dmui-form-actions">
+  {{ csrf_field(csrf_token) }}
+  <input type="hidden" name="seal" value="{{ shown.seal }}">
+  {% for code in accept %}<input type="hidden" name="accept" value="{{ code }}">{% endfor %}
+  {% for word in take %}<input type="hidden" name="take" value="{{ word }}">{% endfor %}
+  {% for code in shown.left %}<input type="hidden" name="leave" value="{{ code }}">{% endfor %}
+  <label>Your authenticator code <input name="own_code" required maxlength="16" autocomplete="one-time-code" inputmode="numeric"></label>
+  <button class="dmui-button" type="submit">Apply</button>
+</form>
+{% endif %}
+<p><a href="{{ surface_url('roles') }}">Back to roles</a></p>
+{% endblock %}

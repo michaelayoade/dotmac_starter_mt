@@ -1,0 +1,11 @@
+{# The kinds a need can be added to. Context: kinds. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+
+{% block admin_content %}
+{% call page_frame("Needed fields") %}
+<ul>
+{% for code, title in kinds %}<li><a class="dmui-entity-link" href="{{ surface_url('needs_kind', code=code) }}">{{ title }}</a></li>{% endfor %}
+</ul>
+{% endcall %}
+{% endblock %}

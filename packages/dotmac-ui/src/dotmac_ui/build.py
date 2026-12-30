@@ -32,6 +32,18 @@ import sys
 from hashlib import sha256
 from pathlib import Path
 
+from dotmac_ui._actions_css import actions_css
+from dotmac_ui._blocks_css import blocks_css
+from dotmac_ui._empty_css import empty_css
+from dotmac_ui._figures_css import figures_css
+from dotmac_ui._form_parts_css import form_parts_css
+from dotmac_ui._lists_css import lists_css
+from dotmac_ui._map_css import map_css
+from dotmac_ui._messages_css import messages_css
+from dotmac_ui._refresh_css import refresh_css
+from dotmac_ui._screens_css import screens_css
+from dotmac_ui._settings_css import settings_css
+from dotmac_ui._value_list_css import value_list_css
 from dotmac_ui.assets import (
     MANIFEST_RELPATH,
     STYLESHEET_RELPATH,
@@ -783,6 +795,79 @@ def _components_block() -> str:
             f"{_INDENT}cursor: pointer;",
             "}",
             "",
+            ".dmui-status-badge {",
+            f"{_INDENT}display: inline-flex;",
+            f"{_INDENT}align-items: center;",
+            f"{_INDENT}gap: var({TOKEN_PREFIX}space-xs);",
+            f"{_INDENT}padding: var({TOKEN_PREFIX}space-3xs) "
+            f"var({TOKEN_PREFIX}space-xs);",
+            f"{_INDENT}border: 1px solid var({TOKEN_PREFIX}status-neutral-border);",
+            f"{_INDENT}border-radius: var({TOKEN_PREFIX}radius-full);",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-neutral-surface);",
+            f"{_INDENT}color: var({TOKEN_PREFIX}status-neutral-foreground);",
+            f"{_INDENT}font-family: var({TOKEN_PREFIX}font-body);",
+            f"{_INDENT}font-size: var({TOKEN_PREFIX}font-size-xs);",
+            f"{_INDENT}font-weight: var({TOKEN_PREFIX}font-weight-medium);",
+            f"{_INDENT}line-height: var({TOKEN_PREFIX}line-height-snug);",
+            f"{_INDENT}white-space: nowrap;",
+            "}",
+            "",
+            ".dmui-status-badge__indicator {",
+            f"{_INDENT}inline-size: var({TOKEN_PREFIX}space-xs);",
+            f"{_INDENT}block-size: var({TOKEN_PREFIX}space-xs);",
+            f"{_INDENT}flex: none;",
+            f"{_INDENT}border-radius: var({TOKEN_PREFIX}radius-full);",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-neutral-indicator);",
+            "}",
+            "",
+            ".dmui-status-badge--neutral {",
+            f"{_INDENT}border-color: var({TOKEN_PREFIX}status-neutral-border);",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-neutral-surface);",
+            f"{_INDENT}color: var({TOKEN_PREFIX}status-neutral-foreground);",
+            "}",
+            "",
+            ".dmui-status-badge__label {",
+            f"{_INDENT}min-inline-size: 0;",
+            f"{_INDENT}overflow: hidden;",
+            f"{_INDENT}text-overflow: ellipsis;",
+            "}",
+            "",
+            ".dmui-status-badge--positive {",
+            f"{_INDENT}border-color: var({TOKEN_PREFIX}status-positive-border);",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-positive-surface);",
+            f"{_INDENT}color: var({TOKEN_PREFIX}status-positive-foreground);",
+            "}",
+            ".dmui-status-badge--positive .dmui-status-badge__indicator {",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-positive-indicator);",
+            "}",
+            "",
+            ".dmui-status-badge--info {",
+            f"{_INDENT}border-color: var({TOKEN_PREFIX}status-info-border);",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-info-surface);",
+            f"{_INDENT}color: var({TOKEN_PREFIX}status-info-foreground);",
+            "}",
+            ".dmui-status-badge--info .dmui-status-badge__indicator {",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-info-indicator);",
+            "}",
+            "",
+            ".dmui-status-badge--warning {",
+            f"{_INDENT}border-color: var({TOKEN_PREFIX}status-warning-border);",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-warning-surface);",
+            f"{_INDENT}color: var({TOKEN_PREFIX}status-warning-foreground);",
+            "}",
+            ".dmui-status-badge--warning .dmui-status-badge__indicator {",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-warning-indicator);",
+            "}",
+            "",
+            ".dmui-status-badge--negative {",
+            f"{_INDENT}border-color: var({TOKEN_PREFIX}status-negative-border);",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-negative-surface);",
+            f"{_INDENT}color: var({TOKEN_PREFIX}status-negative-foreground);",
+            "}",
+            ".dmui-status-badge--negative .dmui-status-badge__indicator {",
+            f"{_INDENT}background: var({TOKEN_PREFIX}status-negative-indicator);",
+            "}",
+            "",
             "@media (max-width: 55.999rem) {",
             f"{_INDENT}.dmui-dashboard-grid {{",
             f"{_INDENT * 2}grid-template-columns: minmax(0, 1fr);",
@@ -840,6 +925,18 @@ def render_stylesheet(package_version: str) -> str:
         _reduced_motion_block(),
         _base_block(),
         _components_block(),
+        screens_css(TOKEN_PREFIX),
+        lists_css(TOKEN_PREFIX),
+        actions_css(TOKEN_PREFIX),
+        figures_css(TOKEN_PREFIX),
+        settings_css(TOKEN_PREFIX),
+        empty_css(TOKEN_PREFIX),
+        messages_css(TOKEN_PREFIX),
+        refresh_css(TOKEN_PREFIX),
+        form_parts_css(TOKEN_PREFIX),
+        value_list_css(TOKEN_PREFIX),
+        blocks_css(TOKEN_PREFIX),
+        map_css(TOKEN_PREFIX),
     )
     return "\n\n".join(sections) + "\n"
 
@@ -968,6 +1065,22 @@ def render_tailwind_preset(package_version: str) -> str:
     )
 
 
+def _script_assets() -> list[tuple[str, bytes]]:
+    """The hand-written scripts under `static/dotmac-ui/js` and the vendored
+    files under `static/dotmac-ui/vendor`, sorted by path.
+
+    They are not generated; the manifest records their digests so a changed
+    script fails `ui-check` until `ui-build` re-records it.
+    """
+    root = static_dir() / "dotmac-ui"
+    paths = [*(root / "js").glob("*.js"), *(root / "vendor").rglob("*")]
+    return [
+        (f"dotmac-ui/{path.relative_to(root).as_posix()}", path.read_bytes())
+        for path in sorted(paths)
+        if path.is_file()
+    ]
+
+
 def render_manifest(package_version: str, stylesheet: str) -> str:
     """The published asset manifest. Deterministic; ends with a newline."""
     payload = {
@@ -981,7 +1094,15 @@ def render_manifest(package_version: str, stylesheet: str) -> str:
                 "path": STYLESHEET_RELPATH,
                 "bytes": len(stylesheet.encode("utf-8")),
                 "sha256": sha256(stylesheet.encode("utf-8")).hexdigest(),
-            }
+            },
+            *(
+                {
+                    "path": relpath,
+                    "bytes": len(content),
+                    "sha256": sha256(content).hexdigest(),
+                }
+                for relpath, content in _script_assets()
+            ),
         ],
     }
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"

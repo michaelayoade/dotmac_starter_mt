@@ -1,0 +1,21 @@
+schema_version = 1
+package = "dotmac-connector-google"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "greenfield-after-inventory"
+
+owner = "Google's side of lead forms, advert figures and a business profile: verifying what Google sends, asking what it keeps, and putting both into the shared shapes."
+
+contract = "Implement dotmac-integration INGRESS and POLL SPI >=1.8,<2.0 for connector keys google_ads and google_business. Own no table, queue, retry, checkpoint, setting store or business decision, and change nothing at Google."
+
+source_repositories = ["dotmac_starter_mt"]
+source_revisions = []
+source_paths = []
+preserved_tests = []
+
+contract_consumers = []
+candidate_consumers = ["dotmac_starter_mt"]
+
+inventory_evidence = [
+  "No reader of Google Ads or a business profile existed in the shared packages.",
+]

@@ -37,7 +37,6 @@ on:
         required: true
         type: choice
         options:
-          - dotmac-access-admin
           - dotmac-accounting
           - dotmac-ai-operations
           - dotmac-analytics
@@ -62,7 +61,6 @@ on:
           - dotmac-expenses
           - dotmac-fiber-plant
           - dotmac-files
-          - dotmac-finance
           - dotmac-forms
           - dotmac-fulfillment
           - dotmac-imports
@@ -109,7 +107,6 @@ on:
           - dotmac-release-catalog
           - dotmac-remote-access
           - dotmac-reseller-management
-          - dotmac-service-catalog
           - dotmac-service-changes
           - dotmac-service-orders
           - dotmac-sites
@@ -122,6 +119,10 @@ on:
           - dotmac-work-orders
           - dotmac-workflow-runtime
           - dotmac-learning
+          - dotmac-reporting
+          - dotmac-support-flows
+          - dotmac-staff-workspace
+          - dotmac-portal
       version:
         description: "The already-published version to recover, e.g. 0.1.0a1"
         required: true

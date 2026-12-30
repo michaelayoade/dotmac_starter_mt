@@ -19,7 +19,7 @@ from pathlib import Path
 from types import ModuleType
 
 from dotmac_kernel.namespaces import MIGRATION_OWNER_LEDGER, NUMBERING_MIGRATION_OWNER
-from dotmac_numbering import models, service
+from dotmac_numbering import formats, models, service
 from dotmac_numbering.manifest import module
 
 MODULE_ROOT = Path(inspect.getfile(service)).parent
@@ -27,6 +27,7 @@ MIGRATION = MODULE_ROOT / "migrations/versions/nu_0001_numbering.py"
 REPLACEMENT_MIGRATION = (
     MODULE_ROOT / "migrations/versions/nu_0002_replacement_domains.py"
 )
+FORMATS_MIGRATION = MODULE_ROOT / "migrations/versions/nu_0004_series_formats.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = REPO_ROOT / "packages/dotmac-numbering"
 
@@ -68,6 +69,7 @@ def test_platform_tables_carry_no_tenant_column() -> None:
         models.PlatformSeriesCounter,
         models.PlatformAllocationReceipt,
         models.PlatformSeriesRepair,
+        models.PlatformSeriesFormat,
         models.PlatformNumberDomain,
         models.PlatformNumberClaim,
     ):
@@ -84,6 +86,7 @@ def test_every_tenant_table_has_a_not_null_tenant_and_composite_identity() -> No
         models.SeriesCounter,
         models.AllocationReceipt,
         models.SeriesRepair,
+        models.SeriesFormat,
         models.NumberDomain,
         models.NumberClaim,
     ):
@@ -107,6 +110,8 @@ def test_no_foreign_key_crosses_the_planes() -> None:
         models.PlatformSeriesCounter,
         models.PlatformAllocationReceipt,
         models.PlatformSeriesRepair,
+        models.SeriesFormat,
+        models.PlatformSeriesFormat,
         models.NumberDomain,
         models.NumberClaim,
         models.PlatformNumberDomain,
@@ -128,16 +133,20 @@ def test_no_foreign_key_crosses_the_planes() -> None:
             )
 
 
-def test_the_migration_declares_the_same_prerequisites_as_the_manifest() -> None:
-    tree = ast.parse(MIGRATION.read_text(encoding="utf-8"))
-    literals: dict[str, tuple[str, ...]] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-            name = node.targets[0].id
-            if name in {"COMMON_REQUIRES", "TENANT_REQUIRES", "PLATFORM_REQUIRES"}:
-                literals[name] = tuple(ast.literal_eval(node.value))
-    assert literals["COMMON_REQUIRES"] == module.requires
-    assert literals["TENANT_REQUIRES"] == module.tenant_requires
+def test_the_migrations_verify_the_same_prerequisites_as_the_manifest() -> None:
+    """Together: a later revision verifies what the module came to need later."""
+    verified: dict[str, set[str]] = {}
+    for path in sorted((MODULE_ROOT / "migrations/versions").glob("nu_*.py")):
+        for node in ast.parse(path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in {"COMMON_REQUIRES", "TENANT_REQUIRES", "PLATFORM_REQUIRES"}:
+                    verified.setdefault(name, set()).update(
+                        ast.literal_eval(node.value)
+                    )
+    assert verified["COMMON_REQUIRES"] == set(module.requires)
+    assert verified["TENANT_REQUIRES"] == set(module.tenant_requires)
+    assert not verified.get("PLATFORM_REQUIRES")
 
 
 # ── The five refusals the sources make necessary ────────────────────────────
@@ -235,6 +244,8 @@ def test_evidence_instants_are_server_defaults() -> None:
         (models.PlatformAllocationReceipt, "allocated_at"),
         (models.SeriesRepair, "repaired_at"),
         (models.PlatformSeriesRepair, "repaired_at"),
+        (models.SeriesFormat, "changed_at"),
+        (models.PlatformSeriesFormat, "changed_at"),
     ):
         assert model.__table__.c[column].server_default is not None, (
             f"{model.__name__}.{column} must be server-populated, or the "
@@ -281,6 +292,7 @@ def test_every_deciding_path_locks_the_series_first() -> None:
         service.configure_series,
         service.allocate,
         service.advance_to_at_least,
+        formats.hold_series,
     ):
         source = inspect.getsource(func)
         if func is service.allocate:
@@ -338,6 +350,8 @@ def test_append_only_tables_carry_no_updated_at() -> None:
         models.SeriesRepair,
         models.PlatformAllocationReceipt,
         models.PlatformSeriesRepair,
+        models.SeriesFormat,
+        models.PlatformSeriesFormat,
     ):
         assert (
             "updated_at" not in model.__table__.c
@@ -352,7 +366,8 @@ def test_append_only_tables_carry_no_updated_at() -> None:
 def test_the_migration_makes_append_only_structural() -> None:
     """Grants and a trigger, not a service promise."""
     migration = "\n".join(
-        path.read_text(encoding="utf-8") for path in (MIGRATION, REPLACEMENT_MIGRATION)
+        path.read_text(encoding="utf-8")
+        for path in (MIGRATION, REPLACEMENT_MIGRATION, FORMATS_MIGRATION)
     )
     assert "BEFORE UPDATE OR DELETE" in migration
     assert "refuse_mutation" in migration
@@ -399,10 +414,20 @@ def test_the_series_vocabulary_is_open() -> None:
     assert isinstance(models.NumberSeries.__table__.c["series_code"].type.length, int)
 
 
-def test_the_module_declares_no_permission_audit_or_setting_vocabulary() -> None:
-    """It decides nothing a product would authorise."""
-    assert not getattr(module, "permissions", ())
-    assert not getattr(module, "audit_actions", ())
+def test_the_module_declares_only_what_its_series_page_checks() -> None:
+    """Who may ALLOCATE stays the calling owner's decision. The page's three
+    permissions and three audit actions are the whole vocabulary."""
+    assert sorted(spec.code for spec in module.permissions) == [
+        "numbering.series.advance",
+        "numbering.series.format",
+        "numbering.series.publish",
+        "numbering.series.read",
+    ]
+    assert sorted(module.audit_actions) == [
+        "numbering.series.advanced",
+        "numbering.series.answered_after_restore",
+        "numbering.series.format_changed",
+    ]
     assert not getattr(module, "setting_domains", ())
 
 
@@ -448,7 +473,7 @@ def test_the_release_entry_matches_the_allocation_it_publishes() -> None:
     )["modules"]["dotmac-numbering"]
     assert entry["db_schema"] == models.SCHEMA
     assert entry["import_name"] == "dotmac_numbering"
-    assert entry["kernel_floor"] == "0.1.0a98"
+    assert entry["kernel_floor"] == "0.1.0a113"
     assert MIGRATION.name in " ".join(entry["wheel_contents"]["required"])
     assert REPLACEMENT_MIGRATION.name in " ".join(entry["wheel_contents"]["required"])
 
@@ -457,11 +482,11 @@ def test_the_pinned_kernel_floor_includes_the_engine_free_transaction_seam() -> 
     """a66 named the ledger; a98 additionally publishes the safe savepoint seam.
 
     Strict creation/enrollment imports dotmac_kernel.transactions rather than
-    building the reference assembly's database runtime through db.py.
-    The hosted kernel-floor lane proves a98 imports and a97 refuses.
+    building the reference assembly's database runtime through db.py. The
+    series page raised the floor to a113, which its console surface needs.
     """
     manifest = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text("utf-8"))
-    assert manifest["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a98"
+    assert manifest["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a113"
 
 
 def test_the_dossier_records_no_adoption_yet() -> None:

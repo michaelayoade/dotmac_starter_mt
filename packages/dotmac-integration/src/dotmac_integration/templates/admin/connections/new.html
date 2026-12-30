@@ -1,0 +1,17 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, select_field, field_message, form_actions %}
+{% from "integration/admin/connections/_fields.html" import connection_fields %}
+{% block admin_content %}
+{% call page_frame("New connection", back_href=surface_url('list'), back_label="Connections") %}
+<form class="dmui-form" method="post" action="{{ surface_url('create') }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="kind" value="{{ kind }}">
+{% if errors.get("") %}{{ field_message("form", errors.get("")) }}{% endif %}
+{{ text_field("name", "Name", value=values.get("name", ""), error=errors.get("name"), required=true) }}
+{% if asks_reaches %}{{ select_field("reaches", "This connection reaches", [("real", "Real people or devices"), ("test", "Nobody real: a test server or test devices")], value=reaches, error=errors.get("reaches"), required=true, blank_label="Choose") }}{% endif %}
+{{ connection_fields(fields, secrets, has_range, values, errors, range_label, range_note) }}
+{{ form_actions("Save", cancel_href=surface_url('list')) }}
+</form>
+{% endcall %}
+{% endblock %}

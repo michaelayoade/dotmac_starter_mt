@@ -20,7 +20,7 @@ import os
 import tempfile
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -35,6 +35,7 @@ class HeartbeatState:
     alive_at: float
     tick_at: float | None
     drain_ok_at: float | None = None
+    tasks: dict[str, object] = field(default_factory=dict)
 
 
 def read_heartbeat(path: str | os.PathLike[str]) -> HeartbeatState:
@@ -47,6 +48,7 @@ def read_heartbeat(path: str | os.PathLike[str]) -> HeartbeatState:
         alive_at=float(data["alive_at"]),
         tick_at=None if tick is None else float(tick),
         drain_ok_at=None if drain is None else float(drain),
+        tasks=dict(data.get("tasks") or {}),
     )
 
 
@@ -65,6 +67,7 @@ class Heartbeat:
         self._beat = beat_seconds
         self._tick_at: float | None = None
         self._drain_ok_at: float | None = None
+        self._tasks: dict[str, object] = {}
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
 
@@ -76,6 +79,7 @@ class Heartbeat:
                 "alive_at": self._clock().timestamp(),
                 "tick_at": self._tick_at,
                 "drain_ok_at": self._drain_ok_at,
+                "tasks": self._tasks,
             }
             # mkstemp creates the file O_EXCL with mode 0600 and a random name,
             # so a planted symlink in a shared directory is never followed.
@@ -100,6 +104,10 @@ class Heartbeat:
         # and the beat thread writes the live value every ``beat_seconds``.
         if previous is None or self._drain_ok_at - previous >= self._beat:
             self._write()
+
+    def report(self, tasks: dict[str, object]) -> None:
+        """The lanes and children; written with the next beat."""
+        self._tasks = tasks
 
     def tick(self) -> None:
         """Record that a reconcile pass finished with no tenant failure."""

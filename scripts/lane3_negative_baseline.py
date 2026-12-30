@@ -71,6 +71,9 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import Any, Final
 
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
+
 # With `-E -P` the script's directory is not on `sys.path`.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 

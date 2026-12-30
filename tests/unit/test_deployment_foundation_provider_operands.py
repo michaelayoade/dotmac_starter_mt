@@ -22,6 +22,7 @@ from dotmac_deployment_foundation.providers.exposure_host import (
 from dotmac_deployment_foundation.spec import ProductDeploymentSpec
 
 from tests.unit.deployment_lock_harness import held_lock
+from tests.unit.foundation_backup_fake_docker import FakeDocker
 from tests.unit.foundation_v3_support import grant_for_plan, v3_plan
 from tests.unit.host_source_stance import valid_host_source_kwargs
 from tests.unit.test_deployment_foundation_compose_host import DESCRIPTOR, FakePopen
@@ -44,9 +45,12 @@ class Commands:
     def __init__(self):
         self.calls = []
         self.dumps = []
+        self.docker = FakeDocker()
 
     def __call__(self, argv, **kwargs):
         self.calls.append(tuple(argv))
+        if "ps" in argv and argv[-1] == "db":
+            return CommandResult(0, stdout='[{"Name": "example-db-1"}]')
         return CommandResult(0, stdout="[]")
 
     def popen(self, argv, env):
@@ -61,6 +65,8 @@ def concrete(spec, root, commands):
         runner=commands,
         popen_factory=commands.popen,
         backup_dir=root / "backups",
+        backup_docker=commands.docker,
+        backup_reserve_bytes=1024,
     )
 
 
@@ -178,10 +184,10 @@ def test_matching_real_provider_captures_verifies_and_records_under_its_own_iden
     outcome = executor.run(work, lock=held_lock(approved.product))
     assert outcome.succeeded
     assert grant.v3_provider.consumed
-    assert commands.dumps
-    assert "example" in commands.dumps[0]
-    assert (tmp_path / "backups" / "example").is_dir()
-    assert not (tmp_path / "backups" / "unapproved-product").exists()
+    dump = next(argv for argv in commands.docker.argvs if "pg_dump" in argv)
+    assert "example" in dump and "example-db-1" in dump
+    assert (tmp_path / "backups" / "test" / "example").is_dir()
+    assert not list((tmp_path / "backups").rglob("unapproved-product"))
     assert (
         effects.execution_descriptor
         == approved.to_canonical_document().canonical_bytes()

@@ -25,13 +25,20 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from dotmac_kernel.branding import reject_retired_brand_keys
-from dotmac_kernel.exceptions import BadRequestError, ForbiddenError, NotFoundError
+from dotmac_kernel import settings_crypto
+from dotmac_kernel.exceptions import (
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+)
+from dotmac_kernel.record_versions import require_same
 from dotmac_kernel.setting_domains import (
     UndeclaredSettingDomainError,
     active_setting_domains,
@@ -56,9 +63,15 @@ from dotmac_kernel.settings_resolver import (
     clear_by_key,
     stored_at,
 )
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
+from dotmac_settings_admin.access import (
+    Access,
+    require_decide,
+    require_manage,
+    require_read,
+)
 from dotmac_settings_admin.audit_seam import require_audit_writer
 from dotmac_settings_admin.specs import ADMIN_DOMAIN, INTERNAL_KEYS
 
@@ -93,9 +106,15 @@ class Actor:
     ip_address: str | None = None
     user_agent: str | None = None
     request_id: str | None = None
+    #: One moment shared by every setting one page save writes.
+    changed_at: datetime | None = None
+    #: What this person may read and manage, setting by setting. ``None`` is a
+    #: system actor (a seed, a command line): not restricted per field.
+    access: Access | None = None
 
     def change_context(self, reason: str) -> SettingChangeContext:
         return SettingChangeContext(
+            changed_at=self.changed_at,
             actor_party_id=self.party_id,
             reason=reason,
             ip_address=self.ip_address,
@@ -119,6 +138,9 @@ class SettingView:
     source: str
     has_override: bool
     owner: str | None
+    unreadable: bool = False
+    #: how many changes this setting has had; a write by machine names it
+    etag: str = "0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,10 +201,37 @@ def declared_domain(domain: str) -> SettingDomain:
         raise NotFoundError(f"Unknown settings domain: {domain}") from None
 
 
+def command_owned_place(domain: str, key: str) -> str | None:
+    """Where a command-owned setting is changed, from the spec's own declaration
+    (``owned_by`` / ``change_in``); ``None`` when the generic editor may write it."""
+    try:
+        spec = get_spec(declared_domain(domain), key)
+    except Exception:
+        return None
+    if spec.owned_by is None:
+        return None
+    # `owned_by` alone refuses; the place defaults to the owning command's name.
+    return spec.change_in or spec.owned_by
+
+
+def refuse_command_owned(spec: SettingSpec[Any]) -> None:
+    place = command_owned_place(str(spec.domain), spec.key)
+    if place is not None:
+        raise ForbiddenError(f"This setting is changed only in {place}.")
+
+
+def _refuse_unwritable(db: Session, tenant_id: UUID, spec: SettingSpec[Any]) -> None:
+    """The one check every write runs: command-owned first, then read-only/condition."""
+    refuse_command_owned(spec)
+    from dotmac_settings_admin.workspace import refuse_unwritable
+
+    refuse_unwritable(db, tenant_id, spec)
+
+
 def declared_spec(domain: str, key: str) -> SettingSpec[Any]:
     """The declared spec for an editable setting; undeclared/internal is refused."""
     domain_enum = declared_domain(domain)
-    if (str(domain_enum), key) in INTERNAL_KEYS:
+    if str(domain_enum) == "personal" or (str(domain_enum), key) in INTERNAL_KEYS:
         raise NotFoundError(f"Unknown setting: {domain}/{key}")
     try:
         return get_spec(domain_enum, key)
@@ -190,11 +239,19 @@ def declared_spec(domain: str, key: str) -> SettingSpec[Any]:
         raise NotFoundError(f"Unknown setting: {domain}/{key}") from None
 
 
+def _is_no_secret(value: str) -> bool:
+    text = value.strip()
+    if text.startswith(settings_crypto.SEALED_PREFIX) or text == "***MASKED***":
+        return True
+    return len(text) >= 3 and set(text) <= set("*•●·")
+
+
 def _guard_value(spec: SettingSpec[Any], value: object) -> object:
     """Write-time rules that are not part of the spec's read-path validator."""
-    # `==`, never `is`: SettingDomain is an open str subclass (ADR-0008).
-    if spec.domain == SettingDomain.branding and spec.key == "ui_branding":
-        reject_retired_brand_keys(value)
+    if spec.is_secret and isinstance(value, str) and _is_no_secret(value):
+        # A mask or a sealed value read somewhere and sent back would replace
+        # the real one.
+        raise BadRequestError(f"Invalid value for {spec.domain}/{spec.key}.")
     try:
         return validate_spec_value(spec, value)
     except BadRequestError:
@@ -210,10 +267,15 @@ def _guard_value(spec: SettingSpec[Any], value: object) -> object:
 
 
 def _view(db: Session, tenant_id: UUID, spec: SettingSpec[Any]) -> SettingView:
-    value, source = resolve_with_source(db, spec.domain, spec.key, tenant_id=tenant_id)
-    override = stored_at(
-        db, spec.domain, spec.key, scope=SettingScope.tenant(tenant_id)
-    )
+    from dotmac_settings_admin.workspace import safe_resolve, safe_stored
+
+    value, source, unreadable = safe_resolve(db, spec, tenant_id)
+    override, opaque = safe_stored(db, spec, tenant_id)
+    unreadable = unreadable or opaque
+    if spec.is_secret and override is not None and not unreadable:
+        from dotmac_settings_admin.workspace import secret_readable
+
+        unreadable = not secret_readable(db, spec, tenant_id)
     return SettingView(
         domain=str(spec.domain),
         key=spec.key,
@@ -223,10 +285,49 @@ def _view(db: Session, tenant_id: UUID, spec: SettingSpec[Any]) -> SettingView:
         description=spec.description,
         is_secret=spec.is_secret,
         is_set=(source != "default") if spec.is_secret else True,
+        unreadable=unreadable,
         source=source,
         has_override=override is not None,
         owner=active_setting_domains().owner(str(spec.domain)),
     )
+
+
+def setting_version(db: Session, tenant_id: UUID, domain: str, key: str) -> str:
+    """The history is append-only, so its length is the version."""
+    return str(
+        db.scalar(
+            select(func.count())
+            .select_from(DomainSettingHistory)
+            .where(
+                DomainSettingHistory.tenant_id == tenant_id,
+                DomainSettingHistory.domain == domain,
+                DomainSettingHistory.key == key,
+            )
+        )
+    )
+
+
+def require_setting_seen(
+    db: Session, tenant_id: UUID, domain: str, key: str, given: str
+) -> None:
+    """Under the page's lock, so nothing is written between this and the write."""
+    spec = declared_spec(domain, key)
+    lock_page_of(db, tenant_id, str(spec.domain), spec.key)
+    require_same(setting_version(db, tenant_id, str(spec.domain), spec.key), given)
+
+
+def setting_of_history(
+    db: Session, tenant_id: UUID, history_id: UUID
+) -> tuple[str, str]:
+    row = db.scalar(
+        select(DomainSettingHistory).where(
+            DomainSettingHistory.id == history_id,
+            DomainSettingHistory.tenant_id == tenant_id,
+        )
+    )
+    if row is None:
+        raise NotFoundError("Unknown history entry.")
+    return str(row.domain), row.key
 
 
 def _editable_specs(domain: str | None = None) -> list[SettingSpec[Any]]:
@@ -253,13 +354,36 @@ def list_domains(db: Session) -> list[DomainSummary]:
     )
 
 
-def list_settings(db: Session, tenant_id: UUID, domain: str) -> list[SettingView]:
+def list_settings(
+    db: Session, tenant_id: UUID, domain: str, access: Access | None = None
+) -> list[SettingView]:
     declared_domain(domain)
-    return [_view(db, tenant_id, s) for s in _editable_specs(domain)]
+    counted = db.execute(
+        select(DomainSettingHistory.key, func.count())
+        .where(
+            DomainSettingHistory.tenant_id == tenant_id,
+            DomainSettingHistory.domain == domain,
+        )
+        .group_by(DomainSettingHistory.key)
+    )
+    versions = {key: str(number) for key, number in counted}
+    return [
+        replace(_view(db, tenant_id, s), etag=versions.get(s.key, "0"))
+        for s in _editable_specs(domain)
+        if access is None or access.may_read(str(s.domain), s.key)
+    ]
 
 
-def get_setting(db: Session, tenant_id: UUID, domain: str, key: str) -> SettingView:
-    return _view(db, tenant_id, declared_spec(domain, key))
+def get_setting(
+    db: Session,
+    tenant_id: UUID,
+    domain: str,
+    key: str,
+    access: Access | None = None,
+) -> SettingView:
+    spec = declared_spec(domain, key)
+    require_read(access, str(spec.domain), spec.key)
+    return _view(db, tenant_id, spec)
 
 
 # ── Audit ───────────────────────────────────────────────────────────────────
@@ -328,6 +452,23 @@ def maker_checker_enabled(db: Session, tenant_id: UUID) -> bool:
     return value is True
 
 
+def lock_page_of(db: Session, tenant_id: UUID, area: str, key: str) -> None:
+    """Every write road takes the page's lock first (the same one a page save
+    takes), then the pending lock: always in this order, so a page that is open
+    cannot silently overwrite an API write, an import or an approval, and no two
+    roads can wait on each other. A setting on no page has no page to lock."""
+    from dotmac_settings_admin import workspace
+
+    if area == "wording" and key.endswith(".words"):
+        # a module's words are edited on the Words page: its lock is theirs
+        workspace.lock_page(db, tenant_id, f"words.{key.removesuffix('.words')}")
+        return
+    registry = workspace._REGISTRY.get()
+    page = registry.page_of(area, key) if registry is not None else None
+    if page is not None:
+        workspace.lock_page(db, tenant_id, page.code)
+
+
 def _lock_pending(db: Session, tenant_id: UUID) -> None:
     """Serialise proposal read-modify-write per tenant (transaction-scoped).
 
@@ -371,23 +512,31 @@ def _store_pending(
     )
 
 
-def list_proposals(db: Session, tenant_id: UUID) -> list[dict[str, Any]]:
-    """Pending proposals with the proposed and current value side by side.
+def list_proposals(
+    db: Session, tenant_id: UUID, access: Access | None = None
+) -> list[dict[str, Any]]:
+    """Pending proposals with the proposed and current value side by side: those
+    of a setting the person may read or may decide on.
 
     Values appear only for a non-secret spec; a proposal for a spec that is
     secret now (or no longer declared) shows no value at all.
     """
     rows: list[dict[str, Any]] = []
     for pid, item in _pending(db, tenant_id).items():
+        if access is not None and not (
+            access.may_read(item["domain"], item["key"])
+            or access.may_decide(item["domain"], item["key"])
+        ):
+            continue
         entry: dict[str, Any] = {"id": pid, **item, "current": None}
         try:
             spec = declared_spec(item["domain"], item["key"])
         except NotFoundError:
-            entry["value"] = None
+            entry["value"] = entry["was"] = None
             rows.append(entry)
             continue
         if spec.is_secret:
-            entry["value"] = None
+            entry["value"] = entry["was"] = None
         else:
             entry["current"] = _view(db, tenant_id, spec).value
         rows.append(entry)
@@ -407,8 +556,12 @@ def _apply(
     *,
     action: str,
     extra: dict[str, object] | None = None,
+    require: Callable[[Access | None, str, str], None] = require_manage,
 ) -> None:
+    lock_page_of(db, tenant_id, str(spec.domain), spec.key)
+    require(actor.access, str(spec.domain), spec.key)  # at THIS moment
     coerced = _guard_value(spec, value)
+    _refuse_unwritable(db, tenant_id, spec)
     upsert_by_key(
         db,
         spec.domain,
@@ -453,6 +606,9 @@ def write_setting(
     actor = _require_actor(actor)
     reason_text = clean_reason(reason)
     spec = declared_spec(domain, key)
+    require_manage(actor.access, str(spec.domain), spec.key)
+    lock_page_of(db, tenant_id, str(spec.domain), spec.key)
+    refuse_command_owned(spec)  # before anything is staged: a proposal too
     coerced = _guard_value(spec, value)  # refuse before anything is staged or stored
 
     if maker_checker_enabled(db, tenant_id) and not may_approve:
@@ -470,6 +626,9 @@ def write_setting(
             "value": coerced if not hasattr(coerced, "model_dump") else str(coerced),
             "reason": reason_text,
             "proposer": str(actor.party_id),
+            # an approval is refused when the setting has changed since
+            "seen": setting_version(db, tenant_id, str(spec.domain), spec.key),
+            "was": str(_view(db, tenant_id, spec).value),
             "proposed_at": datetime.now(UTC).isoformat(),
         }
         _store_pending(db, tenant_id, items, actor, f"proposal {proposal_id}")
@@ -508,10 +667,13 @@ def clear_setting(
     actor = _require_actor(actor)
     reason_text = clean_reason(reason)
     spec = declared_spec(domain, key)
+    require_manage(actor.access, str(spec.domain), spec.key)
+    lock_page_of(db, tenant_id, str(spec.domain), spec.key)
     if maker_checker_enabled(db, tenant_id) and not may_approve:
         raise ForbiddenError(
             "With maker-checker on, only an approver can clear an override."
         )
+    _refuse_unwritable(db, tenant_id, spec)
     clear_by_key(
         db,
         spec.domain,
@@ -535,6 +697,14 @@ def clear_setting(
     return _view(db, tenant_id, spec)
 
 
+def _lock_page_for_proposal(db: Session, tenant_id: UUID, proposal_id: str) -> None:
+    """Find the proposal's setting without the pending lock, take its page lock,
+    and only then the pending lock (the order is always page, then pending)."""
+    item = _pending(db, tenant_id).get(proposal_id)
+    if item is not None:
+        lock_page_of(db, tenant_id, item["domain"], item["key"])
+
+
 def approve_proposal(
     db: Session,
     tenant_id: UUID,
@@ -546,6 +716,7 @@ def approve_proposal(
     """Apply a staged proposal. The proposer can never approve their own."""
     actor = _require_actor(actor)
     reason_text = clean_reason(reason)
+    _lock_page_for_proposal(db, tenant_id, proposal_id)
     _lock_pending(db, tenant_id)
     items = _pending(db, tenant_id)
     item = items.get(proposal_id)
@@ -554,11 +725,24 @@ def approve_proposal(
     if item.get("proposer") == str(actor.party_id):
         raise ForbiddenError("A proposal must be approved by a different person.")
     spec = declared_spec(item["domain"], item["key"])
+    require_decide(actor.access, str(spec.domain), spec.key)  # again, now
+    # A proposal stored before a key became command-owned is refused, and stays
+    # for a person to reject.
+    refuse_command_owned(spec)
     if spec.is_secret:
         # The spec became secret after the proposal was staged; never apply a
         # staged plaintext value to a secret.
         raise ForbiddenError(
             "This setting is now secret; a staged value cannot be approved."
+        )
+    now = setting_version(db, tenant_id, str(spec.domain), spec.key)
+    if item.get("seen") != now:
+        raise ConflictError(
+            f"{spec.label or spec.key} changed since this was proposed: it was "
+            f"{item.get('was', 'not recorded')} then and is "
+            f"{_view(db, tenant_id, spec).value} now. "
+            "Reject this proposal and propose again.",
+            code="record_changed",
         )
     del items[proposal_id]
     _apply(
@@ -570,6 +754,7 @@ def approve_proposal(
         f"{reason_text} (proposal {proposal_id})",
         action=AUDIT_APPROVE,
         extra={"proposal_id": proposal_id, "proposer": item.get("proposer")},
+        require=require_decide,
     )
     _store_pending(db, tenant_id, items, actor, f"approved {proposal_id}")
     return _view(db, tenant_id, spec)
@@ -585,11 +770,14 @@ def reject_proposal(
 ) -> None:
     actor = _require_actor(actor)
     reason_text = clean_reason(reason)
+    _lock_page_for_proposal(db, tenant_id, proposal_id)
     _lock_pending(db, tenant_id)
     items = _pending(db, tenant_id)
-    item = items.pop(proposal_id, None)
+    item = items.get(proposal_id)
     if item is None:
         raise NotFoundError("Unknown proposal.")
+    require_decide(actor.access, item["domain"], item["key"])
+    del items[proposal_id]
     _store_pending(db, tenant_id, items, actor, f"rejected {proposal_id}")
     _audit(
         db,
@@ -610,9 +798,16 @@ def reject_proposal(
 
 
 def list_history(
-    db: Session, tenant_id: UUID, domain: str, key: str, *, limit: int = 50
+    db: Session,
+    tenant_id: UUID,
+    domain: str,
+    key: str,
+    *,
+    limit: int = 50,
+    access: Access | None = None,
 ) -> list[HistoryEntry]:
     spec = declared_spec(domain, key)
+    require_read(access, str(spec.domain), spec.key)
     rows = db.scalars(
         select(DomainSettingHistory)
         .where(
@@ -679,6 +874,8 @@ def restore_setting(
     if row is None:
         raise NotFoundError("Unknown history entry.")
     spec = declared_spec(str(row.domain), row.key)
+    require_manage(actor.access, str(spec.domain), spec.key)
+    lock_page_of(db, tenant_id, str(spec.domain), spec.key)
     if spec.is_secret or row.secret_changed:
         raise BadRequestError(
             "A secret value is never recorded, so it cannot be restored."
@@ -692,6 +889,7 @@ def restore_setting(
             raise BadRequestError(
                 "This history entry holds no earlier value to restore."
             )
+        _refuse_unwritable(db, tenant_id, spec)
         clear_by_key(
             db,
             spec.domain,

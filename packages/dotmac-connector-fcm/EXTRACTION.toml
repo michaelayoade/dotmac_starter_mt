@@ -1,0 +1,30 @@
+schema_version = 1
+package = "dotmac-connector-fcm"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+
+owner = "Firebase push transport: one outbound notification and the classification of the provider's answer."
+
+contract = "Implement messaging.send.v1 (action send_text) in DELIVERY mode only. Own no message, device address, consent, retry or delivery state."
+
+source_repositories = ["dotmac_erp"]
+source_revisions = ["dotmac_erp:74fa788ae562905e4c8a1fcd46616585e4bf7694"]
+source_paths = ["dotmac_erp:app/services/push.py"]
+preserved_tests = ["dotmac_starter_mt:tests/unit/test_fcm_connector.py"]
+
+contract_consumers = []
+candidate_consumers = ["dotmac_erp", "dotmac_sub"]
+inventory_evidence = ["docs/adr/0024-apps-compose-by-synchronizing-data.md"]
+
+first_cutover = "ERP and Sub phone apps register their addresses again with the kernel."
+shadow_and_drift = "None: a message is sent once."
+local_copy_retirement = "Delete the push senders of dotmac_erp and dotmac_sub when their notices go through the integrator."
+next_action = "Add the package to the workspace and lock, then run its tests."
+
+[[product_writers]]
+product = "dotmac_erp"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "74fa788ae562905e4c8a1fcd46616585e4bf7694"
+evidence_paths = ["app/services/push.py"]

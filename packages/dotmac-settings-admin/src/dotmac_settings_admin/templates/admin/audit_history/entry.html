@@ -1,0 +1,28 @@
+{# One entry and its record's history. Context: entry, history, own. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts, record_entry %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+
+{% block admin_content %}
+{% call page_frame("History entry", actions=[{"label": "Change history", "href": surface_url('history_list')}]) %}
+{% call record_panel("Entry") %}
+{{ record_facts([
+  {"label": "When", "text": entry.when | local_datetime},
+  {"label": "Who", "text": entry.who},
+  {"label": "Action", "text": entry.action},
+  {"label": "Record", "text": entry.record_type},
+  {"label": "Record number", "text": entry.record_id},
+  {"label": "Source", "text": "" if entry.source == own else entry.source},
+  {"label": "Changes", "text": entry.changes},
+]) }}
+{% endcall %}
+{% if history %}
+{% call record_panel("This record") %}
+{% for item in history %}
+{% call record_entry(item.who, item.when | local_datetime) %}{{ status_badge(item.action, "neutral") }}{% if item.source != own %} {{ status_badge(item.source, "neutral") }}{% endif %} {{ item.changes }}{% endcall %}
+{% endfor %}
+{% endcall %}
+{% endif %}
+{% endcall %}
+{% endblock %}

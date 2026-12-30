@@ -34,6 +34,7 @@ from dotmac_kernel.api_documentation import (
     documentation_routes,
     environment_api_documentation_policy,
 )
+from dotmac_kernel.effective_routes import iter_effective_routes
 from fastapi import FastAPI
 
 DISABLED = DocumentationExposure.DISABLED
@@ -187,7 +188,7 @@ def test_the_production_arguments_actually_suppress_the_routes():
     """The route is never mounted -- not mounted and then deleted."""
 
     app = FastAPI(**documentation_arguments(api_documentation_policy(PRODUCTION)))
-    served = {route.path for route in app.router.routes}
+    served = {route.path for route in iter_effective_routes(app.router.routes)}
     assert SWAGGER_PATH not in served
     assert REDOC_PATH not in served
     assert OPENAPI_PATH not in served
@@ -197,7 +198,7 @@ def test_construction_suppression_is_sensitive_public_really_mounts_them():
     """Sensitivity: the absence above must mean suppression, not an empty app."""
 
     app = FastAPI(**documentation_arguments(api_documentation_policy("development")))
-    served = {route.path for route in app.router.routes}
+    served = {route.path for route in iter_effective_routes(app.router.routes)}
     assert SWAGGER_PATH in served
     assert REDOC_PATH in served
     assert OPENAPI_PATH in served
@@ -296,7 +297,7 @@ def test_the_refusal_is_sensitive_a_declared_policy_builds():
             api_documentation=api_documentation_policy("development"),
         )
     )
-    served = {route.path for route in app.router.routes}
+    served = {route.path for route in iter_effective_routes(app.router.routes)}
     assert SWAGGER_PATH in served
 
 
@@ -313,7 +314,7 @@ def test_a_production_assembly_serves_no_browser_documentation():
             api_documentation=api_documentation_policy(PRODUCTION),
         )
     )
-    served = {route.path for route in app.router.routes}
+    served = {route.path for route in iter_effective_routes(app.router.routes)}
     assert SWAGGER_PATH not in served
     assert REDOC_PATH not in served
     # the document exists, but only behind the platform bearer guard

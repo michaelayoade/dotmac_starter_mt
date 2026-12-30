@@ -37,6 +37,7 @@ from dotmac_positioning import (
     revoke_collection,
     unassign_source,
 )
+from dotmac_positioning.models import ObservationHoldRelease
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
@@ -918,9 +919,21 @@ def test_a_held_observation_survives_prune_and_release_allows_it(
 
     # Releasing the hold makes the same row prunable.
     assert release_observation_hold(
-        db, scope=SCOPE, observation_id=old_id, hold_ref="warrant-0001"
+        db,
+        scope=SCOPE,
+        observation_id=old_id,
+        hold_ref="warrant-0001",
+        released_at=now,
+        released_by="staff",
+        reason="done",
     )
     assert list_observation_holds(db, scope=SCOPE, observation_id=old_id) == ()
+    (kept,) = db.scalars(select(ObservationHoldRelease)).all()
+    assert (kept.observation_id, kept.released_by, kept.reason) == (
+        old_id,
+        "staff",
+        "done",
+    )
     assert prune_observations(db, scope=SCOPE, received_before=now) == 1
     surviving = {
         point.observation_id
@@ -944,14 +957,26 @@ def test_an_observation_stays_held_until_its_last_holder_releases(
         )
 
     assert release_observation_hold(
-        db, scope=SCOPE, observation_id=old_id, hold_ref="holder-a"
+        db,
+        scope=SCOPE,
+        observation_id=old_id,
+        hold_ref="holder-a",
+        released_at=now,
+        released_by="staff",
+        reason="done",
     )
     assert prune_observations(db, scope=SCOPE, received_before=now) == 1
     assert list_observation_holds(db, scope=SCOPE, observation_id=old_id) == (
         "holder-b",
     )
     assert release_observation_hold(
-        db, scope=SCOPE, observation_id=old_id, hold_ref="holder-b"
+        db,
+        scope=SCOPE,
+        observation_id=old_id,
+        hold_ref="holder-b",
+        released_at=now,
+        released_by="staff",
+        reason="done",
     )
     assert prune_observations(db, scope=SCOPE, received_before=now) == 1
 
@@ -975,7 +1000,13 @@ def test_placing_a_hold_is_idempotent_and_releasing_a_missing_hold_is_false(
     assert first.id == second.id
     assert (
         release_observation_hold(
-            db, scope=SCOPE, observation_id=old_id, hold_ref="never-placed"
+            db,
+            scope=SCOPE,
+            observation_id=old_id,
+            hold_ref="never-placed",
+            released_at=now,
+            released_by="staff",
+            reason="done",
         )
         is False
     )
@@ -1016,7 +1047,15 @@ def test_holds_refuse_unknown_observations_blank_references_and_other_tenants(
         )
     # A foreign tenant's hold neither exists nor protects this tenant's row.
     assert (
-        release_observation_hold(db, scope=other, observation_id=old_id, hold_ref="ref")
+        release_observation_hold(
+            db,
+            scope=other,
+            observation_id=old_id,
+            hold_ref="ref",
+            released_at=now,
+            released_by="staff",
+            reason="done",
+        )
         is False
     )
     assert list_observation_holds(db, scope=other, observation_id=old_id) == ()

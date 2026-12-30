@@ -1,0 +1,54 @@
+{% extends "portal/shell.html" %}
+{% from "portal/_facts.html" import facts %}
+{% from "portal/_inputs.html" import inputs, searches %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block scripts %}{% if does | selectattr("place") | list %}<script src="{{ static_asset_url('/static/portal/place.js') }}" defer></script>{% endif %}{% if tables %}<script src="{{ static_asset_url('/static/portal/map.js') }}" defer></script>{% endif %}{% endblock %}
+{% block portal_content %}
+<h1 class="mb-3 text-xl font-semibold">{{ heading }}</h1>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if figures %}
+<dl class="mb-4">{% for label, value in figures %}<dt class="font-semibold">{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+{% endif %}
+{% for table in tables %}
+<h2 class="font-semibold">{{ table.title }}</h2>
+<div class="mb-4 overflow-x-auto"><table class="w-full">
+  <thead><tr>{% for column in table.columns %}<th class="py-1 text-left" scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for row in table.rows %}<tr>{% for cell in row %}<td class="py-1">{% if cell.href is defined %}<a class="underline" href="{{ cell.href }}" data-place="{{ cell }}">{{ cell }}</a>{% else %}{{ cell }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% endfor %}
+{% for each in does %}
+<form class="mb-3" method="post" action="{{ each.url }}"{% if each.place %} data-ask-place{% endif %}>
+  {{ csrf_field(csrf_token) }}
+  {% if each.place %}<input type="hidden" name="latitude"><input type="hidden" name="longitude"><input type="hidden" name="accuracy">{% endif %}
+  <button class="w-full rounded border p-3" type="submit">{{ each.label }}</button>
+</form>
+{% endfor %}
+{% if send %}
+<details class="mb-4"{% if error %} open{% endif %}>
+  <summary class="font-semibold">{{ words.new }}</summary>
+  <form method="post" action="{{ send.url }}"{% if send.accept %} enctype="multipart/form-data"{% endif %}>
+    {{ csrf_field(csrf_token) }}
+    <input type="hidden" name="token" value="{{ send.token }}">
+    {{ inputs(send.inputs) }}
+    {% if send.accept %}<input class="mt-2 block w-full" type="file" name="files" multiple accept="{{ send.accept }}" aria-label="{{ words.send }}">{% endif %}
+    <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.send }}</button>
+  </form>
+  {{ searches(send.inputs, here, words.find) }}
+</details>
+{% endif %}
+{% if file_url %}<p class="mb-3"><a class="underline" href="{{ file_url }}">{{ words.download }}</a></p>{% endif %}
+{% for label, sums in totals %}
+<p class="mb-3 font-semibold">{{ label }}: {{ sums|join(", ") }}</p>
+{% endfor %}
+<ul>
+  {% for row in rows %}
+  <li class="mb-3 rounded border p-4">
+    <a class="font-semibold underline" href="{{ row.url }}">{{ row.title or words.open }}</a>
+    {{ facts(row.facts) }}
+  </li>
+  {% else %}
+  <li>{{ words.none }}</li>
+  {% endfor %}
+</ul>
+{% if next_url %}<p><a class="underline" href="{{ next_url }}">{{ words.next }}</a></p>{% endif %}
+{% endblock %}

@@ -30,16 +30,24 @@ from dotmac_integration.spi import (
     ConnectorMode,
     Diagnostic,
     EgressDeclaration,
+    FleetTargetDeclaration,
     InboundDisposition,
     InboundEvent,
     IngressHandler,
     IngressRequest,
     PollHandler,
+    RequestHandler,
     SecretBindingDeclaration,
     SpiRange,
     VerificationResult,
 )
 
+from dotmac_connector_paystack.checkout import (
+    REFERENCE_STATUS,
+    STATUS_ANSWER_FIELDS,
+    STATUS_CONTRACT,
+    PaystackStatusHandler,
+)
 from dotmac_connector_paystack.delivery import (
     OUTBOUND_CAPABILITY_IDS,
     OUTBOUND_CONFIG_SCHEMA,
@@ -61,7 +69,8 @@ VERSION: Final = "0.1.0a1"
 # a3 rather than folded into a published contract. The exact a2
 # manifest is preserved as SETTLEMENT_MANIFEST below.
 SETTLEMENT_VERSION: Final = "0.1.0a2"
-CURRENT_VERSION: Final = "0.1.0a3"
+REFUND_VERSION: Final = "0.1.0a3"
+CURRENT_VERSION: Final = "0.1.0a4"
 
 SIGNATURE_HEADER: Final = "x-paystack-signature"
 WEBHOOK_SIGNING_SECRET: Final = "webhook_signing_secret"
@@ -148,9 +157,9 @@ SETTLEMENT_MANIFEST: Final = ConnectorManifest(
 # expressible. Conflating them would let a binding that only wanted to watch
 # settlements arrive with the authority to move money — and would have
 # conformance call the ingress factory for a delivery-only contract.
-MANIFEST: Final = ConnectorManifest(
+REFUND_MANIFEST: Final = ConnectorManifest(
     connector_key=CONNECTOR_KEY,
-    version=CURRENT_VERSION,
+    version=REFUND_VERSION,
     spi_range=SpiRange.parse(">=1.4,<2.0"),
     capabilities=(
         CapabilityDeclaration(
@@ -188,6 +197,33 @@ MANIFEST: Final = ConnectorManifest(
         ),
     ),
     egress=EgressDeclaration(hosts=("api.paystack.co",)),
+)
+
+
+#: a4: the connection that reads the list can itself be asked about one
+#: reference, with the same key; live or test is entered for that alone. The
+#: list names itself (SPI 1.8).
+MANIFEST: Final = ConnectorManifest(
+    connector_key=CONNECTOR_KEY,
+    version=CURRENT_VERSION,
+    spi_range=SpiRange.parse(">=1.8,<2.0"),
+    capabilities=(
+        *REFUND_MANIFEST.capabilities,
+        CapabilityDeclaration(
+            capability_id=REFERENCE_STATUS,
+            config_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["mode"],
+                "properties": {"mode": {"type": "string", "enum": ["live", "test"]}},
+            },
+            modes=frozenset({ConnectorMode.REQUEST}),
+            claims_contract_digest=STATUS_CONTRACT,
+        ),
+    ),
+    secret_bindings=REFUND_MANIFEST.secret_bindings,
+    egress=REFUND_MANIFEST.egress,
+    fleet_targets=FleetTargetDeclaration(),  # no traffic to anybody's devices
 )
 
 
@@ -250,6 +286,9 @@ def _identity(
         )
     digest = hashlib.sha256(_canonical(event)).hexdigest()[:32]
     return f"{event_type}:{digest}", "derived_from_event"
+
+
+_UNDER_WAY = frozenset({"pending", "processing", "ongoing", "queued"})
 
 
 def _provider_status(data: Mapping[str, object]) -> str | None:
@@ -340,9 +379,15 @@ def _settlement_event(
             normalized_type="payments.settlement.malformed.v1",
         )
 
+    observation_kind = "capture"
+    if status.casefold() != "success":
+        # Its own event: the later success carries the same transaction id.
+        identity = f"{identity}:{status.casefold()}"
+        if status.casefold() in _UNDER_WAY:
+            observation_kind = "capture_pending"
     payload: dict[str, object] = {
         "capability_id": CAPABILITY_ID,
-        "observation_kind": "capture",
+        "observation_kind": observation_kind,
         # Verbatim. A connector translates the wire event to an observation; it
         # does not map the provider's status into a billing lifecycle.
         "provider_status": status,
@@ -528,6 +573,13 @@ class PaystackIngressHandler:
                 data=data,
                 identity_source=identity_source,
             )
+        elif event_type in ("charge.dispute.create", "charge.dispute.resolve"):
+            normalized = _dispute_event(
+                identity=identity,
+                event_type=event_type,
+                data=data,
+                identity_source=identity_source,
+            )
         else:
             normalized = _record_only(
                 identity=identity,
@@ -540,9 +592,63 @@ class PaystackIngressHandler:
         return (normalized,), ACKNOWLEDGEMENT
 
 
+def _dispute_event(
+    *,
+    identity: str,
+    event_type: str,
+    data: Mapping[str, object],
+    identity_source: str,
+) -> InboundEvent:
+    """A dispute, opened or ended, is told so that a person looks; it moves
+    nothing."""
+    transaction = _mapping(data.get("transaction")) or {}
+    currency = _currency(transaction.get("currency") or data.get("currency"))
+    amount = exact_amount(_wire_amount(transaction.get("amount")), allow_zero=False)
+    reference = _text(transaction.get("reference"))
+    if currency is None or amount is None or reference is None:
+        return _record_only(
+            identity=identity,
+            event_type=event_type,
+            data=data,
+            identity_source=identity_source,
+            reason_code="dispute_shape_invalid",
+            normalized_type="payments.provider_event.recorded.v1",
+        )
+    payload: dict[str, object] = {
+        "capability_id": CAPABILITY_ID,
+        "observation_kind": (
+            "dispute_ended" if event_type == "charge.dispute.resolve" else "dispute"
+        ),
+        # an ended one says how: it may have taken the money back
+        "provider_status": _text(data.get("resolution"))
+        or _provider_status(data)
+        or "disputed",
+        "amount": {"amount": amount, "currency": currency},
+        "merchant_reference": reference,
+        "arrival_mode": "ingress",
+        "confirmation_evidence": "connector_verified",
+        "transport_evidence": _transport_evidence(
+            event_type=event_type,
+            data=data,
+            identity_source=identity_source,
+        ),
+    }
+    # the dispute's own id: the same one opened and ended
+    dispute = data.get("id")
+    if isinstance(dispute, int | str) and str(dispute).strip():
+        payload["provider_dispute_reference"] = str(dispute).strip()[:100]
+    return InboundEvent(
+        provider_event_id=identity,
+        event_type=CAPABILITY_ID,
+        payload=payload,
+    )
+
+
 def _poll_event(data: Mapping[str, object]) -> InboundEvent:
     event_type = "transaction.reconciled"
     identity, source = _identity(event_type, data, data)
+    # seen "abandoned" first and "success" later are two sightings, not one
+    identity = f"{identity}:{_provider_status(data) or 'unknown'}"
     return _settlement_event(
         identity=identity,
         event_type=event_type,
@@ -561,10 +667,25 @@ class PaystackConnector:
     historical_manifests: tuple[ConnectorManifest, ...] = (
         LEGACY_MANIFEST,
         SETTLEMENT_MANIFEST,
+        REFUND_MANIFEST,
     )
     modes: frozenset[ConnectorMode] = frozenset(
-        {ConnectorMode.INGRESS, ConnectorMode.POLL, ConnectorMode.DELIVERY}
+        {
+            ConnectorMode.INGRESS,
+            ConnectorMode.POLL,
+            ConnectorMode.DELIVERY,
+            ConnectorMode.REQUEST,
+        }
     )
+    answer_fields: Mapping[str, frozenset[str]] = field(
+        default_factory=lambda: dict(STATUS_ANSWER_FIELDS)
+    )
+
+    def request_handler_for(self, capability_id: str) -> RequestHandler:
+        self.manifest.require_declares(capability_id)
+        if capability_id != REFERENCE_STATUS:
+            raise ValueError(f"{capability_id!r} is not a request capability")
+        return PaystackStatusHandler(self.transport)
 
     def ingress_handler_for(self, capability_id: str) -> IngressHandler:
         self.manifest.require_declares(capability_id)
@@ -588,7 +709,9 @@ class PaystackConnector:
         # refund (delivery) one; both authenticate with the server secret, so an
         # installation configured for either without it is refused before it is
         # ever enabled rather than at the first dispatch.
-        needs_api_secret = "reconcile_from" in config or "timeout_seconds" in config
+        needs_api_secret = any(
+            name in config for name in ("reconcile_from", "timeout_seconds", "mode")
+        )
         if needs_api_secret and _material(secrets, API_SECRET_KEY) is None:
             return (Diagnostic(ok=False, code="required_material_unavailable"),)
         if _material(secrets, WEBHOOK_SIGNING_SECRET) is None:

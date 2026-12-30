@@ -27,7 +27,7 @@ python-package = "dotmac_network_topology"
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a83"
+dotmac-kernel = ">=0.1.0a115"
 sqlalchemy = "^2.0"
 
 [build-system]

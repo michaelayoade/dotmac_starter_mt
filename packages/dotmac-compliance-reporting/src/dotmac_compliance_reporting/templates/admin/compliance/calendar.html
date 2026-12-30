@@ -1,0 +1,24 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% block admin_content %}
+{% call page_frame(title) %}
+{% if refused %}<p>{{ status_badge(refused, "negative") }}</p>{% endif %}
+{% if duties %}<p><a href="{{ duties }}">Duty list</a></p>{% endif %}
+{% for row in rows %}
+<h2>{% if row.href %}<a href="{{ row.href }}">{{ row.text }}</a>{% else %}{{ row.text }}{% endif %} {{ status_badge(row.level, row.tone) }}</h2>
+{% endfor %}
+{% if coming %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% call(row) data_table([{"key": "day", "label": "Day"}, {"key": "kind", "label": "What"}, {"key": "words", "label": ""}], coming, label="Coming", empty_title="Nothing coming") %}
+{% call data_cell("nowrap") %}{{ row[0] | local_date }}{% endcall %}
+{% call data_cell() %}{{ row[1] }}{% endcall %}
+{% call data_cell("title") %}{{ row[2] }}{% endcall %}
+{% endcall %}
+{% endif %}
+{% if unheld %}
+<h2>Nobody holds</h2>
+<ul>{% for name in unheld %}<li>{{ name }}</li>{% endfor %}</ul>
+{% endif %}
+{% endcall %}
+{% endblock %}

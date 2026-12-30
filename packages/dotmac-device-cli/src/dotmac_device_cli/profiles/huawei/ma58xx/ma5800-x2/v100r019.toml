@@ -15,11 +15,19 @@ verification = { status = "unverified", receipt_sha256 = "" }
 [operations]
 version = true
 list_onts = true
+ont_detail = true
+ont_optical = true
+service_ports = true
+line_profiles = true
+service_profiles = true
+list_new_onts = true
+config_export = true
 
 [templates.read]
 running_config = { cmd = "display saved-configuration", max_seconds = 300 }
 
 [quirks]
+readers_unrecorded = { text = "the single-ONT, profile and new-ONT readers are proven on synthetic replies only", transcripts = ["ont_detail/normal"] }
 continuation_cr = { text = "'{ <cr>||<K> }:' is offered after the per-port 'all' query; Enter is sent only because <cr> is offered", transcripts = ["ont_inventory/continuation_cr"] }
 privilege_as_syntax = { text = "a low-privilege user gets the command echoed with spaces stripped and 'Unknown command'; classify insufficient_privilege, not syntax", transcripts = ["classifier/stripped_space_privilege"] }
 pager_redraw_ansi = { text = "the pager marker is erased with a cursor-back sequence and the next row follows on the same line", transcripts = ["ont_inventory/pager_redraw"] }

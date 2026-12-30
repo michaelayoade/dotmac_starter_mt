@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-people"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Tenant employment directory, positions, and temporal reporting resolution"
 authors = ["DotMac"]
 readme = "README.md"
@@ -8,12 +8,32 @@ packages = [{ include = "dotmac_people", from = "src" }]
 include = [
     { path = "src/dotmac_people/py.typed", format = ["sdist", "wheel"] },
     { path = "src/dotmac_people/migrations/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_people/templates/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_people/static/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-kernel = ">=0.1.0a98"
+dotmac-kernel = ">=0.1.0a115"
+dotmac-ui = ">=0.1.0a9"
+fastapi = ">=0.111"
 sqlalchemy = "^2.0"
+dotmac-party = { version = ">=0.1.0a2", optional = true }
+dotmac-document-rendering = { version = ">=0.1.0a2", optional = true }
+dotmac-template-studio = { version = ">=0.2.0a6", optional = true }
+dotmac-approvals = { version = ">=0.1.0a11", optional = true }
+dotmac-workforce = { version = ">=0.1.0a1", optional = true }
+dotmac-staff-workspace = { version = ">=0.1.0a1", optional = true }
+# The `people_mailbox` link only.
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+
+[tool.poetry.extras]
+people_party_link = ["dotmac-party"]
+papers = ["dotmac-document-rendering", "dotmac-template-studio"]
+managers = ["dotmac-approvals"]
+people_workforce = ["dotmac-workforce"]
+staff_people = ["dotmac-staff-workspace"]
+people_mailbox = ["dotmac-integration", "dotmac-party"]
 
 [build-system]
 requires = ["poetry-core"]

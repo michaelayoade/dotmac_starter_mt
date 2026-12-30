@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import enum
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
+from dotmac_kernel import table_words
+from dotmac_kernel.doctype import reference
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import holds, says
 from sqlalchemy import (
     DateTime,
+    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, MappedColumn, mapped_column
@@ -120,6 +128,32 @@ class ReferralCode(Base):
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class ReferralStatus(enum.StrEnum):
+    WAITING = "waiting"
+    QUALIFIED = "qualified"
+    REWARDED = "rewarded"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+
+
+class RewardState(enum.StrEnum):
+    NONE = "none"
+    WAITING = "waiting"
+    APPROVED = "approved"
+    GIVEN = "given"
+    CANCELLED = "cancelled"
+
+
+def _choice(values: type[enum.StrEnum]) -> Enum:
+    """Kept as text in the database."""
+    return Enum(
+        values,
+        native_enum=False,
+        length=24,
+        values_callable=lambda cls: [member.value for member in cls],
+    )
+
+
 class Referral(Base):
     __tablename__ = "referrals"
     __table_args__ = (
@@ -160,8 +194,18 @@ class Referral(Base):
     # Opaque; NULL for V1 captures and for V2 captures without a known place.
     service_location_ref: Mapped[str | None] = mapped_column(String(160), nullable=True)
     status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="attributed"
+        _choice(ReferralStatus), nullable=False, default=ReferralStatus.WAITING
     )
+    source: Mapped[str | None] = mapped_column(String(80))
+    notes: Mapped[str | None] = mapped_column(Text)
+    qualified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reject_reason: Mapped[str | None] = mapped_column(String(500))
+    #: Set at qualification from the settings; the credit is billing's.
+    reward_state: Mapped[str] = mapped_column(
+        _choice(RewardState), nullable=False, default=RewardState.NONE
+    )
+    reward_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    reward_currency: Mapped[str | None] = mapped_column(String(3))
     attributed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
@@ -211,6 +255,21 @@ ALL_MODELS = (
 )
 TABLES = tuple(model.__tablename__ for model in ALL_MODELS)
 
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    ReferralConversion,
+    written_by=("dotmac_referrals.service:record_conversion",),
+    shown=False,
+)
+
+table_words.say(
+    ReferralProgrammeVersion,
+    written_by=("dotmac_referrals.service:create_programme",),
+    shown=False,
+)
+
 __all__ = [
     "ALL_MODELS",
     "TABLES",
@@ -220,3 +279,25 @@ __all__ = [
     "ReferralProgramme",
     "ReferralProgrammeVersion",
 ]
+
+
+# who these name when two are put together or one is retired (party_held)
+says(
+    ReferralCode.referrer_ref,
+    holds("referral code", "status = 'active'", merge_any=True),
+)
+says(
+    Referral.referred_subject_ref,
+    holds("referral", "status IN ('waiting', 'qualified')", merge_any=True),
+)
+
+
+# Ids that are no key in the database, and what each one is.
+for _model, _column, _said in (
+    (
+        ReferralConversion,
+        "outbox_event_id",
+        reference("Event", why="The outbox event that asked for the reward."),
+    ),
+):
+    _model.__table__.c[_column].info.update(_said.column.info)

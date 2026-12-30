@@ -80,7 +80,9 @@ def test_v2_sources_use_shared_kernel_domains_and_keep_v1_separate():
 
 def test_v2_declares_the_published_shared_encoding_kernel_floor():
     project = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text())
-    assert project["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a103"
+    # The encoding first shipped at a103; the register's allocation raised the
+    # package floor to a113, which includes it.
+    assert project["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a113"
     from dataclasses import fields
 
     from dotmac_document_rendering import (
@@ -89,8 +91,8 @@ def test_v2_declares_the_published_shared_encoding_kernel_floor():
         module,
     )
 
-    assert module.db_schema is None
-    assert module.tables == ()
+    assert module.db_schema == "mod_docrender"
+    assert module.tables == ("issued_documents",)
     assert module.platform_tables == ()
     forbidden = {
         "subtotal",

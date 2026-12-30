@@ -1,0 +1,192 @@
+# Where the host schema and the program don't say the same (kernel 0048 + this assembly).
+# class <tab> table <tab> part <tab> name <tab> database <tab> program. The draft never acts on a listed line.
+class wrong	public.app_key_checks	grant	app_user	SELECT	
+class wrong	public.app_key_checks	grant	platform_api	SELECT	
+class wrong	public.app_restores	grant	app_user	SELECT	
+class wrong	public.app_restores	grant	platform_api	SELECT	
+class wrong	public.audit_events	default	details	'{}'::jsonb	
+class wrong	public.audit_events	grant	app_user	INSERT,SELECT	
+class wrong	public.audit_events	grant	platform_api	INSERT,SELECT	
+class wrong	public.audit_events	policy	audit_events_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.audit_events	rls		enabled=true forced=true	
+class wrong	public.auth_sessions	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.auth_sessions	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.auth_sessions	index	ix_auth_sessions_tenant_external_identity_binding	CREATE INDEX ix_auth_sessions_tenant_external_identity_binding ON public.auth_sessions USING btree (tenant_id, external_identity_binding_id) WHERE (external_identity_binding_id IS NOT NULL)	
+class wrong	public.auth_sessions	policy	auth_sessions_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.auth_sessions	rls		enabled=true forced=true	
+name only	public.communication_deliveries	foreign	fk_communication_deliveries_tenant>communication_deliveries_tenant_id_fkey		
+class wrong	public.communication_deliveries	grant	app_user	INSERT,SELECT	
+class wrong	public.communication_deliveries	grant	platform_api	INSERT,SELECT	
+class wrong	public.communication_deliveries	policy	communication_deliveries_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.communication_deliveries	rls		enabled=true forced=true	
+name only	public.communication_dispatches	foreign	fk_communication_dispatches_tenant>communication_dispatches_tenant_id_fkey		
+class wrong	public.communication_dispatches	grant	app_user	INSERT,SELECT	
+class wrong	public.communication_dispatches	grant	app_user on address	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on attachments	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on headers	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on html_body	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on redacted_at	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on status	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on subject	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on terminal_at	UPDATE	
+class wrong	public.communication_dispatches	grant	app_user on text_body	UPDATE	
+class wrong	public.communication_dispatches	policy	communication_dispatches_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.communication_dispatches	rls		enabled=true forced=true	
+class wrong	public.communication_dispatches	trigger	communication_dispatches_guard	CREATE TRIGGER communication_dispatches_guard BEFORE UPDATE ON public.communication_dispatches FOR EACH ROW EXECUTE FUNCTION public.communication_dispatches_guard() enabled=O function=494db29b1e77d6eb1f155e64fa9f1d0d	
+name only	public.communication_suppressions	foreign	fk_communication_suppressions_tenant>communication_suppressions_tenant_id_fkey		
+class wrong	public.communication_suppressions	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.communication_suppressions	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.communication_suppressions	policy	communication_suppressions_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.communication_suppressions	rls		enabled=true forced=true	
+class wrong	public.custom_field_definitions	check	ck_custom_field_definitions_field_type	CHECK (((field_type)::text = ANY ((ARRAY['TEXT'::character varying, 'TEXTAREA'::character varying, 'NUMBER'::character varying, 'DECIMAL'::character varying, 'DATE'::character varying, 'DATETIME'::character varying, 'BOOLEAN'::character varying, 'SELECT'::character varying, 'MULTISELECT'::character varying, 'EMAIL'::character varying, 'URL'::character varying, 'PHONE'::character varying, 'CURRENCY'::character varying])::text[])))	
+database wrong	public.custom_field_definitions	comment	entity_type		Registrable entity key — validated against registry.ENTITY_MODELS
+database wrong	public.custom_field_definitions	comment	field_code		Internal code used as key in the entity's custom_fields JSON
+database wrong	public.custom_field_definitions	comment	field_name		Display name for the field
+database wrong	public.custom_field_definitions	comment	field_options		Options for SELECT/MULTISELECT: {options: [{value, label}]}
+database wrong	public.custom_field_definitions	comment	max_length		Max length for TEXT/TEXTAREA
+database wrong	public.custom_field_definitions	comment	max_value		Maximum value for NUMBER/DECIMAL/DATE
+database wrong	public.custom_field_definitions	comment	min_value		Minimum value for NUMBER/DECIMAL/DATE
+database wrong	public.custom_field_definitions	comment	section_name		Group fields into sections
+database wrong	public.custom_field_definitions	comment	show_in_detail		Show in detail views
+database wrong	public.custom_field_definitions	comment	show_in_form		Show in create/edit forms
+database wrong	public.custom_field_definitions	comment	show_in_list		Show in list/table views
+database wrong	public.custom_field_definitions	comment	validation_message		Error message when validation fails
+database wrong	public.custom_field_definitions	comment	validation_regex		Regex pattern for validation
+class wrong	public.custom_field_definitions	default	display_order	0	
+class wrong	public.custom_field_definitions	default	is_active	true	
+class wrong	public.custom_field_definitions	default	is_required	false	
+class wrong	public.custom_field_definitions	default	show_in_detail	true	
+class wrong	public.custom_field_definitions	default	show_in_form	true	
+class wrong	public.custom_field_definitions	default	show_in_list	false	
+class wrong	public.custom_field_definitions	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.custom_field_definitions	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.custom_field_definitions	policy	custom_field_definitions_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.custom_field_definitions	rls		enabled=true forced=true	
+class wrong	public.custom_field_definitions	type	field_type	character varying(20)	character varying(11)
+class wrong	public.domain_setting_history	check	ck_domain_setting_history_action	CHECK (((action)::text = ANY ((ARRAY['create'::character varying, 'update'::character varying, 'delete'::character varying])::text[])))	
+class wrong	public.domain_setting_history	default	changed_at	now()	
+class wrong	public.domain_setting_history	default	secret_changed	false	
+class wrong	public.domain_setting_history	grant	app_user	INSERT,SELECT	
+class wrong	public.domain_setting_history	grant	platform_api	INSERT,SELECT	
+class wrong	public.domain_setting_history	policy	domain_setting_history_platform_all	* permissive=true to=platform_api using=(tenant_id IS NULL) check=(tenant_id IS NULL)	
+class wrong	public.domain_setting_history	policy	domain_setting_history_read	r permissive=true to=public using=((tenant_id = public.app_current_tenant_id()) OR (tenant_id IS NULL)) check=	
+class wrong	public.domain_setting_history	policy	domain_setting_history_write_ins	a permissive=true to=public using= check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.domain_setting_history	rls		enabled=true forced=true	
+class wrong	public.domain_setting_history	type	action	character varying(20)	character varying(6)
+class wrong	public.domain_settings	default	is_active	true	
+class wrong	public.domain_settings	default	is_secret	false	
+class wrong	public.domain_settings	default	value_type	'string'::character varying	
+class wrong	public.domain_settings	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.domain_settings	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.domain_settings	index	ix_domain_settings_scope_lookup	CREATE INDEX ix_domain_settings_scope_lookup ON public.domain_settings USING btree (scope_kind, scope_id)	
+class wrong	public.domain_settings	policy	domain_settings_hide_secrets	r permissive=false to=public using=((NOT is_secret) OR has_table_privilege(CURRENT_USER, tableoid, 'UPDATE'::text)) check=	
+class wrong	public.domain_settings	policy	domain_settings_platform_all	* permissive=true to=platform_api using=(tenant_id IS NULL) check=(tenant_id IS NULL)	
+class wrong	public.domain_settings	policy	domain_settings_read	r permissive=true to=public using=((tenant_id = public.app_current_tenant_id()) OR (tenant_id IS NULL)) check=	
+class wrong	public.domain_settings	policy	domain_settings_write_del	d permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=	
+class wrong	public.domain_settings	policy	domain_settings_write_ins	a permissive=true to=public using= check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.domain_settings	policy	domain_settings_write_upd	w permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.domain_settings	rls		enabled=true forced=true	
+class wrong	public.domain_settings	trigger	app_key_guard	CREATE TRIGGER app_key_guard BEFORE INSERT OR UPDATE ON public.domain_settings FOR EACH ROW EXECUTE FUNCTION public.app_key_guard('value_text') enabled=O function=c6f291518b5c2b7760c3deb18ff5b4ea	
+name only	public.external_identity_bindings	foreign	fk_external_identity_bindings_tenant>external_identity_bindings_tenant_id_fkey		
+class wrong	public.external_identity_bindings	check	ck_external_identity_bindings_bind_reason_nonempty	CHECK ((length(TRIM(BOTH FROM bind_reason)) > 0))	
+class wrong	public.external_identity_bindings	check	ck_external_identity_bindings_bound_by_nonempty	CHECK ((length(TRIM(BOTH FROM bound_by)) > 0))	
+class wrong	public.external_identity_bindings	check	ck_external_identity_bindings_issuer_nonempty	CHECK ((length(TRIM(BOTH FROM issuer)) > 0))	
+class wrong	public.external_identity_bindings	check	ck_external_identity_bindings_provider_binding_nonempty	CHECK ((length(TRIM(BOTH FROM provider_binding)) > 0))	
+class wrong	public.external_identity_bindings	check	ck_external_identity_bindings_subject_nonempty	CHECK ((length(TRIM(BOTH FROM subject)) > 0))	
+class wrong	public.external_identity_bindings	default	is_active	true	
+class wrong	public.external_identity_bindings	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.external_identity_bindings	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.external_identity_bindings	policy	external_identity_bindings_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.external_identity_bindings	rls		enabled=true forced=true	
+name only	public.feature_flag_overrides	foreign	fk_flag_overrides_tenant>feature_flag_overrides_tenant_id_fkey		
+class wrong	public.feature_flag_overrides	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.feature_flag_overrides	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.feature_flag_overrides	policy	feature_flag_overrides_platform_all	* permissive=true to=platform_api using=(tenant_id IS NULL) check=(tenant_id IS NULL)	
+class wrong	public.feature_flag_overrides	policy	feature_flag_overrides_read	r permissive=true to=public using=((tenant_id = public.app_current_tenant_id()) OR (tenant_id IS NULL)) check=	
+class wrong	public.feature_flag_overrides	policy	feature_flag_overrides_write_del	d permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=	
+class wrong	public.feature_flag_overrides	policy	feature_flag_overrides_write_ins	a permissive=true to=public using= check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.feature_flag_overrides	policy	feature_flag_overrides_write_upd	w permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.feature_flag_overrides	rls		enabled=true forced=true	
+name only	public.idempotency_records	foreign	fk_idempotency_records_tenant>idempotency_records_tenant_id_fkey		
+name only	public.idempotency_records	primary	inbox_records_pkey>idempotency_records_pkey		
+class wrong	public.idempotency_records	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.idempotency_records	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.idempotency_records	policy	idempotency_records_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.idempotency_records	rls		enabled=true forced=true	
+class wrong	public.machine_credentials	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.machine_credentials	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.machine_credentials	index	ix_machine_credentials_tenant_id	CREATE INDEX ix_machine_credentials_tenant_id ON public.machine_credentials USING btree (tenant_id)	
+class wrong	public.machine_credentials	policy	machine_credentials_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.machine_credentials	rls		enabled=true forced=true	
+name only	public.outbox_events	foreign	fk_outbox_events_tenant>outbox_events_tenant_id_fkey		
+class wrong	public.outbox_events	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.outbox_events	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.outbox_events	policy	outbox_events_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.outbox_events	rls		enabled=true forced=true	
+class wrong	public.parties	check	ck_parties_party_type	CHECK (((party_type)::text = ANY ((ARRAY['person'::character varying, 'organization'::character varying])::text[])))	
+class wrong	public.parties	default	is_active	true	
+class wrong	public.parties	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.parties	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.parties	policy	parties_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.parties	rls		enabled=true forced=true	
+class wrong	public.parties	type	party_type	character varying(20)	character varying(12)
+class wrong	public.party_organizations	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.party_organizations	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.party_organizations	policy	party_organizations_tenant_isolation	* permissive=true to=public using=(EXISTS ( SELECT 1 FROM public.parties p WHERE ((p.id = party_organizations.party_id) AND (p.tenant_id = public.app_current_tenant_id())))) check=(EXISTS ( SELECT 1 FROM public.parties p WHERE ((p.id = party_organizations.party_id) AND (p.tenant_id = public.app_current_tenant_id()))))	
+class wrong	public.party_organizations	rls		enabled=true forced=true	
+class wrong	public.party_persons	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.party_persons	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.party_persons	policy	party_persons_tenant_isolation	* permissive=true to=public using=(EXISTS ( SELECT 1 FROM public.parties p WHERE ((p.id = party_persons.party_id) AND (p.tenant_id = public.app_current_tenant_id())))) check=(EXISTS ( SELECT 1 FROM public.parties p WHERE ((p.id = party_persons.party_id) AND (p.tenant_id = public.app_current_tenant_id()))))	
+class wrong	public.party_persons	rls		enabled=true forced=true	
+name only	public.party_role_grants	foreign	party_roles_tenant_id_fkey>party_role_grants_tenant_id_fkey		
+name only	public.party_role_grants	primary	party_roles_pkey>party_role_grants_pkey		
+class wrong	public.party_role_grants	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.party_role_grants	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.party_role_grants	policy	party_role_grants_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.party_role_grants	rls		enabled=true forced=true	
+class wrong	public.platform_admins	default	is_active	true	
+class wrong	public.platform_admins	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+name only	public.platform_audit_events	foreign	fk_platform_audit_events_admin>platform_audit_events_actor_admin_id_fkey		
+class wrong	public.platform_audit_events	default	details	'{}'::jsonb	
+class wrong	public.platform_audit_events	grant	platform_api	INSERT,SELECT	
+name only	public.platform_idempotency_records	primary	platform_inbox_records_pkey>platform_idempotency_records_pkey		
+class wrong	public.platform_idempotency_records	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.platform_outbox_events	default	status	'pending'::character varying	
+class wrong	public.platform_outbox_events	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.platform_outbox_events	index	ix_platform_outbox_events_type_available	CREATE INDEX ix_platform_outbox_events_type_available ON public.platform_outbox_events USING btree (event_type, available_at) WHERE ((status)::text = ANY ((ARRAY['pending'::character varying, 'claimed'::character varying])::text[]))	
+class wrong	public.platform_sessions	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.rate_limit_buckets	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.roles	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.roles	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.roles	policy	roles_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.roles	rls		enabled=true forced=true	
+name only	public.tenant_applied_licences	foreign	fk_applied_licence_tenant>tenant_applied_licences_tenant_id_fkey		
+class wrong	public.tenant_applied_licences	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.tenant_applied_licences	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.tenant_applied_licences	policy	tenant_applied_licences_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.tenant_applied_licences	rls		enabled=true forced=true	
+name only	public.tenant_domains	unique	tenant_domains_domain_key>uq_tenant_domains_domain		
+class wrong	public.tenant_domains	grant	app_user	SELECT	
+class wrong	public.tenant_domains	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+intended	public.tenant_domains	rls	organisation table without row security	off	
+name only	public.tenant_entitlement_grants	foreign	fk_entitlement_tenant>tenant_entitlement_grants_tenant_id_fkey		
+class wrong	public.tenant_entitlement_grants	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.tenant_entitlement_grants	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.tenant_entitlement_grants	policy	tenant_entitlement_grants_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.tenant_entitlement_grants	rls		enabled=true forced=true	
+name only	public.tenant_revocation_lists	foreign	fk_revocation_list_tenant>tenant_revocation_lists_tenant_id_fkey		
+class wrong	public.tenant_revocation_lists	default	revoked_licence_ids	'[]'::jsonb	
+class wrong	public.tenant_revocation_lists	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.tenant_revocation_lists	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.tenant_revocation_lists	policy	tenant_revocation_lists_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.tenant_revocation_lists	rls		enabled=true forced=true	
+class wrong	public.tenants	default	is_active	true	
+class wrong	public.tenants	grant	app_user	SELECT	
+class wrong	public.tenants	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.tenants	index	ix_tenants_slug	CREATE INDEX ix_tenants_slug ON public.tenants USING btree (slug)	CREATE UNIQUE INDEX ix_tenants_slug ON public.tenants USING btree (slug)
+class wrong	public.tenants	unique	tenants_slug_key	UNIQUE (slug)	
+class wrong	public.user_credentials	grant	app_user	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.user_credentials	grant	platform_api	DELETE,INSERT,SELECT,UPDATE	
+class wrong	public.user_credentials	policy	user_credentials_tenant_isolation	* permissive=true to=public using=(tenant_id = public.app_current_tenant_id()) check=(tenant_id = public.app_current_tenant_id())	
+class wrong	public.user_credentials	rls		enabled=true forced=true	
+intended	public.module_states	grant	app_user	SELECT	

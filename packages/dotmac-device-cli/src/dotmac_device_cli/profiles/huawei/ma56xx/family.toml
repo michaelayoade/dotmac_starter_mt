@@ -8,3 +8,5 @@ kind = "family"
 [templates.read]
 ont_info_all = "display ont info {frame} {slot} {port} all"
 ont_detail = "display ont info {frame} {slot} {port} {ont_id}"
+ont_optical = { cmd = "display ont optical-info {port} {ont_id}", enter = "interface gpon {frame}/{slot}" }
+service_ports = "display service-port port {frame}/{slot}/{port} ont {ont_id}"

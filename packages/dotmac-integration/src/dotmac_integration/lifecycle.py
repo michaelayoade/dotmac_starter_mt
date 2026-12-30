@@ -67,16 +67,29 @@ from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
+from dotmac_kernel.config import in_production
 from jsonschema import Draft202012Validator
 
+from dotmac_integration.admission import PAUSED_WORDS, admit_outside
 from dotmac_integration.discovery import ConnectorRegistry
 from dotmac_integration.execution import payload_digest
-from dotmac_integration.models import (
-    CapabilityBinding,
-    ConnectorConfigRevision,
-    ConnectorInstallation,
+from dotmac_integration.planes import (
+    PLATFORM,
+    Binding,
+    Installation,
+    Revision,
+    bindings,
+    installations,
+    owner,
+    revisions,
+    scope_of,
 )
-from dotmac_integration.secret_refs import validate_config_revision
+from dotmac_integration.sealed_store import stored_names
+from dotmac_integration.secret_refs import (
+    SecretValueError,
+    validate_config_revision,
+    validate_secret_refs,
+)
 from dotmac_integration.spi import (
     ConnectorManifest,
     ConnectorMode,
@@ -121,6 +134,24 @@ class LifecycleError(RuntimeError):
 
 _TERMINAL = frozenset({"retired"})
 
+#: The states a person or a test may move a connection between.
+LIVE_STATES: Final = frozenset({"draft", "validating", "enabled", "disabled"})
+#: What may become what; every change of a connection's state goes through
+#: :func:`_move`. Quarantine is left only by releasing it, or by retiring.
+_ALLOWED: Final = {
+    **{state: LIVE_STATES | {"quarantined", "retired"} for state in LIVE_STATES},
+    "quarantined": frozenset({"quarantined", "retired"}),
+    "retired": frozenset(),
+}
+
+
+def _move(installation: Any, state: str, *, releasing: bool = False) -> None:
+    now = installation.state
+    released = releasing and now == "quarantined" and state == "disabled"
+    if not released and state not in _ALLOWED[now]:
+        raise LifecycleError(f"a {now} connection cannot become {state}")
+    installation.state = state
+
 
 class _Keep:
     """Leave this column exactly as it is — an omission marker distinct from
@@ -148,7 +179,7 @@ KEEP: Final[_Keep] = _Keep()
 
 
 def _pinned_manifest(
-    registry: ConnectorRegistry, installation: ConnectorInstallation
+    registry: ConnectorRegistry, installation: Installation
 ) -> ConnectorManifest:
     plugin: ConnectorPlugin = registry.plugin(installation.connector_key)
     for manifest in (plugin.manifest, *plugin.historical_manifests):
@@ -166,12 +197,27 @@ def _schema_error_codes(
     capability_ids: set[str],
     config: dict[str, object],
 ) -> tuple[str, ...]:
-    """Validate bound contracts without returning or persisting input values."""
+    """Validate bound contracts without returning or persisting input values.
+
+    A connection has one configuration for all its capabilities, so each is
+    judged on the settings it declares; a setting that no bound capability
+    declares is still refused by every one that closes its schema.
+    """
     errors: set[str] = set()
-    for capability_id in sorted(capability_ids):
-        declaration = manifest.require_declares(capability_id)
+    declarations = {
+        capability_id: manifest.require_declares(capability_id)
+        for capability_id in sorted(capability_ids)
+    }
+    declared = {
+        capability_id: set((item.config_schema or {}).get("properties", {}))
+        for capability_id, item in declarations.items()
+    }
+    anywhere = set().union(*declared.values()) if declared else set()
+    for capability_id, declaration in declarations.items():
         validator = Draft202012Validator(declaration.config_schema)
-        for error in validator.iter_errors(config):
+        own = declared[capability_id]
+        mine = {k: v for k, v in config.items() if k in own or k not in anywhere}
+        for error in validator.iter_errors(mine):
             # The instance path comes from operator input. A field name can be a
             # credential just as readily as a value, so persist only the closed
             # JSON-Schema validator code and the declared capability identity.
@@ -179,14 +225,13 @@ def _schema_error_codes(
     return tuple(sorted(errors))
 
 
-def _bound_capability_ids(db: Any, installation: ConnectorInstallation) -> set[str]:
+def _bound_capability_ids(db: Any, installation: Installation) -> set[str]:
     from sqlalchemy import select
 
+    held = bindings(scope_of(installation))
     return set(
         db.execute(
-            select(CapabilityBinding.capability_id).where(
-                CapabilityBinding.installation_id == installation.id
-            )
+            select(held.capability_id).where(held.installation_id == installation.id)
         )
         .scalars()
         .all()
@@ -194,20 +239,21 @@ def _bound_capability_ids(db: Any, installation: ConnectorInstallation) -> set[s
 
 
 def _invalidate_activation(
-    db: Any, installation: ConnectorInstallation, *, reason: str, actor: str | None
+    db: Any, installation: Installation, *, reason: str, actor: str | None
 ) -> None:
     from sqlalchemy import select
 
-    installation.state = "draft"
-    installation.state_reason = reason
+    # New settings do not take a connection out of quarantine.
+    if installation.state != "quarantined":
+        _move(installation, "draft")
+        installation.state_reason = reason
     installation.validated_at = None
     installation.updated_by = actor
-    bindings = db.execute(
-        select(CapabilityBinding).where(
-            CapabilityBinding.installation_id == installation.id
-        )
+    held = bindings(scope_of(installation))
+    rows = db.execute(
+        select(held).where(held.installation_id == installation.id)
     ).scalars()
-    for binding in bindings:
+    for binding in rows:
         binding.state = "disabled"
         binding.enabled_at = None
         binding.updated_by = actor
@@ -215,14 +261,14 @@ def _invalidate_activation(
 
 def _record_validation_failure(
     db: Any,
-    installation: ConnectorInstallation,
-    revision: ConnectorConfigRevision,
+    installation: Installation,
+    revision: Revision,
     *,
     codes: tuple[str, ...],
 ) -> None:
     revision.validation_status = "invalid"
     revision.validation_errors = list(codes)
-    installation.state = "validating"
+    _move(installation, "validating")
     installation.state_reason = ",".join(codes)
     installation.validated_at = None
     db.flush()
@@ -236,17 +282,22 @@ def create_draft(
     name: str,
     environment: str = "production",
     actor: str | None = None,
-) -> ConnectorInstallation:
+    tenant_id: UUID = PLATFORM,
+) -> Installation:
     """Start an installation, pinned to the connector installed RIGHT NOW.
 
     The manifest digest and SPI range are captured at draft time rather than
     read live later, which is what makes a later upgrade a visible ADOPTION
     decision instead of a silent change under a running integration.
     """
+    if environment != "production" and in_production():
+        # in production a connection is never anything else
+        raise LifecycleError("a production installation adds production connections")
     plugin = registry.plugin(connector_key)
     manifest = plugin.manifest
 
-    installation = ConnectorInstallation(
+    installation: Installation = installations(tenant_id)(
+        **owner(tenant_id),
         connector_key=manifest.connector_key,
         connector_version=manifest.version,
         spi_range=str(manifest.spi_range),
@@ -263,7 +314,7 @@ def create_draft(
 
 
 def current_network_targets(
-    db: Any, installation: ConnectorInstallation
+    db: Any, installation: Installation
 ) -> tuple[NetworkTarget, ...]:
     """The fleet targets bound by the installation's current revision.
 
@@ -272,7 +323,9 @@ def current_network_targets(
     """
     if installation.current_config_revision_id is None:
         return ()
-    revision = db.get(ConnectorConfigRevision, installation.current_config_revision_id)
+    revision = db.get(
+        revisions(scope_of(installation)), installation.current_config_revision_id
+    )
     if revision is None:
         return ()
     return network_targets_from_json(revision.network_targets_json)
@@ -280,7 +333,7 @@ def current_network_targets(
 
 def put_config_revision(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     registry: ConnectorRegistry,
     config: dict[str, object],
@@ -288,7 +341,7 @@ def put_config_revision(
     network_targets: Iterable[NetworkTarget] | None = None,
     schema_version: str = "1",
     actor: str | None = None,
-) -> tuple[ConnectorConfigRevision, bool]:
+) -> tuple[Revision, bool]:
     """Add an immutable revision. Returns `(revision, is_new)`.
 
     IDEMPOTENT by digest: re-submitting an identical configuration returns the
@@ -316,6 +369,13 @@ def put_config_revision(
     # Refuse secret MATERIAL before it is ever written: a revision is immutable
     # and ends up in every backup.
     validate_config_revision(config, refs)
+    if refs:
+        held = stored_names(db, installation.id, tenant_id=scope_of(installation))
+        if missing := sorted(k for k, v in refs.items() if v not in held):
+            raise SecretValueError(
+                f"secret_refs {', '.join(map(repr, missing))}: no value is stored "
+                "under that name; `put_connector_secret` first"
+            )
     manifest = _pinned_manifest(registry, installation)
     schema_errors = _schema_error_codes(
         manifest, _bound_capability_ids(db, installation), config
@@ -342,10 +402,12 @@ def put_config_revision(
         digest_material["network_targets"] = targets_json
     digest = payload_digest(digest_material)
 
+    tenant_id = scope_of(installation)
+    written = revisions(tenant_id)
     existing = db.execute(
-        select(ConnectorConfigRevision).where(
-            ConnectorConfigRevision.installation_id == installation.id,
-            ConnectorConfigRevision.config_digest == digest,
+        select(written).where(
+            written.installation_id == installation.id,
+            written.config_digest == digest,
         )
     ).scalar_one_or_none()
     if existing is not None:
@@ -358,12 +420,13 @@ def put_config_revision(
         return existing, False
 
     highest = db.execute(
-        select(func.max(ConnectorConfigRevision.revision)).where(
-            ConnectorConfigRevision.installation_id == installation.id
+        select(func.max(written.revision)).where(
+            written.installation_id == installation.id
         )
     ).scalar_one()
 
-    revision = ConnectorConfigRevision(
+    revision = written(
+        **owner(tenant_id),
         installation_id=installation.id,
         revision=int(highest or 0) + 1,
         schema_version=normalized_schema_version,
@@ -386,14 +449,14 @@ def put_config_revision(
 
 def add_binding(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     registry: ConnectorRegistry,
     capability_id: str,
     scope: dict[str, object] | None | _Keep = KEEP,
     policy: dict[str, object] | None | _Keep = KEEP,
     actor: str | None = None,
-) -> CapabilityBinding:
+) -> Binding:
     """Declare that this installation implements a capability.
 
     Created DISABLED. Binding and enabling are separate acts because the first
@@ -432,7 +495,7 @@ def add_binding(
 
     if installation.current_config_revision_id is not None:
         revision = db.get(
-            ConnectorConfigRevision, installation.current_config_revision_id
+            revisions(scope_of(installation)), installation.current_config_revision_id
         )
         if revision is not None:
             schema_errors = _schema_error_codes(
@@ -444,14 +507,17 @@ def add_binding(
                     + ",".join(schema_errors)
                 )
 
-    binding: CapabilityBinding | None = db.execute(
-        select(CapabilityBinding).where(
-            CapabilityBinding.installation_id == installation.id,
-            CapabilityBinding.capability_id == capability_id,
+    tenant_id = scope_of(installation)
+    held = bindings(tenant_id)
+    binding: Binding | None = db.execute(
+        select(held).where(
+            held.installation_id == installation.id,
+            held.capability_id == capability_id,
         )
     ).scalar_one_or_none()
     if binding is None:
-        binding = CapabilityBinding(
+        binding = held(
+            **owner(tenant_id),
             installation_id=installation.id,
             capability_id=capability_id,
             created_by=actor,
@@ -477,12 +543,12 @@ def add_binding(
 
 def set_binding_scope(
     db: Any,
-    binding: CapabilityBinding,
+    binding: Binding,
     *,
     scope: dict[str, object] | None,
     actor: str | None = None,
-) -> CapabilityBinding:
-    """The named owner of `CapabilityBinding.scope_json`.
+) -> Binding:
+    """The named owner of `Binding.scope_json`.
 
     Display only — `scope_json` is never read by routing, and
     `dotmac_integration.destination_binding` proves it does not read it. Where
@@ -502,12 +568,12 @@ def set_binding_scope(
 
 def set_binding_selection_policy(
     db: Any,
-    binding: CapabilityBinding,
+    binding: Binding,
     *,
     policy: dict[str, object] | None,
     actor: str | None = None,
-) -> CapabilityBinding:
-    """The named owner of `CapabilityBinding.policy_json`.
+) -> Binding:
+    """The named owner of `Binding.policy_json`.
 
     `{"default": true}` marks the binding `dotmac_integration.selection` picks
     when a dispatch names no `capability_binding_id` and several bindings are
@@ -527,13 +593,13 @@ def set_binding_selection_policy(
 
 def set_binding_enabled(
     db: Any,
-    installation: ConnectorInstallation,
-    binding: CapabilityBinding,
+    installation: Installation,
+    binding: Binding,
     *,
     registry: ConnectorRegistry,
     enabled: bool,
     actor: str | None = None,
-) -> CapabilityBinding:
+) -> Binding:
     """Enable or disable one binding, re-running activation on the way in."""
     from dotmac_integration.activation import require_activatable
 
@@ -597,7 +663,7 @@ QUARANTINE_AUDIT_ACTIONS: Final[tuple[str, str]] = (
 
 def _installation_audit(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     action: str,
     actor: str | None,
@@ -629,13 +695,14 @@ def _installation_audit(
             "reason": reason,
             "actor": actor,
         },
+        tenant_id=scope_of(installation),
     )
 
 
 def _endpoint_audit(
     db: Any,
-    binding: CapabilityBinding,
-    installation: ConnectorInstallation,
+    binding: Binding,
+    installation: Installation,
     *,
     action: str,
     actor: str | None,
@@ -663,10 +730,11 @@ def _endpoint_audit(
             "capability_id": binding.capability_id,
             "actor": actor,
         },
+        tenant_id=scope_of(installation),
     )
 
 
-def _fresh_endpoint_key(db: Any, binding: CapabilityBinding) -> str:
+def _fresh_endpoint_key(db: Any, binding: Binding) -> str:
     """Assign a new key, retrying ONCE against the unique index.
 
     192 bits makes a collision fictional, but a bare insert that CAN raise is
@@ -691,8 +759,8 @@ def _fresh_endpoint_key(db: Any, binding: CapabilityBinding) -> str:
 
 
 def _receiving_installation(
-    db: Any, binding: CapabilityBinding, registry: ConnectorRegistry
-) -> ConnectorInstallation:
+    db: Any, binding: Binding, registry: ConnectorRegistry
+) -> Installation:
     """The three checks that must happen BEFORE a key exists.
 
     Every one of them is a failure that would otherwise be DEFERRED to the
@@ -721,8 +789,8 @@ def _receiving_installation(
     """
     from dotmac_integration.ingress import IngressPlugin
 
-    installation: ConnectorInstallation | None = db.get(
-        ConnectorInstallation, binding.installation_id
+    installation: Installation | None = db.get(
+        installations(scope_of(binding)), binding.installation_id
     )
     if installation is None:
         raise LifecycleError(f"binding {binding.id} has no installation")
@@ -761,7 +829,7 @@ def _receiving_installation(
 
 def mint_ingress_endpoint(
     db: Any,
-    binding: CapabilityBinding,
+    binding: Binding,
     *,
     registry: ConnectorRegistry,
     actor: str | None = None,
@@ -803,7 +871,7 @@ def mint_ingress_endpoint(
 
 def rotate_ingress_endpoint(
     db: Any,
-    binding: CapabilityBinding,
+    binding: Binding,
     *,
     registry: ConnectorRegistry,
     actor: str | None = None,
@@ -838,7 +906,7 @@ def rotate_ingress_endpoint(
 
 
 def revoke_ingress_endpoint(
-    db: Any, binding: CapabilityBinding, *, actor: str | None = None
+    db: Any, binding: Binding, *, actor: str | None = None
 ) -> None:
     """Withdraw the address. The endpoint 404s; the binding is untouched.
 
@@ -860,7 +928,7 @@ def revoke_ingress_endpoint(
     binding.ingress_endpoint_key = None
     binding.updated_by = actor
     db.flush()
-    installation = db.get(ConnectorInstallation, binding.installation_id)
+    installation = db.get(installations(scope_of(binding)), binding.installation_id)
     if installation is not None:
         _endpoint_audit(
             db, binding, installation, action=ENDPOINT_AUDIT_ACTIONS[2], actor=actor
@@ -869,32 +937,40 @@ def revoke_ingress_endpoint(
 
 def enable(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     registry: ConnectorRegistry,
     secrets: dict[str, object] | None = None,
     actor: str | None = None,
-) -> ConnectorInstallation:
+) -> Installation:
     """Enable an installation, gated on a LIVE connection check.
 
     Static validation cannot tell a wrong credential from a right one. Enabling
     without asking the connector to prove it can connect means the failure
     surfaces on the first real event, after the operator was told it worked.
     """
+    if not admit_outside(db).admitted:
+        raise LifecycleError(PAUSED_WORDS)
     if installation.current_config_revision_id is None:
         raise LifecycleError(
             "installation has no configuration revision; there is nothing to "
             "validate a connection against"
         )
-    if installation.state in _TERMINAL:
+    if installation.state not in LIVE_STATES:
         raise LifecycleError(f"installation is {installation.state}")
 
     plugin = registry.plugin(installation.connector_key)
     plugin.manifest.spi_range.require()
 
-    revision = db.get(ConnectorConfigRevision, installation.current_config_revision_id)
+    revision = db.get(
+        revisions(scope_of(installation)), installation.current_config_revision_id
+    )
     if revision is None:
         raise LifecycleError("installation's configuration revision is missing")
+    try:
+        validate_secret_refs(revision.secret_refs or {})
+    except SecretValueError as exc:  # an old row: names only
+        raise LifecycleError(str(exc)) from None
     manifest = _pinned_manifest(registry, installation)
     schema_errors = _schema_error_codes(
         manifest, _bound_capability_ids(db, installation), revision.config_json or {}
@@ -902,7 +978,7 @@ def enable(
     if schema_errors:
         revision.validation_status = "invalid"
         revision.validation_errors = list(schema_errors)
-        installation.state = "draft"
+        _move(installation, "draft")
         installation.state_reason = ",".join(schema_errors)
         installation.validated_at = None
         db.flush()
@@ -930,7 +1006,7 @@ def enable(
             "connection validation failed: " + ",".join(codes)
         ) from None
 
-    installation.state = "enabled"
+    _move(installation, "enabled")
     installation.state_reason = None
     installation.enabled_at = datetime.now(UTC)
     installation.validated_at = datetime.now(UTC)
@@ -943,13 +1019,13 @@ def enable(
 
 def disable(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     reason: str,
     actor: str | None = None,
-) -> ConnectorInstallation:
+) -> Installation:
     """An OPERATOR turned it off. Distinct from quarantine."""
-    installation.state = "disabled"
+    _move(installation, "disabled")
     installation.state_reason = reason
     installation.updated_by = actor
     db.flush()
@@ -958,11 +1034,11 @@ def disable(
 
 def quarantine(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     reason: str,
     actor: str | None = None,
-) -> ConnectorInstallation:
+) -> Installation:
     """The PLATFORM stopped trusting it. Distinct from disable.
 
     Kept as a separate state because the two need different responses: a
@@ -991,7 +1067,7 @@ def quarantine(
     audited decision.
     """
     previous_state = installation.state
-    installation.state = "quarantined"
+    _move(installation, "quarantined")
     installation.state_reason = reason
     installation.updated_by = actor
     db.flush()
@@ -1008,11 +1084,11 @@ def quarantine(
 
 def release_quarantine(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     reason: str,
     actor: str | None = None,
-) -> ConnectorInstallation:
+) -> Installation:
     """The explicit exit from quarantine. Lands in `disabled`, never `enabled`.
 
     A quarantine with no stated way out is not a state, it is a dead end — the
@@ -1037,7 +1113,7 @@ def release_quarantine(
             f"installation {installation.name!r} is {installation.state!r}, not "
             "quarantined; there is nothing to release"
         )
-    installation.state = "disabled"
+    _move(installation, "disabled", releasing=True)
     installation.state_reason = reason
     installation.updated_by = actor
     db.flush()
@@ -1054,14 +1130,14 @@ def release_quarantine(
 
 def retire(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     reason: str,
     actor: str | None = None,
-) -> ConnectorInstallation:
+) -> Installation:
     """Terminal. Configuration history is KEPT — retiring an integration must
     not destroy the evidence of what it did."""
-    installation.state = "retired"
+    _move(installation, "retired")
     installation.state_reason = reason
     installation.retired_at = datetime.now(UTC)
     installation.updated_by = actor
@@ -1095,7 +1171,7 @@ class AdoptionPreview:
 
 
 def preview_adoption(
-    db: Any, installation: ConnectorInstallation, *, registry: ConnectorRegistry
+    db: Any, installation: Installation, *, registry: ConnectorRegistry
 ) -> AdoptionPreview:
     """Answer "what would change?" WITHOUT changing anything.
 
@@ -1103,20 +1179,11 @@ def preview_adoption(
     whether any bound capability would be stranded — before the decision, not
     after it.
     """
-    from sqlalchemy import select
 
     plugin = registry.plugin(installation.connector_key)
     target = plugin.manifest
 
-    bound = set(
-        db.execute(
-            select(CapabilityBinding.capability_id).where(
-                CapabilityBinding.installation_id == installation.id
-            )
-        )
-        .scalars()
-        .all()
-    )
+    bound = _bound_capability_ids(db, installation)
     try:
         validate_network_targets(
             target.fleet_targets, current_network_targets(db, installation)
@@ -1139,7 +1206,7 @@ def preview_adoption(
 
 def adopt_manifest(
     db: Any,
-    installation: ConnectorInstallation,
+    installation: Installation,
     *,
     registry: ConnectorRegistry,
     actor: str | None = None,

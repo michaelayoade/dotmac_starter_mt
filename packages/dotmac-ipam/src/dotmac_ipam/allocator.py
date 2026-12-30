@@ -24,6 +24,7 @@ from dotmac_ipam.contracts import (
     EVENT_ADDRESS_ASSIGNED,
     EVENT_ASSIGNMENT_MOVED,
     EVENT_ASSIGNMENT_RELEASED,
+    EVENT_PREFIX_DELEGATED,
     EVENT_PRIMARY_CHANGED,
     AddressSnapshot,
     AllocateAddress,
@@ -31,15 +32,23 @@ from dotmac_ipam.contracts import (
     AssignAddress,
     AssignmentSnapshot,
     Cooldown,
+    HandOverSubject,
     MarkPrimary,
     MoveAssignment,
     OccupiedAddress,
+    PrefixState,
     ReleaseAssignment,
     ReleaseForSubject,
 )
 from dotmac_ipam.errors import IpamConflict, IpamError, IpamNotFound, PoolExhausted
 from dotmac_ipam.guard import command
-from dotmac_ipam.models import IPAssignment, IpPool, IPv4Address, IPv6Address
+from dotmac_ipam.models import (
+    IPAssignment,
+    IpPool,
+    IPv4Address,
+    IPv6Address,
+    Ipv6DelegatedPrefix,
+)
 
 #: Hosts materialised per CIDR on demand (a wide fallback CIDR cannot flood memory).
 ON_DEMAND_HOST_SCAN_CAP = 4096
@@ -771,6 +780,8 @@ def _release_row(
     row.is_primary = False
     row.released_at = at
     row.release_reason = reason
+    if isinstance(address, IPv4Address):
+        address.held_until = None
     db.flush()
     if isinstance(address, IPv4Address):
         _clear_service_marker(db, tenant_id, address)
@@ -850,6 +861,173 @@ def release_for_subject(
         released.append(c.assignment_snapshot(row, address))
     db.flush()
     return tuple(released)
+
+
+@command
+def hand_over_subject(
+    db: Session, *, tenant_id: UUID, command: HandOverSubject
+) -> tuple[str, ...]:
+    """Move one subject's service addresses and delegated ranges to another.
+
+    What is held replaces what it stands for: the receiver's primary address of
+    that family (its only one where none is primary), and its delegated ranges
+    where it has no more of them than are handed over. Anything else it has
+    stays; where it can't be told what is replaced, nothing is done. Refused
+    where nothing is held: a hold that ended must be heard of. The released
+    rows stay as history. Answers what was handed over."""
+    giver, taker = command.from_subscription_id, command.to_subscription_id
+    if giver == taker:
+        raise IpamError("the two subjects are one")
+    at = command.now or c.now()
+    reason = c.clean(command.reason, "release reason")
+
+    # both subjects' rows in one order, so two crossing moves don't wait on
+    # each other
+    rows = list(
+        db.scalars(
+            select(IPAssignment)
+            .where(
+                IPAssignment.tenant_id == tenant_id,
+                IPAssignment.subscription_id.in_((giver, taker)),
+                IPAssignment.is_active.is_(True),
+            )
+            .order_by(IPAssignment.id)
+            .with_for_update()
+        )
+    )
+    ranges = list(
+        db.scalars(
+            select(Ipv6DelegatedPrefix)
+            .where(
+                Ipv6DelegatedPrefix.tenant_id == tenant_id,
+                Ipv6DelegatedPrefix.subscription_id.in_((giver, taker)),
+                Ipv6DelegatedPrefix.state == PrefixState.ASSIGNED.value,
+            )
+            .order_by(Ipv6DelegatedPrefix.id)
+            .with_for_update()
+        )
+    )
+
+    def of_service(row: IPAssignment) -> bool:
+        address = _address_of(db, tenant_id, row)
+        return not isinstance(address, IPv4Address) or (
+            _row_is_service_free_for_release(address)
+        )
+
+    mine = [row for row in rows if of_service(row)]
+    given = sorted(
+        (row for row in mine if row.subscription_id == giver),
+        key=lambda row: not row.is_primary,
+    )
+    given_ranges = [held for held in ranges if held.subscription_id == giver]
+    if not given and not given_ranges:
+        raise IpamError("nothing is held for it", code="ipam.nothing_held")
+    replaced: list[IPAssignment] = []
+    for family in sorted({row.ip_version for row in given}):
+        had = [
+            row
+            for row in mine
+            if row.subscription_id == taker and row.ip_version == family
+        ]
+        chosen = [row for row in had if row.is_primary] or had
+        if len(chosen) > 1:
+            raise IpamError(
+                "it has several addresses; which one the held one replaces "
+                "can't be told",
+                code="ipam.which_replaced",
+            )
+        replaced += chosen
+    old_ranges = [held for held in ranges if held.subscription_id == taker]
+    if given_ranges and len(old_ranges) > len(given_ranges):
+        raise IpamError(
+            "it has more delegated ranges than are held for it",
+            code="ipam.which_replaced",
+        )
+    for row in replaced:
+        _release_row(db, tenant_id, row, reason=reason, at=at)
+    said: list[str] = []
+    for row in given:
+        address = _address_of(db, tenant_id, row)
+        family = row.ip_version
+        was_primary = row.is_primary
+        _release_row(db, tenant_id, row, reason=reason, at=at)
+        pool = c.get_pool(db, tenant_id, address.pool_id, lock=True)
+        new = _new_assignment(
+            db,
+            tenant_id,
+            family=family,
+            address=address,
+            pool=pool,
+            subscription_id=taker,
+            subscriber_id=command.subscriber_id,
+        )
+        if family == c.IPV4 and (
+            was_primary or not _has_active_primary(db, tenant_id, taker)
+        ):
+            _mark_primary(db, tenant_id, taker, address.id)
+        _assigned_event(db, tenant_id, new, address)
+        said.append(address.address)
+    if given_ranges:
+        for held in old_ranges:
+            held.state = PrefixState.AVAILABLE.value
+            held.subscriber_id = held.subscription_id = None
+            held.held_until = None
+            _prefix_event(db, tenant_id, held)
+    for held in given_ranges:
+        held.subscription_id = taker
+        held.subscriber_id = command.subscriber_id
+        held.held_until = None
+        _prefix_event(db, tenant_id, held)
+        said.append(f"{held.prefix}/{held.prefix_length}")
+    db.flush()
+    return tuple(said)
+
+
+def _prefix_event(db: Session, tenant_id: UUID, row: Ipv6DelegatedPrefix) -> None:
+    c.event(
+        db,
+        tenant_id=tenant_id,
+        aggregate_ref=f"prefix:{row.id}",
+        event_type=EVENT_PREFIX_DELEGATED,
+        payload={
+            "prefix": f"{row.prefix}/{row.prefix_length}",
+            "state": row.state,
+            "subscription_id": str(row.subscription_id)
+            if row.subscription_id
+            else None,
+        },
+    )
+
+
+@command
+def mark_held(
+    db: Session, *, tenant_id: UUID, subscription_id: UUID, until: datetime | None
+) -> None:
+    """Say until when what this subject holds is only set aside for a move.
+    It takes and frees nothing: the assignment is the hold."""
+    addresses = db.scalars(
+        select(IPv4Address)
+        .join(
+            IPAssignment,
+            (IPAssignment.tenant_id == IPv4Address.tenant_id)
+            & (IPAssignment.ipv4_address_id == IPv4Address.id),
+        )
+        .where(
+            IPv4Address.tenant_id == tenant_id,
+            IPAssignment.subscription_id == subscription_id,
+            IPAssignment.is_active.is_(True),
+        )
+    ).all()
+    ranges = db.scalars(
+        select(Ipv6DelegatedPrefix).where(
+            Ipv6DelegatedPrefix.tenant_id == tenant_id,
+            Ipv6DelegatedPrefix.subscription_id == subscription_id,
+            Ipv6DelegatedPrefix.state == PrefixState.ASSIGNED.value,
+        )
+    ).all()
+    for row in (*addresses, *ranges):
+        row.held_until = until
+    db.flush()
 
 
 def _row_is_service_free_for_release(address: IPv4Address) -> bool:

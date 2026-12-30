@@ -1,0 +1,18 @@
+{% extends "portal_signin/_document.html" %}
+{% block content %}
+{% if error %}<p class="dmui-login__error" role="alert">{{ error }}</p>{% endif %}
+<form class="dmui-login__form" method="post" action="{{ surface.login_path }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="next" value="{{ next_url }}">
+<input type="hidden" name="pending" value="{{ pending }}">
+{% if secret %}
+<p class="dmui-login__label">Authenticator key</p>
+<p><code>{{ secret }}</code></p>
+<label class="dmui-login__label" for="enrolment_code">Code from your e-mail or from us</label>
+<input class="dmui-login__input" type="text" id="enrolment_code" name="enrolment_code" required autocomplete="off">
+{% endif %}
+<label class="dmui-login__label" for="code">Code</label>
+<input class="dmui-login__input" type="text" id="code" name="code" required autofocus autocomplete="one-time-code">
+<button class="dmui-login__button" type="submit">Continue</button>
+</form>
+{% endblock %}

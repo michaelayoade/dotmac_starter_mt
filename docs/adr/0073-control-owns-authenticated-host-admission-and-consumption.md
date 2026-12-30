@@ -1,6 +1,7 @@
 # ADR-0073: Control owns authenticated host admission and consumption
 
 - Status: Accepted
+- **Withdrawn: 2026-12-22** (see the last section; the text above it is history)
 - Date: 2026-09-21
 - Decider: Michael
 - Related: ADR-0070; `docs/DISPATCH_CONSUMPTION.md`; `docs/HOST_ATTESTER_ENROLMENT.md`
@@ -146,3 +147,26 @@ caller-supplied root, verifier or standing.
   receipt rows verified against that registry are the receipt authority.
 - Control's revocation is the backstop for a surviving copy of an incarnation
   key, because destruction can be witnessed but not proven.
+
+## Withdrawn — 2026-12-22
+
+The owner approved `control-plane-deploys-design-20261222.md`, sections 6 and 8.
+This ADR is withdrawn as a whole, Amendment 1 included: host admission, root
+descriptors, the trust registry, the consumption coordinate and the lease
+ceremony are no longer part of how a deployment is authorized. No app was ever
+deployed through them.
+
+What replaces them, and where each is held:
+
+| Danger | Now held by |
+| --- | --- |
+| Forged or old order | a signed order with an expiry and a number that only rises per server |
+| The same approval used twice | the order number, checked on the server |
+| Invented results | the server's own key and signed reports (ADR-0007, unchanged) |
+| Two deployments at once | one active deployment per environment, enforced by the database |
+
+Accepted as weaker: a server already taken over by an attacker can report false
+results, and nothing here detects it.
+
+The code is removed from `dotmac-deployment-control`. The tables that held this
+state stay until `dc_0018` drops them after their rows are exported.

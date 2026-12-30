@@ -155,12 +155,29 @@ from dotmac_integration.execution import (
     _require_prepared_config_snapshot,
     receive_verified,
 )
-from dotmac_integration.models import (
-    CapabilityBinding,
-    ConnectorConfigRevision,
-    ConnectorInstallation,
-    InboxReceipt,
+from dotmac_integration.flows import declared_callbacks
+from dotmac_integration.planes import (
+    PLATFORM,
+    Binding,
+    Installation,
+    Receipt,
+    bindings,
+    installations,
+    receipts,
+    revisions,
 )
+from dotmac_integration.retention import (
+    STATEMENT_DIGEST,
+    said_before,
+    said_digest,
+)
+from dotmac_integration.sealed_store import (
+    NOTHING_SEALED,
+    SealedSecrets,
+    SecretNotStored,
+    sealed_for,
+)
+from dotmac_integration.secret_refs import SecretValueError
 from dotmac_integration.selection import _usable
 from dotmac_integration.spi import (
     Acknowledgement,
@@ -173,6 +190,7 @@ from dotmac_integration.spi import (
     InvalidAcknowledgementError,
     VerificationResult,
     accepts_manifest_digest,
+    canonical_digest,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -228,7 +246,6 @@ __all__ = [
 #: Turns `{name: "bao://..."}` into `{name: "value"}`. Same shape and same
 #: ADR-0009 reasoning as dispatch's: the module holds references and the
 #: deployment decides how to dereference them.
-SecretResolver = Callable[[Mapping[str, str]], Mapping[str, str]]
 
 #: A provider-neutral telemetry seam.  A result contains only an acceptance bit
 #: and indexes into an ordered active-secret set — never a name, reference, or
@@ -276,6 +293,9 @@ class ReceiptBatchAddress(Protocol):
     @property
     def verification_origin(self) -> ReceiptVerificationOrigin: ...
 
+    @property
+    def tenant_id(self) -> UUID: ...
+
 
 #: The engine's defaults, used when a connector leaves `media_type` unset.
 #: `text/plain` for a handshake because providers compare the RAW echoed body;
@@ -299,7 +319,10 @@ _MEDIA_TYPE_RE: Final[re.Pattern[str]] = re.compile(
 #: The unique index a concurrent redelivery violates. Named here so the racing
 #: insert becomes a TYPED refusal instead of a raw driver error reaching a
 #: route handler that would have no idea what to do with it.
-_RECEIPT_UNIQUE: Final[str] = "uq_inbox_receipts_binding_event"
+_RECEIPT_UNIQUE: Final[tuple[str, ...]] = (
+    "uq_inbox_receipts_binding_event",
+    "uq_tenant_receipts_binding_event",
+)
 
 #: Installation states in which a HANDSHAKE is answered. `draft` and
 #: `validating` are here on purpose and are the whole point of splitting the
@@ -373,6 +396,9 @@ class IngressCode(str, Enum):
     RECEIPT_WRITE_FAILED = "receipt_write_failed"
     OBSERVATION_REJECTED = "observation_rejected"
     PAYLOAD_TOO_LARGE = "payload_too_large"
+    #: Stored for the worker to check; nothing has acted on it.
+    HELD = "held"
+    HELD_CALLS_FULL = "held_calls_full"
 
 
 @dataclass(frozen=True, slots=True)
@@ -484,6 +510,14 @@ class EndpointNotUsable(IngressRefused):
     MESSAGE = "this endpoint is not eligible for this request"
     CODE = IngressCode.ENDPOINT_NOT_USABLE
     STATUS = 404
+
+
+class EndpointRetired(EndpointNotUsable):
+    """The connection was retired. Refused like any other; the caller counts it."""
+
+    def __init__(self, binding_id: UUID) -> None:
+        super().__init__()
+        self.binding_id = binding_id
 
 
 class EndpointNotServiceable(IngressRefused):
@@ -788,6 +822,8 @@ class PreparedIngress:
     connector_key: str
     capability_id: str
     operation: IngressOperation = IngressOperation.DELIVERY
+    #: The connection is paused by a person: what is kept waits for one.
+    paused: bool = False
     config: dict[str, object] = field(default_factory=dict)
     #: REFERENCES, never values. Materialized only inside
     #: `verify_and_normalize`, into a local that goes out of scope on return.
@@ -796,6 +832,12 @@ class PreparedIngress:
     manifest_digest: str = ""
     config_digest: str | None = None
     config_schema_version: str | None = None
+    #: Sealed rows of this connection; opened only inside the plugin phase.
+    sealed: SealedSecrets = NOTHING_SEALED
+    #: Bound address ranges, part of the digest; not handed to the handler.
+    network_targets: object = None
+    #: Whose endpoint answered; the events are recorded on the same side.
+    tenant_id: UUID = PLATFORM
 
     @property
     def verification_origin(self) -> ReceiptVerificationOrigin:
@@ -816,8 +858,8 @@ class PreparedIngress:
 
 def _eligible(
     operation: IngressOperation,
-    binding: CapabilityBinding,
-    installation: ConnectorInstallation,
+    binding: Binding,
+    installation: Installation,
 ) -> bool:
     """The SPLIT predicate — the correction this module was written to make.
 
@@ -834,12 +876,42 @@ def _eligible(
     """
     if operation is IngressOperation.HANDSHAKE:
         return installation.state in HANDSHAKE_INSTALLATION_STATES
-    return _usable(binding, installation)
+    return _usable(binding, installation) or _paused(installation)
+
+
+#: Why a connection is off when a person paused it (``connections.pause``).
+PAUSED: Final = "paused"
+#: On a receipt that came in while its connection was paused.
+RECEIVED_WHILE_PAUSED: Final = "received_while_paused"
+
+
+def _paused(installation: Installation) -> bool:
+    """Off by a person's pause, not by a fault, a test or retiring. Money the
+    provider gives back or a message it could not deliver is never asked for, so
+    its signed notice is still taken in, and nothing is done with it until a
+    person says so."""
+    return installation.state == "disabled" and installation.state_reason == PAUSED
+
+
+def _kept_while_paused(
+    prepared: PreparedIngress, events: tuple[InboundEvent, ...], registry: Any
+) -> bool:
+    """Payment notices (refunds and disputes among them) and delivery reports
+    (bounces). A connection that only brings other things stays refused."""
+    if any(
+        callback.while_paused
+        and callback.capability_id == prepared.capability_id
+        and callback.connector_key in ("", prepared.connector_key)
+        for callback in declared_callbacks()
+    ):
+        return True
+    reports = getattr(registry.plugin(prepared.connector_key), "report_event_types", ())
+    return any(event.event_type in reports for event in events)
 
 
 def _lookup(
-    db: Any, endpoint: EndpointAddress
-) -> tuple[CapabilityBinding, ConnectorInstallation] | None:
+    db: Any, endpoint: EndpointAddress, tenant_id: UUID
+) -> tuple[Binding, Installation] | None:
     """The one query the endpoint key is bound into.
 
     Isolated so the driver-message conversion has a single, obvious home. A
@@ -849,15 +921,16 @@ def _lookup(
     from sqlalchemy import select
     from sqlalchemy.exc import StatementError
 
+    bound, installed = bindings(tenant_id), installations(tenant_id)
+    query = (
+        select(bound, installed)
+        .join(installed, installed.id == bound.installation_id)
+        .where(bound.ingress_endpoint_key == endpoint.key)
+    )
+    if tenant_id != PLATFORM:  # also for a login that sees every organisation
+        query = query.where(bound.tenant_id == tenant_id)
     try:
-        row = db.execute(
-            select(CapabilityBinding, ConnectorInstallation)
-            .join(
-                ConnectorInstallation,
-                ConnectorInstallation.id == CapabilityBinding.installation_id,
-            )
-            .where(CapabilityBinding.ingress_endpoint_key == endpoint.key)
-        ).first()
+        row = db.execute(query).first()
     except StatementError:
         raise EndpointLookupFailed() from None
     if row is None:
@@ -872,6 +945,7 @@ def prepare_ingress(
     endpoint: EndpointAddress,
     registry: ConnectorRegistry,
     operation: IngressOperation = IngressOperation.DELIVERY,
+    tenant_id: UUID = PLATFORM,
 ) -> PreparedIngress:
     """Resolve the endpoint, the pin and the config revision. Database. Short.
 
@@ -895,12 +969,14 @@ def prepare_ingress(
     if not _ENDPOINT_KEY_RE.fullmatch(endpoint.key):
         raise EndpointUnknown()
 
-    found = _lookup(db, endpoint)
+    found = _lookup(db, endpoint, tenant_id)
     if found is None:
         raise EndpointUnknown()
     binding, installation = found
 
     if not _eligible(operation, binding, installation):
+        if installation.state == "retired":
+            raise EndpointRetired(binding.id)
         raise EndpointNotUsable()
 
     # Re-checked here rather than trusted from minting, which may have been
@@ -928,7 +1004,7 @@ def prepare_ingress(
         raise ModeNotAvailable()
 
     revision = (
-        db.get(ConnectorConfigRevision, installation.current_config_revision_id)
+        db.get(revisions(tenant_id), installation.current_config_revision_id)
         if installation.current_config_revision_id
         else None
     )
@@ -938,6 +1014,7 @@ def prepare_ingress(
     # not retain aliases to an ORM configuration changed after preparation.
     config = deepcopy(dict((revision.config_json if revision else {}) or {}))
     secret_refs = deepcopy(dict((revision.secret_refs if revision else {}) or {}))
+    network_targets = deepcopy(revision.network_targets_json if revision else None)
     try:
         config_digest = (
             _prepared_config_digest(
@@ -945,6 +1022,7 @@ def prepare_ingress(
                 installation_id=installation.id,
                 config=config,
                 secret_refs=secret_refs,
+                network_targets=network_targets,
             )
             if revision is not None
             else None
@@ -957,6 +1035,7 @@ def prepare_ingress(
         connector_key=installation.connector_key,
         capability_id=binding.capability_id,
         operation=operation,
+        paused=_paused(installation),
         # `dict(...)` copies, so nothing lazy-loads once the session is gone.
         config=config,
         secret_refs=secret_refs,
@@ -964,6 +1043,9 @@ def prepare_ingress(
         config_digest=config_digest,
         config_schema_version=revision.schema_version if revision else None,
         manifest_digest=installation.manifest_digest,
+        sealed=sealed_for(db, installation, revision),
+        network_targets=network_targets,
+        tenant_id=tenant_id,
     )
 
 
@@ -991,17 +1073,13 @@ def _handler(prepared: PreparedIngress, registry: ConnectorRegistry) -> IngressH
     return handler
 
 
-def _materialize(
-    prepared: PreparedIngress, resolve_secrets: SecretResolver
-) -> dict[str, str]:
-    """Dereference the references, converting a resolver failure to a refusal.
-
-    A secret store's own error text routinely names the path it failed on, the
-    token it used, or the response body it got back — so the resolver's
-    exception is the one exception on this path that must not be chained.
-    """
+def _materialize(prepared: PreparedIngress) -> dict[str, str]:
+    """Open the sealed rows. A refusal's cause names the connection and the
+    logical names, never a value; nothing else is chained."""
     try:
-        return dict(resolve_secrets(prepared.secret_refs))
+        return prepared.sealed.open(prepared.secret_refs)
+    except (SecretValueError, SecretNotStored) as exc:
+        raise SecretsUnavailable() from exc
     except Exception:
         raise SecretsUnavailable() from None
 
@@ -1034,7 +1112,6 @@ def verify_and_normalize(
     *,
     request: IngressRequest,
     registry: ConnectorRegistry,
-    resolve_secrets: SecretResolver,
     observe_verification: VerificationObserver = _ignore_verification,
 ) -> tuple[tuple[InboundEvent, ...], Acknowledgement | None]:
     """Verify the RAW bytes, then shape them. NO session, NO transaction.
@@ -1072,7 +1149,7 @@ def verify_and_normalize(
     handler = _handler(prepared, registry)
     # ONE call, ONE local. `prepared` carries references and never values, and
     # nothing on the return path has a field a value could travel in.
-    secrets = _materialize(prepared, resolve_secrets)
+    secrets = _materialize(prepared)
 
     # The `finally` is the second half of "materialized into a local that goes
     # out of scope". Going out of scope is not enough: ANY exception leaving
@@ -1129,7 +1206,6 @@ def challenge_response(
     *,
     request: IngressRequest,
     registry: ConnectorRegistry,
-    resolve_secrets: SecretResolver,
 ) -> Acknowledgement:
     """Answer the provider's subscription handshake. NO session.
 
@@ -1144,7 +1220,7 @@ def challenge_response(
         `Acknowledgement`.
     """
     handler = _handler(prepared, registry)
-    secrets = _materialize(prepared, resolve_secrets)
+    secrets = _materialize(prepared)
     # Cleared on every exit, for the reason `verify_and_normalize` states at
     # length: a raising connector pins this frame, and a frame local is what an
     # error reporter uploads. A handshake is exactly when a freshly configured
@@ -1170,7 +1246,7 @@ def _require_valid_observations(
     events: tuple[InboundEvent, ...],
     *,
     registry: CapabilityRegistry | None,
-) -> None:
+) -> dict[int, str]:
     """ADR-0024 § 10.4.4 — the observation gate, for BOTH inbound seams.
 
     Placed here rather than in `ingress` and again in `polling` because this is
@@ -1196,13 +1272,48 @@ def _require_valid_observations(
     the provider can still be told no.
     """
     if not events:
-        return
-    from dotmac_integration.capability_registry import capability_registry
+        return {}
+    from dotmac_integration.capability_registry import (
+        CapabilityPayloadRejected,
+        capability_registry,
+    )
 
     declared = registry if registry is not None else capability_registry()
     contract = declared.get(prepared.capability_id)
-    for event in events:
-        contract.require_observation(event.payload)
+    kept: dict[int, str] = {}
+    for position, event in enumerate(events):
+        try:
+            contract.require_observation(event.payload)
+        except CapabilityPayloadRejected as exc:
+            if not contract.keep_rejected:
+                raise
+            kept[position] = str(exc)  # names the place and rule, never a value
+    return kept
+
+
+def _statement(
+    db: Any, prepared: ReceiptBatchAddress, event: InboundEvent
+) -> tuple[UUID | None, str]:
+    """For a restated subject: the receipt already saying this, or the id the
+    new statement is kept under."""
+    from sqlalchemy import select
+
+    held = receipts(prepared.tenant_id)
+    last = db.execute(
+        select(held.id, held.payload_json)
+        .where(
+            held.capability_binding_id == prepared.binding_id,
+            held.provider_event_id.startswith(
+                f"{event.provider_event_id}|", autoescape=True
+            ),
+        )
+        .order_by(held.received_at.desc())
+        .limit(1)
+    ).first()
+    if last is not None and said_before(last[1]) == said_digest(event.payload):
+        return last[0], ""
+    statement = canonical_digest(event.payload)[:STATEMENT_DIGEST]
+    return None, f"{event.provider_event_id}|{statement}"
 
 
 def record_batch(
@@ -1211,6 +1322,7 @@ def record_batch(
     events: tuple[InboundEvent, ...],
     *,
     registry: CapabilityRegistry | None = None,
+    digest_of: Mapping[int, object] | None = None,
 ) -> tuple[tuple[UUID, bool], ...]:
     """Record the WHOLE tuple. Mutates and flushes; the caller's unit of work
     decides the transaction.
@@ -1252,24 +1364,32 @@ def record_batch(
     """
     from sqlalchemy.exc import StatementError
 
-    _require_valid_observations(prepared, events, registry=registry)
+    unfit = _require_valid_observations(prepared, events, registry=registry)
     verification_origin = None
     if events:
         try:
             verification_origin = prepared.verification_origin
+            tenant_id = prepared.tenant_id  # never guessed
         except (AttributeError, TypeError, ValueError):
             raise EventVerificationOriginUnavailable() from None
     recorded: list[tuple[UUID, bool]] = []
-    for event in events:
+    for position, event in enumerate(events):
         try:
-            receipt: InboxReceipt
+            receipt: Receipt
+            event_id = event.provider_event_id
+            if event.restated:
+                held_id, event_id = _statement(db, prepared, event)
+                if held_id is not None:
+                    recorded.append((held_id, False))
+                    continue
             receipt, is_new = receive_verified(
                 db,
                 installation_id=prepared.installation_id,
                 capability_binding_id=prepared.binding_id,
-                provider_event_id=event.provider_event_id,
+                provider_event_id=event_id,
                 event_type=event.event_type,
                 payload=event.payload,
+                digest_of=(digest_of or {}).get(position),
                 # ALWAYS None. `headers_json` ends up in every backup, so
                 # forwarding the request headers would put the signature
                 # header — and any authorization or cookie a misconfigured
@@ -1280,8 +1400,20 @@ def record_batch(
                 # blanket copy.
                 headers=None,
                 verification_origin=verification_origin,
+                tenant_id=tenant_id,
             )
-            if is_new and event.disposition is InboundDisposition.RECORD_ONLY:
+            if is_new and position in unfit:
+                # kept, and shown at the connection; "send again" re-reads it
+                receipt.state = "dead_letter"
+                receipt.error_code = "observation_rejected"
+                receipt.error_detail = unfit[position][:1000]
+                db.flush()
+            elif is_new and getattr(prepared, "paused", False):
+                # shown at the connection; a person applies it
+                receipt.state = "dead_letter"
+                receipt.error_code = RECEIVED_WHILE_PAUSED
+                db.flush()
+            elif is_new and event.disposition is InboundDisposition.RECORD_ONLY:
                 receipt.state = "processed"
                 receipt.processed_at = datetime.now(UTC)
                 receipt.consequence_json = {
@@ -1308,7 +1440,8 @@ def record_batch(
             # `receive_verified` is SELECT-then-INSERT with no upsert, so two
             # workers racing one redelivery surface here too; that one keeps its
             # own code because an operator reads it differently.
-            if _RECEIPT_UNIQUE in str(getattr(exc, "orig", exc)):
+            reason = str(getattr(exc, "orig", exc))
+            if any(name in reason for name in _RECEIPT_UNIQUE):
                 raise ReceiptWriteRaced() from None
             raise ReceiptWriteFailed() from None
         except ExecutionError:
@@ -1361,9 +1494,9 @@ def receive(
     endpoint: EndpointAddress,
     request: IngressRequest,
     registry: ConnectorRegistry,
-    resolve_secrets: SecretResolver,
     observe_verification: VerificationObserver = _ignore_verification,
     capabilities: CapabilityRegistry | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> IngressOutcome:
     """The DELIVERY façade. Two units of work, neither spanning the plugin call.
 
@@ -1391,6 +1524,7 @@ def receive(
                 endpoint=endpoint,
                 registry=registry,
                 operation=IngressOperation.DELIVERY,
+                tenant_id=tenant_id,
             )
     except IngressRefused as exc:
         return refusal_outcome(exc)
@@ -1403,11 +1537,13 @@ def receive(
             prepared,
             request=request,
             registry=registry,
-            resolve_secrets=resolve_secrets,
             observe_verification=observe_verification,
         )
     except IngressRefused as exc:
         return refusal_outcome(exc, prepared=prepared)
+
+    if prepared.paused and not _kept_while_paused(prepared, events, registry):
+        return refusal_outcome(EndpointNotUsable())
 
     try:
         with open_unit_of_work() as db:
@@ -1438,7 +1574,7 @@ def answer_challenge(
     endpoint: EndpointAddress,
     request: IngressRequest,
     registry: ConnectorRegistry,
-    resolve_secrets: SecretResolver,
+    tenant_id: UUID = PLATFORM,
 ) -> IngressOutcome:
     """The HANDSHAKE façade. Writes nothing, ever.
 
@@ -1467,6 +1603,7 @@ def answer_challenge(
                 endpoint=endpoint,
                 registry=registry,
                 operation=IngressOperation.HANDSHAKE,
+                tenant_id=tenant_id,
             )
     except IngressRefused as exc:
         return refusal_outcome(exc)
@@ -1476,7 +1613,6 @@ def answer_challenge(
             prepared,
             request=request,
             registry=registry,
-            resolve_secrets=resolve_secrets,
         )
     except IngressRefused as exc:
         return refusal_outcome(exc, prepared=prepared)

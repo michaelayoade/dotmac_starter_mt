@@ -1,0 +1,137 @@
+# Every delete that goes around `crud.delete` (27 December; a first sort, the owner confirms).
+# may: what goes is working state, a link, a draft, a copy that is rebuilt, or kept a set time.
+# close: the record is evidence and must be ended instead; the delete is still there.
+# One line each: verdict | file::function::what | why. Checked by scripts/direct_deletes.py.
+may | packages/dotmac-accounting/src/dotmac_accounting/exceptions.py::run_checks::MoneyException
+may | packages/dotmac-analytics/src/dotmac_analytics/service.py::rebuild_projection::MetricPoint
+close | packages/dotmac-approvals/src/dotmac_approvals/limits.py::remove_authority_limit::row | a right to approve money: end it with a day and who
+may | packages/dotmac-approvals/src/dotmac_approvals/processes.py::discard_draft::row
+may | packages/dotmac-brand-profiles/src/dotmac_brand_profiles/versions.py::_publish::BrandProfileDraft
+may | packages/dotmac-brand-profiles/src/dotmac_brand_profiles/web.py::discard_draft::BrandProfileDraft
+may | packages/dotmac-campaigns/src/dotmac_campaigns/marketing.py::_remove.remove::row
+may | packages/dotmac-connector-freeradius/src/dotmac_connector_freeradius/database.py::SqlAlchemyRadiusDb.apply_projection::self._owner
+may | packages/dotmac-connector-freeradius/src/dotmac_connector_freeradius/database.py::SqlAlchemyRadiusDb.apply_projection::table
+may | packages/dotmac-connector-freeradius/src/dotmac_connector_freeradius/database.py::SqlAlchemyRadiusDb.give_back::self._owner
+may | packages/dotmac-content/src/dotmac_content/screens.py::_remove_text::_own_text(ctx, record_id)
+may | packages/dotmac-customers/src/dotmac_customers/offline.py::refresh::row
+may | packages/dotmac-customers/src/dotmac_customers/risk.py::refresh::row
+may | packages/dotmac-durable-timers/src/dotmac_durable_timers/builtin.py::purge_finished_runs.delete_batch::Runs
+may | packages/dotmac-durable-timers/src/dotmac_durable_timers/builtin.py::purge_published_outbox.delete_batch::events
+may | packages/dotmac-files/src/dotmac_files/cleanup.py::purge_removed_objects::item
+may | packages/dotmac-inbox-operations/src/dotmac_inbox_operations/screens/members.py::remove::member
+may | packages/dotmac-inbox/src/dotmac_inbox/webchat/names.py::choose::row
+may | packages/dotmac-integration/src/dotmac_integration/brought.py::clear_expired::TenantBroughtContent
+may | packages/dotmac-integration/src/dotmac_integration/brought.py::discard::TenantBroughtContent
+may | packages/dotmac-integration/src/dotmac_integration/held_calls.py::_delete::held
+may | packages/dotmac-integration/src/dotmac_integration/held_calls.py::_expire::held
+may | packages/dotmac-integration/src/dotmac_integration/outside.py::clear_old::TenantOutsideFault
+may | packages/dotmac-integration/src/dotmac_integration/outside_sign_in.py::_States.put::ExternalSignInState
+may | packages/dotmac-integration/src/dotmac_integration/outside_sign_in.py::_States.take::ExternalSignInState
+may | packages/dotmac-integration/src/dotmac_integration/poll_schedule.py::prune_poll_failure_history::failure
+may | packages/dotmac-integration/src/dotmac_integration/record_telling.py::tell_waiting::TenantRecordSend
+may | packages/dotmac-integration/src/dotmac_integration/retention.py::purge_expired_replay_evidence::inbox
+may | packages/dotmac-integration/src/dotmac_integration/sealed_inputs.py::discard_sealed_rows::table
+may | packages/dotmac-integration/src/dotmac_integration/sealed_inputs.py::erase_secrets::held
+may | packages/dotmac-ipam/src/dotmac_ipam/pools.py::prune_utilization::IpPoolUtilizationSnapshot
+may | packages/dotmac-kernel/src/dotmac_kernel/app_keys.py::_discard_signing::table
+may | packages/dotmac-kernel/src/dotmac_kernel/app_keys.py::detach_copy::key_checks
+may | packages/dotmac-kernel/src/dotmac_kernel/app_keys.py::detach_copy::table
+may | packages/dotmac-kernel/src/dotmac_kernel/app_keys.py::reset_lost::key_checks
+may | packages/dotmac-kernel/src/dotmac_kernel/app_keys.py::reset_lost::table
+may | packages/dotmac-kernel/src/dotmac_kernel/app_keys.py::retire::key_checks
+close | packages/dotmac-kernel/src/dotmac_kernel/consent.py::unsuppress::row | an opt-out is evidence: mark it lifted
+close | packages/dotmac-kernel/src/dotmac_kernel/consent.py::unsuppress_marketing::row | an opt-out is evidence: mark it lifted
+may | packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py::_save_lines::stored
+may | packages/dotmac-kernel/src/dotmac_kernel/doctype_resource.py::remove_own::row
+may | packages/dotmac-kernel/src/dotmac_kernel/idempotency.py::purge_expired::model
+may | packages/dotmac-kernel/src/dotmac_kernel/identity_storage.py::delete_person::Party
+close | packages/dotmac-kernel/src/dotmac_kernel/identity_storage.py::remove_grants::table | done on build/core-identity: written to the grant history
+may | packages/dotmac-kernel/src/dotmac_kernel/messaging/relay_process.py::_purge_batch::IdempotencyRecord
+may | packages/dotmac-kernel/src/dotmac_kernel/middleware/rate_limit.py::PostgresRateLimitStore.hit::RateLimitBucket
+may | packages/dotmac-kernel/src/dotmac_kernel/needs.py::forget_note::MissingNote
+may | packages/dotmac-kernel/src/dotmac_kernel/page_drafts.py::discard::PageDraft
+may | packages/dotmac-kernel/src/dotmac_kernel/page_drafts.py::purge::PageDraft
+may | packages/dotmac-kernel/src/dotmac_kernel/places_web.py::join_region::row
+may | packages/dotmac-kernel/src/dotmac_kernel/platform_second_factor.py::_Store.discard::model
+may | packages/dotmac-kernel/src/dotmac_kernel/platform_second_factor.py::confirm_enrolment::PlatformSecondFactorRecoveryCode
+may | packages/dotmac-kernel/src/dotmac_kernel/platform_second_factor.py::issue_ticket::PlatformSecondStepTicket
+may | packages/dotmac-kernel/src/dotmac_kernel/platform_second_factor.py::reset::PlatformSecondFactorRecoveryCode
+may | packages/dotmac-kernel/src/dotmac_kernel/platform_second_factor.py::reset::PlatformSecondStepTicket
+may | packages/dotmac-kernel/src/dotmac_kernel/platform_second_factor.py::reset::row
+may | packages/dotmac-kernel/src/dotmac_kernel/platform_web.py::set_flag::row
+may | packages/dotmac-kernel/src/dotmac_kernel/recycle_bin.py::remove_record::model
+may | packages/dotmac-kernel/src/dotmac_kernel/role_rights.py::take_right::RoleRight
+close | packages/dotmac-kernel/src/dotmac_kernel/role_rights.py::take_staff::grant | done on build/core-identity: written to the grant history
+may | packages/dotmac-kernel/src/dotmac_kernel/second_factor.py::_Store.discard::model
+may | packages/dotmac-kernel/src/dotmac_kernel/second_factor.py::confirm_enrolment::SecondFactorRecoveryCode
+may | packages/dotmac-kernel/src/dotmac_kernel/second_factor.py::issue_ticket::SecondStepTicket
+may | packages/dotmac-kernel/src/dotmac_kernel/second_factor.py::reset::SecondFactorRecoveryCode
+may | packages/dotmac-kernel/src/dotmac_kernel/second_factor.py::reset::SecondStepTicket
+may | packages/dotmac-kernel/src/dotmac_kernel/second_factor.py::reset::row
+may | packages/dotmac-kernel/src/dotmac_kernel/second_factor.py::set_role_rule::SecondStepRoleRule
+may | packages/dotmac-kernel/src/dotmac_kernel/sessions.py::set_role_limits::SessionRoleLimit
+may | packages/dotmac-kernel/src/dotmac_kernel/settings_resolver.py::clear_by_key::row
+may | packages/dotmac-kernel/src/dotmac_kernel/settings_resolver.py::prune_setting_history::DomainSettingHistory
+may | packages/dotmac-kernel/src/dotmac_kernel/work_calendar.py::set_day_off::row
+close | packages/dotmac-learning/src/dotmac_learning/announcements.py::delete::ann | others have read it: withdraw it
+may | packages/dotmac-learning/src/dotmac_learning/bank_lifecycle.py::delete_draft_question::row
+may | packages/dotmac-learning/src/dotmac_learning/bank_lifecycle.py::discard_draft::Question
+may | packages/dotmac-learning/src/dotmac_learning/bank_lifecycle.py::discard_draft::version
+may | packages/dotmac-learning/src/dotmac_learning/bank_lifecycle.py::import_bank_document_as_draft::Question
+may | packages/dotmac-learning/src/dotmac_learning/bank_lifecycle.py::import_bank_document_as_draft::draft
+close | packages/dotmac-learning/src/dotmac_learning/curriculum.py::delete_chapter::chapter | learners' reading hangs on it: retire it
+may | packages/dotmac-learning/src/dotmac_learning/prerequisite_commands.py::reconcile_prerequisites::existing_row
+may | packages/dotmac-learning/src/dotmac_learning/reading.py::save_note::note
+may | packages/dotmac-learning/src/dotmac_learning/reading.py::toggle_bookmark::existing
+may | packages/dotmac-learning/src/dotmac_learning/reading.py::toggle_chapter_read::existing
+may | packages/dotmac-media-observations/src/dotmac_media_observations/service.py::_replace_projections::CurrentEntity
+may | packages/dotmac-media-observations/src/dotmac_media_observations/service.py::_replace_projections::CurrentHierarchy
+may | packages/dotmac-media-observations/src/dotmac_media_observations/service.py::_replace_projections::CurrentMetric
+may | packages/dotmac-money-flows/src/dotmac_money_flows/waiting_money.py::drop_settled::held
+may | packages/dotmac-money-flows/src/dotmac_money_flows/waiting_money.py::not_waiting::held
+may | packages/dotmac-money-flows/src/dotmac_money_flows/waiting_money.py::refresh_account::held
+may | packages/dotmac-network-control/src/dotmac_network_control/configs.py::_drop_comparisons::ConfigComparison
+may | packages/dotmac-network-control/src/dotmac_network_control/configs.py::_drop_comparisons::ConfigComparisonLine
+may | packages/dotmac-network-control/src/dotmac_network_control/configs.py::prune::ConfigLine
+may | packages/dotmac-network-control/src/dotmac_network_control/configs.py::prune::copy
+may | packages/dotmac-network-control/src/dotmac_network_control/desired.py::_clear_wishes::row
+may | packages/dotmac-network-control/src/dotmac_network_control/presets.py::find::DevicePresetDevice
+may | packages/dotmac-network-observability/src/dotmac_network_observability/collector.py::roll_up::AvailabilityFact
+may | packages/dotmac-network-observability/src/dotmac_network_observability/collector.py::roll_up::Measurement
+may | packages/dotmac-network-observability/src/dotmac_network_observability/collector.py::roll_up::MeasurementHour
+may | packages/dotmac-network-topology/src/dotmac_network_topology/service.py::rebuild_topology::row
+may | packages/dotmac-party/src/dotmac_party/directory.py::change_kind::old
+may | packages/dotmac-people/src/dotmac_people/work.py::lift_suspension::row
+may | packages/dotmac-platform-health/src/dotmac_platform_health/service.py::rebuild_projections::HealthProjection
+may | packages/dotmac-pon-access/src/dotmac_pon_access/found.py::FoundDevices.found::FoundOnt
+may | packages/dotmac-pon-access/src/dotmac_pon_access/service.py::_forget_service::wish
+may | packages/dotmac-pon-access/src/dotmac_pon_access/signals.py::Signals.keep::PonObservation
+may | packages/dotmac-positioning/src/dotmac_positioning/service.py::release_observation_hold::row
+close | packages/dotmac-procurement/src/dotmac_procurement/vendor_work.py::_again::_evaluation(db, row) | an evaluation of bids is a decision: keep it as sent back
+may | packages/dotmac-projects/src/dotmac_projects/service.py::replace_task_assignees::ProjectTaskAssignee
+may | packages/dotmac-projects/src/dotmac_projects/service.py::replace_task_dependencies::ProjectTaskDependency
+may | packages/dotmac-records/src/dotmac_records/bin.py::_remove::entry
+may | packages/dotmac-records/src/dotmac_records/bin.py::restore_entry::entry
+may | packages/dotmac-records/src/dotmac_records/comments.py::forget_comments::RecordComment
+may | packages/dotmac-records/src/dotmac_records/comments.py::forget_comments::RecordCommentRevision
+may | packages/dotmac-records/src/dotmac_records/own_fields.py::_save::row
+may | packages/dotmac-records/src/dotmac_records/own_fields.py::delete_value::row
+may | packages/dotmac-records/src/dotmac_records/own_fields.py::forget_fields::RecordFieldValue
+may | packages/dotmac-reporting/src/dotmac_reporting/figures.py::delete_view::row
+may | packages/dotmac-reporting/src/dotmac_reporting/figures.py::restore_ready::row
+may | packages/dotmac-response-obligations/src/dotmac_response_obligations/service.py::set_stops::row
+may | packages/dotmac-staff-workspace/src/dotmac_staff_workspace/access/people.py::end_access::SecondStepTicket
+may | packages/dotmac-subscriptions/src/dotmac_subscriptions/open_to.py::open_to_everybody::row
+may | packages/dotmac-subscriptions/src/dotmac_subscriptions/sold.py::forget_line::held
+may | packages/dotmac-support-flows/src/dotmac_support_flows/standard.py::StoredFaults.settle::FlowFault
+close | packages/dotmac-tax/src/dotmac_tax/service.py::reject_tax_return::line | the lines are what was filed: keep, and free them by the return's status
+may | packages/dotmac-template-studio/src/dotmac_template_studio/notice_service.py::set_preferences::row
+may | packages/dotmac-template-studio/src/dotmac_template_studio/service.py::delete_template::template
+may | packages/dotmac-ticketing/src/dotmac_ticketing/categories.py::set_needed_links::TicketCategoryLink
+may | packages/dotmac-ticketing/src/dotmac_ticketing/links.py::remove_link::TicketLinkRow
+may | packages/dotmac-ticketing/src/dotmac_ticketing/relations.py::merge::link
+may | packages/dotmac-ticketing/src/dotmac_ticketing/relations.py::unrelate::TicketRelation
+may | packages/dotmac-web-analytics/src/dotmac_web_analytics/projections.py::_delete_projection_rows::model
+may | packages/dotmac-web-analytics/src/dotmac_web_analytics/retention.py::_tombstone_and_delete::observation
+may | packages/dotmac-web-analytics/src/dotmac_web_analytics/retention.py::expire_replay_evidence::EventReplayTombstone
+may | packages/dotmac-workforce/src/dotmac_workforce/assignment.py::_write_people::AssignmentRulePerson

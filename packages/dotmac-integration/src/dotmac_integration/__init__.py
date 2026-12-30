@@ -119,6 +119,8 @@ package's compatibility policy. Submodules are not: import from here.
 
 from __future__ import annotations
 
+# first: its hooks are registered before any other module's (D-1555)
+from dotmac_integration import restored as _restored  # noqa: F401
 from dotmac_integration.activation import (
     ActivationRefused,
     check_activation,
@@ -162,6 +164,8 @@ from dotmac_integration.capability_registry import (
     require_no_orphans,
     schema_grace_register,
 )
+from dotmac_integration.checks import CheckRefused
+from dotmac_integration.connections import current_revision
 from dotmac_integration.destination_binding import (
     Corroboration,
     DestinationBinding,
@@ -189,6 +193,7 @@ from dotmac_integration.destination_binding import (
     require_profile,
     resolve_destination,
 )
+from dotmac_integration.device_carrier import IntegratorCarrier
 from dotmac_integration.discovery import (
     ENTRY_POINT_GROUP,
     ConnectorRegistry,
@@ -219,6 +224,13 @@ from dotmac_integration.execution import (
     receive_verified,
     record_delivery_outcome,
     record_receipt_outcome,
+)
+from dotmac_integration.held_calls import (
+    HeldCall,
+    HeldCallsFull,
+    HeldRun,
+    hold_call,
+    process_held_calls,
 )
 from dotmac_integration.idempotency import run_effect_once, scope_for
 from dotmac_integration.ingress import (
@@ -281,7 +293,21 @@ from dotmac_integration.lifecycle import (
     set_binding_scope,
     set_binding_selection_policy,
 )
+from dotmac_integration.local import (
+    connections_of,
+    connections_of_application,
+    read_connections,
+)
 from dotmac_integration.manifest import module
+from dotmac_integration.mapping import (
+    CORRECT_PERMISSION,
+    Conflict,
+    ImportPreview,
+    MappingConflict,
+    MappingError,
+    MappingNotPermitted,
+    RecordLink,
+)
 from dotmac_integration.models import (
     PLATFORM_TABLES,
     SCHEMA,
@@ -293,6 +319,9 @@ from dotmac_integration.models import (
     EventSubscription,
     InboxReceipt,
     PollingCheckpoint,
+    TenantCapabilityBinding,
+    TenantConnectorConfigRevision,
+    TenantConnectorInstallation,
 )
 from dotmac_integration.operations import (
     AUDIT_ACTION_PREFIX,
@@ -338,6 +367,8 @@ from dotmac_integration.outbound_repair import (
     request_evidence,
     resolve_dead_letter_page_size,
 )
+from dotmac_integration.payments import payment_started
+from dotmac_integration.planes import PLATFORM, bindings, installations
 from dotmac_integration.policy import DEFAULT_POLICY, ExecutionPolicy
 from dotmac_integration.poll_schedule import (
     DEFAULT_POLL_PAGE_SIZE,
@@ -352,6 +383,7 @@ from dotmac_integration.poll_schedule import (
     PollPageKey,
     PollRetryState,
     RecordedPollFailure,
+    TenantPollingAttemptFailure,
     classify_poll_failure,
     due_polling_jobs,
     is_retry_eligible,
@@ -415,6 +447,7 @@ from dotmac_integration.provisioning import (
     ProvisionUnavailable,
     due_provision_operations,
     invoke_provision,
+    operations_of,
     prepare_provision,
     request_provision_cancel,
     settle_provision,
@@ -463,6 +496,7 @@ from dotmac_integration.receipt_delivery import (
     resolve_product_observation_source,
     resolve_receipt_origin_evidence,
 )
+from dotmac_integration.refused import RefusedRecord, refused_records
 from dotmac_integration.retention import (
     REDACTION_MARKER,
     RETENTION_DAYS_VAR,
@@ -512,6 +546,11 @@ from dotmac_integration.runtime_policy import (
     RuntimePolicy,
     derive_runtime_policy,
 )
+from dotmac_integration.sealed_store import (
+    ConnectorSecret,
+    TenantConnectorSecret,
+    put_connector_secret,
+)
 from dotmac_integration.secret_refs import (
     SECRET_REFERENCE_SCHEMES,
     SecretValueError,
@@ -538,6 +577,11 @@ from dotmac_integration.shadow import (
     record_shadow_observation,
     shadow_report,
     unreadable_shadow_verdict,
+)
+from dotmac_integration.source_marks import (
+    confirmed_since,
+    present_mark,
+    recovering,
 )
 from dotmac_integration.spi import (
     CURRENT_SPI_VERSION,
@@ -594,6 +638,7 @@ from dotmac_integration.spi import (
     accepts_manifest_digest,
     bound_network_targets,
     canonical_digest,
+    checked_address,
     network_targets_from_json,
     network_targets_to_json,
     require_capability_mode,
@@ -603,9 +648,53 @@ from dotmac_integration.spi import (
     verify_plugin_modes,
 )
 
-__version__ = "0.1.0a22"
+__version__ = "0.1.0a23"
+
+
+def connection_retired(db, tenant_id, connection_id) -> bool:  # type: ignore[no-untyped-def]
+    """Whether a person retired this connection for good."""
+    from dotmac_integration import connections
+
+    found = connections.get(db, tenant_id, connection_id)
+    return found is not None and found.state == "retired"
+
 
 __all__ = [
+    "CheckRefused",
+    "payment_started",
+    "IntegratorCarrier",
+    "bindings",
+    "current_revision",
+    "installations",
+    "operations_of",
+    "connection_retired",
+    "confirmed_since",
+    "present_mark",
+    "recovering",
+    "connections_of",
+    "connections_of_application",
+    "read_connections",
+    "RefusedRecord",
+    "refused_records",
+    "CORRECT_PERMISSION",
+    "Conflict",
+    "ImportPreview",
+    "MappingConflict",
+    "MappingError",
+    "MappingNotPermitted",
+    "RecordLink",
+    "HeldCall",
+    "HeldCallsFull",
+    "HeldRun",
+    "hold_call",
+    "process_held_calls",
+    "ConnectorSecret",
+    "PLATFORM",
+    "TenantCapabilityBinding",
+    "TenantConnectorConfigRevision",
+    "TenantConnectorInstallation",
+    "TenantConnectorSecret",
+    "put_connector_secret",
     "ObservationRejected",
     "canonical_digest",
     "schema_grace_register",
@@ -846,6 +935,7 @@ __all__ = [
     "network_targets_from_json",
     "network_targets_to_json",
     "require_network_target",
+    "checked_address",
     "validate_network_targets",
     "adopt_manifest",
     "add_binding",
@@ -966,6 +1056,7 @@ __all__ = [
     "PollPageKey",
     "PollRetryState",
     "PollingAttemptFailure",
+    "TenantPollingAttemptFailure",
     "PollingJobUnknown",
     "RecordedPollFailure",
     "classify_poll_failure",

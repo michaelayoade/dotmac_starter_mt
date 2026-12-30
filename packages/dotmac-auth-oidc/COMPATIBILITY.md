@@ -20,7 +20,7 @@ private and may change or disappear without a deprecation cycle.
 | `dotmac_auth_oidc.native` | `NativeIDTokenVerifier`, `PublicNativeClientConfig`, `NonceBinding`, `NATIVE_ID_TOKEN_ALGORITHMS` |
 | `dotmac_auth_oidc.state` | `StateStore`, `InMemoryStateStore`, `PerRequestStateStore`, `PER_REQUEST_STATE_STORE`, `LoginState`, `PKCEPair`, `generate_pkce`, `generate_state_id`, `claim_state`, `DEFAULT_STATE_TTL_SECONDS` |
 | `dotmac_auth_oidc.discovery` | `ProviderCache`, `ProviderMetadata`, `fetch_metadata`, `discovery_url`, and the three TTL defaults |
-| `dotmac_auth_oidc.transport` | `Transport`, `HttpxTransport`, `DEFAULT_TIMEOUT_SECONDS`, `MAX_RESPONSE_BYTES` |
+| `dotmac_auth_oidc.transport` | `Transport`, `DEFAULT_TIMEOUT_SECONDS`, `MAX_RESPONSE_BYTES` |
 | `dotmac_auth_oidc.errors` | `OIDCError` and every subclass |
 
 `dotmac_auth_oidc._token` is declared internal. It is the single PyJWT security

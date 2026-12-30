@@ -6,7 +6,6 @@ predicates independently of RLS. Synthetic credential sentinels cannot sign in.
 """
 
 import inspect
-import os
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -14,6 +13,8 @@ from uuid import uuid4
 
 import pytest
 from dotmac_kernel import identity_storage as store
+from dotmac_kernel.audit import AuditEvent
+from dotmac_kernel.exceptions import ConflictError
 from dotmac_kernel.models import (
     Party,
     PartyPerson,
@@ -27,6 +28,7 @@ from dotmac_kernel.transactions import conflict_savepoint
 from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 
+from tests.identity_run import require_identity_run
 from tests.test_credential_tenant_key import _assert_installed_key
 
 NOW = datetime(2026, 10, 19, tzinfo=UTC)
@@ -52,9 +54,9 @@ class _RollbackFixture(Exception):
 
 
 @pytest.fixture
-def storage_case(identity_reference_engine):
+def storage_case(identity_reference_engine, identity_reference_composition):
     admin_engine = identity_reference_engine
-    assert os.environ.get("CI") == "true", "hosted only"
+    require_identity_run()
     assert admin_engine.dialect.name == "postgresql"
     runtime = DatabaseRuntime(engine=admin_engine)
     try:
@@ -68,7 +70,9 @@ def storage_case(identity_reference_engine):
                 ).one()
             ) == ("app_admin", False, True)
             # Existing fixture proves the actual migrated canonical key/catalog.
-            _assert_installed_key(db.connection())
+            _assert_installed_key(
+                db.connection(), identity_reference_composition.scripts
+            )
             tenants = (uuid4(), uuid4())
             for tid in tenants:
                 db.execute(
@@ -833,3 +837,43 @@ def test_required_revocation_shapes_refuse_before_query_or_dml(storage_case):
         store.revoke_party_sessions(
             c.db, tenant_id=tid, party_id=pid, session_ids=(), revoked_at=NOW
         )
+
+
+def test_a_person_something_points_at_or_with_history_is_not_deleted(storage_case):
+    c = storage_case
+    tid = c.tenants[0]
+    granted = _storage_principal(c, tid)
+    role = store.provision_missing_roles(
+        c.db,
+        tenant_id=tid,
+        catalog=store.lock_roles(c.db, tenant_id=tid),
+        configured_names={"kept": "Kept"},
+        missing_role_ids={"kept": uuid4()},
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    store.ensure_grant(
+        c.db,
+        tenant_id=tid,
+        party_id=granted,
+        role_id=next(one for one in role if one.slug == "kept").id,
+        new_grant_id=None,
+        created_at=None,
+        updated_at=None,
+    )
+    acted = _storage_principal(c, tid)
+    c.db.add(
+        AuditEvent(
+            tenant_id=tid,
+            actor_type="user",
+            actor_id=str(acted),
+            action="thing.change",
+            entity_type="thing",
+            entity_id=uuid4().hex,
+        )
+    )
+    c.db.flush()
+    for party_id in (granted, acted):
+        with pytest.raises(ConflictError, match="close instead"):
+            store.delete_person(c.db, tenant_id=tid, party_id=party_id)
+        assert c.db.get(Party, party_id) is not None

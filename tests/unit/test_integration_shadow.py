@@ -34,6 +34,8 @@ from dotmac_integration import (
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
 NOW = datetime(2026, 8, 17, 14, 0, tzinfo=UTC)
 REVISION = "sub-team-inbox:7e05430:observation-v1"
 
@@ -59,6 +61,7 @@ def db() -> Iterator[Session]:
         ShadowComparisonEvidence,
     ):
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 

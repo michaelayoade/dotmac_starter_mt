@@ -172,3 +172,17 @@ def test_the_coverage_detector_would_actually_fire(monkeypatch):
         "`uncovered()` does not report it — the detector can no longer see an "
         "unenrolled lineage, whatever the baseline currently says"
     )
+
+
+def test_a_release_counts_only_when_it_holds_a_migration():
+    """Both directions, against real tags: the rule still bites a release that
+    shipped migrations, and does not count one cut while the package had none."""
+
+    _require_tags()
+    assert _coverage.tag_ships_a_migration(
+        "dotmac-numbering-v0.1.0a4", Path("packages/dotmac-numbering")
+    )
+    assert not _coverage.tag_ships_a_migration(
+        "dotmac-document-rendering-v0.1.0a1",
+        Path("packages/dotmac-document-rendering"),
+    )

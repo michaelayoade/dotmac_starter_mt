@@ -1,5 +1,6 @@
 """Public Network Control service surface."""
 
+from dotmac_network_control import restored as _restored  # noqa: F401
 from dotmac_network_control.manifest import module
 from dotmac_network_control.migrations import versions_dir
 from dotmac_network_control.service import (

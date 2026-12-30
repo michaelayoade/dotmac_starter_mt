@@ -24,6 +24,8 @@ class SettingOut(BaseModel):
     source: str
     has_override: bool
     owner: str | None
+    unreadable: bool = False
+    etag: str = "0"
 
 
 class DomainOut(BaseModel):

@@ -13,7 +13,27 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a83"
+dotmac-party = ">=0.1.0a2"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
+# Only ``dotmac_assets.tracking`` needs these two.
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+dotmac-positioning = { version = ">=0.2.0a2", optional = true }
+# Only ``dotmac_assets.reminders`` needs it.
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+# Only the link ``assets_escalations`` needs it.
+dotmac-operational-escalations = { version = ">=0.1.0a2", optional = true }
+# Only the link ``assets_billing`` needs it.
+dotmac-billing = { version = "*", optional = true }
 sqlalchemy = "^2.0"
+# Only the link ``people_assets`` needs it.
+dotmac-people = { version = ">=0.1.0a3", optional = true }
+
+[tool.poetry.extras]
+people_assets = ["dotmac-people"]
+reminders = ["dotmac-template-studio"]
+assets_escalations = ["dotmac-operational-escalations"]
+assets_billing = ["dotmac-billing"]
+assets_tracking = ["dotmac-integration", "dotmac-positioning"]
 
 [build-system]
 requires = ["poetry-core"]

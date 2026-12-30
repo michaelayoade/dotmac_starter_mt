@@ -1,0 +1,309 @@
+# The deployment description of every application (app/erp, app/books), as it goes
+# into its image (Dockerfile, stage `application`) once app.frame.description has
+# filled in the words between braces. The order names the image, so there is no
+# [image] here.
+#
+# Nothing in it is typed by a person into a file. `dotmac-deploy app init` makes
+# the database, its logins, the secrets below and the key files; the values
+# without a default come with the order.
+#
+# The image gets it with the real heads filled in, beside release.json and
+# compose.yml, which are made from it too: `dotmac-deploy image-facts`.
+
+schema = "ProductDeploymentSpec.v1"
+product = "${name}"
+
+[assembly]
+manifest_path = "deploy/product-manifest.json"
+manifest_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+[runtime_materials]
+names = [
+  "DATABASE_URL",
+  "PLATFORM_DATABASE_URL",
+  "RELAY_DISPATCHER_DATABASE_URL",
+  "SETTINGS_ENCRYPTION_KEY",
+  "JWT_SECRET",
+  "SESSION_HASH_SECRET",
+  "CSRF_SECRET",
+  "ANONYMOUS_RATE_LIMIT_KEY_SECRET",
+]
+
+# ── The three programs. Each goes through app.frame.start, which refuses a
+# database at another version or with a module the list does not have. ─────────
+
+[[roles]]
+code = "app"
+command = [
+  "python", "-m", "app.frame.start", "${package}",
+  "python", "-m", "app.runtime", "--app", "${package}.main:app", "--port", "8000",
+]
+replicas = 1
+stop_grace_seconds = 30
+materials = [
+  "DATABASE_URL",
+  "PLATFORM_DATABASE_URL",
+  "SETTINGS_ENCRYPTION_KEY",
+  "JWT_SECRET",
+  "SESSION_HASH_SECRET",
+  "CSRF_SECRET",
+  "ANONYMOUS_RATE_LIMIT_KEY_SECRET",
+]
+
+# The same words as the image's own ENV: the engine gives a container only the
+# materials and the [[values]], and reads the key folder's name here.
+[roles.environment]
+DOTMAC_APP_NAME = "${name}"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/${name}"
+ENVIRONMENT = "production"
+FILES_STORAGE_DIR = "/var/lib/dotmac/files"
+
+[[roles.volumes]]
+name = "files"
+target = "/var/lib/dotmac/files"
+
+[roles.resources]
+cpus = "2.0"
+memory = "2g"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/${name}/web"
+justification = "The public half: seals what is stored, opens no stored password."
+approved_by = "starter"
+
+# In production the program answers only to the names of TRUSTED_HOSTS, and the
+# probe of a description that says none asks for 127.0.0.1.
+[roles.health.live]
+path = "/health/live"
+port = 8000
+probe = [
+  "python", "-c",
+  "import os,urllib.request as u;h=os.environ['TRUSTED_HOSTS'].split(',')[0].strip().replace('*','nobody');u.urlopen(u.Request('http://127.0.0.1:8000/health/live',headers={'Host':h}),timeout=5)",
+]
+
+[roles.health.ready]
+path = "/health/ready"
+port = 8000
+start_period_seconds = 30
+probe = [
+  "python", "-c",
+  "import os,urllib.request as u;h=os.environ['TRUSTED_HOSTS'].split(',')[0].strip().replace('*','nobody');u.urlopen(u.Request('http://127.0.0.1:8000/health/ready',headers={'Host':h}),timeout=5)",
+]
+
+[[roles]]
+code = "jobs"
+command = ["python", "-m", "app.frame.start", "${package}", "python", "-m", "app.frame.jobs", "${package}"]
+replicas = 1
+stop_grace_seconds = 45
+materials = [
+  "DATABASE_URL",
+  "PLATFORM_DATABASE_URL",
+  "RELAY_DISPATCHER_DATABASE_URL",
+  "SETTINGS_ENCRYPTION_KEY",
+  "SESSION_HASH_SECRET",
+]
+
+[roles.environment]
+DOTMAC_APP_NAME = "${name}"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/${name}"
+ENVIRONMENT = "production"
+FILES_STORAGE_DIR = "/var/lib/dotmac/files"
+
+[[roles.volumes]]
+name = "files"
+target = "/var/lib/dotmac/files"
+
+[roles.resources]
+cpus = "2.0"
+memory = "2g"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/${name}/web"
+justification = "It reads its settings with the public half."
+approved_by = "starter"
+
+# Only where the application has the integrator: app.frame.description leaves this
+# part out of every other one, whose job runner may not even see the private half.
+# <with-stored-passwords>
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/${name}/worker"
+justification = "The private half: only this program opens the stored passwords of connections."
+approved_by = "starter"
+# </with-stored-passwords>
+
+[roles.worker]
+ping_command = ["python", "-m", "dotmac_durable_timers.probe", "ping", "--max-age", "45"]
+
+[[roles]]
+code = "relay"
+command = ["python", "-m", "app.frame.start", "${package}", "python", "-m", "app.frame.relay", "${package}"]
+replicas = 1
+stop_grace_seconds = 30
+materials = [
+  "DATABASE_URL",
+  "PLATFORM_DATABASE_URL",
+  "RELAY_DISPATCHER_DATABASE_URL",
+  "SETTINGS_ENCRYPTION_KEY",
+  "SESSION_HASH_SECRET",
+]
+
+[roles.environment]
+DOTMAC_APP_NAME = "${name}"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/${name}"
+ENVIRONMENT = "production"
+FILES_STORAGE_DIR = "/var/lib/dotmac/files"
+
+[[roles.volumes]]
+name = "files"
+target = "/var/lib/dotmac/files"
+
+[roles.resources]
+cpus = "1.0"
+memory = "1g"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/${name}/web"
+justification = "It reads its settings with the public half; no private key."
+approved_by = "starter"
+
+[roles.worker]
+ping_command = ["python", "-m", "dotmac_kernel.messaging.relay_process", "--probe"]
+
+[migration]
+command = ["alembic", "-c", "${folder}/alembic.ini", "upgrade", "heads"]
+heads_command = ["alembic", "-c", "${folder}/alembic.ini", "current"]
+owner_material = "MIGRATION_DATABASE_URL"
+# Never a real revision here: `image-facts` puts them in from the version
+# folders. A list kept by hand would be wrong after the next module's step.
+expected_heads = ["written-by-the-release-command"]
+compatibility = "online"
+lock_timeout_seconds = 300
+lock_retries = 4
+# Before anything changes: the version folders load and the owner's login works.
+preflight_command = ["alembic", "-c", "${folder}/alembic.ini", "current"]
+
+[backup]
+[[backup.datasets]]
+code = "primary"
+kind = "postgres"
+material = "BACKUP_DATABASE_URL"
+retention_days = 14
+checksum = "sha256"
+encryption = "none"
+restore_proof_max_age_days = 30
+expected_backup_interval_seconds = 86400
+# Names the data for ever, not the server it is on.
+lineage = "${backup_line}"
+verify = [
+  "schema",
+  "migration_heads",
+  "roles",
+  "ownership",
+  "memberships",
+  "effective_privileges",
+]
+
+# Uploaded files. `storage_code` says whose bytes the volume holds: without it a
+# database run is held, because its files are in no backup.
+[[backup.datasets]]
+code = "files"
+kind = "volume"
+retention_days = 14
+
+[backup.datasets.files]
+# of whichever installation is backed up: <environment>_files
+role_volume = "files"
+image = "postgres:16"
+storage_code = "local_disk"
+
+[telemetry]
+logs = true
+# The figures are on the page App health; an outside collector is switched on
+# there, with its token.
+metrics = false
+traces = false
+app_direct_shipping = false
+deployment_annotations = true
+
+[[external_dependencies]]
+code = "postgres"
+kind = "postgres"
+required_for = ["ready", "migrate", "backup"]
+material = "DATABASE_URL"
+
+[rollout]
+stability_window_seconds = 120
+rollback_images_retained = 2
+
+# ── What must work before and after the switch. Nobody signs in; the job is run
+# and undone. ─────────────────────────────────────────────────────────────────
+
+[[checks]]
+code = "database-page"
+kind = "database_page"
+role = "app"
+command = ["python", "-m", "dotmac_kernel.deploy_checks", "database", "--port", "8000"]
+
+[[checks]]
+code = "sign-in"
+kind = "signin_page"
+role = "app"
+command = ["python", "-m", "dotmac_kernel.deploy_checks", "signin", "/admin/login", "--port", "8000"]
+
+[[checks]]
+code = "one-job"
+kind = "background_job"
+role = "jobs"
+command = ["python", "-m", "app.frame.start", "${package}", "python", "-m", "app.frame.jobs", "${package}", "--one-job"]
+
+# ── Values that are not secrets. The first three have no default: they come with
+# the order. ──────────────────────────────────────────────────────────────────
+
+[[values]]
+name = "TRUSTED_HOSTS"
+type = "text"
+restart = true
+
+[[values]]
+name = "PLATFORM_ROOT_DOMAIN"
+type = "text"
+restart = true
+
+[[values]]
+name = "TRUSTED_PROXY_NETWORKS"
+type = "text"
+restart = true
+
+[[values]]
+name = "ANONYMOUS_RATE_LIMIT_ROUTES"
+type = "text"
+default = "POST /admin/login,POST /auth/login,POST /auth/register"
+restart = true

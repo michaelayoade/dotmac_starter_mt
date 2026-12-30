@@ -50,7 +50,7 @@ from dotmac_kernel.middleware.csrf import CSRF_COOKIE, CSRF_FORM_FIELD, CSRF_HEA
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from tests.conftest import client_for, provision_owner
+from tests.conftest import DEFAULT_TEST_PASSWORD, client_for, provision_owner
 
 PASSWORD = "correct horse battery staple"
 
@@ -72,6 +72,17 @@ def csrf_proof(client: TestClient, path: str = "/admin/login") -> str:
     token = client.cookies.get(CSRF_COOKIE)
     assert token, f"no {CSRF_COOKIE} cookie after a safe GET on {path}"
     return token
+
+
+def session_without_admission(client: TestClient, email: str) -> str:
+    """A session for someone the staff sign-in page refuses: the API token as
+    the cookie. Returns a csrf token bound to it."""
+    login = client.post(
+        "/auth/login", json={"email": email, "password": DEFAULT_TEST_PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+    client.cookies.set("access_token", login.json()["access_token"])
+    return csrf_proof(client)
 
 
 def web_login(
@@ -103,7 +114,7 @@ def web_login(
         },
         follow_redirects=False,
     )
-    assert login_resp.status_code == 302, login_resp.text
+    assert login_resp.status_code == 303, login_resp.text
     assert login_resp.headers["location"] == landing, login_resp.headers["location"]
     assert "access_token" in login_resp.cookies
     # Session-bound: the pre-auth token above died with this login.
@@ -182,7 +193,11 @@ def test_admin_portal_end_to_end_canary(
 
     panel_post_resp = a.post(
         f"/admin/custom-fields/party/{party_id}/values-panel",
-        data={"nickname": "Ada the Enchantress"},
+        data={
+            "nickname": "Ada the Enchantress",
+            # the save carries what the panel drew
+            "seen": panel_get_resp.text.split('name="seen" value="')[1].split('"')[0],
+        },
         headers={CSRF_HEADER: csrf_a},
     )
     assert panel_post_resp.status_code == 200
@@ -193,7 +208,10 @@ def test_admin_portal_end_to_end_canary(
     # -----------------------------------------------------------------
     settings_resp = a.get("/admin/settings/domains/custom_fields")
     assert settings_resp.status_code == 200
-    assert "max_per_entity" in settings_resp.text
+    # The domain address leads to the page that holds the setting, which names
+    # it by its label, not its key.
+    assert settings_resp.url.path == "/admin/settings/page/reference.records"
+    assert "Most custom fields per record type" in settings_resp.text
 
     # -----------------------------------------------------------------
     # Tenant B: a FRESH login (own TestClient -> own cookie jar) sees NONE
@@ -251,7 +269,7 @@ def test_admin_portal_end_to_end_canary(
     logout_resp = a.post(
         "/admin/logout", headers={CSRF_HEADER: csrf_a}, follow_redirects=False
     )
-    assert logout_resp.status_code == 302
+    assert logout_resp.status_code == 303
 
     # (1) The client's own cookie jar no longer sends a live access_token —
     # a plain guarded GET redirects to login.

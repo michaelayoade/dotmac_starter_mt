@@ -6,31 +6,59 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Any
 from uuid import UUID
 
+from dotmac_files import (
+    FileAlreadyLinked,
+    InvalidFileState,
+    LinkedFile,
+    NotTheUploader,
+    StoredFileNotFound,
+    UploaderUnknown,
+    attach_file,
+    records_with_content,
+    release_file_link,
+    require_uploader,
+)
+from dotmac_kernel import other_work
 from dotmac_kernel.cache import TenantScope
-from dotmac_kernel.models import Party
+from dotmac_kernel.models import Party, PartyRoleGrant, Role
+from dotmac_kernel.money import DEFAULT_ROUNDING
+from dotmac_kernel.person_now import holders, person_now
+from dotmac_kernel.web_surfaces import STAFF
+from dotmac_numbering import (
+    DeclaredSeries,
+    SeriesConfiguration,
+    allocate,
+    declare_series,
+    ensure_series,
+)
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from dotmac_expenses import claim_ground, claim_sending, steps
+from dotmac_expenses.claim_records import ClaimReceived, ReceivedState
 from dotmac_expenses.contracts import (
     AddPolicyRule,
     ApplyDecision,
+    ApprovedLineAmount,
     AttachReceipt,
+    AttachStoredReceipt,
+    Beyond,
     ClaimLiabilityStatus,
     ClaimLineDraft,
     ClaimStatus,
     Conflict,
     CreateCategory,
     CreateClaim,
-    CreateClaimFromRequest,
     CreatePolicyRevision,
-    CreateRequest,
     Decision,
     EvaluationFinding,
     EvaluationResult,
@@ -39,20 +67,21 @@ from dotmac_expenses.contracts import (
     LimitAction,
     LimitPeriod,
     NotFound,
+    NotPermitted,
     PolicyContext,
     PolicyStatus,
     PolicyTarget,
     ReceiptVerificationStatus,
     RefusalCode,
     ReimbursementEligibility,
-    RequestStatus,
     ReviseClaim,
-    ReviseRequest,
     SubmissionOutcome,
     refuse,
 )
+from dotmac_expenses.costs import PROJECT, VEHICLE, VISIT, named
 from dotmac_expenses.models import (
     ClaimLiability,
+    CompanyCard,
     ExpenseCategory,
     ExpenseClaim,
     ExpenseClaimLine,
@@ -61,13 +90,33 @@ from dotmac_expenses.models import (
     ExpensePolicyEvaluation,
     ExpensePolicyRule,
     ExpenseReceipt,
-    ExpenseRequest,
-    ExpenseRequestLine,
+    PaidBy,
 )
+from dotmac_expenses.proof import is_proven
 
 _MONEY_QUANTUM = Decimal("0.01")
 _CODE_RE = re.compile(r"[^A-Z0-9]+")
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+#: Where receipts recorded earlier are held: only ever let go of.
+_RECEIPT_RECORD = "expenses.receipt"
+#: What a line's files hang on: its page's code, not the kind's second name.
+_LINE_RECORD = "expenses.claim_line"
+CLAIM_SERIES_CODE = "expense.claim"
+#: The declared default: numbering creates it only if the organisation has no
+#: series under this code.
+CLAIM_SERIES = SeriesConfiguration(
+    series_code=CLAIM_SERIES_CODE,
+    prefix="EXP",
+    include_year=True,
+    reset_policy="yearly",
+)
+declare_series(
+    lambda db, scope: (
+        [DeclaredSeries("Expense claims", default=CLAIM_SERIES)]
+        if isinstance(scope, TenantScope)
+        else []
+    )
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +126,13 @@ class _EvaluationLine:
     amount: Decimal
     occurred_on: date
     has_usable_receipt: bool
+
+
+SUBMIT_PERMISSION = "expenses.claims.submit"
+APPROVE_PERMISSION = "expenses.claims.approve"
+CANCEL_PERMISSION = "expenses.claims.cancel"
+SETTINGS_PERMISSION = "expenses.settings.manage"
+CLAIMS_READ = "expenses.claims.read"
 
 
 def _conflict_scope(db: Session) -> AbstractContextManager[None]:
@@ -89,13 +145,20 @@ def _conflict_scope(db: Session) -> AbstractContextManager[None]:
 
 def _money(value: Decimal, *, field: str, allow_zero: bool = False) -> Decimal:
     try:
-        amount = Decimal(value).quantize(_MONEY_QUANTUM)
+        amount = Decimal(value).quantize(_MONEY_QUANTUM, rounding=DEFAULT_ROUNDING)
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise InvalidCommand(f"{field} must be a finite decimal amount") from exc
     if not amount.is_finite() or amount < 0 or (amount == 0 and not allow_zero):
         qualifier = "non-negative" if allow_zero else "greater than zero"
         raise InvalidCommand(f"{field} must be {qualifier}")
     return amount
+
+
+def _tax(value: Decimal, amount: Decimal) -> Decimal:
+    tax = _money(value, field="tax_amount", allow_zero=True)
+    if tax >= amount:
+        raise InvalidCommand("VAT is part of the amount, so it is less than it")
+    return tax
 
 
 def _optional_money(
@@ -148,7 +211,7 @@ def _applicability_key(value: str | None) -> str | None:
     normalized = value.strip().lower()
     if not normalized:
         return None
-    if len(normalized) > 200:
+    if len(normalized) > 80:
         raise InvalidCommand("applicability_key is too long")
     return normalized
 
@@ -210,6 +273,9 @@ def create_category(
         max_amount_per_line=max_line,
         max_amount_per_claim=max_claim,
         is_active=command.is_active,
+        over_limit=Beyond(command.over_limit).value,
+        missing_receipt=Beyond(command.missing_receipt).value,
+        tax_code=command.tax_code,
     )
     try:
         with _conflict_scope(db):
@@ -350,9 +416,19 @@ def publish_policy(
         raise Conflict(
             f"published policy {policy.code!r} has an overlapping effective revision"
         )
-    policy.status = PolicyStatus.PUBLISHED
-    policy.published_at = published_at
-    db.flush()
+    steps.run(
+        db,
+        scope.tenant_id,
+        [
+            steps.Step(
+                policy,
+                PolicyStatus.PUBLISHED,
+                "policy_published",
+                SETTINGS_PERMISSION,
+                {"published_at": published_at},
+            )
+        ],
+    )
     return policy
 
 
@@ -368,9 +444,19 @@ def retire_policy(
         return policy
     if policy.status != PolicyStatus.PUBLISHED:
         raise InvalidLifecycle("only a published policy revision can be retired")
-    policy.status = PolicyStatus.RETIRED
-    policy.retired_at = retired_at
-    db.flush()
+    steps.run(
+        db,
+        scope.tenant_id,
+        [
+            steps.Step(
+                policy,
+                PolicyStatus.RETIRED,
+                "policy_retired",
+                SETTINGS_PERMISSION,
+                {"retired_at": retired_at},
+            )
+        ],
+    )
     return policy
 
 
@@ -378,8 +464,7 @@ def _event(
     db: Session,
     *,
     tenant_id: UUID,
-    request_id: UUID | None,
-    claim_id: UUID | None,
+    claim_id: UUID,
     from_status: str | None,
     to_status: str,
     actor_reference: str,
@@ -389,7 +474,6 @@ def _event(
 ) -> ExpenseLifecycleEvent:
     row = ExpenseLifecycleEvent(
         tenant_id=tenant_id,
-        request_id=request_id,
         claim_id=claim_id,
         from_status=from_status,
         to_status=to_status,
@@ -402,160 +486,23 @@ def _event(
     return row
 
 
-def create_request(
+def _next_number(
     db: Session,
     *,
     scope: TenantScope,
-    command: CreateRequest,
-    actor_reference: str,
-    recorded_at: datetime,
-) -> ExpenseRequest:
-    if not command.lines:
-        raise InvalidCommand("an expense request needs at least one line")
-    if not _party_exists(
-        db, tenant_id=scope.tenant_id, party_id=command.requester_party_id
-    ):
-        raise NotFound(f"requester party {command.requester_party_id} was not found")
-    reference = _text(command.reference, field="request reference", maximum=80)
-    lines: list[tuple[UUID, str, Decimal, date, str | None, str | None]] = []
-    for draft in command.lines:
-        category = _category(
-            db,
-            tenant_id=scope.tenant_id,
-            category_id=draft.category_id,
-            active=True,
-        )
-        lines.append(
-            (
-                category.id,
-                _text(draft.description, field="line description", maximum=500),
-                _money(draft.amount, field="line amount"),
-                draft.expected_on,
-                _optional_text(draft.vendor_name, maximum=200),
-                _optional_text(draft.notes, maximum=4000),
-            )
-        )
-    row = ExpenseRequest(
-        tenant_id=scope.tenant_id,
-        reference=reference,
-        requester_party_id=command.requester_party_id,
-        purpose=_text(command.purpose, field="request purpose", maximum=500),
-        currency_code=_currency(command.currency_code),
-        needed_by=command.needed_by,
-        notes=_optional_text(command.notes, maximum=4000),
-        total_requested_amount=sum((item[2] for item in lines), Decimal("0")),
-        status=RequestStatus.DRAFT,
-    )
-    try:
-        with _conflict_scope(db):
-            db.add(row)
-            db.flush()
-            for sequence, line in enumerate(lines):
-                db.add(
-                    ExpenseRequestLine(
-                        tenant_id=scope.tenant_id,
-                        request_id=row.id,
-                        category_id=line[0],
-                        sequence=sequence,
-                        description=line[1],
-                        amount=line[2],
-                        expected_on=line[3],
-                        vendor_name=line[4],
-                        notes=line[5],
-                    )
-                )
-            _event(
-                db,
-                tenant_id=scope.tenant_id,
-                request_id=row.id,
-                claim_id=None,
-                from_status=None,
-                to_status=RequestStatus.DRAFT.value,
-                actor_reference=actor_reference,
-                occurred_at=recorded_at,
-            )
-            db.flush()
-    except IntegrityError as exc:
-        raise Conflict(
-            f"expense request reference {reference!r} already exists"
-        ) from exc
-    db.refresh(row, attribute_names=["lines"])
-    return row
-
-
-def _request(
-    db: Session, *, tenant_id: UUID, request_id: UUID, lock: bool = False
-) -> ExpenseRequest:
-    query = (
-        select(ExpenseRequest)
-        .where(
-            ExpenseRequest.tenant_id == tenant_id,
-            ExpenseRequest.id == request_id,
-        )
-        .options(selectinload(ExpenseRequest.lines))
-    )
-    if lock:
-        query = query.with_for_update()
-    row = db.scalar(query)
-    if row is None:
-        raise NotFound(f"expense request {request_id} was not found")
-    return row
-
-
-def revise_request(
-    db: Session,
-    *,
-    scope: TenantScope,
-    request_id: UUID,
-    command: ReviseRequest,
-) -> ExpenseRequest:
-    request = _request(db, tenant_id=scope.tenant_id, request_id=request_id, lock=True)
-    if request.status != RequestStatus.DRAFT:
-        raise InvalidLifecycle("only a draft expense request can be revised")
-    if not command.lines:
-        raise InvalidCommand("an expense request needs at least one line")
-    lines: list[tuple[UUID, str, Decimal, date, str | None, str | None]] = []
-    for draft in command.lines:
-        category = _category(
-            db,
-            tenant_id=scope.tenant_id,
-            category_id=draft.category_id,
-            active=True,
-        )
-        lines.append(
-            (
-                category.id,
-                _text(draft.description, field="line description", maximum=500),
-                _money(draft.amount, field="line amount"),
-                draft.expected_on,
-                _optional_text(draft.vendor_name, maximum=200),
-                _optional_text(draft.notes, maximum=4000),
-            )
-        )
-
-    # Delete before inserting the replacement sequence so the tenant/request/
-    # sequence unique cannot see an old and new line zero in the same flush.
-    request.lines.clear()
-    db.flush()
-    request.purpose = _text(command.purpose, field="request purpose", maximum=500)
-    request.needed_by = command.needed_by
-    request.notes = _optional_text(command.notes, maximum=4000)
-    request.total_requested_amount = sum((item[2] for item in lines), Decimal("0"))
-    for sequence, line in enumerate(lines):
-        request.lines.append(
-            ExpenseRequestLine(
-                tenant_id=scope.tenant_id,
-                category_id=line[0],
-                sequence=sequence,
-                description=line[1],
-                amount=line[2],
-                expected_on=line[3],
-                vendor_name=line[4],
-                notes=line[5],
-            )
-        )
-    db.flush()
-    return request
+    series: SeriesConfiguration,
+    record_id: UUID,
+    on: date,
+) -> str:
+    """The next number from the organisation's series for that kind of record."""
+    ensure_series(db, scope=scope, configuration=series)
+    return allocate(
+        db,
+        scope=scope,
+        series_code=series.series_code,
+        reference_date=on,
+        idempotency_key=f"{series.series_code}:{record_id}",
+    ).formatted_number
 
 
 def create_claim(
@@ -566,8 +513,6 @@ def create_claim(
     actor_reference: str,
     recorded_at: datetime,
 ) -> ExpenseClaim:
-    if not command.lines:
-        raise InvalidCommand("an expense claim needs at least one line")
     if not _party_exists(
         db, tenant_id=scope.tenant_id, party_id=command.claimant_party_id
     ):
@@ -578,21 +523,19 @@ def create_claim(
         and command.expense_period_end < command.expense_period_start
     ):
         raise InvalidCommand("expense period end cannot be before its start")
-    if command.request_id is not None:
-        request = _request(
-            db, tenant_id=scope.tenant_id, request_id=command.request_id, lock=True
+    claim_id = command.claim_id or uuid.uuid4()
+    reference = (
+        _next_number(
+            db,
+            scope=scope,
+            series=CLAIM_SERIES,
+            record_id=claim_id,
+            on=command.claim_date,
         )
-        if request.status != RequestStatus.APPROVED:
-            raise InvalidLifecycle("only an approved request can seed a claim")
-        if db.scalar(
-            select(ExpenseClaim.id).where(
-                ExpenseClaim.tenant_id == scope.tenant_id,
-                ExpenseClaim.request_id == request.id,
-            )
-        ):
-            raise Conflict("approved request already has a claim")
-    reference = _text(command.reference, field="claim reference", maximum=80)
-    lines: list[tuple[UUID, str, Decimal, date, str | None, str | None]] = []
+        if command.reference is None
+        else _text(command.reference, field="claim reference", maximum=80)
+    )
+    lines: list[tuple[Any, ...]] = []
     for draft in command.lines:
         category = _category(
             db,
@@ -608,13 +551,36 @@ def create_claim(
                 draft.expense_date,
                 _optional_text(draft.vendor_name, maximum=200),
                 _optional_text(draft.notes, maximum=4000),
+                _tax(draft.tax_amount, draft.claimed_amount),
+                named(
+                    db,
+                    scope.tenant_id,
+                    VISIT,
+                    draft.visit_id,
+                    actor=actor_reference,
+                ),
+                named(
+                    db,
+                    scope.tenant_id,
+                    PROJECT,
+                    draft.project_id,
+                    actor=actor_reference,
+                ),
+                named(
+                    db,
+                    scope.tenant_id,
+                    VEHICLE,
+                    draft.vehicle_id,
+                    actor=actor_reference,
+                ),
+                _job(db, scope.tenant_id, actor_reference, draft.other_work),
             )
         )
     row = ExpenseClaim(
+        id=claim_id,
         tenant_id=scope.tenant_id,
         reference=reference,
         claimant_party_id=command.claimant_party_id,
-        request_id=command.request_id,
         purpose=_text(command.purpose, field="claim purpose", maximum=500),
         claim_date=command.claim_date,
         expense_period_start=command.expense_period_start,
@@ -640,12 +606,16 @@ def create_claim(
                         expense_date=line[3],
                         vendor_name=line[4],
                         notes=line[5],
+                        tax_amount=line[6],
+                        visit_id=line[7],
+                        project_id=line[8],
+                        vehicle_id=line[9],
+                        **line[10],
                     )
                 )
             _event(
                 db,
                 tenant_id=scope.tenant_id,
-                request_id=None,
                 claim_id=row.id,
                 from_status=None,
                 to_status=ClaimStatus.DRAFT.value,
@@ -657,72 +627,6 @@ def create_claim(
         raise Conflict(f"expense claim reference {reference!r} already exists") from exc
     db.refresh(row, attribute_names=["lines"])
     return row
-
-
-def create_claim_from_request(
-    db: Session,
-    *,
-    scope: TenantScope,
-    command: CreateClaimFromRequest,
-    actor_reference: str,
-    recorded_at: datetime,
-) -> ExpenseClaim:
-    request = _request(
-        db, tenant_id=scope.tenant_id, request_id=command.request_id, lock=True
-    )
-    if db.scalar(
-        select(ExpenseClaim.id).where(
-            ExpenseClaim.tenant_id == scope.tenant_id,
-            ExpenseClaim.request_id == request.id,
-        )
-    ):
-        raise Conflict("approved request already has a claim")
-    if request.status == RequestStatus.CONVERTED:
-        raise Conflict("approved request already has a claim")
-    if request.status != RequestStatus.APPROVED:
-        raise InvalidLifecycle("only an approved request can seed a claim")
-    claim = create_claim(
-        db,
-        scope=scope,
-        command=CreateClaim(
-            reference=command.reference,
-            claimant_party_id=request.requester_party_id,
-            purpose=request.purpose,
-            claim_date=command.claim_date,
-            currency_code=request.currency_code,
-            request_id=request.id,
-            notes=request.notes,
-            lines=tuple(
-                ClaimLineDraft(
-                    category_id=line.category_id,
-                    description=line.description,
-                    claimed_amount=line.amount,
-                    expense_date=line.expected_on,
-                    vendor_name=line.vendor_name,
-                    notes=line.notes,
-                )
-                for line in request.lines
-            ),
-        ),
-        actor_reference=actor_reference,
-        recorded_at=recorded_at,
-    )
-    old = request.status
-    request.status = RequestStatus.CONVERTED
-    request.converted_at = recorded_at
-    _event(
-        db,
-        tenant_id=scope.tenant_id,
-        request_id=request.id,
-        claim_id=None,
-        from_status=old.value,
-        to_status=request.status.value,
-        actor_reference=actor_reference,
-        occurred_at=recorded_at,
-        reason=f"converted to claim {claim.id}",
-    )
-    db.flush()
-    return claim
 
 
 def _claim(
@@ -739,11 +643,540 @@ def _claim(
         )
     )
     if lock:
-        query = query.with_for_update()
+        # A copy already in the session must not hide a committed change.
+        query = query.with_for_update().execution_options(populate_existing=True)
     row = db.scalar(query)
     if row is None:
         raise NotFound(f"expense claim {claim_id} was not found")
     return row
+
+
+def _locked_claim_line(
+    db: Session, *, scope: TenantScope, line_id: UUID
+) -> tuple[ExpenseClaim, ExpenseClaimLine]:
+    """The claim, then its line: every writer locks in that order."""
+    found = (
+        ExpenseClaimLine.tenant_id == scope.tenant_id,
+        ExpenseClaimLine.id == line_id,
+    )
+    claim_id = db.scalar(select(ExpenseClaimLine.claim_id).where(*found))
+    if claim_id is not None:
+        claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
+        line = db.scalar(select(ExpenseClaimLine).where(*found).with_for_update())
+        if line is not None:
+            return claim, line
+    raise NotFound(f"expense claim line {line_id} was not found")
+
+
+def add_own_line(
+    db: Session,
+    *,
+    scope: TenantScope,
+    claim_id: UUID,
+    line_id: UUID,
+    draft: ClaimLineDraft,
+    names: Mapping[str, Any] | None = None,
+    card_line_id: UUID | None = None,
+) -> ExpenseClaimLine:
+    """One line more on a draft; the others and their receipts stay. The caller
+    has established that the signed-in person is the claimant."""
+    claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
+    _changeable(db, scope.tenant_id, claim_id)
+    if claim.status != ClaimStatus.DRAFT:
+        raise InvalidLifecycle("only a draft expense claim can be revised")
+    if (claim.paid_by == PaidBy.COMPANY_CARD.value) != (card_line_id is not None):
+        raise InvalidCommand(
+            "a claim paid by company card takes lines from the card only"
+        )
+    category = _category(
+        db, tenant_id=scope.tenant_id, category_id=draft.category_id, active=True
+    )
+    line = ExpenseClaimLine(
+        id=line_id,
+        tenant_id=scope.tenant_id,
+        category_id=category.id,
+        sequence=max((x.sequence for x in claim.lines), default=-1) + 1,
+        description=_text(draft.description, field="line description", maximum=500),
+        claimed_amount=_money(draft.claimed_amount, field="claimed_amount"),
+        expense_date=draft.expense_date,
+        tax_amount=_tax(draft.tax_amount, draft.claimed_amount),
+        visit_id=draft.visit_id,
+        project_id=draft.project_id,
+        vehicle_id=draft.vehicle_id,
+        card_line_id=card_line_id,
+        vendor_name=draft.vendor_name if card_line_id else None,
+        **(names or {}),
+    )
+    claim.lines.append(line)
+    _lines_changed(claim)
+    db.flush()
+    return line
+
+
+def remove_own_line(
+    db: Session, *, scope: TenantScope, claim_id: UUID, line_id: UUID
+) -> None:
+    claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
+    _changeable(db, scope.tenant_id, claim_id)
+    if claim.status != ClaimStatus.DRAFT:
+        raise InvalidLifecycle("only a draft expense claim can be revised")
+    line = next((x for x in claim.lines if x.id == line_id), None)
+    if line is None:
+        raise NotFound("That line is not on this claim.")
+    for receipt in line.receipts:
+        _release_receipt_file(db, scope=scope, receipt=receipt)
+    if line.card_line_id is not None:
+        from dotmac_expenses.cards import release_claim_line
+
+        moves = release_claim_line(db, scope.tenant_id, line.id)
+        if moves:
+            steps.run(db, scope.tenant_id, moves)
+        db.flush()  # the card line lets go before its claim line is deleted
+    claim.lines.remove(line)
+    _lines_changed(claim)
+    db.flush()
+
+
+def _lines_changed(claim: ExpenseClaim) -> None:
+    claim.total_claimed_amount = sum(
+        (x.claimed_amount for x in claim.lines), Decimal("0")
+    )
+    claim.total_approved_amount = None
+    claim.evaluation_batch_id = None
+
+
+def _release_receipt_file(
+    db: Session, *, scope: TenantScope, receipt: ExpenseReceipt
+) -> None:
+    # held by its line; an earlier one by the receipt itself
+    for record_type, record_id in (
+        (_RECEIPT_RECORD, receipt.id),
+        (_LINE_RECORD, receipt.claim_line_id),
+    ):
+        try:
+            release_file_link(
+                db,
+                scope=scope,
+                file_id=receipt.file_id,
+                record_type=record_type,
+                record_id=record_id,
+            )
+        except StoredFileNotFound:
+            # Receipts recorded before files held every id may name unknown ones.
+            return
+
+
+def _written_down(tenant_id: UUID) -> Any:
+    """Claims taken back after a payment: they stay approved, their liability
+    written down to nothing, and hold no receipt against another (D-2075). One
+    paid in another application still does: that money left."""
+    paid_there = select(ClaimReceived.claim_id).where(
+        ClaimReceived.tenant_id == tenant_id,
+        ClaimReceived.claim_id.is_not(None),
+        ClaimReceived.ended_there == "paid",
+    )
+    return select(ClaimLiability.claim_id).where(
+        ClaimLiability.tenant_id == tenant_id,
+        ClaimLiability.amount + ClaimLiability.amount_adjusted == 0,
+        ClaimLiability.claim_id.not_in(paid_there),
+    )
+
+
+def receipt_used_on(
+    db: Session,
+    tenant_id: UUID,
+    line_id: UUID,
+    claim_id: UUID,
+    sha256: str,
+    *,
+    received: bool,
+) -> tuple[UUID, str | None, UUID] | None:
+    """``(claim, its number, its claimant)`` of another line that stands on this
+    file and may not be stood on twice, else None.
+
+    Where the company has cards, any other line: a card claim and a person's
+    claim can't both stand on one receipt. Without cards only where one of the
+    two claims was sent by another application, which may be the same claim as
+    one typed here: the lines of the claim itself do not count then.
+
+    A receipt that arrived for a sent claim and is on no line of it counts too,
+    with or without cards (``_on_a_sent_claim``)."""
+    apart = told_apart(db, tenant_id, claim_id, sha256)
+    query = (
+        select(ExpenseClaim.id, ExpenseClaim.reference, ExpenseClaim.claimant_party_id)
+        .select_from(ExpenseReceipt)
+        .join(
+            ExpenseClaimLine,
+            (ExpenseClaimLine.tenant_id == ExpenseReceipt.tenant_id)
+            & (ExpenseClaimLine.id == ExpenseReceipt.claim_line_id),
+        )
+        .join(
+            ExpenseClaim,
+            (ExpenseClaim.tenant_id == ExpenseClaimLine.tenant_id)
+            & (ExpenseClaim.id == ExpenseClaimLine.claim_id),
+        )
+        .where(
+            ExpenseReceipt.tenant_id == tenant_id,
+            ExpenseReceipt.sha256 == sha256,
+            ExpenseReceipt.claim_line_id != line_id,
+            ExpenseClaim.id.not_in(apart),
+            ExpenseClaim.id.not_in(_written_down(tenant_id)),
+            ExpenseClaim.status.not_in(
+                (
+                    ClaimStatus.CANCELLED,
+                    ClaimStatus.REJECTED,
+                    ClaimStatus.APPROVAL_WITHDRAWN,
+                )
+            ),
+        )
+        .order_by(ExpenseClaim.reference, ExpenseClaim.id)
+        .limit(1)
+    )
+    found = db.execute(query).first()
+    if found is not None and (
+        db.scalar(
+            select(CompanyCard.id).where(CompanyCard.tenant_id == tenant_id).limit(1)
+        )
+        is None
+    ):
+        query = query.where(ExpenseClaim.id != claim_id)
+        sent = select(ClaimReceived.claim_id).where(
+            ClaimReceived.tenant_id == tenant_id, ClaimReceived.claim_id.is_not(None)
+        )
+        if (
+            not received
+            and db.scalar(sent.where(ClaimReceived.claim_id == claim_id)) is None
+        ):
+            query = query.where(ExpenseClaim.id.in_(sent))
+        found = db.execute(query).first()
+    if found is None:
+        found = _on_a_sent_claim(db, tenant_id, claim_id, sha256)
+    return None if found is None else (found[0], found[1], found[2])
+
+
+def _on_a_sent_claim(db: Session, tenant_id: UUID, claim_id: UUID, sha256: str) -> Any:
+    """Another claim another application sent, holding this content among the
+    receipts that are on no line of it: a handed-in one (a receipt that arrived
+    after the approval is never put on a line), or one said to be paid before a
+    restore, which has no claim of ours: then ``(its own id, their number, its
+    claimant)``."""
+    from dotmac_expenses.claim_received import RECEIVED_TYPE  # it imports this
+
+    apart = told_apart(db, tenant_id, claim_id, sha256)
+    sent = (
+        select(ExpenseClaim.id, ExpenseClaim.reference, ExpenseClaim.claimant_party_id)
+        .join(
+            ClaimReceived,
+            (ClaimReceived.tenant_id == ExpenseClaim.tenant_id)
+            & (ClaimReceived.claim_id == ExpenseClaim.id),
+        )
+        .where(
+            ClaimReceived.tenant_id == tenant_id,
+            ClaimReceived.standing == ReceivedState.HANDED_IN,
+            ExpenseClaim.id != claim_id,
+            ExpenseClaim.id.not_in(apart),
+            ExpenseClaim.id.not_in(_written_down(tenant_id)),
+            ExpenseClaim.status.not_in(
+                (
+                    ClaimStatus.CANCELLED,
+                    ClaimStatus.REJECTED,
+                    ClaimStatus.APPROVAL_WITHDRAWN,
+                )
+            ),
+        )
+        .order_by(ExpenseClaim.reference, ExpenseClaim.id)
+        .limit(1)
+    )
+    paid = (
+        select(ClaimReceived.id, ClaimReceived.number, ClaimReceived.claimant_party)
+        .where(
+            ClaimReceived.tenant_id == tenant_id,
+            ClaimReceived.standing == ReceivedState.PAID_BEFORE,
+            ClaimReceived.id.not_in(apart),
+        )
+        .order_by(ClaimReceived.number, ClaimReceived.id)
+        .limit(1)
+    )
+    if db.execute(sent).first() is None and db.execute(paid).first() is None:
+        return None
+    holding = records_with_content(
+        db,
+        tenant_id=tenant_id,
+        record_type=RECEIVED_TYPE,
+        checksum_sha256=f"sha256:{sha256}",
+    )
+    if not holding:
+        return None
+    return (
+        db.execute(sent.where(ClaimReceived.id.in_(holding))).first()
+        or db.execute(paid.where(ClaimReceived.id.in_(holding))).first()
+    )
+
+
+def told_apart(db: Session, tenant_id: UUID, claim_id: UUID, sha256: str) -> set[UUID]:
+    """What a person said is another expense than ``claim_id`` on this receipt
+    (D-1969): claims of ours, or received claims that have none."""
+    found: set[UUID] = set()
+    for received_id, made, apart in db.execute(
+        select(
+            ClaimReceived.id, ClaimReceived.claim_id, ClaimReceived.receipts_apart
+        ).where(
+            ClaimReceived.tenant_id == tenant_id,
+            ClaimReceived.receipts_apart.is_not(None),
+        )
+    ):
+        mine = {received_id, made} - {None}
+        for key in apart:
+            other, _, held = key.partition(":")
+            if held != sha256:
+                continue
+            if claim_id in mine:
+                found.add(UUID(other))
+            elif other == str(claim_id):
+                found |= mine
+    return found
+
+
+def claims_with_receipt(
+    db: Session, tenant_id: UUID, received: ClaimReceived, sha256: str
+) -> tuple[list[ExpenseClaim], list[ClaimReceived]]:
+    """Every other claim that stands and holds this content: on a line, and
+    received claims that hold it on no line. None said to be another expense."""
+    from dotmac_expenses.claim_received import RECEIVED_TYPE  # it imports this
+
+    own = received.claim_id or received.id
+    out = {own, received.id} | told_apart(db, tenant_id, own, sha256)
+    ended = (
+        ClaimStatus.CANCELLED,
+        ClaimStatus.REJECTED,
+        ClaimStatus.APPROVAL_WITHDRAWN,
+    )
+    gone = set(db.scalars(_written_down(tenant_id)))
+    claims = list(
+        db.scalars(
+            select(ExpenseClaim)
+            .join(
+                ExpenseClaimLine,
+                (ExpenseClaimLine.tenant_id == ExpenseClaim.tenant_id)
+                & (ExpenseClaimLine.claim_id == ExpenseClaim.id),
+            )
+            .join(
+                ExpenseReceipt,
+                (ExpenseReceipt.tenant_id == ExpenseClaimLine.tenant_id)
+                & (ExpenseReceipt.claim_line_id == ExpenseClaimLine.id),
+            )
+            .where(
+                ExpenseClaim.tenant_id == tenant_id,
+                ExpenseClaim.id.not_in(out | gone),
+                ExpenseClaim.status.not_in(ended),
+                ExpenseReceipt.sha256 == sha256,
+            )
+            .order_by(ExpenseClaim.reference, ExpenseClaim.id)
+        ).unique()
+    )
+    holding = records_with_content(
+        db,
+        tenant_id=tenant_id,
+        record_type=RECEIVED_TYPE,
+        checksum_sha256=f"sha256:{sha256}",
+    )
+    rows = []
+    for row in db.scalars(
+        select(ClaimReceived)
+        .where(
+            ClaimReceived.tenant_id == tenant_id,
+            ClaimReceived.id.in_(set(holding) - out),
+            ClaimReceived.standing.in_(
+                (ReceivedState.HANDED_IN, ReceivedState.PAID_BEFORE)
+            ),
+        )
+        .order_by(ClaimReceived.number, ClaimReceived.id)
+    ):
+        if row.standing == ReceivedState.HANDED_IN:
+            made = db.get(ExpenseClaim, row.claim_id)
+            if made is None or made.status in ended or made.id in out | gone:
+                continue
+        rows.append(row)
+    return claims, rows
+
+
+def _may_read_claim(db: Session, tenant_id: UUID, person: UUID, claimant: UUID) -> bool:
+    if person == claimant:
+        return True
+    now = person_now(db, tenant_id, person, STAFF)
+    return now is not None and (now.all_permissions or CLAIMS_READ in now.permissions)
+
+
+def _number_on_list(
+    db: Session, tenant_id: UUID, claim_id: UUID, claimant: UUID
+) -> bool:
+    """A received claim's words are read by everyone who reads that list, and
+    are answered back to the sender: another claim is named there only when it
+    is the same claimant's own and each of those readers may read claims."""
+    mine = db.scalar(
+        select(ExpenseClaim.claimant_party_id).where(
+            ExpenseClaim.tenant_id == tenant_id, ExpenseClaim.id == claim_id
+        )
+    )
+    if mine != claimant:
+        return False
+    return may_list_number(db, tenant_id)
+
+
+def may_list_number(db: Session, tenant_id: UUID) -> bool:
+    """Everyone who reads the received claims may read claims."""
+    readers = {x.id for x in holders(db, tenant_id, "expenses.claim_received.read")}
+    return readers <= {x.id for x in holders(db, tenant_id, CLAIMS_READ)}
+
+
+def wait_on_content(db: Session, tenant_id: UUID, sha256: str) -> None:
+    """One at a time for a company and a content, to the end of the transaction:
+    two at the same moment would each see no other. Taken after a claim's or a
+    received claim's lock, never before one."""
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    func.hashtext(f"expense_receipt:{tenant_id}:{sha256}")
+                )
+            )
+        )
+
+
+def _receipt_not_used(
+    db: Session,
+    tenant_id: UUID,
+    line: ExpenseClaimLine,
+    sha256: str,
+    *,
+    actor: UUID | None = None,
+) -> None:
+    """One receipt file, one line (``receipt_used_on``). No ``actor``: the job
+    attaching the receipts of a claim another application sent."""
+    wait_on_content(db, tenant_id, sha256)
+    found = receipt_used_on(
+        db, tenant_id, line.id, line.claim_id, sha256, received=actor is None
+    )
+    if found is None:
+        return
+    _, number, claimant = found
+    may = (
+        _number_on_list(db, tenant_id, line.claim_id, claimant)
+        if actor is None
+        else _may_read_claim(db, tenant_id, actor, claimant)
+    )
+    said = "this receipt is already used on another claim"
+    raise Conflict(f"{said} ({number})" if may and number else said)
+
+
+def add_line_receipt(
+    db: Session,
+    *,
+    scope: TenantScope,
+    line_id: UUID,
+    file_id: UUID,
+    actor_party_id: UUID,
+    recorded_at: datetime,
+) -> ExpenseReceipt:
+    """A file the claimant added to their line, already held by the line: the
+    receipt row names it by the link it has; it is not linked a second time."""
+    claim, line = _locked_claim_line(db, scope=scope, line_id=line_id)
+    _changeable(db, scope.tenant_id, claim.id)
+    if claim.claimant_party_id != actor_party_id:
+        raise NotPermitted("only the claimant may attach a receipt to this claim")
+    if claim.status != ClaimStatus.DRAFT:
+        raise InvalidLifecycle("receipts can only be attached to a draft claim")
+    stored = _hold_receipt_file(
+        db, scope=scope, line=line, file_id=file_id, now=recorded_at
+    )
+    _receipt_not_used(
+        db,
+        scope.tenant_id,
+        line,
+        stored.checksum_sha256.removeprefix("sha256:"),
+        actor=actor_party_id,
+    )
+    row = ExpenseReceipt(
+        tenant_id=scope.tenant_id,
+        claim_line_id=line.id,
+        file_id=stored.file_id,
+        original_filename=stored.original_filename,
+        media_type=_text(stored.media_type, field="media_type", maximum=120),
+        size_bytes=stored.size_bytes,
+        sha256=stored.checksum_sha256.removeprefix("sha256:"),
+        verification_status=ReceiptVerificationStatus.PENDING,
+    )
+    line.receipts.append(row)
+    db.flush()
+    return row
+
+
+def drop_line_receipt(
+    db: Session, *, scope: TenantScope, line_id: UUID, file_id: UUID
+) -> None:
+    """The person took the file away: its receipt row goes with it."""
+    claim, line = _locked_claim_line(db, scope=scope, line_id=line_id)
+    _changeable(db, scope.tenant_id, claim.id)
+    if claim.status != ClaimStatus.DRAFT:
+        raise InvalidLifecycle("receipts can only be changed on a draft claim")
+    for row in [x for x in line.receipts if x.file_id == file_id]:
+        line.receipts.remove(row)
+    db.flush()
+
+
+def _require_own_upload(
+    db: Session,
+    *,
+    scope: TenantScope,
+    claim: ExpenseClaim,
+    file_id: UUID,
+    actor_party_id: UUID,
+) -> None:
+    """A claimant attaches only a file they uploaded.
+
+    Acting for a claimant needs a permission, and Expenses declares none, so it
+    is refused.
+    """
+    if actor_party_id != claim.claimant_party_id:
+        raise NotPermitted("only the claimant may attach a receipt to this claim")
+    try:
+        require_uploader(db, scope=scope, file_id=file_id, person_id=actor_party_id)
+    except StoredFileNotFound as exc:
+        raise NotFound(f"file {file_id} was not found") from exc
+    except UploaderUnknown as exc:
+        raise NotPermitted(
+            f"file {file_id} has no recorded uploader; upload it again"
+        ) from exc
+    except NotTheUploader as exc:
+        raise NotPermitted(f"file {file_id} was not uploaded by you") from exc
+
+
+def _job(
+    db: Session,
+    tenant_id: UUID,
+    actor: object,
+    value: str,
+    held: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The line's job of the other application, with the person's own right."""
+    try:
+        person = UUID(str(actor))
+    except ValueError:
+        person = None
+    return other_work.taken(
+        db,
+        tenant_id,
+        person,
+        ExpenseClaimLine,
+        value,
+        datetime.now(UTC),
+        held=held,
+    )
+
+
+def _held(claim: ExpenseClaim, name: str) -> frozenset[UUID]:
+    """What the claim's lines already name: a choice made earlier stays."""
+    return frozenset(v for line in claim.lines if (v := getattr(line, name)))
 
 
 def revise_claim(
@@ -752,19 +1185,24 @@ def revise_claim(
     scope: TenantScope,
     claim_id: UUID,
     command: ReviseClaim,
+    actor_party_id: UUID | None = None,
 ) -> ExpenseClaim:
     claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
+    _changeable(db, scope.tenant_id, claim_id)
     if claim.status != ClaimStatus.DRAFT:
         raise InvalidLifecycle("only a draft expense claim can be revised")
-    if not command.lines:
-        raise InvalidCommand("an expense claim needs at least one line")
+    if claim.paid_by == PaidBy.COMPANY_CARD.value:
+        # new lines would not name their card lines
+        raise InvalidLifecycle(
+            "a claim paid by company card is changed line by line, from the card"
+        )
     if (
         command.expense_period_start is not None
         and command.expense_period_end is not None
         and command.expense_period_end < command.expense_period_start
     ):
         raise InvalidCommand("expense period end cannot be before its start")
-    lines: list[tuple[UUID, str, Decimal, date, str | None, str | None]] = []
+    lines: list[tuple[Any, ...]] = []
     for draft in command.lines:
         category = _category(
             db,
@@ -780,11 +1218,47 @@ def revise_claim(
                 draft.expense_date,
                 _optional_text(draft.vendor_name, maximum=200),
                 _optional_text(draft.notes, maximum=4000),
+                _tax(draft.tax_amount, draft.claimed_amount),
+                named(
+                    db,
+                    scope.tenant_id,
+                    VISIT,
+                    draft.visit_id,
+                    actor=str(actor_party_id or ""),
+                    held=_held(claim, "visit_id"),
+                ),
+                named(
+                    db,
+                    scope.tenant_id,
+                    PROJECT,
+                    draft.project_id,
+                    actor=str(actor_party_id or ""),
+                    held=_held(claim, "project_id"),
+                ),
+                named(
+                    db,
+                    scope.tenant_id,
+                    VEHICLE,
+                    draft.vehicle_id,
+                    actor=str(actor_party_id or ""),
+                    held=_held(claim, "vehicle_id"),
+                ),
+                _job(
+                    db,
+                    scope.tenant_id,
+                    actor_party_id,
+                    draft.other_work,
+                    other_work.held_by(claim.lines),
+                ),
             )
         )
 
     # Receipts are claim-line evidence, so replacing a draft line removes its
-    # draft-only receipt metadata with it. Submitted lines never reach here.
+    # draft-only receipt metadata with it, and ends that receipt's use of its
+    # file. Submitted lines never reach here.
+    for old_line in claim.lines:
+        for receipt in old_line.receipts:
+            _release_receipt_file(db, scope=scope, receipt=receipt)
     claim.lines.clear()
     db.flush()
     claim.purpose = _text(command.purpose, field="claim purpose", maximum=500)
@@ -806,10 +1280,78 @@ def revise_claim(
                 expense_date=line[3],
                 vendor_name=line[4],
                 notes=line[5],
+                tax_amount=line[6],
+                visit_id=line[7],
+                project_id=line[8],
+                vehicle_id=line[9],
+                **line[10],
             )
         )
     db.flush()
     return claim
+
+
+def revise_own_claim(
+    db: Session,
+    *,
+    scope: TenantScope,
+    claim_id: UUID,
+    actor_party_id: UUID,
+    purpose: str,
+    lines: tuple[ClaimLineDraft, ...],
+) -> ExpenseClaim:
+    """The claimant changes what they ask for; dates and notes stay.
+
+    ``actor_party_id`` is the authenticated person, never a value taken from a
+    request.
+    """
+    claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
+    if claim.claimant_party_id != actor_party_id:
+        raise NotFound("This claim is not there.")
+    return revise_claim(
+        db,
+        scope=scope,
+        claim_id=claim_id,
+        actor_party_id=actor_party_id,
+        command=ReviseClaim(
+            purpose=purpose,
+            claim_date=claim.claim_date,
+            lines=lines,
+            expense_period_start=claim.expense_period_start,
+            expense_period_end=claim.expense_period_end,
+            notes=claim.notes,
+        ),
+    )
+
+
+def _hold_receipt_file(
+    db: Session,
+    *,
+    scope: TenantScope,
+    line: ExpenseClaimLine,
+    file_id: UUID,
+    now: datetime,
+) -> LinkedFile:
+    """The claim line holds the file, as where the person added it, so that the
+    one guard of a line's files answers for every receipt."""
+    # the line would be given its own link back: say it here
+    if any(x.file_id == file_id for x in line.receipts):
+        raise Conflict("that stored file is already attached to this claim line")
+    try:
+        return attach_file(
+            db,
+            scope=scope,
+            file_id=file_id,
+            record_type=_LINE_RECORD,
+            record_id=line.id,
+            now=now,
+        )
+    except StoredFileNotFound as exc:
+        raise NotFound(f"file {file_id} was not found") from exc
+    except InvalidFileState as exc:
+        raise InvalidLifecycle(f"file {file_id} is not available") from exc
+    except FileAlreadyLinked as exc:
+        raise Conflict("that stored file is already in use") from exc
 
 
 def attach_receipt(
@@ -817,27 +1359,31 @@ def attach_receipt(
     *,
     scope: TenantScope,
     command: AttachReceipt,
+    actor_party_id: UUID,
     actor_reference: str,
     recorded_at: datetime,
 ) -> ExpenseReceipt:
-    line = db.scalar(
-        select(ExpenseClaimLine)
-        .where(
-            ExpenseClaimLine.tenant_id == scope.tenant_id,
-            ExpenseClaimLine.id == command.claim_line_id,
-        )
-        .with_for_update()
-    )
-    if line is None:
-        raise NotFound(f"expense claim line {command.claim_line_id} was not found")
-    claim = _claim(db, tenant_id=scope.tenant_id, claim_id=line.claim_id, lock=True)
+    # Accepted and checked, not kept: a receipt has its own immutable row.
+    _text(actor_reference, field="actor_reference", maximum=255)
+    if recorded_at.tzinfo is None:
+        raise InvalidCommand("recorded_at must be timezone-aware")
+    claim, line = _locked_claim_line(db, scope=scope, line_id=command.claim_line_id)
+    _changeable(db, scope.tenant_id, claim.id)
     if claim.status != ClaimStatus.DRAFT:
         raise InvalidLifecycle("receipts can only be attached to a draft claim")
+    _require_own_upload(
+        db,
+        scope=scope,
+        claim=claim,
+        file_id=command.file_id,
+        actor_party_id=actor_party_id,
+    )
     sha256 = command.sha256.strip().lower()
     if _SHA256_RE.fullmatch(sha256) is None:
         raise InvalidCommand("sha256 must be a 64-character lowercase hex digest")
     if command.size_bytes <= 0:
         raise InvalidCommand("size_bytes must be positive")
+    _receipt_not_used(db, scope.tenant_id, line, sha256, actor=actor_party_id)
     currency = _currency(command.currency_code) if command.currency_code else None
     amount = _optional_money(
         command.gross_amount, field="gross_amount", allow_zero=True
@@ -861,18 +1407,130 @@ def attach_receipt(
     )
     try:
         with _conflict_scope(db):
+            _hold_receipt_file(
+                db,
+                scope=scope,
+                line=line,
+                file_id=command.file_id,
+                now=recorded_at,
+            )
             line.receipts.append(row)
             db.flush()
     except IntegrityError as exc:
         raise Conflict(
             "that stored file is already attached to this claim line"
         ) from exc
-    # The actor and time are accepted deliberately: the lifecycle event trail is
-    # about status transitions, while receipt creation has its own immutable row.
+    return row
+
+
+def attach_stored_receipt(
+    db: Session,
+    *,
+    scope: TenantScope,
+    command: AttachStoredReceipt,
+    actor_party_id: UUID,
+    actor_reference: str,
+    recorded_at: datetime,
+) -> ExpenseReceipt:
+    """Attach a stored file as a receipt, in the caller's transaction.
+
+    ``dotmac-files`` refuses a file of another tenant, a missing or unavailable
+    one and one another record uses, and supplies the name, type, size and hash.
+    The receipt and the file's use commit or fail together.
+
+    ``actor_party_id`` is the authenticated person, never a value taken from a
+    request. It must be the claimant, and the claimant must have uploaded the
+    file.
+    """
     _text(actor_reference, field="actor_reference", maximum=255)
     if recorded_at.tzinfo is None:
         raise InvalidCommand("recorded_at must be timezone-aware")
+    claim, line = _locked_claim_line(db, scope=scope, line_id=command.claim_line_id)
+    _changeable(db, scope.tenant_id, claim.id)
+    if claim.status != ClaimStatus.DRAFT:
+        raise InvalidLifecycle("receipts can only be attached to a draft claim")
+    _require_own_upload(
+        db,
+        scope=scope,
+        claim=claim,
+        file_id=command.file_id,
+        actor_party_id=actor_party_id,
+    )
+    currency = _currency(command.currency_code) if command.currency_code else None
+    amount = _optional_money(
+        command.gross_amount, field="gross_amount", allow_zero=True
+    )
+    with _conflict_scope(db):
+        stored = _hold_receipt_file(
+            db, scope=scope, line=line, file_id=command.file_id, now=recorded_at
+        )
+        _receipt_not_used(
+            db,
+            scope.tenant_id,
+            line,
+            stored.checksum_sha256.removeprefix("sha256:"),
+            actor=actor_party_id,
+        )
+        row = ExpenseReceipt(
+            tenant_id=scope.tenant_id,
+            claim_line_id=line.id,
+            file_id=stored.file_id,
+            original_filename=stored.original_filename,
+            media_type=_text(stored.media_type, field="media_type", maximum=120),
+            size_bytes=stored.size_bytes,
+            sha256=stored.checksum_sha256.removeprefix("sha256:"),
+            receipt_number=_optional_text(command.receipt_number, maximum=100),
+            merchant_name=_optional_text(command.merchant_name, maximum=200),
+            issued_on=command.issued_on,
+            gross_amount=amount,
+            currency_code=currency,
+            verification_status=ReceiptVerificationStatus.PENDING,
+        )
+        line.receipts.append(row)
+        db.flush()
     return row
+
+
+def attach_received_receipt(
+    db: Session,
+    *,
+    scope: TenantScope,
+    line: ExpenseClaimLine,
+    file_id: UUID,
+    recorded_at: datetime,
+) -> None:
+    """The receipt of a claim another application sent: the file already hangs
+    on the line. Only the job making that claim does this; a person attaches only
+    what they uploaded (``_require_own_upload``)."""
+    if not claim_ground.acting(line.claim_id):
+        raise NotPermitted("only the claimant may attach a receipt to this claim")
+    stored = _hold_receipt_file(
+        db, scope=scope, line=line, file_id=file_id, now=recorded_at
+    )
+    sha256 = stored.checksum_sha256.removeprefix("sha256:")
+    _receipt_not_used(db, scope.tenant_id, line, sha256)
+    line.receipts.append(
+        ExpenseReceipt(
+            tenant_id=scope.tenant_id,
+            claim_line_id=line.id,
+            file_id=stored.file_id,
+            original_filename=stored.original_filename,
+            media_type=_text(stored.media_type, field="media_type", maximum=120),
+            size_bytes=stored.size_bytes,
+            sha256=sha256,
+            verification_status=ReceiptVerificationStatus.PENDING,
+        )
+    )
+    db.flush()
+
+
+def _changeable(db: Session, tenant_id: UUID, claim_id: UUID) -> None:
+    """A claim made from another application's is changed by its approvers only:
+    anything else could pay twice, or pay what nobody there approved."""
+    from dotmac_expenses import claim_received  # it imports this
+
+    if why := claim_received.closed_to_people(db, tenant_id, claim_id):
+        raise InvalidLifecycle(why)
 
 
 def record_receipt_verification(
@@ -960,8 +1618,6 @@ def _evaluation(
     batch_id: UUID,
     policy_id: UUID | None,
     rule_id: UUID | None,
-    request_id: UUID | None,
-    request_line_id: UUID | None,
     claim_id: UUID | None,
     claim_line_id: UUID | None,
     result: EvaluationResult,
@@ -977,8 +1633,6 @@ def _evaluation(
             "batch": batch_id,
             "policy": policy_id,
             "rule": rule_id,
-            "request": request_id,
-            "request_line": request_line_id,
             "claim": claim_id,
             "claim_line": claim_line_id,
             "result": result.value,
@@ -994,8 +1648,6 @@ def _evaluation(
         batch_id=batch_id,
         policy_id=policy_id,
         rule_id=rule_id,
-        request_id=request_id,
-        request_line_id=request_line_id,
         claim_id=claim_id,
         claim_line_id=claim_line_id,
         result=result,
@@ -1059,88 +1711,91 @@ def _historical_usage(
     db: Session,
     *,
     tenant_id: UUID,
-    target: PolicyTarget,
     party_id: UUID,
     category_id: UUID | None,
     start: date,
     end: date,
     exclude_id: UUID,
+    currency_code: str,
 ) -> Decimal:
-    if target == PolicyTarget.CLAIM:
-        statuses = (ClaimStatus.SUBMITTED, ClaimStatus.APPROVED)
-        if category_id is None:
-            value = db.scalar(
-                select(
-                    func.coalesce(func.sum(ExpenseClaim.total_claimed_amount), 0)
-                ).where(
-                    ExpenseClaim.tenant_id == tenant_id,
-                    ExpenseClaim.claimant_party_id == party_id,
-                    ExpenseClaim.id != exclude_id,
-                    ExpenseClaim.status.in_(statuses),
-                    ExpenseClaim.claim_date >= start,
-                    ExpenseClaim.claim_date <= end,
-                )
+    statuses = (ClaimStatus.SUBMITTED, ClaimStatus.APPROVED)
+    if category_id is None:
+        value = db.scalar(
+            select(func.coalesce(func.sum(ExpenseClaim.total_claimed_amount), 0)).where(
+                ExpenseClaim.tenant_id == tenant_id,
+                ExpenseClaim.currency_code == currency_code,
+                ExpenseClaim.claimant_party_id == party_id,
+                ExpenseClaim.id != exclude_id,
+                ExpenseClaim.status.in_(statuses),
+                ExpenseClaim.claim_date >= start,
+                ExpenseClaim.claim_date <= end,
             )
-        else:
-            value = db.scalar(
-                select(func.coalesce(func.sum(ExpenseClaimLine.claimed_amount), 0))
-                .join(
-                    ExpenseClaim,
-                    and_(
-                        ExpenseClaim.tenant_id == ExpenseClaimLine.tenant_id,
-                        ExpenseClaim.id == ExpenseClaimLine.claim_id,
-                    ),
-                )
-                .where(
-                    ExpenseClaim.tenant_id == tenant_id,
-                    ExpenseClaim.claimant_party_id == party_id,
-                    ExpenseClaim.id != exclude_id,
-                    ExpenseClaim.status.in_(statuses),
-                    ExpenseClaim.claim_date >= start,
-                    ExpenseClaim.claim_date <= end,
-                    ExpenseClaimLine.category_id == category_id,
-                )
-            )
-    else:
-        request_statuses = (
-            RequestStatus.SUBMITTED,
-            RequestStatus.APPROVED,
-            RequestStatus.CONVERTED,
         )
-        if category_id is None:
-            value = db.scalar(
-                select(
-                    func.coalesce(func.sum(ExpenseRequest.total_requested_amount), 0)
-                ).where(
-                    ExpenseRequest.tenant_id == tenant_id,
-                    ExpenseRequest.requester_party_id == party_id,
-                    ExpenseRequest.id != exclude_id,
-                    ExpenseRequest.status.in_(request_statuses),
-                    ExpenseRequest.needed_by >= start,
-                    ExpenseRequest.needed_by <= end,
-                )
+    else:
+        value = db.scalar(
+            select(func.coalesce(func.sum(ExpenseClaimLine.claimed_amount), 0))
+            .join(
+                ExpenseClaim,
+                and_(
+                    ExpenseClaim.tenant_id == ExpenseClaimLine.tenant_id,
+                    ExpenseClaim.id == ExpenseClaimLine.claim_id,
+                ),
             )
-        else:
-            value = db.scalar(
-                select(func.coalesce(func.sum(ExpenseRequestLine.amount), 0))
-                .join(
-                    ExpenseRequest,
-                    and_(
-                        ExpenseRequest.tenant_id == ExpenseRequestLine.tenant_id,
-                        ExpenseRequest.id == ExpenseRequestLine.request_id,
-                    ),
-                )
-                .where(
-                    ExpenseRequest.tenant_id == tenant_id,
-                    ExpenseRequest.requester_party_id == party_id,
-                    ExpenseRequest.id != exclude_id,
-                    ExpenseRequest.status.in_(request_statuses),
-                    ExpenseRequest.needed_by >= start,
-                    ExpenseRequest.needed_by <= end,
-                    ExpenseRequestLine.category_id == category_id,
-                )
+            .where(
+                ExpenseClaim.tenant_id == tenant_id,
+                ExpenseClaim.currency_code == currency_code,
+                ExpenseClaim.claimant_party_id == party_id,
+                ExpenseClaim.id != exclude_id,
+                ExpenseClaim.status.in_(statuses),
+                ExpenseClaim.claim_date >= start,
+                ExpenseClaim.claim_date <= end,
+                ExpenseClaimLine.category_id == category_id,
             )
-    return Decimal(value or 0).quantize(_MONEY_QUANTUM)
+        )
+    return Decimal(value or 0).quantize(_MONEY_QUANTUM, rounding=DEFAULT_ROUNDING)
+
+
+def _roles_of(db: Session, tenant_id: UUID, party_id: UUID) -> frozenset[str]:
+    """The roles the claimant holds: what a rule's "applies to" names."""
+    return frozenset(
+        db.scalars(
+            select(Role.slug)
+            .join(
+                PartyRoleGrant,
+                (PartyRoleGrant.tenant_id == Role.tenant_id)
+                & (PartyRoleGrant.role_id == Role.id),
+            )
+            .where(
+                PartyRoleGrant.tenant_id == tenant_id,
+                PartyRoleGrant.party_id == party_id,
+            )
+        )
+    )
+
+
+def _category_result(exceeded: bool, then: str) -> EvaluationResult:
+    if not exceeded:
+        return EvaluationResult.PASSED
+    if then == Beyond.WARN:
+        return EvaluationResult.WARNING
+    return EvaluationResult.BLOCKED
+
+
+def _unexplained(claim: ExpenseClaim, rows: Sequence[Any]) -> bool:
+    """Whether a category's warning has no reason on a line it is about."""
+    lines = {line.id: line for line in claim.lines}
+    for row in rows:
+        if row.result != EvaluationResult.WARNING or not (
+            row.reason_code.startswith("category.")
+            or row.reason_code == "receipt.required"
+        ):
+            continue
+        if row.claim_line_id is not None:
+            if not (lines[row.claim_line_id].notes or "").strip():
+                return True
+        elif not any((line.notes or "").strip() for line in claim.lines):
+            return True
+    return False
 
 
 def _evaluate_subject(
@@ -1148,54 +1803,27 @@ def _evaluate_subject(
     *,
     tenant_id: UUID,
     target: PolicyTarget,
-    subject: ExpenseRequest | ExpenseClaim,
+    subject: ExpenseClaim,
     context: PolicyContext,
     batch_id: UUID,
     evaluated_at: datetime,
 ) -> list[ExpensePolicyEvaluation]:
     subject_id = subject.id
     currency_code = subject.currency_code
-    if isinstance(subject, ExpenseClaim):
-        if target != PolicyTarget.CLAIM:
-            raise InvalidCommand("claim evaluation requires the claim policy target")
-        reference_date = subject.claim_date
-        party_id = subject.claimant_party_id
-        total = subject.total_claimed_amount
-        request_id = None
-        claim_id = subject.id
-        lines = tuple(
-            _EvaluationLine(
-                id=line.id,
-                category_id=line.category_id,
-                amount=line.claimed_amount,
-                occurred_on=line.expense_date,
-                has_usable_receipt=any(
-                    receipt.verification_status != ReceiptVerificationStatus.REJECTED
-                    for receipt in line.receipts
-                ),
-            )
-            for line in subject.lines
+    reference_date = subject.claim_date
+    party_id = subject.claimant_party_id
+    total = subject.total_claimed_amount
+    claim_id = subject.id
+    lines = tuple(
+        _EvaluationLine(
+            id=line.id,
+            category_id=line.category_id,
+            amount=line.claimed_amount,
+            occurred_on=line.expense_date,
+            has_usable_receipt=is_proven(line),
         )
-    else:
-        if target != PolicyTarget.REQUEST:
-            raise InvalidCommand(
-                "request evaluation requires the request policy target"
-            )
-        reference_date = subject.needed_by
-        party_id = subject.requester_party_id
-        total = subject.total_requested_amount
-        request_id = subject.id
-        claim_id = None
-        lines = tuple(
-            _EvaluationLine(
-                id=line.id,
-                category_id=line.category_id,
-                amount=line.amount,
-                occurred_on=line.expected_on,
-                has_usable_receipt=False,
-            )
-            for line in subject.lines
-        )
+        for line in subject.lines
+    )
     evaluations: list[ExpensePolicyEvaluation] = []
 
     for policy, rule in _active_rules(
@@ -1204,7 +1832,9 @@ def _evaluate_subject(
         currency_code=currency_code,
         on_date=reference_date,
         target=target,
-        context=context,
+        context=PolicyContext(
+            context.applicability_keys | _roles_of(db, tenant_id, party_id)
+        ),
     ):
         matching = [
             line
@@ -1232,8 +1862,8 @@ def _evaluate_subject(
                 current += _historical_usage(
                     db,
                     tenant_id=tenant_id,
-                    target=target,
                     party_id=party_id,
+                    currency_code=currency_code,
                     category_id=rule.category_id,
                     start=start,
                     end=end,
@@ -1249,10 +1879,8 @@ def _evaluate_subject(
                     batch_id=batch_id,
                     policy_id=policy.id,
                     rule_id=rule.id,
-                    request_id=request_id,
-                    request_line_id=line_id if request_id is not None else None,
                     claim_id=claim_id,
-                    claim_line_id=line_id if claim_id is not None else None,
+                    claim_line_id=line_id,
                     result=result,
                     reason_code=f"policy.{rule.code.lower()}",
                     actual_amount=actual,
@@ -1276,10 +1904,8 @@ def _evaluate_subject(
         category = categories[line.category_id]
         amount = line.amount
         if category.max_amount_per_line is not None:
-            result = (
-                EvaluationResult.BLOCKED
-                if amount > category.max_amount_per_line
-                else EvaluationResult.PASSED
+            result = _category_result(
+                amount > category.max_amount_per_line, category.over_limit
             )
             evaluations.append(
                 _evaluation(
@@ -1288,10 +1914,8 @@ def _evaluate_subject(
                     batch_id=batch_id,
                     policy_id=None,
                     rule_id=None,
-                    request_id=request_id,
-                    request_line_id=line.id if request_id is not None else None,
                     claim_id=claim_id,
-                    claim_line_id=line.id if claim_id is not None else None,
+                    claim_line_id=line.id,
                     result=result,
                     reason_code="category.line_limit",
                     actual_amount=amount,
@@ -1308,10 +1932,8 @@ def _evaluate_subject(
             (line.amount for line in lines if line.category_id == category_id),
             Decimal("0"),
         )
-        result = (
-            EvaluationResult.BLOCKED
-            if amount > category.max_amount_per_claim
-            else EvaluationResult.PASSED
+        result = _category_result(
+            amount > category.max_amount_per_claim, category.over_limit
         )
         evaluations.append(
             _evaluation(
@@ -1320,8 +1942,6 @@ def _evaluate_subject(
                 batch_id=batch_id,
                 policy_id=None,
                 rule_id=None,
-                request_id=request_id,
-                request_line_id=None,
                 claim_id=claim_id,
                 claim_line_id=None,
                 result=result,
@@ -1333,34 +1953,31 @@ def _evaluate_subject(
                 evaluated_at=evaluated_at,
             )
         )
-    if claim_id is not None:
-        for line in lines:
-            category = categories[line.category_id]
-            requires = category.requires_receipt and (
-                category.receipt_threshold is None
-                or line.amount >= category.receipt_threshold
-            )
-            if requires and not line.has_usable_receipt:
-                evaluations.append(
-                    _evaluation(
-                        db,
-                        tenant_id=tenant_id,
-                        batch_id=batch_id,
-                        policy_id=None,
-                        rule_id=None,
-                        request_id=None,
-                        request_line_id=None,
-                        claim_id=claim_id,
-                        claim_line_id=line.id,
-                        result=EvaluationResult.BLOCKED,
-                        reason_code="receipt.required",
-                        actual_amount=line.amount,
-                        limit_amount=category.receipt_threshold,
-                        period_start=line.occurred_on,
-                        period_end=line.occurred_on,
-                        evaluated_at=evaluated_at,
-                    )
+    for line in lines:
+        category = categories[line.category_id]
+        requires = category.requires_receipt and (
+            category.receipt_threshold is None
+            or line.amount >= category.receipt_threshold
+        )
+        if requires and not line.has_usable_receipt:
+            evaluations.append(
+                _evaluation(
+                    db,
+                    tenant_id=tenant_id,
+                    batch_id=batch_id,
+                    policy_id=None,
+                    rule_id=None,
+                    claim_id=claim_id,
+                    claim_line_id=line.id,
+                    result=_category_result(True, category.missing_receipt),
+                    reason_code="receipt.required",
+                    actual_amount=line.amount,
+                    limit_amount=category.receipt_threshold,
+                    period_start=line.occurred_on,
+                    period_end=line.occurred_on,
+                    evaluated_at=evaluated_at,
                 )
+            )
     db.flush()
     return evaluations
 
@@ -1373,63 +1990,11 @@ def _finding(row: ExpensePolicyEvaluation) -> EvaluationFinding:
         actual_amount=row.actual_amount,
         limit_amount=row.limit_amount,
         rule_id=row.rule_id,
-        line_id=row.claim_line_id or row.request_line_id,
+        line_id=row.claim_line_id,
     )
 
 
-def submit_request(
-    db: Session,
-    *,
-    scope: TenantScope,
-    request_id: UUID,
-    context: PolicyContext,
-    actor_reference: str,
-    submitted_at: datetime,
-) -> SubmissionOutcome:
-    request = _request(db, tenant_id=scope.tenant_id, request_id=request_id, lock=True)
-    if request.status != RequestStatus.DRAFT:
-        raise InvalidLifecycle("only a draft expense request can be submitted")
-    batch_id = uuid.uuid4()
-    evaluations = _evaluate_subject(
-        db,
-        tenant_id=scope.tenant_id,
-        target=PolicyTarget.REQUEST,
-        subject=request,
-        context=context,
-        batch_id=batch_id,
-        evaluated_at=submitted_at,
-    )
-    request.evaluation_batch_id = batch_id
-    blocked = any(row.result == EvaluationResult.BLOCKED for row in evaluations)
-    approval_required = any(
-        row.result == EvaluationResult.APPROVAL_REQUIRED for row in evaluations
-    )
-    if not blocked:
-        old = request.status
-        request.status = RequestStatus.SUBMITTED
-        request.submitted_at = submitted_at
-        _event(
-            db,
-            tenant_id=scope.tenant_id,
-            request_id=request.id,
-            claim_id=None,
-            from_status=old.value,
-            to_status=request.status.value,
-            actor_reference=actor_reference,
-            occurred_at=submitted_at,
-        )
-    db.flush()
-    return SubmissionOutcome(
-        subject_id=request.id,
-        status=request.status.value,
-        evaluation_batch_id=batch_id,
-        blocked=blocked,
-        approval_required=approval_required,
-        evaluations=tuple(_finding(row) for row in evaluations),
-    )
-
-
-def submit_claim(
+def _submit_claim(
     db: Session,
     *,
     scope: TenantScope,
@@ -1437,10 +2002,13 @@ def submit_claim(
     context: PolicyContext,
     actor_reference: str,
     submitted_at: datetime,
+    proof: steps.Proof | None = None,
 ) -> SubmissionOutcome:
     claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
     if claim.status != ClaimStatus.DRAFT:
         raise InvalidLifecycle("only a draft expense claim can be submitted")
+    if not claim.lines:
+        raise InvalidCommand("add a line before handing the claim in")
     batch_id = uuid.uuid4()
     evaluations = _evaluate_subject(
         db,
@@ -1453,20 +2021,36 @@ def submit_claim(
     )
     claim.evaluation_batch_id = batch_id
     blocked = any(row.result == EvaluationResult.BLOCKED for row in evaluations)
+    if not blocked and _unexplained(claim, evaluations):
+        raise InvalidCommand(
+            "say on the line why it is over its limit or has no receipt"
+        )
     approval_required = any(
         row.result == EvaluationResult.APPROVAL_REQUIRED for row in evaluations
     )
     if not blocked:
         old = claim.status
-        claim.status = ClaimStatus.SUBMITTED
-        claim.submitted_at = submitted_at
+        steps.run(
+            db,
+            scope.tenant_id,
+            [
+                steps.Step(
+                    claim,
+                    ClaimStatus.SUBMITTED,
+                    "claim_submitted",
+                    SUBMIT_PERMISSION,
+                    {"submitted_at": submitted_at},
+                    proof=proof,
+                    own=(ExpenseClaim, "submit"),
+                )
+            ],
+        )
         _event(
             db,
             tenant_id=scope.tenant_id,
-            request_id=None,
             claim_id=claim.id,
             from_status=old.value,
-            to_status=claim.status.value,
+            to_status=ClaimStatus.SUBMITTED.value,
             actor_reference=actor_reference,
             occurred_at=submitted_at,
         )
@@ -1481,63 +2065,18 @@ def submit_claim(
     )
 
 
-def apply_request_decision(
+def _decide_claim(
     db: Session,
     *,
     scope: TenantScope,
-    request_id: UUID,
+    claim: ExpenseClaim,
     command: ApplyDecision,
     actor_reference: str,
     decided_at: datetime,
-) -> ExpenseRequest:
-    request = _request(db, tenant_id=scope.tenant_id, request_id=request_id, lock=True)
-    target = (
-        RequestStatus.APPROVED
-        if command.decision == Decision.APPROVED
-        else RequestStatus.REJECTED
-    )
-    decision_reference = _text(
-        command.decision_reference, field="decision_reference", maximum=255
-    )
-    if request.status == target and request.decision_reference == decision_reference:
-        return request
-    if request.status != RequestStatus.SUBMITTED:
-        raise InvalidLifecycle("only a submitted expense request can be decided")
-    if command.decision == Decision.REJECTED and not _optional_text(
-        command.reason, maximum=4000
-    ):
-        raise InvalidCommand("a rejected request needs a reason")
-    old = request.status
-    request.status = target
-    request.decision_reference = decision_reference
-    request.decision_reason = _optional_text(command.reason, maximum=4000)
-    request.decided_at = decided_at
-    _event(
-        db,
-        tenant_id=scope.tenant_id,
-        request_id=request.id,
-        claim_id=None,
-        from_status=old.value,
-        to_status=target.value,
-        actor_reference=actor_reference,
-        occurred_at=decided_at,
-        decision_reference=decision_reference,
-        reason=command.reason,
-    )
-    db.flush()
-    return request
-
-
-def apply_claim_decision(
-    db: Session,
-    *,
-    scope: TenantScope,
-    claim_id: UUID,
-    command: ApplyDecision,
-    actor_reference: str,
-    decided_at: datetime,
+    proof: steps.Proof,
+    then: Callable[[], None] | None = None,
 ) -> ExpenseClaim:
-    claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
+    """The claim's own decision transition, on a claim already locked."""
     target = (
         ClaimStatus.APPROVED
         if command.decision == Decision.APPROVED
@@ -1558,6 +2097,15 @@ def apply_claim_decision(
         supplied = {item.line_id: item.amount for item in command.approved_lines}
         if len(supplied) != len(command.approved_lines):
             raise InvalidCommand("approved line ids must be unique")
+        reasons = {
+            item.line_id: item.reason.strip()[:500] for item in command.approved_lines
+        }
+        if claim.paid_by == PaidBy.COMPANY_CARD.value and any(
+            supplied.get(line.id, line.claimed_amount) != line.claimed_amount
+            or line.approved_amount not in (None, line.claimed_amount)
+            for line in claim.lines
+        ):
+            raise InvalidCommand(_CARD_NOT_LOWERED)
         line_ids = {line.id for line in claim.lines}
         unknown = supplied.keys() - line_ids
         if unknown:
@@ -1572,6 +2120,8 @@ def apply_claim_decision(
             if approved > line.claimed_amount:
                 raise InvalidCommand("approved amount cannot exceed claimed amount")
             line.approved_amount = approved
+            said = reasons.get(line.id) or line.lowered_reason
+            line.lowered_reason = said if approved < line.claimed_amount else None
             total += approved
         claim.total_approved_amount = total
         # The database allows this one projection while the parent is still
@@ -1579,17 +2129,34 @@ def apply_claim_decision(
         db.flush()
     else:
         for line in claim.lines:
-            line.approved_amount = None
+            line.approved_amount = line.lowered_reason = None
         claim.total_approved_amount = None
+    let_go = [] if command.decision == Decision.APPROVED else _let_go(db, claim)
     old = claim.status
-    claim.status = target
-    claim.decision_reference = decision_reference
-    claim.decision_reason = _optional_text(command.reason, maximum=4000)
-    claim.decided_at = decided_at
+    approved = target == ClaimStatus.APPROVED
+    steps.run(
+        db,
+        scope.tenant_id,
+        [
+            steps.Step(
+                claim,
+                target,
+                "claim_approved" if approved else "claim_rejected",
+                APPROVE_PERMISSION,
+                {
+                    "decision_reference": decision_reference,
+                    "decision_reason": _optional_text(command.reason, maximum=4000),
+                    "decided_at": decided_at,
+                },
+                proof,
+            ),
+            *let_go,
+        ],
+        then=then,
+    )
     _event(
         db,
         tenant_id=scope.tenant_id,
-        request_id=None,
         claim_id=claim.id,
         from_status=old.value,
         to_status=target.value,
@@ -1602,6 +2169,59 @@ def apply_claim_decision(
     return claim
 
 
+_CARD_NOT_LOWERED = (
+    "the company has already paid this: approve it as claimed or reject it, and "
+    "say what was private on the card line"
+)
+
+
+def _let_go(db: Session, claim: ExpenseClaim) -> list[steps.Step]:
+    """What the claim's card lines do when it lets them go."""
+    if claim.paid_by != PaidBy.COMPANY_CARD.value:
+        return []
+    from dotmac_expenses.cards import release_claim
+
+    return release_claim(db, claim)
+
+
+def lower_claim_lines(
+    db: Session, *, claim: ExpenseClaim, lines: tuple[ApprovedLineAmount, ...]
+) -> None:
+    """What an approver allows of a submitted claim, kept on its lines. It only
+    goes down: a later approver starts from what an earlier one allowed."""
+    held = {line.id: line for line in claim.lines}
+    if claim.paid_by == PaidBy.COMPANY_CARD.value and any(
+        item.line_id in held and item.amount != held[item.line_id].claimed_amount
+        for item in lines
+    ):
+        raise InvalidCommand(_CARD_NOT_LOWERED)
+    if len({item.line_id for item in lines}) != len(lines):
+        raise InvalidCommand("approved line ids must be unique")
+    for item in lines:
+        line = held.get(item.line_id)
+        if line is None:
+            raise NotFound(f"approved line {item.line_id} was not found")
+        allowed = line.approved_amount
+        if allowed is None:
+            allowed = line.claimed_amount
+        amount = _money(item.amount, field="approved amount", allow_zero=True)
+        if amount > allowed:
+            raise InvalidCommand(f"not more than {allowed} can be approved")
+        if amount == allowed:
+            continue
+        reason = item.reason.strip()[:500]
+        if not reason:
+            raise InvalidCommand("say why a line is lowered")
+        line.approved_amount, line.lowered_reason = amount, reason
+    left = (
+        line.claimed_amount if line.approved_amount is None else line.approved_amount
+        for line in held.values()
+    )
+    if not sum(left, Decimal("0")):
+        raise InvalidCommand("to approve nothing of a claim, reject it")
+    db.flush()
+
+
 def resubmit_claim(
     db: Session,
     *,
@@ -1611,64 +2231,75 @@ def resubmit_claim(
     recorded_at: datetime,
 ) -> ExpenseClaim:
     claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
+    _changeable(db, scope.tenant_id, claim_id)
     if claim.status != ClaimStatus.REJECTED:
         raise InvalidLifecycle("only a rejected claim can return to draft")
+    taken: list[steps.Step] = []
+    if claim.paid_by == PaidBy.COMPANY_CARD.value:
+        from dotmac_expenses.cards import retake_claim
+
+        taken = retake_claim(db, claim)
+    return _return_to_draft(
+        db,
+        scope=scope,
+        claim=claim,
+        actor_reference=actor_reference,
+        recorded_at=recorded_at,
+        reason="claim reopened for revision",
+        also=taken,
+    )
+
+
+def _return_to_draft(
+    db: Session,
+    *,
+    scope: TenantScope,
+    claim: ExpenseClaim,
+    actor_reference: str,
+    recorded_at: datetime,
+    reason: str,
+    right: str = "",
+    proof: steps.Proof | None = None,
+    also: Sequence[steps.Step] = (),
+) -> ExpenseClaim:
+    """Back to a draft: reopened after a refusal, or returned because its
+    approval was sent back or ended."""
     old = claim.status
-    claim.status = ClaimStatus.DRAFT
+    steps.run(
+        db,
+        scope.tenant_id,
+        [
+            steps.Step(
+                claim,
+                ClaimStatus.DRAFT,
+                "claim_reopened" if old == ClaimStatus.REJECTED else "claim_returned",
+                right or SUBMIT_PERMISSION,
+                proof=proof,
+                own=(ExpenseClaim, "reopen") if old == ClaimStatus.REJECTED else None,
+            ),
+            *also,
+        ],
+    )
+    claim.approval_run_id = None
     claim.decision_reference = None
     claim.decision_reason = None
     claim.decided_at = None
     claim.total_approved_amount = None
     claim.evaluation_batch_id = None
     for line in claim.lines:
-        line.approved_amount = None
+        line.approved_amount = line.lowered_reason = None
     _event(
         db,
         tenant_id=scope.tenant_id,
-        request_id=None,
         claim_id=claim.id,
         from_status=old.value,
-        to_status=claim.status.value,
+        to_status=ClaimStatus.DRAFT.value,
         actor_reference=actor_reference,
         occurred_at=recorded_at,
-        reason="claim reopened for revision",
-    )
-    db.flush()
-    return claim
-
-
-def cancel_request(
-    db: Session,
-    *,
-    scope: TenantScope,
-    request_id: UUID,
-    actor_reference: str,
-    cancelled_at: datetime,
-    reason: str | None = None,
-) -> ExpenseRequest:
-    request = _request(db, tenant_id=scope.tenant_id, request_id=request_id, lock=True)
-    if request.status == RequestStatus.CANCELLED:
-        return request
-    if request.status not in {RequestStatus.DRAFT, RequestStatus.SUBMITTED}:
-        raise InvalidLifecycle("only a draft or submitted request can be cancelled")
-    if request.claims:
-        raise InvalidLifecycle("a request with a claim cannot be cancelled")
-    old = request.status
-    request.status = RequestStatus.CANCELLED
-    request.cancelled_at = cancelled_at
-    _event(
-        db,
-        tenant_id=scope.tenant_id,
-        request_id=request.id,
-        claim_id=None,
-        from_status=old.value,
-        to_status=request.status.value,
-        actor_reference=actor_reference,
-        occurred_at=cancelled_at,
         reason=reason,
     )
     db.flush()
-    return request
+    return claim
 
 
 def cancel_claim(
@@ -1685,16 +2316,54 @@ def cancel_claim(
         return claim
     if claim.status not in {ClaimStatus.DRAFT, ClaimStatus.SUBMITTED}:
         raise InvalidLifecycle("only a draft or submitted claim can be cancelled")
+    if claim.status == ClaimStatus.SUBMITTED and claim.approval_run_id is not None:
+        raise InvalidLifecycle("withdraw this claim through its approval process")
+    return _cancel_claim(
+        db,
+        scope=scope,
+        claim=claim,
+        actor_reference=actor_reference,
+        cancelled_at=cancelled_at,
+        reason=reason,
+    )
+
+
+def _cancel_claim(
+    db: Session,
+    *,
+    scope: TenantScope,
+    claim: ExpenseClaim,
+    actor_reference: str,
+    cancelled_at: datetime,
+    reason: str | None,
+) -> ExpenseClaim:
+    from dotmac_expenses import claim_received  # it imports this
+
+    # ended there: cancelling it is how it is refused here
+    if not claim_received.why_ended(db, scope.tenant_id, claim.id):
+        _changeable(db, scope.tenant_id, claim.id)
     old = claim.status
-    claim.status = ClaimStatus.CANCELLED
-    claim.cancelled_at = cancelled_at
+    steps.run(
+        db,
+        scope.tenant_id,
+        [
+            steps.Step(
+                claim,
+                ClaimStatus.CANCELLED,
+                "claim_cancelled",
+                SUBMIT_PERMISSION,
+                {"cancelled_at": cancelled_at},
+                own=(ExpenseClaim, "cancel"),
+            ),
+            *_let_go(db, claim),
+        ],
+    )
     _event(
         db,
         tenant_id=scope.tenant_id,
-        request_id=None,
         claim_id=claim.id,
         from_status=old.value,
-        to_status=claim.status.value,
+        to_status=ClaimStatus.CANCELLED.value,
         actor_reference=actor_reference,
         occurred_at=cancelled_at,
         reason=reason,
@@ -1712,12 +2381,20 @@ def withdraw_claim_approval(
     decision_reference: str,
     withdrawn_at: datetime,
     reason: str,
+    also: Sequence[steps.Step] = (),
+    then: Callable[[], None] | None = None,
+    proof: steps.Proof | None = None,
 ) -> ExpenseClaim:
+    """``also``: what moves with it, in the one command; ``then``: its entries."""
     claim = _claim(db, tenant_id=scope.tenant_id, claim_id=claim_id, lock=True)
     if claim.status == ClaimStatus.APPROVAL_WITHDRAWN:
+        moves = also or ([steps.kept(claim, CANCEL_PERMISSION)] if then else [])
+        steps.run(db, scope.tenant_id, moves, then=then)
         return claim
     if claim.status != ClaimStatus.APPROVED:
         raise InvalidLifecycle("only an approved claim can have approval withdrawn")
+    if why := claim_sending.why_closed_here(db, scope.tenant_id, claim.id):
+        raise InvalidLifecycle(why)
     if (
         db.scalar(
             select(ClaimLiability.id)
@@ -1738,19 +2415,37 @@ def withdraw_claim_approval(
             RefusalCode.CLAIM_HAS_LIABILITY,
         )
     old = claim.status
-    claim.status = ClaimStatus.APPROVAL_WITHDRAWN
-    claim.decision_reference = _text(
-        decision_reference, field="decision_reference", maximum=255
+    steps.run(
+        db,
+        scope.tenant_id,
+        [
+            steps.Step(
+                claim,
+                ClaimStatus.APPROVAL_WITHDRAWN,
+                "claim_approval_withdrawn",
+                CANCEL_PERMISSION,
+                {
+                    "decision_reference": _text(
+                        decision_reference, field="decision_reference", maximum=255
+                    ),
+                    "decision_reason": _text(
+                        reason, field="withdrawal reason", maximum=4000
+                    ),
+                    "decided_at": withdrawn_at,
+                },
+                proof=proof,
+            ),
+            *also,
+            *_let_go(db, claim),
+        ],
+        then=then,
     )
-    claim.decision_reason = _text(reason, field="withdrawal reason", maximum=4000)
-    claim.decided_at = withdrawn_at
     _event(
         db,
         tenant_id=scope.tenant_id,
-        request_id=None,
         claim_id=claim.id,
         from_status=old.value,
-        to_status=claim.status.value,
+        to_status=ClaimStatus.APPROVAL_WITHDRAWN.value,
         actor_reference=actor_reference,
         occurred_at=withdrawn_at,
         decision_reference=decision_reference,
@@ -1785,10 +2480,7 @@ def reimbursement_eligibility(
             category.receipt_threshold is None
             or line.claimed_amount >= category.receipt_threshold
         )
-        if requires and not any(
-            receipt.verification_status != ReceiptVerificationStatus.REJECTED
-            for receipt in line.receipts
-        ):
+        if requires and not is_proven(line):
             reasons.append(f"receipt.missing:{line.id}")
     if claim.evaluation_batch_id is None:
         reasons.append("policy.not_evaluated")
@@ -1817,24 +2509,17 @@ def reimbursement_eligibility(
 
 __all__ = [
     "add_policy_rule",
-    "apply_claim_decision",
-    "apply_request_decision",
     "attach_receipt",
+    "attach_stored_receipt",
     "cancel_claim",
-    "cancel_request",
     "create_category",
     "create_claim",
-    "create_claim_from_request",
     "create_policy_revision",
-    "create_request",
     "publish_policy",
     "record_receipt_verification",
     "reimbursement_eligibility",
     "revise_claim",
-    "revise_request",
     "resubmit_claim",
     "retire_policy",
-    "submit_claim",
-    "submit_request",
     "withdraw_claim_approval",
 ]

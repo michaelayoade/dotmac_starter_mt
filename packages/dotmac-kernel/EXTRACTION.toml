@@ -303,6 +303,10 @@ candidate_consumers = [
   "dotmac_academy_app",
 ]
 inventory_evidence = [
+  # UX SLICE 1 2026-12-16: route page declarations (greenfield after inventory:
+  # no route/title registry in Sub or ERP) and the status vocabulary registry
+  # (product-first from Sub status_presentation).
+  "docs/inventories/ux-slice1-route-status-sources.md",
   # UI PRESENTATION 2026-11-10: exact Academy/ERP/Sub source coordinates,
   # all four slice boundaries, existing parity cases, deliberate stale-offset
   # departures, intended first consumer and local-copy retirement gates.

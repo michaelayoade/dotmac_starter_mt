@@ -12,6 +12,14 @@ from typing import Final
 
 from dotmac_kernel.cache import PlatformScope, TenantScope
 
+from dotmac_document_rendering.assets import (
+    AssetAccess,
+    AssetPolicy,
+    FileAssets,
+    OmittedAsset,
+    PdfRefused,
+    file_assets_violations,
+)
 from dotmac_document_rendering.conformance import renderer_contract_violations
 from dotmac_document_rendering.conformance_v2 import (
     renderer_contract_violations_v2,
@@ -107,10 +115,19 @@ from dotmac_document_rendering.contracts_v3 import (
     RenderedDocumentV3,
     RenderRequestV3,
 )
+from dotmac_document_rendering.keeping import Keeping
 from dotmac_document_rendering.manifest import module
+from dotmac_document_rendering.migrations import versions_dir
+from dotmac_document_rendering.models import IssuedDocument
 from dotmac_document_rendering.output_validation_v3 import (
     data_uri_for_logo_v3,
     html_data_only_violations_v3,
+)
+from dotmac_document_rendering.pdf import (
+    MadePdf,
+    PdfPolicy,
+    WeasyPrintEngine,
+    make_pdf,
 )
 from dotmac_document_rendering.projection import (
     PROJECTION_CONTRACT_VERSION,
@@ -156,6 +173,20 @@ from dotmac_document_rendering.refusal_kit_v3 import (
     engine_refusal_violations_v3,
     renderer_refusal_violations_v3,
 )
+from dotmac_document_rendering.register import (
+    ATTACHMENT_KIND,
+    IssuedFiles,
+    IssueError,
+    IssueRequest,
+    documents_issued_for,
+    get_issued_document,
+    issue_document,
+    issued_attachment,
+    list_issued_documents,
+    newest_documents,
+    replacement_of,
+    reprint_document,
+)
 from dotmac_document_rendering.renderers import (
     DeterministicHtmlRenderer,
     InMemoryDocumentRenderer,
@@ -178,11 +209,17 @@ from dotmac_document_rendering.renderers_v3 import (
     PdfDocumentRendererV3,
     html_from_projection_v3,
 )
+from dotmac_document_rendering.screens import (
+    ACCESS_POINT,
+    WRITE_LETTERS,
+    IssuedAccess,
+)
 from dotmac_document_rendering.service import render_document
 from dotmac_document_rendering.service_v2 import (
     render_document_v2,
 )
 from dotmac_document_rendering.service_v3 import render_document_v3
+from dotmac_document_rendering.settings import pdf_policy
 from dotmac_document_rendering.templates import (
     DEFAULT_ENGLISH_LABELS,
     TemplateCatalog,
@@ -218,6 +255,13 @@ SUPPORTED_MODULES: Final[frozenset[str]] = frozenset(
         "dotmac_document_rendering.projection_statement_v1",
         "dotmac_document_rendering.templates_statement_v1",
         "dotmac_document_rendering.renderers_statement_v1",
+        "dotmac_document_rendering.assets",
+        "dotmac_document_rendering.content",
+        "dotmac_document_rendering.migrations",
+        "dotmac_document_rendering.models",
+        "dotmac_document_rendering.register",
+        "dotmac_document_rendering.pdf",
+        "dotmac_document_rendering.settings",
         "dotmac_document_rendering.conformance",
         "dotmac_document_rendering.contracts",
         "dotmac_document_rendering.manifest",
@@ -232,10 +276,42 @@ INTERNAL_MODULES: Final[frozenset[str]] = frozenset(
     {
         "dotmac_document_rendering.output_validation_v2",
         "dotmac_document_rendering.output_validation_v3",
+        "dotmac_document_rendering.render_child",
+        "dotmac_document_rendering.render_process",
+        "dotmac_document_rendering.wire",
     }
 )
 
 __all__ = [
+    "IssueError",
+    "IssueRequest",
+    "IssuedDocument",
+    "IssuedFiles",
+    "ACCESS_POINT",
+    "WRITE_LETTERS",
+    "IssuedAccess",
+    "Keeping",
+    "OmittedAsset",
+    "ATTACHMENT_KIND",
+    "get_issued_document",
+    "issued_attachment",
+    "replacement_of",
+    "issue_document",
+    "list_issued_documents",
+    "newest_documents",
+    "documents_issued_for",
+    "reprint_document",
+    "versions_dir",
+    "AssetAccess",
+    "file_assets_violations",
+    "AssetPolicy",
+    "FileAssets",
+    "MadePdf",
+    "PdfPolicy",
+    "PdfRefused",
+    "WeasyPrintEngine",
+    "pdf_policy",
+    "make_pdf",
     "PostalAddressV2",
     "RegisteredIdentifierV2",
     "PartySnapshotV2",

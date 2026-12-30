@@ -53,10 +53,178 @@ def _render(contract: ComponentContract, **kwargs: object) -> str:
     return str(macro(**kwargs))
 
 
+def _screen_samples() -> dict[str, dict[str, object]]:
+    """Real arguments for the screen macros whose parameters are required."""
+    from collections import defaultdict
+
+    from dotmac_ui.entities import EntityLink, EntityRef
+    from dotmac_ui.figures import FigureView
+    from dotmac_ui.filters import ControlKind, FilterControl, FilterFormDefinition
+    from dotmac_ui.lists import ListDefinition, ListFieldDefinition, PageMeta
+    from dotmac_ui.navigation import NavEntry, Workspace, build_menu
+    from dotmac_ui.previews import RecordPreview
+
+    definition = ListDefinition(
+        key="things",
+        fields=(ListFieldDefinition("name", "Name", searchable=True, sortable=True),),
+        default_sort="name",
+    )
+    query = definition.build_query(search=None, filters={})
+    form = FilterFormDefinition(
+        key="things",
+        controls=(FilterControl("search", "Search", ControlKind.SEARCH),),
+        list=definition,
+    ).bind(base_url="/things", query=query)
+    ref = EntityRef("thing", "t1", "Thing one")
+    menu = build_menu(
+        (Workspace("a", "A", "overview", 1),),
+        {"x": "a"},
+        (NavEntry("x", "X", "/x", 1),),
+        "/x",
+    )
+    map_words = defaultdict(lambda: "word")
+    return {
+        "map_view": {
+            "map_id": "m",
+            "label": "Map",
+            "words": map_words,
+            "features": {"points": [], "lines": [], "areas": []},
+        },
+        "map_playback": {
+            "map_id": "p",
+            "label": "Day",
+            "words": map_words,
+            "units": [],
+            "action": "/things",
+        },
+        "page_frame": {"title": "Title"},
+        "workspace_menu": {"menu": menu},
+        "filter_form": {"view": form},
+        "data_table": {"columns": [{"key": "name", "label": "Name"}], "rows": ()},
+        "pagination": {
+            "meta": PageMeta.from_query(query, 0),
+            "query": query,
+            "base_url": "/things",
+        },
+        "entity_link": {"link": EntityLink("Thing", "/things/t1", "thing:t1")},
+        "relation_panel": {"relations": ()},
+        "quick_view_body": {
+            "preview": RecordPreview(ref, None, ()),
+            "href": "/things/t1",
+            "links": {},
+        },
+        "text_field": {"name": "n", "label": "N"},
+        "record_facts": {"facts": ({"label": "A", "text": "x"},)},
+        "change_preview": {"facts": ({"label": "A", "text": "x"},)},
+        "login_card": {"title": "T", "action": "/in", "csrf_token": "t"},
+        "shell_frame": {"menu": menu, "search_url": "/search"},
+        "value_list": {
+            "rows": (),
+            "tones": (),
+            "words": {
+                k: "w"
+                for k in (
+                    "heading",
+                    "word",
+                    "tone",
+                    "order",
+                    "enabled",
+                    "meaning",
+                    "required",
+                    "move_up",
+                    "move_down",
+                )
+            },
+        },
+        "bar_list": {"bars": (), "empty_title": "none"},
+        "step_list": {
+            "steps": ({"label": "A", "state": "current"},),
+            "words": {"steps": "s", "done": "d", "current": "c", "upcoming": "u"},
+        },
+        "repeatable_rows": {
+            "name": "r",
+            "rows": (),
+            "words": {
+                k: "w"
+                for k in (
+                    "add",
+                    "remove",
+                    "move_up",
+                    "move_down",
+                    "row_added",
+                    "row_removed",
+                    "row_moved",
+                )
+            },
+        },
+        "match_names": {
+            "name": "m",
+            "rows": ({"name": "A", "choice": ""},),
+            "options": (),
+            "words": {"name": "w", "choice": "w", "blank": "w"},
+        },
+        "date_range": {
+            "name_from": "a",
+            "name_to": "b",
+            "label": "L",
+            "words": {"from": "f", "to": "t", "range_invalid": "x"},
+        },
+        "message_host": {
+            "messages": (),
+            "words": {"messages": "M", "dismiss": "D"},
+        },
+        "list_refresh": {
+            "region_id": "r",
+            "words": {"refreshing": "a", "refresh_failed": "b", "retry": "c"},
+        },
+        "list_empty": {
+            "words": {
+                "no_match_title": "a",
+                "no_match_message": "b",
+                "failed_title": "c",
+                "failed_message": "d",
+                "clear_filters": "e",
+                "retry": "f",
+            }
+        },
+        "action_bar": {
+            "actions": (),
+            "words": {},
+            "csrf_token": "t",
+            "subject": "S",
+            "count_text": "1",
+        },
+        "figure_card": {"figure": FigureView("L", "1")},
+        "settings_frame": {
+            "groups": (),
+            "search_url": "/s",
+            "query": "",
+            "filters": (),
+            "words": dict.fromkeys(
+                (
+                    "search",
+                    "search_submit",
+                    "groups",
+                    "filters",
+                    "advanced",
+                    "remove",
+                    "narrow",
+                ),
+                "w",
+            ),
+        },
+        "brand_mark": {"brand": {"name": "N"}},
+        "preformatted_text": {"label": "L", "text": "t"},
+        "preview_frame": {"title": "T", "document": "<p>x</p>"},
+        "list_tabs": {"tabs": ()},
+        "list_toolbar": {"view": form},
+    }
+
+
 @pytest.mark.parametrize("contract", COMPONENTS, ids=lambda c: c.macro)
 def test_components_render_on_a_clean_host(contract: ComponentContract) -> None:
     """No custom filter, no global, no request — stock Jinja only."""
-    rendered = _render(contract)
+    rendered = _render(contract, **_screen_samples().get(contract.macro, {}))
     assert rendered.strip(), f"{contract.macro} rendered nothing"
 
 
@@ -518,3 +686,37 @@ def test_the_templates_are_present_in_the_built_wheel(tmp_path: Path) -> None:
             f"{expected} is missing from the wheel; the consumer would install a "
             f"package with no components. Wheel contains: {sorted(names)[:20]}"
         )
+
+
+def test_status_badge_renders_label_and_tone() -> None:
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="Succeeded", tone="positive")
+    assert "dmui-status-badge--positive" in rendered
+    assert "Succeeded" in rendered
+
+
+def test_status_badge_unknown_tone_renders_neutral() -> None:
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="Odd", tone="bogus")
+    assert "dmui-status-badge--neutral" in rendered
+    assert "bogus" not in rendered
+
+
+def test_status_badge_escapes_the_label() -> None:
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="<b>x</b>", tone="info")
+    assert "<b>" not in rendered
+    assert "&lt;b&gt;" in rendered
+
+
+def test_status_badge_names_no_tone_and_is_not_a_live_region() -> None:
+    """The visible label is the accessible name; a tone is never spoken."""
+    rendered = _render(dotmac_ui.STATUS_BADGE, label="Failed", tone="negative")
+    assert "aria-label" not in rendered
+    assert "role=" not in rendered
+    assert 'aria-hidden="true"' in rendered  # the decorative indicator only
+
+
+def test_status_badge_template_names_no_product() -> None:
+    source = (dotmac_ui.template_dir() / dotmac_ui.STATUS_BADGE.template).read_text(
+        encoding="utf-8"
+    )
+    for noun in ("invoice", "subscriber", "ticket", "payment", "customer"):
+        assert noun not in source.lower()

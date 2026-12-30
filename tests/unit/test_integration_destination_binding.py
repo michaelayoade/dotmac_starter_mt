@@ -77,6 +77,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tests.record_app_key import record_app_key
+
 #: Synthetic throughout. This module must be provable without naming a real
 #: fleet capability — the host of a vocabulary never enumerates its members.
 CAPABILITY = "alpha_domain.receive.v1"
@@ -113,6 +115,7 @@ def db() -> Iterator[Session]:
     ConnectorConfigRevision.__table__.create(engine)
     CapabilityBinding.__table__.create(engine)
     CapabilityDestinationRevision.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 

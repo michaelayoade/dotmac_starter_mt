@@ -18,6 +18,10 @@ KERNEL_VERSIONS = (
     REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
 )
 ASSEMBLY_VERSIONS = REPO_ROOT / "alembic/versions"
+#: A login names whose service it is.
+CUSTOMERS_VERSIONS = (
+    REPO_ROOT / "packages/dotmac-customers/src/dotmac_customers/migrations/versions"
+)
 NETWORK_ROOTS = (
     "dotmac_ipam",
     "dotmac_network_inventory",
@@ -112,6 +116,7 @@ def network_suite_database() -> Iterator[tuple[str, str]]:
             KERNEL_VERSIONS,
             ASSEMBLY_VERSIONS,
             *NETWORK_VERSION_LOCATIONS,
+            CUSTOMERS_VERSIONS,
         )
         config.set_main_option(
             "version_locations", " ".join(str(path) for path in locations)
@@ -147,7 +152,7 @@ def test_fresh_combined_graph_reaches_import_idempotency_head(
                 text("SELECT version_num FROM public.alembic_version")
             ).scalars()
         )
-        assert "ip_0004_import_idempotency" in heads
+        assert "ip_0006_differences" in heads
         # This fixture ran one combined heads upgrade against an empty database.
         # Both provider effects must actually exist, not merely carry a stamp.
         from dotmac_kernel.migrations.verify import require_prerequisites

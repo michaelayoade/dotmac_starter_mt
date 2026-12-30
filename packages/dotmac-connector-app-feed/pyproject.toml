@@ -1,0 +1,22 @@
+[tool.poetry]
+name = "dotmac-connector-app-feed"
+version = "0.1.0a2"
+description = "Dotmac Integrator connector that reads another Dotmac application's change list"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_connector_app_feed", from = "src" }]
+include = [
+    { path = "src/dotmac_connector_app_feed/py.typed", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-integration = ">=0.1.0a23"
+
+[tool.poetry.plugins."dotmac_integration.connectors"]
+app_feed = "dotmac_connector_app_feed:PLUGIN"
+other_app_search = "dotmac_connector_app_feed.search:PLUGIN"
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

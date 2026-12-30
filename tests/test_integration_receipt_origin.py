@@ -22,6 +22,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from tests.integration_engine_reader import with_reader
+from tests.integration_secret_rows import list_stored
 from tests.test_integration_isolation import (  # noqa: F401
     _installed_capability_registry,
     migrated_scratch,
@@ -78,12 +80,13 @@ def test_first_context_survives_retry_rotation_and_atomic_conflict(
         # Reusing the ORIGINAL detached prepared context is an exact retry.
         assert record_batch(db, prepared, _event(identity)) == ((receipt_id, False),)
         installation = db.get(type(installation), installation_id)
+        list_stored(db, installation, "signing-key")
         put_config_revision(
             db,
             installation,
             registry=registry,
             config={"variant": "rotated"},
-            secret_refs={"signing": "bao://kv/signing"},
+            secret_refs={"signing": "signing-key"},
         )
         _reenable(db, installation, registry)
         rotated = prepare_ingress(db, endpoint=address(key), registry=registry)
@@ -240,6 +243,8 @@ def test_poll_records_the_actual_prepared_pin(
         record_poll_batch,
     )
 
+    invoke_poll = with_reader(invoke_poll)
+
     engine = create_engine(migrated_scratch[0])
     events = _event(uuid.uuid4().hex)
     registry = registry_for(fake_plugin(inbound=events, next_cursor="after"))
@@ -386,12 +391,13 @@ def test_two_actual_contexts_race_and_the_first_winner_retains_its_origin(
     with Session(engine) as db, db.begin():
         installation, _, key = build(db, registry)
         original = prepare_ingress(db, endpoint=address(key), registry=registry)
+        list_stored(db, installation, "signing-key")
         put_config_revision(
             db,
             installation,
             registry=registry,
             config={"variant": "rotated"},
-            secret_refs={"signing": "bao://kv/signing"},
+            secret_refs={"signing": "signing-key"},
         )
         _reenable(db, installation, registry)
         rotated = prepare_ingress(db, endpoint=address(key), registry=registry)
@@ -527,6 +533,8 @@ def test_prepared_digest_survives_referenced_row_change_then_deletion(
     )
     from dotmac_integration.receipt_delivery import resolve_receipt_origin_evidence
 
+    invoke_poll = with_reader(invoke_poll)
+
     engine = create_engine(migrated_scratch[0])
     events = _event(uuid.uuid4().hex)
     registry = registry_for(fake_plugin(inbound=events, next_cursor="next"))
@@ -563,12 +571,13 @@ def test_prepared_digest_survives_referenced_row_change_then_deletion(
         original.config_json = {"variant": "changed-after-capture"}
         original.config_digest = "b" * 64
         installation = db.get(installation_type, installation_id)
+        list_stored(db, installation, "signing-key")
         put_config_revision(
             db,
             installation,
             registry=registry,
             config={"variant": "rotated"},
-            secret_refs={"signing": "bao://kv/signing"},
+            secret_refs={"signing": "signing-key"},
         )
     with Session(engine) as db, db.begin():
         if mode == "poll":
@@ -677,17 +686,21 @@ def test_mutable_prepared_inputs_cannot_retain_original_digest(
 
     from tests.unit.test_integration_ingress import delivery_request
 
+    invoke_poll = with_reader(invoke_poll)
+    verify_and_normalize = with_reader(verify_and_normalize)
+
     engine = create_engine(migrated_scratch[0])
     events = _event(uuid.uuid4().hex)
     registry = registry_for(fake_plugin(inbound=events, next_cursor="next"))
     with Session(engine) as db, db.begin():
         installation, binding, key = build(db, registry)
+        list_stored(db, installation, "signing-key")
         put_config_revision(
             db,
             installation,
             registry=registry,
             config={"nested": {"values": [1]}},
-            secret_refs={"signing": "bao://kv/signing"},
+            secret_refs={"signing": "signing-key"},
         )
         _reenable(db, installation, registry)
         if mode == "poll":
@@ -706,7 +719,7 @@ def test_mutable_prepared_inputs_cannot_retain_original_digest(
     if mutation == "nested-config":
         prepared.config["nested"]["values"].append(2)
     elif mutation == "secret-ref":
-        prepared.secret_refs["signing"] = "bao://kv/changed"
+        prepared.secret_refs["signing"] = "changed-key"
     elif mutation == "handler":
         # FakePlugin mints a fresh handler class per handler_for call, so
         # patching one handler's type cannot intercept the engine's own
@@ -731,7 +744,7 @@ def test_mutable_prepared_inputs_cannot_retain_original_digest(
 
     def resolver(refs):
         if mutation == "resolver":
-            refs["signing"] = "bao://kv/changed"
+            refs["signing"] = "changed-key"
         return {}
 
     with pytest.raises(ValueError, match="changed after capture"):
@@ -808,6 +821,8 @@ def test_observer_mutation_is_refused_before_normalize_enters(
     from dotmac_integration.ingress import verify_and_normalize
 
     from tests.unit.test_integration_ingress import delivery_request
+
+    verify_and_normalize = with_reader(verify_and_normalize)
 
     engine = create_engine(migrated_scratch[0])
     registry = registry_for(IngressFake())
