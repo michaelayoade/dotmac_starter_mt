@@ -13,9 +13,23 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a105"
+dotmac-posting-contracts = ">=0.1.0a1"
+dotmac-approvals = { version = ">=0.1.0a11", optional = true }
 sqlalchemy = "^2.0"
 alembic = ">=1.13"
 cryptography = ">=42"
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+dotmac-document-rendering = { version = ">=0.1.0a2", optional = true }
+dotmac-imports = { version = ">=0.1.0a1", optional = true }
+dotmac-tax = { version = ">=0.1.0a7", optional = true }
+dotmac-template-studio = { version = ">=0.1.0a1", optional = true }
+
+[tool.poetry.extras]
+billing_approvals = ["dotmac-approvals"]
+billing_customers = ["dotmac-customers"]
+billing_imports = ["dotmac-customers", "dotmac-imports"]
+billing_tax = ["dotmac-tax"]
+papers = ["dotmac-customers", "dotmac-document-rendering", "dotmac-template-studio"]
 
 [build-system]
 requires = ["poetry-core"]

@@ -97,10 +97,21 @@ def db() -> Session:
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_files": None}},
     )
-    from dotmac_files.models import PlatformStoredFile, TenantStoredFile
+    from dotmac_files.models import (
+        PlatformFileHold,
+        PlatformFileLink,
+        PlatformStoredFile,
+        TenantFileHold,
+        TenantFileLink,
+        TenantStoredFile,
+    )
 
     TenantStoredFile.__table__.create(engine)
     PlatformStoredFile.__table__.create(engine)
+    TenantFileLink.__table__.create(engine)
+    PlatformFileLink.__table__.create(engine)
+    TenantFileHold.__table__.create(engine)
+    PlatformFileHold.__table__.create(engine)
     with Session(engine) as session:
         yield session
 
@@ -338,7 +349,7 @@ def test_document_formats_are_recognised_by_content_signature(
 
 
 def test_an_mp4_bmff_brand_declared_as_heic_is_rejected() -> None:
-    with pytest.raises(UnsafeFile, match="no supported signature"):
+    with pytest.raises(UnsafeFile, match="detected media type 'video/mp4'"):
         prepare_upload(
             MemoryProvider(),
             scope=TenantScope(uuid4()),

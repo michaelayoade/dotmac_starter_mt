@@ -7,27 +7,42 @@ import hmac
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Final
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
+from typing import ClassVar, Final
 
+import httpx
+from dotmac_integration.reads import (
+    ADVERTS_CAPABILITY,
+    LEADS_CAPABILITY,
+    LEADS_CONTRACT_DIGEST,
+)
 from dotmac_integration.spi import (
+    ACCOUNT,
     Acknowledgement,
     CapabilityDeclaration,
+    Channel,
     ConnectorManifest,
     ConnectorMode,
     Diagnostic,
     EgressDeclaration,
+    FleetTargetDeclaration,
     InboundEvent,
     IngressHandler,
     IngressRequest,
+    Leads,
+    PollHandler,
     SecretBindingDeclaration,
     SpiRange,
 )
 
+from dotmac_connector_linkedin.reads import ACCESS_TOKEN, HOST, LinkedInReads
+
 CONNECTOR_KEY: Final = "linkedin"
 SOCIAL_CAPABILITY: Final = "social.activity.observation.v1"
 LEAD_CAPABILITY: Final = "marketing.lead.observation.v1"
-VERSION: Final = "0.1.0a1"
+VERSION: Final = "0.1.0a2"
+PUBLISHED_VERSION: Final = "0.1.0a1"
 CLIENT_SECRET: Final = "client_secret"
 SIGNATURE_HEADER: Final = "x-li-signature"
 _SIGNATURE: Final = re.compile(r"[0-9a-f]{64}")
@@ -36,9 +51,10 @@ _EMPTY_SCHEMA: Final[dict[str, object]] = {
     "additionalProperties": False,
 }
 
-MANIFEST: Final = ConnectorManifest(
+#: As 0.1.0a1 was published.
+INGRESS_MANIFEST: Final = ConnectorManifest(
     connector_key=CONNECTOR_KEY,
-    version=VERSION,
+    version=PUBLISHED_VERSION,
     spi_range=SpiRange.parse(">=1.3,<2.0"),
     capabilities=(
         CapabilityDeclaration(SOCIAL_CAPABILITY, _EMPTY_SCHEMA),
@@ -51,6 +67,58 @@ MANIFEST: Final = ConnectorManifest(
         ),
     ),
     egress=EgressDeclaration(),
+)
+
+_READ_CONFIG: Final[dict[str, object]] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "ad_account_id": {"type": "string", "pattern": r"^[0-9]{1,32}$"},
+        "api_version": {"type": "string", "pattern": r"^[0-9]{6}$"},
+        "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 60},
+        "lead_days_back": {"type": "integer", "minimum": 1, "maximum": 90},
+        "advert_days_back": {"type": "integer", "minimum": 1, "maximum": 90},
+    },
+}
+
+MANIFEST: Final = replace(
+    INGRESS_MANIFEST,
+    version=VERSION,
+    spi_range=SpiRange.parse(">=1.8,<2.0"),
+    capabilities=(
+        *(
+            replace(
+                declared,
+                config_schema=_READ_CONFIG,
+                modes=frozenset({ConnectorMode.INGRESS}),
+            )
+            for declared in INGRESS_MANIFEST.capabilities
+        ),
+        *(
+            CapabilityDeclaration(
+                capability_id,
+                {**_READ_CONFIG, "required": ["ad_account_id", "api_version"]},
+                modes=frozenset({ConnectorMode.POLL}),
+                claims_contract_digest=(
+                    LEADS_CONTRACT_DIGEST if capability_id == LEADS_CAPABILITY else None
+                ),
+            )
+            for capability_id in (LEADS_CAPABILITY, ADVERTS_CAPABILITY)
+        ),
+    ),
+    secret_bindings=(
+        *(INGRESS_MANIFEST.secret_bindings or ()),
+        SecretBindingDeclaration(
+            name=ACCESS_TOKEN,
+            required=False,
+            description=(
+                "Access for reading: r_marketing_leadgen_automation for leads, "
+                "r_ads and r_ads_reporting for adverts."
+            ),
+        ),
+    ),
+    egress=EgressDeclaration(hosts=(HOST,)),
+    fleet_targets=FleetTargetDeclaration(),
 )
 
 
@@ -206,9 +274,45 @@ class LinkedInIngressHandler:
 
 @dataclass(frozen=True, slots=True)
 class LinkedInPlugin:
+    #: Written from LinkedIn's pages but not settled by them; the connection's
+    #: page says so.
+    unconfirmed: ClassVar[tuple[str, ...]] = (
+        "work e-mail field",
+        "phone field",
+        "work phone field",
+        "time range of the lead reading",
+    )
     manifest: ConnectorManifest = MANIFEST
-    historical_manifests: tuple[ConnectorManifest, ...] = ()
-    modes: frozenset[ConnectorMode] = frozenset({ConnectorMode.INGRESS})
+    historical_manifests: tuple[ConnectorManifest, ...] = (INGRESS_MANIFEST,)
+    modes: frozenset[ConnectorMode] = frozenset(
+        {ConnectorMode.INGRESS, ConnectorMode.POLL}
+    )
+    channels: tuple[Channel, ...] = (
+        Channel(
+            "linkedin_lead_forms",
+            "LinkedIn lead forms",
+            ACCOUNT,
+            sends=False,
+            leads=Leads(
+                person=True,
+                fields=("name", "email", "phone"),
+                consent_words=True,
+                reference="advert",
+            ),
+        ),
+    )
+    lead_channels: Mapping[str, str] = field(
+        default_factory=lambda: MappingProxyType(
+            {"linkedin_lead_forms": LEADS_CAPABILITY}
+        )
+    )
+    transport: httpx.BaseTransport | None = None
+
+    def poll_handler_for(self, capability_id: str) -> PollHandler:
+        self.manifest.require_declares(capability_id)
+        if capability_id not in (LEADS_CAPABILITY, ADVERTS_CAPABILITY):
+            raise ValueError(f"{capability_id!r} is not a polling capability")
+        return LinkedInReads(self.transport)
 
     def ingress_handler_for(self, capability_id: str) -> IngressHandler:
         self.manifest.require_declares(capability_id)

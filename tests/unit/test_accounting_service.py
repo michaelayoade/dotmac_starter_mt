@@ -46,9 +46,12 @@ from dotmac_accounting.service import (
     reverse_journal,
     soft_close_period,
 )
+from dotmac_kernel.audit import AuditEvent
+from dotmac_kernel.audit_record import set_audit_actor
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency_models import IdempotencyRecord
-from dotmac_kernel.models import Tenant
+from dotmac_kernel.models import BookingOrder, BookingOrderSent, Tenant
+from dotmac_kernel.settings_models import DomainSetting
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
@@ -62,11 +65,18 @@ def db() -> Iterator[Session]:
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_accounting": None}},
     )
+    DomainSetting.__table__.create(engine)  # the company's zone
     Tenant.__table__.create(engine)
+    # the ledger's records are audited: every change says who made it
+    AuditEvent.__table__.create(engine)
     IdempotencyRecord.__table__.create(engine)
+    # the ledger marks what it books, and ends what was kept
+    BookingOrder.__table__.create(engine)
+    BookingOrderSent.__table__.create(engine)
     for table_name in models.TABLES:
         models.metadata_table(table_name).create(engine)
     with Session(engine) as session:
+        set_audit_actor(session, actor_type="user", actor_id=str(uuid.uuid4()))
         session.add(Tenant(id=TENANT, slug="alpha", name="Alpha"))
         session.flush()
         yield session

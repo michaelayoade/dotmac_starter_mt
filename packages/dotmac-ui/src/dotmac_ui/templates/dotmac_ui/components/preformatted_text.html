@@ -1,0 +1,7 @@
+{# preformatted_text(label, text, lines) shows text with its line breaks kept: a message body or a diff.
+   label names the block for assistive technology. lines, when given, are (mark, text) pairs shown one per line.
+   Everything is escaped, including values a caller marked safe. #}
+{% macro preformatted_text(label, text="", lines=()) -%}
+<pre class="dmui-preformatted" tabindex="0" role="region" aria-label="{{ label }}">{% if lines %}{% for mark, line in lines %}{{ mark | forceescape }} {{ line | forceescape }}
+{% endfor %}{% else %}{{ text | forceescape }}{% endif %}</pre>
+{%- endmacro %}

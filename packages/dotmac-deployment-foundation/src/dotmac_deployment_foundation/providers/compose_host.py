@@ -56,13 +56,24 @@ import urllib.request
 import uuid
 import zlib
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
-from typing import IO, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 
+from ..backup_offsite import apply_retention, offsite_for, send_pending
+from ..dataset_backup import (
+    DEFAULT_ROOT,
+    MANIFEST_SUFFIX,
+    BackupRun,
+    Docker,
+    files_sentence,
+    known_databases,
+    run_backup,
+    verify_run,
+)
 from ..deploy_interrupt import INTERRUPT_MIN_CLEANUP_SECONDS, RUN_LABEL_KEY
 from ..deployment_evidence import StepStanding
 from ..engine.run import BackupResult, CommandResult, RoleObservation
@@ -88,13 +99,13 @@ from ..material_readiness import (
     parse_material_probe_result,
     unavailable_material_probe,
 )
-from ..recovery import refuse_identity_stripping
 from ..render.compose import render_compose, render_compose_digest
 from ..render.nginx import _ingress_roles as _nginx_ingress_roles
 from ..render.nginx import handoff_contract_pattern, render_nginx
 from ..spec import (
     SCHEMA_V5,
     BackupDataset,
+    BackupServer,
     MaterialProbe,
     ProductDeploymentSpec,
     StartupMountClassification,
@@ -321,32 +332,6 @@ def _candidate_ports(
     )
 
 
-class _HashingWriter:
-    """A `write`-only file-like object that hashes exactly what it writes.
-
-    Wrapping the DESTINATION file (rather than hashing the input pg_dump
-    stream before compression) means the checksum characterises the bytes
-    that actually land on disk — the artefact `verify_backup` re-reads later
-    — which is the "write-time checksum" `engine/run.py`'s `_do_backup`
-    refuses to accept an empty one for.
-    """
-
-    __slots__ = ("_fh", "_hasher", "size")
-
-    def __init__(self, fh: IO[bytes], hasher: hashlib._Hash) -> None:
-        self._fh = fh
-        self._hasher = hasher
-        self.size = 0
-
-    def write(self, data: bytes) -> int:
-        self._hasher.update(data)
-        self.size += len(data)
-        return self._fh.write(data)
-
-    def flush(self) -> None:
-        self._fh.flush()
-
-
 # ── the provider ─────────────────────────────────────────────────────────────
 
 
@@ -405,11 +390,11 @@ class ComposeHostEffects:
         candidate_port_base: int = 18000,
         candidate_container_prefix: str | None = None,
         db_service: str = "db",
-        pg_dump_bin: str = "pg_dump",
         pg_dump_user: str = "postgres",
         pg_dump_database: str | None = None,
-        pg_dump_extra_args: tuple[str, ...] = ("--no-owner", "--no-privileges"),
-        backup_dir: Path | str = Path("/var/backups"),
+        backup_dir: Path | str | None = None,
+        backup_reserve_bytes: int = 1024**3,
+        backup_docker: Docker | None = None,
         backup_chunk_bytes: int = 1024 * 1024,
         migration_service: str = "migrate",
         migration_heads_command: tuple[str, ...] | None = None,
@@ -496,18 +481,14 @@ class ComposeHostEffects:
             else f"{spec.product}_"
         )
         self._db_service = db_service
-        # NOT `require_absolute_tool`. This one runs INSIDE the db container
-        # (`docker compose exec -T <db> pg_dump …`), so the CONTAINER's PATH
-        # resolves it and the host's cannot influence which binary it is — the
-        # premise behind pinning does not hold here. A host path would also be
-        # wrong on its own terms: /usr/bin/pg_dump need not exist in a postgres
-        # image, which commonly ships it under a versioned directory. The image
-        # digest owns this binary's identity.
-        self._pg_dump_bin = pg_dump_bin
         self._pg_dump_user = pg_dump_user
         self._pg_dump_database = pg_dump_database or spec.product
-        self._pg_dump_extra_args = pg_dump_extra_args
-        self._backup_dir = Path(backup_dir) / spec.product
+        # Client capture keeps its own folder; the dataset capture shares one
+        # root, lock and retention with the scheduled `backup-run`.
+        self._backup_dir = Path(backup_dir or "/var/backups") / spec.product
+        self._backup_root = Path(backup_dir) if backup_dir else DEFAULT_ROOT
+        self._backup_reserve_bytes = backup_reserve_bytes
+        self._backup_docker = backup_docker
         self._backup_chunk_bytes = backup_chunk_bytes
         self._migration_service = migration_service
         # One token per instance. Every one-off `compose run` this instance
@@ -1571,21 +1552,23 @@ class ComposeHostEffects:
             raise PreconditionFailed(
                 "Compose capture supports local postgres datasets only"
             )
+        if dataset.checksum not in BackupDataset.CHECKSUMS:
+            raise PreconditionFailed("unsupported backup checksum algorithm")
         if dataset.capture is not None:
-            if dataset.checksum not in BackupDataset.CHECKSUMS:
-                raise PreconditionFailed("unsupported backup checksum algorithm")
             return dataset, build_client_argv(
                 product=self._spec.product,
                 dataset=dataset,
                 docker_bin=self._docker_bin,
             )
-        if dataset.encryption != "none" or dataset.offsite:
+        if dataset.offsite and not os.environ.get(dataset.offsite, "").strip():
             raise PreconditionFailed(
-                "Compose gzip capture cannot satisfy encryption or offsite requirements"
+                f"offsite = {dataset.offsite!r} is declared and that setting is empty"
             )
-        if dataset.checksum not in BackupDataset.CHECKSUMS:
-            raise PreconditionFailed("unsupported backup checksum algorithm")
-        return dataset, self._backup_command(dataset)
+        if dataset.encryption != "none":
+            raise PreconditionFailed(
+                "Compose capture cannot satisfy encryption requirements"
+            )
+        return dataset, []
 
     def preflight_backup(self, dataset_code: str) -> None:
         dataset, _ = self._prepare_backup(dataset_code)
@@ -1606,41 +1589,39 @@ class ComposeHostEffects:
                 return dataset
         raise StepFailed("backup", f"no backup dataset {code!r} is declared")
 
-    def _backup_command(self, dataset: BackupDataset) -> list[str]:
-        # A product that declares a [database] contract is asking for a recovery
-        # bundle, and a recovery bundle carries ownership and ACL evidence. This
-        # provider's historical default was ("--no-owner", "--no-privileges"),
-        # which deletes exactly that at capture time - after which no downstream
-        # check can notice, because the evidence never existed. Refuse here
-        # rather than produce an artefact that will be labelled a backup.
-        if self._spec.database is not None:
-            refuse_identity_stripping(
-                self._pg_dump_extra_args,
-                where=f"backup dataset {dataset.code!r}",
+    def _backup_server(self, dataset: BackupDataset) -> BackupServer:
+        """The declared server, else the compose project's database service."""
+        if dataset.server is not None:
+            return dataset.server
+        listed = self._runner(
+            [*self._compose_argv, "ps", "--format", "json", self._db_service],
+            timeout=self._inspect_timeout_seconds,
+            env=None,
+            capture=True,
+        )
+        names: list[str] = []
+        with suppress(ValueError, KeyError, TypeError):
+            text = listed.stdout.strip()
+            # One object per line, or one array, depending on the compose version.
+            rows = (
+                json.loads(text)
+                if text.startswith("[")
+                else [json.loads(line) for line in text.splitlines()]
             )
-        return [
-            *self._compose_argv,
-            "exec",
-            "-T",
-            self._db_service,
-            self._pg_dump_bin,
-            "-U",
-            self._pg_dump_user,
-            "-d",
-            self._pg_dump_database,
-            *self._pg_dump_extra_args,
-        ]
+            names = [row["Name"] for row in rows]
+        if not listed.ok or len(names) != 1:
+            raise StepFailed(
+                "backup",
+                f"service {self._db_service!r} has no single running container",
+            )
+        return BackupServer(
+            container=names[0],
+            database=self._pg_dump_database,
+            user=self._pg_dump_user,
+        )
 
     def backup(self, dataset_code: str, *, timeout_seconds: int) -> BackupResult:
-        """`docker compose exec -T <db> pg_dump ...`, streamed through gzip.
-
-        Never a shell pipeline (`pg_dump | gzip > file`): the child's stdout
-        is read here, in Python, chunk by chunk, and each chunk is fed to
-        BOTH the gzip compressor and (via `_HashingWriter`) the checksum in
-        the same pass — so the checksum this returns is computed from the
-        exact bytes landing on disk, at write time, not re-derived by
-        opening the file again afterward.
-        """
+        """A verified dataset capture, or the declared client-mode capture."""
         dataset, argv = self._prepare_backup(dataset_code)
         if dataset.capture is not None:
             client_env = self._materials_env(
@@ -1666,89 +1647,62 @@ class ComposeHostEffects:
                     env=client_env,
                 ),
             )
-        self._backup_dir.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime(self._clock()))
-        out_path = (
-            self._backup_dir / f"{self._spec.product}_{dataset_code}_{stamp}.sql.gz"
+        environment = self._spec.environment or "default"
+        offsite = offsite_for(
+            dataset,
+            product=self._spec.product,
+            environment=environment,
+            timeout_seconds=timeout_seconds,
         )
-        tmp_path = out_path.with_name(out_path.name + ".part")
-        env = self._materials_env((dataset.material,))
-        deadline = self._clock() + timeout_seconds
-        proc = self._popen_factory(argv, env)
-        try:
-            hasher = hashlib.new(dataset.checksum)
-        except ValueError as exc:
-            raise StepFailed(
-                "backup", f"unknown checksum algorithm {dataset.checksum!r}"
-            ) from exc
-        try:
-            with open(tmp_path, "wb") as raw:
-                tee = _HashingWriter(raw, hasher)
-                if proc.stdout is None:
-                    # A real check, not an assert: `python -O` strips asserts,
-                    # and this one guards a backup. Failing here is loud;
-                    # continuing would write a zero-byte archive and hash it.
-                    raise StepFailed(
-                        "backup", "the dump process exposed no stdout to read"
-                    )
-                with gzip.GzipFile(fileobj=tee, mode="wb") as gz:
-                    while True:
-                        chunk = proc.stdout.read(self._backup_chunk_bytes)
-                        if not chunk:
-                            break
-                        gz.write(chunk)
-                        if self._clock() > deadline:
-                            proc.kill()
-                            proc.wait(timeout=5)
-                            raise StepFailed(
-                                "backup",
-                                f"`{' '.join(argv)}` exceeded {timeout_seconds}s and "
-                                "was killed",
-                            )
-                size = tee.size
-            remaining = max(0.1, deadline - self._clock())
-            try:
-                proc.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
-                raise StepFailed(
-                    "backup",
-                    f"`{' '.join(argv)}` did not exit within {timeout_seconds}s",
-                ) from None
-            stderr_output = (
-                proc.stderr.read().decode("utf-8", "replace").strip()
-                if proc.stderr
-                else ""
+
+        def copy_and_clean(run: BackupRun) -> None:
+            folder = run.manifest_path.parent
+            if offsite is not None:
+                send_pending(folder, offsite, clock=self._clock)
+            apply_retention(
+                folder, dataset, needs_offsite=offsite is not None, clock=self._clock
             )
-            if proc.returncode != 0:
-                raise StepFailed(
-                    "backup",
-                    f"`{' '.join(argv)}` exited {proc.returncode}: {stderr_output}",
-                )
-            if size <= 0:
-                raise StepFailed(
-                    "backup", f"backup of {dataset_code!r} produced an empty archive"
-                )
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
-        os.replace(tmp_path, out_path)
+
+        server = self._backup_server(dataset)
+        run = run_backup(
+            after=copy_and_clean,
+            known=known_databases(self._spec.backup_datasets, server.container)
+            | {server.database, *server.not_backed_up},
+            datasets=self._spec.backup_datasets,
+            product=self._spec.product,
+            environment=environment,
+            dataset=dataset,
+            server=server,
+            docker=self._backup_docker or Docker(self._docker_bin),
+            root=self._backup_root,
+            timeout_seconds=timeout_seconds,
+            lock_wait_seconds=min(timeout_seconds, 1800),
+            reserve_bytes=self._backup_reserve_bytes,
+            clock=self._clock,
+        )
+        said = files_sentence(run.manifest)
+        if run.holds:
+            raise StepFailed(
+                "backup",
+                f"{dataset_code}: the run is kept, but {list(run.holds)}; the deploy "
+                "stops until someone has looked and accepted the change"
+                f"{f'. {said}' if said else ''}",
+            )
+        path, entry = run.artifact("dump")
         return BackupResult(
-            dataset_code, str(out_path), size, hasher.hexdigest(), dataset.checksum
+            dataset_code,
+            str(path),
+            entry["bytes"],
+            entry["digest"],
+            dataset.checksum,
+            said,
         )
 
     def verify_backup(self, result: BackupResult) -> bool:
-        """Size, a full re-hash, AND a full decompression to `/dev/null`.
+        """Every file of the run re-hashed and, where compressed, read to the end.
 
-        Three checks, not one, because they catch three different failures:
-        the SIZE check catches a short write nothing else would; the RE-HASH
-        catches any byte changing since the write-time checksum was
-        recorded (bit rot, a bad transfer, tampering); the DECOMPRESSION
-        catches a stream that hashes and sizes correctly yet is not actually
-        a complete, valid gzip archive — the exact shape `backup.py`'s
-        docstring describes as invisible to `pipefail` and a size check
-        alone.
+        Client-mode age artefacts are checked as before: they cannot be read
+        without the identity, which is held elsewhere.
         """
         if result.path.endswith(AGE_SUFFIX):
             try:
@@ -1768,37 +1722,35 @@ class ComposeHostEffects:
                 chunk_bytes=self._backup_chunk_bytes,
             )
         path = Path(result.path)
+        if not path.name.endswith(".dump"):
+            return self._verify_client_gzip(result)
+        manifest = path.with_name(path.name.removesuffix(".dump") + MANIFEST_SUFFIX)
+        if verify_run(manifest):
+            return False
+        entries = json.loads(manifest.read_text("utf-8"))["artifacts"]
+        dump = next(a for a in entries if a["role"] == "dump")
+        return (dump["file"], dump["bytes"], dump["digest"]) == (
+            path.name,
+            result.size_bytes,
+            result.checksum,
+        )
+
+    def _verify_client_gzip(self, result: BackupResult) -> bool:
+        """A plain client capture: size, re-hash and a full decompression."""
+        path = Path(result.path)
         try:
             if path.stat().st_size != result.size_bytes:
                 return False
-        except OSError:
-            return False
-        try:
             hasher = hashlib.new(result.checksum_algorithm)
-        except ValueError:
-            return False
-        try:
             with open(path, "rb") as fh:
-                while True:
-                    chunk = fh.read(self._backup_chunk_bytes)
-                    if not chunk:
-                        break
+                while chunk := fh.read(self._backup_chunk_bytes):
                     hasher.update(chunk)
-        except OSError:
-            return False
-        if hasher.hexdigest() != result.checksum:
-            return False
-        try:
+            if hasher.hexdigest() != result.checksum:
+                return False
             with gzip.open(path, "rb") as gz:
                 while gz.read(self._backup_chunk_bytes):
                     pass
-        except (OSError, EOFError, zlib.error):
-            # `gzip.BadGzipFile` (a bad magic number or CRC) is an `OSError`
-            # subclass, but a stream truncated mid-member raises a bare
-            # `EOFError` — NOT an `OSError` — from `GzipFile._read_eof`, and
-            # `zlib.error` can surface from the underlying decompressor on
-            # some corrupt inputs. All three mean "not a complete, valid
-            # archive," which is exactly what this check exists to catch.
+        except (OSError, ValueError, EOFError, zlib.error):
             return False
         return True
 
@@ -2292,7 +2244,7 @@ class ComposeHostEffects:
                 continue
             if deadline - time.monotonic() < INTERRUPT_MIN_CLEANUP_SECONDS:
                 break
-            self._run(
+            stopped = self._run(
                 [self._docker_bin, "stop", "-t", str(stop_seconds), container],
                 timeout_seconds=bound(stop_seconds + 5),
             )
@@ -2302,6 +2254,23 @@ class ComposeHostEffects:
             )
             if gone.ok:
                 removed += 1
+            elif stopped.ok:
+                # Compose run --rm may already be removing the stopped container.
+                # Confirm absence by ID, never by parsing a daemon error message.
+                until = min(deadline, time.monotonic() + 2.0)
+                while until - time.monotonic() >= 1:
+                    remaining = self._run(
+                        [self._docker_bin, "ps", "-aq", "--filter", f"id={container}"],
+                        timeout_seconds=1,
+                    )
+                    if not remaining.ok:
+                        break
+                    if not remaining.stdout.strip():
+                        removed += 1
+                        break
+                    if until - time.monotonic() < 1.1:
+                        break
+                    time.sleep(0.1)
         return removed
 
     def candidate_ready(self, role: str) -> bool:

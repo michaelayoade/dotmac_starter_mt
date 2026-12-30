@@ -7,13 +7,16 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.models import Tenant
-from dotmac_payables import models
+from dotmac_kernel.settings_models import DomainSetting
+from dotmac_kernel.testing.stand_ins import stand_in
+from dotmac_payables import models, received, tax_link, visits, withholding
 from dotmac_payables.contracts import (
     AccountingReceiptInput,
     Conflict,
@@ -31,14 +34,18 @@ from dotmac_payables.contracts import (
     SupplierPaymentWithholdingInput,
 )
 from dotmac_payables.service import (
+    _cancel_supplier_payment as cancel_supplier_payment,
+)
+from dotmac_payables.service import (
+    _record_supplier_payment as record_supplier_payment,
+)
+from dotmac_payables.service import (
     approve_invoice,
     approve_supplier_payment,
     build_payment_accounting_consequence,
-    cancel_supplier_payment,
     create_invoice,
     create_supplier_payment,
     record_accounting_receipt,
-    record_supplier_payment,
     submit_invoice,
     supplier_liability_balance,
 )
@@ -55,12 +62,24 @@ CASH = "account:1010"
 WHT = "account:2300"
 
 
+def _register(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tax's register as a payment with tax withheld meets it: nothing kept."""
+    real = tax_link._Tax()
+    register = SimpleNamespace(
+        count_again=stand_in(real.count_again, lambda db, **_: None),
+        take_back=stand_in(real.take_back, lambda db, **_: None),
+    )
+    monkeypatch.setattr(withholding, "supplier_tax", lambda: register)
+
+
 @pytest.fixture
-def db() -> Iterator[Session]:
+def db(monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    _register(monkeypatch)
     engine = create_engine(
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_payables": None}},
     )
+    DomainSetting.__table__.create(engine)  # the company's zone
     Tenant.__table__.create(engine)
     IdempotencyRecord.__table__.create(engine)
     for table_name in models.TABLES:
@@ -717,8 +736,9 @@ def test_other_tenant_cannot_see_or_drive_a_payment(db: Session) -> None:
 
 def test_invoice_without_any_ledger_receipt_cannot_be_paid(db: Session) -> None:
     ob = _obligation(db, receipt=False)
-    with pytest.raises(InvalidTransition, match="liability_not_in_ledger"):
+    with pytest.raises(InvalidTransition) as caught:
         _create(db, _command([(ob, "10")]))
+    assert caught.value.code == "liability_not_in_ledger"
 
 
 def test_historical_receipt_also_satisfies_the_ledger_guard(db: Session) -> None:
@@ -755,21 +775,24 @@ def test_ledger_guard_is_rechecked_at_approval_and_recording(db: Session) -> Non
             models.AccountingReceipt.document_id == ob.invoice_id
         )
     )
-    with pytest.raises(InvalidTransition, match="liability_not_in_ledger"):
+    with pytest.raises(InvalidTransition) as caught:
         _approve(db, payment)
+    assert caught.value.code == "liability_not_in_ledger"
 
 
 def test_fx_rate_mismatch_is_refused(db: Session) -> None:
     ob = _obligation(db, rate="1")
-    with pytest.raises(InvalidAmount, match="fx_difference_unsupported"):
+    with pytest.raises(InvalidAmount) as caught:
         _create(db, _command([(ob, "10")], rate="1.5"))
+    assert caught.value.code == "fx_difference_unsupported"
     foreign = _obligation(db, currency="USD", rate="1500")
-    with pytest.raises(InvalidAmount, match="fx_difference_unsupported"):
+    with pytest.raises(InvalidAmount) as caught:
         _create(
             db,
             _command([(foreign, "10")], currency="USD", rate="1499"),
             key="pay:c:2",
         )
+    assert caught.value.code == "fx_difference_unsupported"
     ok = _create(
         db,
         _command([(foreign, "10")], currency="USD", rate="1500.0000"),
@@ -792,3 +815,30 @@ def test_amounts_beyond_six_decimals_are_refused_not_rounded(db: Session) -> Non
             key="pay:c:2",
         )
     assert _create(db, _command([(ob, "10.000001")]), key="pay:c:3")
+
+
+# -- their invoice in place of our paid sheet (D-1394) -----------------------
+
+
+def _on_bill(db: Session, obligation: models.PaymentObligation) -> uuid.UUID:
+    bill_id = uuid.uuid4()
+    invoice = db.get_one(models.SupplierInvoice, obligation.invoice_id)
+    invoice.procurement_ref = f"supplier_bill:{bill_id}"
+    db.flush()
+    return bill_id
+
+
+@pytest.mark.parametrize("sheet_paid", [True, False], ids=["paid", "not paid"])
+def test_their_bill_is_paid_when_our_sheet_was(db: Session, sheet_paid: bool) -> None:
+    if sheet_paid:
+        _, sheet_owed = _recorded(db)
+    else:
+        sheet_owed = _obligation(db)
+    theirs_owed = _obligation(db)
+    theirs_owed.outstanding_amount = Decimal(0)  # taken off by the sheet's credit
+    sheet, theirs = _on_bill(db, sheet_owed), _on_bill(db, theirs_owed)
+    # without the note that names the sheet, a bill only credited is not paid
+    assert not received._paid(db, TENANT, theirs)
+    visits.note(db, TENANT, theirs).difference_of = sheet
+    db.flush()
+    assert received._paid(db, TENANT, theirs) is sheet_paid

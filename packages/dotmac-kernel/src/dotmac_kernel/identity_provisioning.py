@@ -41,6 +41,12 @@ from dotmac_kernel.models import (
     Tenant,
     UserCredential,
 )
+from dotmac_kernel.permissions import (
+    STAFF_ROLE,
+    STAFF_ROLE_NAME,
+    SUPER_ROLE,
+    SUPER_ROLE_NAME,
+)
 from dotmac_kernel.session_runtime import (
     DatabaseRuntime,
     _identity_provisioning_assembly,
@@ -114,6 +120,8 @@ class BootstrapPolicyV1:
         _text(self.initial_role_slug, 63)
         slugs = tuple(role.slug for role in self.roles)
         _require(len(set(slugs)) == len(slugs) and self.initial_role_slug in slugs)
+        # Named by its own governed command, never by an import.
+        _require(SUPER_ROLE not in slugs)
         _require(type(self.tenant_is_active) is bool)
 
 
@@ -205,6 +213,20 @@ def _normalize(expression: str) -> str:
         .replace("::text", "")
         .lower()
     )
+
+
+# The party type rule as PostgreSQL prints it on a new database, and as it
+# prints the same rule after pg_dump and pg_restore.
+_PARTY_TYPE_CHECKS = frozenset(
+    _normalize(printed)
+    for printed in (
+        "CHECK (((party_type)::pg_catalog.text = ANY ((ARRAY['person'::character "
+        "varying, 'organization'::character varying])::pg_catalog.text[])))",
+        "CHECK (((party_type)::pg_catalog.text = ANY (ARRAY[('person'::character "
+        "varying)::pg_catalog.text, ('organization'::character "
+        "varying)::pg_catalog.text])))",
+    )
+)
 
 
 def _safe_logging(connection: Connection) -> None:
@@ -392,15 +414,7 @@ def _catalog(connection: Connection) -> tuple[object, ...]:
         )
         if table is _PARTY:
             checks = [row[8] for row in constraints if row[0] == "c"]
-            _require(
-                len(checks) == 1
-                and _normalize(checks[0])
-                == _normalize(
-                    "CHECK (((party_type)::pg_catalog.text = ANY ((ARRAY['person'::c"
-                    "haracter varying, "
-                    "'organization'::character varying])::pg_catalog.text[])))"
-                )
-            )
+            _require(len(checks) == 1 and _normalize(checks[0]) in _PARTY_TYPE_CHECKS)
         indexes = connection.execute(
             sa.text(
                 "SELECT i.indisunique,i.indisprimary,i.indisvalid,i.indisready,i.ind"
@@ -1034,20 +1048,22 @@ def bootstrap_tenant(
                     state.party_id, values.first_name, values.last_name
                 )
             )
-            role_ids = {role.slug: uuid4() for role in policy.roles}
+            # The first account is also Super administrator and staff, whatever
+            # roles the product names.
+            names = {role.slug: role.name for role in policy.roles}
+            names.setdefault(STAFF_ROLE, STAFF_ROLE_NAME)
+            names[SUPER_ROLE] = SUPER_ROLE_NAME
+            role_ids = {slug: uuid4() for slug in names}
             roles = identity_storage.provision_missing_roles(
                 db,
                 tenant_id=state.tenant_id,
                 catalog=identity_storage.lock_roles(db, tenant_id=state.tenant_id),
-                configured_names={role.slug: role.name for role in policy.roles},
+                configured_names=names,
                 missing_role_ids=role_ids,
                 created_at=now,
                 updated_at=now,
             )
-            _require(
-                {(role.slug, role.name) for role in roles}
-                == {(role.slug, role.name) for role in policy.roles}
-            )
+            _require({(role.slug, role.name) for role in roles} == set(names.items()))
             _require(
                 all(
                     role.tenant_id == state.tenant_id and role.id == role_ids[role.slug]
@@ -1057,28 +1073,30 @@ def bootstrap_tenant(
             selected = next(
                 role for role in roles if role.slug == policy.initial_role_slug
             )
-            grant_id = uuid4()
-            grant = identity_storage.ensure_grant(
-                db,
-                tenant_id=state.tenant_id,
-                party_id=state.party_id,
-                role_id=selected.id,
-                new_grant_id=grant_id,
-                created_at=now,
-                updated_at=now,
-            )
-            _require(
-                grant
-                == identity_storage.GrantFact(
-                    grant_id, state.tenant_id, state.party_id, selected.id
+            grants = []
+            for slug in sorted({policy.initial_role_slug, STAFF_ROLE, SUPER_ROLE}):
+                role_id = next(role.id for role in roles if role.slug == slug)
+                grant_id = uuid4()
+                grant = identity_storage.ensure_grant(
+                    db,
+                    tenant_id=state.tenant_id,
+                    party_id=state.party_id,
+                    role_id=role_id,
+                    new_grant_id=grant_id,
+                    created_at=now,
+                    updated_at=now,
                 )
-            )
-            _require(
-                identity_storage.lock_grants(
-                    db, tenant_id=state.tenant_id, party_ids=(state.party_id,)
+                _require(
+                    grant
+                    == identity_storage.GrantFact(
+                        grant_id, state.tenant_id, state.party_id, role_id
+                    )
                 )
-                == (grant,)
+                grants.append(grant)
+            held = identity_storage.lock_grants(
+                db, tenant_id=state.tenant_id, party_ids=(state.party_id,)
             )
+            _require(len(held) == len(grants) and set(held) == set(grants))
             _require(
                 identity_storage.credential_member_ids(
                     db, tenant_id=state.tenant_id, party_id=state.party_id

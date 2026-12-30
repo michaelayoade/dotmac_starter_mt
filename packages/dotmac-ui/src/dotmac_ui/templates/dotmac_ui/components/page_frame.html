@@ -1,0 +1,40 @@
+{# page_frame(title, back_href=none, back_label=none, actions=(), badges=(), count=none) with an optional {% call %} body.
+   badges: mappings {label, tone} drawn as status badges beside the heading.
+   count: a ready phrase such as "60 customers" (see ListDefinition.count_label), drawn beside the heading.
+   quiet_title: the heading is kept for readers but not drawn, where the top bar already names the page.
+   actions: mappings {label, href, variant}; variant "primary" or anything else for secondary. #}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% macro page_frame(title, back_href=none, back_label=none, actions=(), badges=(), count=none, more=(), more_label="More", quiet_title=false) -%}
+<div class="dmui-page-frame">
+{%- if back_href %}
+<a class="dmui-page-frame__back" href="{{ back_href }}">{{ back_label or "Back" }}</a>
+{%- endif %}
+<header class="dmui-page-frame__header">
+<h1 class="dmui-page-frame__title{% if quiet_title %} dmui-page-frame__title--quiet{% endif %}">{{ title }}</h1>
+{%- if count %}
+<span class="dmui-page-frame__count">{{ count }}</span>
+{%- endif %}
+{%- if badges %}
+<span class="dmui-page-frame__badges">{% for b in badges %}{{ status_badge(b.label, b.tone) }}{% endfor %}</span>
+{%- endif %}
+{%- if actions or more %}
+<div class="dmui-page-frame__actions">
+{%- for action in actions %}
+{%- if action.variant is defined and action.variant == "primary" %}
+<a class="dmui-button dmui-button--primary" href="{{ action.href }}">{{ action.label }}</a>
+{%- elif action.tone is defined and action.tone in ("negative", "warning") %}
+<a class="dmui-button dmui-action dmui-action--{{ action.tone }}" href="{{ action.href }}">{{ action.label }}</a>
+{%- else %}
+<a class="dmui-button" href="{{ action.href }}">{{ action.label }}</a>
+{%- endif %}
+{%- endfor %}
+{%- if more %}
+<details class="dmui-more"><summary class="dmui-button">{{ more_label }}</summary>
+<div class="dmui-more__menu">{% for action in more %}<a class="dmui-more__item{% if action.tone is defined and action.tone == 'negative' %} dmui-more__item--negative{% endif %}" href="{{ action.href }}">{{ action.label }}</a>{% endfor %}</div></details>
+{%- endif %}
+</div>
+{%- endif %}
+</header>
+<div class="dmui-page-frame__body">{% if caller is defined %}{{ caller() }}{% endif %}</div>
+</div>
+{%- endmacro %}

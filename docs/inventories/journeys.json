@@ -1,0 +1,665 @@
+{
+ "E1": {
+  "title": "Keep the chart of accounts"
+ },
+ "E2": {
+  "title": "Post a manual journal"
+ },
+ "E3": {
+  "title": "Other areas post to the ledger"
+ },
+ "E4": {
+  "title": "Open and close a period"
+ },
+ "E5": {
+  "title": "Load opening balances"
+ },
+ "E6": {
+  "title": "Exchange rates and revaluation"
+ },
+ "E7": {
+  "title": "Read the ledger and trial balance"
+ },
+ "E8": {
+  "title": "Repeat entries on a schedule"
+ },
+ "E9": {
+  "title": "Specialist accounting",
+  "missing": "lease accounting; public-sector funds are left out for now; consolidation of several companies falls away (one company per installation)",
+  "owner": "accounting"
+ },
+ "E10": {
+  "title": "Customers in ERP",
+  "missing": "ordering a plan from the website is shut until it is read (D-1373); customer families have no record, and ERP uses them",
+  "owner": "sales"
+ },
+ "E11": {
+  "title": "Sub billing reaches the books"
+ },
+ "E12": {
+  "title": "Staff raise a customer invoice or credit note"
+ },
+ "E13": {
+  "title": "Quotes, sales orders and customer contracts",
+  "owner": "sales"
+ },
+ "E14": {
+  "title": "Record and allocate a customer receipt"
+ },
+ "E15": {
+  "title": "Statements, ageing and reminders"
+ },
+ "E16": {
+  "title": "Customer pays an ERP invoice online"
+ },
+ "E17": {
+  "title": "Keep a supplier"
+ },
+ "E18": {
+  "title": "From supplier bill to payment"
+ },
+ "E19": {
+  "title": "A contractor's invoice arrives from Sub. Other end of J47"
+ },
+ "E20": {
+  "title": "From request to purchase order"
+ },
+ "E21": {
+  "title": "Receive goods against an order"
+ },
+ "E22": {
+  "title": "Prequalify vendors and keep procurement contracts"
+ },
+ "E23": {
+  "title": "Pay out an expense claim. Other end of J2 (expenses)",
+  "missing": "no transfer to a payee through a provider: packages/dotmac-payments/src/dotmac_payments/payouts.py:30 is money coming in",
+  "owner": "design first, stays off"
+ },
+ "E24": {
+  "title": "Pay suppliers or staff in a batch"
+ },
+ "E25": {
+  "title": "Pay statutory amounts by Remita"
+ },
+ "E26": {
+  "title": "Keep bank accounts and live feeds",
+  "missing": "the provider's own call when lines arrive is not there: lines are read on a timer",
+  "owner": "connector-mono"
+ },
+ "E27": {
+  "title": "Import a statement and match lines",
+  "about": ["bank_statement", "bank_statement_line", "bank_match"]
+ },
+ "E28": {
+  "title": "Reconcile a bank account",
+  "about": ["bank_reconciliation", "bank_statement", "bank_statement_line", "bank_match"]
+ },
+ "E29": {
+  "title": "Provider settlements and fees"
+ },
+ "E30": {
+  "title": "Set up tax"
+ },
+ "E31": {
+  "title": "Charge and track VAT"
+ },
+ "E32": {
+  "title": "Prepare and file a return"
+ },
+ "E33": {
+  "title": "Keep items and warehouses. Price lists and bills of materials: nothing in ERP reads them; the number of records at phase 12 decides about them",
+  "missing": "price lists and bills of materials are not built: nothing in ERP reads them, and the number of records at phase 12 decides whether they are needed",
+  "owner": "inventory"
+ },
+ "E34": {
+  "title": "Move stock"
+ },
+ "E35": {
+  "title": "Request materials. Other end of J2 (materials)"
+ },
+ "E36": {
+  "title": "Sub reads items, stock and serials. Other end of J56"
+ },
+ "E37": {
+  "title": "Count stock"
+ },
+ "E38": {
+  "title": "Value stock and report"
+ },
+ "E39": {
+  "title": "Register an asset"
+ },
+ "E40": {
+  "title": "Run depreciation"
+ },
+ "E41": {
+  "title": "Revalue, impair or dispose"
+ },
+ "E42": {
+  "title": "Give an asset to someone and get it back. Same fact as J51 and J55"
+ },
+ "E43": {
+  "title": "Count assets and tie to the ledger"
+ },
+ "E44": {
+  "title": "Run the vehicle fleet"
+ },
+ "E45": {
+  "title": "Hire someone",
+  "missing": "the applicant's own page is on build/recruitment-6, not joined",
+  "owner": "recruitment"
+ },
+ "E46": {
+  "title": "Onboard a new starter"
+ },
+ "E47": {
+  "title": "Keep the employee record"
+ },
+ "E48": {
+  "title": "Staff change their own details; HR approves",
+  "missing": "a change a person asks for takes no evidence, and HR agrees or refuses one at a time: neither is built",
+  "owner": "people"
+ },
+ "E49": {
+  "title": "Change status or let someone go",
+  "missing": "mailbox closed on leaving: access administration (the sign-in closes by itself on the last day)",
+  "owner": "roles/wiring"
+ },
+ "E50": {
+  "title": "Staff access follows HR. Other end of J69"
+ },
+ "E51": {
+  "title": "Handle a discipline case"
+ },
+ "E52": {
+  "title": "Manage performance",
+  "missing": "an appraisal takes no appeal, a grievance can't be raised or decided, and no goal or scorecard is of a department",
+  "owner": "performance, people"
+ },
+ "E53": {
+  "title": "Train staff",
+  "stop": [
+   "D-1383"
+  ]
+ },
+ "E54": {
+  "title": "Publish the handbook and policies"
+ },
+ "E55": {
+  "title": "Company calendar and celebrations"
+ },
+ "E56": {
+  "title": "Set up pay"
+ },
+ "E57": {
+  "title": "Run payroll"
+ },
+ "E58": {
+  "title": "Pay salaries and remit deductions"
+ },
+ "E59": {
+  "title": "Staff loans"
+ },
+ "E60": {
+  "title": "Payroll reports"
+ },
+ "E61": {
+  "title": "Start and end the working day. Other end of J53",
+  "about": ["attendance_day", "attendance_correction", "workforce_shift", "rota_shift"]
+ },
+ "E62": {
+  "title": "Review attendance"
+ },
+ "E63": {
+  "title": "Plan shifts and rosters. Shares facts with J52"
+ },
+ "E64": {
+  "title": "Ask for and approve leave"
+ },
+ "E65": {
+  "title": "Claim an expense. Other end of J2 (expenses)"
+ },
+ "E66": {
+  "title": "Approve and book an expense"
+ },
+ "E67": {
+  "title": "Cash advances and company cards"
+ },
+ "E68": {
+  "title": "Run an internal project"
+ },
+ "E69": {
+  "title": "Sub's work arrives in ERP. Other end of J77, J45 and J1"
+ },
+ "E70": {
+  "title": "Time and cost on projects"
+ },
+ "E71": {
+  "title": "Produce financial statements"
+ },
+ "E72": {
+  "title": "Budget against actual",
+  "missing": "public-sector appropriations: accounting (finance-gaps)",
+  "owner": "part for public bodies left out for now"
+ },
+ "E73": {
+  "title": "Dashboards and AI insights",
+  "missing": "AI insights and the weekly written report are stage 5",
+  "owner": "analytics"
+ },
+ "E74": {
+  "title": "Give Sub its regulator figures. Other end of J64"
+ },
+ "E75": {
+  "title": "One approvals list"
+ },
+ "E76": {
+  "title": "Store and open files"
+ },
+ "E77": {
+  "title": "Tell staff"
+ },
+ "E78": {
+  "title": "Change a setting"
+ },
+ "E79": {
+  "title": "Users, roles and sign-in (no software licence page)",
+  "about": ["sign_in_profile", "job_role", "portal_role", "employee"]
+ },
+ "E80": {
+  "title": "See who changed what",
+  "missing": "no programme can read the history: there is no audit API",
+  "owner": "kernel",
+  "stop": [
+   "D-1468"
+  ]
+ },
+ "E81": {
+  "title": "Import data",
+  "stop": [
+   "D-1388"
+  ]
+ },
+ "E82": {
+  "title": "Export data"
+ },
+ "E83": {
+  "title": "Automation and custom fields",
+  "missing": "rules are switched one at a time or all at once, never for one kind of record, and no page lists the bulk jobs that ran",
+  "owner": "automations, lists"
+ },
+ "E84": {
+  "title": "Send events to other systems"
+ },
+ "E85": {
+  "title": "Platform and data health"
+ },
+ "E86": {
+  "title": "Help centre"
+ },
+ "J1": {
+  "title": "Problem tickets"
+ },
+ "J2": {
+  "title": "Repair and any technician visit",
+  "missing": "a visit does not start by itself when the technician arrives",
+  "owner": "work orders and services"
+ },
+ "J3": {
+  "title": "An outage"
+ },
+ "J4": {
+  "title": "Inbox conversation",
+  "missing": "the warning is walked; no walk tells the company's working hours from clock hours (dotmac_inbox/silence.py)",
+  "owner": "inbox"
+ },
+ "J5": {
+  "title": "Campaigns"
+ },
+ "J6": {
+  "title": "Leads"
+ },
+ "J7": {
+  "title": "Sales"
+ },
+ "J8": {
+  "title": "Change my service (upgrade, downgrade, move, pause, cancel)",
+  "missing": "customer asks for a plan change in the portal: service-changes (no owner named)",
+  "owner": "portal requests"
+ },
+ "J9": {
+  "title": "Referrals",
+  "owner": "billing"
+ },
+ "J10": {
+  "title": "Reseller's customers"
+ },
+ "J11": {
+  "title": "Announcements",
+  "missing": "a notice to one department, taken down, and told: learning (no owner named)",
+  "owner": "inbox"
+ },
+ "J12": {
+  "title": "AI front desk"
+ },
+ "J13": {
+  "title": "Sign-in help and portal access"
+ },
+ "J14": {
+  "title": "Add a customer",
+  "missing": "login and service record made by hand; first agreed day not kept: services (no owner named), work-orders (visits)",
+  "owner": "work orders and services"
+ },
+ "J15": {
+  "title": "Find and open a customer"
+ },
+ "J16": {
+  "title": "Check a customer's identity"
+ },
+ "J17": {
+  "title": "Correct a customer's place"
+ },
+ "J18": {
+  "title": "Change customers one at a time or in bulk"
+ },
+ "J19": {
+  "title": "Run the product catalogue",
+  "missing": "plan regions and families on one page; a new price for new and old customers; fair-use rules (after the push)",
+  "owner": "portal requests"
+ },
+ "J20": {
+  "title": "Add a service to a customer",
+  "stop": [
+   "D-1373"
+  ]
+ },
+ "J21": {
+  "title": "Buy an add-on or data bundle",
+  "owner": "portal requests"
+ },
+ "J22": {
+  "title": "A plan ends and renews"
+ },
+ "J23": {
+  "title": "Usage, quotas and fair use"
+ },
+ "J24": {
+  "title": "Connect a new service",
+  "owner": "work orders and services"
+ },
+ "J25": {
+  "title": "Put an ONT into service",
+  "missing": "settings written to an OLT and read back: not built, no recording of a real OLT's answers (WRITERS is empty); changing and removing there not built"
+ },
+ "J26": {
+  "title": "Manage a customer's device remotely",
+  "missing": "no road from the customer's app to their device (the portal has it)",
+  "owner": "network"
+ },
+ "J27": {
+  "title": "Look after IP addresses",
+  "missing": "ipam/repair.py:200, the consistency check and repair have no page, action or job",
+  "owner": "network"
+ },
+ "J28": {
+  "title": "Look after NAS, routers, RADIUS servers and VPN",
+  "missing": "RADIUS profiles and WireGuard peers: none found beyond the connector: network (network-alone)",
+  "owner": "network"
+ },
+ "J29": {
+  "title": "Watch the network"
+ },
+ "J30": {
+  "title": "Map the network",
+  "missing": "free, reserved and used fibre ends with history; from a customer back to the fibre: fibre plant (network-alone)",
+  "owner": "network"
+ },
+ "J31": {
+  "title": "Check my connection"
+ },
+ "J32": {
+  "title": "Change many services at once"
+ },
+ "J33": {
+  "title": "Bill run"
+ },
+ "J34": {
+  "title": "Pay an invoice online",
+  "missing": "customer pays from their own portal (only a link today): billing (invoice-by-hand)",
+  "owner": "portal-pay"
+ },
+ "J35": {
+  "title": "Top up and pay as you go"
+ },
+ "J36": {
+  "title": "Bank transfer proof",
+  "missing": "the customer cannot upload a slip: packages/dotmac-payments/src/dotmac_payments/desk.py:415 is shown to staff only",
+  "owner": "portal-pay"
+ },
+ "J37": {
+  "title": "Overdue and reminders (postpaid)"
+ },
+ "J38": {
+  "title": "Cut off and restore",
+  "stop": [
+   "D-537",
+   "D-563",
+   "D-564",
+   "D-567",
+   "D-568"
+  ],
+  "missing": "stopping for non-payment isn't offered yet (STOPS_READY); walled garden: network access (network-alone)",
+  "owner": "network"
+ },
+ "J39": {
+  "title": "Payment arrangement"
+ },
+ "J40": {
+  "title": "Credits, refunds and write-offs"
+ },
+ "J41": {
+  "title": "Autopay and saved cards"
+ },
+ "J42": {
+  "title": "Reseller pays for many customers",
+  "missing": "one payer account for many customers: not found: billing (invoice-by-hand)",
+  "owner": "billing"
+ },
+ "J43": {
+  "title": "See my bills"
+ },
+ "J44": {
+  "title": "Billing books and tax"
+ },
+ "J45": {
+  "title": "Installation project",
+  "owner": "portal requests"
+ },
+ "J46": {
+  "title": "Build out a new area"
+ },
+ "J47": {
+  "title": "A contractor delivers a project"
+ },
+ "J48": {
+  "title": "The customer follows the installation"
+ },
+ "J49": {
+  "title": "Installation day",
+  "owner": "network"
+ },
+ "J50": {
+  "title": "Site survey and fibre check"
+ },
+ "J51": {
+  "title": "Equipment goes out and comes back"
+ },
+ "J52": {
+  "title": "Plan and watch the day",
+  "missing": "route and travel between visits, movement playback, ratings: workforce (visits)",
+  "owner": "work orders and services"
+ },
+ "J53": {
+  "title": "Start and end the working day",
+  "about": ["attendance_day", "attendance_correction"]
+ },
+ "J54": {
+  "title": "Technician app sign-in"
+ },
+ "J55": {
+  "title": "Track customer equipment"
+ },
+ "J56": {
+  "title": "Materials and stock from ERP"
+ },
+ "J57": {
+  "title": "Send a notice. Replies, seen and clicks: J58 (later)"
+ },
+ "J58": {
+  "title": "Customer notices and preferences",
+  "missing": "push token: notices (notices)",
+  "owner": "inbox"
+ },
+ "J59": {
+  "title": "Staff alerts and notices",
+  "missing": "alert policies with steps: notices (notices)",
+  "owner": "inbox"
+ },
+ "J60": {
+  "title": "Track email delivery"
+ },
+ "J61": {
+  "title": "Publish legal documents",
+  "missing": "customers/legal.py:88, publish is the only step: no unpublish, no file upload or download",
+  "owner": "composed actions"
+ },
+ "J62": {
+  "title": "Store and open files",
+  "missing": "upload, retention, recycle bin"
+ },
+ "J63": {
+  "title": "Make and send documents"
+ },
+ "J64": {
+  "title": "File with the regulator (NCC)",
+  "missing": "the reminder and a file made by itself are not walked",
+  "owner": "reports"
+ },
+ "J65": {
+  "title": "Business reports",
+  "missing": "no network or bandwidth figures in the ready reports; AI insights: stage 5",
+  "owner": "reports"
+ },
+ "J66": {
+  "title": "Dashboards and figures"
+ },
+ "J67": {
+  "title": "Export data"
+ },
+ "J68": {
+  "title": "Staff join, change and leave",
+  "about": ["employee", "staff_change", "staff_offer", "job_offer"],
+  "missing": "account and role given and removed by themselves: access administration (administration)",
+  "owner": "roles/wiring"
+ },
+ "J69": {
+  "title": "Staff access fed from ERP"
+ },
+ "J70": {
+  "title": "Staff sign-in, second factor and profile",
+  "about": ["sign_in_profile"]
+ },
+ "J71": {
+  "title": "Change a setting"
+ },
+ "J72": {
+  "title": "Keys for outside callers"
+ },
+ "J73": {
+  "title": "Shape records and lists",
+  "missing": "connection types (not found): services (no owner named)",
+  "owner": "general journeys"
+ },
+ "J74": {
+  "title": "Brand the apps",
+  "missing": "editing screen for logo, colours, login images, manifest: brand profiles (administration)",
+  "owner": "roles/wiring"
+ },
+ "J75": {
+  "title": "My work today"
+ },
+ "J76": {
+  "title": "Automation rules",
+  "missing": "workflow-runtime/automation_web.py:572, a run cannot be retried by hand; scripts do not exist",
+  "owner": "general journeys"
+ },
+ "J77": {
+  "title": "Keep ERP in step on operations"
+ },
+ "J78": {
+  "title": "Connect a channel or connector"
+ },
+ "J79": {
+  "title": "Send data out",
+  "missing": "scheduled sync jobs and targets: integration (integrator)",
+  "owner": "connector"
+ },
+ "J80": {
+  "title": "Take data in"
+ },
+ "J81": {
+  "title": "See who changed what",
+  "missing": "settings-admin/history.py:596, the change history cannot be exported",
+  "owner": "general journeys"
+ },
+ "J82": {
+  "title": "Events and drift checks",
+  "missing": "comparing apps for drift: integration (integrator)",
+  "owner": "connector"
+ },
+ "J83": {
+  "title": "Import data",
+  "missing": "imports/kinds.py:255, no owner offers undo of an applied import",
+  "owner": "general journeys"
+ },
+ "J84": {
+  "title": "Platform health",
+  "missing": "alarm and the mark on a line"
+ },
+ "P1": {
+  "title": "Lead from a form (or lead form, chat, phone, referral) to money received",
+  "owner": "marketing, af57, sales, inbox, billing"
+ },
+ "P2": {
+  "title": "Campaign from audience to result",
+  "owner": "marketing, campaigns, messaging"
+ },
+ "P3": {
+  "title": "Posts: calendar, approval, publishing",
+  "owner": "publishing, content"
+ },
+ "P4": {
+  "title": "Advert and post figures, spend",
+  "owner": "media observations, af57"
+ },
+ "P5": {
+  "title": "Website visits and news sign-up",
+  "owner": "marketing"
+ },
+ "P6": {
+  "title": "Offline outreach",
+  "owner": "services, af57"
+ },
+ "P7": {
+  "title": "Keeping a customer who may leave",
+  "owner": "sales, retention owner not named yet"
+ },
+ "P8": {
+  "title": "Surveys",
+  "owner": "surveys"
+ },
+ "P9": {
+  "title": "Birthday and service anniversary messages",
+  "owner": "campaigns, HR"
+ }
+}

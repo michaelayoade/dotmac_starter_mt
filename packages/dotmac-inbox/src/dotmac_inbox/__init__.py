@@ -5,6 +5,7 @@ per-operator read cursors. Products retain contact resolution, routing,
 assignment, delivery, attachments, and every transport/provider decision.
 """
 
+from dotmac_inbox import restored as _restored  # noqa: F401
 from dotmac_inbox.channels import (
     AddressForm,
     ChannelSpec,
@@ -18,6 +19,7 @@ from dotmac_inbox.channels import (
     registered_channels,
     reset_channel_registry_for_tests,
 )
+from dotmac_inbox.facts import bind_team_of, bind_who, handed_on
 from dotmac_inbox.history import (
     ImportConversation,
     ImportMessage,
@@ -49,11 +51,11 @@ from dotmac_inbox.models import (
     SCHEMA,
     TENANT_MODELS,
     TENANT_TABLES,
-    Conversation,
     ConversationReadState,
     Message,
     MessageTransportRef,
 )
+from dotmac_inbox.queries import conversations_seen, last_said
 from dotmac_inbox.read import (
     ConversationFilter,
     ConversationPage,
@@ -68,6 +70,8 @@ from dotmac_inbox.read_service import (
     list_messages,
     list_recent_messages,
 )
+from dotmac_inbox.replies import said_already, send_reply, why_not
+from dotmac_inbox.screens.ports import install_assignment_port
 from dotmac_inbox.service import (
     ConversationConflict,
     ConversationNotFound,
@@ -76,12 +80,14 @@ from dotmac_inbox.service import (
     bind_message_transport_ref,
     create_conversation,
     find_message_by_transport_ref,
+    locked_conversation,
     mark_conversation_read,
     record_message,
     transition_conversation_status,
 )
 from dotmac_inbox.threading import DedupKey, InboundIdentity, dedup_key, thread_key
 from dotmac_inbox.transport import TransportMessageIdentity
+from dotmac_inbox.webchat.ports import install_queue_place, install_team_names
 
 __version__ = "0.1.0a3"
 
@@ -93,7 +99,6 @@ __all__ = [
     "UNTIL_REPLY",
     "AddressForm",
     "ChannelSpec",
-    "Conversation",
     "ConversationConflict",
     "ConversationFilter",
     "ConversationNotFound",
@@ -141,6 +146,7 @@ __all__ = [
     "list_recent_messages",
     "mark_conversation_read",
     "module",
+    "locked_conversation",
     "record_message",
     "register_channels",
     "register_reasons",
@@ -153,4 +159,15 @@ __all__ = [
     "validate_reason",
     "validate_transition",
     "versions_dir",
+    "bind_team_of",
+    "bind_who",
+    "conversations_seen",
+    "handed_on",
+    "install_assignment_port",
+    "install_queue_place",
+    "install_team_names",
+    "last_said",
+    "said_already",
+    "send_reply",
+    "why_not",
 ]

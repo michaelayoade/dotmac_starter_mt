@@ -90,3 +90,33 @@ owners already authorized — a ticket was answered, a conversation was assigned
 an agent went offline. A permission here would put a second authorization check
 in front of a decision already made, which is how a legitimate state change
 ends up silently not recorded.
+
+## One clock per subject (`ro_0002`)
+
+A subject has one resolution clock (and, if the policy promises it, a first
+response clock beside it). Everything a product varies is data:
+
+- **Policy settings**: the order the target is searched in (`typed`,
+  `subcategory`, `category`, `team`, `priority`, `default`), a default warning,
+  whether to keep measuring when no target applies (the clock then ends as
+  `ENDED` with only its running time), whether a change of facts re-targets, and
+  whether the first response is promised.
+- **Stop codes**: `status` or `status:reason`, each saying whether it stops the
+  clock. The longer code is looked up first. `apply_stop` is the only call a
+  state change needs.
+- **Targets**: matched by kind, list and reference; a row can say "no target"
+  and that ends the search. A row is retired, never edited; a clock keeps a copy
+  of what it was promised.
+- **Rounds**: a reopened subject gets a new round with the full target; earlier
+  results stay.
+- **Late is a fact, not a state**: `breached_at` on a live clock. It is told
+  once per due-time revision, and once late a later wait no longer moves the due
+  time. `next_check_at` empties once nothing is left to tell, so a bounded run
+  never re-reads late clocks.
+
+Commands take the instant they act at; none reads a clock. They flush and never
+commit or roll back, lock the clock row they change, and answer the same when
+repeated. Reports read `clock_for`, `clock_history`, `late_clocks`, `results`
+and `running_seconds`; the module starts nothing for a report.
+
+A time a person types through `change_due` with a `policy_code` always counts, even if the policy's order has no `typed` step; automatic starts follow the order, which stays data.

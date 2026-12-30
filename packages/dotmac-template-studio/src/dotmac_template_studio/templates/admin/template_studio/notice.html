@@ -1,0 +1,52 @@
+{# One notice type's rule and its recent messages. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, select_field, checkbox_field, form_actions %}
+
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+
+{% block admin_content %}
+{% call page_frame(notice.label, back_href=surface_url('notices'), back_label="Notices") %}
+{% if error %}<p class="dmui-notice" role="alert">{{ error }}</p>{% endif %}
+{% if saved %}<p class="dmui-notice" role="status">{{ saved }}</p>{% endif %}
+<form class="dmui-form" method="post" action="{{ surface_url('save_notice', code=notice.code) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ checkbox_field("enabled", "Send this notice", checked=rule.enabled) }}
+  {% for channel in channels %}
+  {{ checkbox_field("channel__" ~ channel.code, channel.label, checked=channel.on) }}
+  {% set options = [] %}
+  {% for slug in channel.options %}{% set _ = options.append((slug, slug)) %}{% endfor %}
+  {{ select_field("template__" ~ channel.code, channel.label ~ " template", options, value=channel.slug) }}
+  {% endfor %}
+  {% for audience in notice.audiences %}
+  {{ checkbox_field("audience__" ~ audience, "Send to " ~ audience, checked=audience in rule.audiences) }}
+  {% endfor %}
+  {% if notice.contact_mark %}
+  {{ checkbox_field("audience__contacts", "Send to marked contacts", checked="contacts" in rule.audiences) }}
+  {% endif %}
+  {% for role in roles %}
+  {{ checkbox_field("role__" ~ role, "Send to role " ~ role, checked=role in rule.roles) }}
+  {% endfor %}
+  {% for value, label in groups %}
+  {{ checkbox_field("group__" ~ value, "Send to " ~ label, checked=value in rule.groups) }}
+  {% endfor %}
+  {{ text_field("quiet_start", "Quiet from", value=rule.quiet_start or '', placeholder="22:00") }}
+  {{ text_field("quiet_end", "Quiet until", value=rule.quiet_end or '', placeholder="07:00") }}
+  {{ text_field("stale_after_hours", "Not sent after (hours)", value=rule.stale_after_hours if rule.stale_after_hours is not none else '', placeholder=notice.stale_after_hours) }}
+  {{ checkbox_field("may_opt_out", "People may switch this off", checked=rule.may_opt_out) }}
+  {{ form_actions("Save", cancel_href=surface_url('notices')) }}
+</form>
+
+{% call record_panel("Recent messages") %}
+{% call(message) data_table([{"key": "when", "label": "Raised"}, {"key": "channel", "label": "Channel"}, {"key": "status", "label": "Status"}, {"key": "delivery", "label": "Delivery"}, {"key": "receipt", "label": "Receipt"}], messages, label="Recent messages", empty_title="No messages yet") %}
+{% call data_cell("nowrap") %}{{ message.created_at | local_datetime }}{% endcall %}
+{% call data_cell() %}{{ message.channel }}{% endcall %}
+{% call data_cell() %}{% set shown = status_of("template_studio.notice_message", message.status) %}{{ status_badge(shown.label, shown.tone) }}{% if message.reason %} ({{ message.reason }}){% endif %}{% endcall %}
+{% call data_cell() %}{{ message.delivery or "" }}{% endcall %}
+{% call data_cell() %}{{ message.receipt or "" }}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

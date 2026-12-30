@@ -1,0 +1,20 @@
+{# brand_mark(brand, place="shell", min_height=16) draws the product's identity in the menu bar and on the sign-in card.
+   brand: mappings or objects {name, logo_url, logo_dark_url}; the host reads them from its one brand identity.
+   place: "shell" (32px high, at most 160px wide) or "signin" (56px, at most 240px); the picture keeps its ratio.
+   min_height: when the drawn picture would be shorter than this many pixels (a very wide or tiny logo) the name is shown
+   beside it (workspace-menu.js measures it); without script the picture is drawn at its capped size.
+   With a logo it is the image (named by the product name); in dark mode the dark logo is used when there is one.
+   Without a logo it is the name as text. Nothing is typed here. #}
+{% macro brand_mark(brand, place="shell", min_height=16) -%}
+<span class="dmui-brand-mark dmui-brand-mark--{{ place if place in ("shell", "signin") else "shell" }}" data-brand-mark data-min-height="{{ min_height }}">
+{%- if brand.logo_url is defined and brand.logo_url %}
+<img class="dmui-brand-mark__logo dmui-brand-mark__logo--light" src="{{ brand.logo_url }}" alt="{{ brand.name }}" data-brand-logo>
+{%- if brand.logo_dark_url is defined and brand.logo_dark_url %}
+<img class="dmui-brand-mark__logo dmui-brand-mark__logo--dark" src="{{ brand.logo_dark_url }}" alt="{{ brand.name }}" data-brand-logo>
+{%- endif %}
+<span class="dmui-brand-mark__name" data-brand-name hidden>{{ brand.name }}</span>
+{%- else %}
+<span class="dmui-brand-mark__name">{{ brand.name }}</span>
+{%- endif %}
+</span>
+{%- endmacro %}

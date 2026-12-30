@@ -3,7 +3,7 @@
 `Party` (`party_type` person|organization) is the identity source of truth
 (Task 6); this feature owns its own API shape (Task 7) — `create_person_party`
 and `create_organization_party` create a `Party` + its subtype row
-(`PartyPerson`/`PartyOrganization`) atomically via a single flush each
+(`PartyPerson`/`PartyOrganization`) atomically in the request's transaction
 (`get_db` owns the commit — see `dotmac_kernel.db.get_db`), `list_parties` filters
 by `party_type` and paginates, and `Parties` (a `CRUDManager[Party]`) handles
 plain get/delete. All `select()`/session-mutation calls for the party domain
@@ -14,7 +14,7 @@ calls these functions, and shapes the response.
 `display_name` dual-writer SOT gap: both the create and update paths now
 recompute `display_name` via the shared `dotmac_kernel.identity` helpers
 (`normalize_email`/`person_display_name`), so this module — together with
-`app.features.auth.service.register` — is the single write-owner of the
+`dotmac_staff_workspace.signin.accounts.register` — is the single write-owner of the
 projection. `party_type` is immutable on update (enforced by raising
 `NotFoundError` on a type mismatch, same convention `delete_party` already
 uses via `Parties.get`).
@@ -23,22 +23,39 @@ uses via `Parties.get`).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
+from dotmac_kernel import account_notices
+from dotmac_kernel.audit import write_audit_event
+from dotmac_kernel.contributions import ContributionError
 from dotmac_kernel.crud import CRUDManager
+from dotmac_kernel.deps import authorize_party
 from dotmac_kernel.exceptions import BadRequestError, ConflictError, NotFoundError
 from dotmac_kernel.idempotency import execute_once, fingerprint_of
 from dotmac_kernel.identity import normalize_email, person_display_name
+from dotmac_kernel.identity_admin import NewPersonValues, create_person
 from dotmac_kernel.models import (
+    ExternalIdentityBinding,
+    OneTimeLink,
     Party,
-    PartyOrganization,
-    PartyPerson,
+    PartyRoleGrant,
     PartyType,
     Tenant,
+    UserCredential,
 )
 from dotmac_kernel.query import apply_pagination, escape_like
+from dotmac_kernel.role_rights import (
+    RoleRightsRefusal,
+    keeping_an_administrator,
+    require_may_act_on_super,
+)
 from dotmac_kernel.transactions import conflict_savepoint
-from sqlalchemy import Select, func, or_, select
+from dotmac_party.directory import insert_company
+from dotmac_party.openers import notify_renamed
+from dotmac_staff_workspace.access import own_code as own_code_check
+from dotmac_staff_workspace.access.people import require_may_act_on
+from sqlalchemy import Select, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
@@ -120,37 +137,32 @@ def _create_person_party(
     db: Session, tenant: Tenant, payload: PersonPartyCreate
 ) -> Party:
     email = normalize_email(payload.email)
-    party = Party(
+    now = datetime.now(UTC)
+    values = NewPersonValues(
+        id=uuid4(),
         tenant_id=tenant.id,  # never from payload — always from request state
-        party_type=PartyType.person,
+        email=email,
         # `dotmac_kernel.identity.person_display_name` is the single-owner
         # projection recompute — `update_person_party` below calls the same
-        # helper, and so does `app.features.auth.service.register` (Task 5
+        # helper, and so does `dotmac_staff_workspace.signin.accounts.register` (Task 5
         # closes the display_name dual-writer gap; see docs/ARCHITECTURE.md).
         display_name=person_display_name(payload.first_name, payload.last_name),
-        email=email,
+        first_name=payload.first_name,
+        last_name=payload.last_name,
+        is_active=True,
+        custom_fields={},
+        created_at=now,
+        updated_at=now,
     )
-    # Assigning via the relationship (rather than setting party_id by hand)
-    # lets SQLAlchemy's cascade add both rows and resolve the FK in a single
-    # flush, keeping the in-memory object graph populated for the caller
-    # without a second round trip.
-    party.person_profile = PartyPerson(
-        first_name=payload.first_name, last_name=payload.last_name
-    )
-    # `db.add` happens INSIDE the savepoint, not before it: `Session.
-    # begin_nested()` auto-flushes any already-pending changes as part of
-    # establishing the SAVEPOINT (`_take_snapshot`) — adding `party` before
-    # entering `conflict_savepoint` would let that pre-flush emit the
-    # conflicting INSERT with no savepoint yet in place to protect the
-    # outer transaction's `SET LOCAL` if it fails. See
+    # The insert is inside the savepoint, so a taken e-mail is refused there
+    # and the outer transaction's `SET LOCAL` stands. See
     # `.superpowers/sdd/task-2-report.md`'s harness-interplay notes.
     try:
         with conflict_savepoint(db):
-            db.add(party)
-            db.flush()
+            create_person(db, values=values)
     except IntegrityError as exc:
         raise ConflictError("Email already registered") from exc
-    return party
+    return _created_party(db, {"party_id": str(values.id)})
 
 
 def create_organization_party(
@@ -182,35 +194,38 @@ def _create_organization_party(
     db: Session, tenant: Tenant, payload: OrganizationPartyCreate
 ) -> Party:
     email = normalize_email(payload.email) if payload.email else None
-    party = Party(
-        tenant_id=tenant.id,  # never from payload — always from request state
-        party_type=PartyType.organization,
-        # Organizations have no derivation helper to share (unlike persons)
-        # — `legal_name` IS the display name already; `update_organization_
-        # party` below reassigns the same way on every write.
-        display_name=payload.legal_name,
-        email=email,
-    )
-    party.organization_profile = PartyOrganization(legal_name=payload.legal_name)
-    # See create_person_party's comment: `db.add` must happen INSIDE the
-    # savepoint, not before it.
+    party_id = uuid4()
+    # Inside the savepoint, as for a person above.
     try:
         with conflict_savepoint(db):
-            db.add(party)
-            db.flush()
+            insert_company(
+                db,
+                tenant_id=tenant.id,  # never from payload — from request state
+                party_id=party_id,
+                # Organizations have no derivation helper to share (unlike
+                # persons) — `legal_name` IS the display name already.
+                name=payload.legal_name,
+                registered_name=payload.legal_name,
+                email=email,
+            )
     except IntegrityError as exc:
         raise ConflictError("Email already registered") from exc
-    return party
+    return _created_party(db, {"party_id": str(party_id)})
 
 
 def update_person_party(
-    db: Session, party_id: UUID, payload: PersonPartyUpdate
+    db: Session,
+    party_id: UUID,
+    payload: PersonPartyUpdate,
+    *,
+    actor_party_id: UUID | None = None,
+    own_code: str = "",
 ) -> Party:
     """Update subtype fields + email on a `party_type == person` `Party`,
     recomputing `display_name` from the (possibly just-updated) subtype
     fields via the shared `dotmac_kernel.identity.person_display_name` helper —
     this function is now the single write-owner of the projection for the
-    parties-service side (`app.features.auth.service.register` is the other
+    parties-service side (`dotmac_staff_workspace.signin.accounts.register` is the other
     writer, for the initial create-at-signup case only; see
     docs/ARCHITECTURE.md's "Known dual-writer: Parties" section).
 
@@ -228,6 +243,9 @@ def update_person_party(
         if key in updates and updates[key] is None:
             raise BadRequestError(f"{key} cannot be null")
 
+    # Asked before anything is changed: a refusal saves nothing.
+    signs_in = _asked_for_address(db, party, updates, actor_party_id, own_code)
+
     # The whole mutation section runs INSIDE the savepoint, not just the
     # final flush: `Session.begin_nested()` auto-flushes any already-dirty
     # objects as part of establishing the SAVEPOINT (`_take_snapshot`), so
@@ -243,20 +261,163 @@ def update_person_party(
             if "last_name" in updates:
                 profile.last_name = updates["last_name"]
             if "email" in updates:
-                raw_email = updates["email"]
-                party.email = normalize_email(raw_email) if raw_email else None
+                email = _new_address(updates)
+                before = party.email
+                party.email = email
+                if email != before:
+                    _address_moved(db, party, before)
+                    if signs_in:
+                        _record_address_changed(db, party, actor_party_id)
 
             party.display_name = person_display_name(
                 profile.first_name, profile.last_name
             )
             db.flush()
+            _renamed(db, party)
     except IntegrityError as exc:
         raise ConflictError("Email already registered") from exc
     return party
 
 
+def _renamed(db: Session, party: Party) -> None:
+    """Whoever shows a copy of the name follows it, where Party is composed."""
+    try:
+        notify_renamed(db, party.tenant_id, party.id)
+    except ContributionError:
+        return
+
+
+def _new_address(updates: Mapping[str, object]) -> str | None:
+    raw = updates["email"]
+    return normalize_email(str(raw)) if raw else None
+
+
+def _asked_for_address(
+    db: Session,
+    party: Party,
+    updates: Mapping[str, object],
+    actor_party_id: UUID | None,
+    own_code: str,
+) -> bool:
+    """Whether this save moves a sign-in address; refused when it may not."""
+    if "email" not in updates or _new_address(updates) == party.email:
+        return False
+    return _require_may_change_address(db, party, actor_party_id, own_code)
+
+
+def _record_address_changed(
+    db: Session, party: Party, actor_party_id: UUID | None
+) -> None:
+    """In the history, without either address."""
+    write_audit_event(
+        db,
+        tenant_id=party.tenant_id,
+        actor_type="user",
+        actor_id=str(actor_party_id),
+        actor_party_id=actor_party_id,
+        action="access_admin.user.address_changed",
+        entity_type="party",
+        entity_id=str(party.id),
+    )
+
+
+def _end_links(db: Session, party: Party) -> None:
+    """A link waiting in the old mailbox stops working."""
+    db.execute(
+        update(OneTimeLink)
+        .where(
+            OneTimeLink.tenant_id == party.tenant_id,
+            OneTimeLink.party_id == party.id,
+            OneTimeLink.used_at.is_(None),
+            OneTimeLink.superseded_at.is_(None),
+        )
+        .values(superseded_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _address_moved(db: Session, party: Party, before: str | None) -> None:
+    """Unused links end; the old address is kept (no sign-in code to the new one
+    for a while) and told."""
+    _end_links(db, party)
+    if not before:
+        return
+    account_notices.address_gone(
+        db,
+        tenant_id=party.tenant_id,
+        party_id=party.id,
+        channel="email",
+        old=before,
+        signs_in=True,
+    )
+    db.flush()
+    account_notices.tell(db, party.tenant_id, party.id, "address")
+
+
+def _require_may_change_address(
+    db: Session, party: Party, actor_party_id: UUID | None, own_code: str
+) -> bool:
+    """A new address takes over the sign-in's links: with somebody who signs in,
+    or holds a role, it is an act on their account and asks the accounts right.
+    One's own address goes the confirmed road on the account page."""
+    signs_in = (
+        db.scalar(
+            select(UserCredential.id)
+            .where(
+                UserCredential.tenant_id == party.tenant_id,
+                UserCredential.party_id == party.id,
+            )
+            .limit(1)
+        )
+        or db.scalar(
+            select(PartyRoleGrant.id)
+            .where(
+                PartyRoleGrant.tenant_id == party.tenant_id,
+                PartyRoleGrant.party_id == party.id,
+            )
+            .limit(1)
+        )
+        or db.scalar(
+            # by an outside provider only: no password and perhaps no role
+            select(ExternalIdentityBinding.id)
+            .where(
+                ExternalIdentityBinding.tenant_id == party.tenant_id,
+                ExternalIdentityBinding.party_id == party.id,
+            )
+            .limit(1)
+        )
+    )
+    if not signs_in:
+        return False
+    if actor_party_id == party.id:
+        raise ConflictError("Change your own sign-in address on your account page")
+    actor = None if actor_party_id is None else db.get(Party, actor_party_id)
+    tenant = db.get(Tenant, party.tenant_id)
+    if (
+        actor is None
+        or tenant is None
+        or not authorize_party(
+            db, tenant=tenant, party=actor, code="access_admin.users.manage"
+        )
+    ):
+        raise ConflictError(
+            "Changing a sign-in address needs the right to manage users"
+        )
+    # Nor for somebody who holds more than the one asking.
+    require_may_act_on(db, tenant, actor, party.id)
+    # Last, so a code is not used up by a press that is refused anyway.
+    if refused := own_code_check.refusal(party.tenant_id, actor.id, own_code):
+        raise ConflictError(refused)
+    return True
+
+
 def update_organization_party(
-    db: Session, party_id: UUID, payload: OrganizationPartyUpdate
+    db: Session,
+    party_id: UUID,
+    payload: OrganizationPartyUpdate,
+    *,
+    actor_party_id: UUID | None = None,
+    own_code: str = "",
 ) -> Party:
     """Update subtype fields + email on a `party_type == organization`
     `Party`. Organizations have no shared display_name helper to call —
@@ -281,6 +442,9 @@ def update_organization_party(
         if key in updates and updates[key] is None:
             raise BadRequestError(f"{key} cannot be null")
 
+    # Asked before anything is changed: a refusal saves nothing.
+    signs_in = _asked_for_address(db, party, updates, actor_party_id, own_code)
+
     # See update_person_party's comment: the whole mutation section runs
     # INSIDE the savepoint, not just the final flush.
     try:
@@ -289,11 +453,17 @@ def update_organization_party(
             if "legal_name" in updates:
                 profile.legal_name = updates["legal_name"]
             if "email" in updates:
-                raw_email = updates["email"]
-                party.email = normalize_email(raw_email) if raw_email else None
+                email = _new_address(updates)
+                before = party.email
+                party.email = email
+                if email != before:
+                    _address_moved(db, party, before)
+                    if signs_in:
+                        _record_address_changed(db, party, actor_party_id)
 
             party.display_name = profile.legal_name
             db.flush()
+            _renamed(db, party)
     except IntegrityError as exc:
         raise ConflictError("Email already registered") from exc
     return party
@@ -382,8 +552,16 @@ def get_party(db: Session, party_id: UUID) -> Party:
     return party
 
 
-def delete_party(db: Session, party_id: UUID) -> None:
-    Parties.delete(db, str(party_id), commit=False)
+def delete_party(
+    db: Session, party_id: UUID, *, actor_party_id: UUID | None = None
+) -> None:
+    party = Parties.get(db, str(party_id))
+    try:
+        require_may_act_on_super(db, party.tenant_id, actor_party_id, party.id)
+        with keeping_an_administrator(db, party.tenant_id):
+            Parties.delete(db, str(party_id), commit=False)
+    except RoleRightsRefusal as exc:
+        raise ConflictError(str(exc)) from exc
 
 
 __all__ = [

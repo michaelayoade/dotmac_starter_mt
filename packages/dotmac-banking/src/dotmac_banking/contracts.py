@@ -32,7 +32,8 @@ class BankAccountInput:
     account_identifier: str
     account_type_code: str
     currency: Currency
-    cash_account_ref: str
+    #: The ledger account, where an accounting module is used.
+    cash_account_ref: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,13 +101,36 @@ class MatchSuggestion:
     reference_score: int
 
 
+@dataclass(frozen=True, slots=True)
+class MatchInput:
+    statement_line_id: UUID
+    #: (observation id, the part of it)
+    allocations: tuple[tuple[UUID, Money], ...]
+    policy_id: UUID | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TransferInput:
+    reference: str
+    from_account_id: UUID
+    to_account_id: UUID
+    on: date
+    amount: Money
+    #: Company currency per unit, for accounts in another currency.
+    rate: Decimal | None = None
+    #: Why ``rate`` is not the company's rate of that day.
+    rate_reason: str = ""
+
+
 __all__ = [
     "BankAccountInput",
     "BankInstitutionInput",
     "BankStatementInput",
     "CashObservationInput",
+    "MatchInput",
     "MatchPolicyInput",
     "MatchSuggestion",
     "StatementLineDirection",
     "StatementLineInput",
+    "TransferInput",
 ]

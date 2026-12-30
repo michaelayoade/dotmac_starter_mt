@@ -1,0 +1,18 @@
+services:
+  app:
+    image: ${DOTMAC_IMAGE}
+    command: ["python", "/app/app.py", "web"]
+    env_file: ${DOTMAC_ENV_FILE}
+    volumes: [uploads:/data]
+    ports: ["127.0.0.1:${DOTMAC_WEB_PORT}:8000"]
+  worker:
+    image: ${DOTMAC_IMAGE}
+    command: ["python", "/app/app.py", "work"]
+    env_file: ${DOTMAC_ENV_FILE}
+    volumes: [uploads:/data]
+volumes:
+  uploads:
+networks:
+  default:
+    name: ${DOTMAC_NETWORK}
+    external: true

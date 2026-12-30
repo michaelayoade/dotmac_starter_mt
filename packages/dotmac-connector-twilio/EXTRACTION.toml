@@ -1,0 +1,30 @@
+schema_version = 1
+package = "dotmac-connector-twilio"
+classification = "stateless-protocol-adapter"
+status = "audit-complete"
+source_mode = "product-first"
+
+owner = "Twilio SMS transport: one outbound text message and the classification of the provider's answer."
+
+contract = "Implement messaging.send.v1 (action send_text) in DELIVERY mode only. Own no message, consent, template, retry or delivery state."
+
+source_repositories = ["dotmac_sub"]
+source_revisions = ["dotmac_sub:c7707880232c9298ef89c24a1aea66d35bd3a1e6"]
+source_paths = ["dotmac_sub:app/services/sms.py"]
+preserved_tests = ["dotmac_starter_mt:tests/unit/test_twilio_connector.py"]
+
+contract_consumers = []
+candidate_consumers = ["dotmac_sub"]
+inventory_evidence = ["docs/adr/0024-apps-compose-by-synchronizing-data.md"]
+
+first_cutover = "SMS is switched off in dotmac_sub's production (no credentials), so there is nothing running to compare with."
+shadow_and_drift = "None: nothing is sent today."
+local_copy_retirement = "Delete dotmac_sub's Twilio sender in app/services/sms.py when its SMS goes through the integrator."
+next_action = "Confirm the provider, add the package to the workspace, then run its tests."
+
+[[product_writers]]
+product = "dotmac_sub"
+writer_state = "qualifying_source"
+retirement_required = true
+revision = "c7707880232c9298ef89c24a1aea66d35bd3a1e6"
+evidence_paths = ["app/services/sms.py"]

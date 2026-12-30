@@ -146,6 +146,34 @@ def test_run_once_failure_backs_off(admin_session, factories, _cleanup) -> None:
     assert row.status == "pending" and row.attempts == 1  # retry, not dead yet
 
 
+def test_a_delivered_event_keeps_its_attempt_count(
+    admin_session, factories, _cleanup
+) -> None:
+    attempts = 2
+    disp_sm, platform_sm = factories
+    (eid,) = _seed(admin_session)
+    admin_session.execute(
+        text("UPDATE platform_outbox_events SET attempts = :a WHERE id = :id"),
+        {"a": attempts, "id": str(eid)},
+    )
+    admin_session.commit()
+    ddb = disp_sm()
+    try:
+        run_once(
+            dispatcher_db=ddb,
+            platform_session_factory=platform_sm,
+            transport=_RecordingTransport(),
+            worker_id="w1",
+        )
+    finally:
+        ddb.close()
+    row = admin_session.execute(
+        text("SELECT status, attempts FROM platform_outbox_events WHERE id = :id"),
+        {"id": str(eid)},
+    ).one()
+    assert (row.status, row.attempts) == ("sent", attempts)
+
+
 def test_run_forever_drains_then_stops_cleanly(
     admin_session, factories, _cleanup
 ) -> None:

@@ -19,10 +19,18 @@ curl -fsS -X POST http://acme.localhost:8000/custom-fields/definitions \
 
 ## Save a value on Alice's record
 
+Writing a value asks the right to change the person (`parties.party.change` and
+`party.see_all`), and names the version you read (`If-Match`): read it first.
+
 ```bash
 PARTY_ID=$(printf '%s' "$PERSON" | jq -er .id)
+ETAG=$(curl -fsS -D - -o /dev/null \
+  "http://acme.localhost:8000/custom-fields/party/$PARTY_ID/values" \
+  -H "Authorization: Bearer $ACME_TOKEN" |
+  tr -d '\r' | awk 'tolower($1)=="etag:" {print $2}')
 curl -fsS -X PUT "http://acme.localhost:8000/custom-fields/party/$PARTY_ID/values" \
   -H "Authorization: Bearer $ACME_TOKEN" \
+  -H "If-Match: $ETAG" \
   -H 'Content-Type: application/json' \
   -d '{"department":"Operations"}'
 ```
@@ -43,6 +51,7 @@ curl -fsS "http://acme.localhost:8000/custom-fields/party/$PARTY_ID/values" \
 - **401:** sign in again and update the tenant bearer token.
 - **403:** check the user's role and the tenant's capability grants.
 - **404:** check the tenant hostname, party ID and whether the feature is enabled.
+- **409:** the record changed after you read it; read it again.
 - **Field already exists:** reuse the existing definition or choose a new field code.
 
 ## Next step

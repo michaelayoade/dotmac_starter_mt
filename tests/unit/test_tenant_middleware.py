@@ -258,3 +258,23 @@ def test_static_near_miss_paths_do_not_bypass_resolution(
         "resolver did not open a DB session for a near-miss static path; "
         "the static-path bypass may be over-matching"
     )
+
+
+def test_the_lookup_limiter_is_made_per_event_loop_from_the_setting(monkeypatch):
+    import asyncio
+
+    from dotmac_kernel.config import settings
+    from dotmac_kernel.middleware.tenant import TenantResolverMiddleware
+
+    monkeypatch.setattr(settings, "tenant_lookup_concurrency", 3)
+    middleware = TenantResolverMiddleware(lambda *a: None)
+
+    async def limiters():
+        first = middleware._lookup_limiter()
+        return first, middleware._lookup_limiter()
+
+    a1, a2 = asyncio.run(limiters())
+    b1, _ = asyncio.run(limiters())
+    assert a1 is a2  # reused inside one loop
+    assert b1 is not a1  # a second loop gets its own
+    assert a1.total_tokens == 3

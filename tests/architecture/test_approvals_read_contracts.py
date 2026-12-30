@@ -344,6 +344,12 @@ def _query_calls(tree: ast.AST) -> list[str]:
     return found
 
 
+#: The files of this distribution's service layer. `processes` and
+#: `delegations` are command/read surfaces beside `service`, under the same
+#: rules (`test_services_never_commit_roll_back_or_build_a_session`).
+SERVICE_LAYER = frozenset({"service.py", "processes.py", "delegations.py", "limits.py"})
+
+
 def _builds_a_query(path: Path) -> bool:
     return bool(_query_calls(ast.parse(path.read_text(encoding="utf-8"))))
 
@@ -361,7 +367,7 @@ class TestQueryConstructionStaysInTheServiceLayer:
         offenders = [
             path.name
             for path in MODULE_ROOT.glob("*.py")
-            if path.name != "service.py" and _builds_a_query(path)
+            if path.name not in SERVICE_LAYER and _builds_a_query(path)
         ]
         assert (
             not offenders

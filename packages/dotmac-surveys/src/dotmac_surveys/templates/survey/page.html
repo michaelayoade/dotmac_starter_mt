@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{ title }}</title>
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body>
+<main>
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, checkbox_field %}
+{% from "forms/questions.html" import questions %}
+<h1>{{ title }}</h1>
+{% if state == "open" %}
+<form id="opening" method="post" action="{{ base }}/open">
+{{ csrf_field(csrf_token) }}<input type="hidden" name="code" value="">
+<button type="submit" class="dmui-button">Open</button>
+</form>
+<script src="{{ base }}/page.js" defer></script>
+{% elif state in ("asking", "refused") %}
+{% if open_link %}
+<p>Your name is not asked for and not kept.</p>
+{% elif anonymous %}
+<p>Your name is not kept with your answer. That you answered is kept.</p>
+{% else %}
+<p>Your answer is kept with your name.</p>
+{% endif %}
+{% if problem %}<p role="alert">{{ problem }}</p>{% endif %}
+<form class="dmui-form" method="post" action="{{ base }}/send">
+{{ csrf_field(csrf_token) }}<input type="hidden" name="code" value="{{ code }}">
+{{ questions(sections, values) }}
+<button type="submit" class="dmui-button">Send</button>
+</form>
+{% if not open_link %}
+<form method="post" action="{{ base }}/stop">
+{{ csrf_field(csrf_token) }}<input type="hidden" name="code" value="{{ code }}">
+<button type="submit" class="dmui-button">Don't ask me again</button>
+</form>
+{% endif %}
+{% endif %}
+</main>
+</body>
+</html>

@@ -49,6 +49,7 @@ from sqlalchemy.orm import Session
 
 from app.features import FEATURE_MODULES
 from app.features.parties.web import router as parties_web_router
+from tests.start_limit import APPLICATION_START_SECONDS
 
 _PLACEHOLDER_DATABASE_URL = "postgresql+psycopg://x:x@127.0.0.1:59999/x"
 
@@ -61,24 +62,26 @@ _INSPECT_APP = textwrap.dedent(
     """
     import json
 
+    from dotmac_kernel.effective_routes import iter_effective_routes
     from fastapi.routing import APIRoute
     from starlette.routing import Mount
 
     import app.main as m
 
+    served = list(iter_effective_routes(m.app.routes))
     admin_routes = sorted(
         r.path
-        for r in m.app.routes
-        if isinstance(r, APIRoute) and r.path.startswith("/admin")
+        for r in served
+        if isinstance(r.original, APIRoute) and r.path.startswith("/admin")
     )
     static_mounts = sorted(
-        r.path for r in m.app.routes if isinstance(r, Mount) and r.name == "static"
+        r.path for r in served if isinstance(r.original, Mount) and r.name == "static"
     )
     has_health = any(
-        isinstance(r, APIRoute) and r.path == "/health" for r in m.app.routes
+        isinstance(r.original, APIRoute) and r.path == "/health" for r in served
     )
     has_login_api = any(
-        isinstance(r, APIRoute) and r.path == "/auth/login" for r in m.app.routes
+        isinstance(r.original, APIRoute) and r.path == "/auth/login" for r in served
     )
     print(
         json.dumps(
@@ -99,6 +102,8 @@ def _inspect_app(env_overrides: dict[str, str]) -> dict:
         **os.environ,
         "DATABASE_URL": _PLACEHOLDER_DATABASE_URL,
         "SEED_ON_STARTUP": "false",
+        # A probe, not a deployment: an unstated environment is production.
+        "ENVIRONMENT": "test",
         **env_overrides,
     }
     result = subprocess.run(  # noqa: S603 # nosec B603 — fixed argv, no shell, no untrusted input
@@ -106,7 +111,7 @@ def _inspect_app(env_overrides: dict[str, str]) -> dict:
         env=env,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=APPLICATION_START_SECONDS,
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout.strip().splitlines()[-1])

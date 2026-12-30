@@ -30,6 +30,27 @@ class InvalidPeriod(AccountingError):
     """A fiscal period definition or transition is inadmissible."""
 
 
+@dataclass(frozen=True, slots=True)
+class OpenItem:
+    """Made or received for a month, and not in its books."""
+
+    #: A journal's number, or the source a consequence names.
+    what: str
+    on: date
+    #: The journal's status, or the intake's state.
+    state: str
+    why: str
+
+
+class PeriodHasOpenItems(InvalidPeriod):
+    """A month is not closed while something of it waits or was refused."""
+
+    def __init__(self, items: tuple[OpenItem, ...]) -> None:
+        self.items = items
+        listed = "; ".join(f"{item.what} ({item.state})" for item in items)
+        super().__init__(f"{len(items)} of this month are not booked: {listed}")
+
+
 class InvalidDimension(AccountingError):
     """An accounting dimension/value assignment is inadmissible."""
 
@@ -119,6 +140,8 @@ class JournalKind(enum.StrEnum):
 
 class JournalStatus(enum.StrEnum):
     DRAFT = "DRAFT"
+    SUBMITTED = "SUBMITTED"
+    APPROVED = "APPROVED"
     POSTED = "POSTED"
     REVERSED = "REVERSED"
     VOID = "VOID"
@@ -201,6 +224,7 @@ class CreateAccount:
     parent_id: UUID | None = None
     currency_code: str | None = None
     posting_allowed: bool = True
+    is_cash: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +300,8 @@ class CreateJournal:
     source: SourceIdentity
     lines: tuple[JournalLineInput, ...]
     reference: str | None = None
+    #: Who made it, for the second-person setting; not part of its content.
+    made_by: str | None = None
 
     def fingerprint_payload(self) -> dict[str, object]:
         reference = (
@@ -303,18 +329,26 @@ class ReverseJournal:
     number: str
     posting_date: date
     reason: str
-    approval_reference: str
+    #: Absent: recorded as who did it.
+    approval_reference: str | None
     reversed_by: str
     reopen_token: UUID | None = None
+    #: The day the reversal is dated, where that is not the day it is posted.
+    entry_date: date | None = None
 
     def fingerprint_payload(self) -> dict[str, object]:
-        return {
+        dated = (
+            {} if self.entry_date is None else {"dated": self.entry_date.isoformat()}
+        )
+        return dated | {
             "journal_id": str(self.journal_id),
             "number": _code(self.number, "reversal number", maximum=50),
             "posting_date": self.posting_date.isoformat(),
             "reason": _required(self.reason, "reversal reason", maximum=2000),
             "approval_reference": _required(
-                self.approval_reference, "approval reference", maximum=255
+                self.approval_reference or f"by:{self.reversed_by}"[:255],
+                "approval reference",
+                maximum=255,
             ),
             "reversed_by": _required(self.reversed_by, "reversed by", maximum=255),
             "reopen_token": str(self.reopen_token) if self.reopen_token else None,
@@ -325,28 +359,32 @@ class ReverseJournal:
 class VoidDraftJournal:
     """Governed retirement of a journal that was never posted.
 
-    ``voided_by`` requests, ``approved_by`` decides; they must differ. A posted
-    journal can never be voided: it is corrected only by ``ReverseJournal``.
+    ``voided_by`` requests, ``approved_by`` decides; they may be one person
+    unless the setting "Somebody else must approve voiding a journal" is on. A
+    posted journal can never be voided: it is corrected only by ``ReverseJournal``.
     """
 
     journal_id: UUID
     reason: str
     voided_by: str
-    approved_by: str
-    approval_reference: str
+    approved_by: str | None
+    #: Absent: recorded as who did it.
+    approval_reference: str | None
 
     def fingerprint_payload(self) -> dict[str, object]:
         voided_by = _required(self.voided_by, "voided by", maximum=255)
-        approved_by = _required(self.approved_by, "approved by", maximum=255)
-        if voided_by.casefold() == approved_by.casefold():
-            raise InvalidTransition("void requester and approver must differ")
+        approved_by = _required(
+            self.approved_by or voided_by, "approved by", maximum=255
+        )
         return {
             "journal_id": str(self.journal_id),
             "reason": _required(self.reason, "void reason", maximum=2000),
             "voided_by": voided_by,
             "approved_by": approved_by,
             "approval_reference": _required(
-                self.approval_reference, "approval reference", maximum=255
+                self.approval_reference or f"by:{voided_by}"[:255],
+                "approval reference",
+                maximum=255,
             ),
         }
 

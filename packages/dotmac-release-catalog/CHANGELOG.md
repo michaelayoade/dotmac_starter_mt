@@ -4,6 +4,11 @@ All notable changes to the `dotmac-release-catalog` distribution. Pre-1.0 the
 surface is still settling; the top-level `dotmac_release_catalog` namespace is
 the stable one.
 
+## Unreleased
+
+**`Versions`.** The list of published container images a deploy screen offers
+and adds to (not tested).
+
 ## 0.1.0a6 — 2026-11-22 — prepared, unreleased (no tag, not on the index)
 
 **`AttestationKind.DEPLOY_UNIT = "deploy_unit"`.** A new attestation kind for the

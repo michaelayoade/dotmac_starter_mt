@@ -1,0 +1,11 @@
+{# The outcome of a check beside a form field: `checks.outcome_of(check)`. #}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% macro check_outcome(outcome, confirm_url="", csrf_token="") %}
+<span class="dmui-check"{% if outcome.status == "waiting" %} data-waiting="true"{% endif %}>
+{{ status_badge(outcome.label, outcome.tone) }}
+{% if outcome.holder_name %}<span>{{ outcome.holder_name }}</span>{% endif %}
+{% if outcome.may_confirm and confirm_url %}
+<button type="submit" class="dmui-button" formaction="{{ confirm_url }}" formmethod="post" formnovalidate>Confirm</button>
+{% endif %}
+</span>
+{% endmacro %}

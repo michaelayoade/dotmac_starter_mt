@@ -695,7 +695,7 @@ def import_snapshot_v5(
                     if isinstance(value, JsonbText)
                     else value
                 )
-            scope.execute(statement, parameters)
+            _v1._insert(scope, contract.name, statement, parameters)
         counts.append(RowCountObservation(contract.name, len(rows)))
     verification = _verify(scope, snapshot)
     scope.check()

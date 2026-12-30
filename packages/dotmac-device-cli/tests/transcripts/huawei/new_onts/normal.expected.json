@@ -1,0 +1,27 @@
+{
+  "result": {
+    "status": "ok",
+    "rows": [
+      {
+        "kind": "NewOnt",
+        "port": "0/2/1",
+        "serial": "4857544300000001",
+        "vendor_id": "HWTC",
+        "equipment_id": "EG8145V5",
+        "software_version": "V5R020C00S115"
+      },
+      {
+        "kind": "NewOnt",
+        "port": "0/2/1",
+        "serial": "4857544300000002",
+        "vendor_id": "HWTC",
+        "equipment_id": "EG8145V5",
+        "software_version": "V5R020C00S115"
+      }
+    ]
+  },
+  "sent": [
+    "{command}\n"
+  ],
+  "final_state": "privileged"
+}

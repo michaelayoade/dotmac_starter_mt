@@ -70,6 +70,11 @@ from dotmac_kernel.product_database_catalog import (
     PostgresTypeContractV1,
     PostgresTypeKind,
 )
+from dotmac_kernel.wording import audit_words
+
+from dotmac_licensing.facts import PUBLISHED_EVENT_TYPES
+from dotmac_licensing.settings import DOMAIN
+from dotmac_licensing.web import LICENSING_SURFACE
 
 _PG_CATALOG = "pg_catalog"
 
@@ -184,8 +189,20 @@ _REVOCATION_LISTS_COLUMNS = (
     _timestamp_col("updated_at", 8),
 )
 
+_LICENCE_REQUESTS_COLUMNS = (
+    _col("id", 1, _UUID, nullable=False),
+    _col("kind", 2, _varchar(8), nullable=False),
+    _col("allocation_ref", 3, _varchar(200), nullable=True),
+    _col("licence_id", 4, _UUID, nullable=True),
+    _col("terms", 5, _JSONB, nullable=False),
+    _col("requested_by", 6, _varchar(200), nullable=False),
+    _timestamp_col("requested_at", 7),
+    _col("done_at", 8, _TIMESTAMPTZ, nullable=True),
+    _col("failure", 9, _varchar(200), nullable=True),
+)
+
 _DATABASE_CATALOG = ModuleDatabaseCatalogContributionV1(
-    lineage_head="li_0001_licensing",
+    lineage_head="li_0003_installation_line",
     tables=(
         ModuleDatabaseTableContractV1(
             name="licence_acknowledgements",
@@ -196,6 +213,11 @@ _DATABASE_CATALOG = ModuleDatabaseCatalogContributionV1(
             name="licence_issuances",
             relation_kind=DatabaseRelationKind.TABLE,
             columns=_LICENCE_ISSUANCES_COLUMNS,
+        ),
+        ModuleDatabaseTableContractV1(
+            name="licence_requests",
+            relation_kind=DatabaseRelationKind.TABLE,
+            columns=_LICENCE_REQUESTS_COLUMNS,
         ),
         ModuleDatabaseTableContractV1(
             name="licences",
@@ -220,6 +242,18 @@ _DATABASE_CATALOG = ModuleDatabaseCatalogContributionV1(
     ),
 )
 
+#: What the change history calls this module's entries.
+_AUDIT_WORDS = audit_words(
+    {
+        "licence.issued": "Licence issued",
+        "licence.transitioned": "Licence status changed",
+        "licence.acknowledged": "Licence acknowledged",
+        "licence": "Licence",
+        "licence_issuance": "Issued licence",
+        "licence_revocation_list": "Withdrawn licences",
+    }
+)
+
 module = ModuleManifest(
     code="licensing",
     version="0.1.0a2",
@@ -235,9 +269,14 @@ module = ModuleManifest(
         "licence_acknowledgements",
         "revocations",
         "revocation_lists",
+        "licence_requests",
     ),
+    web_surfaces=(LICENSING_SURFACE,),
+    setting_domains=(str(DOMAIN),),
     database_catalog=_DATABASE_CATALOG,
     requires=(IDEMPOTENCY_LEDGER_V1.name, PLATFORM_AUDIT_LOG_V1.name),
+    outbox_event_types=tuple(sorted(PUBLISHED_EVENT_TYPES)),
+    words=_AUDIT_WORDS,
     audit_actions=(
         "licence.issued",
         "licence.transitioned",

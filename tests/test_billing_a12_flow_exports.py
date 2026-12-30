@@ -77,16 +77,18 @@ def test_all_has_no_duplicates_and_resolves():
 def test_exports_are_the_owner_objects_not_wrappers():
     from dotmac_billing import commands, opening_lane, service
 
-    assert billing.accept_settlement is service.accept_settlement
     assert billing.AllocationCommand is commands.AllocationCommand
     assert billing.seal_opening_lane is opening_lane.seal_opening_lane
+    # money is written by billing's commands: the writers are not exported
     for name in (
+        "accept_settlement",
         "reverse_withholding_discharge",
         "reverse_cash_credit_draw",
         "reverse_non_cash_credit_application",
+        "apply_non_cash_credit",
     ):
-        assert getattr(billing, name) is getattr(service, name)
-    assert "apply_non_cash_credit" not in billing.__all__
+        assert callable(getattr(service, name))
+        assert name not in billing.__all__ and not hasattr(billing, name)
 
 
 # --- the read -------------------------------------------------------------

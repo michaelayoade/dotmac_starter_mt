@@ -137,8 +137,10 @@ def test_the_secret_value_suites_are_excluded_for_a_contract_reason() -> None:
     # unjustified.
     from dotmac_integration import SecretValueError, validate_config_revision
 
+    # A literal shaped like a name is refused by `put_config_revision`, which
+    # also requires a value stored under it (test_integration_step_secrets).
     with pytest.raises(SecretValueError):
-        validate_config_revision({}, {"token": "a-literal-secret"})
+        validate_config_revision({}, {"token": "a literal secret!"})
 
 
 def test_every_ported_suite_names_local_evidence() -> None:

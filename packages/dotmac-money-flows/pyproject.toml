@@ -13,11 +13,18 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a110"
+dotmac-durable-timers = ">=0.1.0a6"
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
 dotmac-billing = ">=0.1.0a16"
-dotmac-collections = ">=0.1.0a3"
 dotmac-payments = ">=0.1.0a4"
-dotmac-service-access-policy = ">=0.1.0a2"
 sqlalchemy = "^2.0"
+dotmac-banking = { version = ">=0.1.0a1", optional = true }
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+
+[tool.poetry.extras]
+money_flows_banking = ["dotmac-banking"]
+providers = ["dotmac-integration"]
+money_flows_customers = ["dotmac-customers"]
 
 [build-system]
 requires = ["poetry-core"]

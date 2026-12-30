@@ -273,7 +273,7 @@ def test_a_token_naming_an_unknown_key_is_refused(
     )
     client = _client(FakeTransport(jwks, {}))
 
-    with pytest.raises(Exception, match="kid"):
+    with pytest.raises(IDTokenError, match="kid"):
         _validate(client, token)
 
 

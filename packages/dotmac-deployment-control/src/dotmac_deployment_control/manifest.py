@@ -1,59 +1,80 @@
-"""Deployment Control's `ModuleManifest` — the sixteenth stateful module.
+"""Deployment Control's `ModuleManifest`.
 
-Must match `DEPLOYMENT_CONTROL_MIGRATION_OWNER` in the kernel ledger exactly or
-`NamespaceRegistry.from_manifests` refuses the composition at boot:
-`short_code="deploy"` -> `mod_deploy`, `migration_prefix="dc"` -> `dc_0001_...`,
-`migration_branch="deployment_control"`, and `platform_tables` bounding what the
-composed gate will accept the migration creating.
+Must match `DEPLOYMENT_CONTROL_MIGRATION_OWNER` in the kernel ledger.
 
-## Platform plane only, and the reason is close to tautological
+Platform plane only: a module that decides what a fleet should run cannot live
+inside one of the deployments it decides about. `tables=()` is a declaration
+(ADR-0023).
 
-A module that decides what a fleet of deployments should run cannot live inside
-one of those deployments. `tables=()` is a DECLARATION (ADR-0023 rejects
-inferring a plane from a missing `tenant_id`), and ADR-0057 § 7 derives it from
-the one consumer that exists today: the vendor control plane.
-
-The deployments themselves are separate applications. They learn what to do
-through the Integrator and report back through a signed envelope the kernel
-verifies (ADR-0007) — never by reading this schema (ADR-0024).
-
-## Four audit actions, split by SUBJECT
-
-`deployment.target.changed`, `deployment.credential.changed`,
-`deployment.rollout.changed`, `deployment.observation.recorded`.
-
-Split by subject rather than by verb, because an operator reading an audit trail
-is asking one of four genuinely different questions: did the fleet's INTENT
-change, did a deployment's IDENTITY change, did we DECIDE to roll something out,
-or did a deployment TELL us something? Collapsing them would make each of those
-require opening every detail blob; splitting per verb would put the lifecycle in
-two places and let the manifest and the enums drift.
-
-Contrast `dotmac-commercial-agreements`, which declares exactly one because every
-transition there is the same actor doing the same kind of thing.
-
-## Two logical prerequisites, both written at REQUEST time
-
-Neither is created by this module's own migrations, and an undeclared runtime
-dependency is still a dependency — it just has no DDL to betray it.
-
-- Every command delegates at-most-once to the kernel (hard rule 23, ADR-0014),
-  writing `public.platform_idempotency_records`.
-- Every command writes `public.platform_audit_events` inside the same operation.
-
-COMMON rather than `platform_requires`: this module has exactly one plane, so the
-declared platform plane installs atomically and there is no selection under which
-the requirement could lapse.
+The idempotency ledger and the platform audit log are written at request time,
+so both are declared prerequisites.
 """
 
 from __future__ import annotations
 
+from dataclasses import fields
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _distribution_version
+from typing import Any
+
 from dotmac_kernel.modules import ModuleManifest
+from dotmac_kernel.open_pages import OpenPage
+from dotmac_kernel.permissions import PermissionSpec
 from dotmac_kernel.prerequisites import IDEMPOTENCY_LEDGER_V1, PLATFORM_AUDIT_LOG_V1
+from dotmac_kernel.wording import audit_words
+
+from dotmac_deployment_control.agent import router as agent_router
+from dotmac_deployment_control.database_catalog import database_catalog
+from dotmac_deployment_control.facts import PUBLISHED_EVENT_TYPES
+from dotmac_deployment_control.health import (
+    ORDERS_TITLE,
+    SECTIONS,
+    SERVERS_TITLE,
+    SIGNED_TITLE,
+    SIGNER_TITLE,
+)
+from dotmac_deployment_control.models import RETIRED_PLATFORM_TABLES
+from dotmac_deployment_control.settings import DOMAIN
+from dotmac_deployment_control.web import DEPLOYMENT_CONTROL_SURFACE
+
+#: What the change history calls this module's entries.
+_AUDIT_WORDS = audit_words(
+    {
+        "deployment.target.changed": "Target changed",
+        "deployment.server.changed": "Server changed",
+        "deployment.deployment.changed": "Deployment changed",
+        "deployment.setup.changed": "Control plane setup changed",
+        "deployment_target": "Deployment target",
+        "deployment_server": "Server",
+        "deployment": "Deployment",
+    }
+)
+
+#: The installed distribution's version, derived rather than declared.
+try:  # pragma: no cover - the artifact canary exercises this, not the tree
+    _INSTALLED_VERSION = _distribution_version("dotmac-deployment-control")
+except PackageNotFoundError:  # pragma: no cover
+    _INSTALLED_VERSION = "0.0.0+not-installed"
+
+
+def _permission(
+    code: str, description: str, *, sensitive: bool = False
+) -> PermissionSpec:
+    """Mark a permission sensitive where the kernel has that field.
+
+    This is not the second sign-in step: the marking only keeps a permission out
+    of an "everything" right, and on a kernel without the field it does nothing.
+    The step is `ports.SECOND_STEP_ACTIONS`, which the service enforces.
+    """
+    marks: dict[str, Any] = {}
+    if sensitive and "sensitive" in {f.name for f in fields(PermissionSpec)}:
+        marks["sensitive"] = True
+    return PermissionSpec(code=code, description=description, **marks)
+
 
 module = ModuleManifest(
     code="deployment_control",
-    version="0.1.0a2",
+    version=_INSTALLED_VERSION,
     core=False,
     short_code="deploy",
     migration_prefix="dc",
@@ -61,20 +82,73 @@ module = ModuleManifest(
     tables=(),
     platform_tables=(
         "deployment_targets",
-        "target_credentials",
-        "deployment_plans",
-        "rollouts",
-        "rollout_attempts",
-        "observation_receipts",
-        "observation_attempts",
+        "servers",
+        "deployments",
+        "deployment_steps",
+        "server_enrolments",
+        *RETIRED_PLATFORM_TABLES,
     ),
     requires=(IDEMPOTENCY_LEDGER_V1.name, PLATFORM_AUDIT_LOG_V1.name),
+    open_pages=(
+        OpenPage(
+            "POST",
+            "/agent/v1/enrol",
+            "A server's deploy agent proves itself with its key",
+            per_address=(600, 60),
+            max_bytes=65536,
+            form="signed",
+        ),
+        OpenPage(
+            "POST",
+            "/agent/v1/poll",
+            "A server's deploy agent proves itself with its key",
+            per_address=(600, 60),
+            max_bytes=65536,
+            form="signed",
+        ),
+        OpenPage(
+            "POST",
+            "/agent/v1/reports/step",
+            "A server's deploy agent proves itself with its key",
+            per_address=(600, 60),
+            max_bytes=65536,
+            form="signed",
+        ),
+        OpenPage(
+            "POST",
+            "/agent/v1/reports/finish",
+            "A server's deploy agent proves itself with its key",
+            per_address=(600, 60),
+            max_bytes=65536,
+            form="signed",
+        ),
+    ),
+    api_routers=(agent_router,),
+    web_surfaces=(DEPLOYMENT_CONTROL_SURFACE,),
+    outbox_event_types=tuple(sorted(PUBLISHED_EVENT_TYPES)),
+    words=(*_AUDIT_WORDS, SERVERS_TITLE, ORDERS_TITLE, SIGNED_TITLE, SIGNER_TITLE),
+    setting_domains=(str(DOMAIN),),
+    health_sections=SECTIONS,
     audit_actions=(
         "deployment.target.changed",
-        "deployment.credential.changed",
-        "deployment.rollout.changed",
-        "deployment.observation.recorded",
+        "deployment.server.changed",
+        "deployment.deployment.changed",
+        "deployment.setup.changed",
     ),
+    permissions=(
+        _permission("deployment.read", "See environments, servers and history"),
+        _permission(
+            "deployment.environment.manage", "Register and change environments"
+        ),
+        _permission("deployment.deploy", "Prepare, deploy and go back", sensitive=True),
+        _permission("deployment.restore", "Restore a backup", sensitive=True),
+        _permission(
+            "deployment.server.manage",
+            "Add, confirm, assign and remove servers",
+            sensitive=True,
+        ),
+    ),
+    database_catalog=database_catalog,
 )
 
 __all__ = ["module"]

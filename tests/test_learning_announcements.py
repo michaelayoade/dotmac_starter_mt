@@ -457,3 +457,5 @@ def test_order_limit_delete_no_audit_and_nested_caller_continuity(
                 db, tenant_id=fixture["tenant"], limit=50
             )
         ] == [second.id]
+        # it is no longer shown, and what was said stays
+        assert db.get(Announcement, first.id).withdrawn_at is not None

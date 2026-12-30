@@ -36,8 +36,22 @@ def test_inventory_is_tenant_only_and_declares_every_owned_table() -> None:
         "serials",
         "stock_movements",
         "movement_serials",
+        "sale_cancellations",
         "stock_reservations",
         "valuation_snapshots",
+        "item_categories",
+        "return_conditions",
+        "stock_units",
+        "warehouse_places",
+        "stock_posting_accounts",
+        "stock_documents",
+        "stock_document_lines",
+        "stock_levels",
+        "material_requests",
+        "material_request_lines",
+        "stock_demands",
+        "stock_shares",
+        "other_stock",
     )
     assert module.platform_tables == ()
 
@@ -90,7 +104,6 @@ def test_the_package_imports_no_product_finance_or_sibling_module() -> None:
         "dotmac_erp",
         "dotmac_sub",
         "dotmac_crm",
-        "dotmac_finance",
         "dotmac_sales",
         "dotmac_orders",
         "dotmac_assets",
@@ -120,10 +133,40 @@ def test_the_service_is_the_flush_only_projection_writer() -> None:
     assert "with conflict_savepoint(db):" in source
 
 
+def test_the_commands_leave_saving_and_locking_to_the_road() -> None:
+    source = (MODULE_ROOT / "commands.py").read_text(encoding="utf-8")
+    for forbidden in (
+        ".commit(",
+        ".rollback(",
+        ".flush(",
+        "SessionLocal(",
+        "sessionmaker(",
+        "with_for_update",
+    ):
+        assert forbidden not in source
+
+
 def test_migration_enables_and_forces_rls_on_every_table() -> None:
     source = MIGRATION.read_text(encoding="utf-8")
+    later = {
+        path.name: path.read_text(encoding="utf-8")
+        for path in MIGRATION.parent.glob("iv_*.py")
+        if path != MIGRATION
+    }
     for table in models.TENANT_TABLES:
         qualified = f"mod_inventory.{table}"
+        if f"CREATE TABLE {qualified}" not in source and f'"{table}",' not in source:
+            # made by a later step; the database itself is asked in
+            # test_stock_between_apps_postgres (D-736)
+            made_in = [s for s in later.values() if f'"{table}"' in s]
+            assert any(
+                "ENABLE ROW LEVEL SECURITY" in s
+                and "FORCE ROW LEVEL SECURITY" in s
+                and "CREATE POLICY" in s
+                and "TO app_user" in s
+                for s in made_in
+            ), table
+            continue
         assert f"ALTER TABLE {qualified} ENABLE ROW LEVEL SECURITY;" in source
         assert f"ALTER TABLE {qualified} FORCE ROW LEVEL SECURITY;" in source
         assert f"ON {qualified}" in source

@@ -38,6 +38,7 @@ from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
 
 from tests.test_durable_timers_isolation import (  # noqa: F401
@@ -857,7 +858,7 @@ def test_dt_0004_refuses_an_unrecognised_owner_rights_function() -> None:
                         "SET search_path = pg_catalog, pg_temp AS 'SELECT 1'"
                     )
                 )
-            with pytest.raises(Exception, match="unrecognised"):
+            with pytest.raises(IntegrityError, match="unrecognised"):
                 with admin.connect() as conn:
                     conn.execute(text(upgrade_sql))
             # Nothing was pinned by the refused run.

@@ -95,11 +95,21 @@ from dotmac_integration.ingress import (
     EndpointNotServiceable,
     challenge_response,
 )
+from dotmac_integration.sealed_store import ConnectorSecret
 from dotmac_integration.spi import ConnectorManifest, ConnectorMode, Diagnostic
 from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
 from dotmac_kernel.models_platform import PlatformAdmin, PlatformAuditEvent
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+from tests.integration_secret_rows import list_stored
+from tests.record_app_key import record_app_key
+
+answer_challenge = with_reader(answer_challenge)
+challenge_response = with_reader(challenge_response)
+receive = with_reader(receive)
+verify_and_normalize = with_reader(verify_and_normalize)
 
 SECRET_SENTINEL = "SENTINEL-MATERIALIZED-SECRET-1a5f"
 BODY_SENTINEL = b'{"leak":"SENTINEL-RAW-BODY-8f2a"}'
@@ -107,6 +117,7 @@ HEADER_SENTINEL = "SENTINEL-SIGNATURE-9c1d"
 
 MODULE_MODELS = (
     ConnectorInstallation,
+    ConnectorSecret,
     ConnectorConfigRevision,
     CapabilityBinding,
     EventSubscription,
@@ -329,6 +340,7 @@ def db() -> Iterator[Session]:
     # spy would only prove it about a function argument.
     PlatformAdmin.__table__.create(engine)
     PlatformAuditEvent.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 
@@ -385,12 +397,13 @@ def build(
     installation = create_draft(
         db, registry=registry, connector_key="conformance_fake", name=uuid.uuid4().hex
     )
+    list_stored(db, installation, "signing-key")
     put_config_revision(
         db,
         installation,
         registry=registry,
         config={"variant": "a"},
-        secret_refs={"signing": "bao://kv/signing"},
+        secret_refs={"signing": "signing-key"},
     )
     binding = add_binding(
         db, installation, registry=registry, capability_id=FAKE_CAPABILITY
@@ -1057,7 +1070,7 @@ def test_the_carrier_holds_no_session_and_no_endpoint_key(db: Session) -> None:
     assert key not in repr(prepared)
     assert prepared.installation_id == installation.id
     assert prepared.binding_id == binding.id
-    assert prepared.secret_refs == {"signing": "bao://kv/signing"}
+    assert prepared.secret_refs == {"signing": "signing-key"}
     for value in vars(type(prepared)).values():
         assert not isinstance(value, Session)
 
@@ -1079,14 +1092,12 @@ def test_the_plugin_phase_cannot_be_handed_a_session() -> None:
         "prepared",
         "request",
         "registry",
-        "resolve_secrets",
         "observe_verification",
     ]
     assert list(inspect.signature(challenge_response).parameters) == [
         "prepared",
         "request",
         "registry",
-        "resolve_secrets",
     ]
 
 
@@ -1117,7 +1128,7 @@ def test_one_request_object_reaches_both_hooks(db: Session) -> None:
 
 def test_secrets_arrive_materialized_and_references_do_not(db: Session) -> None:
     """The module HOLDS references and the deployment dereferences them
-    (ADR-0009). A handler receives values, never a `bao://` pointer."""
+    (ADR-0009). A handler receives values, never a stored name."""
     fake = IngressFake(events=())
     registry = registry_for(fake)
     _, _, key = build(db, registry)

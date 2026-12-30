@@ -1,5 +1,7 @@
 # Build-once cutover roadmap: Foundation → Platform CP → ERP → Sub
 
+> **28 December 2026 · Product direction.** The [ERP and Sub product roadmap](ERP_SUB_PRODUCT_ROADMAP.md) governs fresh application composition, product verification and data migration. ERP v2 and Sub Thin are historical references. This deployment roadmap retains its release and operational controls. The dated decisions below continue to govern the deployment sequence.
+
 - **Status:** Draft execution roadmap, 2026-09-20. Michael Ayoade owns go/no-go
   decisions. This document grants no release, host, secret, migration, production
   deployment, or risk-acceptance authority.
@@ -430,3 +432,9 @@ ratification and the linked ruling packet. This supersedes the pending-direction
 status above; all certification, implementation/admission, candidate lifecycle
 and operational gates remain. Do not restart the retired topology or treat
 this decision as a successful rehearsal or permission to allocate a version.
+
+## Product scope update — 2026-12-28
+
+For the ERP and Sub step, apply the deployment contracts to each freshly composed application. Derive its descriptor, package selection, migration graph and recovery evidence from that application. The earlier prototypes have no upgrade prerequisite. Their receipts cannot qualify a different build.
+
+The [product roadmap](ERP_SUB_PRODUCT_ROADMAP.md) separates shared development, fresh testing, product composition, migration rehearsal and cutover. Its stages are independent of the deployment gate numbering. Continue to require product-specific approvals, deploy and redeploy evidence, recovery, reconciliation and retirement of displaced writers. This update does not reopen retired deployment work or grant release or host authority.

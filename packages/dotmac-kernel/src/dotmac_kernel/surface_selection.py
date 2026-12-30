@@ -154,6 +154,33 @@ class SurfaceSelection:
                 )
         return reduced
 
+    def unselected_slots(
+        self, manifests: Sequence[ModuleManifest], marker: str
+    ) -> frozenset[str]:
+        """Codes carried (in the endpoint attribute ``marker``) by routes of
+        surfaces this assembly does not serve, and by none that it does."""
+        from dotmac_kernel.effective_routes import iter_effective_routes
+
+        if self.select_all:
+            return frozenset()
+        served: set[str] = set()
+        left_out: set[str] = set()
+        for manifest in manifests:
+            parts = [
+                ((manifest.code, s.code) in self.surfaces, s.routers)
+                for s in manifest.web_surfaces
+            ]
+            legacy = (manifest.code, LEGACY_SURFACE) in self.surfaces
+            parts.append((legacy, manifest.web_routers))
+            for selected, routers in parts:
+                for router in routers:
+                    for route in iter_effective_routes(router.routes):
+                        endpoint = getattr(route.original, "endpoint", None)
+                        code = getattr(endpoint, marker, None)
+                        if code is not None:
+                            (served if selected else left_out).add(str(code))
+        return frozenset(left_out - served)
+
     def unselected(self, manifests: Sequence[ModuleManifest]) -> tuple[str, ...]:
         """Human-readable names of everything declared but not selected."""
         if self.select_all:

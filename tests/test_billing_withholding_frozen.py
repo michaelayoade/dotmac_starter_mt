@@ -15,10 +15,11 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
-from dotmac_billing import service
+from dotmac_billing import money_buttons, service, spread_chosen
 from dotmac_billing.commands import (
     WITHHOLDING_FREEZE_PERMISSION,
     ApplyAvailableCreditCommand,
+    IssueCreditNote,
     ReverseWithholdingDischarge,
     TaxDeterminationSealV1,
     TaxSealedComponentV1,
@@ -26,16 +27,20 @@ from dotmac_billing.commands import (
     TaxSealedLineV1,
 )
 from dotmac_billing.errors import BillingConflict, BillingRuleViolation
+from dotmac_billing.money_checks import CHECKS
 from dotmac_billing.service import (
     accept_settlement,
     accept_withholding_discharge,
     apply_available_credit,
     create_billing_account,
+    issue_credit_note,
     rebuild_receivable_position,
     reverse_withholding_discharge,
 )
+from dotmac_kernel import commands as road
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
+from dotmac_kernel.testing.stand_ins import stand_in
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -43,6 +48,7 @@ from tests import test_billing_isolation as billing
 from tests import test_billing_public_invoice_authoring as authoring
 from tests import test_billing_tax_dependency_evidence as dependency
 from tests import test_billing_tax_determination_evidence as evidence_fixtures
+from tests.billing_ask_fixtures import _ctx
 
 _money = billing._money
 
@@ -187,7 +193,11 @@ def test_database_refuses_a_discharge_without_a_frozen_component(scratch, monkey
     """The service refusal is not the only gate: the guard and FK hold alone."""
     admin_url, tenant_url, _ = scratch
     scope = _scope(admin_url)
-    monkeypatch.setattr(service, "_require_frozen_withholding", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service,
+        "_require_frozen_withholding",
+        stand_in(service._require_frozen_withholding, lambda *a, **k: None),
+    )
     with billing._session(tenant_url, scope) as session:
         account, invoice_id, evidence = _invoice(session, scope, elected=False)
         with pytest.raises(DBAPIError, match="frozen component"):
@@ -254,7 +264,11 @@ def test_over_cap_discharge_is_refused(scratch):
 def test_database_enforces_the_cap_when_the_service_is_bypassed(scratch, monkeypatch):
     admin_url, tenant_url, _ = scratch
     scope = _scope(admin_url)
-    monkeypatch.setattr(service, "_require_frozen_withholding", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service,
+        "_require_frozen_withholding",
+        stand_in(service._require_frozen_withholding, lambda *a, **k: None),
+    )
     with billing._session(tenant_url, scope) as session:
         account, invoice_id, evidence = _invoice(session, scope, elected=True)
         with pytest.raises(DBAPIError, match="leaves its frozen component"):
@@ -380,12 +394,145 @@ def test_a_discharged_part_releases_no_credit_room_beyond_the_remainder(scratch)
         session.rollback()
 
 
+def _draw(session, scope, account, invoice_id, amount, tag, *, named=False):
+    return apply_available_credit(
+        session,
+        scope=scope,
+        command=ApplyAvailableCreditCommand(
+            account.id, invoice_id, _money(amount), billing.NOW, tag, named
+        ),
+    )
+
+
+def _released(session, invoice_id):
+    return session.execute(
+        text(
+            "SELECT coalesce(sum(amount_delta), 0) FROM "
+            "mod_billing.withholding_releases WHERE document_id = :d"
+        ),
+        {"d": invoice_id},
+    ).scalar()
+
+
+def _open(session, scope, account):
+    return rebuild_receivable_position(
+        session,
+        scope=scope,
+        billing_account_id=account.id,
+        currency="NGN",
+        minor_units=2,
+    ).collectible_receivable
+
+
+def test_a_named_payment_that_pays_whole_ends_the_expectation(scratch):
+    admin_url, tenant_url, _ = scratch
+    scope = _scope(admin_url)
+    with billing._session(tenant_url, scope) as session:
+        account, invoice_id, _ = _invoice(session, scope, elected=True)
+        _fund_credit(session, scope, account, "100.00")
+        # named but short of the whole: the hold stays
+        with pytest.raises(BillingRuleViolation) as refused:
+            _draw(session, scope, account, invoice_id, "97.00", "s", named=True)
+        assert refused.value.code == "billing.credit_exceeds_non_withholding_room"
+        _draw(session, scope, account, invoice_id, "100.00", "whole", named=True)
+        assert _released(session, invoice_id) == Decimal("5.00")
+        assert _open(session, scope, account) == Decimal("0")
+        session.rollback()
+
+
+def test_the_rest_pays_after_the_claim(scratch):
+    admin_url, tenant_url, _ = scratch
+    scope = _scope(admin_url)
+    with billing._session(tenant_url, scope) as session:
+        account, invoice_id, evidence = _invoice(session, scope, elected=True)
+        _fund_credit(session, scope, account, "95.00")
+        accept_withholding_discharge(
+            session,
+            scope=scope,
+            command=_discharge(account, invoice_id, scope, evidence),
+        )
+        _draw(session, scope, account, invoice_id, "95.00", "rest")
+        assert _open(session, scope, account) == Decimal("0")
+        session.rollback()
+
+
+def test_money_paid_less_the_expected_tax_is_listed(scratch):
+    admin_url, tenant_url, _ = scratch
+    scope = _scope(admin_url)
+    (check,) = [c for c in CHECKS if c.code == "billing.paid_less_expected_tax"]
+    with billing._session(tenant_url, scope) as session:
+        account, invoice_id, _ = _invoice(session, scope, elected=True)
+        assert check.find(session, scope.tenant_id) == ()
+        _fund_credit(session, scope, account, "95.00")
+        assert [r.record for r in check.find(session, scope.tenant_id)] == [
+            str(invoice_id)
+        ]
+        session.rollback()
+
+
+def test_only_staff_end_the_expectation_by_paying_whole(scratch, monkeypatch):
+    monkeypatch.setattr(road, "_permitted", lambda *args: True)
+    admin_url, tenant_url, _ = scratch
+    scope = _scope(admin_url)
+    checks = {c.code: c for c in CHECKS}
+    with billing._session(tenant_url, scope) as session:
+        account, invoice_id, _ = _invoice(session, scope, elected=True)
+        _fund_credit(session, scope, account, "100.00")
+        # the customer's own press pays up to the expected tax and no further
+        spread_chosen.use_on_chosen(_ctx(session, scope), account.id, [invoice_id])
+        assert _open(session, scope, account) == Decimal("5")
+        whole = checks["billing.paid_whole_tax_expected"]
+        assert [r.record for r in whole.find(session, scope.tenant_id)] == [
+            str(invoice_id)
+        ]
+        assert (
+            checks["billing.paid_less_expected_tax"].find(session, scope.tenant_id)
+            == ()
+        )
+        # staff type the whole amount: nothing was withheld
+        money_buttons._use_money(
+            _ctx(session, scope, "two"), invoice_id, {"amount": "5.00"}
+        )
+        assert _open(session, scope, account) == Decimal("0")
+        assert whole.find(session, scope.tenant_id) == ()
+        session.rollback()
+
+
+def test_a_credit_note_lowers_the_expectation_by_its_share(scratch):
+    admin_url, tenant_url, _ = scratch
+    scope = _scope(admin_url)
+    with billing._session(tenant_url, scope) as session:
+        _, invoice_id, _ = _invoice(session, scope, elected=True)
+        issue_credit_note(
+            session,
+            scope=scope,
+            command=IssueCreditNote(
+                original_document_id=invoice_id,
+                pre_tax_amount=_money("50.00"),
+                tax_amount=_money("0.00"),
+                total_amount=_money("50.00"),
+                reason="half taken back",
+                series_code="credit",
+                reference_date=billing.NOW.date(),
+                actor_ref="billing-test",
+                correlation_id=f"credit:{invoice_id}",
+                occurred_at=billing.NOW,
+                document_profile_code="credit.standard",
+                document_profile_version="1",
+            ),
+            numbering=billing.NUMBERING,
+        )
+        assert _released(session, invoice_id) == Decimal("2.50")
+        session.rollback()
+
+
 def test_foreign_key_validated_on_a_clean_database_and_history_stays_not_valid(
     scratch, monkeypatch
 ):
     """A discharge accepted before the freeze stays, NOT VALID and noted."""
-    from alembic import command as alembic_command
     from alembic.config import Config
+
+    from alembic import command as alembic_command
 
     admin_url, _, _ = scratch
     engine = billing.create_engine(admin_url)
@@ -404,7 +551,9 @@ def test_foreign_key_validated_on_a_clean_database_and_history_stays_not_valid(
     ) as (history_admin, history_tenant, _):
         scope = _scope(history_admin)
         monkeypatch.setattr(
-            service, "_require_frozen_withholding", lambda *a, **k: None
+            service,
+            "_require_frozen_withholding",
+            stand_in(service._require_frozen_withholding, lambda *a, **k: None),
         )
         with billing._session(history_tenant, scope) as session:
             account, invoice_id, evidence = _invoice(session, scope, elected=False)
@@ -886,15 +1035,18 @@ def test_withholding_already_accepted_under_old_rules_does_not_block_a_freeze(
     scratch, monkeypatch
 ):
     """Older records stay correctable: outstanding plus already-withheld bounds it."""
-    from alembic import command as alembic_command
     from alembic.config import Config
+
+    from alembic import command as alembic_command
 
     with billing._scratch_database(
         (ModulePlane.TENANT,), target_revision="bi_0015_line_price_version_fk"
     ) as (history_admin, history_tenant, _):
         scope = _scope(history_admin)
         monkeypatch.setattr(
-            service, "_require_frozen_withholding", lambda *a, **k: None
+            service,
+            "_require_frozen_withholding",
+            stand_in(service._require_frozen_withholding, lambda *a, **k: None),
         )
         with billing._session(history_tenant, scope) as session:
             account, invoice_id, tax = _v2_invoice(session, scope)

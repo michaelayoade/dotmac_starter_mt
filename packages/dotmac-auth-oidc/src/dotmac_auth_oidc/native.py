@@ -31,7 +31,6 @@ from dotmac_auth_oidc.errors import (
 )
 from dotmac_auth_oidc.transport import (
     DEFAULT_TIMEOUT_SECONDS,
-    HttpxTransport,
     Transport,
 )
 
@@ -141,7 +140,7 @@ class NativeIDTokenVerifier:
         self,
         config: PublicNativeClientConfig,
         *,
-        transport: Transport | None = None,
+        transport: Transport,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         discovery_ttl: float = DEFAULT_DISCOVERY_TTL_SECONDS,
         jwks_ttl: float = DEFAULT_JWKS_TTL_SECONDS,
@@ -150,7 +149,7 @@ class NativeIDTokenVerifier:
         self._config = config
         self._cache = ProviderCache(
             config.issuer,
-            transport=transport or HttpxTransport(),
+            transport=transport,
             discovery_override=config.discovery_url,
             jwks_override=config.jwks_uri,
             timeout=timeout,

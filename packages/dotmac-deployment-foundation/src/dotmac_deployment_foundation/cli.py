@@ -29,23 +29,29 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle only matters to a checker
     from .authorization import ExecutionGrant
+    from .backup_order import BackupOrder
     from .engine.run import DeploymentOutcome, Effects
     from .execution_bindings import ExecutionBindings
     from .execution_plan import HostPrestateV1
     from .exposure import ExposureEffects, VerificationReport
+    from .spec import BackupDataset, BackupDocument
 
+from .app.config import DEFAULT_SERVER, load_server, read_environment
 from .authorization import OPERATIONS
 from .errors import (
     DeploymentFoundationError,
     PreconditionFailed,
     RenderDrift,
     SpecError,
+    StepFailed,
 )
-from .spec import ProductDeploymentSpec
+from .spec import BackupDataset, BackupDocument, ProductDeploymentSpec
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_USAGE = 2
+#: A backup was made and kept, but something about it needs a person.
+EXIT_HELD = 4
 
 DEFAULT_DESCRIPTOR = "deploy/product.toml"
 DEFAULT_OUTPUT_DIR = "deploy/rendered"
@@ -343,6 +349,11 @@ def cmd_validate(args: argparse.Namespace) -> int:
             "run no backup. If this product has durable state, that is a defect in "
             "the descriptor rather than a property of the deployment."
         )
+    from .dataset_backup import FILES_NOT_NAMED, files_not_named
+
+    uploads = any(role.volumes for role in spec.roles if role.replicas)
+    if files_not_named(spec.backup_datasets, uploads=uploads):
+        print(f"  NOTE: {FILES_NOT_NAMED}")
     return EXIT_OK
 
 
@@ -795,9 +806,10 @@ def cmd_backup(args: argparse.Namespace) -> int:
         print(f"  encryption       {dataset.encryption}")
         print(f"  offsite          {dataset.offsite or '(none declared)'}")
         print(f"  verified when    {checks.describe()}")
-        print(
-            f"  restore proof    at most {dataset.restore_proof_max_age_days} days old"
-        )
+        proofs = [("restore proof   ", dataset.restore_proof_max_age_days)]
+        if dataset.offsite:
+            proofs.append(("off-site opened ", dataset.offsite_proof_days))
+        print("\n".join(f"  {name} at most {days} days old" for name, days in proofs))
         # Printed beside the window rather than merged into it. Cadence decides
         # STALENESS; the window above decides whether recovery has ever been
         # demonstrated. A product taking hourly backups nobody has restored
@@ -816,6 +828,851 @@ def cmd_backup(args: argparse.Namespace) -> int:
                 "instead -- a backup step here would attribute to this product "
                 "an act it does not perform"
             )
+    return EXIT_OK
+
+
+def _backup_target(args: argparse.Namespace):
+    """The declared dataset, its folder and environment, from `[backup]` alone."""
+    from .dataset_backup import DEFAULT_ROOT, dataset_folder
+    from .spec import load_backup
+
+    document = load_backup(args.descriptor)
+    dataset = document.dataset(args.dataset)
+    if dataset.kind == "object_store":
+        raise PreconditionFailed(
+            f"dataset {dataset.code!r} is external object storage, which this "
+            "tool does not back up"
+        )
+    if dataset.server is None and dataset.volume is None:
+        raise PreconditionFailed(
+            f"dataset {dataset.code!r} declares no [server] or [files] table, so "
+            "there is nothing to work with outside a deployment"
+        )
+    environment = args.environment or document.environment
+    if not environment:
+        raise PreconditionFailed(
+            "no environment: the file declares none, so give --environment. It "
+            "keeps one installation's runs apart from another's"
+        )
+    root = Path(args.root) if args.root else DEFAULT_ROOT
+    folder = dataset_folder(root, environment, document.product, dataset.code)
+    return document, dataset, environment, root, folder
+
+
+def _backup_docker(args: argparse.Namespace):  # type: ignore[no-untyped-def,unused-ignore]
+    from .dataset_backup import Docker
+    from .toolchain import DEFAULT_TOOLS, require_absolute_tool
+
+    return Docker(
+        require_absolute_tool(
+            args.docker_bin or DEFAULT_TOOLS["docker"], what="docker_bin"
+        )
+    )
+
+
+def _volume_here(
+    args: argparse.Namespace,
+    document: BackupDocument,
+    dataset: BackupDataset,
+    environment: str,
+) -> tuple[str, tuple[str, ...]]:
+    """The dataset's Docker volume here and the Compose projects of the app that
+    mounts it. A volume of the roles has the name this server gives it: asked at
+    every run, so that a run reads what the app uses now."""
+    source = dataset.volume
+    if source is None:
+        raise PreconditionFailed(f"dataset {dataset.code!r} names no volume")
+    if source.role_volume is None:
+        return source.volume, ()
+    here = read_environment(load_server(Path(args.server)), environment)
+    if here.product != document.product:
+        raise PreconditionFailed(
+            f"environment {environment!r} is of {here.product!r}, the file is of "
+            f"{document.product!r}"
+        )
+    return here.volume(source.role_volume), (*here.web_projects, here.work_project)
+
+
+def _person() -> str:
+    import getpass
+    import os
+
+    return os.environ.get("SUDO_USER") or getpass.getuser()
+
+
+def _clear_rehearsals(docker, folder: Path) -> int:
+    """Remove what a killed rehearsal of this folder left running."""
+    import tempfile
+
+    from .dataset_rehearsal import remove_leftovers
+
+    if not folder.is_dir():
+        return 0
+    with tempfile.TemporaryFile() as log:
+        return remove_leftovers(docker, folder, log, locked=False)
+
+
+def _key_check(args: argparse.Namespace, *, image_alone: bool = False):
+    """`image_alone`: a restore also uses the image to pause outside work."""
+    from .dataset_rehearsal import AppKeyCheck
+
+    if bool(args.app_image) != bool(args.key_dir) and not (
+        image_alone and args.app_image
+    ):
+        raise PreconditionFailed("--app-image and --key-dir go together")
+    if not args.key_dir:
+        return None
+    return AppKeyCheck(image=args.app_image, key_dir=Path(args.key_dir))
+
+
+def _identity(args: argparse.Namespace) -> Path | None:
+    return Path(args.identity_file) if args.identity_file else None
+
+
+def _standing_order(
+    args: argparse.Namespace,
+    document: BackupDocument,
+    environment: str,
+    *,
+    scheduled_backup: bool = False,
+) -> BackupOrder:
+    from .backup_order import STANDING, load_order
+
+    return load_order(
+        args.authorization or "",
+        kind=STANDING,
+        product=document.product,
+        environment=environment,
+        scheduled_backup=scheduled_backup,
+    )
+
+
+def _check_restore_clock(
+    args: argparse.Namespace,
+    document: BackupDocument,
+    environment: str,
+    datasets: Sequence[BackupDataset],
+    order: BackupOrder,
+) -> None:
+    """A restore order lasts a day, so a wrong clock matters: compare with the
+    second place when it answers, and otherwise say what is being assumed."""
+    import tempfile
+    import time
+
+    from .backup_offsite import offsite_for
+    from .backup_order import CLOCK_SKEW_SECONDS
+
+    for dataset in datasets:
+        if not dataset.offsite:
+            continue
+        try:
+            offsite = offsite_for(
+                dataset,
+                product=document.product,
+                environment=environment,
+                timeout_seconds=min(args.timeout_seconds, 60),
+                restore=True,
+                age=_age_bin(args),
+            )
+            assert offsite is not None  # nosec B101 -- one is declared
+            with tempfile.TemporaryFile() as log:
+                there = offsite.listing(log)[0]
+        except DeploymentFoundationError:
+            continue
+        if abs(there - time.time()) > CLOCK_SKEW_SECONDS:
+            raise PreconditionFailed(
+                "this server's clock is more than "
+                f"{CLOCK_SKEW_SECONDS} seconds from the second place's"
+            )
+        return
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    print(
+        "the clock is not compared with a second place: this server's time is "
+        f"{now}, and the order runs {order.window}"
+    )
+
+
+def _files_to_restore(
+    args: argparse.Namespace,
+    document: BackupDocument,
+    environment: str,
+    root: Path,
+    datasets: Sequence[BackupDataset],
+) -> list[str]:
+    """For the restore's dry run: what the run it would take says of files. Only
+    the manifests in this server's folder are read."""
+    from .dataset_backup import (
+        MANIFEST_SUFFIX,
+        dataset_folder,
+        files_sentence,
+        manifests,
+    )
+
+    lines = []
+    for dataset in datasets:
+        if dataset.kind != "postgres":
+            continue
+        if args.from_offsite:
+            lines.append(
+                f"{dataset.code}: database only; files: not read (second place)"
+            )
+            continue
+        folder = dataset_folder(root, environment, document.product, dataset.code)
+        runs = [(p.name.removesuffix(MANIFEST_SUFFIX), m) for p, m in manifests(folder)]
+        if args.run:
+            runs = [r for r in runs if r[0] == args.run.removesuffix(MANIFEST_SUFFIX)]
+        if not runs:
+            lines.append(f"{dataset.code}: database only; files: no run to read here")
+            continue
+        sound = [r for r in runs if not r[1]["holds"]]
+        stem, manifest = (sound or runs)[-1]
+        if said := files_sentence(manifest):
+            held = " (held)" if manifest["holds"] else ""
+            lines.append(f"{dataset.code}: {stem}{held}: {said}")
+        if stem != runs[-1][0]:
+            lines.append(
+                f"{dataset.code}: a newer run is held and is not taken unnamed: "
+                f"{runs[-1][0]}"
+            )
+    return lines
+
+
+def _list_restorable(
+    args: argparse.Namespace,
+    document: BackupDocument,
+    environment: str,
+    root: Path,
+    datasets: Sequence[BackupDataset],
+) -> None:
+    """What a restore order has to name: the runs and each target's identifier."""
+    import tempfile
+
+    from .backup_offsite import offsite_for
+    from .dataset_backup import MANIFEST_SUFFIX, dataset_folder, manifests
+    from .dataset_rehearsal import server_identity
+
+    with tempfile.TemporaryFile() as log:
+        for dataset in datasets:
+            if args.from_offsite:
+                offsite = offsite_for(
+                    dataset,
+                    product=document.product,
+                    environment=environment,
+                    timeout_seconds=args.timeout_seconds,
+                    restore=True,
+                    age=_age_bin(args),
+                )
+                if offsite is None:
+                    raise PreconditionFailed(f"{dataset.code} declares no second place")
+                files = offsite.listing(log)[1]
+                found = [
+                    (name, (files[name].get("record") or {}).get("holds"))
+                    for name in sorted(files)
+                    if name.endswith(MANIFEST_SUFFIX)
+                ]
+            else:
+                folder = dataset_folder(
+                    root, environment, document.product, dataset.code
+                )
+                found = [(p.name, m["holds"]) for p, m in manifests(folder)]
+            for name, holds in found:
+                print(f"{dataset.code}: {name}{f' held: {holds}' if holds else ''}")
+            assert dataset.server is not None  # nosec B101 -- the caller checked
+            try:
+                identifier = server_identity(
+                    dataset.server,
+                    dataset.kind,
+                    _backup_docker(args),
+                    log,
+                    args.timeout_seconds,
+                )
+            except (DeploymentFoundationError, OSError) as error:
+                identifier = f"not readable ({error})"
+            print(
+                f"{dataset.code}: the server of container "
+                f"{dataset.server.container} is {identifier}"
+            )
+
+
+def cmd_backup_rehearse(args: argparse.Namespace) -> int:
+    """Restore a run into a throwaway server and compare it."""
+    from .backup_offsite import offsite_for
+    from .dataset_mongo import NOT_ONE_MOMENT
+    from .dataset_rehearsal import (
+        DATA_ONLY,
+        HELD,
+        RESTORABLE,
+        rehearse,
+        rehearse_offsite,
+    )
+
+    document, dataset, environment, root, folder = _backup_target(args)
+    source = "the second place" if args.from_offsite else str(folder)
+    print(f"{dataset.code}: rehearse the newest run without a hold from {source}")
+    if not args.execute:
+        print("DRY RUN. Nothing was read or restored. Re-run with --execute.")
+        return EXIT_OK
+    _standing_order(args, document, environment)
+    offsite = None
+    if args.from_offsite:
+        offsite = offsite_for(
+            dataset,
+            product=document.product,
+            environment=environment,
+            timeout_seconds=args.timeout_seconds,
+            restore=True,
+            age=_age_bin(args),
+        )
+        if offsite is None:
+            raise PreconditionFailed("this dataset declares no second place")
+    docker, key_check = _backup_docker(args), _key_check(args)
+    held_reason, by = args.accept_held.strip(), _person()
+    if offsite is None:
+        result = rehearse(
+            product=document.product,
+            environment=environment,
+            dataset=dataset,
+            server=dataset.server,
+            docker=docker,
+            root=root,
+            run=args.run,
+            held_reason=held_reason,
+            by=by,
+            key_check=key_check,
+            timeout_seconds=args.timeout_seconds,
+        )
+    else:
+        result = rehearse_offsite(
+            offsite,
+            identity=_identity(args),
+            product=document.product,
+            environment=environment,
+            dataset=dataset,
+            server=dataset.server,
+            docker=docker,
+            root=root,
+            run=args.run,
+            held_reason=held_reason,
+            by=by,
+            key_check=key_check,
+            timeout_seconds=args.timeout_seconds,
+        )
+    if result.passed_over:
+        print(f"newer held run(s) not taken: {', '.join(result.passed_over)}")
+    print(f"backup-rehearse {document.product}/{dataset.code}: {result.outcome}")
+    said = f" ({result.files})" if result.files else ""
+    if result.outcome == RESTORABLE:
+        print(f"restorable: {result.manifest_path.name}{said}")
+        if not result.one_moment:
+            print(NOT_ONE_MOMENT)
+        return EXIT_OK
+    headline = {
+        DATA_ONLY: "data restored, secrets NOT recoverable",
+        HELD: "it restores, but it is not restorable",
+    }.get(result.outcome, "the restore FAILED")
+    print(f"error: {headline}: {'; '.join(result.problems)}{said}", file=sys.stderr)
+    return EXIT_REFUSED
+
+
+def cmd_backup_restore(args: argparse.Namespace) -> int:
+    """Restore the product's databases, or one, and set new role passwords."""
+    import tempfile
+
+    from .backup_offsite import offsite_for
+    from .backup_order import RESTORE, load_order
+    from .dataset_backup import DEFAULT_ROOT
+    from .dataset_rehearsal import restore, server_identity
+    from .restore_mark import APP_KEY_ROOT, write_restore_mark
+    from .spec import load_backup
+
+    document = load_backup(args.descriptor)
+    environment = args.environment or document.environment
+    if not environment:
+        raise PreconditionFailed("no environment: give --environment")
+    root = Path(args.root) if args.root else DEFAULT_ROOT
+    datasets = (
+        [document.dataset(args.dataset)]
+        if args.dataset
+        else [d for d in document.datasets if d.server is not None]
+    )
+    if not datasets or any(d.server is None for d in datasets):
+        raise PreconditionFailed("there is no dataset with a [server] to restore")
+    if args.list:
+        _list_restorable(args, document, environment, root, datasets)
+        return EXIT_OK
+    source = "the second place" if args.from_offsite else str(root)
+    for dataset in datasets:
+        assert dataset.server is not None  # nosec B101 -- checked above
+        print(
+            f"{dataset.code}: restore from {source} into database "
+            f"{dataset.server.database} in container {dataset.server.container}"
+        )
+    print(f"new passwords into {args.secrets_dir}")
+    if not args.execute:
+        for line in _files_to_restore(args, document, environment, root, datasets):
+            print(line)
+        print("DRY RUN. Nothing was restored. Re-run with --execute.")
+        return EXIT_OK
+    order = load_order(
+        args.authorization or "",
+        kind=RESTORE,
+        product=document.product,
+        environment=environment,
+    )
+    named = dict(order.runs or {})
+    codes = [args.dataset] if args.dataset else sorted(named)
+    if other := [code for code in codes if code not in named]:
+        raise PreconditionFailed(f"the order does not cover {other}")
+    datasets = [document.dataset(code) for code in codes]
+    if any(d.server is None for d in datasets):
+        raise PreconditionFailed("the order names a dataset with no [server]")
+    if args.run and (
+        len(codes) != 1
+        or args.run.removesuffix(".dmbackup.json")
+        != named[codes[0]].removesuffix(".dmbackup.json")
+    ):
+        raise PreconditionFailed("the order names another run")
+    _check_restore_clock(args, document, environment, datasets, order)
+    docker = _backup_docker(args)
+    with tempfile.TemporaryFile() as log:
+        for dataset in datasets:
+            assert dataset.server is not None  # nosec B101 -- checked above
+            found = server_identity(
+                dataset.server, dataset.kind, docker, log, args.timeout_seconds
+            )
+            if found != order.server:
+                raise PreconditionFailed(
+                    f"{dataset.code}: this is database server {found}, not the "
+                    f"server the order names ({order.server})"
+                )
+    offsites = None
+    if args.from_offsite:
+        offsites = {}
+        for dataset in datasets:
+            offsite = offsite_for(
+                dataset,
+                product=document.product,
+                environment=environment,
+                timeout_seconds=args.timeout_seconds,
+                restore=True,
+                age=_age_bin(args),
+            )
+            if offsite is None:
+                raise PreconditionFailed(f"{dataset.code} declares no second place")
+            offsites[dataset.code] = offsite
+    marked: list[bool] = []
+    mark_dir = Path(args.key_dir or f"{APP_KEY_ROOT}/{document.product}")
+    done, remaining = restore(
+        mark=lambda: marked.append(write_restore_mark(mark_dir)),
+        key_folder=mark_dir,
+        replaces=args.replaces,
+        order=order,
+        product=document.product,
+        environment=environment,
+        datasets=datasets,
+        docker=docker,
+        secrets_dir=Path(args.secrets_dir),
+        root=root,
+        offsites=offsites,
+        identity=_identity(args),
+        run=args.run,
+        held_reason=args.accept_held.strip(),
+        by=_person(),
+        key_check=_key_check(args, image_alone=True),
+        app_image=args.app_image,
+        data_only=args.data_only,
+        timeout_seconds=args.timeout_seconds,
+    )
+    if marked != [True]:
+        print(
+            f"notice: no app key folder at {mark_dir}, so no restore mark was "
+            "written; copying between apps will not notice the data went back",
+            file=sys.stderr,
+        )
+    if args.data_only:
+        print("data only: stored passwords and keys cannot be recovered")
+    if args.replaces:
+        print(f"Don't open {args.replaces} for work again.")
+    for code, path in done.runs.items():
+        if done.passed_over.get(code):
+            print(f"{code}: newer held run(s) not taken: {done.passed_over[code]}")
+        print(f"{code}: restored {path.name}")
+        if done.paused[code]:
+            print(
+                f"{code}: outside work is paused until `dotmac-app-key "
+                "confirm-restore` (without --apply it says what to type)"
+            )
+        else:
+            print(f"{code}: pause skipped, this app has no app keys")
+    for role, path in done.passwords.items():
+        print(f"new password for {role} written to {path}")
+    if remaining:
+        print(
+            "error: data restored, secrets NOT recoverable: do not open the app: "
+            + "; ".join(remaining),
+            file=sys.stderr,
+        )
+        return EXIT_REFUSED
+    return EXIT_OK
+
+
+def cmd_backup_restore_files(args: argparse.Namespace) -> int:
+    """A run of files into a new volume. Nothing that exists is written."""
+    from .volume_backup import restore_into_new
+
+    document, dataset, environment, root, _ = _backup_target(args)
+    if dataset.volume is None:
+        raise PreconditionFailed(f"dataset {dataset.code!r} has no [files] table")
+    print(f"{dataset.code}: restore {args.run} into new volume {args.into}")
+    if not args.execute:
+        print("DRY RUN. Nothing was read or restored. Re-run with --execute.")
+        return EXIT_OK
+    count = restore_into_new(
+        product=document.product,
+        environment=environment,
+        dataset=dataset,
+        docker=_backup_docker(args),
+        into=args.into,
+        run=args.run,
+        root=root,
+        timeout_seconds=args.timeout_seconds,
+    )
+    print(
+        f"{count} file(s) restored and compared. The app still uses its old "
+        "volume. When you have looked, name the new one under [volumes] in "
+        "environment.toml and start the app again: the backup follows it."
+    )
+    return EXIT_OK
+
+
+def cmd_monitoring_render(args: argparse.Namespace) -> int:
+    """The collector's configuration and the monitoring server's rules."""
+    from .monitoring_collector import (
+        Scraped,
+        central_dashboard,
+        central_rules,
+        collector_config,
+    )
+
+    scraped = []
+    for item in args.read:
+        parts = item.split(",")
+        if len(parts) != 3:
+            raise PreconditionFailed("--read takes JOB,INSTANCE,HOST:PORT")
+        scraped.append(Scraped(*parts))
+    out = Path(args.output_dir)
+    files = {
+        "config.alloy": collector_config(args.server, scraped, args.extra_name),
+        "dotmac-apps.rules.yml": central_rules(
+            args.expect or sorted({each.instance for each in scraped})
+        ),
+        "dotmac-apps.dashboard.json": central_dashboard(),
+    }
+    for name, text in files.items():
+        if not args.execute:
+            print(f"# {out / name}\n{text}")
+            continue
+        out.mkdir(parents=True, exist_ok=True)
+        (out / name).write_text(text, "utf-8")
+        print(f"wrote {out / name}")
+    if not args.execute:
+        print("DRY RUN. Nothing was written. Re-run with --execute.")
+    return EXIT_OK
+
+
+def _with_files(  # type: ignore[no-untyped-def]
+    result,
+    dataset: BackupDataset,
+    datasets: Sequence[BackupDataset],
+    root: str | None,
+    environment: str,
+    product: str,
+):
+    """The newest local run's sentence on files, on its health."""
+    from dataclasses import replace
+
+    from .dataset_backup import (
+        dataset_folder,
+        files_in_no_backup,
+        files_not_named,
+        files_sentence,
+        manifests,
+    )
+
+    if dataset.kind != "postgres":
+        return result
+    if not root:
+        return replace(result, files="database only; files: not read here")
+    runs = manifests(dataset_folder(Path(root), environment, product, dataset.code))
+    if not runs:
+        return result
+    newest = runs[-1][1]
+    # Said while the hold stands, not after somebody has ended it.
+    held = any(str(h).startswith("files-outside:") for h in newest["holds"])
+    problems = result.problems
+    if files_not_named(datasets, uploads=held):
+        problems = (*problems, "files-not-named")
+    return replace(
+        result,
+        problems=problems,
+        files=files_sentence(newest),
+        files_unbacked=files_in_no_backup(newest),
+    )
+
+
+def cmd_backup_health(args: argparse.Namespace) -> int:
+    """Read the second place and report. Changes nothing but the report files."""
+    import tempfile
+    from dataclasses import replace
+
+    from .backup_health import (
+        DatasetHealth,
+        assess,
+        local_health,
+        with_space,
+        write_alert_rules,
+        write_reports,
+    )
+    from .backup_offsite import offsite_for
+    from .dataset_backup import dataset_folder
+    from .spec import load_backup
+
+    document = load_backup(args.descriptor)
+    environment = args.environment or document.environment
+    if not environment:
+        raise PreconditionFailed("no environment: give --environment")
+    left: set[str] = set()
+    if args.root:
+        # On the database's own server, this check also clears what a killed
+        # rehearsal left running, and says so.
+        for dataset in document.datasets:
+            folder = dataset_folder(
+                Path(args.root), environment, document.product, dataset.code
+            )
+            if _clear_rehearsals(_backup_docker(args), folder):
+                left.add(dataset.code)
+    datasets = [
+        d for d in document.datasets if d.server is not None or d.volume is not None
+    ]
+    if not datasets:
+        raise PreconditionFailed("the file declares no dataset this tool backs up")
+
+    def report(found: list[DatasetHealth]) -> None:
+        write_reports(
+            found,
+            product=document.product,
+            environment=environment,
+            status_file=Path(args.status_file),
+            metrics_file=Path(args.metrics_file) if args.metrics_file else None,
+            check_interval_seconds=args.check_interval_seconds,
+        )
+
+    if args.rules_file:
+        write_alert_rules(
+            Path(args.rules_file),
+            product=document.product,
+            environment=environment,
+            datasets=[d.code for d in datasets],
+            check_interval_seconds=args.check_interval_seconds,
+        )
+    # "Not well" first: a check that dies must not leave the last good answer.
+    report([DatasetHealth(d.code, ("check-not-finished",)) for d in datasets])
+    results = []
+    with tempfile.TemporaryFile() as log:
+        for dataset in datasets:
+            try:
+                offsite = offsite_for(
+                    dataset, product=document.product, environment=environment
+                )
+            except PreconditionFailed:
+                offsite = None
+            local = (
+                dataset_folder(
+                    Path(args.root), environment, document.product, dataset.code
+                )
+                if args.root
+                else None
+            )
+            results.append(
+                assess(dataset, offsite, log, folder=local)
+                if offsite is not None
+                else local_health(dataset.code, local)
+            )
+    if args.warn_nights < 1:
+        raise PreconditionFailed("--warn-nights is at least 1")
+    results = with_space(results, warn_nights=args.warn_nights)
+    results = [
+        _with_files(
+            result, dataset, document.datasets, args.root, environment, document.product
+        )
+        for result, dataset in zip(results, datasets, strict=True)
+    ]
+    results = [
+        replace(r, problems=(*r.problems, "rehearsal-left-a-copy"))
+        if r.dataset in left and "rehearsal-left-a-copy" not in r.problems
+        else r
+        for r in results
+    ]
+    report(results)
+    for result in results:
+        well = "files not known" if result.files_unbacked else "well"
+        print(
+            f"backup-health {document.product}/{result.dataset}: "
+            f"{', '.join(result.problems) or well}"
+            f"{f' ({result.files})' if result.files else ''}"
+        )
+    return EXIT_REFUSED if any(r.problems for r in results) else EXIT_OK
+
+
+def _age_bin(args: argparse.Namespace) -> str:
+    from .backup_age import AGE_BIN
+
+    return args.age_bin or AGE_BIN
+
+
+def cmd_backup_run(args: argparse.Namespace) -> int:
+    """One dataset's capture. Reads only the file's `[backup]` table."""
+    from .backup_health import report_attempt
+    from .backup_offsite import apply_retention, offsite_for, send_pending
+    from .dataset_backup import (
+        GLOBALS_EXIT,
+        BackupRun,
+        files_in_no_backup,
+        files_sentence,
+        known_databases,
+        run_backup,
+    )
+    from .dataset_mongo import NOT_ONE_MOMENT
+    from .volume_backup import run_volume_backup
+
+    document, dataset, environment, root, folder = _backup_target(args)
+    if dataset.volume is not None:
+        volume, projects = _volume_here(args, document, dataset, environment)
+        print(f"{dataset.code}: files of volume {volume}, into {folder}")
+    else:
+        print(
+            f"{dataset.code}: database {dataset.server.database} in container "
+            f"{dataset.server.container}, into {folder}"
+        )
+    if not args.execute:
+        print("DRY RUN. Nothing was read or written. Re-run with --execute.")
+        if dataset.offsite_recipients_fault:
+            raise PreconditionFailed(
+                f"the copy would be refused: {dataset.offsite_recipients_fault}"
+            )
+        return EXIT_OK
+    order = _standing_order(args, document, environment, scheduled_backup=True)
+    if order.run_out:
+        print(f"the order ran out ({order.window}): nothing old is removed")
+    offsite = offsite_for(
+        dataset,
+        product=document.product,
+        environment=environment,
+        timeout_seconds=args.timeout_seconds,
+        age=_age_bin(args),
+    )
+    done: list[str] = []
+
+    def copy_and_clean(run: BackupRun) -> None:
+        if offsite is not None:
+            done.extend(f"copied {s}" for s in send_pending(folder, offsite))
+        elif dataset.offsite_recipients_fault:
+            # Keys and no `offsite` line: somebody expects a copy.
+            raise StepFailed(
+                "offsite", f"not copied: {dataset.offsite_recipients_fault}"
+            )
+        if order.run_out:
+            return
+        done.extend(
+            f"removed {s}"
+            for s in apply_retention(
+                folder,
+                dataset,
+                needs_offsite=offsite is not None,
+                order_not_after=order.not_after,
+            )
+        )
+
+    accept = {}
+    for item in args.accept:
+        hold, _, reason = item.partition("=")
+        if not hold or not reason.strip():
+            raise PreconditionFailed("--accept takes HOLD=reason")
+        accept[hold] = reason.strip()
+    docker = _backup_docker(args)
+    leftovers = _clear_rehearsals(docker, folder)
+    outcome, step = "failed", "unknown"
+    try:
+        if dataset.volume is not None:
+            run = run_volume_backup(
+                after=copy_and_clean,
+                product=document.product,
+                environment=environment,
+                dataset=dataset,
+                volume=volume,
+                projects=projects,
+                docker=docker,
+                root=root,
+                timeout_seconds=args.timeout_seconds,
+                reserve_bytes=args.reserve_mb * 1024 * 1024,
+            )
+        else:
+            run = run_backup(
+                after=copy_and_clean,
+                known=known_databases(document.datasets, dataset.server.container),
+                accept=accept,
+                accepted_by=_person() if accept else "",
+                datasets=document.datasets,
+                product=document.product,
+                environment=environment,
+                dataset=dataset,
+                server=dataset.server,
+                docker=docker,
+                root=root,
+                timeout_seconds=args.timeout_seconds,
+                reserve_bytes=args.reserve_mb * 1024 * 1024,
+            )
+        outcome, step = ("held" if run.holds else "ok"), ""
+    except StepFailed as error:
+        step = error.step
+        # One line per run for the server's journal, failures included.
+        print(f"backup-run {document.product}/{dataset.code}: FAILED")
+        if error.step == "offsite" or error.exit_code != GLOBALS_EXIT:
+            raise
+        print(f"error: {error}", file=sys.stderr)
+        return GLOBALS_EXIT
+    finally:
+        report_attempt(
+            folder,
+            offsite,
+            outcome=outcome,
+            step=step,
+            order_not_after=order.not_after,
+            leftovers=leftovers,
+            reserve_bytes=args.reserve_mb * 1024 * 1024,
+        )
+    state = "complete"
+    if run.holds:
+        state = "incomplete"
+    elif files_in_no_backup(run.manifest):
+        state = "database only, not the files"
+    if said := files_sentence(run.manifest):
+        state = f"{state} ({said})"
+    print(f"backup-run {document.product}/{dataset.code}: {state}")
+    print(f"kept: {run.manifest_path}")
+    for name in run.manifest.get("kept_databases", {}):
+        print(f"notice: database {name} was left by a restore and is not backed up")
+    if not run.manifest.get("one_moment", True):
+        print(NOT_ONE_MOMENT)
+    for line in done:
+        print(line)
+    if run.holds:
+        print(
+            f"error: the run is kept, but {list(run.holds)}. Nothing is deleted "
+            "until this is put right, or accepted with --accept HOLD=reason",
+            file=sys.stderr,
+        )
+        return EXIT_HELD
     return EXIT_OK
 
 
@@ -1219,6 +2076,7 @@ def cmd_drift(args: argparse.Namespace) -> int:
     return EXIT_OK if report.clean else EXIT_REFUSED
 
 
+# Not registered: `rollback` is `app rollback` now. Removed with the old engine.
 def cmd_rollback(args: argparse.Namespace) -> int:
     from .engine.plan import build_plan, steps_for_rollback
 
@@ -1381,6 +2239,26 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("-o", "--output-dir", default=DEFAULT_OUTPUT_DIR)
     render.add_argument("--thresholds", help="JSON file of alert thresholds")
 
+    monitor = add(
+        "monitoring-render",
+        cmd_monitoring_render,
+        "the collector's configuration and the central rules (DRY RUN unless "
+        "--execute)",
+    )
+    monitor.add_argument("--server", required=True, help="this server's name")
+    monitor.add_argument(
+        "--read", action="append", required=True, metavar="JOB,INSTANCE,HOST:PORT"
+    )
+    monitor.add_argument(
+        "--expect",
+        action="append",
+        default=[],
+        help="every instance, on every server, that must report",
+    )
+    monitor.add_argument("--extra-name", action="append", default=[])
+    monitor.add_argument("-o", "--output-dir", required=True)
+    monitor.add_argument("--execute", action="store_true")
+
     audit = add(
         "image-audit", cmd_image_audit, "audit a built image against the contract"
     )
@@ -1394,6 +2272,126 @@ def build_parser() -> argparse.ArgumentParser:
     add("preflight", cmd_preflight, "show the gates that run before any mutation")
     add("migrate", cmd_migrate, "show the migration contract")
     add("backup", cmd_backup, "show the backup policy and what verification means")
+
+    capture = add(
+        "backup-run",
+        cmd_backup_run,
+        "back up one declared dataset (DRY RUN unless --execute)",
+    )
+    capture.add_argument("--reserve-mb", type=int, default=1024)
+    capture.add_argument(
+        "--server",
+        default=DEFAULT_SERVER,
+        help="the server's own file, which says the name of a volume of the roles; "
+        f"default {DEFAULT_SERVER}",
+    )
+    capture.add_argument(
+        "--accept",
+        action="append",
+        default=[],
+        metavar="HOLD=reason",
+        help="accept one named hold; who and why are recorded",
+    )
+    check = add(
+        "backup-health",
+        cmd_backup_health,
+        "report whether the second place holds a recent, rehearsed copy",
+    )
+    check.add_argument("--status-file", required=True)
+    check.add_argument("--metrics-file")
+    check.add_argument("--rules-file", help="write the alarm rules here")
+    check.add_argument(
+        "--warn-nights",
+        type=int,
+        default=7,
+        help="good nights the space alarm leaves (default 7)",
+    )
+    check.add_argument(
+        "--check-interval-seconds",
+        type=int,
+        default=3600,
+        help="how often this runs; overdue after twice that",
+    )
+    check.add_argument("--environment", help="default: the file's own")
+    check.add_argument("--root", help="local runs, when checked on their server")
+    check.add_argument("--docker-bin", default="", help="absolute path to docker")
+    restore = add(
+        "backup-rehearse",
+        cmd_backup_rehearse,
+        "restore the newest run into a throwaway server (DRY RUN unless --execute)",
+    )
+    onto = add(
+        "backup-restore",
+        cmd_backup_restore,
+        "restore onto a new, empty server, run as root (DRY RUN unless --execute)",
+    )
+    onto.add_argument(
+        "--secrets-dir", required=True, help="where new role passwords are written"
+    )
+    onto.add_argument(
+        "--replaces",
+        default="",
+        help="<container>/<database> being replaced, its app stopped: the highest "
+        "document numbers are read there first",
+    )
+    for child in (restore, onto):
+        child.add_argument(
+            "--app-image",
+            help="the app image: checks the keys; a restore pauses outside work",
+        )
+        child.add_argument(
+            "--key-dir", help="key files restored from the separately kept copy"
+        )
+    for child in (restore, onto):
+        child.add_argument("--run", help="a run by name; default: newest not held")
+        child.add_argument(
+            "--accept-held", default="", help="why a held run named by --run is used"
+        )
+        child.add_argument(
+            "--from-offsite",
+            action="store_true",
+            help="fetch from the second place with the restore login",
+        )
+        child.add_argument(
+            "--identity-file",
+            help="the age opening key, a file only you can read, for this run",
+        )
+    onto.add_argument("--list", action="store_true", help="name the local runs")
+    onto.add_argument(
+        "--data-only",
+        action="store_true",
+        help="restore without the app keys: stored passwords and keys cannot be "
+        "recovered. Recorded with the restore",
+    )
+    for child in (capture, restore, onto):
+        # A restore with no --dataset takes every database of the product.
+        child.add_argument("--dataset", required=child is not onto)
+        child.add_argument("--execute", action="store_true")
+        child.add_argument(
+            "--authorization",
+            help="the signed backup order (order.json beside order.json.sig), "
+            "needed with --execute. Not a Control Plane receipt. A restore "
+            "runs as root",
+        )
+        child.add_argument("--environment", help="default: the file's own")
+        child.add_argument("--root", help="local folder for runs")
+        child.add_argument("--docker-bin", default="", help="absolute path to docker")
+        child.add_argument("--age-bin", default="", help="absolute path to age")
+        child.add_argument("--timeout-seconds", type=int, default=3600, help="per step")
+
+    files = add(
+        "backup-restore-files",
+        cmd_backup_restore_files,
+        "restore a run of files into a new volume (DRY RUN unless --execute)",
+    )
+    files.add_argument("--dataset", required=True)
+    files.add_argument("--run", required=True, help="the run by name")
+    files.add_argument("--into", required=True, help="a volume that does not exist")
+    files.add_argument("--execute", action="store_true")
+    files.add_argument("--environment", help="default: the file's own")
+    files.add_argument("--root", help="local folder for runs")
+    files.add_argument("--docker-bin", default="", help="absolute path to docker")
+    files.add_argument("--timeout-seconds", type=int, default=3600, help="per step")
 
     rehearse = add(
         "restore-rehearsal",
@@ -1608,46 +2606,27 @@ def build_parser() -> argparse.ArgumentParser:
     drift_cmd.add_argument("--observed", required=True, help="JSON of observed digests")
     drift_cmd.add_argument("--thresholds")
 
-    rollback = add(
-        "rollback", cmd_rollback, "show the rollback plan, or why it is refused"
+    from .app.cli import (
+        ORDERS,
+        add_backup_status_arguments,
+        add_carry_out_arguments,
+        add_order_arguments,
     )
-    rollback.add_argument("--previous-image")
-    rollback.add_argument("--execute", action="store_true")
-    rollback.add_argument(
-        "--target",
-        default="",
-        help=(
-            "the host this deployment targets, matched against the "
-            "authorization receipt's target_ref. REQUIRED with --execute"
-        ),
+
+    group = sub.add_parser("app", help="prepare, deploy and recover one app")
+    orders = group.add_subparsers(dest="order_name", required=True)
+    for order in ORDERS:
+        add_order_arguments(orders.add_parser(order), order)
+    add_carry_out_arguments(orders.add_parser("carry-out"))
+    add_backup_status_arguments(orders.add_parser("backup-status"))
+    from .app.image_facts import add_arguments as add_image_facts_arguments
+
+    add_image_facts_arguments(
+        sub.add_parser("image-facts", help="write an image's /dotmac/deploy")
     )
-    rollback.add_argument(
-        "--authorization",
-        default="",
-        help=(
-            "path to the Platform CP authorization receipt permitting this "
-            "operation on this descriptor and target. REQUIRED with "
-            "--execute; the flag alone is intent, not permission"
-        ),
-    )
-    rollback.add_argument(
-        "--deploy-dir",
-        default=DEFAULT_DEPLOY_DIR,
-        help=(
-            "the host directory `--execute` runs against, "
-            f"default {DEFAULT_DEPLOY_DIR!r}"
-        ),
-    )
-    rollback.add_argument(
-        "--provider",
-        default=PROVIDER_COMPOSE_HOST,
-        # The in-package provider plus every DECLARED binding name. Names come
-        # from package metadata only — parsing this value imports no assembly
-        # code, so `validate` and a dry run stay side-effect free. Loading
-        # happens once, on the execute path (`_load_bindings`).
-        type=_provider_name,
-        metavar="PROVIDER",
-        help="the Effects implementation `--execute` runs the plan against",
+    add_order_arguments(
+        sub.add_parser("rollback", help="go back to the previous version"),
+        "rollback",
     )
 
     # Derived from the host-tool registry rather than listed again, so a tool
@@ -1673,7 +2652,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .engine.lock import DEFAULT_LOCK_DIR as _LOCK_DIR
 
-    for _sub in (deploy, rollback):
+    for _sub in (deploy,):
         _sub.add_argument(
             "--lock-dir",
             default=_LOCK_DIR,
@@ -1687,7 +2666,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .toolchain import DEFAULT_TOOLS as _HOST_TOOLS
 
-    for _sub in (deploy, rollback, observe):
+    for _sub in (deploy, observe):
         for _tool in _HOST_TOOLS:
             _sub.add_argument(
                 f"--{_tool.replace('_', '-')}-bin",

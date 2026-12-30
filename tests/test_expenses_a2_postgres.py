@@ -15,39 +15,39 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
+from dotmac_approvals import versions_dir as approvals_versions
 from dotmac_expenses import (
     AcceptClaimForReimbursement,
     AcceptedClaimLine,
-    ApplyDecision,
     ApprovedLineAmount,
     ClaimAccountingReceiptInput,
+    ClaimInputVat,
     ClaimLineDraft,
     CreateCategory,
     CreateClaim,
-    Decision,
     ExpensesError,
     HistoricalClaimLiabilityCommand,
     HistoricalClaimLiabilityEvidence,
     HistoricalClaimSettlement,
-    PolicyContext,
     RefusalCode,
     accept_claim_for_reimbursement,
     adjust_claim_liability,
     admit_historical_claim_liability,
-    apply_claim_decision,
     build_claim_liability_consequence,
     build_claim_settlement_consequence,
     build_claim_settlement_reversal_consequence,
     claim_liability_row_totals,
+    consequences,
     create_category,
     create_claim,
+    money_checks,
     record_claim_accounting_receipt,
     record_claim_settlement,
     reverse_claim_acceptance,
     reverse_claim_settlement,
-    submit_claim,
 )
 from dotmac_expenses.models import (
     TENANT_TABLES,
@@ -58,9 +58,19 @@ from dotmac_expenses.models import (
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.models import Party, PartyPerson, PartyType
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+
+from tests.expense_flow import decide as cast_vote
+from tests.expense_flow import (
+    install_approvals,
+    install_expense_commands,
+    sign_in,
+    submit,
+)
+from tests.past_the_orm import write_past_the_orm
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
@@ -97,6 +107,12 @@ def _url_for(base_url: str, dbname: str, *, user: str | None = None) -> str:
         host = userhost.rpartition("@")[2]
         scheme_userhost = f"{scheme}://{user}@{host}"
     return f"{scheme_userhost}/{dbname}"
+
+
+@pytest.fixture(autouse=True)
+def _approvals(monkeypatch: pytest.MonkeyPatch, kept_catalogues: None) -> None:
+    install_approvals(monkeypatch)
+    install_expense_commands(monkeypatch)
 
 
 @pytest.fixture
@@ -159,6 +175,7 @@ def _set_tenant(session: Session, tenant_id: uuid.UUID) -> None:
 def _tenant_session(url: str, tenant_id: uuid.UUID) -> Session:
     session = Session(create_engine(url))
     _set_tenant(session, tenant_id)
+    sign_in(session, tenant_id)
     return session
 
 
@@ -166,7 +183,9 @@ def _refused(session: Session, tenant_id: uuid.UUID, statement: object, needle: 
     """Run one statement that must be refused; restore the tenant context a
     rollback discards (a session-level GUC set in a rolled-back transaction)."""
     with pytest.raises(DBAPIError, match=needle):
-        session.execute(text(statement) if isinstance(statement, str) else statement)
+        write_past_the_orm(
+            session, text(statement) if isinstance(statement, str) else statement
+        )
     session.rollback()
     _set_tenant(session, tenant_id)
 
@@ -223,29 +242,15 @@ def _approved_claim(
             actor_reference="person:ada",
             recorded_at=NOW,
         )
-        submit_claim(
+        submit(db, scope, claim, NOW)
+        cast_vote(
             db,
-            scope=scope,
-            claim_id=claim.id,
-            context=PolicyContext(),
-            actor_reference="person:ada",
-            submitted_at=NOW,
-        )
-        apply_claim_decision(
-            db,
-            scope=scope,
-            claim_id=claim.id,
-            command=ApplyDecision(
-                decision=Decision.APPROVED,
-                decision_reference=f"approvals:{uuid.uuid4().hex[:6]}",
-                approved_lines=(
-                    ApprovedLineAmount(
-                        line_id=claim.lines[0].id, amount=Decimal(amount)
-                    ),
-                ),
+            scope,
+            claim,
+            NOW,
+            approved_lines=(
+                ApprovedLineAmount(line_id=claim.lines[0].id, amount=Decimal(amount)),
             ),
-            actor_reference="approvals",
-            decided_at=NOW,
         )
         claim_id = claim.id
         db.commit()
@@ -344,7 +349,11 @@ def _alembic_config():
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "alembic"))
     config.set_main_option(
-        "version_locations", f"{KERNEL_VERSIONS} {EXPENSES_VERSIONS}"
+        "version_locations",
+        f"{KERNEL_VERSIONS} {approvals_versions()} {EXPENSES_VERSIONS}",
+    )
+    config.attributes["module_plane_selections"] = (
+        ModulePlaneSelection(module="approvals", planes=(ModulePlane.TENANT,)),
     )
     return config
 
@@ -550,7 +559,7 @@ def test_claim_liability_lifecycle_rls_grants_and_guards_on_postgres(
             table.delete(),
         ):
             with pytest.raises(DBAPIError, match="append-only"), admin.begin() as conn:
-                conn.execute(statement)
+                write_past_the_orm(conn, statement)
     for statement, needle in (
         (
             "UPDATE mod_expenses.claim_liabilities SET amount = amount + 1",
@@ -586,11 +595,12 @@ def test_claim_liability_lifecycle_rls_grants_and_guards_on_postgres(
         ),
     ):
         with pytest.raises(DBAPIError, match=needle), admin.begin() as conn:
-            conn.execute(text(statement))
+            write_past_the_orm(conn, text(statement))
 
     # REVERSED is terminal at the database.
     with pytest.raises(DBAPIError, match="terminal"), admin.begin() as conn:
-        conn.execute(
+        write_past_the_orm(
+            conn,
             text(
                 "UPDATE mod_expenses.claim_liabilities SET status = 'open' "
                 "WHERE id = :id"
@@ -697,3 +707,71 @@ def test_downgrade_succeeds_when_empty_and_upgrade_returns(
         )
     admin.dispose()
     command.upgrade(config, "heads")
+
+
+def test_an_approval_just_after_midnight_makes_no_difference_in_the_tax_check(
+    migrated_scratch: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D-1395: the daily check counts by the day the books use."""
+    zone = "Africa/Lagos"
+    monkeypatch.setattr(
+        consequences,
+        "company_day",
+        lambda db, tenant, at: at.astimezone(ZoneInfo(zone)).date(),
+    )
+    admin_url, app_url = migrated_scratch
+    tenant_a, _ = _seed_tenants(admin_url)
+    party = _seed_party(admin_url, tenant_a)
+    claim_id = _approved_claim(admin_url, tenant_a, party, amount="107.50")
+    scope = TenantScope(tenant_a)
+    total = next(t for t in money_checks.TOTALS if t.code == "expenses.tax")
+
+    with _tenant_session(app_url, tenant_a) as db:
+        claim = db.get_one(ExpenseClaim, claim_id)
+        liability = accept_claim_for_reimbursement(
+            db,
+            scope=scope,
+            command=AcceptClaimForReimbursement(
+                claim_id=claim_id,
+                liability_account_ref=LIABILITY,
+                acceptance_reference="ACC-1",
+                accepted_by="finance:one",
+                lines=(
+                    AcceptedClaimLine(
+                        claim.lines[0].id,
+                        "acct:fuel",
+                        tax_account_ref="acct:vat",
+                        tax_amount=Decimal("7.50"),
+                    ),
+                ),
+                input_vat_mode=ClaimInputVat.IMMEDIATE,
+            ),
+            accepted_at=datetime(2026, 11, 30, 23, 30, tzinfo=UTC),  # 00:30
+            **_key(),
+        )
+        made = build_claim_liability_consequence(
+            db, tenant_id=tenant_a, liability_id=liability.id
+        )
+        record_claim_accounting_receipt(
+            db,
+            scope=scope,
+            command=ClaimAccountingReceiptInput(
+                "expense_claim_liability",
+                liability.id,
+                made.fingerprint,
+                "GL-1",
+                "e" * 64,
+            ),
+            recorded_at=NOW,
+            **_key(),
+        )
+
+        def claimed(day: date) -> dict[str, Decimal]:
+            found = db.execute(
+                text(total.sql), {"tenant_id": tenant_a, "day": day, "zone": zone}
+            )
+            return {row.account: row.total for row in found}
+
+        assert made.posting_date == date(2026, 12, 1)
+        assert claimed(date(2026, 11, 30)) == {}
+        assert claimed(date(2026, 12, 1)) == {"acct:vat": Decimal("7.50")}

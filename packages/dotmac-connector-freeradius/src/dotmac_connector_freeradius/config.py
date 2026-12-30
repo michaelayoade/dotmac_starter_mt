@@ -24,8 +24,13 @@ CONFIG_SCHEMA: dict[str, object] = {
         "radacct_table": {"type": "string", "maxLength": 64},
         "radpostauth_table": {"type": "string", "maxLength": 64},
         "nas_table": {"type": "string", "maxLength": 64},
-        "password_attribute": {"type": "string", "maxLength": 64},
-        "password_op": {"type": "string", "maxLength": 4},
+        "owner_table": {"type": "string", "maxLength": 64},
+        "unmarked_logins": {"type": "string", "enum": ["others", "free"]},
+        "only_server": {"type": "boolean"},
+        # Names of the attribute and operator a login's line is written
+        # with; not called "password": settings named so are refused.
+        "login_attribute": {"type": "string", "maxLength": 64},
+        "login_op": {"type": "string", "maxLength": 4},
         "default_reply_op": {"type": "string", "maxLength": 4},
         "interim_interval_seconds": {
             "type": "integer",
@@ -39,13 +44,9 @@ CONFIG_SCHEMA: dict[str, object] = {
         "captive_group": {"type": ["string", "null"], "maxLength": 64},
         "suspended_group": {"type": ["string", "null"], "maxLength": 64},
         "access_group_priority": {"type": "integer", "minimum": 0, "maximum": 100},
-        "secret_fetch_base_url": {"type": ["string", "null"], "maxLength": 253},
-        "secret_fetch_timeout_seconds": {
-            "type": "number",
-            "minimum": 0.5,
-            "maximum": 30,
-        },
         "poll_limit": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "reread_window_seconds": {"type": "integer", "minimum": 0, "maximum": 604800},
+        "clock_off_seconds": {"type": "integer", "minimum": 30, "maximum": 86400},
         "coa_timeout_seconds": {"type": "number", "minimum": 0.5, "maximum": 30},
         "lock_key_prefix": {"type": "string", "maxLength": 64},
     },
@@ -61,9 +62,17 @@ class TargetConfig:
     radacct_table: str = "radacct"
     radpostauth_table: str = "radpostauth"
     nas_table: str = "nas"
-    secret_fetch_base_url: str | None = None
-    secret_fetch_timeout_seconds: float = 10.0
+    owner_table: str = "dotmac_login_owner"
+    #: "free" only where no other program writes the server.
+    unmarked_logins: str = "others"
+    #: Its logins stand on no other sign-in server.
+    only_server: bool = False
     poll_limit: int = 200
+    #: How far back accounting is read again.
+    reread_window_seconds: int = 86400
+    #: A server's clock off by more is named on the connection, and nothing it
+    #: says then is counted. Not more than the seconds a session's start may move.
+    clock_off_seconds: int = 120
     coa_timeout_seconds: float = 5.0
     lock_key_prefix: str = "freeradius-projection"
     render: RenderConfig = field(default_factory=RenderConfig)
@@ -88,7 +97,6 @@ def target_config(config: Mapping[str, object]) -> TargetConfig:
         value = config.get(name)
         return value if isinstance(value, bool) else default
 
-    fetch_timeout = config.get("secret_fetch_timeout_seconds")
     timeout = config.get("coa_timeout_seconds")
     return TargetConfig(
         target_ref=text("target_ref", "primary"),
@@ -98,18 +106,19 @@ def target_config(config: Mapping[str, object]) -> TargetConfig:
         radacct_table=text("radacct_table", "radacct"),
         radpostauth_table=text("radpostauth_table", "radpostauth"),
         nas_table=text("nas_table", "nas"),
-        secret_fetch_base_url=optional_text("secret_fetch_base_url"),
-        secret_fetch_timeout_seconds=(
-            float(fetch_timeout) if isinstance(fetch_timeout, int | float) else 10.0
-        ),
+        owner_table=text("owner_table", "dotmac_login_owner"),
+        unmarked_logins=text("unmarked_logins", "others"),
+        only_server=boolean("only_server", False),
         poll_limit=integer("poll_limit", 200),
+        reread_window_seconds=integer("reread_window_seconds", 86400),
+        clock_off_seconds=integer("clock_off_seconds", 120),
         coa_timeout_seconds=(
             float(timeout) if isinstance(timeout, int | float) else 5.0
         ),
         lock_key_prefix=text("lock_key_prefix", "freeradius-projection"),
         render=RenderConfig(
-            password_attribute=text("password_attribute", "Cleartext-Password"),
-            password_op=text("password_op", ":="),
+            password_attribute=text("login_attribute", "Cleartext-Password"),
+            password_op=text("login_op", ":="),
             default_reply_op=text("default_reply_op", ":="),
             interim_interval_seconds=integer("interim_interval_seconds", 300),
             use_group=boolean("use_group", True),

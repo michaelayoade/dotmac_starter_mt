@@ -10,7 +10,8 @@ so a 500 produced by an UNHANDLED exception (a bug condition) does not
 carry these headers. Every normal path does: success responses,
 `HTTPException`/domain-error responses (handled by `ExceptionMiddleware`,
 which runs INSIDE this middleware), and middleware short-circuits
-(tenant 404s, 429s, CSRF 403s).
+(tenant 404s, 429s, CSRF 403s). In an attached part this wraps the whole
+sub-app, so there an unhandled 500 carries them as well.
 
 The Content-Security-Policy default (`_STRICT_CSP`) is computed from this
 codebase's ACTUAL asset inventory (Task 5 required the inventory first —
@@ -206,6 +207,15 @@ def _is_secure_request(request: Request) -> bool:
     return request.headers.get("x-forwarded-proto", "").lower() == "https"
 
 
+_OWN_LOCATION = "dotmac.own_location"
+
+
+def allow_own_location(request: Request) -> None:
+    """Let this one page ask the browser where the person is. Called by the
+    route that draws it; every other response keeps the location blocked."""
+    request.scope[_OWN_LOCATION] = True
+
+
 class SecurityHeadersMiddleware:
     def __init__(
         self,
@@ -286,9 +296,27 @@ class SecurityHeadersMiddleware:
                             for name, value in original_headers
                             if name.lower() != b"content-security-policy"
                         ]
+                location = (
+                    b"(self)"
+                    if scope.get(_OWN_LOCATION) is True
+                    and message.get("status") == 200
+                    and [
+                        value.split(b";", 1)[0].strip().lower()
+                        for name, value in original_headers
+                        if name.lower() == b"content-type"
+                    ]
+                    == [b"text/html"]
+                    else b"()"
+                )
+                # `nosniff` once: a response that already carries it (a public
+                # brand picture does) is not given a second copy.
+                if not any(
+                    name.lower() == b"x-content-type-options"
+                    for name, _ in original_headers
+                ):
+                    headers.append((b"x-content-type-options", b"nosniff"))
                 headers.extend(
                     [
-                        (b"x-content-type-options", b"nosniff"),
                         (b"x-frame-options", b"DENY"),
                         (
                             b"referrer-policy",
@@ -296,7 +324,7 @@ class SecurityHeadersMiddleware:
                         ),
                         (
                             b"permissions-policy",
-                            b"camera=(), geolocation=(), microphone=()",
+                            b"camera=(), geolocation=%s, microphone=()" % location,
                         ),
                         (b"content-security-policy", csp.encode()),
                     ]
@@ -325,5 +353,6 @@ class SecurityHeadersMiddleware:
 
 __all__ = [
     "SecurityHeadersMiddleware",
+    "allow_own_location",
     "compose_content_security_policy",
 ]

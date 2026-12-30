@@ -1,10 +1,15 @@
 [tool.poetry]
 name = "dotmac-kernel"
-version = "0.1.0a112"
+version = "0.1.0a115+dev"
 description = "DotMac platform kernel — multi-tenant FastAPI foundation (config, RLS db, identity/tenancy models, security, platform auth, middleware, settings, features registry, audit)"
 authors = ["DotMac"]
 readme = "README.md"
-packages = [{ include = "dotmac_kernel", from = "src" }]
+# dotmac_commit_mark stands beside the package on purpose: importing anything
+# inside dotmac_kernel loads its models, and a pytest plugin must not.
+packages = [
+    { include = "dotmac_kernel", from = "src" },
+    { include = "dotmac_commit_mark.py", from = "src" },
+]
 # Templates + static are shipped as package data (resolved by package path, not
 # CWD) — see Task 1b. Declared here ahead of that wiring so the wheel includes
 # them once they land under src/dotmac_kernel/.
@@ -51,8 +56,12 @@ python = ">=3.11,<3.14"
 # The floor stays 0.111 because erp and sub pin it exactly, and `kernel-floors`
 # in CI proves that floor is real rather than aspirational — so this range is
 # exercised at BOTH ends: floors at 0.111, the main matrix at the newest.
-fastapi = ">=0.111,<0.141"
+fastapi = ">=0.111,<0.141,!=0.118.*,!=0.119.*,!=0.120.*"
 sqlalchemy = "^2.0"
+# Imported directly by the tenant middleware (worker-thread lookup with its own
+# CapacityLimiter) and by the request-session adapter (commit on a private
+# one-slot limiter); already present through starlette.
+anyio = ">=4.0,<5.0"
 # `email` extra pulls email-validator — a REAL kernel runtime dep, not an
 # assembly concern: the kernel's own `platform_auth` public surface (mounted
 # directly by `create_app`) declares an `EmailStr` field, so the wheel cannot
@@ -82,6 +91,19 @@ httpx = { version = "^0.27", optional = true }
 # to satisfy a code path it never reaches. Absence is not silent: writing a
 # secret without it raises `SettingsEncryptionError` naming the extra.
 cryptography = { version = ">=42", optional = true }
+prometheus-client = { version = ">=0.20", optional = true }
+sentry-sdk = { version = ">=2.0,<3.0", optional = true }
+opentelemetry-sdk = { version = ">=1.28,<2.0", optional = true }
+opentelemetry-exporter-otlp-proto-http = { version = ">=1.28,<2.0", optional = true }
+opentelemetry-instrumentation-fastapi = { version = ">=0.49b0", optional = true }
+opentelemetry-instrumentation-celery = { version = ">=0.49b0", optional = true }
+
+[tool.poetry.scripts]
+# One main key per app: create, export, import, rotate, rewrite, retire, check.
+# Needs the `settings-crypto` extra.
+dotmac-app-key = "dotmac_kernel.app_keys:main"
+# Databases left by killed test runs. Needs the `testing` set-up's own URL.
+dotmac-test-databases = "dotmac_kernel.testing.template_database:main"
 
 [tool.poetry.extras]
 # `pip install dotmac-kernel[testing]` — the supported test kit
@@ -91,6 +113,14 @@ cryptography = { version = ">=42", optional = true }
 # inherit the licensing crypto stack. FakeLicenceSigner is the one member
 # that needs it — install `[testing,licensing]` to use it.
 testing = ["httpx"]
+metrics = ["prometheus-client"]
+errors = ["sentry-sdk"]
+tracing = [
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-otlp-proto-http",
+    "opentelemetry-instrumentation-fastapi",
+    "opentelemetry-instrumentation-celery",
+]
 # `pip install dotmac-kernel[licensing]` — WS8 signed-licence verification
 # (and the testing kit's FakeLicenceSigner).
 licensing = ["cryptography"]

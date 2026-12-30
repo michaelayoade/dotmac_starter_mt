@@ -1,0 +1,30 @@
+{# Staff shell. Pages extend it and fill `admin_content`. #}
+{% from "dotmac_ui/components/shell_parts.html" import shell_frame %}
+{% from "dotmac_ui/components/quick_view.html" import quick_view_dialog %}
+{% set urls = staff_workspace_urls(request) %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"defaultSwapStyle":"innerHTML","historyCacheSize":0,"refreshOnHistoryMiss":true}'>
+<link rel="icon" href="data:,">
+<title>{% block title %}{{ [page_title, brand.name if brand else none]|select|join(" · ") or "Admin" }}{% endblock %}</title>
+{% for href in extra_stylesheets %}<link rel="stylesheet" href="{{ href }}">
+{% endfor %}
+{% block head %}{% endblock %}
+</head>
+<body>
+{% set principal = request.state.facet_principal %}
+{% call shell_frame(staff_workspace_menu(request), urls.search, q or "", message_words={}, sign_out_url=surface.logout_path, csrf_token=csrf_token, brand_name=brand.name if brand else "", brand=({"name": brand.name, "logo_url": brand.logo_dark_url or brand.logo_url} if brand and (brand.logo_dark_url or brand.logo_url) else none), user_name=principal.subject.display_name if principal else none, bell_url=staff_bell_url(request), photo_url=staff_photo_url(request)) %}{% if request.state.outside_line %}<p class="dmui-notice" role="status" data-outside-paused>{{ request.state.outside_line }}</p>{% endif %}{% block admin_content %}{% endblock %}{% for note in (left_out() if left_out is defined else ()) %}<p role="status">{{ note }}</p>{% endfor %}{% endcall %}
+{% block quick_view %}{{ quick_view_dialog(urls.peek) }}{% endblock %}
+<script src="{{ static_asset_url('/static/js/htmx.min.js') }}"></script>
+<script src="{{ static_asset_url('/static/js/csrf.js') }}"></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/workspace-menu.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/nav-search.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/quick-view.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/filter-form.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/messages.js') }}" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

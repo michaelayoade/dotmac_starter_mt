@@ -71,7 +71,6 @@ def test_owner_has_no_product_collaborator_or_transaction_boundary() -> None:
         "httpx",
         "requests",
         "dotmac_commercial_agreements",
-        "dotmac_customers",
         "dotmac_entitlement_allocation",
         "dotmac_parties",
     }
@@ -102,3 +101,23 @@ def test_owner_has_no_product_collaborator_or_transaction_boundary() -> None:
         assert forbidden_field not in (MODULE_ROOT / "models.py").read_text(
             encoding="utf-8"
         )
+
+
+def test_resellers_build_on_customers_and_never_the_other_way() -> None:
+    """A reseller's customers are Customers' records, so this module imports
+    them; Customers must load and work without resellers."""
+    packages = Path(__file__).resolve().parents[2] / "packages"
+    customers = packages / "dotmac-customers/src/dotmac_customers"
+    for path in customers.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            named = (
+                [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else []
+            )
+            assert not any(
+                name.split(".", 1)[0] == "dotmac_reseller_management" for name in named
+            ), path

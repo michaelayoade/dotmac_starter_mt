@@ -20,6 +20,15 @@ release provenance under the new version. The legacy a1 release is not reissued
 or relabeled. Do not treat a2 as available for adoption; see the
 [unreleased changelog](CHANGELOG.md).
 
+## Grace records are out of use
+
+`collection_grace_grants` (and its platform twin) is not used (decided 27
+December 2026): nothing in the product makes or reads a grace record, and no stop
+waits on one. A customer's extra days are the days of grace in the account's
+billing terms (`postpaid_grace`); more time for named invoices is a payment
+arrangement, which holds the stop. The tables, their rows and the writer stay;
+build nothing on them.
+
 ## Canonical persistence path
 
 `dotmac_collections.service` provides the only module writers for policy

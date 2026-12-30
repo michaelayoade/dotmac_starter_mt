@@ -1,5 +1,24 @@
 # Changelog — dotmac-referrals
 
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1875: a half is rounded up, by the kernel's one rule, in: give, take_back.
+  Only new figures; none already agreed, stored or posted changes.
+
+## The choice of account never reads a stored reference (unreleased, not tested)
+
+- D-1759: billing's words for each account; without the right to read billing
+  accounts, "NGN, account N" with billing's N. Never the stored reference.
+
+## Rights a page looks up (unreleased, not tested)
+
+- D-1453: a page looks up the rights its own code and its boxes ask (the start check's findings).
+
+## A refusal is said, not "something failed" (unreleased, not tested)
+
+D-1356: sentences for a person are a `Refused...`, a kernel refusal too; the
+module's other bare errors are faults and start "fault: ".
+
 ## 0.1.0a2 — unreleased
 
 - Add `service_location_ref` (`rf_0002_service_location_ref`, additive; released

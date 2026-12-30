@@ -455,14 +455,38 @@ def _refuse_scoring_policy_change(db: Session, row: Activity, new_policy: str) -
     """
     if new_policy == row.scoring_policy:
         return
-    submitted = db.scalar(
-        select(Submission.id).where(
-            Submission.tenant_id == row.tenant_id,
-            Submission.activity_id == row.id,
-        )
-    )
-    if submitted is not None:
+    if _handed_in(db, row):
         raise ValueError("scoring_policy cannot change on an activity with submissions")
+
+
+def _handed_in(db: Session, row: Activity) -> bool:
+    return (
+        db.scalar(
+            select(Submission.id).where(
+                Submission.tenant_id == row.tenant_id,
+                Submission.activity_id == row.id,
+            )
+        )
+        is not None
+    )
+
+
+def _refuse_marks_change(
+    db: Session, row: Activity, supplied: dict[str, object]
+) -> None:
+    """The pass mark and the weight are fixed once somebody has handed in: a
+    course grade is worked out when read, so another one would alter grades
+    already given. Re-stating what is held is allowed."""
+    if all(
+        supplied.get(name, getattr(row, name)) == getattr(row, name)
+        for name in ("pass_threshold", "weight")
+    ):
+        return
+    if _handed_in(db, row):
+        raise ValueError(
+            "The pass mark and the weight are fixed once somebody has handed in. "
+            "Make a new activity for other ones."
+        )
 
 
 def stage_activity_patch(db: Session, payload: ActivityPatch) -> bool:
@@ -522,7 +546,9 @@ def update_activity(db: Session, payload: ActivityWrite) -> ActivityFact:
         bank_version_id=payload.bank_version_id,
     )
     _refuse_scoring_policy_change(db, row, payload.scoring_policy)
-    _assign_activity(row, payload.model_dump(exclude={"id", "tenant_id"}).items())
+    supplied = payload.model_dump(exclude={"id", "tenant_id"})
+    _refuse_marks_change(db, row, supplied)
+    _assign_activity(row, supplied.items())
     db.flush()
     return _activity_fact(row)
 
@@ -563,5 +589,6 @@ def patch_activity(db: Session, payload: ActivityPatch) -> ActivityFact:
     _guard_activity_bank_change(row, supplied)
     if "scoring_policy" in supplied:
         _refuse_scoring_policy_change(db, row, payload.scoring_policy)
+    _refuse_marks_change(db, row, supplied)
     _assign_activity(row, supplied.items())
     return _activity_fact(row)

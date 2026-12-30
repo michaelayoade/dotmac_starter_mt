@@ -1,0 +1,2870 @@
+# The standard rights pack: 20 roles and Staff (design: starter-role-pack.md).
+# Applying it only adds. "waiting" rights are shown apart with the proposed
+# roles and nobody holds them until ticked: taking lists out and loading them,
+# and reads nothing asks yet. A sensitive right is given by name only. A right
+# with no level of its own has one below; a module may say it instead. Doubtful
+# ones: the administrator only.
+code = "standard"
+version = 1
+# What a level may hand out, each decided by name. A right named nowhere in
+# this pack goes to nobody and holds the pack back.
+by_level = [
+  "assets.book_opening.change_status",
+  "billing.payment_for_others.read",
+  "usage_rating.month.read",
+  "banking.account_confirmation.read",
+  "access_admin.roles.read",
+  "access_admin.users.read",
+  "accounting.account.change",
+  "accounting.account.read",
+  "accounting.account_category.change",
+  "accounting.account_category.read",
+  "accounting.budget.change",
+  "accounting.budget.read",
+  "accounting.dimension.change",
+  "accounting.dimension.read",
+  "accounting.dimension_value.read",
+  "accounting.exception.check",
+  "accounting.exception.read",
+  "accounting.fiscal_year.change",
+  "accounting.fiscal_year.read",
+  "accounting.journal.approve",
+  "accounting.journal.change",
+  "accounting.journal.post",
+  "accounting.journal.read",
+  "accounting.journal.reverse",
+  "accounting.journal_repeat.change",
+  "accounting.journal_repeat.read",
+  "accounting.opening.book",
+  "accounting.opening.change",
+  "accounting.opening_line.read",
+  "accounting.opening_set.read",
+  "accounting.period.change",
+  "accounting.period.close",
+  "accounting.period.open",
+  "accounting.period.reopen",
+  "accounting.period.sign",
+  "accounting.report.read",
+  "accounting.revaluation.read",
+  "accounting.revaluation.run",
+  "accounting.revaluation_rate.read",
+  "accounting.settings.manage",
+  "accounting.statement_layout.change",
+  "accounting.statement_layout.read",
+  "accounting.statement_line.read",
+  "accounting.total.book",
+  "accounting.year.close",
+  "accounting.year_close.read",
+  "ai_operations.settings.read",
+  "application_directory.bindings.read",
+  "assets.asset.change",
+  "assets.asset.read",
+  "assets.asset.use",
+  "assets.category.change",
+  "assets.category.read",
+  "assets.count.change",
+  "assets.count.read",
+  "assets.count.run",
+  "assets.count_line.change",
+  "assets.count_line.read",
+  "assets.disposal.cancel",
+  "assets.maintenance.change",
+  "assets.maintenance.read",
+  "assets.maintenance.run",
+  "assets.settings.manage",
+  "assets.settings.read",
+  "assets.valuation.change_status",
+  "assets.vehicle.change",
+  "assets.vehicle.mileage",
+  "assets.vehicle.read",
+  "assets.vehicle.status",
+  "assets.vehicle_booking.read",
+  "assets.vehicle_fuel.change",
+  "assets.vehicle_fuel.read",
+  "assets.vehicle_paper.change",
+  "assets.vehicle_paper.read",
+  "assets.vehicle_service.change",
+  "assets.vehicle_service.read",
+  "assets.write_off.change",
+  "assets.write_off.change_status",
+  "audit_history.read",
+  "audit_history.read_record",
+  "banking.account.change",
+  "banking.account.change_ledger",
+  "banking.account.change_number",
+  "banking.account.read",
+  "banking.bank.change",
+  "banking.bank.read",
+  "banking.bank_file.confirm",
+  "banking.bank_file.make",
+  "banking.bank_file.read",
+  "banking.bank_file.release",
+  "banking.bank_payment.read",
+  "banking.booking_rule.change",
+  "banking.booking_rule.read",
+  "banking.cash_observation.change",
+  "banking.cash_observation.read",
+  "banking.match.read",
+  "banking.match.take_back",
+  "banking.payee.read",
+  "banking.reconciliation.approve",
+  "banking.reconciliation.prepare",
+  "banking.reconciliation.read",
+  "banking.settings.manage",
+  "banking.statement.match",
+  "banking.statement.read",
+  "banking.statement_line.read",
+  "banking.transfer.change",
+  "banking.transfer.read",
+  "banking.transfer.reverse",
+  "billing.account.create",
+  "billing.account.read",
+  "billing.earmark.hold",
+  "billing.earmark.use",
+  "billing.goodwill.give",
+  "billing.goodwill.reduce",
+  "billing.goodwill.take_back",
+  "billing.goodwill.use",
+  "billing.invoice.credit",
+  "billing.invoice.draft",
+  "billing.invoice.issue",
+  "billing.invoice.read",
+  "billing.invoice.void",
+  "billing.invoice_draft.read",
+  "billing.invoice_line.read",
+  "billing.invoice_bank_details.change",
+  "billing.invoice_setup.change",
+  "billing.invoice_setup.read",
+  "billing.opening_late_item.record",
+  "billing.payment.read",
+  "billing.payment.receive",
+  "billing.payment.spread",
+  "billing.payment.take_back",
+  "billing.report.read",
+  "billing.settings.manage",
+  "billing.tax.record",
+  "billing.tax.take_back",
+  "billing.terms.record",
+  "billing.terms.record_default",
+  "billing.withholding.freeze",
+  "billing.withholding.release",
+  "brand_profiles.read",
+  "campaigns.campaign.cancel",
+  "campaigns.campaign.change",
+  "campaigns.campaign.choose",
+  "campaigns.campaign.pause",
+  "campaigns.campaign.plan",
+  "campaigns.campaign.read",
+  "campaigns.campaign.resume",
+  "campaigns.campaign.send_now",
+  "campaigns.campaign.service",
+  "campaigns.campaign.stop_repeating",
+  "campaigns.marketing_campaign.read",
+  "comms_operations.receipts.read",
+  "compliance_reporting.calendar.read",
+  "compliance_reporting.duties.read",
+  "compliance_reporting.periods.read",
+  "compliance_reporting.sent.read",
+  "compliance_reporting.settings.read",
+  "customers.account.signin",
+  "customers.leaving.read",
+  "customers.legal",
+  "customers.manage",
+  "customers.offline.read",
+  "customers.portal_role.read",
+  "customers.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+  "customers.settings.manage",
+  "customers.settings.read",
+  "document_rendering.issued.read",
+  "document_rendering.settings.read",
+  "durable_timers.jobs.read",
+  "expenses.advances.change",
+  "expenses.advances.read",
+  "expenses.categories.read",
+  "expenses.claim_category_match.read",
+  "expenses.claim_line.change",
+  "expenses.claim_line.read",
+  "expenses.claim_money.read",
+  "expenses.claim_received.read",
+  "expenses.claim_sent.read",
+  "expenses.claims.cancel",
+  "expenses.claims.change",
+  "expenses.claims.read",
+  "expenses.claims.submit",
+  "expenses.policies.read",
+  "expenses.policy_rule.change",
+  "expenses.policy_rule.read",
+  "expenses.receipts.check",
+  "expenses.settings.manage",
+  "expenses.settings.read",
+  "fiber_plant.cable.change",
+  "fiber_plant.cable.read",
+  "fiber_plant.fibre_point.change",
+  "fiber_plant.fibre_point.read",
+  "fiber_plant.plant_change.change",
+  "fiber_plant.plant_change.read",
+  "fiber_plant.splice.change",
+  "fiber_plant.splice.read",
+  "fiber_plant.splitter_port.change",
+  "fiber_plant.splitter_port.read",
+  "fiber_plant.strand.change",
+  "fiber_plant.strand.read",
+  "fiber_plant.strand_end.change",
+  "fiber_plant.strand_end.read",
+  "fiber_plant.strand_trace.change",
+  "fiber_plant.strand_trace.read",
+  "files.files.export",
+  "files.files.read",
+  "fx_policy.rate.change",
+  "fx_policy.rate.read",
+  "fx_policy.settings.manage",
+  "fx_policy.source.change",
+  "fx_policy.source.read",
+  "imports.layout.read",
+  "imports.settings.read",
+  "inbox.administer",
+  "inbox.read",
+  "inbox.work",
+  "inbox_operations.conversation.claim",
+  "inbox_operations.conversation.escalate",
+  "inbox_operations.conversation.transfer",
+  "inbox_operations.conversation.transfer_cross_team",
+  "inbox_operations.escalation.read",
+  "inbox_operations.held.read",
+  "inbox_operations.membership.read",
+  "inbox_operations.presence.manage",
+  "inbox_operations.presence.self",
+  "inbox_operations.queue.manage",
+  "inbox_operations.queue.read",
+  "inbox_operations.routing.manage",
+  "inbox_operations.routing.read",
+  "inbox_operations.supervisor.override",
+  "integration.connections.read",
+  "integration.outside_fault.read",
+  "inventory.cost.read",
+  "inventory.item.change",
+  "inventory.item.read",
+  "inventory.item_category.change",
+  "inventory.item_category.read",
+  "inventory.lot.change",
+  "inventory.lot.quarantine",
+  "inventory.lot.read",
+  "inventory.material_request.approve",
+  "inventory.material_request.ask_to_buy",
+  "inventory.material_request.cancel",
+  "inventory.material_request.change",
+  "inventory.material_request.read",
+  "inventory.material_request.submit",
+  "inventory.material_request_line.change",
+  "inventory.material_request_line.read",
+  "compliance_reporting.figure_shared.read",
+  "compliance_reporting.regulator_category.read",
+  "compliance_reporting.other_figure.read",
+  "inventory.other_stock.mark_usable",
+  "inventory.other_stock.read",
+  "inventory.reservation.manage",
+  "inventory.return_condition.change",
+  "inventory.return_condition.read",
+  "inventory.serial_number.change",
+  "inventory.serial_number.read",
+  "inventory.stock_balance.read",
+  "inventory.stock_demand.change",
+  "inventory.stock_demand.read",
+  "inventory.stock_level.change",
+  "inventory.stock_level.read",
+  "inventory.stock_movement.book",
+  "inventory.stock_movement.cancel",
+  "inventory.stock_movement.change",
+  "inventory.stock_movement.read",
+  "inventory.stock_movement_line.change",
+  "inventory.stock_movement_line.read",
+  "inventory.stock_posting.read",
+  "inventory.stock_reservation.change",
+  "inventory.stock_reservation.read",
+  "inventory.unit.change",
+  "inventory.unit.read",
+  "inventory.warehouse.change",
+  "inventory.warehouse.read",
+  "inventory.warehouse_place.change",
+  "inventory.warehouse_place.read",
+  "ipam.delegated_range.change",
+  "ipam.delegated_range.read",
+  "ipam.ip_address.change",
+  "ipam.ip_address.read",
+  "ipam.ip_range.change",
+  "ipam.ip_range.read",
+  "ipam.ipv6_address.change",
+  "ipam.ipv6_address.read",
+  "ipam.routed_block.read",
+  "learning.activity.change",
+  "learning.activity.read",
+  "learning.announcement.read",
+  "learning.certificate.change",
+  "learning.certificate.read",
+  "learning.class.change",
+  "learning.class.read",
+  "learning.course.change",
+  "learning.course.read",
+  "learning.lesson.read",
+  "learning.session.change",
+  "learning.session.read",
+  "learning.track.change",
+  "learning.track.read",
+  "money_flows.bank_receipt.read",
+  "money_flows.charging.read",
+  "money_flows.waiting.read",
+  "money_flows.waiting.retry",
+  "money_flows.waiting_for_money.change",
+  "money_flows.waiting_for_money.read",
+  "network_access.access_nas.change",
+  "network_access.access_nas.read",
+  "network_access.access_session.change",
+  "network_access.access_session.read",
+  "network_access.login.control",
+  "network_access.login.password",
+  "network_access.login.read",
+  "network_access.settings.manage",
+  "network_assurance.affected_item.change",
+  "network_assurance.affected_item.read",
+  "network_assurance.incident.change",
+  "network_assurance.incident.read",
+  "network_assurance.maintenance.change",
+  "network_assurance.maintenance.read",
+  "network_control.config_comparison.change",
+  "network_control.config_comparison.read",
+  "network_control.config_comparison_line.change",
+  "network_control.config_comparison_line.read",
+  "network_control.config_copy.change",
+  "network_control.config_copy.read",
+  "network_control.config_download.change",
+  "network_control.config_download.read",
+  "network_control.config_line.read",
+  "network_control.device_access.change",
+  "network_control.device_access.clear",
+  "network_control.device_access.read",
+  "network_control.custody_event.read",
+  "network_control.device_change.approve",
+  "network_control.device_change.change",
+  "network_control.device_change.read",
+  "network_control.device_firmware.read",
+  "network_control.device_preset.read",
+  "network_control.device_preset_device.read",
+  "network_control.device_restart.change",
+  "network_control.device_restart.read",
+  "network_control.device_rollout.change",
+  "network_control.device_rollout.read",
+  "network_control.device_secret.change",
+  "network_control.device_secret.read",
+  "network_control.device_section.change",
+  "network_control.device_section.read",
+  "network_control.olt_profile.read",
+  "network_control.sending.read",
+  "network_control.login_move.read",
+  "network_control.call_in.read",
+  "network_control.sign_in_profile.change",
+  "network_control.sign_in_profile.read",
+  "network_control.wireguard_peer.change",
+  "network_control.wireguard_peer.read",
+  "network_inventory.device_port.change",
+  "network_inventory.device_port.read",
+  "network_inventory.network_device.change",
+  "network_inventory.network_device.read",
+  "network_inventory.network_site.change",
+  "network_inventory.network_site.read",
+  "network_inventory.vlan.change",
+  "network_inventory.vlan.read",
+  "network_observability.alarm_rule.change",
+  "network_observability.alarm_rule.read",
+  "network_observability.alert.change",
+  "network_observability.alert.read",
+  "network_observability.measured_period.read",
+  "network_observability.measurement_hour.change",
+  "network_observability.measurement_hour.read",
+  "network_observability.reading.read",
+  "network_observability.watched_device.change",
+  "network_observability.watched_device.read",
+  "network_topology.network_link.change",
+  "network_topology.network_link.read",
+  "network_topology.reported_link.read",
+  "network_topology.network_path.read",
+  "numbering.series.read",
+  "party.company_contact.change",
+  "party.company_contact.read",
+  "party.contact_point.change",
+  "party.contact_point.read",
+  "party.identity.change",
+  "party.identity.read",
+  "party.party.read",
+  "party.settings.manage",
+  "party.settings.read",
+  "payables.report.read",
+  "payables.settings.manage",
+  "payables.supplier.change",
+  "payables.supplier.read",
+  "payables.supplier_advance.cancel",
+  "payables.supplier_advance.change",
+  "payables.supplier_advance.pay",
+  "payables.supplier_advance.read",
+  "payables.supplier_advance.reverse",
+  "payables.supplier_advance_use.apply",
+  "payables.supplier_advance_use.cancel",
+  "payables.supplier_advance_use.change",
+  "payables.supplier_advance_use.read",
+  "payables.supplier_advance_use.reverse",
+  "payables.supplier_bank_account.change",
+  "payables.supplier_bank_account.read",
+  "payables.supplier_bill.approve_excess",
+  "payables.supplier_bill.cancel",
+  "payables.contractor_invoice.approve",
+  "payables.contractor_invoice.cancel",
+  "payables.contractor_invoice.change",
+  "payables.contractor_invoice.read",
+  "payables.invoice_offer.read",
+  "payables.supplier_bill.change",
+  "payables.supplier_bill.read",
+  "payables.supplier_bill.reverse",
+  "payables.supplier_bill.without_order",
+  "payables.supplier_bill_line.change",
+  "payables.supplier_bill_line.read",
+  "payables.supplier_credit.cancel",
+  "payables.supplier_credit.change",
+  "payables.supplier_credit.read",
+  "payables.supplier_credit.reverse",
+  "payables.supplier_credit_line.change",
+  "payables.supplier_credit_line.read",
+  "payables.supplier_credit_use.apply",
+  "payables.supplier_credit_use.cancel",
+  "payables.supplier_credit_use.change",
+  "payables.supplier_credit_use.read",
+  "payables.supplier_credit_use.reverse",
+  "payables.supplier_payment.approve",
+  "payables.supplier_payment.cancel",
+  "payables.supplier_payment.change",
+  "payables.supplier_payment.pay",
+  "payables.supplier_payment.read",
+  "payables.supplier_payment.reverse",
+  "payables.supplier_payment_line.change",
+  "payables.supplier_payment_line.read",
+  "payables.supplier_refund.read",
+  "payables.supplier_visit.change",
+  "payables.contractor_work.read",
+  "payments.payout.read",
+  "payments.reference.change",
+  "payments.reference.mark_paid",
+  "payments.reference.read",
+  "payments.report.read",
+  "payroll.component_source.change",
+  "payroll.component_source.read",
+  "payroll.pay_rate.change",
+  "payroll.pay_rate.read",
+  "payroll.pay_rate_band.change",
+  "payroll.pay_rate_band.read",
+  "payroll.pay_relief.change",
+  "payroll.pay_relief.read",
+  "people.attendance.approve",
+  "people.attendance.decide",
+  "people.attendance.read",
+  "people.attendance_correction.change",
+  "people.attendance_correction.read",
+  "people.company_event.read",
+  "people.competency.read",
+  "people.contract.change",
+  "people.contract.read",
+  "people.dates.read",
+  "people.employee.change",
+  "people.employee.read",
+  "people.employment_period.change",
+  "people.employment_period.read",
+  "people.employment_type.change",
+  "people.employment_type.read",
+  "people.event_invitation.read",
+  "people.grade.change",
+  "people.grade.read",
+  "people.job_description.read",
+  "people.last_day.read",
+  "people.job_description_read.read",
+  "people.job_title.change",
+  "people.job_title.read",
+  "people.leave.approve",
+  "people.leave.change",
+  "people.leave.read",
+  "people.leave_movement.change",
+  "people.leave_movement.read",
+  "people.leave_type.change",
+  "people.leave_type.read",
+  "people.leaving_notice.change",
+  "people.leaving_notice.read",
+  "people.person_competency.read",
+  "people.position.change",
+  "people.position.read",
+  "people.position_assignment.change",
+  "people.position_assignment.read",
+  "people.qualification.change",
+  "people.qualification.read",
+  "people.required_course.change",
+  "people.required_course.read",
+  "people.role_competency.read",
+  "people.staff_department.change",
+  "people.staff_department.read",
+  "people.work_place.read",
+  "pon_access.customer_device.change",
+  "pon_access.customer_device.hand_over",
+  "pon_access.customer_device.read",
+  "pon_access.found_device.change",
+  "pon_access.found_device.read",
+  "pon_access.olt.change",
+  "pon_access.olt.read",
+  "pon_access.pon_port.change",
+  "pon_access.pon_port.read",
+  "procurement.goods_receipt.read",
+  "procurement.goods_receipt_line.read",
+  "procurement.material_release.read",
+  "procurement.purchase_order.approve",
+  "procurement.purchase_order.cancel",
+  "procurement.purchase_order.change",
+  "procurement.purchase_order.close",
+  "procurement.purchase_order.make_bill",
+  "procurement.purchase_order.read",
+  "procurement.purchase_order.send",
+  "procurement.purchase_order.send_back",
+  "procurement.purchase_order.submit",
+  "procurement.purchase_order_change.approve",
+  "procurement.purchase_order_change.change",
+  "procurement.purchase_order_change.read",
+  "procurement.purchase_order_change.refuse",
+  "procurement.purchase_order_change.submit",
+  "procurement.purchase_order_change_line.change",
+  "procurement.purchase_order_change_line.read",
+  "procurement.purchase_order_line.change",
+  "procurement.purchase_order_line.read",
+  "procurement.purchase_request.authorize_budget",
+  "procurement.purchase_request.cancel",
+  "procurement.purchase_request.change",
+  "procurement.purchase_request.read",
+  "procurement.purchase_request.reopen",
+  "procurement.purchase_request.source",
+  "procurement.purchase_request.submit",
+  "procurement.purchase_request_line.change",
+  "procurement.purchase_request_line.read",
+  "procurement.quote_invitation.change",
+  "procurement.quote_invitation.read",
+  "procurement.quote_invitation.withdraw",
+  "procurement.quote_request.approve",
+  "procurement.quote_request.cancel",
+  "procurement.quote_request.change",
+  "procurement.quote_request.close",
+  "procurement.quote_request.publish",
+  "procurement.quote_request.read",
+  "procurement.quote_request.send_back",
+  "procurement.quote_request_line.change",
+  "procurement.quote_request_line.read",
+  "procurement.supplier_approval.approve",
+  "procurement.supplier_approval.change",
+  "procurement.supplier_approval.read",
+  "procurement.supplier_approval_category.change",
+  "procurement.supplier_approval_category.read",
+  "procurement.supplier_approval_proof.change",
+  "procurement.supplier_approval_proof.read",
+  "procurement.supplier_contract.change",
+  "procurement.supplier_contract.read",
+  "procurement.supplier_return.cancel",
+  "procurement.supplier_return.change",
+  "procurement.supplier_return.read",
+  "procurement.supplier_return.reverse",
+  "procurement.supplier_return.send",
+  "procurement.supplier_return_line.change",
+  "procurement.supplier_return_line.read",
+  "procurement.supplier_stop.change",
+  "procurement.supplier_stop.read",
+  "procurement.vendor_person.read",
+  "procurement.vendor_quote.change",
+  "procurement.vendor_quote.choose",
+  "procurement.vendor_quote.read",
+  "procurement.vendor_quote.submit",
+  "procurement.vendor_quote.take_back",
+  "procurement.vendor_quote.withdraw",
+  "procurement.vendor_quote_line.change",
+  "procurement.vendor_quote_line.read",
+  "projects.comment.erase",
+  "projects.hours_cost.read",
+  "projects.job_paper.read",
+  "projects.milestone.read",
+  "projects.project.change",
+  "projects.project.read",
+  "projects.project_member.change",
+  "projects.project_member.read",
+  "projects.project_template.change",
+  "projects.project_template.read",
+  "projects.project_type.read",
+  "projects.settings.manage",
+  "projects.task.change",
+  "projects.task.read",
+  "projects.task_dependency.read",
+  "projects.template_step.change",
+  "projects.template_step.read",
+  "projects.time.approve",
+  "projects.time.read",
+  "projects.time.record",
+  "qualification.building_request.approve",
+  "qualification.building_request.cancel",
+  "qualification.building_request.change",
+  "qualification.building_request.read",
+  "qualification.building_request.reject",
+  "qualification.coverage_area.change",
+  "qualification.coverage_area.read",
+  "qualification.coverage_check.change",
+  "qualification.coverage_check.read",
+  "qualification.settings.manage",
+  "records.bin.read",
+  "referrals.code.read",
+  "referrals.programme.read",
+  "referrals.referral.change",
+  "referrals.referral.qualify",
+  "referrals.referral.read",
+  "referrals.referral.reject",
+  "referrals.referral.reward",
+  "remote_access.ask",
+  "remote_access.end",
+  "remote_access.read",
+  "reporting.measure_lines.read",
+  "reporting.my_figures.read",
+  "reporting.reports.read",
+  "reporting.service.read",
+  "reporting.settings.read",
+  "reporting.team_figures.read",
+  "reseller_management.account.change",
+  "reseller_management.account.read",
+  "reseller_management.customer.change",
+  "reseller_management.customer.read",
+  "reseller_management.member.change",
+  "reseller_management.member.read",
+  "reseller_management.request.change",
+  "reseller_management.request.complete",
+  "reseller_management.request.read",
+  "reseller_management.request.reject",
+  "reseller_management.request.reopen",
+  "reseller_management.request.review",
+  "reseller_management.request.schedule",
+  "sales.lead.change",
+  "sales.lead.contacted",
+  "sales.lead.give",
+  "sales.lead.lost",
+  "sales.lead.negotiation",
+  "sales.lead.proposal",
+  "sales.lead.qualified",
+  "sales.lead.read",
+  "sales.lead.reopen",
+  "sales.lead.take",
+  "sales.lead_enquiry.change",
+  "sales.lead_enquiry.read",
+  "sales.lead_field_match.read",
+  "sales.lead_form_answer.read",
+  "sales.lead_source.change",
+  "sales.lead_source.read",
+  "sales.order.cancel",
+  "sales.order.change",
+  "sales.order.charge",
+  "sales.order.read",
+  "sales.order_payment.read",
+  "sales.pipeline.change",
+  "sales.pipeline.read",
+  "sales.pipeline_stage.change",
+  "sales.pipeline_stage.read",
+  "sales.quote.accept",
+  "sales.quote.back_to_draft",
+  "sales.quote.change",
+  "sales.quote.discount",
+  "sales.quote.read",
+  "sales.quote.reject",
+  "sales.quote.send",
+  "sales.quote_line.change",
+  "sales.quote_line.read",
+  "sales.sales_order_line.cancel",
+  "sales.sales_order_line.change",
+  "sales.sales_order_line.for_plan",
+  "sales.sales_order_line.read",
+  "sales.settings.manage",
+  "sales.settings.read",
+  "service_changes.change_request.confirm",
+  "service_changes.change_request.read",
+  "service_changes.change_request.write",
+  "services.service.read",
+  "services.service.write",
+  "services.service_cause.read",
+  "services.service_outage.read",
+  "services.service_outage.write",
+  "settings_admin.read",
+  "staff_workspace.work.read",
+  "subscriptions.end_reason.read",
+  "subscriptions.movement.read",
+  "subscriptions.plan.price",
+  "subscriptions.plan.read",
+  "subscriptions.plan.write",
+  "subscriptions.plan_family.read",
+  "subscriptions.plan_family.write",
+  "subscriptions.settings.manage",
+  "subscriptions.subscription.activate",
+  "subscriptions.subscription.cancel",
+  "subscriptions.subscription.keep_on",
+  "subscriptions.subscription.read",
+  "subscriptions.subscription.suspend",
+  "subscriptions.subscription.take_over",
+  "subscriptions.subscription.write",
+  "surveys.read",
+  "surveys.work",
+  "tax.authority.change",
+  "tax.authority.read",
+  "tax.category_code.change",
+  "tax.category_code.read",
+  "tax.code.change",
+  "tax.code.read",
+  "tax.customer_treatment.read",
+  "tax.filing_period.change",
+  "tax.filing_period.read",
+  "tax.jurisdiction.change",
+  "tax.jurisdiction.read",
+  "tax.payment.change",
+  "tax.payment.read",
+  "tax.payment.reverse",
+  "tax.position.read",
+  "tax.report.read",
+  "tax.return.approve",
+  "tax.return.change",
+  "tax.return.file",
+  "tax.return.read",
+  "tax.return_layout.change",
+  "tax.return_layout.read",
+  "tax.rule.change",
+  "tax.rule.read",
+  "tax.settings.manage",
+  "template_studio.templates.read",
+  "ticketing.administer",
+  "ticketing.read",
+  "ticketing.read_internal",
+  "ticketing.work",
+  "usage.settings.manage",
+  "usage.usage.correct",
+  "usage.usage_day.read",
+  "usage.usage_meter.read",
+  "usage_rating.allowance.read",
+  "usage_rating.bought_data.read",
+  "usage_rating.credit.read",
+  "usage_rating.plan_allowance.read",
+  "usage_rating.plan_allowance.write",
+  "usage_rating.price.read",
+  "usage_rating.price.write",
+  "usage_rating.settings.manage",
+  "work_orders.earning.approve",
+  "work_orders.material.book",
+  "work_orders.review_point.change",
+  "work_orders.review_point.read",
+  "work_orders.settings.manage",
+  "work_orders.visit.change",
+  "work_orders.visit.read",
+  "work_orders.visit_material.change",
+  "work_orders.visit_material.read",
+  "work_orders.visit_review.change",
+  "work_orders.visit_review.read",
+  "workflow_runtime.automations.read",
+  "workflow_runtime.record_line.read",
+  "workforce.availability.change",
+  "workforce.availability.read",
+  "workforce.member.change",
+  "workforce.member.read",
+  "workforce.shift.change",
+  "workforce.shift.read",
+  "workforce.skill.change",
+  "workforce.skill.read",
+  "workforce.team.change",
+  "workforce.team.read",
+  "workforce.skill_offer.change",
+  "workforce.skill_offer.read",
+  "workforce.worker_skill.change",
+  "workforce.worker_skill.read",
+]
+nobody = [
+  # money the jobs move by themselves; a super administrator has them anyway
+  "billing.earmark.pass_on",
+  "billing.payment.give_part_back",
+  "billing.payment_for_others.finish",
+  # contractors' work follows the approvals: nobody types it
+  "payables.contractor_work.change",
+  # follows what the other application says: nobody types it
+  "payables.contractor_received.change",
+  # the job follows what the other application answered: nobody types it
+  "inventory.store_request.follow",
+  # who pays staff claims is a press; what finance says is read (D-1364)
+  "expenses.claim_money.change",
+  "expenses.claim_sent.change",
+  # what a member of staff spent and their receipts: only a super administrator
+  # gives a key these
+  "expenses.claim_answer.share",
+  "expenses.claim_category_match.change",
+  "expenses.claim_received.change",
+  "expenses.claim_to_pay.files",
+  "expenses.claim_to_pay.share",
+  # staff told by another application: no role holds these (D-857); closing is off
+  "people.staff_share.contacts",
+  "people.staff_share.read",
+  "staff_workspace.staff_closing.change",
+  "staff_workspace.staff_closing.read",
+  "staff_workspace.staff_offer.change",
+  # the system writes these records
+  "ai_operations.question.change",
+  "analytics.ingest.change",
+  "analytics.rebuild.change",
+  "document_rendering.issued.change",
+  "files.stored_file.change",
+  "forms.submission.change",
+  "integration.value_check.change",
+  "learning.attempt.change",
+  "records.disposition.change",
+  "records.record.change",
+  "response_obligations.clock.change",
+  "template_studio.message.change",
+  "performance.feedback.names",
+  "pon_access.customer_device.read",
+  "inventory.stock_balance.change",
+  # written by the other application's flow only
+  "inventory.other_stock.change",
+  "compliance_reporting.other_figure.change",
+  "compliance_reporting.other_headcount.change",
+  "network_control.config_line.change",
+  "network_control.custody_event.change",
+  "network_topology.reported_link.change",
+  # only the program or a daily job does it
+  "campaigns.campaign.system",
+  "compliance_reporting.calendar.system",
+  "billing.payment.name_bank",
+  "customers.account.close_unused",
+  "customers.legal.replace",
+  "inbox.deliver",
+  "money_flows.waiting.system",
+  # starts money moving: given by name, with a reason
+  "money_flows.charging.switch",
+  "sales.lead.tell",
+  "sales.order.held",
+  "sales.order.lapse",
+  "sales.order.paid",
+  "sales.quote.accept_choice",
+  "sales.quote.expire",
+  "service_changes.change_request.apply",
+  # a customer's or a supplier's own act
+  "commercial_agreements.contract.self",
+  "sales.quote.agree",
+  "procurement.purchase_order.ask_release",
+  "procurement.purchase_order.hand_in_invoice",
+  "procurement.purchase_order.ask_advance",
+  "payables.contractor_invoice.hand_in",
+  "procurement.quote_invitation.start_quote",
+  # closed until its time, or answered on the person's own page
+  "procurement.vendor_quote.read_sealed",
+  "people.discipline_case.answer",
+  # private: an administrator names who handles grievances
+  "people.grievance.answer",
+  "people.grievance.change",
+  "people.grievance.handle",
+  "people.grievance.read",
+  "performance.appraisal_appeal.answer",
+  "performance.appraisal_appeal.change",
+  "performance.appraisal_appeal.handle",
+  "performance.appraisal_appeal.read",
+  "people.event_invitation.answer",
+  # private: an administrator names the person
+  "party.identity.show",
+  "party.identity_capture.show",
+  "banking.account.privacy",
+  "banking.bank_payment.all_private",
+  "network_control.device_home.read",
+  "network_control.config_copy.original",
+  # nobody reads a case about themselves before it is opened
+  "people.discipline_case.read_unopened_own",
+  # nobody: the module's actions change these records
+  "fiber_plant.field_observation.change",
+  "collections.hold.change",
+]
+pairs = [
+  ["payroll.pay_assignment.change", "payroll.run.pay"],
+  ["payables.supplier_bank_account.change", "payables.supplier_payment.approve"],
+  ["payables.supplier_bank_account.change", "payables.supplier_payment.pay"],
+  ["payroll.run.propose", "payroll.run.approve"],
+  ["payroll.pay_account.change", "payroll.run.pay"],
+  ["payables.supplier_bill.book", "payables.supplier_payment.approve"],
+  ["payables.contractor_invoice.change", "payables.contractor_invoice.approve"],
+  ["procurement.purchase_order.change", "procurement.goods_receipt.accept"],
+  ["billing.payment.receive", "billing.invoice.credit"],
+  ["banking.reconciliation.prepare", "banking.reconciliation.approve"],
+  ["accounting.journal.change", "accounting.journal.approve"],
+  ["assets.count.change", "assets.write_off.book"],
+  ["network_control.device_change.change", "network_control.device_change.approve"],
+  ["access_admin.grants.manage", "payables.supplier_payment.pay"],
+  ["payables.supplier_payment.approve", "payables.supplier_payment.pay"],
+  ["banking.account.change_number", "banking.bank_file.release"],
+  ["procurement.purchase_request.change", "procurement.purchase_request.approve"],
+  ["inventory.material_request.change", "inventory.material_request.approve"],
+  ["money_flows.bank_receipt.change", "banking.bank_file.make"],
+  ["billing.pay_back.ask", "billing.pay_back.paid"],
+  ["billing.pay_back.confirm_name", "billing.pay_back.paid"],
+  ["banking.account.confirm_by_hand", "banking.bank_file.release"],
+  ["assets.disposal.change", "assets.disposal.approve"],
+  ["people.hour_rate.change", "payroll.run.approve"],
+  ["network_control.sending.change", "network_control.device_change.approve"],
+  ["payroll.month_figures.confirm", "payroll.run.approve"],
+]
+
+[waiting]
+"collections.hold.read" = ["receivables_clerk", "accountant", "head_of_finance"]
+"content.content_plan.export" = ["admin"]
+"content.content_plan.import" = ["admin"]
+"customers.export" = ["admin"]
+"fiber_plant.field_observation.read" = ["network_manager"]
+"ticketing.export" = ["supervisor"]
+"audit_history.export" = ["admin"]
+"campaigns.marketing_campaign.export" = ["commercial_manager"]
+"campaigns.marketing_campaign.import" = ["commercial_manager"]
+"content.post.export" = ["commercial_manager"]
+"content.post.import" = ["commercial_manager"]
+"accounting.account.export" = ["head_of_finance"]
+"accounting.account_category.export" = ["head_of_finance"]
+"accounting.budget.export" = ["head_of_finance"]
+"accounting.dimension.export" = ["head_of_finance"]
+"accounting.dimension_value.export" = ["head_of_finance"]
+"accounting.fiscal_year.export" = ["head_of_finance"]
+"accounting.journal_repeat.export" = ["head_of_finance"]
+"accounting.opening_line.export" = ["head_of_finance"]
+"accounting.opening_set.export" = ["head_of_finance"]
+"accounting.revaluation.export" = ["head_of_finance"]
+"accounting.revaluation_rate.export" = ["head_of_finance"]
+"accounting.statement_layout.export" = ["head_of_finance"]
+"accounting.statement_line.export" = ["head_of_finance"]
+"accounting.year_close.export" = ["head_of_finance"]
+"assets.asset.export" = ["stores"]
+"assets.category.export" = ["stores"]
+"assets.count.export" = ["stores"]
+"assets.count_line.export" = ["stores"]
+"assets.disposal.export" = ["stores"]
+"assets.maintenance.export" = ["stores"]
+"assets.valuation.export" = ["stores"]
+"assets.vehicle.export" = ["stores"]
+"assets.vehicle_booking.export" = ["stores"]
+"assets.vehicle_fuel.export" = ["stores"]
+"assets.vehicle_incident.export" = ["stores"]
+"assets.vehicle_paper.export" = ["stores"]
+"assets.vehicle_service.export" = ["stores"]
+"assets.write_off.export" = ["stores"]
+"billing.account.export" = ["head_of_finance"]
+"billing.invoice_line.export" = ["head_of_finance"]
+"billing.invoice_setup.export" = ["head_of_finance"]
+"campaigns.campaign.export" = ["commercial_manager"]
+"collections.arrangement.export" = ["head_of_finance"]
+"collections.chasing_case.export" = ["head_of_finance"]
+"collections.dispute.export" = ["head_of_finance"]
+"expenses.advances.export" = ["head_of_finance"]
+"expenses.categories.export" = ["head_of_finance"]
+"expenses.claim_line.export" = ["head_of_finance"]
+"expenses.claim_category_match.export" = ["head_of_finance"]
+"expenses.claim_received.export" = ["head_of_finance"]
+"expenses.claim_sent.export" = ["head_of_finance"]
+"expenses.claims.export" = ["head_of_finance"]
+"expenses.policies.export" = ["head_of_finance"]
+"expenses.policy_rule.export" = ["head_of_finance"]
+"fiber_plant.cable.export" = ["network_manager"]
+"fiber_plant.fibre_point.export" = ["network_manager"]
+"fiber_plant.plant_change.export" = ["network_manager"]
+"fiber_plant.splice.export" = ["network_manager"]
+"fiber_plant.splitter_port.export" = ["network_manager"]
+"fiber_plant.strand.export" = ["network_manager"]
+"fiber_plant.strand_end.export" = ["network_manager"]
+"fiber_plant.strand_trace.export" = ["network_manager"]
+"fx_policy.rate.export" = ["head_of_finance"]
+"fx_policy.source.export" = ["head_of_finance"]
+"inbox.export" = ["supervisor"]
+"inbox_operations.conversation.export" = ["supervisor"]
+"inbox_operations.escalation.export" = ["supervisor"]
+"inbox_operations.held.export" = ["supervisor"]
+"inbox_operations.membership.export" = ["supervisor"]
+"inbox_operations.presence.export" = ["supervisor"]
+"inbox_operations.queue.export" = ["supervisor"]
+"inbox_operations.routing.export" = ["supervisor"]
+"inventory.item.export" = ["stores"]
+"inventory.item_category.export" = ["stores"]
+"inventory.lot.export" = ["stores"]
+"inventory.material_request.export" = ["stores"]
+"inventory.material_request_line.export" = ["stores"]
+"inventory.store_request.export" = ["stores"]
+"inventory.store_request_line.export" = ["stores"]
+"inventory.return_condition.export" = ["stores"]
+"inventory.serial_number.export" = ["stores"]
+"inventory.stock_balance.export" = ["stores"]
+"inventory.stock_demand.export" = ["stores"]
+"inventory.stock_level.export" = ["stores"]
+"inventory.stock_movement.export" = ["stores"]
+"inventory.stock_movement_line.export" = ["stores"]
+"inventory.stock_posting.export" = ["stores"]
+"inventory.stock_reservation.export" = ["stores"]
+"inventory.unit.export" = ["stores"]
+"inventory.warehouse.export" = ["stores"]
+"inventory.warehouse_place.export" = ["stores"]
+"ipam.delegated_range.export" = ["network_manager"]
+"ipam.ip_address.export" = ["network_manager"]
+"ipam.ip_range.export" = ["network_manager"]
+"ipam.ipv6_address.export" = ["network_manager"]
+"ipam.routed_block.export" = ["network_manager"]
+"money_flows.bank_receipt.export" = ["head_of_finance"]
+"money_flows.charging.export" = ["head_of_finance"]
+"money_flows.pay_back.export" = ["head_of_finance"]
+"money_flows.waiting.export" = ["head_of_finance"]
+"money_flows.waiting_for_money.export" = ["head_of_finance"]
+"network_access.access_nas.export" = ["network_manager"]
+"network_access.access_session.export" = ["network_manager"]
+"network_access.login.export" = ["network_manager"]
+"network_assurance.affected_item.export" = ["network_manager"]
+"network_assurance.incident.export" = ["network_manager"]
+"network_assurance.maintenance.export" = ["network_manager"]
+"network_control.config_comparison.export" = ["network_manager"]
+"network_control.config_comparison_line.export" = ["network_manager"]
+"network_control.config_copy.export" = ["network_manager"]
+"network_control.config_download.export" = ["network_manager"]
+"network_control.config_line.export" = ["network_manager"]
+"network_control.device_access.export" = ["network_manager"]
+"network_control.device_change.export" = ["network_manager"]
+"network_control.device_firmware.export" = ["network_manager"]
+"network_control.device_preset.export" = ["network_manager"]
+"network_control.device_preset_device.export" = ["network_manager"]
+"network_control.device_restart.export" = ["network_manager"]
+"network_control.device_rollout.export" = ["network_manager"]
+"network_control.device_secret.export" = ["network_manager"]
+"network_control.device_section.export" = ["network_manager"]
+"network_control.message_page_rule.export" = ["network_manager"]
+"network_control.olt_profile.export" = ["network_manager"]
+"network_control.sign_in_profile.export" = ["network_manager"]
+"network_control.wireguard_peer.export" = ["network_manager"]
+"network_control.sending.export" = ["network_manager"]
+"network_control.login_move.export" = ["network_manager"]
+"network_control.call_in.export" = ["network_manager"]
+"network_control.custody_event.export" = ["network_manager"]
+"network_inventory.device_port.export" = ["network_manager"]
+"network_inventory.network_device.export" = ["network_manager"]
+"network_inventory.network_site.export" = ["network_manager"]
+"network_inventory.vlan.export" = ["network_manager"]
+"network_observability.alarm_rule.export" = ["network_manager"]
+"network_observability.alert.export" = ["network_manager"]
+"network_observability.measured_period.export" = ["network_manager"]
+"network_observability.measurement_hour.export" = ["network_manager"]
+"network_observability.reading.export" = ["network_manager"]
+"network_observability.watched_device.export" = ["network_manager"]
+"network_topology.network_link.export" = ["network_manager"]
+"network_topology.reported_link.export" = ["network_manager"]
+"network_topology.network_path.export" = ["network_manager"]
+"payables.supplier.export" = ["head_of_finance"]
+"payables.supplier_advance.export" = ["head_of_finance"]
+"payables.supplier_advance_use.export" = ["head_of_finance"]
+"payables.supplier_bank_account.export" = ["head_of_finance"]
+"payables.supplier_bill.export" = ["head_of_finance"]
+"payables.supplier_bill_line.export" = ["head_of_finance"]
+"payables.supplier_credit.export" = ["head_of_finance"]
+"payables.supplier_credit_line.export" = ["head_of_finance"]
+"payables.supplier_credit_use.export" = ["head_of_finance"]
+"payables.supplier_payment.export" = ["head_of_finance"]
+"payables.supplier_payment_line.export" = ["head_of_finance"]
+"payables.supplier_refund.export" = ["head_of_finance"]
+"payables.supplier_visit.export" = ["head_of_finance"]
+"payables.contractor_work.export" = ["head_of_finance"]
+"payables.contractor_invoice.export" = ["head_of_finance"]
+"payables.invoice_offer.export" = ["head_of_finance"]
+"payments.ask.export" = ["head_of_finance"]
+"payments.payout.export" = ["head_of_finance"]
+"payments.provider_report.export" = ["head_of_finance"]
+"payments.reference.export" = ["head_of_finance"]
+"payments.service_type.export" = ["head_of_finance"]
+"payments.slip.export" = ["head_of_finance"]
+"pon_access.customer_device.export" = ["network_manager"]
+"pon_access.found_device.export" = ["network_manager"]
+"pon_access.olt.export" = ["network_manager"]
+"pon_access.pon_port.export" = ["network_manager"]
+"procurement.goods_receipt.export" = ["head_of_finance"]
+"procurement.goods_receipt_line.export" = ["head_of_finance"]
+"procurement.material_release.export" = ["head_of_finance"]
+"procurement.purchase_order.export" = ["head_of_finance"]
+"procurement.purchase_order_change.export" = ["head_of_finance"]
+"procurement.purchase_order_change_line.export" = ["head_of_finance"]
+"procurement.purchase_order_line.export" = ["head_of_finance"]
+"procurement.purchase_request.export" = ["head_of_finance"]
+"procurement.purchase_request_line.export" = ["head_of_finance"]
+"procurement.quote_invitation.export" = ["head_of_finance"]
+"procurement.quote_request.export" = ["head_of_finance"]
+"procurement.quote_request_line.export" = ["head_of_finance"]
+"procurement.supplier_approval.export" = ["head_of_finance"]
+"procurement.supplier_approval_category.export" = ["head_of_finance"]
+"procurement.supplier_approval_proof.export" = ["head_of_finance"]
+"procurement.supplier_contract.export" = ["head_of_finance"]
+"procurement.supplier_return.export" = ["head_of_finance"]
+"procurement.supplier_return_line.export" = ["head_of_finance"]
+"procurement.supplier_stop.export" = ["head_of_finance"]
+"procurement.vendor_person.export" = ["head_of_finance"]
+"procurement.vendor_quote.export" = ["head_of_finance"]
+"procurement.vendor_quote_line.export" = ["head_of_finance"]
+"projects.job_paper.export" = ["planner"]
+"projects.milestone.export" = ["planner"]
+"projects.project.export" = ["planner"]
+"projects.project_member.export" = ["planner"]
+"projects.project_template.export" = ["planner"]
+"projects.project_type.export" = ["planner"]
+"projects.task.export" = ["planner"]
+"projects.template_step.export" = ["planner"]
+"projects.time.export" = ["planner"]
+"qualification.building_request.export" = ["commercial_manager"]
+"qualification.coverage_area.export" = ["commercial_manager"]
+"qualification.coverage_check.export" = ["commercial_manager"]
+"referrals.code.export" = ["commercial_manager"]
+"referrals.programme.export" = ["commercial_manager"]
+"referrals.referral.export" = ["commercial_manager"]
+"remote_access.export" = ["network_manager"]
+"reseller_management.account.export" = ["commercial_manager"]
+"reseller_management.customer.export" = ["commercial_manager"]
+"reseller_management.member.export" = ["commercial_manager"]
+"reseller_management.request.export" = ["commercial_manager"]
+"sales.lead.export" = ["commercial_manager"]
+"sales.lead_enquiry.export" = ["commercial_manager"]
+"sales.lead_field_match.export" = ["commercial_manager"]
+"sales.lead_form_answer.export" = ["commercial_manager"]
+"sales.lead_source.export" = ["commercial_manager"]
+"sales.order.export" = ["commercial_manager"]
+"sales.order_payment.export" = ["commercial_manager"]
+"sales.pipeline.export" = ["commercial_manager"]
+"sales.pipeline_stage.export" = ["commercial_manager"]
+"sales.quote.export" = ["commercial_manager"]
+"sales.quote_line.export" = ["commercial_manager"]
+"sales.sales_order_line.export" = ["commercial_manager"]
+"service_changes.change_request.export" = ["supervisor"]
+"services.service.export" = ["supervisor"]
+"services.service_cause.export" = ["supervisor"]
+"services.service_outage.export" = ["supervisor"]
+"subscriptions.end_reason.export" = ["supervisor"]
+"subscriptions.movement.export" = ["supervisor"]
+"subscriptions.plan.export" = ["supervisor"]
+"subscriptions.plan_family.export" = ["supervisor"]
+"subscriptions.subscription.export" = ["supervisor"]
+"surveys.export" = ["commercial_manager"]
+"tax.authority.export" = ["head_of_finance"]
+"tax.category_code.export" = ["head_of_finance"]
+"tax.code.export" = ["head_of_finance"]
+"tax.customer_treatment.export" = ["head_of_finance"]
+"tax.filing_period.export" = ["head_of_finance"]
+"tax.jurisdiction.export" = ["head_of_finance"]
+"tax.payment.export" = ["head_of_finance"]
+"tax.position.export" = ["head_of_finance"]
+"tax.return.export" = ["head_of_finance"]
+"tax.return_layout.export" = ["head_of_finance"]
+"tax.rule.export" = ["head_of_finance"]
+"usage.usage_day.export" = ["supervisor"]
+"usage.usage_meter.export" = ["supervisor"]
+"usage_rating.allowance.export" = ["commercial_manager"]
+"usage_rating.bought_data.export" = ["commercial_manager"]
+"usage_rating.credit.export" = ["commercial_manager"]
+"usage_rating.plan_allowance.export" = ["commercial_manager"]
+"usage_rating.price.export" = ["commercial_manager"]
+"work_orders.review_point.export" = ["planner"]
+"work_orders.visit.export" = ["planner"]
+"work_orders.visit_material.export" = ["planner"]
+"work_orders.visit_review.export" = ["planner"]
+"workforce.availability.export" = ["planner"]
+"workforce.member.export" = ["planner"]
+"workforce.shift.export" = ["planner"]
+"workforce.skill.export" = ["planner"]
+"workforce.team.export" = ["planner"]
+"workforce.worker_skill.export" = ["planner"]
+
+[levels.accounting]
+do = "account.change budget.change exception.check journal.change journal.post journal_repeat.change opening.change total.book"
+approve = "journal.approve journal.reverse opening.book period.change period.close period.open period.reopen period.sign revaluation.run year.close"
+set_up = "account_category.change dimension.change fiscal_year.change settings.manage statement_layout.change"
+
+[levels.assets]
+do = "asset.change asset.use count.change count.run count_line.change maintenance.change maintenance.run vehicle.change vehicle.mileage vehicle.status vehicle_fuel.change vehicle_paper.change vehicle_service.change write_off.change"
+approve = "disposal.cancel valuation.change_status write_off.change_status"
+set_up = "book_kind.change book_opening.change_status book_term.change category.change settings.manage"
+
+[levels.banking]
+do = "cash_observation.change match.take_back reconciliation.prepare statement.match transfer.change"
+approve = "account.show_number bank_file.confirm bank_file.make bank_file.release reconciliation.approve transfer.reverse"
+set_up = "account.change account.change_ledger account.change_number bank.change booking_rule.change settings.manage"
+
+[levels.billing]
+do = "account.correct_holder account.create earmark.hold earmark.use invoice.draft invoice.issue opening_late_item.record payment.receive payment.spread tax.record terms.record"
+approve = "goodwill.give goodwill.reduce goodwill.take_back goodwill.use invoice.credit invoice.void payment.take_back tax.take_back withholding.freeze withholding.release"
+set_up = "invoice_bank_details.change invoice_setup.change settings.manage terms.record_default"
+
+[levels.campaigns]
+do = "campaign.cancel campaign.change campaign.choose campaign.pause campaign.plan campaign.resume campaign.send_now campaign.service campaign.stop_repeating"
+
+[levels.customers]
+do = "account.signin manage"
+set_up = "legal settings.manage"
+
+[levels.expenses]
+do = "advances.change claim_line.change claims.cancel claims.change claims.submit receipts.check"
+set_up = "policy_rule.change settings.manage"
+
+[levels.fiber_plant]
+do = "cable.change fibre_point.change plant_change.change splice.change splitter_port.change strand.change strand_end.change strand_trace.change"
+
+[levels.fx_policy]
+do = "rate.change"
+set_up = "settings.manage source.change"
+
+[levels.inbox]
+do = "work"
+set_up = "administer"
+
+[levels.inbox_operations]
+do = "conversation.claim conversation.escalate conversation.transfer presence.self"
+approve = "conversation.transfer_cross_team presence.manage supervisor.override"
+set_up = "queue.manage routing.manage"
+
+[levels.inventory]
+do = "lot.change material_request.ask_to_buy material_request.cancel material_request.change material_request.submit material_request_line.change reservation.manage serial_number.change stock_demand.change stock_movement.book stock_movement.change stock_movement_line.change stock_reservation.change warehouse_place.change"
+approve = "lot.quarantine material_request.approve stock_movement.cancel"
+set_up = "item.change item_category.change other_stock.mark_usable return_condition.change stock_level.change unit.change warehouse.change"
+
+[levels.ipam]
+do = "delegated_range.change ip_address.change ip_range.change ipv6_address.change"
+
+[levels.learning]
+do = "certificate.change class.change course.change session.change"
+
+[levels.money_flows]
+do = "waiting.retry waiting_for_money.change"
+
+[levels.network_access]
+do = "access_session.change login.control login.password login.reveal"
+set_up = "access_nas.change settings.manage"
+
+[levels.network_assurance]
+do = "affected_item.change incident.change maintenance.change"
+
+[levels.network_control]
+do = "config_comparison.change config_comparison_line.change config_copy.change config_download.change device_access.change device_access.clear device_change.change device_restart.change device_rollout.change device_section.change"
+approve = "device_change.approve"
+set_up = "device_secret.change sign_in_profile.change wireguard_peer.change"
+
+[levels.network_inventory]
+do = "device_port.change network_device.change network_site.change vlan.change"
+
+[levels.network_observability]
+do = "alert.change measurement_hour.change watched_device.change"
+set_up = "alarm_rule.change"
+
+[levels.network_topology]
+do = "network_link.change"
+
+[levels.party]
+do = "company_contact.change contact_point.change identity.change"
+set_up = "settings.manage"
+
+[levels.payables]
+do = "contractor_invoice.cancel contractor_invoice.change supplier.change supplier_advance.change supplier_advance_use.apply supplier_advance_use.change supplier_bank_account.change supplier_bill.change supplier_bill_line.change supplier_credit.change supplier_credit_line.change supplier_credit_use.apply supplier_credit_use.change supplier_offer.change supplier_payment.change supplier_payment_line.change supplier_visit.change"
+approve = "contractor_invoice.approve supplier_advance.cancel supplier_advance.pay supplier_advance.reverse supplier_advance_use.cancel supplier_advance_use.reverse supplier_bank_account.show supplier_bill.approve_excess supplier_bill.cancel supplier_bill.reverse supplier_bill.without_order supplier_credit.cancel supplier_credit.reverse supplier_credit_use.cancel supplier_credit_use.reverse supplier_payment.approve supplier_payment.cancel supplier_payment.pay supplier_payment.reverse"
+set_up = "settings.manage"
+
+[levels.payments]
+do = "reference.change"
+approve = "reference.mark_paid"
+
+[levels.payroll]
+do = "component_source.change"
+set_up = "pay_rate_band.change pay_relief.change pay_rate.change"
+
+[levels.people]
+do = "attendance_correction.change contract.change employee.change employment_period.change leave.change leave_movement.change leaving_notice.change position_assignment.change qualification.change required_course.change staff_department.change"
+approve = "attendance.approve attendance.decide leave.approve leave.decide leave.grant employee.end"
+set_up = "employment_type.change grade.change job_title.change leave_type.change position.change"
+
+[levels.pon_access]
+do = "customer_device.change customer_device.hand_over found_device.change olt.change pon_port.change"
+
+[levels.procurement]
+do = "supplier_approval.change supplier_approval_category.change supplier_approval_proof.change supplier_contract.change purchase_order.cancel purchase_order.change purchase_order.close purchase_order.make_bill purchase_order.send purchase_order.submit purchase_order_change.change purchase_order_change.submit purchase_order_change_line.change purchase_order_line.change purchase_request.cancel purchase_request.change purchase_request.reopen purchase_request.source purchase_request.submit purchase_request_line.change quote_invitation.change quote_invitation.withdraw quote_request.cancel quote_request.change quote_request.close quote_request.publish quote_request_line.change supplier_return.cancel supplier_return.change supplier_return.send supplier_return_line.change vendor_quote.change vendor_quote.choose vendor_quote.submit vendor_quote.take_back vendor_quote.withdraw vendor_quote_line.change"
+approve = "supplier_approval.approve purchase_order.approve purchase_order.send_back purchase_order_change.approve purchase_order_change.refuse purchase_request.authorize_budget quote_request.approve quote_request.send_back supplier_return.reverse supplier_stop.change"
+
+[levels.projects]
+do = "project.change project_member.change task.change time.record"
+approve = "comment.erase time.approve"
+set_up = "project_template.change settings.manage template_step.change"
+
+[levels.qualification]
+do = "building_request.cancel building_request.change coverage_check.change"
+approve = "building_request.approve building_request.reject"
+set_up = "coverage_area.change settings.manage"
+
+[levels.referrals]
+do = "referral.change referral.qualify referral.reject"
+approve = "referral.reward"
+
+[levels.remote_access]
+do = "ask end"
+approve = "give"
+
+[levels.reseller_management]
+do = "account.change customer.change member.change request.change request.reopen request.schedule"
+approve = "request.complete request.reject request.review"
+
+[levels.sales]
+do = "lead.change lead.contacted lead.give lead.lost lead.negotiation lead.proposal lead.qualified lead.reopen lead.take lead_enquiry.change order.cancel order.change order.charge quote.accept quote.back_to_draft quote.change quote.reject quote.send quote_line.change sales_order_line.cancel sales_order_line.change sales_order_line.for_plan"
+approve = "quote.discount"
+set_up = "lead_source.change pipeline.change pipeline_stage.change settings.manage"
+
+[levels.service_changes]
+do = "change_request.write"
+approve = "change_request.confirm"
+set_up = "settings.manage"
+
+[levels.services]
+do = "service.write service_outage.write"
+set_up = "service_cause.write settings.manage"
+
+[levels.subscriptions]
+do = "subscription.activate subscription.keep_on subscription.suspend subscription.write"
+approve = "subscription.cancel subscription.take_over"
+set_up = "plan.price plan.write plan_family.write settings.manage"
+
+[levels.surveys]
+do = "work"
+
+[levels.tax]
+do = "filing_period.change return.change"
+approve = "payment.change payment.reverse return.approve return.file"
+set_up = "authority.change category_code.change code.change jurisdiction.change return_layout.change rule.change settings.manage"
+
+[levels.ticketing]
+do = "work read_internal"
+set_up = "administer"
+
+[levels.usage]
+approve = "usage.correct"
+set_up = "settings.manage"
+
+[levels.usage_rating]
+do = "data.buy"
+approve = "allowance.write"
+set_up = "plan_allowance.write price.write settings.manage"
+
+[levels.work_orders]
+do = "material.book visit.change visit_material.change"
+approve = "earning.approve visit_review.change"
+set_up = "review_point.change settings.manage"
+
+[levels.workforce]
+do = "availability.change member.change shift.change skill_offer.change worker_skill.change"
+set_up = "skill.change team.change"
+
+[[role]]
+slug = "staff"
+name = "Staff"
+rights = [
+  "company_calendar.read",
+  "people.who_is_away.read",
+  "people.interview.read",
+  "people.interviewer.note",
+  "people.interviewer.read",
+  "people.job_application.read",
+  "approvals.item.read",
+  "expenses.categories.read",
+  "learning.announcement.read",
+  "place.read",
+  "region.read",
+  "reporting.measure_lines.read",
+  "reporting.my_figures.read",
+  "staff_workspace.access",
+  "staff_workspace.work.read",
+  "web.portal.staff.access",
+  "records.mentions.own",
+  "integration.other_work.find",
+  # D-1778: one's own choice of notices
+  "template_studio.notices.preferences",
+]
+
+[[role]]
+slug = "admin"
+name = "Administrator"
+rights = [
+  "keeping.times.set",
+  "records.hold.lift",
+  "records.hold.place",
+  "subscriptions.charged_elsewhere.say",
+  "subscriptions.opening.load",
+  # to see what they move
+  "subscriptions.subscription.read",
+  "fx_policy.rate_choice.change",
+  "fx_policy.rate_choice.read",
+  "fx_policy.rate_type.change",
+  "fx_policy.rate_type.read",
+  "learning.track.change",
+  "learning.track.read",
+  "people.role_confirmation.change",
+  "people.role_confirmation.read",
+  "inbox.work",
+  # a duty's complaint file is made with the rights of who set it
+  "ticketing.read",
+  "customers.leaving.read",
+  "compliance_reporting.other_figure.read",
+  "assets.vehicle.read",
+  "booking_orders.change",
+  "booking_orders.read",
+  "communications.suppression.change",
+  "communications.suppression.read",
+  "company_calendar.change",
+  "usage.usage_accepted_month.read",
+  "people.who_is_away.read",
+  "assets.vehicle.tracker",
+  "assets.vehicle_position.read",
+  "campaigns.approval.configure",
+  "content.approval.configure",
+  "expenses.card_line.read",
+  "expenses.cards.read",
+  "accounting.money_finding.read",
+  "ai_operations.question.read",
+  "analytics.ingest.read",
+  "analytics.rebuild.read",
+  "application_directory.binding.change",
+  "application_directory.binding.read",
+  "files.stored_file.read",
+  "forms.form.change",
+  "forms.form.read",
+  "forms.submission.read",
+  "integration.value_check.read",
+  "ipam.address_difference.change",
+  "learning.success_entry.change",
+  "media_observations.definitions.change",
+  "operational_escalations.escalation.read",
+  "positioning.geofence.change",
+  "positioning.geofence.read",
+  "positioning.grant.change",
+  "positioning.grant.read",
+  "positioning.unit.change",
+  "positioning.unit.read",
+  "publishing.release.read",
+  "qualification.case.change",
+  "records.comment.change",
+  "records.comment.read",
+  "records.disposition.read",
+  "records.hold.change",
+  "records.hold.read",
+  "records.list.read",
+  "records.record.read",
+  "records.schedule.change",
+  "records.schedule.read",
+  "reporting.saved_view.change",
+  "response_obligations.clock.read",
+  "response_obligations.policy.change",
+  "response_obligations.policy.read",
+  "template_studio.message.read",
+  "tenant_domains.change",
+  "tenant_domains.read",
+  "web_analytics.property.change",
+  "web_analytics.property.read",
+  "inbox.send_copy",
+  "customers.settings.manage",
+  "party.merge",
+  "party.retire",
+  "party.see_all",
+  "party.settings.manage",
+  # Doubtful: nobody else is clearly the holder. To be adjusted after
+  # going live.
+  "access_admin.connection_keys.manage",
+  "access_admin.grants.manage",
+  "access_admin.roles.manage",
+  "access_admin.users.manage",
+  "access_admin.users.revoke",
+  # the staff another application sends, to link them to users
+  "staff_workspace.staff_offer.read",
+  # what another application's key may read
+  "billing.daily_total.read",
+  "work_orders.visit_share.read",
+  "procurement.order_share.read",
+  "inventory.stock_share.read",
+  "inventory.store_request.share",
+  "inventory.store_request_answer.share",
+  "compliance_reporting.figure_share.read",
+  "compliance_reporting.figures.share",
+  "compliance_reporting.headcount.read",
+  "compliance_reporting.headcount.share",
+  "compliance_reporting.headcount_share.read",
+  "compliance_reporting.other_headcount.read",
+  "payables.contractor_answer.share",
+  "payables.contractor_invoice_answer.share",
+  "payables.contractor_invoice.files",
+  "payables.contractor_invoice.share",
+  "payables.contractor_work.share",
+  "access_link.manage",
+  "ai_operations.assistant.use",
+  "ai_operations.settings.manage",
+  "application_directory.bindings.manage",
+  "approvals.authority_limit.manage",
+  "approvals.delegation.manage",
+  "approvals.process.manage_settings",
+  "approvals.process.publish",
+  "approvals.process.read",
+  "approvals.run.manage",
+  "billing.funding.hold",
+  "billing.funding.release",
+  "billing.funding.use",
+  "billing.goodwill.release_set_aside",
+  "billing.goodwill.set_aside",
+  "billing.goodwill.use_set_aside",
+  "document_rendering.issued.release",
+  "projects.project_share.read",
+  "billing.payment.pass_on",
+  "billing.payment.take_part_back",
+  "brand_profiles.manage",
+  "brand_profiles.publish",
+  "compliance_reporting.calendar.do",
+  "compliance_reporting.calendar.manage",
+  "compliance_reporting.settings.manage",
+  "content.content_plan.change",
+  "content.content_plan.read",
+  "custom_fields.manage",
+  "customers.deletion.read",
+  "customers.identity",
+  "customers.name_change.read",
+  "customers.offline.change",
+  "customers.risk.change",
+  "document_rendering.letters.write",
+  "document_rendering.settings.manage",
+  "durable_timers.jobs.manage",
+  "durable_timers.jobs.run",
+  "durable_timers.jobs.schedule",
+  "example_pages.claims.export",
+  "example_pages.claims.read",
+  "files.files.look_after",
+  "files.files.remove",
+  "files.files.share",
+  "files.settings.manage",
+  "files.staff_photo.remove",
+  "forms.public.open",
+  "forms.questionnaires.fill",
+  "imports.layout.change",
+  "imports.runs.see_all",
+  "imports.settings.manage",
+  "inbox.write_first",
+  "integration.connections.manage",
+  "integration.mapping.correct",
+  "integration.outside_fault.change",
+  "projects.task.find_share",
+  "ticketing.ticket.find_share",
+  "work_orders.visit.find_share",
+  "inventory.stock_movement.approve",
+  "ipam.routed_block.change",
+  "learning.announcement.change",
+  "licensing.manage",
+  "media_observations.advert.change",
+  "network_access.login.reveal",
+  "network_control.device_firmware.change",
+  "network_control.device_preset.change",
+  "network_control.device_preset_device.change",
+  "network_control.olt_profile.change",
+  "network_observability.measured_period.change",
+  "network_observability.reading.change",
+  "network_topology.network_path.change",
+  "numbering.series.advance",
+  "numbering.series.format",
+  "numbering.series.publish",
+  "operational_escalations.policies.manage",
+  "parties.party.change",
+  "parties.party.delete",
+  "party.identity.check",
+  "payables.supplier.identity",
+  "payables.supplier_share.contacts",
+  "payables.supplier_share.read",
+  "payables.supplier_refund.reverse",
+  "performance.health.read",
+  "place.change",
+  "portal.manage",
+  "portal_signin_customer.manage",
+  "portal_signin_installer.manage",
+  "portal_signin_reseller.manage",
+  "procurement.material_release.change",
+  "procurement.supplier_return.approve",
+  "records.bin.configure",
+  "records.bin.delete",
+  "records.bin.remove_now",
+  "records.bin.restore",
+  "records.comments.configure",
+  "records.fields.configure",
+  "records.lists.change",
+  "referrals.code.change",
+  "referrals.programme.change",
+  "region:write",
+  "reporting.exports.administer",
+  "reporting.kept.sign",
+  "reporting.layouts.manage",
+  "reporting.settings.manage",
+  "reporting.views.share",
+  "response_obligations.figures.read",
+  "service_changes.settings.manage",
+  "services.service_cause.write",
+  "services.settings.manage",
+  "settings_admin.approve",
+  "settings_admin.manage",
+  "staff_workspace.given_up",
+  "staff_workspace.health",
+  "staff_workspace.lists.manage",
+  "staff_workspace.settings.manage",
+  "staff_workspace.work.team",
+  "subscriptions.end_reason.write",
+  "subscriptions.subscription.bill_on",
+  "subscriptions.subscription.buy_ahead",
+  "tax.customer_treatment.change",
+  "tax.position.change",
+  "template_studio.notices.manage",
+  "template_studio.notices.preferences",
+  "template_studio.templates.manage",
+  "template_studio.templates.publish",
+  "template_studio.templates.render",
+  "work_orders.figures.read_all",
+  "workflow.automations.stop",
+  "audit_history.read_gone",
+  "records.needs.configure",
+  "durable_timers.settings.manage",
+  "durable_timers.settings.read",
+  "integration.record_subscription.change",
+  "integration.record_subscription.read",
+  "billing.daily_total.read",
+  "party.identity.read",
+  "people.employee.read",
+  "compliance_reporting.duties.read",
+  "compliance_reporting.periods.read",
+  "compliance_reporting.sent.read",
+  # settings pages (HUNDRED-THIRTY-FIRST)
+  "compliance_reporting.settings.read",
+  "reporting.settings.read",
+]
+[role.areas]
+access_link = ["see", "do", "approve", "set_up", "out", "in"]
+ai_operations = ["see", "do", "approve", "set_up", "out", "in"]
+application_directory = ["see", "do", "approve", "set_up", "out", "in"]
+audit_history = ["see", "do", "approve", "set_up", "out", "in"]
+brand_profiles = ["see", "do", "approve", "set_up", "out", "in"]
+comms_operations = ["see", "do", "approve", "set_up", "out", "in"]
+custom_fields = ["see", "do", "approve", "set_up", "out", "in"]
+document_rendering = ["see", "do", "approve", "set_up", "out", "in"]
+durable_timers = ["see", "do", "approve", "set_up", "out", "in"]
+files = ["see", "do", "approve", "set_up", "out", "in"]
+forms = ["see", "do", "approve", "set_up", "out", "in"]
+imports = ["see", "do", "approve", "set_up", "out", "in"]
+integration = ["see", "do", "approve", "set_up", "out", "in"]
+licensing = ["see", "do", "approve", "set_up", "out", "in"]
+numbering = ["see", "do", "approve", "set_up", "out", "in"]
+records = ["see", "do", "approve", "set_up", "out", "in"]
+settings_admin = ["see", "do", "approve", "set_up", "out", "in"]
+staff_workspace = ["see", "do", "approve", "set_up", "out", "in"]
+template_studio = ["see", "do", "approve", "set_up", "out", "in"]
+web = ["see", "do", "approve", "set_up", "out", "in"]
+workflow_runtime = ["see", "do", "approve", "set_up", "out", "in"]
+
+[[role]]
+slug = "auditor"
+name = "Auditor"
+rights = [
+  "procurement.their_order.read",
+  "work_orders.their_visit.read",
+  "projects.budget.read",
+  "assets.book_opening.read",
+  "assets.valuation.read",
+  "assets.write_off.read",
+  "assets.disposal.read",
+  "assets.vehicle_incident.read",
+  "payables.supplier_visit.read",
+  "work_orders.earning.read",
+  "assets.book_kind.read",
+  "assets.book_term.read",
+  "billing.books.read",
+  "customers.paying_for.read",
+  "customers.pays_for.read",
+  "ipam.address_difference.read",
+  "qualification.case.read",
+  "reporting.period_close.read",
+  "reporting.saved_view.read",
+  "usage_rating.rated_usage.read",
+]
+[role.areas]
+accounting = ["see"]
+assets = ["see"]
+audit_history = ["see"]
+banking = ["see"]
+billing = ["see"]
+campaigns = ["see"]
+collections = ["see"]
+commercial_agreements = ["see"]
+compliance_reporting = ["see"]
+customers = ["see"]
+expenses = ["see"]
+fiber_plant = ["see"]
+fx_policy = ["see"]
+inventory = ["see"]
+ipam = ["see"]
+money_flows = ["see"]
+network_assurance = ["see"]
+network_inventory = ["see"]
+network_observability = ["see"]
+network_topology = ["see"]
+party = ["see"]
+payables = ["see"]
+payments = ["see"]
+pon_access = ["see"]
+procurement = ["see"]
+projects = ["see"]
+qualification = ["see"]
+referrals = ["see"]
+reporting = ["see"]
+reseller_management = ["see"]
+sales = ["see"]
+service_changes = ["see"]
+services = ["see"]
+subscriptions = ["see"]
+surveys = ["see"]
+tax = ["see"]
+usage = ["see"]
+usage_rating = ["see"]
+work_orders = ["see"]
+workforce = ["see"]
+
+[[role]]
+slug = "receivables_clerk"
+name = "Receivables clerk"
+without = [
+  "customers.leaving.read",
+  "customers.offline.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+]
+rights = [
+  "billing.account.close",
+  "billing.account.reopen",
+  "billing.payment.for_others",
+  "customers.paying_for.read",
+  "customers.pays_for.read",
+  "money_flows.bank_receipt.change",
+  "money_flows.bank_receipt.read",
+  "sales.order_payment.change",
+  "billing.pay_link.make",
+  "payments.ask.create",
+  "payments.ask.read",
+  "payments.slip.read",
+  "payments.slip.submit",
+  "money_flows.pay_back.read",
+  "money_flows.settle.retry",
+  "billing.account.close",
+  "billing.account.reopen",
+  "billing.payment.for_others",
+  "billing.pay_back.ask",
+  "billing.pay_back.cancel",
+  "collections.arrangement.change",
+  "collections.arrangement.read",
+  "collections.chasing_case.change",
+  "collections.chasing_case.check_arrangement",
+  "collections.chasing_case.pause",
+  "collections.chasing_case.read",
+  "collections.chasing_case.remind",
+  "collections.dispute.change",
+  "collections.dispute.read",
+  "money_flows.arrangement_ask.read",
+  "money_flows.customer_arrangement.read",
+  "money_flows.pay_back.change",
+  "sales.order.read",
+  "sales.order_payment.read",
+  "customers.pays_for.change",
+  "pon_access.customer_device.charge",
+]
+[role.areas]
+banking = ["see"]
+billing = ["see", "do"]
+collections = ["see"]
+customers = ["see"]
+fx_policy = ["see"]
+money_flows = ["see", "do"]
+party = ["see"]
+payments = ["see", "do"]
+
+[[role]]
+slug = "payables_clerk"
+name = "Payables clerk"
+rights = [
+  "payables.supplier_visit.read",
+  "work_orders.earning.read",
+  "expenses.claim_received.match",
+  "payables.invoice_offer.change",
+  "payables.invoice_offer.read",
+  "payables.supplier_offer.change",
+  "payables.supplier_offer.read",
+  "procurement.goods_receipt.make_bill",
+  "procurement.purchase_order.make_bill",
+  "party.party.read",
+  "tax.code.read",
+  "accounting.account.read",
+  "projects.project.read",
+  "assets.category.read",
+  "assets.vehicle.read",
+  "party.identity.change",
+  "payables.supplier.identity",
+  "party.contact_point.change",
+  "party.company_contact.change",
+]
+[role.areas]
+banking = ["see"]
+expenses = ["see", "do"]
+fx_policy = ["see"]
+payables = ["see", "do"]
+procurement = ["see"]
+
+[[role]]
+slug = "accountant"
+name = "Accountant"
+without = [
+  "customers.leaving.read",
+  "customers.offline.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+]
+rights = [
+  "assets.book_opening.read",
+  "assets.valuation.read",
+  "assets.write_off.read",
+  "assets.disposal.read",
+  "payables.supplier_visit.read",
+  "work_orders.earning.read",
+  "expenses.claim_received.match",
+  "work_orders.their_visit.read",
+  "payables.supplier_advance_use.apply",
+  "payables.supplier_credit_use.apply",
+  "assets.book_kind.read",
+  "assets.book_term.read",
+  "billing.books.read",
+  "customers.paying_for.read",
+  "customers.pays_for.read",
+  "reporting.period_close.read",
+  "reporting.saved_view.read",
+  "assets.asset.cost",
+  "assets.book_opening.change",
+  "assets.book_opening.confirm",
+  "assets.valuation.book",
+  "assets.valuation.change",
+  "banking.payee.change",
+  "billing.invoice.post",
+  "compliance_reporting.headcount.read",
+  "compliance_reporting.headcount.share",
+  "compliance_reporting.other_headcount.read",
+  "payables.supplier_bill.book",
+  "payables.supplier_credit.book",
+  "payables.supplier_visit.bill",
+  "staff_workspace.start_finance",
+  "payments.slip.read",
+  "payments.payout.read",
+  "payments.provider_report.read",
+  "billing.payment.for_others",
+  "collections.arrangement.agree_parts",
+  "collections.arrangement.change",
+  "collections.arrangement.end_parts",
+  "collections.arrangement.read",
+  "collections.chasing_case.change",
+  "collections.chasing_case.check_arrangement",
+  "collections.chasing_case.pause",
+  "collections.chasing_case.read",
+  "collections.chasing_case.remind",
+  "collections.dispute.change",
+  "collections.dispute.read",
+  "collections.settings.read",
+  "money_flows.arrangement_ask.read",
+  "money_flows.customer_arrangement.read",
+  "payments.provider_report.close",
+  "payables.invoice_offer.change",
+  "payables.invoice_offer.read",
+  "payables.supplier_offer.change",
+  "payables.supplier_offer.read",
+  "banking.statement.import",
+  "payables.supplier_bill.without_order",
+  "accounting.account_category.change",
+  "compliance_reporting.calendar.do",
+]
+[role.areas]
+accounting = ["see", "do"]
+assets = ["see"]
+banking = ["see", "do"]
+billing = ["see", "do"]
+collections = ["see", "do"]
+compliance_reporting = ["see", "do"]
+customers = ["see"]
+expenses = ["see", "do"]
+fx_policy = ["see", "do"]
+inventory = ["see"]
+money_flows = ["see", "do"]
+party = ["see"]
+payables = ["see"]
+payments = ["see", "do"]
+procurement = ["see"]
+reporting = ["see"]
+tax = ["see", "do"]
+
+[[role]]
+slug = "head_of_finance"
+name = "Head of finance"
+without = [
+  "customers.offline.read",
+  # starts money moving: given by name, with a reason
+  "money_flows.charging.switch",
+]
+rights = [
+  "projects.budget.read",
+  "assets.book_opening.read",
+  "assets.valuation.read",
+  "assets.write_off.read",
+  "assets.disposal.read",
+  "assets.vehicle_incident.read",
+  "payables.supplier_visit.read",
+  "work_orders.earning.read",
+  "expenses.claim_received.compare",
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "work_orders.their_visit.read",
+  "payables.supplier_advance_use.apply",
+  "payables.supplier_credit_use.apply",
+  "billing.account.close",
+  "billing.account.reopen",
+  "subscriptions.charged_elsewhere.say",
+  # to see what they move
+  "subscriptions.subscription.read",
+  "assets.book_kind.change",
+  "assets.book_kind.read",
+  "assets.book_term.change",
+  "assets.book_term.read",
+  "billing.books.read",
+  "customers.paying_for.read",
+  "customers.pays_for.read",
+  "reporting.period_close.read",
+  "reporting.saved_view.read",
+  "accounting.report.export",
+  # the books as files, for the auditor, the bank and the tax office (D-1466)
+  "accounting.journal.export",
+  "billing.invoice.export",
+  "billing.payment.export",
+  "assets.disposal.book",
+  "assets.disposal.change",
+  "assets.write_off.book",
+  "banking.account.customer_details",
+  "banking.account.show_number",
+  "billing.invoice_draft.read",
+  "campaigns.marketing_campaign.money",
+  "customers.leaving.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+  "expenses.advances.approve",
+  "expenses.claims.approve",
+  "expenses.payments.record",
+  # where stock is booked, and a count that differs
+  "inventory.stock_posting.change",
+  "inventory.stock_movement.approve",
+  "inventory.stock_movement.reverse",
+  "media_observations.advert.spend",
+  "money_flows.bank_receipt.change",
+  "money_flows.bank_receipt.read",
+  "payables.report.export",
+  "payables.supplier_bank_account.show",
+  "payables.supplier_visit.bill",
+  "payables.contractor_work.read",
+  "payables.contractor_work.switch",
+  "expenses.claim_money.switch",
+  "payables.contractor_work.compare",
+  "procurement.goods_receipt.reverse",
+  "procurement.purchase_request.approve",
+  "procurement.purchase_request.reject",
+  "procurement.purchase_request.send_back",
+  "referrals.referral.read",
+  "referrals.referral.take_back",
+  "reporting.periods.close",
+  "staff_workspace.start_finance",
+  "tax.report.export",
+  "usage_rating.credit.approve",
+  "workflow_runtime.automations.manage",
+  "sales.order_payment.change",
+  "payments.ask.read",
+  "payments.slip.read",
+  "payments.slip.approve",
+  "payments.payout.read",
+  "payments.provider_report.read",
+  "money_flows.pay_back.read",
+  "accounting.budget.approve",
+  "billing.account.close",
+  "billing.account.reopen",
+  "assets.book_opening.reverse",
+  "assets.disposal.approve",
+  "assets.disposal.reverse",
+  "assets.valuation.reverse",
+  "assets.write_off.reverse",
+  "banking.account.confirm_by_hand",
+  "billing.books.change",
+  "billing.earmark.release",
+  "billing.invoice.write_off",
+  "billing.pay_back.approve",
+  "billing.pay_back.ask",
+  "billing.pay_back.cancel",
+  "billing.pay_back.confirm_name",
+  "billing.pay_back.paid",
+  "billing.pay_back.returned",
+  "billing.payout.book",
+  "billing.payout.unbook",
+  "billing.payment.give_back",
+  "billing.refund.reverse",
+  "billing.tax.release",
+  "billing.write_off.take_back",
+  "collections.arrangement.agree",
+  "collections.arrangement.agree_parts",
+  "collections.arrangement.cancel",
+  "collections.arrangement.end_parts",
+  "collections.arrangement.read",
+  "collections.chasing_case.read",
+  "collections.dispute.read",
+  "collections.dispute.resolve",
+  "collections.settings.manage",
+  "collections.settings.read",
+  "expenses.cards.manage",
+  "expenses.cards.statement",
+  "money_flows.arrangement_ask.decide",
+  "money_flows.arrangement_ask.read",
+  "money_flows.charging.stop",
+  "money_flows.customer_arrangement.read",
+  "money_flows.pay_back.change",
+  "money_flows.pay_back.settings",
+  "money_flows.settings.manage",
+  "money_flows.waiting.stop",
+  "payments.payout.record",
+  "payments.service_type.change",
+  "payments.settings.manage",
+  "payroll.loan.pay",
+  "payroll.loan.read",
+  "payroll.loan.write_off",
+  "payroll.pay_assignment.read",
+  "payroll.pay_component.read",
+  "payroll.pay_structure.read",
+  "payroll.pay_structure_version.read",
+  "payroll.payment.take_back",
+  "payroll.payslip.read",
+  "payroll.payslip.reverse",
+  "payroll.run.pay",
+  "payroll.run.read",
+  "payroll.statutory.pay",
+  "payroll.statutory.read",
+  "sales.quote.type_vat",
+  "sales.quote.vat_from_lines",
+  # "Give a customer" opens old invoices to a customer: this role only, with
+  # the two ways back
+  "billing.account.give_customer",
+  "billing.account.show_from_gift",
+  "billing.account.take_back_customer",
+  "banking.statement.import",
+  "pon_access.customer_device.charge",
+  "expenses.cards.read",
+  "expenses.card_line.read",
+  "payroll.pay_part.read",
+  "banking.statement.match",
+  "billing.payment.bounce",
+  "inventory.stock_movement.cancel",
+  "sales.quote.read",
+  "sales.order.read",
+  "sales.order_payment.read",
+  "usage_rating.credit.read",
+  "usage_rating.month.read",
+  "usage_rating.allowance.read",
+  "compliance_reporting.calendar.do",
+  "compliance_reporting.calendar.manage",
+  "billing.account.correct_holder",
+  # D-1775: tax positions, a supplier's refund taken back, a return approved
+  "payables.supplier_refund.reverse",
+  "procurement.supplier_return.approve",
+  "tax.customer_treatment.change",
+  "tax.position.change",
+]
+[role.areas]
+accounting = ["see", "approve", "set_up"]
+assets = ["see", "set_up"]
+banking = ["see", "approve", "set_up"]
+billing = ["see", "approve", "set_up"]
+collections = ["see", "approve", "set_up"]
+compliance_reporting = ["see", "set_up"]
+customers = ["see"]
+expenses = ["see", "approve", "set_up"]
+fx_policy = ["see", "approve", "set_up"]
+inventory = ["see", "set_up"]
+money_flows = ["see", "approve", "set_up"]
+party = ["see"]
+payables = ["see", "approve", "set_up"]
+payments = ["see", "approve", "set_up"]
+payroll = ["see"]
+procurement = ["see", "approve"]
+reporting = ["see", "approve"]
+tax = ["see", "approve", "set_up"]
+
+[[role]]
+slug = "payroll"
+name = "Payroll"
+rights = [
+  "payroll.month_figures.change",
+  "payroll.month_figures.confirm",
+  "payroll.month_figures.read",
+  "people.last_day.read",
+  "people.leave_encashment.read",
+  "people.payslip_link.open",
+  "payroll.loan.change",
+  "payroll.loan.read",
+  "payroll.pay_account.change",
+  "payroll.pay_account.read",
+  "payroll.pay_account.show",
+  "payroll.pay_agreement.change",
+  "payroll.pay_agreement.read",
+  "payroll.pay_assignment.change",
+  "payroll.pay_assignment.read",
+  "payroll.pay_component.change",
+  "payroll.pay_component.read",
+  "payroll.pay_part.read",
+  "payroll.pay_structure.change",
+  "payroll.pay_structure.read",
+  "payroll.pay_structure_version.change",
+  "payroll.pay_structure_version.read",
+  "payroll.payslip.read",
+  "payroll.run.post",
+  "payroll.run.propose",
+  "payroll.run.read",
+  "payroll.statutory.numbers",
+  "payroll.statutory.read",
+  "people.employee.read",
+]
+[role.areas]
+payroll = ["see", "do", "set_up"]
+
+[[role]]
+slug = "purchasing"
+name = "Purchasing"
+rights = [
+  "procurement.their_order.read",
+  "procurement.purchase_request.approve",
+  "procurement.purchase_request.reject",
+  "procurement.purchase_request.send_back",
+  "procurement.vendor_person.change",
+  "procurement.vendor_person.sign_in",
+  # the contacts of vendors, a new vendor's person among them (access, J47)
+  "party.company_contact.change",
+  "party.contact_point.change",
+  "party.party.read",
+  # a quote or order names its project
+  "projects.project.read",
+]
+[role.areas]
+assets = ["see"]
+fx_policy = ["see"]
+inventory = ["see"]
+payables = ["see"]
+procurement = ["see", "do", "set_up"]
+
+[[role]]
+slug = "stores"
+name = "Stores and assets"
+rights = [
+  "inventory.store_request.read",
+  "inventory.store_request_line.read",
+  "inventory.store_request.ask",
+  "inventory.store_request_line.change",
+  "inventory.store_request.read_all",
+  "assets.book_opening.read",
+  "assets.valuation.read",
+  "assets.write_off.read",
+  "assets.disposal.read",
+  "assets.vehicle_incident.read",
+  "assets.asset_handout.change",
+  "assets.asset_handout.read",
+  "procurement.goods_receipt.accept",
+  "procurement.goods_receipt.cancel",
+  "procurement.goods_receipt.change",
+  "procurement.goods_receipt.make_bill",
+  "procurement.goods_receipt_line.change",
+  # releases what a vendor asked for, and issues it
+  "procurement.material_release.release",
+  "procurement.purchase_request.change",
+  "procurement.purchase_request.submit",
+  "procurement.purchase_request_line.change",
+  "party.party.read",
+  "accounting.account.read",
+  "projects.project.read",
+  "assets.vehicle_incident.change",
+  "assets.vehicle_booking.change",
+  "assets.vehicle_booking.approve",
+]
+[role.areas]
+assets = ["see", "do", "approve", "set_up"]
+inventory = ["see", "do", "approve", "set_up"]
+procurement = ["see"]
+
+[[role]]
+slug = "hr_officer"
+name = "HR officer"
+rights = [
+  "people.role_confirmation.change",
+  "people.role_confirmation.read",
+  "people.job_offer.change",
+  "people.job_offer.read",
+  "people.job_opening.read",
+  "people.job_role.read",
+  "people.leave_encashment.change",
+  "people.leave_encashment.read",
+  "people.opening_recruiter.read",
+  "learning.attempt.read",
+  "learning.success_entry.read",
+  "people.attendance.change",
+  "performance.appraisal.change",
+  "performance.appraisal.read",
+  "performance.appraisal_area.read",
+  "performance.appraisal_round.change",
+  "performance.appraisal_round.read",
+  "performance.appraisal_template.read",
+  "performance.everyone.read",
+  "performance.goal.approve",
+  "performance.goal.change",
+  "performance.goal.read",
+  "performance.goal.record",
+  "performance.goal_measure.change",
+  "performance.goal_measure.read",
+  "performance.goal_template.read",
+  "performance.improvement_item.read",
+  "performance.improvement_plan.change",
+  "performance.improvement_plan.read",
+  "performance.improvement_review.read",
+  "performance.meeting_attendee.read",
+  "performance.meeting_report.change",
+  "performance.meeting_report.read",
+  "performance.meeting_todo.read",
+  "performance.result_area.read",
+  "performance.scorecard.change",
+  "performance.scorecard.read",
+  "performance.scorecard_row.read",
+  "performance.settings.manage",
+  "performance.template_area.read",
+  "people.absence_proposal.change",
+  "people.absence_proposal.decide",
+  "people.absence_proposal.read",
+  "people.company_event.change",
+  "people.competency.change",
+  "people.event_invitation.change",
+  "people.handbook_acknowledgement.change",
+  "people.handbook_acknowledgement.read",
+  "people.handbook_document.change",
+  "people.handbook_document.publish",
+  "people.handbook_document.read",
+  "people.interview.change",
+  "people.interviewer.change",
+  "people.job_application.change",
+  "people.job_description.change",
+  "people.job_description.publish",
+  "people.job_description_read.change",
+  "people.job_opening.change",
+  "people.opening_recruiter.change",
+  "people.person_competency.change",
+  "people.recruitment.read_all",
+  "people.role_competency.change",
+  "people.rota_pattern.change",
+  "people.rota_pattern.read",
+  "people.rota_shift.change",
+  "people.rota_shift.publish",
+  "people.rota_shift.read",
+  "people.rota_swap.change",
+  "people.rota_swap.decide",
+  "people.rota_swap.read",
+  "people.work_place.change",
+  "learning.lesson.change",
+]
+[role.areas]
+learning = ["see", "do"]
+people = ["see", "do"]
+
+[[role]]
+slug = "hr_manager"
+name = "HR manager"
+rights = [
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "payroll.month_figures.read",
+  "people.job_opening.publish",
+  "company_calendar.change",
+  "learning.announcement.change",
+  "people.job_role.change",
+  "people.job_role.read",
+  "people.leave_encashment.approve",
+  "people.leave_encashment.read",
+  "people.number_change.change",
+  "people.number_change.decide",
+  "people.number_change.read",
+  "learning.activity.change",
+  "learning.attempt.read",
+  "learning.success_entry.read",
+  "people.employee.end",
+  "people.leave.decide",
+  "people.leave.grant",
+  "people.private.show",
+  "performance.appraisal.change",
+  "performance.appraisal.read",
+  "performance.appraisal_area.read",
+  "performance.appraisal_round.change",
+  "performance.appraisal_round.read",
+  "performance.appraisal_template.read",
+  "performance.everyone.read",
+  "performance.goal.approve",
+  "performance.goal.change",
+  "performance.goal.read",
+  "performance.goal.record",
+  "performance.goal_measure.change",
+  "performance.goal_measure.read",
+  "performance.goal_template.read",
+  "performance.improvement_item.read",
+  "performance.improvement_plan.change",
+  "performance.improvement_plan.read",
+  "performance.improvement_review.read",
+  "performance.meeting_attendee.read",
+  "performance.meeting_report.change",
+  "performance.meeting_report.read",
+  "performance.meeting_todo.read",
+  "performance.result_area.read",
+  "performance.scorecard.change",
+  "performance.scorecard.read",
+  "performance.scorecard_row.read",
+  "performance.settings.manage",
+  "performance.template_area.read",
+  "workflow_runtime.automations.manage",
+  "payroll.loan.approve",
+  "payroll.loan.read",
+  "payroll.pay_account.approve",
+  "payroll.pay_account.read",
+  "payroll.pay_assignment.read",
+  "payroll.pay_component.read",
+  "payroll.pay_structure.read",
+  "payroll.pay_structure_version.read",
+  "payroll.payslip.read",
+  "payroll.run.approve",
+  "payroll.run.read",
+  "people.dependant.change",
+  "people.dependant.read",
+  "people.discipline_case.change",
+  "people.discipline_case.decide",
+  "people.discipline_case.read",
+  "people.final_papers.change",
+  "people.hour_rate.change",
+  "people.hour_rate.read",
+  "people.medical.show",
+  "people.private.change",
+  "people.private.read",
+  "people.recruitment.read_all",
+  "people.staff_change.change",
+  "people.staff_change.read",
+  "people.suspension.change",
+  "people.suspension.read",
+  "performance.goal.follow",
+  "performance.health.read",
+  # staff numbers for a return: the HR manager counts, the accountant confirms
+  "party.identity.count",
+  "compliance_reporting.headcount.count",
+  "compliance_reporting.headcount.read",
+  "learning.lesson.change",
+  "people.job_opening.read",
+  "people.job_offer.read",
+  "document_rendering.letters.write",
+  # D-1776
+  "learning.track.change",
+]
+[role.areas]
+learning = ["see", "do", "approve", "set_up"]
+payroll = ["see"]
+people = ["see", "do", "approve", "set_up"]
+
+[[role]]
+slug = "team_lead"
+name = "Team lead"
+without = [
+  "projects.hours_cost.read",
+]
+rights = [
+  "inventory.store_request.read",
+  "inventory.store_request_line.read",
+  "inventory.store_request.approve",
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "workforce.assignment_rule.read",
+  "expenses.advances.approve",
+  "expenses.claims.approve",
+  "people.attendance.approve",
+  "people.leave.approve",
+  "performance.appraisal.change",
+  "performance.appraisal.read",
+  "performance.goal.approve",
+  "performance.goal.change",
+  "performance.goal.read",
+  "performance.goal.record",
+  "performance.improvement_item.read",
+  "performance.improvement_plan.change",
+  "performance.improvement_plan.read",
+  "performance.improvement_review.read",
+  "performance.meeting_attendee.read",
+  "performance.meeting_report.change",
+  "performance.meeting_report.read",
+  "performance.meeting_todo.read",
+  "performance.scorecard.change",
+  "performance.scorecard.read",
+  "performance.scorecard_row.read",
+  "procurement.purchase_request.change",
+  "procurement.purchase_request.submit",
+  "procurement.purchase_request_line.change",
+  "projects.time.approve",
+  "reporting.team_figures.read",
+  "performance.appraisal_area.read",
+  "performance.goal_measure.read",
+  "projects.task_dependency.change",
+  "people.employee.read",
+  "people.staff_department.read",
+  "party.party.read",
+  "performance.goal_template.read",
+  "performance.result_area.read",
+  "inventory.item.read",
+]
+[role.areas]
+projects = ["see", "do"]
+workforce = ["see"]
+
+[[role]]
+slug = "agent"
+name = "Customer service"
+without = [
+  # where customers pay: not customer service's to open (D-2335)
+  "billing.invoice_setup.read",
+  "billing.invoice_draft.read",
+  "billing.report.read",
+  "customers.leaving.read",
+]
+rights = [
+  # "Make a lead" on a conversation: handed to Sales, who goes on with the lead
+  "sales.lead_enquiry.change",
+  "customers.account.invite",
+  "services.service.accept",
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "customers.paying_for.read",
+  "customers.pays_for.read",
+  "usage_rating.rated_usage.read",
+  "customers.account.signin",
+  "customers.deletion.change",
+  "customers.deletion.read",
+  "customers.offline.read",
+  "customers.retention.work",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+  "network_control.device_access.wifi",
+  "party.party.change",
+  "staff_workspace.start_support",
+  "usage_rating.data.buy",
+  "commercial_agreements.contract_wording.read",
+  "customers.identity",
+]
+[role.areas]
+billing = ["see"]
+customers = ["see", "do"]
+inbox = ["see", "do"]
+inbox_operations = ["see", "do"]
+network_assurance = ["see"]
+party = ["see", "do"]
+qualification = ["see"]
+service_changes = ["see", "do"]
+services = ["see", "do"]
+subscriptions = ["see", "do"]
+ticketing = ["see", "do"]
+usage = ["see"]
+usage_rating = ["see"]
+work_orders = ["see"]
+workforce = ["see"]
+
+[[role]]
+slug = "supervisor"
+name = "Customer service lead"
+without = [
+  # where customers pay: not customer service's to open (D-2335)
+  "billing.invoice_setup.read",
+  "billing.invoice_draft.read",
+  "billing.report.read",
+]
+rights = [
+  "inventory.store_request.read",
+  "inventory.store_request_line.read",
+  "inventory.store_request.read_all",
+  "customers.account.invite",
+  "services.service.accept",
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "subscriptions.subscription.bill_on",
+  "customers.paying_for.read",
+  "customers.pays_for.read",
+  # with customers.manage: two records of one customer or contact
+  "party.merge",
+  "usage_rating.rated_usage.read",
+  "campaigns.marketing_campaign.read",
+  "content.post.read",
+  "customers.leaving.read",
+  "customers.deletion.change",
+  "customers.deletion.read",
+  "customers.offline.read",
+  "customers.portal_role.give",
+  "customers.retention.settings",
+  "customers.retention.work",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+  "media_observations.advert.read",
+  "network_control.device_access.wifi",
+  "party.party.change",
+  "reporting.team_figures.read",
+  "staff_workspace.start_support",
+  "ticketing.regulator",
+  "usage_rating.allowance.write",
+  "workflow_runtime.automations.manage",
+  "commercial_agreements.contract_wording.read",
+  "inbox.staff_figures",
+  "ticketing.staff_figures",
+  "customers.identity",
+  "records.bin.delete",
+  "customers.name_change.read",
+  "customers.name_change.change",
+  "operational_escalations.escalation.read",
+  "operational_escalations.escalation.change",
+  # D-1777: an address that bounced is seen and written to again
+  "communications.suppression.change",
+  "communications.suppression.read",
+]
+[role.areas]
+billing = ["see"]
+campaigns = ["see"]
+commercial_agreements = ["see"]
+customers = ["see", "do"]
+inbox = ["see", "do", "approve", "set_up"]
+inbox_operations = ["see", "do", "approve", "set_up"]
+network_assurance = ["see"]
+party = ["see", "do"]
+qualification = ["see"]
+referrals = ["see"]
+reseller_management = ["see"]
+sales = ["see"]
+service_changes = ["see", "do", "approve"]
+services = ["see", "do"]
+subscriptions = ["see", "do", "approve"]
+surveys = ["see", "do"]
+ticketing = ["see", "do", "approve", "set_up"]
+usage = ["see"]
+usage_rating = ["see"]
+work_orders = ["see"]
+workforce = ["see"]
+
+[[role]]
+slug = "sales"
+name = "Sales"
+without = [
+  "customers.leaving.read",
+  "customers.offline.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+]
+rights = [
+  "qualification.case.read",
+  "campaigns.marketing_campaign.read",
+  "content.post.read",
+  "media_observations.advert.read",
+  "party.party.change",
+  "sales.lead_field_match.change",
+  "sales.lead_field_match.read",
+  "sales.lead_form_answer.change",
+  "sales.lead_form_answer.read",
+  "staff_workspace.start_sales",
+  "commercial_agreements.contract_wording.read",
+  "customers.identity",
+]
+[role.areas]
+customers = ["see", "do"]
+party = ["see", "do"]
+qualification = ["see", "do"]
+referrals = ["see", "do"]
+sales = ["see", "do"]
+subscriptions = ["see"]
+
+[[role]]
+slug = "commercial_manager"
+name = "Commercial manager"
+rights = [
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "customers.manage",
+  "subscriptions.subscription.cancel",
+  "subscriptions.subscription.write",
+  "reseller_management.member.sign_in",
+  "qualification.case.read",
+  "usage_rating.rated_usage.read",
+  "campaigns.marketing_campaign.change",
+  "campaigns.news_signup.change",
+  "campaigns.news_signup.read",
+  "campaigns.marketing_campaign.money",
+  "campaigns.marketing_campaign.read",
+  "content.post.change",
+  "content.post.read",
+  "customers.leaving.read",
+  "customers.offline.read",
+  "customers.retention.settings",
+  "customers.retention.work",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+  "media_observations.advert.read",
+  "media_observations.advert.spend",
+  "sales.lead_field_match.change",
+  "sales.lead_field_match.read",
+  "sales.lead_form_answer.change",
+  "sales.lead_form_answer.read",
+  "sales.staff_figures",
+  "workflow_runtime.automations.manage",
+  "commercial_agreements.contract.change",
+  "commercial_agreements.contract.read",
+  "commercial_agreements.contract_service.change",
+  "commercial_agreements.contract_service.read",
+  "commercial_agreements.contract_version.change",
+  "commercial_agreements.contract_version.read",
+  "commercial_agreements.contract_wording.read",
+  "commercial_agreements.signature.read",
+  "commercial_agreements.signature.withdraw",
+  "subscriptions.price.apply_running",
+  "sales.order.confirm",
+  "billing.account.reopen",
+  "commercial_agreements.contract_wording.change",
+  "usage_rating.rated_usage.change",
+  "publishing.release.read",
+  "publishing.release.change",
+  # D-1774: the content plan and referrals
+  "content.content_plan.change",
+  "referrals.code.change",
+  "referrals.programme.change",
+]
+[role.areas]
+campaigns = ["see", "do", "approve", "set_up"]
+commercial_agreements = ["see", "do", "approve", "set_up"]
+customers = ["see", "set_up"]
+party = ["see", "set_up"]
+qualification = ["see", "approve", "set_up"]
+referrals = ["see", "approve", "set_up"]
+reseller_management = ["see", "do", "approve", "set_up"]
+sales = ["see", "approve", "set_up"]
+service_changes = ["see"]
+services = ["see"]
+subscriptions = ["see", "set_up"]
+surveys = ["see", "do", "approve", "set_up"]
+usage = ["see"]
+usage_rating = ["see", "set_up"]
+
+[[role]]
+slug = "network_operator"
+name = "Network operator"
+without = [
+  "customers.leaving.read",
+  "customers.offline.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+]
+rights = [
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "fiber_plant.fibre_design.change",
+  "fiber_plant.fibre_design.read",
+  "fiber_plant.fibre_test.change",
+  "fiber_plant.fibre_test.read",
+  "ipam.address_difference.read",
+  "services.service.control",
+  "services.service.override",
+  "services.service_outage.write",
+  "subscriptions.subscription.suspend",
+  "operational_escalations.escalation.read",
+  "operational_escalations.escalation.change",
+  "network_assurance.incident.ask_visit",
+  "work_orders.visit.read",
+]
+[role.areas]
+customers = ["see"]
+fiber_plant = ["see", "do"]
+ipam = ["see", "do"]
+network_access = ["see", "do"]
+network_assurance = ["see", "do"]
+network_control = ["see", "do"]
+network_inventory = ["see", "do"]
+network_observability = ["see", "do"]
+network_topology = ["see", "do"]
+party = ["see"]
+pon_access = ["see", "do"]
+remote_access = ["see", "do"]
+service_changes = ["see"]
+services = ["see"]
+subscriptions = ["see"]
+ticketing = ["see", "do"]
+
+[[role]]
+slug = "network_manager"
+name = "Network manager"
+without = [
+  "customers.leaving.read",
+  "customers.offline.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+]
+rights = [
+  # who changed a record they open, on its own page
+  "audit_history.read_record",
+  "fiber_plant.fibre_design.change",
+  "fiber_plant.fibre_design.read",
+  "fiber_plant.fibre_test.change",
+  "fiber_plant.fibre_test.read",
+  "ipam.address_difference.read",
+  "network_control.message_page_rule.read",
+  "qualification.case.read",
+  "remote_access.give",
+  "services.service.control",
+  "services.service.override",
+  "workflow_runtime.automations.manage",
+  "network_control.config_copy.download",
+  "network_control.device_firmware.send",
+  "network_control.device_preset.send",
+  "network_control.sending.change",
+  "operational_escalations.escalation.read",
+  "operational_escalations.escalation.change",
+  "network_assurance.incident.ask_visit",
+  "work_orders.visit.read",
+  "services.service.read",
+  # D-1773: who sends and applies also makes, finds and stops (D-1770 with it)
+  "ipam.routed_block.change",
+  "network_control.device_firmware.change",
+  "network_control.device_preset.change",
+  "network_control.olt_profile.change",
+  "network_topology.network_path.change",
+  "usage.usage_accepted_month.read",
+]
+[role.areas]
+customers = ["see"]
+fiber_plant = ["see", "do", "approve", "set_up"]
+ipam = ["see", "do", "approve", "set_up"]
+network_access = ["see", "do", "approve", "set_up"]
+network_assurance = ["see", "do", "approve", "set_up"]
+network_control = ["see", "do", "approve", "set_up"]
+network_inventory = ["see", "do", "approve", "set_up"]
+network_observability = ["see", "do", "approve", "set_up"]
+network_topology = ["see", "do", "approve", "set_up"]
+party = ["see"]
+pon_access = ["see", "do", "approve", "set_up"]
+qualification = ["see", "approve", "set_up"]
+remote_access = ["see", "do", "approve"]
+ticketing = ["see"]
+usage = ["see", "set_up", "approve"]
+usage_rating = ["see", "set_up"]
+workforce = ["see"]
+
+[[role]]
+slug = "planner"
+name = "Planner"
+without = [
+  "projects.hours_cost.read",
+  "customers.leaving.read",
+  "customers.offline.read",
+  "customers.retention_case.read",
+  "customers.retention_outcome.read",
+  "customers.retention_reason.read",
+  "customers.risk.read",
+  "inventory.cost.read",
+]
+rights = [
+  "inventory.store_request.read",
+  "inventory.store_request_line.read",
+  "inventory.store_request.ask",
+  "inventory.store_request_line.change",
+  "inventory.store_request.read_all",
+  "inventory.store_request.approve",
+  "work_orders.their_visit.read",
+  "procurement.their_order.read",
+  "qualification.case.read",
+  "workforce.assignment_rule.read",
+  "procurement.purchase_request.change",
+  "procurement.purchase_request.submit",
+  "procurement.purchase_request_line.change",
+  "staff_workspace.start_planners",
+  "workflow_runtime.automations.manage",
+  "projects.task_dependency.change",
+  "projects.project_offer.read",
+  "projects.project_offer.change",
+  "workforce.assignment_rule.change",
+  "qualification.building_request.change",
+  "services.service.read",
+  "service_changes.change_request.read",
+  # whoever needs the material asks for it (D-1761); Stores approves and issues
+  "inventory.material_request.change",
+  "inventory.material_request.submit",
+  "inventory.material_request_line.change",
+]
+[role.areas]
+assets = ["see"]
+customers = ["see"]
+inventory = ["see"]
+party = ["see"]
+projects = ["see", "do", "approve", "set_up"]
+qualification = ["see", "approve"]
+ticketing = ["see"]
+work_orders = ["see", "do", "approve", "set_up"]
+workforce = ["see", "do", "approve", "set_up"]
+
+[[role]]
+slug = "field_technician"
+name = "Field technician"
+without = [
+  "inventory.cost.read",
+  "projects.hours_cost.read",
+]
+rights = [
+  "inventory.store_request.read",
+  "inventory.store_request_line.read",
+  "inventory.store_request.ask",
+  "inventory.store_request_line.change",
+  "pon_access.customer_device.hand_over",
+  # whoever needs the material asks for it (D-1761); Stores approves and issues
+  "inventory.material_request.change",
+  "inventory.material_request.submit",
+  "inventory.material_request_line.change",
+  # D-1780: a visit's questionnaire is answered before it is done
+  "forms.questionnaires.fill",
+]
+[role.areas]
+assets = ["see"]
+inventory = ["see"]
+network_assurance = ["see"]
+projects = ["see"]
+work_orders = ["see", "do"]
+workforce = ["see"]

@@ -1,0 +1,32 @@
+{# Waiting proposals. Context: words, nav_groups, filters, items ({label, reason, id, values: (now, proposed) or none}), can_approve, decide_href(id, decision), notice. No value of a secret is drawn. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field %}
+
+{% block admin_content %}
+{% call page_frame(words.approvals) %}
+{% call settings_frame(nav_groups, search_url, query, filters, words, current) %}
+{% if notice %}<p class="dmui-field__error" role="alert">{{ notice }}</p>{% endif %}
+{% for item in items %}
+<form class="dmui-form" method="post" action="{{ decide_href(item.id, 'approve') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<p>{{ item.label }}: {{ item.reason }}</p>
+{% if item["values"] %}
+<p>{{ words.value_now }}: {{ item["values"][0] }}</p>
+<p>{{ words.value_proposed }}: {{ item["values"][1] }}</p>
+{% endif %}
+{% if can_approve %}
+{{ text_field("reason", words.decision_reason, "") }}
+<button type="submit" class="dmui-button dmui-button--primary">{{ words.approve }}</button>
+<button type="submit" class="dmui-button" formaction="{{ decide_href(item.id, 'reject') }}">{{ words.reject }}</button>
+{% endif %}
+</form>
+{% else %}
+<p class="dmui-field__note">{{ words.nothing_pending }}</p>
+{% endfor %}
+{% endcall %}
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_asset_url('/static/dotmac-ui/js/settings.js') }}" defer></script>{% endblock %}

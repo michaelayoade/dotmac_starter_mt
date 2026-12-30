@@ -1,0 +1,8 @@
+{command}
+  -----------------------------------------------------------------------------
+  F/S/P                   : 0/2/1
+  ONT-ID                  : 0
+  Control flag            : active
+  Run state               : online
+
+lab-olt#

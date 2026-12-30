@@ -129,6 +129,13 @@ def validate_module_plane_selections(
                 f"{requested}; supported: {rendered}"
             )
         selected[selection.module] = selection
+        if ModulePlane.TENANT in selection.planes:
+            needed = getattr(manifest, "tenant_dependencies", ())
+            if missing := sorted(set(needed) - set(by_code)):
+                raise ModulePlaneSelectionError(
+                    f"module {selection.module!r} needs {missing} for its tenant "
+                    "plane"
+                )
 
     for code, manifest in by_code.items():
         supported = supported_plane_sets(manifest)

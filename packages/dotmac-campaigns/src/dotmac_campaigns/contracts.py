@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from enum import Enum
-from typing import Protocol
+from typing import Final, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -28,6 +28,9 @@ class ContractError(ValueError):
 class CampaignKind(str, Enum):
     ONE_TIME = "one_time"
     NURTURE = "nurture"
+    #: Work, an outage, a change of terms: no marketing consent asked; a "stop
+    #: everything" still holds.
+    SERVICE = "service"
 
 
 class CampaignStatus(str, Enum):
@@ -37,6 +40,8 @@ class CampaignStatus(str, Enum):
     PAUSED = "paused"
     CANCELLED = "cancelled"
     COMPLETED = "completed"
+    #: A fault while sending; "try again" sends who did not get it.
+    FAILED = "failed"
 
 
 class RecipientStepStatus(str, Enum):
@@ -52,6 +57,8 @@ class RecipientStepStatus(str, Enum):
 class DeliveryState(str, Enum):
     PENDING = "pending"
     INTENT_PUBLISHED = "intent_published"
+    #: Given up, and the provider may have taken it: a person decides.
+    UNKNOWN = "unknown"
     ACCEPTED = "accepted"
     FAILED = "failed"
     REJECTED = "rejected"
@@ -95,11 +102,29 @@ def fingerprint(payload: object) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+#: What reaches this module about a message after it left. Every road that
+#: would say more is absent: nothing takes in a reply, an opening or a click.
+#: Whoever adds that road names the kind here, and what rests on it is offered
+#: and counted again: the measure "Answers to mailings" and its data, "didn't
+#: answer" (replies), "didn't read" (openings), and the opened, clicked and
+#: replied figures.
+TAKEN_IN: Final = frozenset({ObservationKind.DELIVERY})
+
+
+def taken_in(kind: ObservationKind) -> bool:
+    return kind in TAKEN_IN
+
+
+#: Whether anybody can be chosen for what they did not do; without it the
+#: button isn't there.
+CHOOSES_QUIET: Final = taken_in(ObservationKind.REPLY) or taken_in(ObservationKind.OPEN)
+
+
 @dataclass(frozen=True, slots=True)
 class SequenceStep:
     position: int
     delay: timedelta
-    template_slug: str
+    template_slug: str | None
     template_channel: str
     advance_on: frozenset[DeliveryState] = field(
         default_factory=lambda: frozenset({DeliveryState.DELIVERED})
@@ -110,9 +135,9 @@ class SequenceStep:
             raise ContractError("step position cannot be negative")
         if self.delay < timedelta(0):
             raise ContractError("step delay cannot be negative")
-        object.__setattr__(
-            self, "template_slug", _required("template_slug", self.template_slug, 120)
-        )
+        if self.template_slug is not None:
+            slug = _required("template_slug", self.template_slug, 120)
+            object.__setattr__(self, "template_slug", slug)
         object.__setattr__(
             self,
             "template_channel",
@@ -139,11 +164,11 @@ class CreateCampaign:
     name: str
     kind: CampaignKind
     channel: str
-    timezone: str
-    scheduled_at: datetime
-    send_window_start: time
-    send_window_end: time
-    sender_key: str
+    timezone: str | None
+    scheduled_at: datetime | None
+    send_window_start: time | None
+    send_window_end: time | None
+    sender_key: str | None
     steps: tuple[SequenceStep, ...]
     evidence_expires_at: datetime
     pii_expires_at: datetime
@@ -155,18 +180,26 @@ class CreateCampaign:
         object.__setattr__(
             self, "channel", _required("channel", self.channel, 40).lower()
         )
-        object.__setattr__(self, "timezone", _required("timezone", self.timezone, 80))
-        object.__setattr__(
-            self, "sender_key", _required("sender_key", self.sender_key, 120)
-        )
-        _aware("scheduled_at", self.scheduled_at)
+        # time, sender, window and template may stay empty until "Plan"
+        for name, limit in (("timezone", 80), ("sender_key", 120)):
+            if (value := getattr(self, name)) is not None:
+                object.__setattr__(self, name, _required(name, value, limit))
+        if (self.send_window_start is None) != (self.send_window_end is None):
+            raise ContractError("a sending window has a start and an end, or neither")
+        if self.send_window_start is not None and self.timezone is None:
+            raise ContractError("a sending window needs its time zone")
+        if self.scheduled_at is not None:
+            _aware("scheduled_at", self.scheduled_at)
         _aware("evidence_expires_at", self.evidence_expires_at)
         _aware("pii_expires_at", self.pii_expires_at)
         if self.pii_expires_at > self.evidence_expires_at:
             raise ContractError("PII retention cannot outlive campaign evidence")
         if self.delivery_expires_at is not None:
             _aware("delivery_expires_at", self.delivery_expires_at)
-            if not self.scheduled_at < self.delivery_expires_at <= self.pii_expires_at:
+            if (
+                self.scheduled_at is not None
+                and self.scheduled_at >= self.delivery_expires_at
+            ) or self.delivery_expires_at > self.pii_expires_at:
                 raise ContractError(
                     "delivery expiry must follow scheduling and fit PII retention"
                 )
@@ -176,7 +209,8 @@ class CreateCampaign:
         actual = [step.position for step in self.steps]
         if actual != expected:
             raise ContractError("step positions must be contiguous and start at zero")
-        if self.kind == CampaignKind.ONE_TIME and len(self.steps) != 1:
+        once = (CampaignKind.ONE_TIME, CampaignKind.SERVICE)
+        if self.kind in once and len(self.steps) != 1:
             raise ContractError("a one-time campaign has exactly one step")
         if self.steps[0].delay != timedelta(0):
             raise ContractError("the first campaign step has zero delay")
@@ -289,11 +323,11 @@ class ReviseCampaign:
     name: str
     kind: CampaignKind
     channel: str
-    timezone: str
-    scheduled_at: datetime
-    send_window_start: time
-    send_window_end: time
-    sender_key: str
+    timezone: str | None
+    scheduled_at: datetime | None
+    send_window_start: time | None
+    send_window_end: time | None
+    sender_key: str | None
     steps: tuple[SequenceStep, ...]
     evidence_expires_at: datetime
     pii_expires_at: datetime
@@ -620,6 +654,8 @@ class ObservationResult:
 class RecipientStopReason(str, Enum):
     REPLY = "reply"
     QUOTE_REQUEST = "quote_request"
+    #: Somebody who manages the campaign took them off it.
+    STAFF = "staff"
 
 
 @dataclass(frozen=True, slots=True)
@@ -775,11 +811,13 @@ class CounterView:
     suppressed: int
     intents_published: int
     accepted: int
-    delivered: int
+    #: ``None``: not known, a channel used does not report delivery.
+    delivered: int | None
     failed: int
-    opened: int
-    clicked: int
-    replied: int
+    #: ``None``: not known, nothing takes it in (:data:`TAKEN_IN`).
+    opened: int | None
+    clicked: int | None
+    replied: int | None
 
 
 @dataclass(frozen=True, slots=True)

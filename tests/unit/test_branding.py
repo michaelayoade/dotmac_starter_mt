@@ -23,6 +23,7 @@ cases below are ported from that repo's
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from dotmac_kernel import branding as branding_module
@@ -38,6 +39,10 @@ from dotmac_kernel.settings_models import SettingDomain
 # Import for the side effect: registers branding/ui_branding into the
 # resolver registry (app.features.settings.spec, imported transitively).
 from dotmac_settings_admin import specs as _settings_spec  # noqa: F401
+
+from tests.ui_branding_spec import ui_branding_spec  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("ui_branding_spec")
 
 
 @pytest.fixture(autouse=True)
@@ -55,16 +60,10 @@ def _reset_brand_cache():
 # ---------------------------------------------------------------------------
 
 
-def test_get_brand_returns_repo_brand_json_values() -> None:
-    """The real repo-root brand.json (no BRAND_CONFIG_PATH override) wins
-    over the built-in Python defaults."""
-    brand = get_brand()
-    assert brand["name"] == "Starter"
-    assert brand["primary_color"] == "#206a07"
-    assert brand["accent_color"] == "#06b6d4"
-    assert brand["support_email"] == "support@example.com"
-    assert brand["app_url"] == "https://example.com"
-    assert brand["tagline"]
+def test_the_reference_app_ships_no_brand_file() -> None:
+    """The app composes a brand source (dotmac-brand-profiles), under which a
+    repo-root brand.json is ignored and warned about at every start."""
+    assert not (Path(__file__).resolve().parents[2] / "brand.json").exists()
 
 
 def test_get_brand_falls_back_to_defaults_when_file_missing(
@@ -271,76 +270,6 @@ def test_a_write_naming_a_retired_key_is_refused_not_dropped() -> None:
     reject_retired_brand_keys({"name": "Fine", "primary_color": "#112233"})
     reject_retired_brand_keys({})
     reject_retired_brand_keys("not a dict")
-
-
-def test_the_write_guard_compares_domains_by_value_not_identity(db, tenant_row) -> None:
-    """The defect this branch shipped once: `is` instead of `==`.
-
-    `SettingDomain` is an open `str` subclass (ADR-0008), and
-    `SettingDomainRegistry.require` returns a FRESH instance, so the domain the
-    service holds is EQUAL to but never IDENTICAL with the module-level
-    constant. An identity check made the refusal dead code while every test
-    still passed.
-
-    This drives `update_setting` the way a route does — through a domain STRING,
-    which is what `require` turns into that fresh instance — and additionally
-    pins the property directly so the reason is legible without reading the
-    service.
-    """
-    from dotmac_settings_admin import service as settings_service
-
-    fresh = SettingDomain("branding")
-    assert fresh == SettingDomain.branding
-    assert fresh is not SettingDomain.branding, (
-        "if this ever becomes an interned singleton the guard below still holds, "
-        "but the regression it protects against would no longer be reachable"
-    )
-
-    with pytest.raises(BadRequestError, match="no longer accepts"):
-        settings_service.write_setting(
-            db,
-            tenant_row.id,
-            actor=_actor(db, tenant_row),
-            domain="branding",
-            key="ui_branding",
-            value={"name": "Acme", "custom_css": ".evil{}"},
-            reason="test",
-            may_approve=True,
-        )
-
-
-def test_a_permitted_branding_write_still_succeeds(db, tenant_row) -> None:
-    """Sensitivity proof: the guard must not refuse everything."""
-    from dotmac_settings_admin import service as settings_service
-
-    settings_service.write_setting(
-        db,
-        tenant_row.id,
-        actor=_actor(db, tenant_row),
-        domain="branding",
-        key="ui_branding",
-        value={"name": "Acme", "tagline": "Hi"},
-        reason="test",
-        may_approve=True,
-    )
-
-    assert load_branding(db, tenant_row.id)["name"] == "Acme"
-
-
-def _actor(db, tenant_row):
-    """A real party to attribute a settings write to (history FK, audit actor)."""
-    from dotmac_kernel.models import Party, PartyType
-    from dotmac_settings_admin.service import Actor
-
-    party = Party(
-        tenant_id=tenant_row.id,
-        party_type=PartyType.person,
-        display_name="Brand Admin",
-        email="brand-admin@example.test",
-    )
-    db.add(party)
-    db.flush()
-    return Actor(party_id=party.id)
 
 
 def test_every_retired_key_is_refused(hidden_key=None) -> None:

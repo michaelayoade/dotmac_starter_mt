@@ -3,8 +3,8 @@ package = "dotmac-document-rendering"
 classification = "optional-module"
 status = "audit-complete"
 source_mode = "product-first"
-owner = "Stateless selection, semantic projection, exact formatting, and renderer provenance for issued billing documents"
-contract = "Accept immutable V1 input or a separately versioned V2 Billing-shaped stored-fact projection by value; select one immutable template through an assembly-declared document-profile binding; produce one canonical semantic projection; and render complete HTML or PDF bytes with stable provenance and typed permanent/retryable failures. Billing remains authoritative for document meaning, numbering, frozen facts, and the official artifact relation; dotmac-files owns bytes at rest; the consuming assembly owns orchestration, idempotency, retry, and reconciliation. The renderer owns no rows, transactions, clocks, external I/O, delivery, numbering, invoice decisions, or storage."
+owner = "Selection, semantic projection, exact formatting and renderer provenance for issued documents, the general PDF maker and the add-only issued-document register"
+contract = "Accept immutable V1 input or a separately versioned V2 Billing-shaped stored-fact projection by value; select one immutable template through an assembly-declared document-profile binding; produce one canonical semantic projection; and render complete HTML or PDF bytes with stable provenance and typed permanent/retryable failures. Billing remains authoritative for document meaning, numbering, frozen facts, and the official artifact relation; dotmac-files owns bytes at rest; the consuming assembly owns orchestration, idempotency, retry, and reconciliation. The invoice and statement renderers own no rows, transactions, clocks, external I/O, delivery, numbering, invoice decisions, or storage. The general PDF maker additionally turns complete HTML into bytes, loading only data: assets, stored files through a caller-composed reader, and administrator-allowed public addresses through the one pinned transport module; one refused asset refuses the document."
 
 source_repositories = ["dotmac_sub", "dotmac_erp", "dotmac_starter_mt"]
 
@@ -35,6 +35,10 @@ preserved_tests = [
   "dotmac_sub:tests/architecture/test_quote_document_boundary.py",
   "dotmac_erp:tests/integration/services/test_document_generator.py",
   "dotmac_starter_mt:tests/unit/test_document_rendering.py",
+  "dotmac_starter_mt:tests/unit/test_document_pdf_assets.py",
+  "dotmac_starter_mt:tests/unit/test_document_pdf_engine.py",
+  "dotmac_starter_mt:tests/unit/test_document_register.py",
+  "dotmac_starter_mt:tests/test_document_issue_postgres.py",
   "dotmac_starter_mt:tests/unit/test_fingerprints.py",
   "dotmac_starter_mt:tests/unit/test_idempotency.py",
   "dotmac_starter_mt:tests/architecture/test_document_rendering_module.py",

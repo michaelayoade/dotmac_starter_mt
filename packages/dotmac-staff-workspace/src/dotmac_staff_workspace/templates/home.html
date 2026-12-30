@@ -1,0 +1,21 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/figures.html" import figure_levels %}
+{% from "dotmac_ui/components/shell_parts.html" import workspace_home, workspace_home_group %}
+{% block admin_content %}
+{% call page_frame(page_title) %}
+{% if slots %}<div class="dmui-levels" data-figure-slots>{% for s in slots %}
+<section class="dmui-level" aria-labelledby="level-{{ s.key }}" hx-get="{{ s.url }}" hx-trigger="load" hx-swap="outerHTML" aria-busy="true">
+<h2 class="dmui-level__heading" id="level-{{ s.key }}">{{ s.label }}</h2>
+<p class="dmui-figure__state">{{ s.loading }}</p>
+</section>{% endfor %}</div>{% endif %}
+{% call workspace_home() %}
+{% for w in menu.workspaces %}{% if w.entries %}
+{% call workspace_home_group("ws-" ~ w.code) %}
+<h2 id="ws-{{ w.code }}">{{ w.label }}</h2>
+<ul>{% for e in w.entries %}<li><a href="{{ e.href }}">{{ e.label }}</a></li>{% endfor %}</ul>
+{% endcall %}
+{% endif %}{% endfor %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

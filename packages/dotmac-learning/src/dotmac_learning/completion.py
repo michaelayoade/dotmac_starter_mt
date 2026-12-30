@@ -8,14 +8,16 @@ callers that serialize on the aggregate row themselves.
 
 from __future__ import annotations
 
-from uuid import UUID, uuid4
+from typing import Any
+from uuid import UUID
 
+from dotmac_kernel.display import company_day
 from sqlalchemy import Select, select, text
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from . import events
-from .models import Certificate, CourseCompletion
+from .attendance_models import AttendanceCompletion
+from .models import Certificate, Course, CourseCompletion
 from .progress_contracts import (
     CertificateFact,
     CertificateIssue,
@@ -23,6 +25,7 @@ from .progress_contracts import (
     CompletionFact,
     CompletionResult,
 )
+from .skill_points import keepers
 
 
 def _locked_query(
@@ -48,32 +51,6 @@ def lock_existing_completion(
     ).first()
 
 
-def ensure_locked_completion(
-    db: Session, *, tenant_id: UUID, person_id: UUID, course_id: UUID
-) -> CourseCompletion:
-    db.execute(
-        insert(CourseCompletion)
-        .values(
-            id=uuid4(),
-            tenant_id=tenant_id,
-            person_id=person_id,
-            course_id=course_id,
-            pct=0.0,
-            status="in_progress",
-        )
-        .on_conflict_do_nothing(
-            index_elements=[
-                CourseCompletion.tenant_id,
-                CourseCompletion.person_id,
-                CourseCompletion.course_id,
-            ]
-        )
-    )
-    return db.scalars(
-        _locked_query(tenant_id=tenant_id, person_id=person_id, course_id=course_id)
-    ).one()
-
-
 _RECOMPUTE_CALL = text(
     "SELECT completion_id, first_completion, certificate_id, "
     "certificate_created, cert_event_status, cert_event_id "
@@ -94,6 +71,53 @@ def _expire_touched(db: Session, payload: CompletionCommand) -> None:
             and obj.course_id == payload.course_id
         ):
             db.expire(obj)
+
+
+def _give_back(db: Session, payload: CompletionCommand) -> None:
+    """Completed again, by any road: a certificate that taking attendance back
+    ended gets its own end day again. An end a person set since stays."""
+    for held in db.scalars(
+        select(AttendanceCompletion).where(
+            AttendanceCompletion.tenant_id == payload.tenant_id,
+            AttendanceCompletion.person_id == payload.person_id,
+            AttendanceCompletion.course_id == payload.course_id,
+            AttendanceCompletion.ended_at.is_not(None),
+        )
+    ).all():
+        certificate = db.scalar(
+            select(Certificate).where(
+                Certificate.tenant_id == payload.tenant_id,
+                Certificate.person_id == payload.person_id,
+                Certificate.course_id == payload.course_id,
+            )
+        )
+        if certificate is not None and certificate.expires_at == held.ended_at:
+            certificate.expires_at = held.end_before
+        held.ended_at = held.end_before = None
+    db.flush()
+
+
+def _offer_skill(db: Session, payload: CompletionCommand, rec: Any) -> None:
+    found = keepers()
+    if not found:
+        return
+    course = db.scalar(
+        select(Course).where(
+            Course.tenant_id == payload.tenant_id, Course.id == payload.course_id
+        )
+    )
+    if course is None or course.skill_id is None:
+        return
+    for keeper in found:
+        keeper.earned(
+            db,
+            payload.tenant_id,
+            payload.person_id,
+            course.skill_id,
+            rec.id,
+            course.title,
+            company_day(db, payload.tenant_id, rec.completed_at),
+        )
 
 
 def recompute_completion(db: Session, payload: CompletionCommand) -> CompletionResult:
@@ -130,6 +154,9 @@ def recompute_completion(db: Session, payload: CompletionCommand) -> CompletionR
     rec = db.get(CourseCompletion, row["completion_id"])
     if rec is None:
         raise RuntimeError("completion row is unavailable after delegation")
+    if rec.status == "completed":
+        _give_back(db, payload)
+        _offer_skill(db, payload, rec)
     certificate = None
     if row["certificate_id"] is not None:
         cert = db.get(Certificate, row["certificate_id"])

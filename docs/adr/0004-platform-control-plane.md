@@ -195,3 +195,10 @@ enforced by the AST-based governance test
 - `app/core/platform_auth.py`, `app/core/models_platform.py`, `scripts/create_platform_admin.py`
 - `tests/test_platform_auth_denies.py`, `tests/test_tenant_provisioning.py`, `tests/test_rls_catalog.py`, `tests/architecture/test_session_authority.py`
 - `docs/adr/0001-multi-tenant-architecture.md`, `0002-starter-consolidation.md`, `0003-unified-deployment-profiles.md`
+
+## Amendment — 2026-12-22: one login (decided, not yet built)
+
+The owner approved `control-plane-deploys-design-20261222.md`. D1's separate
+operator identity is to become the one sign-in: staff-auth takes over operator
+sign-in and gains the second step that a deploy, restore or server change asks
+for. Until that is built, D1 to D5 describe what runs.
