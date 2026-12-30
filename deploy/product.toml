@@ -26,7 +26,7 @@ reference = "ghcr.io/michaelayoade/dotmac_starter_mt@sha256:00000000000000000000
 source_revision = "ac5e439e622ec5adba94cf52f4f961f2c39a2d30"
 
 [runtime_materials]
-names = ["DATABASE_URL", "SETTINGS_ENCRYPTION_KEY", "METRICS_TOKEN"]
+names = ["DATABASE_URL", "SETTINGS_ENCRYPTION_KEY", "METRICS_TOKEN", "RELAY_DISPATCHER_DATABASE_URL"]
 
 [[roles]]
 code = "app"
@@ -43,6 +43,10 @@ replicas = 1
 stop_grace_seconds = 30
 materials = ["DATABASE_URL", "SETTINGS_ENCRYPTION_KEY", "METRICS_TOKEN"]
 
+[roles.environment]
+DOTMAC_APP_NAME = "dotmac_starter_mt"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/dotmac_starter_mt"
+
 [roles.resources]
 cpus = "2.0"
 memory = "1g"
@@ -54,6 +58,12 @@ read_only_root = true
 no_new_privileges = true
 cap_drop = ["ALL"]
 tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_starter_mt/web"
+justification = "The public half: seals what is stored, reads no private key."
+approved_by = "starter-reference"
 
 # Two probes, two paths, and they may not be the same one. `/health/live` must
 # not touch the database — a liveness probe that fails on a database blip
@@ -74,6 +84,70 @@ interval_seconds = 5
 timeout_seconds = 3
 retries = 6
 start_period_seconds = 15
+
+[[roles]]
+code = "jobs"
+command = ["python", "-m", "app.jobs"]
+replicas = 1
+stop_grace_seconds = 45
+materials = ["DATABASE_URL", "SETTINGS_ENCRYPTION_KEY", "METRICS_TOKEN", "RELAY_DISPATCHER_DATABASE_URL"]
+
+[roles.environment]
+DOTMAC_APP_NAME = "dotmac_starter_mt"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/dotmac_starter_mt"
+
+[roles.resources]
+cpus = "2.0"
+memory = "1g"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_starter_mt/web"
+justification = "The public half: seals what is stored, reads no private key."
+approved_by = "starter-reference"
+
+[roles.worker]
+ping_command = ["python", "-m", "dotmac_durable_timers.probe", "ping", "--max-age", "45"]
+
+[[roles]]
+code = "relay"
+command = ["python", "-m", "app.relay"]
+replicas = 1
+stop_grace_seconds = 30
+materials = ["DATABASE_URL", "SETTINGS_ENCRYPTION_KEY", "METRICS_TOKEN", "RELAY_DISPATCHER_DATABASE_URL"]
+
+[roles.environment]
+DOTMAC_APP_NAME = "dotmac_starter_mt"
+DOTMAC_APP_KEY_DIR = "/etc/dotmac/app-keys/dotmac_starter_mt"
+
+[roles.resources]
+cpus = "2.0"
+memory = "1g"
+pids = 256
+
+[roles.security]
+user = "10001:10001"
+read_only_root = true
+no_new_privileges = true
+cap_drop = ["ALL"]
+tmpfs = ["/tmp"]
+
+[[roles.security.exceptions]]
+kind = "bind_mount"
+value = "/etc/dotmac/app-keys/dotmac_starter_mt/web"
+justification = "The public half: seals what is stored, reads no private key."
+approved_by = "starter-reference"
+
+[roles.worker]
+ping_command = ["python", "-m", "dotmac_kernel.messaging.relay_process", "--probe"]
 
 [migration]
 command = ["alembic", "upgrade", "heads"]

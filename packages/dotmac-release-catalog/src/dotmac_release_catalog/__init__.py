@@ -106,6 +106,7 @@ from dotmac_release_catalog.service import (
     preview_publication,
     publish_artifact,
 )
+from dotmac_release_catalog.versions import Version, Versions
 from dotmac_release_catalog.vocabulary import (
     ARTIFACT_KINDS,
     ATTESTATION_KINDS,
@@ -139,6 +140,8 @@ __all__ = [
     "ReleaseArtifact",
     "UnknownArtifactError",
     "UnpinnedReferenceError",
+    "Version",
+    "Versions",
     "__version__",
     "artifact_attestations",
     "attest_artifact",

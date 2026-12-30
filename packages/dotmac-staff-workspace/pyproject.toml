@@ -1,0 +1,33 @@
+[tool.poetry]
+name = "dotmac-staff-workspace"
+version = "0.1.0a1"
+description = "Staff side of an application: sign-in, users and roles, and the workspace shell, menu, search and Quick View over the kernel."
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_staff_workspace", from = "src" }]
+include = [
+    { path = "src/dotmac_staff_workspace/py.typed", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_staff_workspace/templates/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_staff_workspace/app_templates/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_staff_workspace/signin/templates/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_staff_workspace/signin/static/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_staff_workspace/access/templates/**/*", format = ["sdist", "wheel"] },
+    { path = "src/dotmac_staff_workspace/packs/*.toml", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+dotmac-kernel = ">=0.1.0a115"
+# Floor is the last released dotmac-ui (a9 is tagged); it rises at release.
+dotmac-ui = ">=0.1.0a10"
+dotmac-integration = { version = ">=0.1.0a23", optional = true }
+fastapi = ">=0.111,<0.141"
+sqlalchemy = "^2.0"
+pydantic = ">=2.7.4,<3.0"
+
+[tool.poetry.extras]
+staff_workspace_feed = ["dotmac-integration"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

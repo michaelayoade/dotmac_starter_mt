@@ -9,7 +9,7 @@ transport) needs the acknowledgement either way, not an HTTP error shape.
 from __future__ import annotations
 
 from dotmac_kernel.audit import write_audit_event
-from dotmac_kernel.deps import get_db, require_role, require_tenant
+from dotmac_kernel.deps import get_db, require_permission, require_tenant
 from dotmac_kernel.models import Party, Tenant
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -34,7 +34,7 @@ def apply_licence(
     payload: ApplyLicenceRequest,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
-    actor: Party = Depends(require_role("admin")),
+    actor: Party = Depends(require_permission("licensing.manage")),
 ) -> ApplyLicenceResponse:
     result = licensing_service.apply_licence(
         db, tenant_id=tenant.id, envelope=payload.envelope
@@ -80,7 +80,7 @@ def import_revocation_list(
     payload: ImportRevocationListRequest,
     db: Session = Depends(get_db),
     tenant: Tenant = Depends(require_tenant),
-    actor: Party = Depends(require_role("admin")),
+    actor: Party = Depends(require_permission("licensing.manage")),
 ) -> ImportRevocationListResponse:
     """Import a signed revocation list. Accepted imports revoke matching local
     grants IMMEDIATELY — deferring to the next licence application would leave

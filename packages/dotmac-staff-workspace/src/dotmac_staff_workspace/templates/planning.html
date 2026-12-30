@@ -1,0 +1,25 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% macro card(c) %}<div>{% if c.href %}<a class="dmui-entity-link" href="{{ c.href }}">{{ c.title }}</a>{% else %}{{ c.title }}{% endif %}
+{% if c.time %} <span>{{ c.time }}</span>{% endif %}{% if c.person %}<div>{{ c.person }}</div>{% endif %}
+{% for line in c.detail %}<div>{{ line }}</div>{% endfor %}
+{% for a in c.actions %}<a class="dmui-button" href="{{ a.url }}">{{ a.label }}</a>{% endfor %}</div>{% endmacro %}
+{% block admin_content %}
+{% call page_frame(title) %}
+<nav class="dmui-record-actions" aria-label="{{ title }}">
+{% for label, url, current in choices %}<a class="dmui-button{% if current %} dmui-button--primary{% endif %}" href="{{ url }}"{% if current %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
+{% if more %}<p class="dmui-notice" role="status">{{ words.map_more }}</p>{% endif %}
+{% if waiting %}
+<section aria-labelledby="planning-waiting">
+<h2 id="planning-waiting">{{ words.planning_waiting }}</h2>
+<ul>{% for c in waiting %}<li>{{ card(c) }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% call(row) data_table(columns, rows, label=title, empty_title=words.none) %}
+{% call data_cell(label=columns[0].label) %}<strong>{{ row.name }}</strong>{% endcall %}
+{% for cell in row.cells %}{% call data_cell(label=columns[loop.index].label) %}{% for said in cell.away %}<div>{{ said }}</div>{% endfor %}{% for c in cell.cards %}{{ card(c) }}{% endfor %}{% endcall %}{% endfor %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-connector-paystack"
-version = "0.1.0a3"
+version = "0.1.0a4"
 description = "Paystack settlement ingress and reconciliation connector"
 authors = ["DotMac"]
 readme = "README.md"
@@ -11,11 +11,13 @@ include = [
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-dotmac-integration = ">=0.1.0a14"
+dotmac-integration = ">=0.1.0a23"
 httpx = ">=0.27,<1.0"
 
 [tool.poetry.plugins."dotmac_integration.connectors"]
 paystack = "dotmac_connector_paystack:PLUGIN"
+paystack_checkout = "dotmac_connector_paystack.checkout:CHECKOUT_PLUGIN"
+paystack_lookup = "dotmac_connector_paystack.lookup:LOOKUP_PLUGIN"
 
 [build-system]
 requires = ["poetry-core"]

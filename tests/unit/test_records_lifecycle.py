@@ -392,6 +392,46 @@ def test_records_authorizes_files_then_waits_for_physical_confirmation(
     assert authorization.file_id == command.file.file_id
     assert authorization.outcome == DispositionOutcome.APPROVED_FOR_DESTRUCTION
     assert record.state == "disposition_authorized"
+    # a hold placed afterwards: the same authorization is not given out again
+    case = open_hold_case(
+        records_db,
+        tenant_id=tenant_id,
+        command=HoldCaseDefinition(
+            case_code="LIT-late",
+            authority="Federal High Court",
+            reason="Pending litigation",
+            responsible_officer=actor,
+            review_at=datetime(2026, 11, 1, tzinfo=UTC),
+        ),
+        recorded_at=NOW,
+    )
+    held = place_hold(
+        records_db,
+        tenant_id=tenant_id,
+        case_id=case.id,
+        command=HoldTargetDefinition(record_id=record.id),
+        actor_id=actor,
+        recorded_at=NOW,
+    )
+    asked = {
+        "tenant_id": tenant_id,
+        "batch_id": batch.id,
+        "record_id": record.id,
+        "evaluated_at": NOW,
+        "source_state_fingerprint": "people:closed:e1",
+        "source_allows_disposition": True,
+    }
+    with pytest.raises(DispositionBlocked, match="holds"):
+        authorize_destruction(records_db, **asked)
+    release_hold_target(
+        records_db,
+        tenant_id=tenant_id,
+        target_id=held.id,
+        actor_id=actor,
+        reason="Matter closed",
+        recorded_at=NOW,
+    )
+    assert authorize_destruction(records_db, **asked) == authorization
     confirm_destruction(
         records_db,
         tenant_id=tenant_id,

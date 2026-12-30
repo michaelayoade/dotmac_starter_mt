@@ -1,0 +1,5 @@
+{# Label and tone are host-resolved (the host maps its stored status to both). An unknown tone renders neutral. #}
+{% macro status_badge(label="", tone="neutral") -%}
+{% set badge_tone = tone if tone in ("neutral", "positive", "info", "warning", "negative") else "neutral" %}
+<span class="dmui-status-badge dmui-status-badge--{{ badge_tone }}"><span class="dmui-status-badge__indicator" aria-hidden="true"></span><span class="dmui-status-badge__label">{{ label }}</span></span>
+{%- endmacro %}

@@ -30,7 +30,11 @@ from dotmac_template_studio.htmlsanitize import (
     require_clean_html,
     sanitize_html,
 )
-from dotmac_template_studio.rendering import RenderRefusedError, render_part
+from dotmac_template_studio.rendering import (
+    MissingTemplateValueError,
+    RenderRefusedError,
+    render_part,
+)
 from dotmac_template_studio.validation import validate_revision
 
 CTX = RenderContext(
@@ -637,7 +641,7 @@ def test_the_renderer_never_reads_a_key_the_context_does_not_declare() -> None:
     # A legacy/hand-written skeleton naming an undeclared key is a missing value,
     # never filled from an extra caller key.
     values = {"name": "Ann", "reset_token": "SECRET-123"}
-    with pytest.raises(Exception, match="reset_token"):
+    with pytest.raises(MissingTemplateValueError, match="reset_token"):
         render_part("<p>{reset_token}</p>", values, "html", context=CTX)
     out = render_part("<p>{reset_token}</p>", values, "html", context=CTX, strict=False)
     assert "SECRET-123" not in out and out == "<p>{reset_token}</p>"

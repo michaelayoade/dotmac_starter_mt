@@ -17,6 +17,8 @@ from collections.abc import Iterator
 
 import pytest
 
+from tests.tree_paths import isolated_python
+
 SCRIPTS = pathlib.Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
@@ -218,7 +220,7 @@ def test_foundation_style_annotations_cannot_reach_the_protocol() -> None:
         "channel.close()\n"
     )
     completed = subprocess.run(  # noqa: S603 # nosec B603 - fixed argv, no shell
-        [sys.executable, "-I", "-c", code, str(SCRIPTS)],
+        isolated_python(code, str(SCRIPTS)),
         input=b"",
         capture_output=True,
         timeout=60,

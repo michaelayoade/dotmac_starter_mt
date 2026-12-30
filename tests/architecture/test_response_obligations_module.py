@@ -13,6 +13,14 @@ from dotmac_kernel.namespaces import (
 from dotmac_response_obligations import models, service
 from dotmac_response_obligations.manifest import module
 
+from tests.architecture.module_lineage import (
+    assigned,
+    created_tables,
+    lineage,
+    required,
+    unprotected,
+)
+
 ROOT = Path(inspect.getfile(service)).parent
 MIGRATION = ROOT / "migrations/versions/ro_0001_response_obligations.py"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +36,7 @@ def test_manifest_and_secure_plane_are_exact() -> None:
     ) == ("response_obligations", "sla", "ro", "mod_sla")
     assert tuple(module.tables) == (
         "sla_policies",
+        "sla_policy_stops",
         "sla_targets",
         "sla_clocks",
         "sla_clock_pauses",
@@ -106,32 +115,19 @@ def test_service_is_flush_only_and_package_independent() -> None:
     assert not offenders
 
 
-def test_the_root_migration_declares_the_whole_forced_rls_plane() -> None:
-    source = MIGRATION.read_text(encoding="utf-8")
-    assigned = {
-        target.id: node.value
-        for node in ast.parse(source).body
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
-    assert ast.literal_eval(assigned["revision"]) == "ro_0001_response_obligations"
-    assert len(ast.literal_eval(assigned["revision"])) <= 32
-    assert ast.literal_eval(assigned["down_revision"]) is None
-    assert ast.literal_eval(assigned["branch_labels"]) == ("response_obligations",)
-    assert ast.literal_eval(assigned["REQUIRES"]) == tuple(module.requires)
-    assert ast.literal_eval(assigned["_TENANT_TABLES"]) == tuple(module.tables)
+def test_the_migrations_declare_the_whole_forced_rls_plane() -> None:
+    chain = lineage(MIGRATION.parent)
+    source = chain[0]
+    assert assigned(source, "revision") == "ro_0001_response_obligations"
+    assert assigned(source, "down_revision") is None
+    assert assigned(source, "branch_labels") == ("response_obligations",)
+    assert all(len(str(assigned(s, "revision"))) <= 32 for s in chain)
+    assert required(chain) == set(module.requires)
+    assert set(assigned(source, "_TENANT_TABLES")) | created_tables(chain) == set(
+        module.tables
+    )
     for table in module.tables:
-        qualified = f"mod_sla.{table}"
-        assert "ALTER TABLE mod_sla.{table}" in source
-        assert (
-            f"CREATE POLICY {{table}}_tenant_isolation ON {qualified[:8]}"
-            in (source[: source.index("def downgrade")] + qualified)
-            or "CREATE POLICY {table}_tenant_isolation ON mod_sla.{table}" in source
-        )
-    assert "ENABLE ROW LEVEL SECURITY" in source
-    assert "FORCE ROW LEVEL SECURITY" in source
-    assert "mod_sla.{table} TO app_user" in source
+        assert unprotected(chain, "mod_sla", table) == [], table
     assert "CREATE TRIGGER sla_observations_append_only" in source
 
 
@@ -143,34 +139,31 @@ def test_the_migration_vocabularies_match_the_python_enums() -> None:
         PauseReason,
     )
 
-    source = MIGRATION.read_text(encoding="utf-8")
-    assigned = {
-        target.id: node.value
-        for node in ast.parse(source).body
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
+    root, rework = lineage(MIGRATION.parent)[:2]
     for name, enum_type in (
         ("_KINDS", ObligationKind),
-        ("_CLOCK_STATUSES", ClockStatus),
         ("_PAUSE_REASONS", PauseReason),
         ("_OBSERVATIONS", ObservationKind),
     ):
-        assert ast.literal_eval(assigned[name]) == tuple(
-            member.value for member in enum_type
-        ), name
+        assert assigned(root, name) == tuple(m.value for m in enum_type), name
+    # ro_0002 added ENDED, and freed the pause reason to any stored code.
+    old = assigned(rework, "_OLD_STATUSES")
+    assert old == assigned(root, "_CLOCK_STATUSES")
+    assert (*old, "ENDED") == tuple(m.value for m in ClockStatus)
+    assert '"ck_sla_clock_pauses_reason"' in rework
 
 
-def test_one_default_target_per_policy_and_kind_is_actually_enforced() -> None:
-    """PostgreSQL permits many NULLs in a UNIQUE, so the default-row rule has to
-    be a partial index or it is not a rule at all."""
+def test_one_live_target_per_match_is_actually_enforced() -> None:
+    """PostgreSQL permits many NULLs in a UNIQUE, so the empty columns of a
+    default row must be folded to a value or the rule is not a rule at all."""
     table = models.metadata_table("sla_targets")
-    index = next(
-        i for i in table.indexes if i.name == "uq_sla_targets_default_per_kind"
-    )
+    index = next(i for i in table.indexes if i.name == "uq_sla_targets_live_match")
     assert index.unique
-    assert str(index.dialect_options["postgresql"]["where"]) == "priority IS NULL"
+    assert str(index.dialect_options["postgresql"]["where"]) == "active"
+    assert [str(e) for e in index.expressions][-2:] == [
+        "coalesce(list_code, '')",
+        "coalesce(match_ref, '')",
+    ]
 
 
 def test_a_subject_cannot_hold_two_live_clocks_of_one_kind() -> None:
@@ -188,18 +181,20 @@ def test_the_sweep_reads_an_index_not_the_table() -> None:
     """A periodic full-table rescan is the thing durable timers exist to avoid;
     the ordering column must be indexed with the status it filters on."""
     table = models.metadata_table("sla_clocks")
-    index = next(
-        i for i in table.indexes if i.name == "ix_sla_clocks_tenant_status_due"
-    )
-    assert [column.name for column in index.columns] == [
+    index = next(i for i in table.indexes if i.name == "ix_sla_clocks_next_check")
+    assert [column.name for column in index.columns][:2] == [
         "tenant_id",
-        "status",
-        "due_at",
+        "next_check_at",
     ]
     source = (ROOT / "service.py").read_text(encoding="utf-8")
-    sweep = source[source.index("def sweep_due_clocks(") :]
-    assert ".limit(command.limit)" in sweep
-    assert "skip_locked=True" in sweep
+    reader = source[source.index("def run_due(") :]
+    reader = reader[: reader.index("\ndef ", 1)]
+    for needle in (
+        "order_by(ResponseClock.next_check_at",
+        ".limit(limit)",
+        "skip_locked=True",
+    ):
+        assert needle in reader, needle
 
 
 def test_the_promised_alerts_are_declared_and_enqueued() -> None:
@@ -209,7 +204,9 @@ def test_the_promised_alerts_are_declared_and_enqueued() -> None:
         "response_obligations.obligation_breached.v1",
     }
     source = (ROOT / "service.py").read_text(encoding="utf-8")
-    assert "enqueue_event(" in source
+    # Events go through the application's port, never straight to the kernel.
+    assert "obligation_ports().events.emit(" in source
+    assert "enqueue_event" not in source
     for code in declared:
         assert f'"{code}"' in source, code
 

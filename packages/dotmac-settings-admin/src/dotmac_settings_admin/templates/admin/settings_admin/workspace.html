@@ -1,0 +1,24 @@
+{# Settings landing: search and filter results. Context: words, nav_groups, filters, search_url, query, hits ({label, page, href, source}). #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table %}
+
+{% block admin_content %}
+{% call page_frame(words.title) %}
+{% call settings_frame(nav_groups, search_url, query, filters, words, current) %}
+{% if hits %}
+{% call(row) data_table([{"key": "label", "label": words.col_setting}, {"key": "page", "label": words.col_where}, {"key": "source", "label": words.col_source}, {"key": "value", "label": words.col_value}], hits, label=words.title) %}
+<td class="dmui-table__cell"><a class="dmui-entity-link" href="{{ row.href }}">{{ row.label }}</a></td>
+<td class="dmui-table__cell">{{ row.page }}</td>
+<td class="dmui-table__cell">{{ row.source }}</td>
+<td class="dmui-table__cell">{{ row.value }}</td>
+{% endcall %}
+{% else %}
+<p class="dmui-field__note">{{ words.none_found }}</p>
+{% endif %}
+{% endcall %}
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ static_asset_url('/static/dotmac-ui/js/settings.js') }}" defer></script>{% endblock %}

@@ -1,0 +1,36 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, select_field %}
+{% block admin_content %}
+{% call page_frame(title) %}
+{% if refused %}<p>{{ status_badge(refused, "negative") }}</p>{% endif %}
+{% for table in tables %}
+<h2>{{ table.title }}</h2>
+<ul>
+{% for row in table.rows %}
+<li>{% if row.href %}<a href="{{ row.href }}">{{ row.text }}</a>{% else %}{{ row.text }}{% endif %}
+{% if row.status %}{{ status_badge(row.status, "neutral") }}{% endif %}</li>
+{% endfor %}
+</ul>
+{% endfor %}
+{% for form in forms %}
+<form method="post" action="{{ form.action }}"{% if form.upload %} enctype="multipart/form-data"{% endif %}>
+<h2>{{ form.title }}</h2>
+{{ csrf_field(csrf_token) }}
+{% for field in form.fields %}
+{% if field.options is not none %}
+{{ select_field(field.name, field.label, field.options, value=field.value, required=field.required, blank_label="" if not field.required else none) }}
+{% elif field.kind == "hidden" %}
+<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">
+{% elif field.kind == "file" %}
+<label>{{ field.label }} <input type="file" name="{{ field.name }}" required></label>
+{% else %}
+{{ text_field(field.name, field.label, value=field.value, required=field.required, kind=field.kind) }}
+{% endif %}
+{% endfor %}
+<button type="submit" class="dmui-button">{{ form.submit }}</button>
+</form>
+{% endfor %}
+{% endcall %}
+{% endblock %}

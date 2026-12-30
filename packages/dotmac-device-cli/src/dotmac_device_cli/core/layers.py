@@ -51,7 +51,7 @@ _SECTION_KEYS: dict[str, set[str] | None] = {
         "continuation",
         "confirm",
     },  # fmt: skip
-    "privilege": {"enter", "expect", "elevate"},
+    "privilege": {"enter", "configure", "expect", "elevate"},
     "paging": {"off_command", "on_pager", "strip"},
     "send": {
         "atomic_line",

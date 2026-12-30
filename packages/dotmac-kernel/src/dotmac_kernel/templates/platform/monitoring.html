@@ -1,0 +1,27 @@
+{# Monitoring values in force. Context: `values` (MonitoringValue rows), empty when monitoring is not set up. #}
+{% extends surface.shell or "layouts/platform.html" %}
+{% from "dotmac_ui/components/settings_parts.html" import settings_item, field_notes %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+
+{% block platform_content %}
+{% if values %}
+{% call record_panel("Monitoring") %}
+{% for row in values %}
+{% call settings_item(row.name) %}
+{{ record_facts([{"label": row.label, "text": row.value}]) }}
+{{ field_notes(state_label="Set" if row.given else "Default", hint="Applies after restart") }}
+{% endcall %}
+{% endfor %}
+{% endcall %}
+{% if checks %}
+{% call record_panel("Health") %}
+{% for item in checks %}
+{{ record_facts([{"label": item.name, "text": item.state}, {"label": "Since", "text": item.since.strftime("%Y-%m-%d %H:%M UTC")}, {"label": "Error", "text": item.error or "None"}]) }}
+{% endfor %}
+{% endcall %}
+{% endif %}
+{% else %}
+{{ empty_state("Monitoring is not set up", "") }}
+{% endif %}
+{% endblock %}

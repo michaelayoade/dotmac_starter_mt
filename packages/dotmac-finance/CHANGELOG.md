@@ -1,5 +1,15 @@
 # dotmac-finance changelog
 
+## Retired — 2026-12-27
+
+- Taken out of active composition and the release list; source removed. The
+  released `fn_0001` step stays. See `README.md`.
+
+## Unreleased — source marker `0.2.0a1+dev`, no version allocated
+
+- A missing compiled part is reported as `No module named
+  'dotmac_finance._native'` instead of as a circular import.
+
 ## 0.2.0a1 — Unreleased
 
 - Compute ordered carrying and unimpaired depreciation trajectories in a private

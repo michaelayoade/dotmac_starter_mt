@@ -43,6 +43,9 @@ SOURCE = PACKAGE_ROOT / "src/dotmac_integration"
 MIGRATIONS = (
     SOURCE / "migrations/versions/ig_0007_idempotency_ledger.py",
     SOURCE / "migrations/versions/ig_0008_platform_audit_log.py",
+    SOURCE / "migrations/versions/ig_0020_sealed_inputs.py",
+    SOURCE / "migrations/versions/ig_0021_platform_settings.py",
+    SOURCE / "migrations/versions/ig_0022_organisation_connections.py",
 )
 
 
@@ -58,27 +61,27 @@ def test_the_module_still_delegates_at_most_once_to_the_kernel() -> None:
     Fail loudly at that moment rather than keep asserting it.
     """
     source = (SOURCE / "idempotency.py").read_text(encoding="utf-8")
-    assert "from dotmac_kernel.idempotency import execute_once_platform" in source
-    assert "return execute_once_platform(" in source
-
-
-def test_the_ledger_call_is_platform_only() -> None:
-    """`execute_once` (the tenant entry point) must NOT appear.
-
-    This is what makes the COMMON-versus-plane-specific reasoning below a real
-    decision rather than a copy of numbering's. Numbering calls both halves of
-    the pair; this module owns no tenant plane and calls only the platform one.
-    """
-    calls = [
-        line
-        for path in sorted(SOURCE.rglob("*.py"))
-        for line in path.read_text(encoding="utf-8").splitlines()
-        if "execute_once(" in line
-    ]
-    assert not calls, (
-        "a tenant-scoped at-most-once call appeared in a platform-only module: "
-        f"{calls}"
+    assert (
+        "from dotmac_kernel.idempotency import execute_once, execute_once_platform"
+        in source
     )
+    assert "return execute_once_platform(" in source
+    assert "return execute_once(" in source
+
+
+def test_only_the_adapter_calls_the_ledger() -> None:
+    """One place chooses the plane's ledger; nothing else reaches the kernel's.
+
+    Both planes are installed together and the prerequisite names both ledgers,
+    so the requirement stays common to them.
+    """
+    calling = {
+        path.name
+        for path in SOURCE.rglob("*.py")
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "execute_once(" in line or "execute_once_platform(" in line
+    }
+    assert calling == {"idempotency.py"}
 
 
 def test_the_kernel_facility_the_module_calls_is_a_declared_prerequisite() -> None:
@@ -108,19 +111,43 @@ def test_the_ledger_prerequisite_is_common_not_plane_specific() -> None:
     assert IDEMPOTENCY_LEDGER_V1.name not in module.platform_requires
 
 
-def test_this_module_owns_exactly_one_plane_installed_atomically() -> None:
+def test_this_module_owns_two_planes_installed_atomically() -> None:
     """The semantic half of the reason.
 
     A plane-specific list names what a plane needs WHEN THAT PLANE IS SELECTED.
-    This module declares one plane and no `supported_plane_sets`, so the plane
-    is installed atomically and there is no selection under which the ledger
-    stops being needed. Conditioning on it would describe a variable that
-    cannot vary.
+    This module declares two planes and no `supported_plane_sets`, so both are
+    installed atomically and there is no selection under which the ledger stops
+    being needed. Conditioning on it would describe a variable that cannot
+    vary.
     """
-    assert module.tables == ()
-    assert declared_planes(module) == (ModulePlane.PLATFORM,)
+    assert set(module.tables) == {
+        "tenant_connector_installations",
+        "tenant_connector_config_revisions",
+        "tenant_capability_bindings",
+        "tenant_connector_secrets",
+        "tenant_inbox_receipts",
+        "tenant_delivery_attempts",
+        "tenant_polling_checkpoints",
+        "tenant_polling_attempt_failures",
+        "tenant_held_calls",
+        "tenant_provision_operations",
+        "tenant_provision_step_attempts",
+        "tenant_provision_step_secrets",
+        "tenant_receipt_legal_holds",
+        "tenant_delivery_legal_holds",
+        "tenant_record_links",
+        "tenant_value_checks",
+        "tenant_brought_content",
+        "tenant_outside_faults",
+        "tenant_record_subscriptions",
+        "tenant_record_sends",
+        "tenant_applied_records",
+        "tenant_source_marks",
+    }
+    planes = (ModulePlane.PLATFORM, ModulePlane.TENANT)
+    assert declared_planes(module) == planes
     assert module.supported_plane_sets == ()
-    assert supported_plane_sets(module) == ((ModulePlane.PLATFORM,),)
+    assert supported_plane_sets(module) == (planes,)
 
 
 def test_an_atomic_module_cannot_carry_a_plane_specific_prerequisite() -> None:
@@ -219,7 +246,7 @@ def test_the_floor_is_the_highest_prerequisite_release() -> None:
     manifest = tomllib.loads(
         (PACKAGE_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
-    assert manifest["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a98"
+    assert manifest["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a113"
 
 
 def test_the_release_entry_requires_every_migration_in_the_wheel() -> None:
@@ -229,7 +256,7 @@ def test_the_release_entry_requires_every_migration_in_the_wheel() -> None:
     entry = json.loads(
         (REPO_ROOT / ".github/release-modules.json").read_text(encoding="utf-8")
     )["modules"]["dotmac-integration"]
-    assert entry["kernel_floor"] == "0.1.0a98"
+    assert entry["kernel_floor"] == "0.1.0a113"
     required = set(entry["wheel_contents"]["required"])
     on_disk = {
         f"dotmac_integration/migrations/versions/{path.name}"

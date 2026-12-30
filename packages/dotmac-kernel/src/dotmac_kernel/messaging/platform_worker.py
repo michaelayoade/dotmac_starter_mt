@@ -28,18 +28,23 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Protocol
 
 from sqlalchemy.orm import Session
 
+from dotmac_kernel.delivery import DeliveryTerminal
 from dotmac_kernel.messaging.platform_relay import (
     ClaimedPlatformEvent,
     claim_platform_batch,
+    claim_platform_batch_by_type,
     record_failure,
     record_success,
 )
-from dotmac_kernel.messaging.relay import RelayPolicy
+from dotmac_kernel.messaging.relay import (
+    RelayPolicy,
+    failure_dead_letters,
+)
 
 logger = logging.getLogger("dotmac_kernel.messaging.platform_worker")
 
@@ -83,12 +88,31 @@ def _deliver_one(
     except Exception as exc:  # any delivery failure retries / dead-letters
         platform_db.rollback()
         logger.warning("platform relay delivery failed for %s: %r", event.id, exc)
+        # One that says it can never work is dead at once.
+        terminal = isinstance(exc, DeliveryTerminal)
+        attempts = policy.max_attempts - 1 if terminal else event.attempts
+        told = getattr(transport, "dead_letter", None)
+        if told is not None and failure_dead_letters(attempts, policy):
+            # Recorded first: a row marked dead is never looked at again.
+            try:
+                told(event, platform_db)
+                platform_db.commit()
+            except Exception as failure:
+                platform_db.rollback()
+                logger.error(
+                    "platform relay could not mark %s dead (%s); "
+                    "leaving the lease to expire",
+                    event.id,
+                    type(failure).__name__,
+                )
+                return
         record_failure(
             dispatcher_db,
             event_id=event.id,
             worker_id=worker_id,
-            attempts=event.attempts,
-            error=repr(exc),
+            attempts=attempts,
+            # said as the tenant relay says it: nobody may try it again blindly
+            error=f"terminal: {exc!r}" if terminal else repr(exc),
             policy=policy,
         )
         dispatcher_db.commit()
@@ -96,7 +120,12 @@ def _deliver_one(
         platform_db.close()
 
     if delivered:
-        record_success(dispatcher_db, event_id=event.id, worker_id=worker_id)
+        record_success(
+            dispatcher_db,
+            event_id=event.id,
+            worker_id=worker_id,
+            attempts=event.attempts,
+        )
         dispatcher_db.commit()
 
 
@@ -109,7 +138,52 @@ def run_once(
     policy: RelayPolicy = RelayPolicy(),
 ) -> int:
     """Claim one batch and deliver each event. Returns the number claimed."""
-    claimed = claim_platform_batch(dispatcher_db, worker_id=worker_id, policy=policy)
+    return _deliver_batch(
+        claim_platform_batch(dispatcher_db, worker_id=worker_id, policy=policy),
+        dispatcher_db=dispatcher_db,
+        platform_session_factory=platform_session_factory,
+        transport=transport,
+        worker_id=worker_id,
+        policy=policy,
+    )
+
+
+def run_once_by_type(
+    *,
+    dispatcher_db: Session,
+    platform_session_factory: SessionFactory,
+    transport: PlatformDeliveryTransport,
+    worker_id: str,
+    event_types: Sequence[str],
+    policy: RelayPolicy = RelayPolicy(),
+) -> int:
+    """Claim one batch of ONLY the named event types and deliver each event.
+    ``event_types`` is required and non-empty, as on the organisations' side.
+    Prerequisite ``platform_outbox_typed_claim.v1``."""
+    return _deliver_batch(
+        claim_platform_batch_by_type(
+            dispatcher_db,
+            worker_id=worker_id,
+            event_types=event_types,
+            policy=policy,
+        ),
+        dispatcher_db=dispatcher_db,
+        platform_session_factory=platform_session_factory,
+        transport=transport,
+        worker_id=worker_id,
+        policy=policy,
+    )
+
+
+def _deliver_batch(
+    claimed: Sequence[ClaimedPlatformEvent],
+    *,
+    dispatcher_db: Session,
+    platform_session_factory: SessionFactory,
+    transport: PlatformDeliveryTransport,
+    worker_id: str,
+    policy: RelayPolicy,
+) -> int:
     dispatcher_db.commit()  # make the lease durable before delivering
     for event in claimed:
         _deliver_one(
@@ -159,4 +233,5 @@ __all__ = [
     "SessionFactory",
     "run_forever",
     "run_once",
+    "run_once_by_type",
 ]

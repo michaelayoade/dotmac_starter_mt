@@ -1,0 +1,24 @@
+{# Match two lists of names, without direction. Drawing only: each row pairs one name with a choice from the other list.
+   {% call(row, index) match_names(name, rows, options, words, editable=false, blank_rows=0) %}
+       ...more fields of this pair, named name ~ "-" ~ index ~ "-field"...
+   {% endcall %}
+   rows: any sequence of {name, choice}; options: (value, label) pairs of the other list.
+   words: name, choice, blank. editable: the name is typed (for a list the person writes) and
+   blank_rows draws empty pairs; otherwise it is shown and sent hidden.
+   Fields: name-<index>-name and name-<index>-choice. Needs no script. #}
+{% from "dotmac_ui/components/form_fields.html" import select_field, text_field %}
+{% macro _none(row, index) -%}{%- endmacro %}
+{% macro match_names(name, rows, options, words, editable=false, blank_rows=0) -%}
+{%- set caller_fn = caller if caller is defined else _none %}
+<ol class="dmui-match">
+{%- for index in range((rows | length) + blank_rows) %}
+{%- set row = rows[index] if index < (rows | length) else none %}
+<li class="dmui-match__pair">
+{%- if editable %}{{ text_field(name ~ "-" ~ index ~ "-name", words.name, value=(row.name if row else "")) }}
+{%- else %}<span class="dmui-match__name">{{ row.name }}</span><input type="hidden" name="{{ name }}-{{ index }}-name" value="{{ row.name }}">
+{%- endif %}
+{{- select_field(name ~ "-" ~ index ~ "-choice", words.choice, options, value=(row.choice if row else ""), blank_label=words.blank) }}
+{{- caller_fn(row, index) }}</li>
+{%- endfor %}
+</ol>
+{%- endmacro %}

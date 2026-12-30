@@ -1,0 +1,4 @@
+operation = "config_export"
+origin = "hand-authored"
+command = "*"
+covers = []

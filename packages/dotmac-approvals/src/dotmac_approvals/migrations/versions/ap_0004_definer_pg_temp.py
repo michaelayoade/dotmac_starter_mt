@@ -45,6 +45,7 @@ Create Date: 2026-12-19
 from __future__ import annotations
 
 from collections.abc import Collection
+from types import SimpleNamespace
 from typing import NamedTuple
 
 import sqlalchemy as sa
@@ -117,6 +118,25 @@ _OWNERSHIP = sa.text(
     "SELECT pg_catalog.pg_has_role(CURRENT_USER, CAST(:owner AS pg_catalog.oid), "
     "'MEMBER')"
 )
+
+
+#: For `scripts/step_text.py`, which runs this step without a database: what the
+#: database would answer. No part of the step reads it.
+OFFLINE_ANSWERS = {
+    "FROM pg_catalog.pg_proc": [
+        SimpleNamespace(
+            name=f.name,
+            arguments=f.arguments,
+            definer=f.definer,
+            language="plpgsql",
+            owner=1,
+            acl=None,
+            config=_PINNED,
+        )
+        for f in (*_SHARED, *_TENANT, *_PLATFORM)
+    ],
+    "pg_has_role": [True],
+}
 
 
 def _expected(planes: Collection[ModulePlane]) -> tuple[_Function, ...]:

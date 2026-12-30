@@ -12,7 +12,7 @@ deployment with no `/admin` surface at all across every feature, set
 `WEB_ENABLED=false` instead (`dotmac_kernel.config.Settings.web_enabled`, gates
 `mount_features`'s `web_routers` mounting and the `/static` mount in
 `app/main.py`). `GET/POST /admin/login` and `POST /admin/logout` are owned by
-the `auth` feature (`app.features.auth.web`, also in ITS `web_routers` now)
+the `auth` feature (`dotmac_staff_workspace.signin.web`, also in ITS `web_routers` now)
 and stay mounted whenever `web_enabled` is True, regardless of
 `DISABLED_FEATURES=web` — login/logout are `auth`'s business (a core
 feature), not this dashboard shell's.
@@ -24,6 +24,7 @@ from dotmac_kernel.permissions import PermissionSpec
 from app.features.web.web import router
 
 feature = FeatureManifest(
+    stays_on="the pages of the application",
     name="web",
     web_routers=[router],
     nav=[NavItem("Dashboard", "/admin")],
@@ -31,6 +32,9 @@ feature = FeatureManifest(
         PermissionSpec(
             code="web.portal.staff.access",
             description="Enter the tenant staff administration portal.",
+            # The door opens the frame only: every page behind it asks its own.
+            default_roles=("admin", "staff"),
+            way_in=True,
         ),
     ),
     core=False,

@@ -1,0 +1,8 @@
+{
+ "schema": "dotmac.release.v1",
+ "revisions": {
+  "r1": {
+   "after": []
+  }
+ }
+}

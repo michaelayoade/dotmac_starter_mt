@@ -1,0 +1,179 @@
+"""Run today's Sub TICKET clock code over made-up steps and save what it did.
+Read-only use from the Sub checkout:
+  PYTHONPATH=<sub checkout> DATABASE_URL=postgresql+psycopg://u:p@localhost:59999/x \
+  RO_CASES_OUT=<file> python <this file>
+Real code run: create_sla_clock_for_ticket, update_sla_clocks_for_status_change,
+check_sla_breaches (app/services/sla_assignment.py), on in-memory SQLite tables.
+Stubbed, because they are not the clock rules: the two readers of the saved
+targets (hours per priority and per ticket type, given as data below), the
+event bus and the alert matching. The time is moved by replacing `datetime` in
+the module, so every run is repeatable. The ticket is a plain object."""
+from __future__ import annotations
+
+import importlib.abc
+import importlib.machinery
+import json
+import os
+import sys
+import types
+import uuid
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.types import UserDefinedType
+
+geo = types.ModuleType("geoalchemy2")
+
+
+class Geometry(UserDefinedType):
+    cache_ok = True
+
+    def __init__(self, *a, **k):
+        pass
+
+    def get_col_spec(self, **k):
+        return "geometry"
+
+
+geo.Geometry = Geometry
+sys.modules["geoalchemy2"] = geo
+sys.modules["app.metrics"] = MagicMock()
+
+
+class _Stub(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    def find_spec(self, name, path, target=None):
+        if name.split(".")[0] in {"urllib3", "boto3", "botocore", "prometheus_client", "minio", "PIL", "redis", "celery", "requests", "httpx"}:
+            return importlib.machinery.ModuleSpec(name, self, is_package=True)
+
+    def create_module(self, spec):
+        mod = MagicMock()
+        mod.__path__ = []
+        mod.__spec__ = spec
+        mod.__name__ = spec.name
+        return mod
+
+    def exec_module(self, module):
+        pass
+
+
+sys.meta_path.append(_Stub())
+
+
+from app.models.ticket_workflow import SlaBreach, SlaClock, SlaPolicy  # noqa: E402
+from app.services import sla_assignment as sa  # noqa: E402
+import app.services.events as events_mod  # noqa: E402
+
+BASE = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+at = lambda h: BASE + timedelta(hours=h)  # noqa: E731
+NOW = {"t": BASE}
+
+
+class FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW["t"] if tz is None else NOW["t"].astimezone(tz)
+
+
+sa.datetime = FrozenDatetime
+events_mod.emit_event = lambda *a, **k: None
+import app.services.operational_escalation as oe  # noqa: E402
+oe.matching_policies = lambda *a, **k: []
+oe.cancel_entity_events = lambda *a, **k: None
+
+engine = create_engine("sqlite://")
+for table in (SlaPolicy, SlaClock, SlaBreach):
+    table.__table__.create(engine)
+
+PRIORITY_HOURS = {"urgent": 4, "high": 24, "medium": 72}
+TYPE_HOURS = {"outage": 8}
+sa.support_ticket_settings_service.sla_policy = lambda db: {
+    k: {"resolution_hours": v} for k, v in PRIORITY_HOURS.items()
+}
+sa.support_ticket_settings_service.ticket_type_sla_policy = lambda db: dict(TYPE_HOURS)
+
+T = lambda **kw: kw  # noqa: E731
+CASES = [
+    ("a priority target gives the due time", T(priority="high"), [dict(op="create", h=0)]),
+    ("a ticket type target beats the priority target", T(priority="high", ticket_type="Outage"), [dict(op="create", h=0)]),
+    ("a due time on the ticket is used when the type has no target", T(priority="high", due_h=10), [dict(op="create", h=0)]),
+    ("the type target beats a due time on the ticket", T(priority="high", ticket_type="outage", due_h=10), [dict(op="create", h=0)]),
+    ("no target for the priority: no clock", T(priority="low"), [dict(op="create", h=0)]),
+    ("a ticket that is not in an active status gets no clock", T(priority="high", status="closed"), [dict(op="create", h=0)]),
+    ("a second create returns the clock it made", T(priority="high"), [dict(op="create", h=0), dict(op="create", h=3)]),
+    ("the clock starts when the ticket was created, not when the clock is made", T(priority="high", created_h=-5), [dict(op="create", h=0)]),
+    ("a late check breaks the clock at the due time and records one breach", T(priority="urgent"), [dict(op="create", h=0), dict(op="check", h=6)]),
+    ("a second late check records nothing more", T(priority="urgent"), [dict(op="create", h=0), dict(op="check", h=6), dict(op="check", h=9)]),
+    ("a check before the due time changes nothing", T(priority="urgent"), [dict(op="create", h=0), dict(op="check", h=3)]),
+    ("closing in time completes the clock", T(priority="urgent"), [dict(op="create", h=0), dict(op="status", h=3, to="closed")]),
+    ("closing after a late check completes it and resolves the breach", T(priority="urgent"), [dict(op="create", h=0), dict(op="check", h=6), dict(op="status", h=8, to="closed")]),
+    ("pending confirmation completes the clock", T(priority="urgent"), [dict(op="create", h=0), dict(op="status", h=2, to="pending_confirmation")]),
+    ("waiting on the customer does not stop the clock", T(priority="urgent"), [dict(op="create", h=0), dict(op="status", h=1, to="waiting_on_customer"), dict(op="check", h=6)]),
+    ("a reopened ticket does not get a new clock: the finished one is returned", T(priority="urgent"), [dict(op="create", h=0), dict(op="status", h=2, to="closed"), dict(op="status", h=10, to="open"), dict(op="create", h=10)]),
+    ("a cancelled ticket completes its clock", T(priority="urgent"), [dict(op="create", h=0), dict(op="status", h=1, to="canceled")]),
+]
+
+
+def hours(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return (value - BASE) / timedelta(hours=1)
+
+
+def run(facts, steps):
+    with Session(engine) as db:
+        db.query(SlaBreach).delete()
+        db.query(SlaClock).delete()
+        db.query(SlaPolicy).delete()
+        db.add(SlaPolicy(name=sa.DEFAULT_TICKET_SLA_POLICY_NAME, entity_type="ticket", is_active=True))
+        db.flush()
+        ticket = SimpleNamespace(
+            id=uuid.uuid4(), status=facts.get("status", "open"), priority=facts["priority"],
+            ticket_type=facts.get("ticket_type"),
+            due_at=None if "due_h" not in facts else at(facts["due_h"]),
+            created_at=at(facts.get("created_h", 0)), title="made up", subscriber_id=None,
+            customer_account_id=None, assigned_to_person_id=None, service_team_id=None,
+        )
+        out = []
+        for step in steps:
+            NOW["t"] = at(step["h"])
+            if step["op"] == "create":
+                sa.create_sla_clock_for_ticket(db, ticket)
+            elif step["op"] == "status":
+                ticket.status = step["to"]
+                sa.update_sla_clocks_for_status_change(db, ticket, None, step["to"])
+            else:
+                db.get = lambda model, key, _t=ticket: _t
+                sa.check_sla_breaches(db, ticket.id)
+                del db.get
+            db.flush()
+            clocks = db.query(SlaClock).order_by(SlaClock.started_at, SlaClock.id).all()
+            breaches = db.query(SlaBreach).all()
+            out.append({
+                "clocks": [
+                    {"status": c.status, "started_h": hours(c.started_at), "due_h": hours(c.due_at),
+                     "completed_h": hours(c.completed_at), "breached_h": hours(c.breached_at),
+                     "priority": c.priority}
+                    for c in clocks
+                ],
+                "breaches": sorted(b.status for b in breaches),
+            })
+        db.rollback()
+    return out
+
+
+doc = {
+    "origin": "made-up steps run through today's Sub ticket clock code (create_sla_clock_for_ticket, update_sla_clocks_for_status_change, check_sla_breaches); 'today' is the clock and breach rows after each step",
+    "targets": {"priority_hours": PRIORITY_HOURS, "type_hours": TYPE_HOURS},
+    "cases": [
+        {"name": name, "ticket": facts, "steps": steps, "today": run(facts, steps)}
+        for name, facts, steps in CASES
+    ],
+}
+with open(os.environ["RO_CASES_OUT"], "w") as handle:
+    json.dump(doc, handle, indent=1, sort_keys=True)
+print(len(doc["cases"]), "cases saved")

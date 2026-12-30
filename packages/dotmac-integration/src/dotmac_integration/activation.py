@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from dotmac_integration.discovery import ConnectorRegistry
-from dotmac_integration.models import CapabilityBinding, ConnectorInstallation
+from dotmac_integration.planes import Binding, Installation
 from dotmac_integration.spi import (
     CURRENT_SPI_VERSION,
     SpiRange,
@@ -50,8 +50,8 @@ class ActivationCheck:
 
 
 def check_activation(
-    installation: ConnectorInstallation,
-    binding: CapabilityBinding,
+    installation: Installation,
+    binding: Binding,
     registry: ConnectorRegistry,
     *,
     spi_version: SpiVersion = CURRENT_SPI_VERSION,
@@ -102,8 +102,8 @@ def check_activation(
 
 
 def require_activatable(
-    installation: ConnectorInstallation,
-    binding: CapabilityBinding,
+    installation: Installation,
+    binding: Binding,
     registry: ConnectorRegistry,
     *,
     spi_version: SpiVersion = CURRENT_SPI_VERSION,

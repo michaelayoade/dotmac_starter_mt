@@ -8,12 +8,16 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from dotmac_usage.manifest import module
 from sqlalchemy import create_engine, text
+
+from tests.past_the_orm import write_past_the_orm
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
 VERSIONS = ROOT / "packages/dotmac-usage/src/dotmac_usage/migrations/versions"
-TABLES = ("usage_observations", "usage_corrections", "usage_aggregates")
+CUSTOMERS = ROOT / "packages/dotmac-customers/src/dotmac_customers/migrations/versions"
+TABLES = tuple(module.tables)
 
 
 def _url(base: str, database: str, user: str | None = None) -> str:
@@ -49,7 +53,7 @@ def migrated() -> Iterator[tuple[str, str]]:
 
         cfg = Config(str(ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(ROOT / "alembic"))
-        cfg.set_main_option("version_locations", f"{KERNEL} {VERSIONS}")
+        cfg.set_main_option("version_locations", f"{KERNEL} {CUSTOMERS} {VERSIONS}")
         os.environ["MIGRATION_DATABASE_URL"] = admin
         command.upgrade(cfg, "heads")
         yield admin, _url(superuser, name, "app_user")
@@ -72,7 +76,6 @@ def test_all_usage_rows_are_cross_tenant_isolated(migrated: tuple[str, str]) -> 
     admin = create_engine(admin_url)
     with admin.begin() as connection:
         for index, tenant in enumerate(tenants):
-            observation = uuid.uuid4()
             connection.execute(
                 text(
                     "INSERT INTO public.tenants (id, slug, name) "
@@ -80,44 +83,29 @@ def test_all_usage_rows_are_cross_tenant_isolated(migrated: tuple[str, str]) -> 
                 ),
                 {"id": tenant, "slug": f"u-{index}"},
             )
-            connection.execute(
-                text(
-                    "INSERT INTO mod_usage.usage_observations "
-                    "(id, tenant_id, service_reference, meter_code, period_start, "
-                    "period_end, quantity, unit, source_reference, source_event_id) "
-                    "VALUES (:id, :tenant, :service, 'bytes', now(), "
-                    "now() + interval '1 hour', 100, 'byte', 'collector', :event)"
-                ),
-                {
-                    "id": observation,
-                    "tenant": tenant,
-                    "service": f"service-{index}",
-                    "event": f"event-{index}",
-                },
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO mod_usage.usage_corrections "
-                    "(id, tenant_id, observation_id, delta_quantity, reason, "
-                    "corrected_at) VALUES (:id, :tenant, :observation, -1, "
-                    "'rounding', now())"
-                ),
-                {"id": uuid.uuid4(), "tenant": tenant, "observation": observation},
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO mod_usage.usage_aggregates "
-                    "(id, tenant_id, service_reference, meter_code, window_start, "
-                    "window_end, quantity, computed_at) VALUES "
-                    "(:id, :tenant, :service, 'bytes', now(), "
-                    "now() + interval '1 day', 99, now())"
-                ),
-                {
-                    "id": uuid.uuid4(),
-                    "tenant": tenant,
-                    "service": f"service-{index}",
-                },
-            )
+            day, service = uuid.uuid4(), uuid.uuid4()
+            values = {"tenant": tenant, "service": service, "day": day}
+            for statement in (
+                "INSERT INTO mod_usage.usage_session_reports (id, tenant_id, source,"
+                " session_ref, service_id, reported_at, in_total, out_total,"
+                " used_in, used_out, day) VALUES (gen_random_uuid(), :tenant,"
+                " 'nas', 'session', :service, now(), 1, 1, 1, 1, current_date)",
+                "INSERT INTO mod_usage.usage_days (id, tenant_id, service_id, day,"
+                " in_bytes, out_bytes, correction_bytes, total_bytes) VALUES"
+                " (:day, :tenant, :service, current_date, 1, 1, 0, 2)",
+                "INSERT INTO mod_usage.usage_day_corrections (id, tenant_id, day_id,"
+                " delta_bytes, reason, corrected_by, corrected_at) VALUES"
+                " (gen_random_uuid(), :tenant, :day, 1, 'test', 'test', now())",
+                "INSERT INTO mod_usage.usage_meters (id, tenant_id, service_id)"
+                " VALUES (gen_random_uuid(), :tenant, :service)",
+                "INSERT INTO mod_usage.usage_accepted_months (id, tenant_id,"
+                " service_id, period_start, unread_days, reason, accepted_by,"
+                " accepted_at) VALUES (gen_random_uuid(), :tenant, :service,"
+                " current_date, '', 'test', 'test', now())",
+                "INSERT INTO mod_usage.usage_feed_places (id, tenant_id)"
+                " VALUES (gen_random_uuid(), :tenant)",
+            ):
+                write_past_the_orm(connection, text(statement), values)
     admin.dispose()
     app = create_engine(app_url)
     try:

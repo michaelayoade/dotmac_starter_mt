@@ -41,11 +41,15 @@ the deployment decides how to dereference it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
+
+from dotmac_kernel.monitoring.outbound import record_outbound_call
+from dotmac_kernel.preview_guard import refuse_outside
 
 from dotmac_integration.admission import (
     AdmissionDecision,
@@ -54,12 +58,21 @@ from dotmac_integration.admission import (
     apply_provider_cooldown,
 )
 from dotmac_integration.discovery import ConnectorRegistry
-from dotmac_integration.execution import LostClaim, claim_delivery
-from dotmac_integration.models import (
-    CapabilityBinding,
-    ConnectorConfigRevision,
-    ConnectorInstallation,
-    DeliveryAttempt,
+from dotmac_integration.engine_context import require_task
+from dotmac_integration.execution import (
+    LEASE_EXPIRED_ERROR_CODE,
+    LostClaim,
+    claim_delivery,
+)
+from dotmac_integration.patience import first_failure, too_long
+from dotmac_integration.planes import (
+    PLATFORM,
+    Delivery,
+    bindings,
+    deliveries,
+    installations,
+    revisions,
+    scope_of,
 )
 from dotmac_integration.policy import DEFAULT_POLICY, ExecutionPolicy
 from dotmac_integration.retry import (
@@ -69,12 +82,20 @@ from dotmac_integration.retry import (
     retry_delay_seconds,
     throttle_cooldown_seconds,
 )
+from dotmac_integration.sealed_store import (
+    NOTHING_SEALED,
+    SealedSecrets,
+    SecretNotStored,
+    sealed_for,
+)
+from dotmac_integration.secret_refs import SecretValueError
 from dotmac_integration.spi import (
     NETWORK_TARGETS_CONFIG_KEY,
     ConnectorMode,
     DeliveryPlugin,
     DispatchRequest,
     NetworkTargetError,
+    OutcomeFinder,
     accepts_manifest_digest,
     network_targets_from_json,
     network_targets_to_json,
@@ -98,7 +119,6 @@ __all__ = [
 #: Turns `{name: "bao://..."}` into `{name: "value"}`. Injected, never
 #: implemented here: ADR-0009 keeps the module holding references and the
 #: deployment deciding how to dereference them.
-SecretResolver = Callable[[Mapping[str, str]], Mapping[str, str]]
 
 
 class DispatchError(RuntimeError):
@@ -117,7 +137,13 @@ class DispatchUnavailable(DispatchError):
                               no longer honours. Nothing will fix itself, and a
                               caller that treated this as contention would idle
                               silently on a misconfiguration.
+
+    ``code`` says which of these it is, and is kept on the waiting delivery.
     """
+
+    def __init__(self, message: str, *, code: str = "configuration") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class DispatchNotAdmitted(DispatchError):
@@ -167,15 +193,23 @@ class PreparedDispatch:
     #: mid-flight configuration change cannot be recorded as though it ran.
     config_revision_id: UUID | None
     attempt_number: int
+    sealed: SealedSecrets = NOTHING_SEALED
+    #: Whose delivery this is; `settle` writes on the same side.
+    tenant_id: UUID = PLATFORM
+    #: An earlier attempt's result is unknown: ask, do not send.
+    asking: bool = False
+    #: Bytes of a message's attachments, by reference. Never persisted.
+    attachments: Mapping[str, bytes] = field(default_factory=dict, repr=False)
 
 
 def prepare(
     db: Any,
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     *,
     registry: ConnectorRegistry,
     policy: ExecutionPolicy = DEFAULT_POLICY,
     now: datetime | None = None,
+    asking: bool = False,
 ) -> PreparedDispatch | None:
     """Validate first, THEN claim. Returns `None` only when the claim was lost.
 
@@ -195,24 +229,33 @@ def prepare(
     if not halted.admitted:
         raise DispatchNotAdmitted(halted)
 
+    tenant_id = scope_of(delivery)
     binding = (
-        db.get(CapabilityBinding, delivery.capability_binding_id)
+        db.get(bindings(tenant_id), delivery.capability_binding_id)
         if delivery.capability_binding_id
         else None
     )
+    # A login that sees every organisation must still not route through
+    # another's binding.
+    if binding is not None and scope_of(binding) != tenant_id:
+        binding = None
     if binding is None:
         raise DispatchUnavailable(
             f"delivery {delivery.id} names no capability binding; there is "
-            "nothing to route it to"
+            "nothing to route it to",
+            code="no_connection",
         )
     if binding.state != "enabled":
         raise DispatchUnavailable(
-            f"binding {binding.id} is {binding.state!r}, not enabled"
+            f"binding {binding.id} is {binding.state!r}, not enabled",
+            code="ability_off",
         )
 
-    installation = db.get(ConnectorInstallation, binding.installation_id)
+    installation = db.get(installations(tenant_id), binding.installation_id)
     if installation is None:
-        raise DispatchUnavailable(f"binding {binding.id} has no installation")
+        raise DispatchUnavailable(
+            f"binding {binding.id} has no installation", code="no_connection"
+        )
 
     # BEFORE the `enabled` check below, because a quarantined installation is
     # also not enabled and the operator is owed the specific answer: "the
@@ -226,7 +269,8 @@ def prepare(
     if installation.state != "enabled":
         raise DispatchUnavailable(
             f"installation {installation.name!r} is {installation.state!r}, "
-            "not enabled"
+            "not enabled",
+            code="connection_off",
         )
 
     # The plugin must still be installed and SPI-compatible — checked here
@@ -237,7 +281,8 @@ def prepare(
     except Exception as exc:
         raise DispatchUnavailable(
             f"connector {installation.connector_key!r} is not usable in this "
-            f"runtime: {exc}"
+            f"runtime: {exc}",
+            code="connector_missing",
         ) from exc
 
     # And it must still honour the manifest pin this installation was adopted
@@ -249,11 +294,23 @@ def prepare(
             f"installation {installation.name!r} is pinned to manifest "
             f"{installation.manifest_digest[:12]}, which connector "
             f"{installation.connector_key!r} v{plugin.manifest.version} no "
-            "longer honours. Adopt the current manifest before dispatching"
+            "longer honours. Adopt the current manifest before dispatching",
+            code="connector_changed",
         )
 
+    # Asked here too, not only in `invoke`: after the claim a missing ability
+    # would end as "may have arrived" for a message that never left.
+    try:
+        require_capability_mode(plugin, binding.capability_id, ConnectorMode.DELIVERY)
+    except Exception as exc:
+        raise DispatchUnavailable(
+            f"connector {installation.connector_key!r} does not send "
+            f"{binding.capability_id!r}: {exc}",
+            code="ability_missing",
+        ) from exc
+
     revision = (
-        db.get(ConnectorConfigRevision, installation.current_config_revision_id)
+        db.get(revisions(tenant_id), installation.current_config_revision_id)
         if installation.current_config_revision_id
         else None
     )
@@ -275,8 +332,22 @@ def prepare(
         ) from exc
     config[NETWORK_TARGETS_CONFIG_KEY] = network_targets_to_json(bound_targets)
 
+    # The one gate for tellings: whatever brought the row here (a first try, a
+    # retry, "send again"), nothing goes to an address nobody confirmed for it.
+    from dotmac_integration import record_telling
+
+    if (
+        not asking
+        and delivery.event_type == record_telling.EVENT
+        and not record_telling.may_leave(db, delivery)
+    ):
+        if claim_delivery(db, delivery, policy=policy, now=now):
+            record_telling.not_to_this_address(db, delivery)
+        return None
+
     # LAST: nothing below can refuse, so nothing can strand a claimed row.
-    if not claim_delivery(db, delivery, policy=policy, now=now):
+    claim = claim_question if asking else claim_delivery
+    if not claim(db, delivery, policy=policy, now=now):
         return None
 
     return PreparedDispatch(
@@ -292,7 +363,82 @@ def prepare(
         idempotency_key=delivery.idempotency_key,
         config_revision_id=revision.id if revision else None,
         attempt_number=delivery.attempt_count,
+        sealed=sealed_for(db, installation, revision),
+        tenant_id=tenant_id,
+        asking=asking,
     )
+
+
+def claim_question(
+    db: Any,
+    delivery: Delivery,
+    *,
+    policy: ExecutionPolicy = DEFAULT_POLICY,
+    now: datetime | None = None,
+) -> bool:
+    """Lease a delivery whose worker died, to ask what became of it. One winner."""
+    from sqlalchemy import update
+
+    moment = now or datetime.now(UTC)
+    held = deliveries(scope_of(delivery))
+    result = db.execute(
+        update(held)
+        .where(
+            held.id == delivery.id,
+            held.state == "reconciliation_required",
+            held.error_code == LEASE_EXPIRED_ERROR_CODE,
+        )
+        .values(
+            state="in_flight",
+            attempt_count=held.attempt_count + 1,
+            leased_until=moment + timedelta(seconds=policy.lease_seconds),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        return False
+    db.refresh(delivery)
+    return True
+
+
+def can_ask(db: Any, delivery: Delivery, *, registry: ConnectorRegistry) -> bool:
+    """Can this delivery's connector look up what became of a send?"""
+    tenant_id = scope_of(delivery)
+    binding = (
+        db.get(bindings(tenant_id), delivery.capability_binding_id)
+        if delivery.capability_binding_id
+        else None
+    )
+    if binding is None:
+        return False
+    installation = db.get(installations(tenant_id), binding.installation_id)
+    if installation is None:
+        return False
+    try:
+        plugin = registry.plugin(installation.connector_key)
+        handler = cast(DeliveryPlugin, plugin).handler_for(binding.capability_id)
+    except Exception:
+        return False
+    return isinstance(handler, OutcomeFinder)
+
+
+def _ask(handler: object, request: DispatchRequest) -> Outcome | None:
+    """A certain answer from the other side, or nothing."""
+    if not isinstance(handler, OutcomeFinder):
+        return None
+    try:
+        answer = handler.find_outcome(request)
+    except Exception:
+        return None
+    certain = (OutcomeStatus.SUCCEEDED, OutcomeStatus.RETRYABLE)
+    if isinstance(answer, Outcome) and answer.status in certain:
+        return answer
+    return None
+
+
+_UNKNOWN = Outcome(
+    status=OutcomeStatus.RECONCILIATION_REQUIRED, error_code="outcome_unknown"
+)
 
 
 def _connector_error_detail(exc: BaseException) -> str:
@@ -312,11 +458,16 @@ def _connector_error_detail(exc: BaseException) -> str:
     return name if name.isidentifier() else "Exception"
 
 
+def _timed_out(exc: BaseException) -> bool:
+    """A time-out by its type, or by its name in a client library."""
+    named = type(exc).__name__.endswith(("Timeout", "TimeoutError"))
+    return named or isinstance(exc, TimeoutError)
+
+
 def invoke(
     prepared: PreparedDispatch,
     *,
     registry: ConnectorRegistry,
-    resolve_secrets: SecretResolver,
 ) -> Outcome:
     """Call the connector. NO session, NO transaction, by signature.
 
@@ -332,6 +483,8 @@ def invoke(
     request a retry, because the connector is the only party that knows the
     effect did not happen.
     """
+    refuse_outside("a connector")
+    require_task(prepared.tenant_id)
     plugin = registry.plugin(prepared.connector_key)
     # BEFORE the lookup, not after. `handler_for` lives on `DeliveryPlugin`, so
     # a binding pointed at an ingress-only connector used to fail with an
@@ -345,21 +498,38 @@ def invoke(
     # already proven rather than something hoped for.
     handler = cast(DeliveryPlugin, plugin).handler_for(prepared.capability_id)
 
+    try:
+        secrets = prepared.sealed.open(prepared.secret_refs)
+    except (SecretNotStored, SecretValueError) as exc:  # names only
+        if prepared.asking:  # nothing is known about the earlier send
+            return _UNKNOWN
+        return Outcome(  # nothing was sent, so trying again is safe
+            status=OutcomeStatus.RETRYABLE,
+            error_code="secret_missing",
+            error_detail=str(exc),
+        )
     request = DispatchRequest(
         capability_id=prepared.capability_id,
         event_type=prepared.event_type,
         payload=prepared.payload,
         config=prepared.config,
         # Materialized for THIS call only. Nothing persists them.
-        secrets=dict(resolve_secrets(prepared.secret_refs)),
+        secrets=dict(secrets),
         idempotency_key=prepared.idempotency_key,
+        attachments=prepared.attachments,
     )
+    if prepared.asking:
+        return _ask(handler, request) or _UNKNOWN
+    started = time.perf_counter()
     try:
         outcome = handler(request)
     except Exception as exc:
-        return Outcome(
+        record_outbound_call(
+            prepared.connector_key, "raised", time.perf_counter() - started
+        )
+        return _ask(handler, request) or Outcome(
             status=OutcomeStatus.RECONCILIATION_REQUIRED,
-            error_code="connector_raised",
+            error_code="timed_out" if _timed_out(exc) else "connector_raised",
             # TYPE NAME ONLY, and `.isidentifier()` is what makes that
             # structural rather than a convention — a message cannot masquerade
             # as a type name. Identical to `ingress.ConnectorRaised`, which
@@ -374,14 +544,21 @@ def invoke(
             # it, in a column an operator reads and a support export copies.
             error_detail=_connector_error_detail(exc),
         )
+    record_outbound_call(
+        prepared.connector_key,
+        outcome.status.value if isinstance(outcome, Outcome) else "invalid",
+        time.perf_counter() - started,
+    )
     if not isinstance(outcome, Outcome):
-        return Outcome(
+        return _ask(handler, request) or Outcome(
             # Same reasoning: a handler that returned the wrong type may still
             # have performed the call before returning it.
             status=OutcomeStatus.RECONCILIATION_REQUIRED,
             error_code="connector_contract",
             error_detail=(f"handler returned {type(outcome).__name__}, not an Outcome"),
         )
+    if outcome.status is OutcomeStatus.RECONCILIATION_REQUIRED:
+        return _ask(handler, request) or outcome
     return outcome
 
 
@@ -435,14 +612,14 @@ def _require_valid_result(
 
 def settle(
     db: Any,
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     outcome: Outcome,
     *,
     prepared: PreparedDispatch,
     policy: ExecutionPolicy = DEFAULT_POLICY,
     now: datetime | None = None,
     registry: CapabilityRegistry | None = None,
-) -> DeliveryAttempt:
+) -> Delivery:
     """Record the outcome in ONE conditional UPDATE guarded by the claim.
 
     Read-then-write leaves a window: a takeover can happen between reading the
@@ -467,6 +644,10 @@ def settle(
     """
     from sqlalchemy import update
 
+    if scope_of(delivery) != prepared.tenant_id:
+        raise LostClaim(
+            f"delivery {delivery.id} is not of the side this claim was taken on"
+        )
     _require_valid_result(outcome, prepared=prepared, registry=registry)
     moment = now or datetime.now(UTC)
     next_state_value = next_state(
@@ -487,6 +668,14 @@ def settle(
             outcome.result if outcome.status is OutcomeStatus.SUCCEEDED else None
         ),
     }
+    if prepared.tenant_id != PLATFORM:
+        first = None
+        if next_state_value == "retryable":
+            first = first_failure(delivery, moment)
+            if too_long(first, moment, policy):
+                next_state_value = "dead_letter"
+                values.update(state="dead_letter", terminal_at=moment)
+        values["first_failed_at"] = first
     if next_state_value in ("delivered", "dead_letter", "reconciliation_required"):
         values["terminal_at"] = moment
     if next_state_value == "delivered":
@@ -505,15 +694,16 @@ def settle(
         # schedule would make a dispatcher pick it up forever.
         values["next_attempt_at"] = None
 
+    held = deliveries(prepared.tenant_id)
     result = db.execute(
-        update(DeliveryAttempt)
+        update(held)
         .where(
-            DeliveryAttempt.id == delivery.id,
-            DeliveryAttempt.state == "in_flight",
+            held.id == delivery.id,
+            held.state == "in_flight",
             # The attempt number this worker claimed. A takeover increments it.
-            DeliveryAttempt.attempt_count == prepared.attempt_number,
-            DeliveryAttempt.leased_until.is_not(None),
-            DeliveryAttempt.leased_until >= moment,
+            held.attempt_count == prepared.attempt_number,
+            held.leased_until.is_not(None),
+            held.leased_until >= moment,
         )
         .values(**values)
         .execution_options(synchronize_session=False)
@@ -533,6 +723,7 @@ def settle(
             apply_provider_cooldown(
                 db,
                 installation_id=prepared.installation_id,
+                tenant_id=prepared.tenant_id,
                 cooldown_seconds=cooldown,
                 now=moment,
                 policy=policy,

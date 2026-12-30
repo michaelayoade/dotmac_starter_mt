@@ -34,6 +34,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
+from dotmac_kernel.file_origin import from_a_file
 from dotmac_kernel.models import Base, TimestampMixin, uuid_pk
 
 # JSONB on Postgres, generic JSON elsewhere (SQLite unit tests) — same variant the
@@ -103,6 +104,10 @@ class OutboxEvent(Base, TimestampMixin):
     # a stale lease (leased_at older than the timeout) is reclaimable.
     leased_by: Mapped[str | None] = mapped_column(String(200))
     leased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    #: Queued by a load from a file: its delivery starts no automation either.
+    from_a_file: Mapped[bool] = mapped_column(
+        default=from_a_file, server_default=sa.false()
+    )
 
 
 class PlatformOutboxEvent(Base, TimestampMixin):

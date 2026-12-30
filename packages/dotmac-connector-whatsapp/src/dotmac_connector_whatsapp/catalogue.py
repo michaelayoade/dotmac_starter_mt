@@ -105,6 +105,7 @@ __all__ = [
     "MAX_CATALOGUE_PAGES",
     "MAX_TEMPLATE_CACHE_TTL_SECONDS",
     "TEMPLATE_EVENT_TYPE",
+    "TEMPLATE_LIST_CAPABILITY_ID",
     "TEMPLATE_READ_CAPABILITY_ID",
     "TEMPLATE_VARIABLE_RE",
     "CatalogueReadError",
@@ -126,6 +127,7 @@ __all__ = [
 
 #: Sub's production capability id, unchanged — the product owns the contract
 #: name and the connector only claims to implement it.
+TEMPLATE_LIST_CAPABILITY_ID: Final = "messaging.templates.list.v1"
 TEMPLATE_READ_CAPABILITY_ID: Final = "messaging.templates.read.v1"
 TEMPLATE_EVENT_TYPE: Final = "whatsapp.message_template.v1"
 

@@ -1,0 +1,36 @@
+"""Public surface of the GenieACS connector plugin."""
+
+from dotmac_connector_genieacs.plugin import (
+    AUTOMATION_CHANGE_CAPABILITY,
+    AUTOMATION_READ_CAPABILITY,
+    CONNECTOR_KEY,
+    DEVICE_CHANGE_CAPABILITY,
+    FACTORY_RESET_CAPABILITY,
+    FAULT_CAPABILITY,
+    FIND_CAPABILITY,
+    FIRMWARE_CAPABILITY,
+    MANIFEST,
+    PARAMETER_CAPABILITY,
+    PLUGIN,
+    TASK_CAPABILITY,
+    GenieAcsPlugin,
+)
+
+__version__ = "0.1.0a1"
+
+__all__ = [
+    "AUTOMATION_CHANGE_CAPABILITY",
+    "AUTOMATION_READ_CAPABILITY",
+    "CONNECTOR_KEY",
+    "DEVICE_CHANGE_CAPABILITY",
+    "FACTORY_RESET_CAPABILITY",
+    "FIRMWARE_CAPABILITY",
+    "FAULT_CAPABILITY",
+    "FIND_CAPABILITY",
+    "MANIFEST",
+    "PARAMETER_CAPABILITY",
+    "PLUGIN",
+    "TASK_CAPABILITY",
+    "GenieAcsPlugin",
+    "__version__",
+]

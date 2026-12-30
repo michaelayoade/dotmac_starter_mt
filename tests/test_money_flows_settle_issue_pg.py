@@ -22,13 +22,17 @@ from dotmac_billing import (
     get_account_statement,
     get_document_exposure,
     get_withholding_discharge_record,
-    reverse_withholding_discharge,
 )
 from dotmac_billing import models as billing_models
 from dotmac_billing.commands import DeallocationCommand, ReverseWithholdingDischarge
 from dotmac_billing.errors import BillingRuleViolation
-from dotmac_billing.service import deallocate_settlement, rebuild_receivable_position
+from dotmac_billing.service import (
+    deallocate_settlement,
+    rebuild_receivable_position,
+    reverse_withholding_discharge,
+)
 from dotmac_kernel.money import Currency
+from dotmac_kernel.testing.stand_ins import stand_in
 from dotmac_money_flows import (
     DepositApplication,
     InvoiceIssuedV1,
@@ -233,16 +237,17 @@ def test_a_raised_failure_leaves_nothing_posted_and_a_rerun_completes(
     scope, account_id, (older, new) = _world(
         scratch, balance="400.00", invoices=(("120.00", 0), ("120.00", 5))
     )
-    real = flows.apply_available_credit
+    real = flows.run_billing
     calls = []
 
-    def flaky(db, *, scope, command):
-        calls.append(command.document_id)
-        if len(calls) == 2:
-            raise BillingRuleViolation("account_held", "held")
-        return real(db, scope=scope, command=command)
+    def flaky(db, scope, command, value, **more):
+        if command == "billing.payment.spread":
+            calls.append(value.document_id)
+            if len(calls) == 2:
+                raise BillingRuleViolation("account_held", "held")
+        return real(db, scope, command, value, **more)
 
-    monkeypatch.setattr(flows, "apply_available_credit", flaky)
+    monkeypatch.setattr(flows, "run_billing", flaky)
     with pytest.raises(BillingRuleViolation):
         _issue(scratch, scope, new)  # the first draw is rolled back with the second
     with session(scratch, scope) as db:
@@ -251,7 +256,7 @@ def test_a_raised_failure_leaves_nothing_posted_and_a_rerun_completes(
         assert _outstanding(db, scope, new) == 144
         assert _count(db, SettleInstance) == 1  # no attention row written
         assert list_settle_attention(db, scope=scope) == ()
-    monkeypatch.setattr(flows, "apply_available_credit", real)
+    monkeypatch.setattr(flows, "run_billing", real)
     outcome = _issue(scratch, scope, new)
     assert set(outcome.applied_document_ids) == {older, new}
     with session(scratch, scope) as db:
@@ -576,7 +581,11 @@ def test_race_the_issue_pass_locks_first_the_deposit_waits_and_lands_after(
             _wait(release, "release")
         return result
 
-    monkeypatch.setattr(flows, "get_funding_availability", hold_after_lock)
+    monkeypatch.setattr(
+        flows,
+        "get_funding_availability",
+        stand_in(flows.get_funding_availability, hold_after_lock),
+    )
     results, errors = {}, []
 
     def issue():
@@ -618,16 +627,18 @@ def test_race_the_deposit_locks_first_and_pays_the_invoice_the_issue_pass_sees_r
     scope, account_id, (doc,) = _world(scratch)  # no balance yet
     payment, ports = _deposit_payment(scratch, scope, account_id, "144.00")
     locked, release = Event(), Event()
-    real = flows.accept_settlement
+    real = flows.run_billing
 
-    def hold_after_lock(*args, **kwargs):
-        result = real(*args, **kwargs)
-        if current_thread().name == "deposit":
+    def hold_after_lock(db, scope, command, value, **more):
+        result = real(db, scope, command, value, **more)
+        if command == "billing.payment.receive" and current_thread().name == "deposit":
             locked.set()
             _wait(release, "release")
         return result
 
-    monkeypatch.setattr(flows, "accept_settlement", hold_after_lock)
+    monkeypatch.setattr(
+        flows, "run_billing", stand_in(flows.run_billing, hold_after_lock)
+    )
     results, errors = {}, []
 
     def dep():
@@ -719,7 +730,9 @@ def test_a_cash_free_deduction_then_the_entry_point_pays_the_fitting_invoice(scr
     """Cash first leaves a short invoice; a direct Billing discharge; then the pass."""
     from dataclasses import replace
 
-    from dotmac_billing import accept_withholding_discharge
+    from dotmac_billing.service import (
+        accept_withholding_discharge,
+    )
 
     scope, account_id, (doc,) = _world(scratch, balance="90.00")
     # Seeded invoice totals 144 here; freeze 54 of withholding so 90 cash + 54 fit.
@@ -807,7 +820,9 @@ def test_a_reversal_row_is_refused_as_the_accepted_trigger(scratch):
     """The undo of a discharge is not a trigger: the pass refuses it before the lock."""
     from dataclasses import replace
 
-    from dotmac_billing import accept_withholding_discharge
+    from dotmac_billing.service import (
+        accept_withholding_discharge,
+    )
 
     scope, account_id, (doc,) = _world(scratch, balance="90.00")
     with session(scratch, scope) as db:

@@ -1,0 +1,104 @@
+{# filter_form(view, direction_labels=none): view is a dotmac_ui.filters.FilterFormView.
+   A plain GET form (works without script) with an explicit Apply button, a chip per active filter
+   that removes only that filter, and a Clear link. An optional {% call %} body adds custom controls
+   inside the same form. With view.htmx the same page response is swapped into the target. #}
+{% from "dotmac_ui/components/entity_link.html" import entity_link %}
+{% macro _target_attrs(view) %} hx-target="{{ view.htmx.target }}"{% if view.htmx.select %} hx-select="{{ view.htmx.select }}" hx-select-oob="#filter-bar-{{ view.key }}"{% endif %}{% if view.htmx.outer or view.htmx.target == view.htmx.select %} hx-swap="outerHTML"{% endif %} hx-push-url="{{ 'true' if view.htmx.push_url else 'false' }}"{% if view.htmx.indicator %} hx-indicator="{{ view.htmx.indicator }}"{% endif %}{% endmacro %}
+{% macro _live_link(view, url) -%}
+{% if view.htmx and (view.htmx.live_links or (view.htmx.submit_on_change and view.form_id)) %} hx-get="{{ url }}"{{ _target_attrs(view) }}{% if view.htmx.submit_on_change and view.form_id %} hx-sync="#{{ view.form_id }}:replace"{% endif %}{% endif %}
+{%- endmacro %}
+{% macro _state_select(view, name, value, direction_labels) -%}
+{%- if name == "dir" and direction_labels %}
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">Sort</span>
+<select name="dir" class="dmui-filter-form__control">
+{%- for direction in ("asc", "desc") %}<option value="{{ direction }}"{% if direction == value %} selected{% endif %}>{{ direction_labels[direction] }}</option>{% endfor %}
+</select></label>
+{%- elif name == "per_page" and view.page_sizes %}
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">Rows</span>
+<select name="per_page" class="dmui-filter-form__control"{% if view.page_size_input_id %} id="{{ view.page_size_input_id }}"{% endif %}>
+{%- for size in view.page_sizes %}<option value="{{ size }}"{% if size|string == value %} selected{% endif %}>{{ size }}</option>{% endfor %}
+</select></label>
+{%- endif %}
+{%- endmacro %}
+{% macro _draw_field(view, f) -%}
+{%- if f.kind == "select" %}
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">{{ f.label }}</span>
+{%- if f.search_url %}
+{#- Outside the form's submission (`form` names none) and its htmx settings. #}
+<input type="search" name="q" form="{{ f.input_id }}-find" class="dmui-filter-form__control" placeholder="Search" aria-label="Search {{ f.label }}" autocomplete="off" hx-get="{{ f.search_url }}" hx-trigger="input changed delay:300ms, search" hx-target="#{{ f.input_id }}" hx-swap="innerHTML" hx-select="unset" hx-select-oob="unset" hx-push-url="false" hx-sync="this:replace">
+{%- endif %}
+<select name="{{ f.key }}" class="dmui-filter-form__control" id="{{ f.input_id }}"{% if f.required %} required{% endif %}>
+{%- if f.allow_blank %}<option value="">{{ f.empty_label }}</option>{% endif %}
+{%- for opt in f.options %}<option value="{{ opt.value }}"{% if opt.parent_value is not none %} data-parent-value="{{ opt.parent_value }}"{% endif %}{% if opt.value == f.value %} selected{% endif %}>{{ opt.label }}</option>{% endfor %}
+</select></label>
+{%- elif f.kind == "date_range" %}
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">{{ f.from_label }}</span>
+<input type="date" name="{{ f.key }}"{% if view.date_preset %} data-preset-bound{% endif %}{% if f.minimum is not none %} min="{{ f.minimum }}"{% endif %}{% if f.maximum is not none %} max="{{ f.maximum }}"{% endif %} value="{{ f.value }}" class="dmui-filter-form__control" id="{{ f.input_id }}"{% if f.required %} required{% endif %}></label>
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">{{ f.to_label }}</span>
+<input type="date" name="{{ f.end_key }}"{% if view.date_preset %} data-preset-bound{% endif %}{% if f.minimum is not none %} min="{{ f.minimum }}"{% endif %}{% if f.maximum is not none %} max="{{ f.maximum }}"{% endif %} value="{{ f.end_value }}" class="dmui-filter-form__control" id="{{ f.end_id }}"{% if f.required %} required{% endif %}></label>
+{%- elif f.kind == "checkbox" %}
+<label class="dmui-filter-form__check"><input type="checkbox" name="{{ f.key }}" value="{{ f.checked_value }}"{% if f.checked %} checked{% endif %} class="dmui-filter-form__box" id="{{ f.input_id }}"{% if f.required %} required{% endif %}><span>{{ f.label }}</span></label>
+{%- else %}
+{%- set input_type = {"search": "search", "date": "date", "number": "number", "month": "month"}.get(f.kind, "text") %}
+<label class="dmui-filter-form__field{% if f.kind == 'search' %} dmui-filter-form__field--query{% endif %}"><span class="dmui-filter-form__label">{{ f.label }}</span>
+<input type="{{ input_type }}" name="{{ f.key }}" value="{{ f.value }}" class="dmui-filter-form__control" id="{{ f.input_id }}"{% if f.required %} required{% endif %}{% if f.step %} step="{{ f.step }}"{% endif %}{% if f.max_length %} maxlength="{{ f.max_length }}"{% endif %}{% if f.kind == 'search' %} data-filter-query{% endif %}{% if f.placeholder %} placeholder="{{ f.placeholder }}"{% endif %}{% if f.datalist_id %} list="{{ f.datalist_id }}" autocomplete="off"{% endif %}{% if f.minimum is not none %} min="{{ f.minimum }}"{% endif %}{% if f.maximum is not none %} max="{{ f.maximum }}"{% endif %}>
+{%- if f.datalist_id %}<datalist id="{{ f.datalist_id }}">{% for opt in f.options %}<option value="{{ opt.value }}">{{ opt.label }}</option>{% endfor %}</datalist>{% endif %}</label>
+{%- endif %}
+{%- endmacro %}
+{% macro filter_chips(view) -%}
+{%- if view.chips %}
+<nav class="dmui-filter-form__chips" aria-label="Active filters" data-filter-chips>
+{%- for chip in view.chips %}
+{%- if chip.link %}
+<span class="dmui-filter-form__chip" data-filter-chip="{{ chip.key }}"><span>{{ chip.label }}:</span> {{ entity_link(chip.link) }}<a href="{{ chip.remove_url }}"{{ _live_link(view, chip.remove_url) }} aria-label="Remove {{ chip.label }}: {{ chip.value_label }}" class="dmui-filter-form__chip-remove"><span aria-hidden="true">&times;</span></a></span>
+{%- else %}
+<a href="{{ chip.remove_url }}"{{ _live_link(view, chip.remove_url) }} data-filter-chip="{{ chip.key }}" aria-label="Remove {{ chip.label }}: {{ chip.value_label }}" class="dmui-filter-form__chip"><span>{{ chip.label }}: {{ chip.value_label }}</span><span aria-hidden="true">&times;</span></a>
+{%- endif %}
+{%- endfor %}
+</nav>
+{%- endif %}
+{%- endmacro %}
+{% macro filter_form(view, direction_labels=none) -%}
+{%- set grouped = view.grouped -%}
+{%- set extra_fields = caller if caller is defined else none -%}
+<div class="dmui-filter-form" data-filter-bar="{{ view.key }}"{% if view.htmx %} id="filter-bar-{{ view.key }}"{% endif %}>
+<form method="get" action="{{ view.action }}" class="dmui-filter-form__form"
+{%- if view.table_filter_key %} data-table-filters="{{ view.table_filter_key }}"{% endif %}
+{%- if view.date_preset %} data-date-preset="{{ view.date_preset }}"{% endif %}
+{%- if view.role %} role="{{ view.role }}"{% endif %}
+{%- if view.aria_label %} aria-label="{{ view.aria_label }}"{% endif %}
+{%- if view.form_id %} id="{{ view.form_id }}"{% endif %} data-workspace-filters
+{%- if view.htmx %} hx-get="{{ view.htmx.get_url or view.action }}"{{ _target_attrs(view) }}{% if view.htmx.submit_on_change or view.htmx.sync %} hx-sync="this:replace"{% endif %}{% if view.htmx.submit_on_change %} data-submit-on-change data-submit-on-typeahead{% endif %}
+{%- elif view.submit_on_change %} data-submit-on-change{% endif %}>
+{%- for name, value in view.state %}
+{%- if (name == "dir" and direction_labels) or (name == "per_page" and view.page_sizes) %}
+{%- if not grouped %}{{ _state_select(view, name, value, direction_labels) }}{% endif %}
+{%- else %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}
+{%- endfor %}
+{%- for item in view.preserved if item.render_input %}<input type="hidden" name="{{ item.name }}" value="{{ item.value }}">{% endfor %}
+{%- for f in view.fields if f.primary or not grouped %}
+{{ _draw_field(view, f) }}
+{%- endfor %}
+{%- if extra_fields is not none and not grouped %}{{ extra_fields() }}{% endif %}
+<div class="dmui-filter-form__actions">
+<button type="submit" data-filter-apply class="dmui-button dmui-button--primary">{{ view.apply_label }}</button>
+{%- if view.has_active %}
+<a href="{{ view.clear_url }}" data-filter-reset{{ _live_link(view, view.clear_url) }} class="dmui-button">{{ view.clear_label }}</a>
+{%- endif %}
+</div>
+{%- if grouped %}
+<details class="dmui-filter-form__more" data-filter-more>
+<summary class="dmui-filter-form__summary">More{% if view.more_active %} ({{ view.more_active }}){% endif %}</summary>
+<div class="dmui-filter-form__row">
+{%- for name, value in view.state if (name == "dir" and direction_labels) or (name == "per_page" and view.page_sizes) %}{{ _state_select(view, name, value, direction_labels) }}{% endfor %}
+{%- for f in view.fields if not f.primary %}
+{{ _draw_field(view, f) }}
+{%- endfor %}
+{%- if extra_fields is not none %}{{ extra_fields() }}{% endif %}
+</div>
+</details>
+{%- endif %}
+</form>
+{{ filter_chips(view) }}
+</div>
+{%- endmacro %}

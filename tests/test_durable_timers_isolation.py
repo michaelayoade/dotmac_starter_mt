@@ -61,6 +61,9 @@ from sqlalchemy import create_engine, event, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from tests.servers import superuser_url as _superuser_url
+from tests.servers import url_for as _url_for
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KERNEL_VERSIONS = (
     REPO_ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
@@ -92,27 +95,12 @@ def _declared_timer_output() -> None:
     )
 
 
-def _superuser_url() -> str:
-    url = os.getenv("TEST_MIGRATION_DATABASE_URL") or os.getenv("TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("TEST_DATABASE_URL not set — these proofs need PostgreSQL")
-    return url
-
-
-def _url_for(base_url: str, dbname: str, *, user: str | None = None) -> str:
-    scheme_userhost, _, _ = base_url.rpartition("/")
-    if user is not None:
-        scheme, _, userhost = scheme_userhost.partition("://")
-        host = userhost.rpartition("@")[2]
-        scheme_userhost = f"{scheme}://{user}@{host}"
-    return f"{scheme_userhost}/{dbname}"
-
-
 @pytest.fixture
 def scratch() -> Iterator[dict[str, str]]:
     superuser = _superuser_url()
     name = f"timers_{uuid.uuid4().hex[:12]}"
-    server = create_engine(superuser, isolation_level="AUTOCOMMIT")
+    # A test may restart the server: teardown must not use a dead connection.
+    server = create_engine(superuser, isolation_level="AUTOCOMMIT", pool_pre_ping=True)
     with server.connect() as connection:
         connection.execute(text(f'CREATE DATABASE "{name}"'))
 
@@ -736,14 +724,14 @@ def test_proof_5_cancel_and_accept_have_distinct_race_outcomes(scratch) -> None:
         assert missing.outcome is CancelOutcome.NOTHING_SCHEDULED
 
 
-def test_proof_5_sensitivity_without_row_lock_breaks_typed_race_outcomes(
+def test_proof_5_sensitivity_without_locks_breaks_typed_race_outcomes(
     scratch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tenant_id = _make_tenant(scratch["admin"])
     scope = TenantScope(tenant_id)
     identity = _identity(53)
     scheduled = _schedule_tenant(scratch["tenant"], tenant_id, identity)
-    rendezvous = threading.Barrier(2)
+    rendezvous = threading.Barrier(2, timeout=30)
     unlocked_latest = timer_service._latest
 
     def plain_latest(db, candidate_scope, candidate, *, for_update):
@@ -751,6 +739,7 @@ def test_proof_5_sensitivity_without_row_lock_breaks_typed_race_outcomes(
         rendezvous.wait()
         return row
 
+    monkeypatch.setattr(timer_service, "_lock_identity", lambda *_: None)
     monkeypatch.setattr(timer_service, "_latest", plain_latest)
 
     def run_accept():
@@ -786,6 +775,62 @@ def test_proof_5_sensitivity_without_row_lock_breaks_typed_race_outcomes(
     failures = [outcome for outcome in outcomes if isinstance(outcome, TimerError)]
     assert len(failures) == 1
     assert failures[0].code == "durable_timers.transition_conflict"
+
+
+@pytest.mark.parametrize("change", ["accept", "cancel"])
+@pytest.mark.parametrize(
+    ("lock", "waits_in"),
+    [("stream", "pg_advisory_xact_lock"), ("row", "lock_timer_identity")],
+)
+def test_proof_5_each_lock_alone_makes_accept_and_cancel_wait(
+    scratch, monkeypatch: pytest.MonkeyPatch, lock: str, waits_in: str, change: str
+) -> None:
+    """With the other lock switched off, so that neither hides that one is gone."""
+    tenant_id = _make_tenant(scratch["admin"])
+    scope = TenantScope(tenant_id)
+    identity = _identity(54)
+    scheduled = _schedule_tenant(scratch["tenant"], tenant_id, identity)
+    latest = timer_service._latest
+
+    def changed(db) -> object:
+        if change == "accept":
+            trigger = TimerTrigger.for_scheduled(scheduled)
+            return timer_service.accept_trigger(
+                db, scope=scope, trigger=trigger, accepted_at=NOW
+            ).outcome
+        return timer_service.cancel_timer(
+            db,
+            scope=scope,
+            identity=identity,
+            observed_generation=scheduled.generation,
+            recorded_at=NOW,
+        ).outcome
+
+    with _tenant_session(scratch["tenant"], tenant_id) as holder:
+        if lock == "stream":
+            timer_service.hold_timer(holder, scope=scope, identity=identity)
+            monkeypatch.setattr(
+                timer_service,
+                "_latest",
+                lambda *args, for_update: latest(*args, for_update=False),
+            )
+        else:
+            assert latest(holder, scope, identity, for_update=True) is not None
+            monkeypatch.setattr(timer_service, "_lock_identity", lambda *_: None)
+        with _tenant_session(scratch["tenant"], tenant_id) as contender:
+            contender.execute(text("SET LOCAL lock_timeout = '250ms'"))
+            with pytest.raises(DBAPIError) as captured:
+                changed(contender)
+            assert getattr(captured.value.orig, "sqlstate", None) == "55P03"
+            # Not some later write that happens to wait too.
+            assert waits_in in str(captured.value.statement)
+            contender.rollback()
+        holder.rollback()
+    with _tenant_session(scratch["tenant"], tenant_id) as contender:
+        expected = (
+            AcceptanceOutcome.CURRENT if change == "accept" else CancelOutcome.CANCELED
+        )
+        assert changed(contender) is expected
 
 
 def test_proof_5_stale_cancel_cannot_cancel_the_current_generation(scratch) -> None:

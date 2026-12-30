@@ -286,6 +286,8 @@ def database_urls():
 
 def migrate(admin, receipt: dict) -> None:
     import sqlalchemy as sa
+    from dotmac_kernel.database_errors import install_database_error_cleaning
+    from dotmac_kernel.locked_reads import install_fresh_locked_reads
     from dotmac_kernel.migrations import versions_dir
     from dotmac_kernel.migrations.gate import run_gate
     from dotmac_kernel.migrations.verify import require_prerequisites
@@ -302,7 +304,7 @@ def migrate(admin, receipt: dict) -> None:
     from alembic.script import ScriptDirectory
 
     bindings = tuple(
-        PrerequisiteBinding(name, "0037_definer_search_path_pg_temp", "kernel")
+        PrerequisiteBinding(name, "0057_page_drafts", "kernel")
         for name in module.requires
     )
     install_module_plane_selections(())
@@ -310,6 +312,8 @@ def migrate(admin, receipt: dict) -> None:
     locations = (versions_dir(), learning_versions())
     report = run_gate((module,), locations, bindings=bindings, module_planes=())
     require(report.ok, "Installed public migration gate refused")
+    install_database_error_cleaning()
+    install_fresh_locked_reads()
     engine = sa.create_engine(admin, hide_parameters=True)
     observations = []
     try:
@@ -328,8 +332,8 @@ def migrate(admin, receipt: dict) -> None:
             require(
                 set(scripts.get_heads())
                 == {
-                    "0037_definer_search_path_pg_temp",
-                    "lr_0012_completion_capability",
+                    "0057_page_drafts",
+                    "lr_0015_attendance_completes",
                 },
                 "Installed pair graph head differs",
             )
@@ -367,8 +371,8 @@ def migrate(admin, receipt: dict) -> None:
                     "Pair database must be empty",
                 )
                 cfg.attributes["connection"] = connection
-                command.upgrade(cfg, "0037_definer_search_path_pg_temp")
-                command.upgrade(cfg, "lr_0012_completion_capability")
+                command.upgrade(cfg, "0057_page_drafts")
+                command.upgrade(cfg, "lr_0015_attendance_completes")
                 require_prerequisites(connection, module.requires)
                 require(
                     set(
@@ -376,13 +380,13 @@ def migrate(admin, receipt: dict) -> None:
                             sa.text("SELECT version_num FROM public.alembic_version")
                         )
                     )
-                    == {"lr_0012_completion_capability"},
+                    == {"lr_0015_attendance_completes"},
                     "Live installed head differs",
                 )
                 require(
                     connection.scalar(
                         sa.text(
-                            "SELECT count(*)=28 AND bool_and(c.relrowsecurity) "
+                            "SELECT count(*)=30 AND bool_and(c.relrowsecurity) "
                             "FROM pg_class c "
                             "JOIN pg_namespace n ON n.oid=c.relnamespace "
                             "WHERE n.nspname='mod_learning' AND c.relkind='r'"
@@ -409,12 +413,14 @@ def vertical(admin_url, user_url, receipt: dict) -> None:
     import sqlalchemy as sa
     from dotmac_kernel.audit import AuditEvent
     from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
+    from dotmac_kernel.database_errors import install_database_error_cleaning
     from dotmac_kernel.identity_storage import (
         NewPersonValues,
         NewTenantValues,
         create_person,
         create_tenant,
     )
+    from dotmac_kernel.locked_reads import install_fresh_locked_reads
     from dotmac_learning import (
         ActivityWrite,
         AdmissionEnrollmentInitialState,
@@ -468,6 +474,8 @@ def vertical(admin_url, user_url, receipt: dict) -> None:
     from sqlalchemy.orm import Session
 
     install_audit_actions(AuditActionRegistry.from_manifests((module,)))
+    install_database_error_cleaning()
+    install_fresh_locked_reads()
     admin = sa.create_engine(admin_url, hide_parameters=True)
     user = sa.create_engine(user_url, hide_parameters=True)
     # Composition grant: lr_0011/lr_0012 EXECUTE is owner-only at

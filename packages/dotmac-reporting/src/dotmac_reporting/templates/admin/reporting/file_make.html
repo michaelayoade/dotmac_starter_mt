@@ -1,0 +1,40 @@
+{# Make one file. Context: words, error, warnings, view, by, changes, must_confirm, sources, dated,
+   shown (lines, totals, token; none before "show"), values, make_url, seen_url, back_url. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, select_field %}
+
+{% block admin_content %}
+{% call page_frame(view.name, back_href=back_url, back_label=words.back) %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+<p>{{ words.layout_data }}: {{ for_label }}</p>
+<p>{{ words.version }} {{ view.version }} · {{ words.changed_by }} {{ by }} · {{ view.published_at | local_datetime }}</p>
+{% call record_panel(words.changes) %}<ul>{% for change in changes %}<li>{{ change }}</li>{% endfor %}</ul>{% endcall %}
+{% if must_confirm %}
+<form method="post" action="{{ seen_url }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="code" value="{{ view.code }}">
+<input type="hidden" name="version" value="{{ view.version }}">
+<button type="submit" class="dmui-button">{{ words.seen }}</button>
+</form>
+{% else %}
+{% if warnings %}{% call record_panel(words.warnings) %}<ul>{% for warning in warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+<form method="post" action="{{ make_url }}">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="code" value="{{ view.code }}">
+<input type="hidden" name="version" value="{{ view.version }}">
+{% if copy %}<input type="hidden" name="copy" value="{{ copy }}">{% endif %}
+{{ select_field("data", words.data, sources, value=values.get("data", "")) }}
+{% if dated %}{{ text_field("from", words["from"], value=values.get("from", ""), kind="date") }}{{ text_field("to", words.to, value=values.get("to", ""), kind="date") }}{% endif %}
+{% if shown %}
+<p>{{ words.line_count }}: {{ shown.lines }}{% for label, total in shown.totals %} · {{ words.total }} {{ label }}: {{ total }}{% endfor %}</p>
+<input type="hidden" name="shown" value="{{ shown.token }}">
+{% if warnings %}<input type="hidden" name="accept_warnings" value="true">{% endif %}
+<button type="submit" class="dmui-button">{{ words.make_anyway if warnings else words.make_file }}</button>
+{% endif %}
+<button type="submit" class="dmui-button" name="shown" value="">{{ words.show }}</button>
+</form>
+{% endif %}
+{% endcall %}
+{% endblock %}

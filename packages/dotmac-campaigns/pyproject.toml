@@ -8,6 +8,7 @@ packages = [{ include = "dotmac_campaigns", from = "src" }]
 include = [
   { path = "src/dotmac_campaigns/py.typed", format = ["sdist", "wheel"] },
   { path = "src/dotmac_campaigns/migrations/**/*", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_campaigns/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
@@ -16,7 +17,22 @@ python = ">=3.11,<3.14"
 # consent, idempotency and delivery services safe to use with an adopter-owned
 # Session without constructing the eager kernel database runtime.
 dotmac-kernel = ">=0.1.0a73"
+dotmac-durable-timers = ">=0.1.0a1"
+dotmac-template-studio = ">=0.2.0a5"
+dotmac-party = ">=0.1.0a2"
+# Only the link ``campaigns_approvals`` needs it.
+dotmac-approvals = { version = ">=0.1.0a11", optional = true }
+# Only the link ``campaigns_forms`` needs it.
+dotmac-forms = { version = ">=0.2.0a1", optional = true }
+# Only the link ``campaigns_customers`` needs it.
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
+dotmac-ui = ">=0.1.0a7"
 sqlalchemy = "^2.0"
+
+[tool.poetry.extras]
+campaigns_approvals = ["dotmac-approvals"]
+campaigns_forms = ["dotmac-forms"]
+campaigns_customers = ["dotmac-customers"]
 
 [build-system]
 requires = ["poetry-core"]

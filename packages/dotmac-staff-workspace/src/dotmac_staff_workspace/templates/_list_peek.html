@@ -1,0 +1,11 @@
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts %}
+{% from "dotmac_ui/components/actions.html" import action_bar %}
+{% if peek %}
+<aside class="dmui-list-peek" aria-label="{{ words.preview }}" data-list-peek="{{ peek.id }}">
+{% call record_panel(peek.title, title_href=peek.href or none) %}
+{{ record_facts(peek.facts) }}
+{% if peek.actions %}{{ action_bar(peek.actions, words, csrf_token, peek.title, words.target | replace("{count}", "1") | replace("{noun}", words.noun), (peek.id,), "peek") }}{% endif %}
+<a class="dmui-button" href="{{ peek.close_url }}">{{ words.preview_close }}</a>
+{% endcall %}
+</aside>
+{% endif %}

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from dotmac_kernel import audit_record
+from dotmac_kernel.audit import AuditEvent
+from dotmac_kernel.audit_record import StatusByAction, set_audit_actor
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.messaging.models import OutboxEvent
@@ -41,8 +45,10 @@ from dotmac_publishing.models import (
     PublicationAttempt,
     PublicationDelivery,
     PublicationObservation,
+    PublicationRelease,
     metadata_table,
 )
+from dotmac_publishing.service import cancel_unsent
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 
@@ -114,6 +120,7 @@ def db() -> Iterator[Session]:
     Tenant.__table__.create(engine)
     IdempotencyRecord.__table__.create(engine)
     OutboxEvent.__table__.create(engine)
+    AuditEvent.__table__.create(engine)
     for table_name in TENANT_TABLES:
         metadata_table(table_name).create(engine)
     with Session(engine) as session:
@@ -124,8 +131,18 @@ def db() -> Iterator[Session]:
             ]
         )
         session.flush()
+        # a release is recorded, so somebody is changing it
+        set_audit_actor(
+            session, actor_type="user", actor_id=str(uuid.uuid4()), tenant_id=TENANT_A
+        )
         yield session
     engine.dispose()
+
+
+def _pressed() -> AbstractContextManager[None]:
+    """As inside the command of a press (cancel, try again): the kernel opens
+    the status there."""
+    return audit_record._steps_by_action({PublicationRelease.__table__}, ())
 
 
 def _snapshot(body: str = "Immutable launch body") -> PublicationSnapshotV1:
@@ -418,13 +435,14 @@ def test_failed_target_retries_with_monotonic_attempt_and_can_reconcile(
     )
     assert first_result.publication_state == PublicationState.FAILED
 
-    second = retry_delivery(
-        db,
-        scope=TenantScope(TENANT_A),
-        publication_delivery_id=first.publication_delivery_id,
-        request_key="retry:launch-01:one",
-        recorded_at=NOW + timedelta(hours=2),
-    )
+    with _pressed():
+        second = retry_delivery(
+            db,
+            scope=TenantScope(TENANT_A),
+            publication_delivery_id=first.publication_delivery_id,
+            request_key="retry:launch-01:one",
+            recorded_at=NOW + timedelta(hours=2),
+        )
     assert second.attempt_number == 2
     assert second.state == DeliveryState.INTENT_PUBLISHED
     final = _observe(
@@ -443,18 +461,104 @@ def test_cancel_before_dispatch_retains_release_and_cancels_targets(
 ) -> None:
     timers = FakeTimers()
     release = _request(db, timers)
-    cancelled = cancel_publication(
-        db,
-        scope=TenantScope(TENANT_A),
-        publication_release_id=release.id,
-        timers=timers,
-        recorded_at=NOW + timedelta(minutes=1),
-    )
+    with _pressed():
+        cancelled = cancel_publication(
+            db,
+            scope=TenantScope(TENANT_A),
+            publication_release_id=release.id,
+            timers=timers,
+            recorded_at=NOW + timedelta(minutes=1),
+        )
     assert cancelled.state == PublicationState.CANCELLED
     assert {delivery.state for delivery in cancelled.deliveries} == {
         DeliveryState.CANCELLED
     }
     assert (TENANT_A, release.id) not in timers.current
+
+
+def test_a_release_is_not_cancelled_beside_its_press(db: Session) -> None:
+    timers = FakeTimers()
+    release = _request(db, timers)
+    with pytest.raises(StatusByAction):
+        cancel_publication(
+            db,
+            scope=TenantScope(TENANT_A),
+            publication_release_id=release.id,
+            timers=timers,
+            recorded_at=NOW + timedelta(minutes=1),
+        )
+
+
+def test_what_was_handed_over_is_cancelled_by_the_step_and_only_in_a_press(
+    db: Session,
+) -> None:
+    timers = FakeTimers()
+    release = _request(db, timers)
+    _dispatch(db, timers, release.id)
+    with pytest.raises(StatusByAction):
+        cancel_unsent(
+            db, scope=TenantScope(TENANT_A), publication_release_id=release.id
+        )
+    assert {d.state for d in release.deliveries} == {DeliveryState.INTENT_PUBLISHED}
+    with _pressed():
+        cancelled = cancel_unsent(
+            db, scope=TenantScope(TENANT_A), publication_release_id=release.id
+        )
+    assert cancelled.state == PublicationState.CANCELLED
+    assert {a.state for a in _attempts(db, release.id)} == {DeliveryState.CANCELLED}
+
+
+def test_what_failed_is_not_tried_again_beside_its_press(db: Session) -> None:
+    timers = FakeTimers()
+    release = _request(db, timers, command=_command(targets=("binding:one",)))
+    _dispatch(db, timers, release.id)
+    first = _attempts(db, release.id)[0]
+    _observe(
+        db,
+        first,
+        receipt="receipt:beside",
+        outcome=DeliveryOutcome.FAILED,
+        error="no",
+    )
+    with pytest.raises(StatusByAction):
+        retry_delivery(
+            db,
+            scope=TenantScope(TENANT_A),
+            publication_delivery_id=first.publication_delivery_id,
+            request_key="retry:beside",
+            recorded_at=NOW + timedelta(hours=2),
+        )
+
+
+@pytest.mark.parametrize(
+    ("outcome", "status"),
+    [
+        (DeliveryOutcome.PUBLISHED, "published"),
+        (DeliveryOutcome.FAILED, "failed"),
+        (DeliveryOutcome.CANCELLED, "cancelled"),
+    ],
+)
+def test_what_is_heard_moves_it_and_the_history_says_why(
+    db: Session, outcome: DeliveryOutcome, status: str
+) -> None:
+    timers = FakeTimers()
+    release = _request(db, timers, command=_command(targets=("binding:one",)))
+    _dispatch(db, timers, release.id)
+    _observe(
+        db,
+        _attempts(db, release.id)[0],
+        receipt="receipt:heard",
+        outcome=outcome,
+        remote_ref="remote:one" if outcome == DeliveryOutcome.PUBLISHED else None,
+        error="no" if outcome == DeliveryOutcome.FAILED else None,
+    )
+    assert release.state.value == status
+    causes = {
+        line.details.get("cause")
+        for line in db.scalars(select(AuditEvent))
+        if line.entity_id == str(release.id)
+    }
+    assert {"time_come", "channel_answered"} <= causes
 
 
 def test_explicit_tenant_scope_is_required(db: Session) -> None:

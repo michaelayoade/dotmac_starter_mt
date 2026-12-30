@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -56,11 +56,13 @@ from dotmac_approvals.contracts import (
     DecisionView,
     Evaluation,
     HeldPlatformApproval,
+    HeldTenantApproval,
     NotRequester,
     PolicyNotFound,
     PolicyRevision,
     PolicyVersionExists,
     PolicyView,
+    ReasonRequired,
     RecordedDecision,
     RequestAction,
     RequestDetail,
@@ -73,6 +75,7 @@ from dotmac_approvals.contracts import (
     WithdrawalRefused,
     validate_digest,
 )
+from dotmac_approvals.delegations import active_delegators, delegation_is_recorded
 from dotmac_approvals.models import (
     ApprovalDecision,
     ApprovalPolicy,
@@ -101,6 +104,15 @@ class ApprovalOutcome:
     @property
     def state(self) -> ApprovalState:
         return self.evaluation.state
+
+
+def database_now(db: Session) -> datetime:
+    """The database's clock. A request's `completed_at` is compared by the
+    database with moments it takes itself, so both come from one clock."""
+    if db.get_bind().dialect.name != "postgresql":
+        return datetime.now(UTC)
+    now: datetime = db.scalars(select(func.clock_timestamp())).one()
+    return now
 
 
 def policy_document_digest(revision: PolicyRevision) -> str:
@@ -136,6 +148,7 @@ def _recorded(
             level=decision.level,
             actor_id=decision.actor_id,
             action=DecisionAction(decision.action),
+            delegated_from=decision.delegated_from,
         )
         for decision in decisions
     )
@@ -218,15 +231,34 @@ def _tenant_policy(
     )
 
 
-def _tenant_request(db: Session, tenant_id: UUID, request_id: UUID) -> ApprovalRequest:
-    row = db.execute(
-        select(ApprovalRequest).where(
-            ApprovalRequest.tenant_id == tenant_id,
-            ApprovalRequest.id == request_id,
+def _policy_ref(
+    request: ApprovalRequest | PlatformApprovalRequest,
+) -> tuple[str, int]:
+    """A policy-based request names a policy; a process-run request does not,
+    and no policy-based call may act on or describe it."""
+    if request.policy_code is None or request.policy_version is None:
+        raise PolicyNotFound(
+            f"approval request {request.id} belongs to a process run; use the "
+            "process commands"
         )
-    ).scalar_one_or_none()
+    return request.policy_code, request.policy_version
+
+
+def _tenant_request(
+    db: Session, tenant_id: UUID, request_id: UUID, *, lock: bool = False
+) -> ApprovalRequest:
+    query = select(ApprovalRequest).where(
+        ApprovalRequest.tenant_id == tenant_id,
+        ApprovalRequest.id == request_id,
+    )
+    if lock:
+        # Every state change locks the row FIRST, then reads the votes, so two
+        # final votes are serialised and the second one counts the first.
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = db.execute(query).scalar_one_or_none()
     if row is None:
         raise PolicyNotFound(f"no tenant approval request {request_id}")
+    _policy_ref(row)
     return row
 
 
@@ -279,10 +311,13 @@ def request_tenant_approval(
             existing.content_digest != content_digest
             or existing.policy_code != policy_code
             or existing.policy_version != policy_version
+            or existing.subject_type != subject_type
+            or existing.subject_id != subject_id
+            or existing.requested_by != requested_by
         ):
             raise ContentChanged(
                 f"idempotency key {idempotency_key!r} was used for different "
-                "content or a different policy revision"
+                "content, subject, requester or policy revision"
             )
         return _tenant_outcome(db, tenant_id, existing, revision, events=())
 
@@ -330,7 +365,13 @@ def record_tenant_decision(
     longer matches and the decision is refused — which is how a content change
     invalidates a prior approval rather than silently inheriting it.
     """
-    request = _tenant_request(db, tenant_id, request_id)
+    try:
+        action = DecisionAction(action)  # plain text must not slip past `is`
+    except ValueError as error:
+        raise ApprovalError(f"{action!r} is not a decision") from error
+    if action not in (DecisionAction.APPROVE, DecisionAction.REJECT):
+        raise ApprovalError(f"{action} is not a policy request decision")
+    request = _tenant_request(db, tenant_id, request_id, lock=True)
     if request.state != str(ApprovalState.PENDING):
         raise RequestNotPending(f"request {request_id} is {request.state}, not pending")
     if request.content_digest != content_digest:
@@ -340,10 +381,26 @@ def record_tenant_decision(
             "the prior approval no longer applies"
         )
 
-    revision = _tenant_policy(
-        db, tenant_id, request.policy_code, request.policy_version
-    )
+    revision = _tenant_policy(db, tenant_id, *_policy_ref(request))
     decisions = _recorded(_tenant_decisions(db, tenant_id, request_id))
+
+    recorded = delegated_from is not None and delegation_is_recorded(
+        db,
+        tenant_id=tenant_id,
+        from_person=delegated_from,
+        to_person=actor.actor_id,
+    )
+    principal = rules.check_delegation(
+        revision.level(request.current_level),
+        actor=actor,
+        delegated_from=delegated_from,
+        requested_by=request.requested_by,
+        delegation_recorded=recorded,
+    )
+    own_approval = action is DecisionAction.APPROVE and request.requested_by in (
+        actor.actor_id,
+        principal.actor_id,
+    )
 
     if action is DecisionAction.APPROVE:
         rules.authorise_approval(
@@ -352,13 +409,21 @@ def record_tenant_decision(
             actor=actor,
             requested_by=request.requested_by,
             decisions=decisions,
+            principal=principal,
         )
+        if own_approval and not (comment or "").strip():
+            raise ReasonRequired("approving your own request needs a reason")
     else:
         # A rejection needs eligibility for the level, but neither quorum nor a
         # self-approval check: refusing your own request is always permitted.
         level = revision.level(request.current_level)
-        rules.check_not_duplicate(level, actor=actor, decisions=decisions)
-        rules.check_eligibility(level, actor)
+        rules.check_not_duplicate(
+            level,
+            actor=actor,
+            decisions=decisions,
+            delegated_from=delegated_from,
+        )
+        rules.check_eligibility(level, principal)
         rules.check_mfa(level, actor)
 
     db.add(
@@ -370,6 +435,7 @@ def record_tenant_decision(
             action=str(action),
             comment=comment,
             delegated_from=delegated_from,
+            own_approval=own_approval,
             mfa_verified=actor.mfa_verified,
             decided_at=datetime.now(UTC),
         )
@@ -378,7 +444,7 @@ def record_tenant_decision(
 
     if action is DecisionAction.REJECT:
         request.state = str(ApprovalState.REJECTED)
-        request.completed_at = datetime.now(UTC)
+        request.completed_at = database_now(db)
         request.note = comment
         db.flush()
         return _tenant_outcome(
@@ -395,7 +461,7 @@ def record_tenant_decision(
     request.current_level = evaluation.current_level
     if evaluation.state is ApprovalState.APPROVED:
         request.state = str(ApprovalState.APPROVED)
-        request.completed_at = datetime.now(UTC)
+        request.completed_at = database_now(db)
         db.flush()
         return _tenant_outcome(
             db, tenant_id, request, revision, events=(_state_event(request),)
@@ -413,18 +479,16 @@ def cancel_tenant_request(
     reason: str,
 ) -> ApprovalOutcome:
     """Cancel a pending tenant request. Requester-only, ported from ERP."""
-    request = _tenant_request(db, tenant_id, request_id)
+    request = _tenant_request(db, tenant_id, request_id, lock=True)
     if request.state != str(ApprovalState.PENDING):
         raise RequestNotPending(f"request {request_id} is {request.state}, not pending")
     if request.requested_by != cancelled_by:
         raise NotRequester("only the original requester may cancel this request")
     request.state = str(ApprovalState.CANCELLED)
-    request.completed_at = datetime.now(UTC)
+    request.completed_at = database_now(db)
     request.note = reason
     db.flush()
-    revision = _tenant_policy(
-        db, tenant_id, request.policy_code, request.policy_version
-    )
+    revision = _tenant_policy(db, tenant_id, *_policy_ref(request))
     return _tenant_outcome(
         db, tenant_id, request, revision, events=(_state_event(request),)
     )
@@ -435,9 +499,7 @@ def evaluate_tenant_approval(
 ) -> Evaluation:
     """Is this tenant request approved, and is that still valid?"""
     request = _tenant_request(db, tenant_id, request_id)
-    revision = _tenant_policy(
-        db, tenant_id, request.policy_code, request.policy_version
-    )
+    revision = _tenant_policy(db, tenant_id, *_policy_ref(request))
     return rules.evaluate(
         revision,
         state=ApprovalState(request.state),
@@ -464,13 +526,14 @@ def _tenant_outcome(
 
 
 def _state_event(request: ApprovalRequest | PlatformApprovalRequest) -> ApprovalEvent:
+    policy_code, policy_version = _policy_ref(request)
     return _event(
         state=ApprovalState(request.state),
         request_id=request.id,
         subject_type=request.subject_type,
         subject_id=request.subject_id,
-        policy_code=request.policy_code,
-        policy_version=request.policy_version,
+        policy_code=policy_code,
+        policy_version=policy_version,
         content_digest=request.content_digest,
     )
 
@@ -498,13 +561,14 @@ def _withdrawal_event(
     request: ApprovalRequest | PlatformApprovalRequest,
     row: ApprovalWithdrawal | PlatformApprovalWithdrawal,
 ) -> ApprovalEvent:
+    policy_code, policy_version = _policy_ref(request)
     return ApprovalEvent(
         event_type=EVENT_FOR_STATE[ApprovalState.WITHDRAWN],
         subject_type=request.subject_type,
         subject_id=request.subject_id,
         request_id=request.id,
-        policy_code=request.policy_code,
-        policy_version=request.policy_version,
+        policy_code=policy_code,
+        policy_version=policy_version,
         content_digest=request.content_digest,
         state=ApprovalState.WITHDRAWN,
         withdrawal=_withdrawal_evidence(row),
@@ -589,6 +653,7 @@ def _withdraw_tenant_approval(
     ).scalar_one_or_none()
     if request is None:
         raise PolicyNotFound(f"no tenant approval request {request_id}")
+    _policy_ref(request)
     by_ref = db.execute(
         select(ApprovalWithdrawal).where(
             ApprovalWithdrawal.tenant_id == tenant_id,
@@ -616,15 +681,11 @@ def _withdraw_tenant_approval(
     ):
         if request.state != str(ApprovalState.WITHDRAWN):
             raise WithdrawalRefused("withdrawal row and request standing disagree")
-        revision = _tenant_policy(
-            db, tenant_id, request.policy_code, request.policy_version
-        )
+        revision = _tenant_policy(db, tenant_id, *_policy_ref(request))
         return _tenant_outcome(db, tenant_id, request, revision, events=())
     if request.state != str(ApprovalState.APPROVED) or request.completed_at is None:
         raise WithdrawalRefused("only a completed approval may be withdrawn")
-    revision = _tenant_policy(
-        db, tenant_id, request.policy_code, request.policy_version
-    )
+    revision = _tenant_policy(db, tenant_id, *_policy_ref(request))
     decisions = _recorded(_tenant_decisions(db, tenant_id, request_id))
     if not rules.evaluate(
         revision,
@@ -730,11 +791,11 @@ def _withdraw_platform_approval(
     ):
         if request.state != str(ApprovalState.WITHDRAWN):
             raise WithdrawalRefused("withdrawal row and request standing disagree")
-        revision = _platform_policy(db, request.policy_code, request.policy_version)
+        revision = _platform_policy(db, *_policy_ref(request))
         return _platform_outcome(db, request, revision, events=())
     if request.state != str(ApprovalState.APPROVED) or request.completed_at is None:
         raise WithdrawalRefused("only a completed approval may be withdrawn")
-    revision = _platform_policy(db, request.policy_code, request.policy_version)
+    revision = _platform_policy(db, *_policy_ref(request))
     decisions = _recorded(_platform_decisions(db, request_id))
     if not rules.evaluate(
         revision,
@@ -836,8 +897,15 @@ def _platform_policy(db: Session, code: str, version: int) -> PolicyRevision:
     )
 
 
-def _platform_request(db: Session, request_id: UUID) -> PlatformApprovalRequest:
-    row = db.get(PlatformApprovalRequest, request_id)
+def _platform_request(
+    db: Session, request_id: UUID, *, lock: bool = False
+) -> PlatformApprovalRequest:
+    query = select(PlatformApprovalRequest).where(
+        PlatformApprovalRequest.id == request_id
+    )
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    row = db.execute(query).scalar_one_or_none()
     if row is None:
         raise PolicyNotFound(f"no platform approval request {request_id}")
     return row
@@ -882,10 +950,13 @@ def request_platform_approval(
             existing.content_digest != content_digest
             or existing.policy_code != policy_code
             or existing.policy_version != policy_version
+            or existing.subject_type != subject_type
+            or existing.subject_id != subject_id
+            or existing.requested_by != requested_by
         ):
             raise ContentChanged(
                 f"idempotency key {idempotency_key!r} was used for different "
-                "content or a different policy revision"
+                "content, subject, requester or policy revision"
             )
         return _platform_outcome(db, existing, revision, events=())
 
@@ -925,7 +996,13 @@ def record_platform_decision(
     delegated_from: UUID | None = None,
 ) -> ApprovalOutcome:
     """Record one immutable control-plane decision and re-evaluate."""
-    request = _platform_request(db, request_id)
+    try:
+        action = DecisionAction(action)  # plain text must not slip past `is`
+    except ValueError as error:
+        raise ApprovalError(f"{action!r} is not a decision") from error
+    if action not in (DecisionAction.APPROVE, DecisionAction.REJECT):
+        raise ApprovalError(f"{action} is not a policy request decision")
+    request = _platform_request(db, request_id, lock=True)
     if request.state != str(ApprovalState.PENDING):
         raise RequestNotPending(f"request {request_id} is {request.state}, not pending")
     if request.content_digest != content_digest:
@@ -935,8 +1012,23 @@ def record_platform_decision(
             "the prior approval no longer applies"
         )
 
-    revision = _platform_policy(db, request.policy_code, request.policy_version)
+    revision = _platform_policy(db, *_policy_ref(request))
     decisions = _recorded(_platform_decisions(db, request_id))
+
+    # The control plane holds no delegation records, so any delegated vote is
+    # refused there.
+    recorded = False
+    principal = rules.check_delegation(
+        revision.level(request.current_level),
+        actor=actor,
+        delegated_from=delegated_from,
+        requested_by=request.requested_by,
+        delegation_recorded=recorded,
+    )
+    own_approval = action is DecisionAction.APPROVE and request.requested_by in (
+        actor.actor_id,
+        principal.actor_id,
+    )
 
     if action is DecisionAction.APPROVE:
         rules.authorise_approval(
@@ -945,11 +1037,21 @@ def record_platform_decision(
             actor=actor,
             requested_by=request.requested_by,
             decisions=decisions,
+            principal=principal,
         )
+        if own_approval and not (comment or "").strip():
+            raise ReasonRequired("approving your own request needs a reason")
     else:
+        # A rejection needs eligibility for the level, but neither quorum nor a
+        # self-approval check: refusing your own request is always permitted.
         level = revision.level(request.current_level)
-        rules.check_not_duplicate(level, actor=actor, decisions=decisions)
-        rules.check_eligibility(level, actor)
+        rules.check_not_duplicate(
+            level,
+            actor=actor,
+            decisions=decisions,
+            delegated_from=delegated_from,
+        )
+        rules.check_eligibility(level, principal)
         rules.check_mfa(level, actor)
 
     db.add(
@@ -968,7 +1070,7 @@ def record_platform_decision(
 
     if action is DecisionAction.REJECT:
         request.state = str(ApprovalState.REJECTED)
-        request.completed_at = datetime.now(UTC)
+        request.completed_at = database_now(db)
         request.note = comment
         db.flush()
         return _platform_outcome(db, request, revision, events=(_state_event(request),))
@@ -983,7 +1085,7 @@ def record_platform_decision(
     request.current_level = evaluation.current_level
     if evaluation.state is ApprovalState.APPROVED:
         request.state = str(ApprovalState.APPROVED)
-        request.completed_at = datetime.now(UTC)
+        request.completed_at = database_now(db)
         db.flush()
         return _platform_outcome(db, request, revision, events=(_state_event(request),))
     db.flush()
@@ -994,23 +1096,23 @@ def cancel_platform_request(
     db: Session, *, request_id: UUID, cancelled_by: UUID, reason: str
 ) -> ApprovalOutcome:
     """Cancel a pending control-plane request. Requester-only."""
-    request = _platform_request(db, request_id)
+    request = _platform_request(db, request_id, lock=True)
     if request.state != str(ApprovalState.PENDING):
         raise RequestNotPending(f"request {request_id} is {request.state}, not pending")
     if request.requested_by != cancelled_by:
         raise NotRequester("only the original requester may cancel this request")
     request.state = str(ApprovalState.CANCELLED)
-    request.completed_at = datetime.now(UTC)
+    request.completed_at = database_now(db)
     request.note = reason
     db.flush()
-    revision = _platform_policy(db, request.policy_code, request.policy_version)
+    revision = _platform_policy(db, *_policy_ref(request))
     return _platform_outcome(db, request, revision, events=(_state_event(request),))
 
 
 def evaluate_platform_approval(db: Session, *, request_id: UUID) -> Evaluation:
     """Is this control-plane request approved, and is that still valid?"""
     request = _platform_request(db, request_id)
-    revision = _platform_policy(db, request.policy_code, request.policy_version)
+    revision = _platform_policy(db, *_policy_ref(request))
     return rules.evaluate(
         revision,
         state=ApprovalState(request.state),
@@ -1066,10 +1168,11 @@ def _policy_view(row: ApprovalPolicy | PlatformApprovalPolicy) -> PolicyView:
 
 
 def _request_view(row: ApprovalRequest | PlatformApprovalRequest) -> RequestView:
+    policy_code, policy_version = _policy_ref(row)
     return RequestView(
         id=row.id,
-        policy_code=row.policy_code,
-        policy_version=row.policy_version,
+        policy_code=policy_code,
+        policy_version=policy_version,
         subject_type=row.subject_type,
         subject_id=row.subject_id,
         content_digest=row.content_digest,
@@ -1085,6 +1188,7 @@ def _request_view(row: ApprovalRequest | PlatformApprovalRequest) -> RequestView
 
 def _decision_view(
     row: ApprovalDecision | PlatformApprovalDecision,
+    requested_by: UUID | None = None,
 ) -> DecisionView:
     return DecisionView(
         id=row.id,
@@ -1096,6 +1200,10 @@ def _decision_view(
         delegated_from=row.delegated_from,
         mfa_verified=row.mfa_verified,
         decided_at=row.decided_at,
+        # The platform table stores no mark; it follows from the requester.
+        own_approval=row.own_approval
+        if isinstance(row, ApprovalDecision)
+        else row.action == str(DecisionAction.APPROVE) and row.actor_id == requested_by,
     )
 
 
@@ -1122,7 +1230,13 @@ def _permitted(
     request: ApprovalRequest | PlatformApprovalRequest,
     decisions: tuple[RecordedDecision, ...],
     viewer: Actor,
-) -> tuple[tuple[RequestAction, ...], tuple[ActionRefusal, ...]]:
+    *,
+    delegation_recorded: bool = False,
+) -> tuple[
+    tuple[RequestAction, ...],
+    tuple[ActionRefusal, ...],
+    tuple[RequestAction, ...],
+]:
     """What this viewer may do, decided by the SAME rules the writes enforce.
 
     Not a parallel judgement: `authorise_approval` and the three rejection
@@ -1132,48 +1246,76 @@ def _permitted(
     moment a quorum was reached between the render and the click.
     """
     if request.state != str(ApprovalState.PENDING):
-        return (), ()
+        return (), (), ()
 
     actions: list[RequestAction] = []
+    delegated: list[RequestAction] = []
     refusals: list[ActionRefusal] = []
     level: ApprovalLevel = revision.level(request.current_level)
 
-    try:
+    def approve(principal: Actor) -> None:
         rules.authorise_approval(
             revision,
             current_level=request.current_level,
             actor=viewer,
             requested_by=request.requested_by,
             decisions=decisions,
+            principal=principal,
         )
-    except ApprovalError as refusal:
-        refusals.append(
-            ActionRefusal(
-                action=RequestAction.APPROVE,
-                code=type(refusal).__name__,
-                detail=str(refusal),
-            )
-        )
-    else:
-        actions.append(RequestAction.APPROVE)
 
-    try:
+    def reject(principal: Actor) -> None:
         # A rejection needs eligibility for the level but neither quorum nor a
-        # self-approval check — the same asymmetry `record_*_decision` applies,
+        # self-approval check: the same asymmetry `record_*_decision` applies,
         # because refusing your own request is always permitted.
-        rules.check_not_duplicate(level, actor=viewer, decisions=decisions)
-        rules.check_eligibility(level, viewer)
-        rules.check_mfa(level, viewer)
-    except ApprovalError as refusal:
-        refusals.append(
-            ActionRefusal(
-                action=RequestAction.REJECT,
-                code=type(refusal).__name__,
-                detail=str(refusal),
-            )
+        rules.check_not_duplicate(
+            level,
+            actor=viewer,
+            decisions=decisions,
+            delegated_from=principal.actor_id,
         )
-    else:
-        actions.append(RequestAction.REJECT)
+        rules.check_eligibility(level, principal)
+        rules.check_mfa(level, viewer)
+
+    def refusal_for(check: Callable[[Actor], None]) -> ApprovalError | None:
+        """None when the viewer may act, in their own right or, failing that,
+        for a delegator: then `delegated_from` is noted."""
+        try:
+            check(viewer)
+        except ApprovalError as own:
+            if viewer.delegator is None:
+                return own
+            try:
+                check(
+                    rules.check_delegation(
+                        level,
+                        actor=viewer,
+                        delegated_from=viewer.delegator.actor_id,
+                        requested_by=request.requested_by,
+                        delegation_recorded=delegation_recorded,
+                    )
+                )
+            except ApprovalError:
+                return own
+            delegated.append(
+                RequestAction.APPROVE if check is approve else RequestAction.REJECT
+            )
+        return None
+
+    for action, check in (
+        (RequestAction.APPROVE, approve),
+        (RequestAction.REJECT, reject),
+    ):
+        refusal = refusal_for(check)
+        if refusal is None:
+            actions.append(action)
+        else:
+            refusals.append(
+                ActionRefusal(
+                    action=action,
+                    code=type(refusal).__name__,
+                    detail=str(refusal),
+                )
+            )
 
     if request.requested_by == viewer.actor_id:
         actions.append(RequestAction.CANCEL)
@@ -1185,7 +1327,7 @@ def _permitted(
                 detail="only the original requester may cancel this request",
             )
         )
-    return tuple(actions), tuple(refusals)
+    return tuple(actions), tuple(refusals), tuple(delegated)
 
 
 def list_tenant_requests(
@@ -1201,6 +1343,8 @@ def list_tenant_requests(
     criteria = filter if filter is not None else RequestFilter()
     conditions = [
         ApprovalRequest.tenant_id == tenant_id,
+        # Process-run requests are read through the process surface.
+        ApprovalRequest.policy_code.is_not(None),
         *_filter_conditions(ApprovalRequest, criteria),
     ]
     total = db.execute(
@@ -1279,7 +1423,14 @@ def platform_decision_history(
     db: Session, *, request_id: UUID
 ) -> tuple[DecisionView, ...]:
     """Every decision on one control-plane request, oldest first."""
-    return tuple(_decision_view(row) for row in _platform_decisions(db, request_id))
+    requester = db.scalar(
+        select(PlatformApprovalRequest.requested_by).where(
+            PlatformApprovalRequest.id == request_id
+        )
+    )
+    return tuple(
+        _decision_view(row, requester) for row in _platform_decisions(db, request_id)
+    )
 
 
 def get_platform_withdrawal(
@@ -1310,6 +1461,7 @@ def get_tenant_request(
     ).scalar_one_or_none()
     if row is None:
         return None
+    _policy_ref(row)
     policy_row = db.execute(
         select(ApprovalPolicy).where(
             ApprovalPolicy.tenant_id == tenant_id,
@@ -1338,14 +1490,26 @@ def get_tenant_request(
         current_level=row.current_level,
         decisions=recorded,
     )
-    actions, refusals = (
-        _permitted(revision, row, recorded, viewer) if viewer is not None else ((), ())
-    )
+    actions: tuple[RequestAction, ...] = ()
+    refusals: tuple[ActionRefusal, ...] = ()
+    delegated: tuple[RequestAction, ...] = ()
+    if viewer is not None:
+        actions, refusals, delegated = _permitted(
+            revision,
+            row,
+            recorded,
+            viewer,
+            # Read without the vote's row lock: a screen changes nothing.
+            delegation_recorded=viewer.delegator is not None
+            and viewer.delegator.actor_id
+            in active_delegators(db, tenant_id=tenant_id, to_person=viewer.actor_id),
+        )
     return RequestDetail(
         request=_request_view(row),
         policy=_policy_view(policy_row),
         decisions=tuple(_decision_view(item) for item in decision_rows),
         evaluation=evaluation,
+        delegated_actions=delegated,
         permitted_actions=actions,
         refusals=refusals,
         withdrawal=get_tenant_withdrawal(
@@ -1446,8 +1610,88 @@ def hold_platform_approval(
         subject_type=row.subject_type,
         subject_id=row.subject_id,
         content_digest=row.content_digest,
-        policy_code=row.policy_code,
-        policy_version=row.policy_version,
+        policy_code=_policy_ref(row)[0],
+        policy_version=_policy_ref(row)[1],
+        decided_at=row.completed_at,
+        approver_ids=approvers,
+    )
+
+
+def hold_tenant_approval(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    request_id: UUID,
+    subject_type: str,
+    subject_id: str,
+    content_digest: str,
+) -> HeldTenantApproval:
+    """Vouch that a tenant approval stands, and keep it standing until commit.
+
+    The tenant twin of `hold_platform_approval`: it locks the request FOR SHARE,
+    so a withdrawal (which locks FOR UPDATE) either committed first and this
+    refuses, or waits for the caller's transaction. Never commits.
+    """
+    try:
+        validate_digest(content_digest)
+    except ContentChanged as malformed:
+        raise ApprovalNotHeld(
+            ApprovalHoldRefusal.MALFORMED_DIGEST, str(malformed)
+        ) from malformed
+    row = db.execute(
+        select(ApprovalRequest)
+        .where(
+            ApprovalRequest.tenant_id == tenant_id,
+            ApprovalRequest.id == request_id,
+        )
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if row is None or row.policy_code is None:
+        raise ApprovalNotHeld(
+            ApprovalHoldRefusal.REQUEST_NOT_FOUND,
+            f"no tenant approval request {request_id}",
+        )
+    if row.subject_type != subject_type or row.subject_id != subject_id:
+        raise ApprovalNotHeld(
+            ApprovalHoldRefusal.SUBJECT_MISMATCH,
+            f"tenant approval request {request_id} does not name this subject",
+        )
+    if row.content_digest != content_digest:
+        raise ApprovalNotHeld(
+            ApprovalHoldRefusal.DIGEST_MISMATCH,
+            f"tenant approval request {request_id} approved different content",
+        )
+    if row.state == str(ApprovalState.WITHDRAWN):
+        raise ApprovalNotHeld(
+            ApprovalHoldRefusal.WITHDRAWN,
+            f"tenant approval request {request_id} was withdrawn",
+        )
+    if row.state != str(ApprovalState.APPROVED) or row.completed_at is None:
+        raise ApprovalNotHeld(
+            ApprovalHoldRefusal.NOT_APPROVED,
+            f"tenant approval request {request_id} is {row.state}, not approved",
+        )
+    approvers = tuple(
+        decision.actor_id
+        for decision in _tenant_decisions(db, tenant_id, request_id)
+        if decision.action == str(DecisionAction.APPROVE)
+    )
+    if not approvers:
+        raise ApprovalNotHeld(
+            ApprovalHoldRefusal.NO_APPROVE_DECISION,
+            f"tenant approval request {request_id} is approved without an "
+            "approve decision",
+        )
+    policy_code, policy_version = _policy_ref(row)
+    return HeldTenantApproval(
+        tenant_id=tenant_id,
+        request_id=row.id,
+        subject_type=row.subject_type,
+        subject_id=row.subject_id,
+        content_digest=row.content_digest,
+        policy_code=policy_code,
+        policy_version=policy_version,
         decided_at=row.completed_at,
         approver_ids=approvers,
     )
@@ -1486,13 +1730,16 @@ def get_platform_request(
         current_level=row.current_level,
         decisions=recorded,
     )
-    actions, refusals = (
-        _permitted(revision, row, recorded, viewer) if viewer is not None else ((), ())
-    )
+    actions: tuple[RequestAction, ...] = ()
+    refusals: tuple[ActionRefusal, ...] = ()
+    if viewer is not None:
+        actions, refusals, _ = _permitted(revision, row, recorded, viewer)
     return RequestDetail(
         request=_request_view(row),
         policy=_policy_view(policy_row),
-        decisions=tuple(_decision_view(item) for item in decision_rows),
+        decisions=tuple(
+            _decision_view(item, row.requested_by) for item in decision_rows
+        ),
         evaluation=evaluation,
         permitted_actions=actions,
         refusals=refusals,
@@ -1576,6 +1823,7 @@ __all__ = [
     "get_platform_policy",
     "get_platform_request",
     "hold_platform_approval",
+    "hold_tenant_approval",
     "get_platform_withdrawal",
     "get_tenant_policy",
     "get_tenant_request",

@@ -7,9 +7,11 @@ Typed end to end — no `payload: Any` reaches a service function (hard rule 7,
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from dotmac_kernel.record_versions import row_version
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from dotmac_template_studio.rendering import MAX_TEMPLATE_CHARS
 
@@ -58,6 +60,12 @@ class TemplateRead(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @computed_field
+    @property
+    def etag(self) -> str:
+        """What a later write names as ``If-Match``."""
+        return row_version(self)
+
 
 class VersionCreate(BaseModel):
     body: str = Field(min_length=1)
@@ -101,6 +109,13 @@ class VersionRead(BaseModel):
     author_party_id: UUID | None
     published_at: datetime | None
     created_at: datetime
+    updated_at: datetime
+
+    @computed_field
+    @property
+    def etag(self) -> str:
+        """What a later write names as ``If-Match``."""
+        return row_version(self)
 
 
 class RenderRequest(BaseModel):
@@ -127,3 +142,13 @@ __all__ = [
     "VersionRead",
     "VersionUpdate",
 ]
+
+
+class PublishRequest(BaseModel):
+    #: ``seen`` of the version's comparison: publish what was looked at.
+    seen: str
+
+
+class VersionComparison(BaseModel):
+    seen: str
+    parts: list[dict[str, Any]]

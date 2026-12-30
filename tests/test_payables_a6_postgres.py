@@ -31,6 +31,9 @@ from dotmac_payables.contracts import (
     SupplierPaymentAllocationInput,
 )
 from dotmac_payables.service import (
+    _record_supplier_payment as record_supplier_payment,
+)
+from dotmac_payables.service import (
     admit_historical_supplier_credit,
     admit_historical_tax_deferral,
     apply_credit_note,
@@ -39,7 +42,6 @@ from dotmac_payables.service import (
     create_invoice,
     create_supplier_payment,
     declare_tax_deferral,
-    record_supplier_payment,
     submit_invoice,
 )
 from sqlalchemy import create_engine, select, text
@@ -125,6 +127,8 @@ def _invoice(
                         posting_account_ref="account:5100",
                         tax_amount=Decimal(tax),
                         tax_account_ref=DEFERRAL,
+                        # held tax brought over says its code (D-1317)
+                        tax_code_id=uuid.uuid4() if imported else None,
                     ),
                 ),
                 schedule=tuple(
@@ -239,16 +243,18 @@ def _approved_payment(
 
 
 def _recorder(tenant: uuid.UUID, payment_id: uuid.UUID, tag: str):
-    return lambda db: record_supplier_payment(
-        db,
-        scope=TenantScope(tenant),
-        payment_id=payment_id,
-        bank_reference=f"BR-{tag}",
-        recorded_by=f"u:rec-{tag}",
-        idempotency_key=f"pg:rec:{tag}",
-        idempotency_expires_at=None,
-        recorded_at=NOW + timedelta(hours=2),
-    ).id
+    return lambda db: (
+        record_supplier_payment(
+            db,
+            scope=TenantScope(tenant),
+            payment_id=payment_id,
+            bank_reference=f"BR-{tag}",
+            recorded_by=f"u:rec-{tag}",
+            idempotency_key=f"pg:rec:{tag}",
+            idempotency_expires_at=None,
+            recorded_at=NOW + timedelta(hours=2),
+        ).id
+    )
 
 
 def _amounts(admin_url: str, invoice_id: uuid.UUID) -> list[Decimal]:

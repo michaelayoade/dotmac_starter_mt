@@ -8,6 +8,9 @@ packages = [{ include = "dotmac_brand_profiles", from = "src" }]
 include = [
     { path = "src/dotmac_brand_profiles/py.typed", format = ["sdist", "wheel"] },
     { path = "src/dotmac_brand_profiles/migrations/**/*", format = ["sdist", "wheel"] },
+    # The brand pages are package data, composed through the manifest's
+    # namespaced `TemplatePackage` (module contract 2).
+    { path = "src/dotmac_brand_profiles/templates/**/*", format = ["sdist", "wheel"] },
 ]
 
 [tool.poetry.dependencies]
@@ -29,7 +32,7 @@ python = ">=3.11,<3.14"
 # templating), so this adds no transitive weight.
 #
 # The kernel floor is the ALLOCATION: a77 carries the `mod_brand` ledger row.
-dotmac-kernel = ">=0.1.0a77"
+dotmac-kernel = ">=0.1.0a113"
 dotmac-ui = ">=0.1.0a7"
 sqlalchemy = "^2.0"
 

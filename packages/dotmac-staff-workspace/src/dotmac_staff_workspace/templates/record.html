@@ -1,0 +1,84 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel, record_facts, record_history, record_relation %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block admin_content %}
+{% call page_frame(title, back_href=back_url, back_label=back_label, actions=actions, badges=badges, more=more, more_label=more_label) %}
+{% if subtitle %}<p class="dmui-record-note" data-record-subtitle>{{ subtitle }}</p>{% endif %}
+{% if picture %}<div class="dmui-record-actions" data-person-picture><img src="{{ picture.address }}" alt="" width="96" height="96">{% if picture.remove %}<form method="post" action="{{ picture.remove }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="back" value="{{ picture.back }}"><button class="dmui-button" type="submit">Remove photo</button></form>{% endif %}</div>{% endif %}
+{% for a in blocked %}<p class="dmui-record-note" data-blocked>{{ a.label }}: {{ a.why }}</p>{% endfor %}
+{% call record_panel(words.record_details) %}{{ record_facts(facts, wide=true) }}{% endcall %}
+{% if secrets %}
+{% call record_panel(words.secrets) %}
+<dl class="dmui-record-facts dmui-record-facts--wide">
+{% for s in secrets %}<div class="dmui-record-facts__row"><dt class="dmui-record-facts__term">{{ s.label }}</dt><dd class="dmui-record-facts__value">{% if s.href %}<a class="dmui-entity-link" href="{{ s.href }}">{{ s.text }}</a>{% else %}{{ s.text }}{% endif %}</dd></div>{% endfor %}
+</dl>
+{% endcall %}
+{% endif %}
+{% for block in added %}
+{% call record_panel(block.title) %}{{ record_facts(block.facts, wide=true) }}{% endcall %}
+{% endfor %}
+{% for part in lines %}
+{% call record_panel(part.title) %}
+{% if part.rows %}{{ record_relation(part) }}{% else %}<p class="dmui-record-note">{{ words.record_none }}</p>{% endif %}
+{% for label, total in part.totals %}<p class="dmui-record-note" data-total>{{ words.line_total }} {{ label }}: {{ total }}</p>{% endfor %}
+{% endcall %}
+{% endfor %}
+{% for rel in relations %}
+{% call record_panel(rel.label, tools=rel.tools) %}
+{% if rel.rows %}{{ record_relation(rel) }}{% else %}<p class="dmui-record-note">{{ words.record_none }}</p>{% endif %}
+{% endcall %}
+{% endfor %}
+{% if files and (files.rows or files.add) %}
+{% call record_panel(words.record_files) %}
+{% for f in files.rows %}
+<p class="dmui-record-actions"><a class="dmui-entity-link" href="{{ f.href }}">{{ f.name }}</a>{% if f.remove %}<form method="post" action="{{ f.remove }}">{{ csrf_field(csrf_token) }}<button class="dmui-button" type="submit">{{ words.record_file_remove }}</button></form>{% endif %}</p>
+{% for audience, on in f.show %}<form class="dmui-record-actions" method="post" action="{{ f.show_url }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="audience" value="{{ audience }}">{% if on %}<span class="dmui-record-note">{{ words["record_comment_to_" ~ audience] }}</span><button class="dmui-button" type="submit">{{ words.record_comment_hide }}</button>{% else %}<button class="dmui-button" type="submit" name="shown" value="1">{{ words["record_file_show_to_" ~ audience] }}</button>{% endif %}</form>{% endfor %}
+{% if f.note %}<p class="dmui-record-note">{{ f.note }}</p>{% endif %}
+{% if f.replace %}<form class="dmui-record-actions" method="post" action="{{ f.replace }}">{{ csrf_field(csrf_token) }}<select class="dmui-field__control" name="by" required aria-label="{{ words.record_file_replaced_by }}">{% for one, said in f.others %}<option value="{{ one }}">{{ said }}</option>{% endfor %}</select><input class="dmui-field__control" name="why" maxlength="500" required aria-label="{{ words.record_file_why }}" placeholder="{{ words.record_file_why }}"><button class="dmui-button" type="submit">{{ words.record_file_replaced_by }}</button></form>{% endif %}
+{% endfor %}
+{% if files.add %}
+<form class="dmui-record-actions" method="post" enctype="multipart/form-data" action="{{ files.add }}">{{ csrf_field(csrf_token) }}<input type="file" name="file" required aria-label="{{ words.record_files }}"><button class="dmui-button" type="submit">{{ words.record_file_add }}</button></form>
+{% endif %}
+{% endcall %}
+{% endif %}
+{% if comments and (comments.entries or comments.add) %}
+{% call record_panel(words.record_comments) %}
+{% for c in comments.entries %}
+<p class="dmui-record-note">{{ c.who }} · {{ c.when }}{% if c.edited %} · {{ words.record_comment_edited }}{% endif %}{% for a in c.shown_to %} · {{ words["record_comment_to_" ~ a] }}{% endfor %}</p>
+<p>{{ c.text }}</p>
+{% if c.hide %}<form class="dmui-record-actions" method="post" action="{{ c.hide }}">{{ csrf_field(csrf_token) }}<button class="dmui-button" type="submit" name="hide" value="1">{{ words.record_comment_hide }}</button></form>{% endif %}
+{% if c.url %}<form class="dmui-record-actions" method="post" action="{{ c.url }}">{{ csrf_field(csrf_token) }}<textarea class="dmui-field__control" name="body" maxlength="4000" aria-label="{{ words.record_comment_change }}">{{ c.text }}</textarea><button class="dmui-button" type="submit">{{ words.record_comment_change }}</button><button class="dmui-button" type="submit" name="remove" value="1">{{ words.record_file_remove }}</button></form>{% endif %}
+{% endfor %}
+{% if comments.add %}
+<form class="dmui-record-actions" method="post" action="{{ comments.add }}">{{ csrf_field(csrf_token) }}<textarea class="dmui-field__control" name="body" maxlength="4000" required aria-label="{{ words.record_comments }}"></textarea>{% if comments.people %}<select class="dmui-field__control" name="mention" multiple aria-label="{{ words.record_comment_mention }}">{% for id, name in comments.people %}<option value="{{ id }}">{{ name }}</option>{% endfor %}</select>{% endif %}{% for a in comments.audiences %}<label><input type="checkbox" name="to_{{ a }}" value="1"> {{ words["record_comment_to_" ~ a] }}</label>{% endfor %}<button class="dmui-button" type="submit">{{ words.record_comment_add }}</button></form>
+{% endif %}
+{% endcall %}
+{% endif %}
+{% for panel in panels %}
+{% call record_panel(panel.title, title_href=panel.href) %}
+<p class="dmui-record-note">{{ panel.name }}</p>
+{{ record_facts(panel.facts) }}
+{% endcall %}
+{% endfor %}
+{% for section in sections %}
+{% call record_panel(section.title, tools=section.tools or []) %}
+{% if section.kind == "facts" %}
+{{ record_facts(section.facts, wide=true) }}
+{% elif section.failed %}
+<p class="dmui-notice" role="alert">{{ words.refresh_failed }}</p>
+{% elif not section.entries %}
+<p class="dmui-record-note">{{ words.record_none }}</p>
+{% else %}
+<div data-section="{{ section.key }}">{{ record_history(section.entries) }}</div>
+{% if section.newer or section.older %}
+<p class="dmui-record-actions">
+{% if section.newer %}<a class="dmui-button" href="{{ section.newer }}">{{ words.record_newer }}</a>{% endif %}
+{% if section.older %}<a class="dmui-button" href="{{ section.older }}">{{ words.record_older }}</a>{% endif %}
+</p>
+{% endif %}
+{% endif %}
+{% endcall %}
+{% endfor %}
+{% endcall %}
+{% endblock %}

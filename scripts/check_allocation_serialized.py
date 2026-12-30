@@ -95,10 +95,14 @@ from __future__ import annotations
 
 import argparse
 import ast
+import os
 import re
 import subprocess
 import sys
 import tomllib
+
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
 
 LEDGER_PATH = "packages/dotmac-kernel/src/dotmac_kernel/namespaces.py"
 DIGEST_NAME = "MIGRATION_OWNER_LEDGER_DIGEST"
@@ -350,6 +354,120 @@ def digest_violations(base_ledger: str, head_ledger: str) -> list[str]:
     return []
 
 
+#: The two ways a module declares itself; both take the allocation as keywords.
+MANIFEST_CALLS = ("ModuleManifest", "module_manifest")
+ALLOCATION_FIELDS = ("code", "short_code", "migration_prefix", "migration_branch")
+
+
+def _constant(tree: ast.Module, name: str) -> ast.expr | None:
+    """What the file assigns to ``name``, where it binds it once, at the top.
+    A name an import binds too is not bound once."""
+    if any(
+        (alias.asname or alias.name.split(".")[0]) == name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+    ):
+        return None
+    bound = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name)
+        and node.id == name
+        and not isinstance(node.ctx, ast.Load)
+    ]
+    if len(bound) != 1:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and bound[0] in node.targets:
+            return node.value
+        if isinstance(node, ast.AnnAssign) and node.target is bound[0]:
+            return node.value
+    return None
+
+
+def _spread(tree: ast.Module, value: ast.expr, label: str) -> dict[str, ast.expr]:
+    """The fields a ``**NAME`` hands to the manifest call: NAME is assigned once
+    to a ``dict(...)`` or ``{...}`` written out. Any other ``**`` is refused: it
+    may hold the fields, and unread they would pass as not declared."""
+    refused = GateError(
+        f"{label}: a `**` in the module's declaration must be a name the file "
+        "assigns once to a dict written out, so the ledger can be checked "
+        "statically"
+    )
+    held = _constant(tree, value.id) if isinstance(value, ast.Name) else None
+    if isinstance(held, ast.Dict):
+        if not all(
+            isinstance(key, ast.Constant) and isinstance(key.value, str)
+            for key in held.keys
+        ):
+            raise refused
+        pairs = [
+            (str(key.value), entry)  # type: ignore[union-attr]
+            for key, entry in zip(held.keys, held.values, strict=True)
+        ]
+    elif (
+        isinstance(held, ast.Call)
+        and isinstance(held.func, ast.Name)
+        and held.func.id == "dict"
+        and not held.args
+        and all(kw.arg for kw in held.keywords)
+    ):
+        pairs = [(str(kw.arg), kw.value) for kw in held.keywords]
+    else:
+        raise refused
+    fields = {name: entry for name, entry in pairs if name in ALLOCATION_FIELDS}
+    if any(
+        not isinstance(entry, ast.Constant) or not isinstance(entry.value, str)
+        for entry in fields.values()
+    ):
+        raise refused
+    return fields
+
+
+def declaring_file(
+    revision: str, path: str, source: str, *, repo: str | None = None
+) -> tuple[str, str]:
+    """(path, source) of the file that declares the module. A manifest.py that
+    declares nothing and imports from the package's own ``declared`` adds to
+    the module declared there; any other is left to be refused."""
+    package = path.split("/")[-2]
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return path, source  # declared_allocation says so
+    nodes = list(ast.walk(tree))
+    declares = any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in MANIFEST_CALLS
+        for node in nodes
+    )
+    if not declares and any(
+        isinstance(node, ast.ImportFrom) and node.module == f"{package}.declared"
+        for node in nodes
+    ):
+        beside = f"{path.rsplit('/', 1)[0]}/declared.py"
+        found = read_blob(revision, beside, repo=repo)
+        if found is not None:
+            if any(
+                isinstance(node, ast.Call)
+                and (getattr(node.func, "id", None) or getattr(node.func, "attr", None))
+                == "replace"
+                and any(
+                    kw.arg is None or kw.arg in ALLOCATION_FIELDS
+                    for kw in node.keywords
+                )
+                for node in nodes
+            ):
+                raise GateError(
+                    f"{path} adds to the module of declared.py and sets an "
+                    "allocation field itself; declare it in one place"
+                )
+            return beside, found
+    return path, source
+
+
 def declared_allocation(source: str, label: str) -> dict[str, str | None]:
     """What a manifest DECLARES, parsed fail-closed. Raises on anything unclear."""
     try:
@@ -361,27 +479,34 @@ def declared_allocation(source: str, label: str) -> dict[str, str | None]:
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
-        and node.func.id == "ModuleManifest"
+        and node.func.id in MANIFEST_CALLS
     ]
     if len(calls) != 1:
         raise GateError(
-            f"{label} declares {len(calls)} ModuleManifest(...) calls; one "
+            f"{label} declares {len(calls)} ModuleManifest(...) or "
+            "module_manifest(...) calls; one "
             "package declares exactly one module"
         )
+    spread: dict[str, ast.expr] = {}
+    for keyword in calls[0].keywords:
+        if keyword.arg is None:
+            spread |= _spread(tree, keyword.value, label)
     declared: dict[str, str | None] = {}
-    for field in ("code", "short_code", "migration_prefix", "migration_branch"):
+    for field in ALLOCATION_FIELDS:
         values = [kw.value for kw in calls[0].keywords if kw.arg == field]
+        values += [spread[field]] if field in spread else []
         if not values:
             declared[field] = None
             continue
-        if not isinstance(values[0], ast.Constant) or not isinstance(
-            values[0].value, str
-        ):
+        value = values[0]
+        if isinstance(value, ast.Name):
+            value = _constant(tree, value.id) or value
+        if not isinstance(value, ast.Constant) or not isinstance(value.value, str):
             raise GateError(
-                f"{label}: {field} must be a string literal so the ledger can "
-                "be checked statically"
+                f"{label}: {field} must be a string literal, or a name the file "
+                "assigns once to one, so the ledger can be checked statically"
             )
-        declared[field] = values[0].value
+        declared[field] = value.value
     return declared
 
 
@@ -469,7 +594,8 @@ def run_gate(base: str, head: str = "HEAD", *, repo: str | None = None) -> list[
         if source is None:
             violations.append(f"{package}: cannot read {manifests[0]} at head")
             continue
-        declared = declared_allocation(source, manifests[0])
+        path, source = declaring_file(head, manifests[0], source, repo=repo)
+        declared = declared_allocation(source, path)
 
         if declared["short_code"] is None and declared["migration_prefix"] is None:
             continue  # genuinely stateless module: owns no namespace

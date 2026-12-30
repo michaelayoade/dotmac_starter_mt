@@ -1,11 +1,121 @@
 {#
-  Installed module inventory, in mount order. Context: `modules`.
-  Read-only by design — see `platform_web.inventory` for why enable/disable is
-  a deployment decision rather than a button.
+  Installed modules in mount order, and the choice among the optional ones.
+  Context: `modules`, `choosable`, `off`, `needed`,
+  `stops`; before a switch-off also `seen` and `leaves`, and before a switch-on
+  that starts links `seen` and `arrives`.
 #}
 {% extends surface.shell or "layouts/platform.html" %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, select_field %}
 
 {% block platform_content %}
+{% if choice_state == "recovery" %}<p class="dmui-notice" role="status">Recovery: only sign-in, health and this page answer.</p>{% endif %}
+{% if choice_state == "last" %}<p class="dmui-notice" role="status">Running the last working choice, number {{ choice_number }}: the saved one can't be started.</p>{% endif %}
+{% if still_on %}<p class="dmui-notice" role="status">Saved off, still running here (restart): {{ still_on | join(", ") }}</p>{% endif %}
+{% for code, lines in closing %}<p class="dmui-notice" role="status">{{ code }} is off. Still owed: {{ lines | join("; ") }}</p>{% endfor %}
+{% if still_off %}<p class="dmui-notice" role="status">Saved on, still off here (restart): {{ still_off | join(", ") }}</p>{% endif %}
+{% if waiting %}<p class="dmui-notice" role="status">Events waiting for modules that are off: {{ waiting }}</p>{% endif %}
+<form method="post" action="/platform/modules/retention">
+{{ csrf_field(csrf_token) }}
+<label>Days a record of what was done with an event is kept
+<input type="number" name="days" min="1" max="3650" value="{{ retention_days }}" required></label>
+<label>Days an event nobody listens to waits before it is closed
+<input type="number" name="unheard_days" min="1" max="365" value="{{ unheard_days }}" required></label>
+<button type="submit" class="dmui-button">Save</button>
+</form>
+{% if closable %}
+<form method="post" action="/platform/modules/close-waiting">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="until" value="{{ until }}">
+<fieldset class="dmui-field">
+<legend class="dmui-field__label">Close what waits for a module that stays off</legend>
+{% for item in closable %}
+<label><input type="checkbox" name="type" value="{{ item.event_type }}"> {{ item.event_type }}: {{ item.number }} waiting for {{ item.modules | join(", ") }}</label><br>
+{% endfor %}
+<input type="text" name="why" aria-label="Why they are closed" placeholder="Why closed" required>
+</fieldset>
+<div class="dmui-form-actions"><button type="submit" class="dmui-button">Close chosen events</button></div>
+</form>
+{% endif %}
+{% if given_up_total %}
+<h2>Given up: {{ given_up_total }}</h2>
+<ul>
+{% for one in given_up %}
+<li>{{ one.event_type }} {{ one.about }}, since {{ one.happened | local_date }}: {{ one.error[:300] }}
+<form method="post" action="/platform/modules/given-up">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="event" value="{{ one.id }}">
+<input type="text" name="why" aria-label="Reason" placeholder="Reason" required>
+{% if not one.not_again %}<button type="submit" class="dmui-button" name="choice" value="again">Try again</button>{% endif %}
+<button type="submit" class="dmui-button" name="choice" value="leave">Leave it</button>
+</form></li>
+{% endfor %}
+</ul>
+{% endif %}
+{% for back in returned %}
+<h2>{{ back.code }} is back</h2>
+{% if back.types is none %}<p class="dmui-notice" role="status">The waiting events could not be counted.</p>
+{% else %}
+<form method="post" action="/platform/modules/answer">
+{{ csrf_field(csrf_token) }}
+<input type="hidden" name="code" value="{{ back.code }}">
+<input type="hidden" name="seen" value="{{ back.seen }}">
+<ul>
+{% for item in back.types %}
+<li>{{ item.event_type }}: {{ item.number }} waiting{% if item.handled %}, {{ item.handled }} handled by others while it was off{% endif %}{% if item.how != "job" %}{% for module, job in item.jobs %}, job {{ job }} runs{% endfor %}{% endif %};
+{% if item.how == "off" %}held until {{ item.off | join(", ") }} is on
+{% elif item.how == "shared" %}for running modules too, goes on
+{% elif item.how == "nothing" %}closed: {{ item.reasons | join(", ") }}
+{% elif item.how == "job" %}closed when {% for module, job in item.jobs %}{{ job }}{% if not loop.last %}, {% endif %}{% endfor %} has finished
+{% else %}choose for each
+<br><select name="all_{{ item.event_type }}" aria-label="Choice for all"><option value="">One by one</option><option value="deliver">Deliver all</option><option value="close">Close all</option></select>
+<input type="text" name="why_all_{{ item.event_type }}" aria-label="Why all are closed" placeholder="Why closed">
+<ul>
+{% for row, when, what in back.rows.get(item.event_type, []) %}
+<li>{{ when }} {{ what }}
+<select name="act_{{ row }}" aria-label="Choice"><option value="">Keep waiting</option><option value="deliver">Deliver</option><option value="close">Close</option></select>
+<input type="text" name="why_{{ row }}" aria-label="Why it is closed" placeholder="Why closed"></li>
+{% endfor %}
+</ul>
+{% endif %}
+</li>
+{% else %}<li>Nothing was waiting for it</li>{% endfor %}
+</ul>
+{% if back.jobs %}<ul>{% for name, how in back.jobs.items() %}<li>{{ name }}: {{ how }}{% if how == "failed" %}, starts again with the next answer{% elif how != "finished" %}, answer again when it has finished{% endif %}</li>{% endfor %}</ul>{% endif %}
+<div class="dmui-form-actions"><button type="submit" class="dmui-button">Close {{ back.closing }}, let {{ back.going_on }} go on</button></div>
+</form>
+{% endif %}
+{% endfor %}
+{% if choosable %}
+<form method="post" action="/platform/modules">
+{{ csrf_field(csrf_token) }}
+<fieldset class="dmui-field">
+<legend class="dmui-field__label">Modules this installation runs</legend>
+{% for module in modules %}
+{% if module.code in choosable %}
+<label><input type="checkbox" name="on" value="{{ module.code }}"{% if module.code not in off %} checked{% endif %}> {{ module.code }}</label>
+{% if module.code in needed %}<span>needed by {{ needed[module.code] | join(", ") }}</span>{% endif %}<br>
+{% else %}
+<label><input type="checkbox" checked disabled> {{ module.code }}</label> <span>{{ module.stays_on }}</span><br>
+{% endif %}
+{% endfor %}
+</fieldset>
+{{ select_field("stops", "A module outside the licence", [("nothing", "Stops nothing"), ("switching_on", "Cannot be switched on while it holds nothing")], value=stops, required=true) }}
+{% if seen is defined %}
+<input type="hidden" name="seen" value="{{ seen }}">
+{% endif %}
+{% for code, lines in arrives %}
+<h2>Switch on {{ code }}</h2>
+<ul>{% for line in lines %}<li>{{ line }}</li>{% endfor %}</ul>
+{% endfor %}
+{% if leaves %}
+{% for code, lines in leaves %}
+<h2>Switch off {{ code }}</h2>
+<ul>{% for line in lines %}<li>{{ line }}</li>{% else %}<li>Nothing open</li>{% endfor %}</ul>
+{% endfor %}
+{% endif %}
+<div class="dmui-form-actions"><button type="submit" class="dmui-button dmui-button--primary">{% if leaves %}Switch off at the next start{% elif arrives %}Switch on at the next start{% else %}Save for the next start{% endif %}</button></div>
+</form>
+{% endif %}
 <div style="border:1px solid var(--dmui-border-default); border-radius:var(--dmui-radius-lg);
             background:var(--dmui-surface-elevated); overflow-x:auto;">
   <table style="width:100%; border-collapse:collapse; font-size:var(--dmui-font-size-sm);">

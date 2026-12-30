@@ -46,7 +46,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from tests import test_learning_catalog as learning_catalog
@@ -344,7 +344,10 @@ def test_callback_no_capabilities_lock_retained_and_savepoint_change_refused(
                     getattr(observation, name)
             with app.begin() as contender:
                 _scope(contender, tenant)
-                with pytest.raises(Exception) as caught, contender.begin_nested():
+                with (
+                    pytest.raises(OperationalError) as caught,
+                    contender.begin_nested(),
+                ):
                     contender.execute(
                         text(
                             "SELECT id FROM public.parties WHERE id=:id "
@@ -387,7 +390,7 @@ def test_identity_delete_contention_requires_caller_rollback(
         }[table]
         deleting.execute(relation.delete().where(relation.c[column] == person))
         # Root deletion blocks admission. Bound that wait to keep the test finite.
-        with pytest.raises(Exception) as caught:
+        with pytest.raises((AdmissionContention, OperationalError)) as caught:
             with scoped(app, tenant) as db:
                 db.execute(text("SET LOCAL lock_timeout='150ms'"))
                 results.record_mcq_result(db, command(result_database), policy=Policy())
@@ -624,7 +627,7 @@ def test_lab_result_succeeds_with_select_only_identity_privileges(result_databas
         assert result.completion.certificate is not None
         assert result.score.source == "auto"
         assert all(event.status == "recorded" for event in result.events)
-    with pytest.raises(Exception) as caught:
+    with pytest.raises(ProgrammingError) as caught:
         with scoped(app, tenant) as db:
             results.record_mcq_result(db, command(result_database), policy=Policy())
     assert caught.value.orig.sqlstate == "42501"

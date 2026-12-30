@@ -25,6 +25,7 @@
 - **Use it when:** Operating provider connections through one shared integration engine.
 - **Keep in mind:** Products retain business decisions; connector plugins retain provider-specific protocol details.
 - **Details:** [Package guide](../../packages/dotmac-integration/README.md) · [Source and contract](../../packages/dotmac-integration/EXTRACTION.toml).
+- **Missing:** A webhook challenge and a provider-specific acknowledgement cannot be served where the web process holds calls for the worker (`hold_call`): both need a secret while the provider waits. They arrive with the inbox, which needs them first. No app route calls `hold_call` or `process_held_calls` yet. Old held calls are not cleared on a schedule: Starter runs no job or task on the platform plane, so they go when `process_held_calls` runs or the next call arrives at the same address.
 
 ## Flutterwave connector (`dotmac-connector-flutterwave`)
 

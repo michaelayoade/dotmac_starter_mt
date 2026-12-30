@@ -23,6 +23,8 @@ class CreateAnnouncementCommand(BaseModel):
     body_md: str
     body_html: str
     cohort_id: UUID | None = None
+    #: With departments and no class, only their people; with both, both.
+    department_ids: tuple[UUID, ...] = ()
 
 
 class DeleteAnnouncementCommand(BaseModel):

@@ -99,10 +99,76 @@ class AuditActionRegistry:
         kernel_manifest = FeatureManifest(
             name="kernel",
             audit_actions=(
+                # `dotmac_kernel.list_export.EXPORT_ACTION`
+                "list.export",
+                # `dotmac_kernel.rates`, another rate than the company's
+                "rate.used",
                 "identity.history_imported",
                 "credential.password.assigned",
                 "communication.dispatch.requeued",
                 "communication.dispatch.outcome_unknown",
+                "kernel.ask.left_out",
+                "kernel.events.decided",
+                "kernel.events.retention_set",
+                "kernel.health.marked",
+                "kernel.address.set",
+                "kernel.modules.chosen",
+                # `dotmac_kernel.removal`, from the command line
+                "kernel.modules.taken_off",
+                "kernel.modules.turned_on",
+                # the Modules page: what was asked of one that was off, and
+                # what was closed because it stays off
+                "kernel.modules.answered",
+                "kernel.modules.waiting_closed",
+                # `dotmac_kernel.record_follow_ups.NOT_DONE`
+                "record.follow_up_not_done",
+                # `dotmac_kernel.audit_record.RECORD_ACTIONS`
+                "record.created",
+                "record.changed",
+                "record.deleted",
+                "record.migrated",
+                "app_key.secrets_written",
+                "app_key.lost_reset",
+                "app_key.restore_confirmed",
+                "app_key.restore_settled",
+                # `dotmac_kernel.list_action.ACTION_EVENT`
+                "list.action",
+                # `sessions`, `access_holds`, `one_time_links`, `second_factor`
+                "session.ended",
+                "session.token_reused",
+                "access.role_right_given",
+                "access.role_right_taken",
+                "access.super_administrator_named",
+                "access.staff_given",
+                "access.staff_taken",
+                # `role_pack.apply`
+                "access.role_pack_applied",
+                "access.hold_placed",
+                "access.hold_lifted",
+                "one_time_link.issued",
+                "one_time_link.used",
+                # `access_links`
+                "access_link.made",
+                "access_link.ended",
+                "access_link.code_sent",
+                "access_link.code_refused",
+                "access_link.used",
+                "access_link.opened",
+                "access_link.acted",
+                "access_link.file_read",
+                "second_step.enrolled",
+                "second_step.reset",
+                "second_step.recovery_used",
+                "second_step.device_remembered",
+                "second_step.code_issued",
+                "second_step.rule_changed",
+                "portal.invited",
+                "portal.address_asked",
+                "portal.address_change_asked",
+                "portal.question_taken_back",
+                "portal.address_changed",
+                "portal.withdrawn",
+                "portal.signed_in",
             ),
         )
 

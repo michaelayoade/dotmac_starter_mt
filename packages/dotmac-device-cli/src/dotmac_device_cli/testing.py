@@ -46,6 +46,9 @@ class ReplayChannel:
     replies: Mapping[str, str] = field(default_factory=dict)
     default_reply: str | None = None
     eof_after_answer: bool = False
+    # Mode lines and the prompts they lead to. "quit" walks back up the stack.
+    modes: Mapping[str, str] = field(default_factory=dict)
+    stack: list[str] = field(default_factory=list)
     sent: list[str] = field(default_factory=list)
     _out: list[str] = field(default_factory=list)
     _held: list[str] = field(default_factory=list)
@@ -70,6 +73,15 @@ class ReplayChannel:
             return len(data)
         if data == "\n":
             self._out.append(f"\r\n{self.prompt}")
+            return len(data)
+        if data in self.modes:
+            self.stack.append(self.prompt)
+            self.prompt = self.modes[data]
+            self._out.append(f"{data.rstrip()}\r\n{self.prompt}")
+            return len(data)
+        if data == "quit\n" and self.stack:
+            self.prompt = self.stack.pop()
+            self._out.append(f"quit\r\n{self.prompt}")
             return len(data)
         reply = self.replies.get(data)
         if reply is None and self.default_reply is not None:

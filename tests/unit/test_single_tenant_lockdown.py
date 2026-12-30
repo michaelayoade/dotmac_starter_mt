@@ -95,4 +95,4 @@ def test_binding_is_not_configured_anywhere() -> None:
     from dotmac_kernel.config import Settings
 
     assert not hasattr(Settings(), "single_tenant_slug")
-    assert Settings().tenancy == "multi"
+    assert Settings.model_fields["tenancy"].default == "single"

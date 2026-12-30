@@ -1,0 +1,22 @@
+{# Context: lines (name, bank_code, amount, currency, reference, confirmed_by, status, open,
+   paid_url, not_paid_url), statements (date, amount, description), key, error. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field %}
+
+{% block admin_content %}
+{% call page_frame("Private lines") %}
+{% if error %}<p class="dmui-field__error" role="alert">{{ error }}</p>{% endif %}
+<table class="dmui-table">
+<thead><tr><th>Paid to</th><th>Bank code</th><th>Amount</th><th>Reference</th><th>Confirmed by</th><th>Status</th><th></th></tr></thead>
+<tbody>
+{% for line in lines %}<tr><td>{{ line.name }}</td><td>{{ line.bank_code }}</td><td>{{ line.amount }} {{ line.currency }}</td><td>{{ line.reference }}</td><td>{{ line.confirmed_by }}</td><td>{{ line.status }}</td><td>{% if line.open %}
+<form method="post" action="{{ line.paid_url }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="key" value="{{ key }}">{{ text_field("day", "Day paid") }}{{ text_field("text", "Bank reference") }}<button type="submit" class="dmui-button">Paid</button></form>
+<form method="post" action="{{ line.not_paid_url }}">{{ csrf_field(csrf_token) }}<input type="hidden" name="key" value="{{ key }}">{{ text_field("text", "Why") }}<button type="submit" class="dmui-button">Not paid</button></form>
+{% endif %}</td></tr>{% endfor %}
+</tbody>
+</table>
+{% if statements %}{% call record_panel("Statement lines") %}<ul>{% for item in statements %}<li>{{ item.date }} · {{ item.amount }} · {{ item.description }}</li>{% endfor %}</ul>{% endcall %}{% endif %}
+{% endcall %}
+{% endblock %}

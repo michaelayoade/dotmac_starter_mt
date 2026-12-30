@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
+
+from sqlalchemy.orm import Session
 
 
 class ProjectStatus(StrEnum):
@@ -26,6 +29,54 @@ class TaskStatus(StrEnum):
     REVIEW = "review"
     DONE = "done"
     CANCELED = "canceled"
+
+
+class Doer(StrEnum):
+    """Who does a template step."""
+
+    NAMED = "named"
+    ROLE = "role"
+    MANAGER = "manager"
+    PERSON = "person"
+
+
+#: Where the files of tasks are asked about; nothing contributed: none.
+TASK_DOCUMENTS_POINT = "projects.task_documents"
+#: Who knows the visits steps ask for. Its entry says
+#: ``finished_at(db, tenant_id, visit_id)``: when the visit is finished as it
+#: stands now, or ``None``.
+VISITS_POINT = "projects.visits"
+TASK_FILE_READERS_POINT = "projects.task_file_readers"
+#: Who knows the last working day a leaving list is about. Its entry says
+#: ``days(db, tenant_id, viewer, project_ids)``: ``{project id: day}`` for the
+#: lists whose day this person may read.
+LEAVING_DAY_POINT = "projects.leaving_day"
+
+
+@dataclass(frozen=True)
+class TaskDocuments:
+    """``held(db, tenant_id, task_id)``: whether the task holds a file.
+    ``listed``: its files as ``(record type, file id, name, when)``, for a page
+    that already asked the right to open them."""
+
+    code: str
+    held: Callable[[Session, UUID, UUID], bool]
+    listed: (
+        Callable[[Session, UUID, UUID], Sequence[tuple[str, UUID, str, datetime]]]
+        | None
+    ) = None
+
+
+@dataclass(frozen=True)
+class TaskFileReaders:
+    """A module's own rule for the files of some tasks. ``about(db, tenant_id,
+    task_id)`` answers the people the files are about, or ``None`` for a task
+    that is not this module's. Where it answers, only they and the holders of
+    ``right`` read the files, whatever else they may see of the task."""
+
+    code: str
+    right: str
+    about: Callable[[Session, UUID, UUID], frozenset[UUID] | None]
 
 
 class Priority(StrEnum):
@@ -48,7 +99,7 @@ class DependencyType(StrEnum):
 @dataclass(frozen=True, slots=True)
 class TaskSnapshot:
     id: UUID
-    project_id: UUID
+    project_id: UUID | None
     status: TaskStatus
     active: bool = True
 
@@ -69,6 +120,8 @@ class TemplateTask:
     description: str | None = None
     status: TaskStatus = TaskStatus.TODO
     priority: Priority = Priority.NORMAL
+    #: Calendar days; 0: the hours say how long.
+    days: int = 0
 
     def __post_init__(self) -> None:
         if not self.key.strip():
@@ -108,7 +161,8 @@ class ProjectCreate:
 
 @dataclass(frozen=True, slots=True)
 class TaskCreate:
-    project_id: UUID
+    #: None: a task of its own.
+    project_id: UUID | None
     title: str
     description: str | None = None
     parent_task_id: UUID | None = None
@@ -118,6 +172,10 @@ class TaskCreate:
     starts_at: datetime | None = None
     due_at: datetime | None = None
     created_by_id: UUID | None = None
+    #: ``(record kind, id)`` of what the task is about.
+    about: tuple[str, UUID] | None = None
+    #: Whose it is to do.
+    assignee_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,7 +212,7 @@ class CommentCreate:
     out of ``repr`` so the text never reaches a log through a traceback.
     """
 
-    project_id: UUID
+    project_id: UUID | None
     body: str = field(repr=False)
     is_internal: bool
     author_id: UUID | None
@@ -175,7 +233,7 @@ class CommentRecord:
 
     id: UUID
     tenant_id: UUID
-    project_id: UUID
+    project_id: UUID | None
     task_id: UUID | None
     body: str | None = field(repr=False)
     is_internal: bool
@@ -194,6 +252,9 @@ class CommentPage:
 
 __all__ = [
     "COMMENT_ERASE_PERMISSION",
+    "LEAVING_DAY_POINT",
+    "TASK_DOCUMENTS_POINT",
+    "TASK_FILE_READERS_POINT",
     "ActorPermissionReader",
     "CommentCreate",
     "CommentPage",
@@ -201,14 +262,61 @@ __all__ = [
     "CommentRecord",
     "DependencySpec",
     "DependencyType",
+    "Doer",
     "Priority",
     "ProjectCreate",
     "ProjectStatus",
     "ScheduledTask",
     "TaskCreate",
+    "TaskDocuments",
+    "TaskFileReaders",
     "TaskSnapshot",
     "TaskStatus",
     "TemplateDefinition",
     "TemplateDependency",
     "TemplateTask",
 ]
+
+
+class MilestoneStatus(StrEnum):
+    OPEN = "open"
+    ACHIEVED = "achieved"
+    MISSED = "missed"
+    CANCELED = "canceled"
+
+
+class PaperSort(StrEnum):
+    """What a contractor hands in on a project."""
+
+    ROUTE_REVISION = "route_revision"
+    AS_BUILT = "as_built"
+    CLOSE_OUT = "close_out"
+
+
+class PaperStatus(StrEnum):
+    HANDED_IN = "handed_in"
+    ACCEPTED = "accepted"
+    SENT_BACK = "sent_back"
+
+
+class TimeStatus(StrEnum):
+    RECORDED = "recorded"
+    APPROVED = "approved"
+    RETURNED = "returned"
+
+
+#: A task made from a template step that asks for a visit: ids and its title.
+VISIT_ASKED_EVENT = "projects.task.visit_asked.v1"
+#: A step marked "finishing this starts the service" is done: the sold line that
+#: gets its service. Ids only.
+INSTALLED_EVENT = "projects.installation.ready.v1"
+#: Who may see what the hours of a project cost: pay can be read off it.
+HOURS_COST_PERMISSION = "projects.hours_cost.read"
+
+#: Where a module says what a project has cost. An entry's ``target`` has
+#: ``label``, the right ``right`` that may see it, and
+#: ``totals(ctx, project_id) -> [(currency, Decimal)]``.
+COSTS_POINT = "projects.costs"
+#: ``why_not(db, tenant_id, party_id) -> str | None``: whoever may bar a supplier
+#: says why they are not newly chosen as contractor.
+CONTRACTOR_BAR_POINT = "projects.contractor_bar"

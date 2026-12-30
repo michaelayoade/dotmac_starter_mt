@@ -71,14 +71,20 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final
+from typing import Any, Final, cast
 from uuid import UUID
 
-from dotmac_integration.models import (
-    ConnectorInstallation,
-    DeliveryAttempt,
-    InboxReceipt,
-    PollingCheckpoint,
+from dotmac_integration.outcome_told import OWNERS_TO_REPEAT, owner_repeats
+from dotmac_integration.planes import (
+    PLATFORM,
+    Delivery,
+    Receipt,
+    bindings,
+    checkpoints,
+    deliveries,
+    installations,
+    receipts,
+    scope_of,
 )
 from dotmac_integration.policy import DEFAULT_POLICY, ExecutionPolicy
 
@@ -120,8 +126,10 @@ def record_operation(
     entity_id: str | None = None,
     actor_admin_id: UUID | None = None,
     details: dict[str, object] | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> Any:
-    """Write one platform audit event for an integration operation.
+    """Write one audit event for an integration operation, in the trail of
+    whoever owns the connection: an organisation's, or the platform's.
 
     An ADAPTER over `dotmac_kernel.audit.write_platform_audit_event`, for the
     same reason `idempotency` adapts the kernel's: the fleet has one platform
@@ -132,8 +140,22 @@ def record_operation(
     a top-level import would make this package unimportable without a
     configured database.
     """
-    from dotmac_kernel.audit import write_platform_audit_event
+    from dotmac_kernel.audit import write_audit_event, write_platform_audit_event
 
+    if tenant_id != PLATFORM:
+        actor = (details or {}).get("actor") or actor_admin_id
+        about: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "action": f"{AUDIT_ACTION_PREFIX}.{action}",
+            "entity_type": entity_type,
+            "entity_id": entity_id,
+            "details": details or {},
+        }
+        if actor:
+            return write_audit_event(
+                db, actor_type="user", actor_id=str(actor), **about
+            )
+        return write_audit_event(db, actor_type="system", **about)
     return write_platform_audit_event(
         db,
         actor_admin_id=actor_admin_id,
@@ -154,6 +176,15 @@ class HealthReport:
     reconciliation_required: int = 0
     receipts_unprocessed: int = 0
     checkpoints_stale: int = 0
+    #: Records that failed and will be tried again, and those given up.
+    records_failing: int = 0
+    records_given_up: int = 0
+    #: Lists nobody reads until resumed, and lists whose last attempt failed.
+    lists_paused: int = 0
+    lists_failing: int = 0
+    #: Lists that are on and not paused and have had no success for longer than
+    #: they may be behind, whatever the reason.
+    lists_behind: int = 0
 
     @property
     def needs_attention(self) -> bool:
@@ -174,17 +205,43 @@ def health_report(
     installation_id: UUID | None = None,
     now: datetime | None = None,
     stale_checkpoint_after_seconds: int = 24 * 60 * 60,
+    tenant_id: UUID = PLATFORM,
 ) -> HealthReport:
     """Count what is stuck. Derived at read time — nothing here is stored."""
     from sqlalchemy import func, or_, select
 
     moment = now or datetime.now(UTC)
+    outbox, inbox = deliveries(tenant_id), receipts(tenant_id)
+    cursors = checkpoints(tenant_id)
 
     def _count(model: Any, *where: Any) -> int:
-        query = select(func.count()).select_from(model).where(*where)
+        query = select(func.count()).select_from(model)
+        query = query.where(*_mine(model, tenant_id), *where)
         if installation_id is not None and hasattr(model, "installation_id"):
             query = query.where(model.installation_id == installation_id)
+        elif installation_id is not None and model is cursors:
+            held = bindings(tenant_id)
+            query = query.where(
+                model.capability_binding_id.in_(
+                    select(held.id).where(held.installation_id == installation_id)
+                )
+            )
         return int(db.execute(query).scalar_one() or 0)
+
+    def _behind() -> int:
+        if tenant_id == PLATFORM:
+            return 0
+        held, connected = bindings(tenant_id), installations(tenant_id)
+        return _count(
+            cursors,
+            cursors.paused_as.is_(None),
+            cursors.success_due_by < moment,
+            cursors.capability_binding_id.in_(
+                select(held.id)
+                .join(connected, connected.id == held.installation_id)
+                .where(held.state == "enabled", connected.state == "enabled")
+            ),
+        )
 
     stale_before = datetime.fromtimestamp(
         moment.timestamp() - max(0, stale_checkpoint_after_seconds), tz=UTC
@@ -192,29 +249,36 @@ def health_report(
 
     return HealthReport(
         in_flight_expired=_count(
-            DeliveryAttempt,
-            DeliveryAttempt.state == "in_flight",
-            DeliveryAttempt.leased_until.is_not(None),
-            DeliveryAttempt.leased_until < moment,
+            outbox,
+            outbox.state == "in_flight",
+            outbox.leased_until.is_not(None),
+            outbox.leased_until < moment,
         ),
         retryable_overdue=_count(
-            DeliveryAttempt,
-            DeliveryAttempt.state.in_(("pending", "retryable")),
-            DeliveryAttempt.next_attempt_at.is_not(None),
-            DeliveryAttempt.next_attempt_at < moment,
+            outbox,
+            outbox.state.in_(("pending", "retryable")),
+            outbox.next_attempt_at.is_not(None),
+            outbox.next_attempt_at < moment,
         ),
-        dead_letter=_count(DeliveryAttempt, DeliveryAttempt.state == "dead_letter"),
+        dead_letter=_count(outbox, outbox.state == "dead_letter"),
         reconciliation_required=_count(
-            DeliveryAttempt, DeliveryAttempt.state == "reconciliation_required"
+            outbox, outbox.state == "reconciliation_required"
         ),
-        receipts_unprocessed=_count(
-            InboxReceipt, InboxReceipt.state.in_(("verified", "processing"))
+        receipts_unprocessed=_count(inbox, inbox.state.in_(("verified", "processing"))),
+        records_failing=_count(inbox, inbox.state == "retryable"),
+        records_given_up=_count(inbox, inbox.state == "dead_letter"),
+        lists_paused=(
+            0
+            if tenant_id == PLATFORM
+            else _count(cursors, cursors.paused_as.is_not(None))
         ),
+        lists_failing=_count(cursors, cursors.attempt_count > 0),
+        lists_behind=_behind(),
         checkpoints_stale=_count(
-            PollingCheckpoint,
+            cursors,
             or_(
-                PollingCheckpoint.advanced_at.is_(None),
-                PollingCheckpoint.advanced_at < stale_before,
+                cursors.advanced_at.is_(None),
+                cursors.advanced_at < stale_before,
             ),
         ),
     )
@@ -254,6 +318,11 @@ METRIC_NAMES: Final[tuple[str, ...]] = (
     "integration_inbound_receipts_unprocessed",
     "integration_connector_installations_quarantined",
 )
+
+
+def _mine(table: Any, tenant_id: UUID) -> tuple[Any, ...]:
+    """The organisation's rows, also for a login that sees all of them."""
+    return () if tenant_id == PLATFORM else (table.tenant_id == tenant_id,)
 
 
 def _as_utc(moment: datetime) -> datetime:
@@ -334,6 +403,7 @@ def dispatch_metrics(
     installation_id: UUID | None = None,
     policy: ExecutionPolicy = DEFAULT_POLICY,
     now: datetime | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> DispatchMetrics:
     """Count and measure the outbound runtime. Nothing here is stored.
 
@@ -352,7 +422,11 @@ def dispatch_metrics(
     moment = now or datetime.now(UTC)
     window_start = moment - timedelta(seconds=policy.metrics_window_seconds)
 
+    outbox, inbox = deliveries(tenant_id), receipts(tenant_id)
+    installed = installations(tenant_id)
+
     def _scoped(query: Any, model: Any) -> Any:
+        query = query.where(*_mine(model, tenant_id))
         if installation_id is not None and hasattr(model, "installation_id"):
             return query.where(model.installation_id == installation_id)
         return query
@@ -365,10 +439,10 @@ def dispatch_metrics(
 
     oldest = db.execute(
         _scoped(
-            select(func.min(DeliveryAttempt.created_at)).where(
-                DeliveryAttempt.state.in_((*queued_states, "in_flight"))
+            select(func.min(outbox.created_at)).where(
+                outbox.state.in_((*queued_states, "in_flight"))
             ),
-            DeliveryAttempt,
+            outbox,
         )
     ).scalar_one_or_none()
     oldest_age = (
@@ -386,28 +460,28 @@ def dispatch_metrics(
     attempts_total, attempted_rows = db.execute(
         _scoped(
             select(
-                func.coalesce(func.sum(DeliveryAttempt.attempt_count), 0),
+                func.coalesce(func.sum(outbox.attempt_count), 0),
                 func.coalesce(
-                    func.sum(case((DeliveryAttempt.attempt_count >= 1, 1), else_=0)),
+                    func.sum(case((outbox.attempt_count >= 1, 1), else_=0)),
                     0,
                 ),
-            ).select_from(DeliveryAttempt),
-            DeliveryAttempt,
+            ).select_from(outbox),
+            outbox,
         )
     ).one()
 
     delivered_rows = (
         db.execute(
             _scoped(
-                select(DeliveryAttempt.created_at, DeliveryAttempt.delivered_at)
+                select(outbox.created_at, outbox.delivered_at)
                 .where(
-                    DeliveryAttempt.state == "delivered",
-                    DeliveryAttempt.delivered_at.is_not(None),
-                    DeliveryAttempt.delivered_at >= window_start,
+                    outbox.state == "delivered",
+                    outbox.delivered_at.is_not(None),
+                    outbox.delivered_at >= window_start,
                 )
-                .order_by(DeliveryAttempt.delivered_at.desc())
+                .order_by(outbox.delivered_at.desc())
                 .limit(policy.metrics_sample_limit),
-                DeliveryAttempt,
+                outbox,
             )
         )
     ).all()
@@ -420,11 +494,12 @@ def dispatch_metrics(
     quarantined = int(
         db.execute(
             select(func.count())
-            .select_from(ConnectorInstallation)
+            .select_from(installed)
             .where(
-                ConnectorInstallation.state == "quarantined",
+                installed.state == "quarantined",
+                *_mine(installed, tenant_id),
                 *(
-                    (ConnectorInstallation.id == installation_id,)
+                    (installed.id == installation_id,)
                     if installation_id is not None
                     else ()
                 ),
@@ -434,19 +509,19 @@ def dispatch_metrics(
     )
 
     return DispatchMetrics(
-        queue_depth=_count(DeliveryAttempt, DeliveryAttempt.state.in_(queued_states)),
+        queue_depth=_count(outbox, outbox.state.in_(queued_states)),
         in_flight=_count(
-            DeliveryAttempt,
-            DeliveryAttempt.state == "in_flight",
-            DeliveryAttempt.leased_until.is_not(None),
-            DeliveryAttempt.leased_until >= moment,
+            outbox,
+            outbox.state == "in_flight",
+            outbox.leased_until.is_not(None),
+            outbox.leased_until >= moment,
         ),
         in_flight_expired=_count(
-            DeliveryAttempt,
-            DeliveryAttempt.state == "in_flight",
+            outbox,
+            outbox.state == "in_flight",
             or_(
-                DeliveryAttempt.leased_until.is_(None),
-                DeliveryAttempt.leased_until < moment,
+                outbox.leased_until.is_(None),
+                outbox.leased_until < moment,
             ),
         ),
         oldest_queued_age_seconds=oldest_age,
@@ -455,15 +530,13 @@ def dispatch_metrics(
             sum(latencies) / len(latencies) if latencies else 0.0
         ),
         delivered_window=len(latencies),
-        retry_scheduled=_count(DeliveryAttempt, DeliveryAttempt.state == "retryable"),
+        retry_scheduled=_count(outbox, outbox.state == "retryable"),
         retries_total=max(0, int(attempts_total or 0) - int(attempted_rows or 0)),
-        failed_total=_count(DeliveryAttempt, DeliveryAttempt.state == "dead_letter"),
+        failed_total=_count(outbox, outbox.state == "dead_letter"),
         reconciliation_required=_count(
-            DeliveryAttempt, DeliveryAttempt.state == "reconciliation_required"
+            outbox, outbox.state == "reconciliation_required"
         ),
-        receipts_unprocessed=_count(
-            InboxReceipt, InboxReceipt.state.in_(("verified", "processing"))
-        ),
+        receipts_unprocessed=_count(inbox, inbox.state.in_(("verified", "processing"))),
         installations_quarantined=quarantined,
     )
 
@@ -480,12 +553,12 @@ _REPLAYABLE_RECEIPT_STATES = frozenset({"dead_letter", "retryable"})
 
 def replay_delivery(
     db: Any,
-    delivery: DeliveryAttempt,
+    delivery: Delivery,
     *,
     actor_admin_id: UUID | None = None,
     reason: str,
     acknowledge_possible_duplicate: bool = False,
-) -> DeliveryAttempt:
+) -> Delivery:
     """Return a stuck delivery to the queue, with its budget reset.
 
     `reason` is required. A repair with no stated reason is indistinguishable
@@ -502,6 +575,7 @@ def replay_delivery(
     # Pending edits are flushed first so the refresh does not discard them.
     from dotmac_integration.retention import is_delivery_redacted
 
+    tenant_id = scope_of(delivery)
     db.flush()
     db.refresh(delivery, with_for_update=True)
     if is_delivery_redacted(delivery):
@@ -509,6 +583,10 @@ def replay_delivery(
             "delivery payload was redacted by retention; a tombstone is not a "
             "payload and must not be sent"
         )
+    if delivery.error_code == "not_sent":
+        raise NotRepairable("a person closed this as not sent")
+    if owner_repeats(delivery.event_type):
+        raise NotRepairable(OWNERS_TO_REPEAT)
     if delivery.state == "reconciliation_required" and not (
         acknowledge_possible_duplicate
     ):
@@ -534,6 +612,8 @@ def replay_delivery(
     # no-op that looks like an action: the very next outcome dead-letters it.
     delivery.attempt_count = 0
     delivery.next_attempt_at = None
+    if tenant_id != PLATFORM:
+        cast(Any, delivery).first_failed_at = None
     delivery.leased_until = None
     delivery.error_code = None
     delivery.error_detail = None
@@ -544,6 +624,7 @@ def replay_delivery(
         entity_type="delivery_attempt",
         entity_id=str(delivery.id),
         actor_admin_id=actor_admin_id,
+        tenant_id=tenant_id,
         details={
             "reason": reason,
             "previous_state": previous_state,
@@ -557,23 +638,26 @@ def replay_delivery(
 
 def replay_receipt(
     db: Any,
-    receipt: InboxReceipt,
+    receipt: Receipt,
     *,
     actor_admin_id: UUID | None = None,
     reason: str,
-) -> InboxReceipt:
+) -> Receipt:
     """Return a stuck inbound receipt to `verified` for reprocessing."""
     if receipt.state not in _REPLAYABLE_RECEIPT_STATES:
         raise NotRepairable(
             f"receipt is {receipt.state!r}; only "
             f"{sorted(_REPLAYABLE_RECEIPT_STATES)} may be replayed"
         )
+    tenant_id = scope_of(receipt)
     previous_state, previous_attempts = receipt.state, receipt.attempt_count
 
     # Preserve delivery_snapshot_json and every frozen identity field. Resetting
     # the retry budget neither unfreezes a dispatch nor proves legacy history fresh.
     receipt.state = "verified"
     receipt.attempt_count = 0
+    if tenant_id != PLATFORM:
+        cast(Any, receipt).first_failed_at = None
     receipt.error_code = None
     receipt.error_detail = None
 
@@ -583,6 +667,7 @@ def replay_receipt(
         entity_type="inbox_receipt",
         entity_id=str(receipt.id),
         actor_admin_id=actor_admin_id,
+        tenant_id=tenant_id,
         details={
             "reason": reason,
             "previous_state": previous_state,
@@ -593,7 +678,11 @@ def replay_receipt(
 
 
 def release_expired_leases(
-    db: Any, *, now: datetime | None = None, actor_admin_id: UUID | None = None
+    db: Any,
+    *,
+    now: datetime | None = None,
+    actor_admin_id: UUID | None = None,
+    tenant_id: UUID = PLATFORM,
 ) -> int:
     """Settle deliveries whose worker died. Returns the count.
 
@@ -613,6 +702,10 @@ def release_expired_leases(
 
     moment = now or datetime.now(UTC)
     moved = ambiguate_expired_delivery_leases(
-        db, now=moment, via="sweep", actor_admin_id=actor_admin_id
+        db,
+        now=moment,
+        via="sweep",
+        actor_admin_id=actor_admin_id,
+        tenant_id=tenant_id,
     )
     return len(moved)

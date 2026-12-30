@@ -11,7 +11,10 @@ import dotmac_banking
 from dotmac_banking import models
 from dotmac_banking.manifest import module
 from dotmac_kernel.prerequisites import (
+    APP_KEY_GUARD_V1,
+    APP_RESTORES_V1,
     MODULE_DATABASE_ROLES_V1,
+    ROAD_ONLY_V1,
     TENANT_SCOPE_CATALOG_V1,
 )
 
@@ -32,6 +35,9 @@ def test_manifest_allocates_one_tenant_only_banking_lineage() -> None:
     assert set(module.requires) == {
         TENANT_SCOPE_CATALOG_V1.name,
         MODULE_DATABASE_ROLES_V1.name,
+        APP_KEY_GUARD_V1.name,
+        APP_RESTORES_V1.name,
+        ROAD_ONLY_V1.name,
     }
     declared = tomllib.loads((PACKAGE / "pyproject.toml").read_text(encoding="utf-8"))[
         "tool"
@@ -83,7 +89,6 @@ def test_banking_imports_no_product_or_sibling_domain() -> None:
         "app",
         "dotmac_accounting",
         "dotmac_billing",
-        "dotmac_finance",
         "dotmac_payroll",
         "dotmac_tax",
     }
@@ -106,7 +111,9 @@ def test_banking_services_are_flush_only() -> None:
 
 
 def test_banking_migration_forces_rls_on_every_declared_table() -> None:
-    source = MIGRATION.read_text(encoding="utf-8")
+    source = "\n".join(
+        path.read_text(encoding="utf-8") for path in MIGRATION.parent.glob("bk_*.py")
+    )
     compact = re.sub(r"\s+", " ", source)
     for table in module.tables:
         assert (

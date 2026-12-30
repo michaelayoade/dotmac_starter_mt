@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from uuid import UUID
+
+from dotmac_kernel.exceptions import ConflictError
 
 from dotmac_projects.contracts import (
     DependencySpec,
@@ -19,7 +21,13 @@ from dotmac_projects.contracts import (
 
 
 class ProjectLifecycleError(ValueError):
-    """Base refusal raised by the transport-neutral owner."""
+    """Base refusal raised by the transport-neutral owner. The message is for
+    the log; ``said`` is the sentence for the person who pressed, where there is
+    one."""
+
+    def __init__(self, message: str = "", *, said: str = "") -> None:
+        super().__init__(message)
+        self.said = said
 
 
 class InvalidTransition(ProjectLifecycleError):
@@ -33,9 +41,23 @@ class StaleState(ProjectLifecycleError):
 class RelationshipConflict(ProjectLifecycleError):
     """A hierarchy or dependency relation would violate aggregate integrity."""
 
-    def __init__(self, message: str, *, related_ids: Iterable[UUID] = ()) -> None:
-        super().__init__(message)
+    def __init__(
+        self, message: str, *, related_ids: Iterable[UUID] = (), said: str = ""
+    ) -> None:
+        super().__init__(message, said=said)
         self.related_ids = tuple(related_ids)
+
+
+def said_to_person(refused: ProjectLifecycleError) -> Exception:
+    """What the road a person pressed raises: the sentence as a refusal, or the
+    error itself, a fault for the log."""
+    if not refused.said:
+        return refused
+    return ConflictError(refused.said, code="blocked")
+
+
+CHANGED_MEANWHILE = "It was changed meanwhile. Open it again."
+_BAD_TEMPLATE = "The template's steps wait for each other wrongly. Change the template."
 
 
 _TERMINAL_PROJECTS = frozenset({ProjectStatus.COMPLETED, ProjectStatus.CANCELED})
@@ -50,13 +72,15 @@ def transition_project(
 ) -> ProjectStatus:
     if current is not expected:
         raise StaleState(
-            f"project status expected {expected.value}, found {current.value}"
+            f"project status expected {expected.value}, found {current.value}",
+            said=CHANGED_MEANWHILE,
         )
     if current is requested:
         return current
     if current in _TERMINAL_PROJECTS:
         raise InvalidTransition(
-            f"terminal project status {current.value} cannot change"
+            f"terminal project status {current.value} cannot change",
+            said="The project is closed, so its status can't change.",
         )
     return requested
 
@@ -70,17 +94,22 @@ def transition_task(
 ) -> TaskStatus:
     if current is not expected:
         raise StaleState(
-            f"task status expected {expected.value}, found {current.value}"
+            f"task status expected {expected.value}, found {current.value}",
+            said=CHANGED_MEANWHILE,
         )
     if current is requested:
         return current
     if current in _TERMINAL_TASKS:
-        raise InvalidTransition(f"terminal task status {current.value} cannot change")
+        raise InvalidTransition(
+            f"terminal task status {current.value} cannot change",
+            said="The task is closed, so its status can't change.",
+        )
     blockers = tuple(incomplete_dependency_ids)
     if requested is TaskStatus.DONE and blockers:
         raise RelationshipConflict(
             "task cannot finish before every active dependency is done",
             related_ids=blockers,
+            said="Finish what this task waits for first.",
         )
     return requested
 
@@ -114,19 +143,26 @@ def validate_dependency_replacement(
     reviewed = tuple(replacements)
     ids = tuple(item.depends_on_task_id for item in reviewed)
     if len(ids) != len(set(ids)):
-        raise RelationshipConflict("duplicate dependency task")
+        raise RelationshipConflict(
+            "duplicate dependency task", said="It waits for that task already."
+        )
     if task.id in ids:
-        raise RelationshipConflict("task cannot depend on itself")
+        raise RelationshipConflict(
+            "task cannot depend on itself", said="A task can't wait for itself."
+        )
     for predecessor_id in ids:
         predecessor = tasks.get(predecessor_id)
         if predecessor is None or not predecessor.active:
             raise RelationshipConflict(
-                "dependency must name an active task", related_ids=(predecessor_id,)
+                "dependency must name an active task",
+                related_ids=(predecessor_id,),
+                said="Choose an open task.",
             )
         if predecessor.project_id != task.project_id:
             raise RelationshipConflict(
                 "dependency tasks must belong to the same project",
                 related_ids=(predecessor_id,),
+                said="Choose a task of the same project.",
             )
 
     edges = {
@@ -136,7 +172,10 @@ def validate_dependency_replacement(
     }
     edges[task.id] = set(ids)
     if _graph_has_cycle(edges):
-        raise RelationshipConflict("dependency replacement would create a cycle")
+        raise RelationshipConflict(
+            "dependency replacement would create a cycle",
+            said="Tasks would then wait for each other in a circle.",
+        )
     return reviewed
 
 
@@ -149,12 +188,21 @@ def _template_order(
     seen_edges: set[tuple[str, str]] = set()
     for dependency in dependencies:
         if dependency.task_key not in tasks or dependency.depends_on_key not in tasks:
-            raise RelationshipConflict("template dependency names an unknown task")
+            raise RelationshipConflict(
+                "template dependency names an unknown task",
+                said=_BAD_TEMPLATE,
+            )
         if dependency.task_key == dependency.depends_on_key:
-            raise RelationshipConflict("template task cannot depend on itself")
+            raise RelationshipConflict(
+                "template task cannot depend on itself",
+                said=_BAD_TEMPLATE,
+            )
         edge = (dependency.task_key, dependency.depends_on_key)
         if edge in seen_edges:
-            raise RelationshipConflict("duplicate template dependency")
+            raise RelationshipConflict(
+                "duplicate template dependency",
+                said=_BAD_TEMPLATE,
+            )
         seen_edges.add(edge)
         incoming[dependency.task_key].add(dependency.depends_on_key)
         dependents[dependency.depends_on_key].add(dependency.task_key)
@@ -179,7 +227,10 @@ def _template_order(
                 ready.append(dependent)
         ready.sort(key=lambda item: (tasks[item].sort_order, item))
     if len(ordered) != len(tasks):
-        raise RelationshipConflict("template dependency graph contains a cycle")
+        raise RelationshipConflict(
+            "template dependency graph contains a cycle",
+            said=_BAD_TEMPLATE,
+        )
     return tuple(ordered)
 
 
@@ -187,11 +238,15 @@ def schedule_template(
     project_start: datetime,
     tasks: Iterable[TemplateTask],
     dependencies: Iterable[TemplateDependency],
+    after: Callable[[datetime, int], datetime] | None = None,
 ) -> tuple[ScheduledTask, ...]:
     task_list = tuple(tasks)
     by_key = {task.key: task for task in task_list}
     if len(by_key) != len(task_list):
-        raise RelationshipConflict("duplicate template task key")
+        raise RelationshipConflict(
+            "duplicate template task key",
+            said=_BAD_TEMPLATE,
+        )
     dependency_list = tuple(dependencies)
     ordered = _template_order(by_key, dependency_list)
     by_target: dict[str, list[TemplateDependency]] = {}
@@ -201,7 +256,11 @@ def schedule_template(
     scheduled: dict[str, ScheduledTask] = {}
     for key in ordered:
         task = by_key[key]
-        duration = timedelta(hours=task.effort_hours)
+        duration = (
+            timedelta(days=task.days)
+            if task.days
+            else timedelta(hours=task.effort_hours)
+        )
         constraints: list[datetime] = []
         for dependency in by_target.get(key, []):
             predecessor = scheduled[dependency.depends_on_key]
@@ -218,7 +277,9 @@ def schedule_template(
         scheduled[key] = ScheduledTask(
             key=key,
             starts_at=starts_at,
-            due_at=starts_at + duration,
+            due_at=after(starts_at, task.days)
+            if after is not None and task.days
+            else starts_at + duration,
         )
     return tuple(scheduled[key] for key in ordered)
 

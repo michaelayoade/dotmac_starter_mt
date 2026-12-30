@@ -7,6 +7,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
 from sqlalchemy import (
@@ -269,6 +270,25 @@ APPEND_ONLY_MODELS = (
     MetricProjectionRebuild,
 )
 TENANT_TABLES: tuple[str, ...] = tuple(model.__tablename__ for model in TENANT_MODELS)
+
+
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    MetricObservation,
+    written_by=("dotmac_analytics.service:_record_batch_effect",),
+    shown=False,
+)
+
+table_words.say(
+    MetricPoint,
+    written_by=(
+        "dotmac_analytics.service:_new_point",
+        "dotmac_analytics.service:_copy_observation_to_point",
+        "dotmac_analytics.service:rebuild_projection",
+    ),
+    shown=False,
+)
 
 __all__ = [
     "APPEND_ONLY_MODELS",

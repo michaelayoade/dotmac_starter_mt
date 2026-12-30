@@ -1,0 +1,17 @@
+{% extends "staff_workspace/shell.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/shell_parts.html" import search_group %}
+{% from "dotmac_ui/components/entity_link.html" import entity_link %}
+{% from "dotmac_ui/components/empty_state.html" import empty_state %}
+{% block admin_content %}
+{% call page_frame(page_title) %}
+{% for group in groups %}
+{% call search_group("sg-" ~ group.kind) %}
+<h2 id="sg-{{ group.kind }}">{{ group.label }}</h2>
+<ul>{% for r in group.results %}<li>{{ entity_link(r.link) }}{% if r.detail %} <span>{{ r.detail }}</span>{% endif %}</li>{% endfor %}</ul>
+{% endcall %}
+{% else %}
+{% if q|length >= 2 %}{{ empty_state(title="No results") }}{% endif %}
+{% endfor %}
+{% endcall %}
+{% endblock %}

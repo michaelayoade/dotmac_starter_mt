@@ -18,6 +18,7 @@ from alembic import command
 from alembic.config import Config
 from tests import test_billing_isolation as billing
 from tests.billing_predecessor_fixtures import predecessor_obligation_columns
+from tests.past_the_orm import write_past_the_orm
 
 REVISION = "bi_0010_line_source_key"
 PREDECESSOR = "bi_0009_opening_window"
@@ -223,7 +224,7 @@ def _probe(connection, plane, source):
         f"DELETE FROM mod_billing.{table} WHERE id=:id",
     ):
         with pytest.raises(DBAPIError) as error, connection.begin_nested():
-            connection.execute(text(mutation), {"id": line_id})
+            write_past_the_orm(connection, text(mutation), {"id": line_id})
         assert error.value.orig.sqlstate == "23001"
     # Copying the issued row as another line still reaches the old INSERT guard.
     copied = billing._table_columns(connection, table)
@@ -233,7 +234,8 @@ def _probe(connection, plane, source):
         for column in ordered
     ]
     with pytest.raises(DBAPIError) as error, connection.begin_nested():
-        connection.execute(
+        write_past_the_orm(
+            connection,
             text(
                 f"INSERT INTO mod_billing.{table} ({','.join(ordered)}) "
                 f"SELECT {','.join(expressions)} FROM mod_billing.{table} WHERE id=:id"

@@ -1,0 +1,26 @@
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field, text_field, checkbox_field, select_field %}
+{% block admin_content %}
+{% call page_frame("Escalation policies") %}
+{% for row in rows %}
+<form method="post" action="{{ surface_url('save', code=row.code) }}">
+<h2>{{ row.name }} {% if row.on %}{{ status_badge("On", "positive") }}{% else %}{{ status_badge("Off", "neutral") }}{% endif %}
+{% if refused == row.code %}{{ status_badge("Not saved", "negative") }}{% endif %}</h2>
+{{ csrf_field(csrf_token) }}
+{% for level in row.levels %}
+<h3>Level {{ loop.index }}</h3>
+{{ text_field("after", "After (hours)", value=level.after, kind="number") }}
+{{ text_field("roles", "Roles", value=level.roles) }}
+{{ text_field("people", "People (e-mail)", value=level.people) }}
+{% endfor %}
+{{ text_field("repeat", "Again every (hours)", value=row.repeat, kind="number") }}
+{{ select_field("clock", "Hours counted", [("always", "Always"), ("working", "Working hours")], value=row.clock) }}
+{{ checkbox_field("after_taken", "After somebody has it, later levels are told", checked=row.after_taken) }}
+{{ checkbox_field("on", "On", checked=row.on) }}
+<button type="submit" class="dmui-button">Save</button>
+</form>
+{% endfor %}
+{% endcall %}
+{% endblock %}

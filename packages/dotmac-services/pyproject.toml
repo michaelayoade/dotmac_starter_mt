@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "dotmac-services"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Authoritative tenant service-instance lifecycle"
 authors = ["DotMac"]
 readme = "README.md"
@@ -13,7 +13,43 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a91"
+dotmac-customers = ">=0.1.0a5"
 sqlalchemy = "^2.0"
+dotmac-template-studio = { version = ">=0.1.0a1", optional = true }
+dotmac-ipam = { version = ">=0.2.0a1", optional = true }
+dotmac-work-orders = { version = ">=0.1.0a2", optional = true }
+dotmac-pon-access = { version = ">=0.1.0a1", optional = true }
+dotmac-subscriptions = { version = ">=0.1.0a4", optional = true }
+dotmac-service-changes = { version = ">=0.1.0a2", optional = true }
+dotmac-network-access = { version = ">=0.1.0a3", optional = true }
+dotmac-network-control = { version = ">=0.1.0a1", optional = true }
+dotmac-billing = { version = ">=0.1.0a13", optional = true }
+dotmac-usage-rating = { version = ">=0.1.0a3", optional = true }
+dotmac-sales = { version = ">=0.1.0a2", optional = true }
+dotmac-usage = { version = ">=0.1.0a3", optional = true }
+dotmac-network-inventory = { version = ">=0.1.0a1", optional = true }
+
+[tool.poetry.extras]
+notices = ["dotmac-template-studio"]
+services_addresses = ["dotmac-ipam"]
+ipam_customer_search = ["dotmac-ipam"]
+network_access_customer_search = ["dotmac-network-access"]
+pon_access_customer_search = ["dotmac-pon-access"]
+services_collection = ["dotmac-work-orders"]
+services_visits = ["dotmac-work-orders"]
+services_devices = ["dotmac-pon-access"]
+services_installed = ["dotmac-subscriptions"]
+services_payers = ["dotmac-subscriptions", "dotmac-billing", "dotmac-usage-rating"]
+services_sales = ["dotmac-subscriptions", "dotmac-sales"]
+services_speeds = ["dotmac-subscriptions"]
+services_take_over = ["dotmac-subscriptions"]
+services_move_hold = ["dotmac-service-changes"]
+services_network = ["dotmac-network-access", "dotmac-network-control"]
+services_network_alarms = ["dotmac-network-access", "dotmac-network-control"]
+services_sessions = ["dotmac-network-access", "dotmac-usage"]
+services_use = ["dotmac-usage-rating", "dotmac-usage"]
+services_sites = ["dotmac-network-inventory"]
+services_unlinked = ["dotmac-network-access"]
 
 [build-system]
 requires = ["poetry-core"]

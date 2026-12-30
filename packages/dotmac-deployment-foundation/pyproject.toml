@@ -14,6 +14,8 @@ python = ">=3.11,<3.14"
 
 [tool.poetry.scripts]
 dotmac-deploy = "dotmac_deployment_foundation.cli:main"
+# Also one standalone file, copied to the second place alone.
+dotmac-backup-receiver = "dotmac_deployment_foundation.backup_receiver:main"
 
 [build-system]
 requires = ["poetry-core"]

@@ -36,9 +36,16 @@ from dotmac_integration import (
     record_poll_batch,
 )
 from dotmac_integration.conformance import FAKE_CAPABILITY, FakePlugin, fake_plugin
+from dotmac_integration.sealed_store import ConnectorSecret
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+from tests.record_app_key import record_app_key
+
+invoke_poll = with_reader(invoke_poll)
+poll_once = with_reader(poll_once)
 
 
 @pytest.fixture()
@@ -50,6 +57,7 @@ def engine() -> Engine:
     for model in (
         ConnectorInstallation,
         ConnectorConfigRevision,
+        ConnectorSecret,
         CapabilityBinding,
         InboxReceipt,
         PollingCheckpoint,
@@ -60,6 +68,7 @@ def engine() -> Engine:
         PollingAttemptFailure,
     ):
         cast(Any, model.__table__).create(value)
+    record_app_key(value)
     return value
 
 
@@ -96,12 +105,12 @@ def _seed(
             config_digest=payload_digest(
                 {
                     "config": {"variant": "primary"},
-                    "secret_refs": {"token": "bao://integrator/poll/token"},
+                    "secret_refs": {"token": "poll-token"},
                     "schema_version": "1",
                 }
             ),
             config_json={"variant": "primary"},
-            secret_refs={"token": "bao://integrator/poll/token"},
+            secret_refs={"token": "poll-token"},
         )
         db.add(revision)
         db.flush()
@@ -297,7 +306,7 @@ def test_prepare_pins_config_references_cursor_and_checkpoint_version(
     assert prepared.cursor == "page-1"
     assert prepared.expected_version == 1
     assert prepared.config == {"variant": "primary"}
-    assert prepared.secret_refs == {"token": "bao://integrator/poll/token"}
+    assert prepared.secret_refs == {"token": "poll-token"}
 
 
 def test_invoke_materializes_secrets_without_passing_a_session(engine: Engine) -> None:
@@ -566,3 +575,23 @@ def test_old_structural_batch_address_refuses_before_receipts_or_cursor_move(
         checkpoint = db.get(PollingCheckpoint, checkpoint_id)
         assert checkpoint.version == prepared.expected_version
         assert checkpoint.cursor_json == {"cursor": prepared.cursor}
+
+
+def test_one_secret_name_more_is_read_as_something_else() -> None:
+    """The settings and the rows are the same; the revision is not."""
+    from types import SimpleNamespace
+
+    from dotmac_integration.polling import read_as
+
+    said = {
+        "installation_id": "i",
+        "binding_id": "b",
+        "connector_key": "c",
+        "manifest_digest": "m",
+        "config_revision_id": "r1",
+        "config_digest": "d1",
+    }
+    before = read_as(SimpleNamespace(**said))
+    assert before == read_as(SimpleNamespace(**said))
+    after = {**said, "config_revision_id": "r2", "config_digest": "d2"}
+    assert before != read_as(SimpleNamespace(**after))

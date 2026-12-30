@@ -147,3 +147,34 @@ not a parallel fallback.
 - Both dossiers remain `audit-complete`, not adopted, until a real product pins
   the packages, migrates rows, proves zero unexplained drift and retires the
   prior writer.
+
+## Amendment 2026-12-22: Records also runs the recycle bin
+
+Section 3 limits Records to what someone has formally declared. Records
+additionally runs one recycle bin for ordinary records, so that deleting and
+restoring work the same way in every module and one delete can span several.
+
+- The owning module stays the only writer of its tables. It marks its own rows
+  deleted and restores or empties them through the handler it declares
+  (`dotmac_kernel.recycle_bin`). Records calls that handler; it never writes
+  another module's table and imports none.
+- Records keeps one table of bin entries: record type and id, who deleted it,
+  when, and the removal date. It holds no names and no contents.
+- A row is marked in place rather than moved, so links and tenant row security
+  keep working.
+- PostgreSQL hides marked rows, not application code: one restrictive row policy
+  per marked table, created with the marker columns by one kernel migration
+  helper. Only the bin opens it, for one transaction. The bin refuses to work
+  where a marked table lacks the policy or the sign-in bypasses row security.
+- One delete, restore or removal is one savepoint: all or nothing.
+- Only the record's own table is marked. Child tables follow it by row policy:
+  hidden with it, returned with it, and closed to new rows meanwhile.
+- A hold on a declared record naming any part of a record (a child, a file)
+  keeps the whole record.
+- A recycle-bin entry is not a record declaration. Declared records keep their
+  schedules, holds and disposition unchanged, and a hold on a declared record
+  also stops permanent removal from the bin.
+- Permanent removal empties the record and leaves ids and dates. File bytes are
+  released to Files only then.
+- Posted money entries are refused by their owners, and billing declares no
+  record type.

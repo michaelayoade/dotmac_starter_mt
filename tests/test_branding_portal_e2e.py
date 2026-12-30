@@ -17,6 +17,8 @@ them) live in `tests/unit/test_web_login.py` and `tests/unit/test_branding.py`.
 
 from __future__ import annotations
 
+import re
+
 from dotmac_kernel.middleware.csrf import CSRF_HEADER
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -32,36 +34,42 @@ def test_saved_branding_reflects_on_dashboard_and_own_login_but_not_other_tenant
 
     # -----------------------------------------------------------------
     # Tenant A: provision the admin (registration no longer grants admin,
-    # Task 2), web login, save branding via the REAL friendly editor form
-    # (the only route this app has for writing ui_branding).
+    # Task 2), web login, save branding via the REAL branding form
+    # (dotmac-brand-profiles' branding page).
     # -----------------------------------------------------------------
     a = client_for(app_client, tenant_a.slug)
     admin_email_a = "branding-admin-a@tenant-a.example.com"
     provision_owner(admin_session, tenant_a, admin_email_a)
     csrf_a = web_login(a, admin_email_a)
 
-    branding_resp = a.post(
-        "/admin/settings/branding",
+    base = f"/admin/settings/brand/of/{tenant_a.id}"
+    drafted = a.post(
+        f"{base}/versions",
         data={
-            "name": "Acme A Brand",
-            "tagline": "",
-            "logo_url": "",
-            "primary_color": "#112233",
-            "accent_color": "",
+            "display_name": "Acme A Brand",
+            "primary_hex": "#112233",
             "reason": "e2e branding",
         },
         headers={CSRF_HEADER: csrf_a},
-        follow_redirects=False,
     )
-    assert branding_resp.status_code == 303, branding_resp.text
+    assert drafted.status_code == 200, drafted.text
+    compared = a.get(f"{base}/versions/1/confirm")
+    seen = re.search(r'name="seen" value="([0-9a-f]+)"', compared.text)
+    assert seen is not None, compared.text
+    published = a.post(
+        f"{base}/versions/1/publish",
+        data={"confirm": "yes", "seen": seen.group(1)},
+        headers={CSRF_HEADER: csrf_a},
+    )
+    assert "is now published" in published.text, published.text
 
-    # Train 3: the same resolved brand is projected into token CSS on a public
-    # tenant-scoped route, so it is available to the pre-auth login page too.
+    # The same brand is projected into token CSS on a public tenant-scoped
+    # route, so it is available to the pre-auth login page too.
     css_a = a.get("/branding/theme.css")
     assert css_a.status_code == 200
     assert css_a.headers["content-type"].startswith("text/css")
-    assert css_a.headers["cache-control"] == "private, no-store"
-    assert css_a.headers["x-dotmac-brand-projection"] == "generated"
+    assert css_a.headers["vary"] == "Host"
+    assert css_a.headers["x-content-type-options"] == "nosniff"
     assert "#112233" in css_a.text
     assert "--dmui-color-brand-" in css_a.text
     assert "--dmui-color-brand-500-rgb:" in css_a.text

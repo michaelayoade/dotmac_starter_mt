@@ -64,7 +64,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -77,11 +77,14 @@ from starlette.requests import Request
 from starlette.routing import Match
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from dotmac_kernel.config import ANONYMOUS_RATE_LIMIT_STORES, Settings
+from dotmac_kernel.config import ANONYMOUS_RATE_LIMIT_STORES, Settings, settings
 from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.errors import envelope
+from dotmac_kernel.middleware.tenant import is_static_path
 from dotmac_kernel.models_platform import RateLimitBucket
 from dotmac_kernel.request_evidence import UNSET_EVIDENCE, current_evidence
+from dotmac_kernel.security import decode_access_token
+from dotmac_kernel.signed_in import person_source
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -94,6 +97,9 @@ logger = logging.getLogger(__name__)
 # Unmatched paths (no route template) collapse into this many hash buckets —
 # scanners can't mint per-URL keys, real 404 traffic still gets limited.
 _UNMATCHED_BUCKETS = 64
+# The audience of a platform-operator token (`platform_auth.PLATFORM_AUDIENCE`;
+# restated here because the limiter must not import the platform surface).
+_PLATFORM_AUDIENCE = "platform"
 
 
 class RateLimitStore(Protocol):
@@ -141,9 +147,46 @@ class MemoryStore:
         self._evict()
         return len(hits), 0
 
+    def forget(self, key: str) -> None:
+        self._hits.pop(key, None)
+
     def _evict(self) -> None:
         while len(self._hits) > self.max_keys:
             self._hits.popitem(last=False)
+
+
+class WindowCounterStore:
+    """Process-local fixed-window counter: two numbers per key, whatever the limit.
+
+    `MemoryStore` remembers the time of every hit, so its memory grows with the
+    limit (about 95 KB per key at 3000); this one is for the larger budgets. Like
+    the shared store, up to twice the budget fits across a window edge. The count
+    is per worker process.
+    """
+
+    shared: ClassVar[bool] = False
+
+    def __init__(self, *, max_keys: int = 10_000) -> None:
+        self.max_keys = max_keys
+        self._windows: OrderedDict[str, tuple[float, int]] = OrderedDict()
+
+    def hit(
+        self, key: str, now: float, *, window_seconds: int, limit: int
+    ) -> tuple[int, int]:
+        start, count = self._windows.get(key, (now, 0))
+        if now - start >= window_seconds:
+            start, count = now, 0
+        count = min(count + 1, limit + 1)
+        self._windows[key] = (start, count)
+        self._windows.move_to_end(key)
+        while len(self._windows) > self.max_keys:
+            self._windows.popitem(last=False)
+        if count > limit:
+            return count, max(1, int(window_seconds - (now - start)))
+        return count, 0
+
+    def forget(self, key: str) -> None:
+        self._windows.pop(key, None)
 
 
 class AnonymousRateLimitStoreError(RuntimeError):
@@ -402,6 +445,13 @@ class PostgresRateLimitStore:
             return count, 0
         return count, max(1, int(start + window_seconds - wall))
 
+    def forget(self, key: str) -> None:
+        key_hash = hmac.new(self._key_secret, key.encode(), hashlib.sha256).hexdigest()
+        with self._session_provider() as db:
+            db.execute(
+                delete(RateLimitBucket).where(RateLimitBucket.key_hash == key_hash)
+            )
+
 
 def build_anonymous_rate_limit(
     s: Settings,
@@ -485,9 +535,22 @@ class RateLimitMiddleware:
         anonymous_policy: AnonymousRateLimitPolicy | None = None,
         anonymous_store: RateLimitStore | None = None,
         production: bool = False,
+        exempt_paths: frozenset[str] = frozenset(),
+        static_requests: int = 3000,
+        person_requests: int = 300,
+        session_cookie_names: Iterable[str] = (),
     ) -> None:
         self.app = app
+        # Paths with their own limiter (`dotmac_kernel.public_routes`): this one
+        # sees the proxy's address there, so it would limit every visitor at once.
+        self.exempt_paths = frozenset(exempt_paths)
         self.enabled = enabled
+        self.static_requests = static_requests
+        self.person_requests = person_requests
+        self.session_cookie_names = tuple(session_cookie_names)
+        # Stores of their own, so one kind of traffic cannot evict another's keys.
+        self._static_store = WindowCounterStore(max_keys=max_keys)
+        self._person_store = WindowCounterStore(max_keys=max_keys)
         self.requests = requests
         self.window_seconds = window_seconds
         self.store: RateLimitStore = (
@@ -520,19 +583,30 @@ class RateLimitMiddleware:
             return
 
         request = Request(scope, receive)
-        if request.url.path == "/health":
+        if request.url.path == "/health" or request.url.path in self.exempt_paths:
             await self.app(scope, receive, send)
             return
 
         # The cheap, in-memory global limiter runs FIRST so a flood is shed
         # before it can reach the shared database store.
+        static = is_static_path(request.url.path)
+        template = (
+            _anonymous_template(request)
+            if self._needs_template() and not static
+            else None
+        )
+        rule = (
+            self.anonymous_policy.rule_for(request.method, template)
+            if self.anonymous_policy is not None and template is not None
+            else None
+        )
         if self.enabled:
-            key = _rate_limit_key(request)
-            count, retry_after = self.store.hit(
+            store, key, limit = self._budget(request, static=static, anonymous=rule)
+            _, retry_after = store.hit(
                 key,
                 time.monotonic(),
                 window_seconds=self.window_seconds,
-                limit=self.requests,
+                limit=limit,
             )
             if retry_after:
                 response = JSONResponse(
@@ -543,20 +617,37 @@ class RateLimitMiddleware:
                 await response(scope, receive, send)
                 return
 
-        template = _anonymous_template(request) if self._needs_template() else None
-        if (
-            self.anonymous_policy is not None
-            and self.anonymous_store is not None
-            and template is not None
-        ):
-            rule = self.anonymous_policy.rule_for(request.method, template)
-            if rule is not None:
-                refusal = await self._hit_anonymous(request, rule)
-                if refusal is not None:
-                    await refusal(scope, receive, send)
-                    return
+        if self.anonymous_store is not None and rule is not None:
+            refusal = await self._hit_anonymous(request, rule)
+            if refusal is not None:
+                await refusal(scope, receive, send)
+                return
 
         await self.app(scope, receive, send)
+
+    def _budget(
+        self, request: Request, *, static: bool, anonymous: AnonymousRouteRule | None
+    ) -> tuple[RateLimitStore, str, int]:
+        """Which store, key and limit count this request.
+
+        Files: per address. A route declared anonymous (sign-in): always per
+        address, so a valid session buys no extra attempts. Otherwise per signed-in
+        person and route, else per address and route.
+        """
+        if static:
+            key = f"static:{trusted_client_address(request)}"
+            return self._static_store, key, self.static_requests
+        source = person_source(request)
+        if anonymous is not None:
+            person = None
+        elif source is not None:  # kernel tokens mean nothing to this app
+            person = _source_person(request, source)
+        else:
+            person = _signed_in_person(request, self.session_cookie_names)
+        if person is not None:
+            key = f"rate_limit:{person}:{_path_bucket(request)}"
+            return self._person_store, key, self.person_requests
+        return self.store, _rate_limit_key(request), self.requests
 
     def _needs_template(self) -> bool:
         return self.anonymous_policy is not None
@@ -720,8 +811,48 @@ def anonymous_rate_limit_route_errors(
 def _rate_limit_key(request: Request) -> str:
     tenant = getattr(request.state, "tenant", None)
     tenant_key = str(tenant.id) if tenant is not None else "platform"
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = trusted_client_address(request)
     return f"rate_limit:{tenant_key}:{client_ip}:{_path_bucket(request)}"
+
+
+def _signed_in_person(request: Request, cookie_names: Iterable[str]) -> str | None:
+    """Who a request says it is, when a token WE signed says so; else `None`.
+
+    Signature, expiry and tenant only: no database work before the limiter. A
+    revoked session still counts as its person until its token expires, which
+    spends that person's budget and opens nothing (the route's guard decides). A
+    forged, expired or foreign token is counted by address.
+    """
+    tokens = [request.cookies.get(name) for name in cookie_names]
+    scheme, _, bearer = (request.headers.get("authorization") or "").partition(" ")
+    if scheme.lower() == "bearer":
+        tokens.append(bearer.strip())
+    tenant = getattr(request.state, "tenant", None)
+    for token in tokens:
+        payload = decode_access_token(token) if token else None
+        if payload is None or not payload.get("sub"):
+            continue
+        if tenant is not None and payload.get("tenant_id") == str(tenant.id):
+            return f"{tenant.id}:person:{payload['sub']}"
+        if tenant is None and payload.get("aud") == _PLATFORM_AUDIENCE:
+            return f"platform:person:{payload['sub']}"
+    return None
+
+
+def _source_person(request: Request, source: object) -> str | None:
+    """The app's own verified subject (`PersonSource.rate_limit_subject`)."""
+    subject_of = getattr(source, "rate_limit_subject", None)
+    tenant = getattr(request.state, "tenant", None)
+    if subject_of is None or tenant is None:
+        return None
+    try:
+        subject = subject_of(request)
+    except Exception as error:  # counted by address: the tighter budget
+        logger.error("person source rate_limit_subject: %s", type(error).__name__)
+        return None
+    if not isinstance(subject, str) or not subject:
+        return None
+    return f"{tenant.id}:source-person:{subject[:200]}"
 
 
 def trusted_client_address(request: Request) -> str:
@@ -756,6 +887,200 @@ def _rate_limit_subject(address: str) -> str:
     return str(parsed)
 
 
+@dataclass(frozen=True, slots=True)
+class AccountAttemptLimit:
+    """The store and numbers behind `account_attempt_wait`."""
+
+    store: RateLimitStore
+    requests: int
+    window_seconds: int
+    wide_requests: int = 100
+    wide_window_seconds: int = 3600
+    browser_requests: int = 20
+    browser_window_seconds: int = 3600
+
+
+class AccountAttemptUnavailable(RuntimeError):
+    """The account-attempt store could not count. Callers answer 503, never let
+    the attempt through: an uncounted sign-in is an unthrottled guessing surface."""
+
+
+def _account_key(request: Request, account: str) -> str:
+    tenant = getattr(request.state, "tenant", None)
+    return (
+        f"anonymous_account:{tenant.id if tenant else 'platform'}:"
+        f"{trusted_client_address(request)}:{account}"
+    )
+
+
+def account_attempt_succeeded(request: Request, account: str) -> None:
+    """The password was right: the account's tries from this address start
+    again, so only wrong ones add up to a wait. The budget from all addresses
+    stays. A count that can't be cleared stays and the sign-in goes on."""
+    bound: AccountAttemptLimit | None = getattr(
+        request.app.state, "account_attempts", None
+    )
+    forget = None if bound is None else getattr(bound.store, "forget", None)
+    if forget is None:
+        return
+    try:
+        forget(_account_key(request, account))
+    except Exception:
+        logger.exception("account-attempt store failed to clear a count")
+
+
+def account_attempt_wait(
+    request: Request,
+    account: str,
+    *,
+    tries: int | None = None,
+    seconds: int | None = None,
+) -> int:
+    """Seconds to wait before trying this account again from this address; 0 = go on.
+
+    The limiter cannot see the form, so the sign-in route asks, once per attempt
+    and before it looks the account up. It counts every attempt whether or not the
+    account exists, so the answer reveals nothing. The key holds the tenant, the
+    trusted client address and the account, so a person elsewhere is never locked
+    out; the store keeps only an HMAC of it. `0` also when no limit is configured.
+    Raises `AccountAttemptUnavailable` if the store cannot count.
+
+    ``tries`` and ``seconds`` are a company's own numbers: they only ever make
+    the installation's limit stricter.
+    """
+    bound: AccountAttemptLimit | None = getattr(
+        request.app.state, "account_attempts", None
+    )
+    if bound is None:
+        return 0
+    window = max(bound.window_seconds, seconds or 0)
+    limit = bound.requests if tries is None else min(bound.requests, tries)
+    try:
+        _, wait = bound.store.hit(
+            _account_key(request, account),
+            time.monotonic(),
+            window_seconds=window,
+            limit=limit,
+        )
+    except Exception as error:
+        logger.exception("account-attempt store failed; refusing attempt")
+        raise AccountAttemptUnavailable("account attempts cannot be counted") from error
+    return wait
+
+
+def account_wide_over_limit(request: Request, name: str) -> bool:
+    """Count one attempt on this account from ANY address; True once over budget.
+
+    Counted whether or not the account exists (`name` is a pseudonym of what was
+    typed), so the count says nothing about the account. The caller refuses a
+    stranger with the ordinary failed-sign-in answer, but lets a known browser
+    (`known_browser.recognised`) through. False when no limit is configured.
+    Raises `AccountAttemptUnavailable` if the store cannot count.
+    """
+    bound: AccountAttemptLimit | None = getattr(
+        request.app.state, "account_attempts", None
+    )
+    if bound is None:
+        return False
+    tenant = getattr(request.state, "tenant", None)
+    key = f"anonymous_account_wide:{tenant.id if tenant else 'platform'}:{name}"
+    try:
+        _, wait = bound.store.hit(
+            key,
+            time.monotonic(),
+            window_seconds=bound.wide_window_seconds,
+            limit=bound.wide_requests,
+        )
+    except Exception as error:
+        logger.exception("account-wide store failed; refusing attempt")
+        raise AccountAttemptUnavailable("account attempts cannot be counted") from error
+    return wait > 0
+
+
+def browser_over_limit(request: Request, name: str, browser: str) -> bool:
+    """Count one attempt by this known browser; True once over its own budget.
+
+    A browser spared the account-wide limit still has a budget of its own, so a
+    stolen cookie cannot guess without bound from many places.
+    """
+    bound: AccountAttemptLimit | None = getattr(
+        request.app.state, "account_attempts", None
+    )
+    if bound is None:
+        return False
+    tenant = getattr(request.state, "tenant", None)
+    key = f"anonymous_browser:{tenant.id if tenant else 'platform'}:{name}:{browser}"
+    try:
+        _, wait = bound.store.hit(
+            key,
+            time.monotonic(),
+            window_seconds=bound.browser_window_seconds,
+            limit=bound.browser_requests,
+        )
+    except Exception as error:
+        logger.exception("known-browser store failed; refusing attempt")
+        raise AccountAttemptUnavailable("account attempts cannot be counted") from error
+    return wait > 0
+
+
+_public_counter: list[RateLimitStore] = []
+
+
+def install_public_counter(store: RateLimitStore | None) -> None:
+    """Replace the counter of public pages (tests); ``None`` puts it back."""
+    _public_counter[:] = [store] if store is not None else []
+
+
+def public_page_over_limit(
+    request: Request, what: str, limits: Sequence[tuple[str, int, int]]
+) -> bool:
+    """Count one use of a page anybody may open, across every process of the
+    application. ``limits`` are ``(name, tries, seconds)``; a name holding
+    ``{address}`` is counted per client address. The counter is the shared
+    table of the limiter, which keeps only an HMAC of each key. Raises
+    `AccountAttemptUnavailable` when it cannot count: an uncounted public page
+    is refused, never let through."""
+    if not _public_counter:
+        _public_counter.append(
+            PostgresRateLimitStore(key_secret=settings.anonymous_rate_limit_key_secret)
+        )
+    tenant = getattr(request.state, "tenant", None)
+    prefix = f"public_page:{tenant.id if tenant else 'platform'}:{what}:"
+    address = trusted_client_address(request)
+    try:
+        waits = [
+            _public_counter[0].hit(
+                prefix + name.replace("{address}", address),
+                time.monotonic(),
+                window_seconds=seconds,
+                limit=tries,
+            )[1]
+            for name, tries, seconds in limits
+        ]
+    except Exception as error:
+        logger.exception("public-page store failed; refusing the request")
+        raise AccountAttemptUnavailable("requests cannot be counted") from error
+    return any(waits)
+
+
+def shared_over_limit(key: str, tries: int, seconds: int) -> bool:
+    """Count one use of ``key`` across every process of the application, for a
+    limit that is not a page's. Raises `AccountAttemptUnavailable` when it
+    cannot count: what can't be counted is refused."""
+    if not _public_counter:
+        _public_counter.append(
+            PostgresRateLimitStore(key_secret=settings.anonymous_rate_limit_key_secret)
+        )
+    try:
+        _, wait = _public_counter[0].hit(
+            f"shared:{key}", time.monotonic(), window_seconds=seconds, limit=tries
+        )
+    except Exception as error:
+        logger.exception("shared counter failed; refusing")
+        raise AccountAttemptUnavailable("requests cannot be counted") from error
+    return wait > 0
+
+
 def _anonymous_rate_limit_key(request: Request, rule: AnonymousRouteRule) -> str:
     tenant = getattr(request.state, "tenant", None)
     tenant_key = str(tenant.id) if tenant is not None else "platform"
@@ -766,6 +1091,8 @@ def _anonymous_rate_limit_key(request: Request, rule: AnonymousRouteRule) -> str
 
 
 __all__ = [
+    "AccountAttemptLimit",
+    "AccountAttemptUnavailable",
     "AnonymousRateLimitConfigurationError",
     "AnonymousRateLimitPolicy",
     "AnonymousRateLimitStoreError",
@@ -775,7 +1102,12 @@ __all__ = [
     "PostgresRateLimitStore",
     "RateLimitMiddleware",
     "RateLimitStore",
+    "account_attempt_succeeded",
+    "account_attempt_wait",
+    "account_wide_over_limit",
     "anonymous_rate_limit_route_errors",
+    "browser_over_limit",
     "build_anonymous_rate_limit",
+    "shared_over_limit",
     "trusted_client_address",
 ]

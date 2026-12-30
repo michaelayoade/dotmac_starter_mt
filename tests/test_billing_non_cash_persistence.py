@@ -39,6 +39,7 @@ from tests import test_billing_withholding_persistence as predecessor
 from tests.billing_frozen_fixtures import (
     withholding_command as frozen_withholding_command,
 )
+from tests.past_the_orm import write_past_the_orm
 
 REVISION = "bi_0005_non_cash_credit"
 MIGRATION = billing.BILLING_VERSIONS / f"{REVISION}.py"
@@ -899,15 +900,18 @@ def test_later_resolution_cannot_overdraw_invoice_masked_by_second_invoice(
                 number, issued_at = note["document_number"], note["issued_at"]
                 note.update(lifecycle="draft", document_number=None, issued_at=None)
                 documents = document_model.__table__
-                connection.execute(documents.insert().values(**note))
+                write_past_the_orm(connection, documents.insert().values(**note))
                 line["price_source_version"] = f"credit:{invoice}"
-                connection.execute(line_model.__table__.insert().values(**line))
-                connection.execute(
+                write_past_the_orm(
+                    connection, line_model.__table__.insert().values(**line)
+                )
+                write_past_the_orm(
+                    connection,
                     documents.update()
                     .where(documents.c.id == note["id"])
                     .values(
                         lifecycle="issued", document_number=number, issued_at=issued_at
-                    )
+                    ),
                 )
                 group = _group(connection, plane, grant, "credit_note_issued")
                 group["source_ref"] = f"credit_note:{note['id']}"

@@ -1,0 +1,104 @@
+{# list_toolbar(view, columns=none, switch=none, words=none, live_ms=none): one line holding the search, a Filters panel with the number of
+   active filters, the Columns panel and the table/cards switch; the active filters follow as removable chips with Reset.
+   view: a dotmac_ui.filters.FilterFormView. The search and the Filters panel are ONE plain GET form, so it works without
+   script. A live search (live_ms) that is the only filter is one field with a clear button: no Apply, chip or Reset;
+   without script Enter or the noscript button submits it. columns: dotmac_ui.tables.ColumnsPanel or none. switch: mapping {table_href, cards_href, current} or none; current is "table", "cards" or "auto" (nothing chosen: the screen size decides, and the mark follows it). #}
+{% from "dotmac_ui/components/filter_form.html" import filter_chips %}
+{% from "dotmac_ui/components/list_refresh.html" import list_part %}
+{% macro columns_panel(panel, words=none) -%}
+{%- set w = words or {} -%}
+<details class="dmui-toolbar__panel dmui-columns" data-panel>
+<summary class="dmui-button dmui-toolbar__trigger">{{ w.get('list.columns', 'Columns') }}</summary>
+<form class="dmui-toolbar__sheet" method="post" action="{{ panel.action }}">
+{%- if panel.csrf_token %}<input type="hidden" name="csrf_token" value="{{ panel.csrf_token }}">{% endif %}
+{%- for name, value in panel.preserved %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+<ul class="dmui-columns__list">
+{%- for c in panel.choices %}
+<li class="dmui-columns__item">
+<label class="dmui-columns__label"><input class="dmui-columns__box" type="checkbox" name="columns" value="{{ c.key }}"{% if c.visible %} checked{% endif %}{% if c.required %} disabled{% endif %}><span>{{ c.label }}</span></label>
+{%- if c.required and c.visible %}<input type="hidden" name="columns" value="{{ c.key }}">{% endif %}
+<span class="dmui-columns__move">
+<button class="dmui-columns__step" type="submit" name="move" value="{{ c.key }}:up" aria-label="{{ w.get('list.column_up', 'Move {label} up') | replace('{label}', c.label) }}"><span aria-hidden="true">&uarr;</span></button>
+<button class="dmui-columns__step" type="submit" name="move" value="{{ c.key }}:down" aria-label="{{ w.get('list.column_down', 'Move {label} down') | replace('{label}', c.label) }}"><span aria-hidden="true">&darr;</span></button>
+</span>
+</li>
+{%- endfor %}
+</ul>
+{%- if panel.page_sizes %}
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">{{ w.get('list.rows_per_page', 'Rows') }}</span>
+<select name="page_size" class="dmui-filter-form__control">
+{%- for size in panel.page_sizes %}<option value="{{ size }}"{% if size == panel.page_size %} selected{% endif %}>{{ size }}</option>{% endfor %}
+</select></label>
+{%- endif %}
+<div class="dmui-form-actions">
+<button type="submit" class="dmui-button dmui-button--primary" name="save" value="1">{{ w.get('list.columns_apply', 'Save columns') }}</button>
+<button type="submit" class="dmui-button" name="reset" value="1">{{ w.get('list.columns_reset', 'Reset columns') }}</button>
+</div>
+</form>
+</details>
+{%- endmacro %}
+{% macro view_switch(switch, words=none) -%}
+{%- set w = words or {} -%}
+<nav class="dmui-view-switch" aria-label="{{ w.get('list.view', 'View') }}">
+{%- if switch.current == 'auto' %}
+<a class="dmui-button dmui-view-switch__item dmui-view-switch__item--wide-current" href="{{ switch.table_href }}">{{ w.get('list.view_table', 'Table') }}</a>
+<a class="dmui-button dmui-view-switch__item dmui-view-switch__item--narrow-current" href="{{ switch.cards_href }}">{{ w.get('list.view_cards', 'Cards') }}</a>
+{%- else %}
+{%- if switch.current == 'table' %}<span class="dmui-button dmui-view-switch__item dmui-view-switch__item--current" aria-current="true">{{ w.get('list.view_table', 'Table') }}</span>{% else %}<a class="dmui-button dmui-view-switch__item" href="{{ switch.table_href }}">{{ w.get('list.view_table', 'Table') }}</a>{% endif %}
+{%- if switch.current == 'cards' %}<span class="dmui-button dmui-view-switch__item dmui-view-switch__item--current" aria-current="true">{{ w.get('list.view_cards', 'Cards') }}</span>{% else %}<a class="dmui-button dmui-view-switch__item" href="{{ switch.cards_href }}">{{ w.get('list.view_cards', 'Cards') }}</a>{% endif %}
+{%- endif %}
+</nav>
+{%- endmacro %}
+{% macro list_toolbar(view, columns=none, switch=none, words=none, live_ms=none) -%}
+{%- set w = words or {} -%}
+{%- set search = view.fields | selectattr("kind", "equalto", "search") | list -%}
+{%- set others = view.fields | rejectattr("kind", "equalto", "search") | list -%}
+{%- set extra = view.chips | rejectattr("key", "in", search | map(attribute="key") | list) | list -%}
+{%- set kept = view.preserved | selectattr("value") | rejectattr("retain_on_clear") | list -%}
+{%- set search_only = live_ms is not none and search | length == 1 and not others and caller is not defined and not extra and not kept -%}
+<div class="dmui-toolbar" data-list-toolbar="{{ view.key }}">
+<div class="dmui-toolbar__line">
+<form class="dmui-toolbar__form" method="get" action="{{ view.action }}" data-list-form{% if view.form_id %} id="{{ view.form_id }}"{% endif %}>
+{%- for name, value in view.state %}{% if name not in ("page",) %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}{% endfor %}
+{%- for item in view.preserved if item.render_input %}<input type="hidden" name="{{ item.name }}" value="{{ item.value }}">{% endfor %}
+{%- if search_only %}
+{%- set f = search[0] %}
+<span class="dmui-toolbar__search"><label class="dmui-toolbar__label" for="{{ f.input_id }}">{{ f.label }}</label><span class="dmui-toolbar__field"><input class="dmui-filter-form__control" type="search" name="{{ f.key }}" value="{{ f.value }}" id="{{ f.input_id }}" data-filter-query data-list-live data-live-ms="{{ live_ms }}" placeholder="{{ f.placeholder or ' ' }}"{% if f.max_length %} maxlength="{{ f.max_length }}"{% endif %}><a class="dmui-toolbar__clear" href="{{ view.clear_url }}" aria-label="{{ w.get('list.clear_search', 'Clear search') }}" data-search-clear><span aria-hidden="true">&times;</span></a></span></span>
+<noscript><button type="submit" class="dmui-button">{{ w.get('list.search', 'Search') }}</button></noscript>
+{%- else %}
+{%- for f in search %}
+<label class="dmui-toolbar__search"><span class="dmui-toolbar__label">{{ f.label }}</span><input class="dmui-filter-form__control" type="search" name="{{ f.key }}" value="{{ f.value }}" id="{{ f.input_id }}" data-filter-query{% if live_ms is not none %} data-list-live data-live-ms="{{ live_ms }}"{% endif %}{% if f.placeholder %} placeholder="{{ f.placeholder }}"{% endif %}{% if f.max_length %} maxlength="{{ f.max_length }}"{% endif %}></label>
+{%- endfor %}
+{%- endif %}
+{%- if others or caller is defined %}
+<details class="dmui-toolbar__panel dmui-toolbar__filters" data-panel{% if view.active_count %} data-active="true"{% endif %}>
+<summary class="dmui-button dmui-toolbar__trigger">{{ w.get('list.filters', 'Filters') }}{% if view.active_count %} <span class="dmui-toolbar__count">{{ view.active_count }}</span>{% endif %}</summary>
+<div class="dmui-toolbar__sheet">
+{%- for f in others %}
+{%- if f.kind == "select" %}
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">{{ f.label }}</span>
+<select name="{{ f.key }}" class="dmui-filter-form__control" id="{{ f.input_id }}">
+{%- if f.allow_blank %}<option value="">{{ f.empty_label }}</option>{% endif %}
+{%- for opt in f.options %}<option value="{{ opt.value }}"{% if opt.value == f.value %} selected{% endif %}>{{ opt.label }}</option>{% endfor %}
+</select></label>
+{%- elif f.kind == "checkbox" %}
+<label class="dmui-filter-form__check"><input type="checkbox" name="{{ f.key }}" value="{{ f.checked_value }}"{% if f.checked %} checked{% endif %} class="dmui-filter-form__box" id="{{ f.input_id }}"><span>{{ f.label }}</span></label>
+{%- else %}
+<label class="dmui-filter-form__field"><span class="dmui-filter-form__label">{{ f.label }}</span>
+<input type="{{ 'date' if f.kind == 'date' else 'number' if f.kind == 'number' else 'text' }}" name="{{ f.key }}" value="{{ f.value }}" class="dmui-filter-form__control" id="{{ f.input_id }}"></label>
+{%- endif %}
+{%- endfor %}
+{%- if caller is defined %}{{ caller() }}{% endif %}
+<div class="dmui-form-actions"><button type="submit" class="dmui-button dmui-button--primary" data-filter-apply>{{ view.apply_label or w.get('list.apply', 'Apply') }}</button></div>
+</div>
+</details>
+{%- elif search and not search_only %}
+<button type="submit" class="dmui-button dmui-button--primary" data-filter-apply>{{ view.apply_label or w.get('list.apply', 'Apply') }}</button>
+{%- endif %}
+</form>
+{%- if columns %}{{ columns_panel(columns, words) }}{% endif %}
+{%- if switch %}{{ view_switch(switch, words) }}{% endif %}
+</div>
+{%- call list_part("chips") %}{% if view.has_active and not search_only %}<div class="dmui-toolbar__chips">{{ filter_chips(view) }}<a class="dmui-toolbar__reset" href="{{ view.clear_url }}" data-filter-reset>{{ view.clear_label or w.get('list.reset', 'Reset') }}</a></div>{% endif %}{% endcall %}
+</div>
+{%- endmacro %}

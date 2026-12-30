@@ -57,6 +57,7 @@ from enum import Enum
 from typing import Final
 
 __all__ = [
+    "RUNNING",
     "STANDARD_STATUSES",
     "TERMINAL_CLASSES",
     "Channel",
@@ -148,6 +149,13 @@ _STATUS_CLASSES: Final[dict[Status, LifecycleClass]] = {
 #: Every standard status, in lifecycle order. Exported for seeding and for the
 #: architecture test that pins the vocabulary against silent widening.
 STANDARD_STATUSES: Final[tuple[Status, ...]] = tuple(Status)
+
+#: The statuses in which a ticket still runs.
+RUNNING: Final[tuple[str, ...]] = tuple(
+    s.value
+    for s in Status
+    if s.lifecycle_class in (LifecycleClass.OPEN, LifecycleClass.WAITING)
+)
 
 
 class Priority(Enum):

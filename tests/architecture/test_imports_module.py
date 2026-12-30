@@ -9,18 +9,35 @@ the module stays importable without a configured database.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import pathlib
+import re
 import tomllib
 
 import dotmac_imports
 import pytest
+from dotmac_files.manifest import module as files_module
+from dotmac_imports.contracts import DEFAULT_MAX_ROWS
+from dotmac_imports.kinds import CheckingKind, ImportKind
 from dotmac_imports.manifest import module
 from dotmac_imports.models import (
     TENANT_TABLES,
+    ImportCancelRequest,
+    ImportMatching,
     ImportPartition,
     ImportRun,
     ImportRunRow,
 )
+from dotmac_imports.settings import (
+    ATOMIC_MAX_ROWS,
+    DATE_ORDER,
+    DECIMAL_SIGN,
+    GOOD_ROWS_MAX_ROWS,
+    KEEP_FILE_DAYS,
+    NO_PROGRESS_MINUTES,
+    UNMATCHED_DAYS,
+)
+from dotmac_kernel.flags import FlagCatalogue
 from dotmac_kernel.migrations.gate import scan_revision_file
 from dotmac_kernel.namespaces import (
     IMPORTS_MIGRATION_OWNER,
@@ -28,6 +45,8 @@ from dotmac_kernel.namespaces import (
     NamespaceRegistry,
     revision_id_pattern,
 )
+from dotmac_kernel.permissions import PermissionCatalogue
+from dotmac_kernel.settings_pages import undeclared_settings, validate_settings_pages
 from sqlalchemy import ForeignKeyConstraint, UniqueConstraint
 
 PACKAGE = (
@@ -36,7 +55,9 @@ PACKAGE = (
 )
 SERVICE = PACKAGE / "service.py"
 PARTITIONING = PACKAGE / "partitioning.py"
+RECORDS = PACKAGE / "records.py"
 MIGRATION = PACKAGE / "migrations/versions/im_0001_import_runs.py"
+MIGRATIONS = sorted((PACKAGE / "migrations/versions").glob("im_*.py"))
 
 
 def _function(source: str, name: str) -> ast.FunctionDef:
@@ -55,7 +76,7 @@ def _parameter_names(function: ast.FunctionDef) -> set[str]:
     }
 
 
-def _mentions_an_applier(function: ast.FunctionDef) -> bool:
+def _mentions_a_writer(function: ast.FunctionDef) -> bool:
     """Whether anything in this function could reach a domain mutation.
 
     Deliberately broad — parameter names, bare names, attribute access and
@@ -63,17 +84,21 @@ def _mentions_an_applier(function: ast.FunctionDef) -> bool:
     function that received an applier and handed it to a helper, which is
     exactly how the property would be lost in a later refactor.
     """
-    if any("applier" in name.lower() for name in _parameter_names(function)):
+    if any("writ" in name.lower() for name in _parameter_names(function)):
         return True
     for node in ast.walk(function):
-        if isinstance(node, ast.Name) and "applier" in node.id.lower():
+        if isinstance(node, ast.Name) and "write" in node.id.lower():
             return True
-        if isinstance(node, ast.Attribute) and node.attr in {"apply", "applier"}:
+        if isinstance(node, ast.Attribute) and node.attr in {
+            "write",
+            "writer",
+            "write_record",
+        }:
             return True
         # A keyword argument name is neither a Name nor an Attribute node. The
         # sensitivity proof below caught this omission: without it, a function
         # that forwarded `applier=x` to a helper read as clean.
-        if isinstance(node, ast.keyword) and "applier" in (node.arg or "").lower():
+        if isinstance(node, ast.keyword) and "writ" in (node.arg or "").lower():
             return True
     return False
 
@@ -87,34 +112,41 @@ def test_the_dry_run_entry_point_holds_nothing_that_could_mutate() -> None:
     a backwards guard passes. Sub relies on the same discipline while committing
     every 200 rows. Here the applier is not in scope at all, so there is no
     branch to invert and no call site to guard."""
-    assert not _mentions_an_applier(
+    assert not _mentions_a_writer(
         _function(SERVICE.read_text(encoding="utf-8"), "validate_next_chunk")
     )
-    assert not _mentions_an_applier(
+    assert not _mentions_a_writer(
         _function(
             PARTITIONING.read_text(encoding="utf-8"),
             "validate_claimed_partition",
         )
     )
+    records = RECORDS.read_text(encoding="utf-8")
+    assert not _mentions_a_writer(_function(records, "judge"))
+
+
+def test_the_trials_view_of_a_kind_has_no_writer() -> None:
+    declared = {field.name for field in dataclasses.fields(CheckingKind)}
+    assert not declared & {"write", "writer", "locks", "acquire"}
+    assert "write" in {field.name for field in dataclasses.fields(ImportKind)}
 
 
 def test_the_detector_fires_on_a_function_that_does_hold_one() -> None:
     """Sensitivity proof, in the three shapes the property could be lost:
     taking the applier, naming it, or calling through it."""
     for source in (
-        "def validate_next_chunk(db, *, rows, validator, applier):\n    pass\n",
-        "def validate_next_chunk(db, *, rows, validator, x):\n"
-        "    return _process(db, applier=x)\n",
-        "def validate_next_chunk(db, *, rows, validator, x):\n"
-        "    return x.apply(rows)\n",
+        "def validate_next_chunk(db, *, rows, writer):\n    pass\n",
+        "def validate_next_chunk(db, *, rows, x):\n"
+        "    return _process(db, writer=x)\n",
+        "def validate_next_chunk(db, *, rows, x):\n    return x.write(rows)\n",
     ):
-        assert _mentions_an_applier(_function(source, "validate_next_chunk"))
+        assert _mentions_a_writer(_function(source, "validate_next_chunk"))
 
 
 def test_the_detector_does_fire_on_the_apply_entry_point() -> None:
-    """Specificity: `apply_next_chunk` is supposed to hold one. A detector that
+    """Specificity: `apply_next_chunk` is supposed to write. A detector that
     did not flag it would be measuring nothing."""
-    assert _mentions_an_applier(
+    assert _mentions_a_writer(
         _function(SERVICE.read_text(encoding="utf-8"), "apply_next_chunk")
     )
 
@@ -133,7 +165,7 @@ def test_processing_entry_points_take_verified_bytes_not_free_form_rows() -> Non
     A `rows` parameter would reopen the gap where promotion verifies one file
     and apply mutates from an unrelated caller sequence."""
     source = SERVICE.read_text(encoding="utf-8")
-    for name in ("validate_next_chunk", "apply_next_chunk"):
+    for name in ("validate_next_chunk", "apply_next_chunk", "apply_atomic"):
         parameters = _parameter_names(_function(source, name))
         assert "data" in parameters
         assert "rows" not in parameters
@@ -178,6 +210,7 @@ def test_no_ledger_column_is_a_foreign_key_into_a_domain_table() -> None:
         ImportRun.__table__,
         ImportRunRow.__table__,
         ImportPartition.__table__,
+        ImportCancelRequest.__table__,
     ):
         for constraint in table.constraints:
             if not isinstance(constraint, ForeignKeyConstraint):
@@ -197,6 +230,7 @@ def test_no_column_name_suggests_a_domain() -> None:
         ImportRun.__table__,
         ImportRunRow.__table__,
         ImportPartition.__table__,
+        ImportCancelRequest.__table__,
     ):
         for column in table.columns:
             assert not any(word in column.name for word in forbidden), column.name
@@ -224,7 +258,12 @@ def test_the_row_ledger_minimises_imported_content() -> None:
 
 @pytest.mark.parametrize(
     "table",
-    (ImportRun.__table__, ImportRunRow.__table__, ImportPartition.__table__),
+    (
+        ImportRun.__table__,
+        ImportRunRow.__table__,
+        ImportPartition.__table__,
+        ImportCancelRequest.__table__,
+    ),
 )
 def test_every_ledger_table_is_tenant_scoped(table) -> None:  # type: ignore[no-untyped-def]
     """Hard rule 11. Neither source product has a tenant column at all, so this
@@ -240,20 +279,40 @@ def test_every_ledger_table_is_tenant_scoped(table) -> None:  # type: ignore[no-
 
 @pytest.mark.parametrize("table", TENANT_TABLES)
 def test_the_migration_forces_rls_and_a_tenant_policy(table: str) -> None:
-    sql = MIGRATION.read_text(encoding="utf-8")
+    sql = "".join(path.read_text(encoding="utf-8") for path in MIGRATIONS)
     assert f"ALTER TABLE mod_imports.{table} ENABLE ROW LEVEL SECURITY;" in sql
     assert f"ALTER TABLE mod_imports.{table} FORCE ROW LEVEL SECURITY;" in sql
     assert f"CREATE POLICY {table}_tenant_isolation" in sql
     assert "tenant_id = public.app_current_tenant_id()" in sql
 
 
-def test_the_migration_names_its_schema_in_every_raw_statement() -> None:
+@pytest.mark.parametrize("migration", ("im_0002_modes_cancel_claims",))
+def test_every_table_the_backfill_unforces_is_forced_again(migration: str) -> None:
+    sql = (PACKAGE / f"migrations/versions/{migration}.py").read_text("utf-8")
+    upgrade = sql.split("def downgrade", 1)[0]
+    for table in ("import_runs", "import_partitions"):
+        off = upgrade.index(f"mod_imports.{table} NO FORCE ROW LEVEL SECURITY")
+        assert upgrade.index(f"mod_imports.{table} FORCE ROW LEVEL SECURITY", off)
+
+
+@pytest.mark.parametrize(
+    "migration",
+    (
+        "im_0001_import_runs",
+        "im_0002_modes_cancel_claims",
+        "im_0003_run_memory",
+    ),
+)
+def test_the_migration_names_its_schema_in_every_raw_statement(
+    migration: str,
+) -> None:
     """D1: module SQL is fully qualified, never dependent on `search_path`.
 
     Also the reason the RLS block is written out per table instead of looped —
     a schema name assembled at runtime is one the composed gate cannot read.
     """
-    for node in ast.walk(ast.parse(MIGRATION.read_text(encoding="utf-8"))):
+    path = PACKAGE / f"migrations/versions/{migration}.py"
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         is_execute = (
             isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "execute"
         )
@@ -306,6 +365,8 @@ def test_the_manifest_declares_exactly_the_tables_the_models_define() -> None:
     registry = NamespaceRegistry.from_manifests([module])
     assert registry.declared_tables("mod_imports") == frozenset(TENANT_TABLES)
     assert {
+        ImportCancelRequest.__tablename__,
+        ImportMatching.__tablename__,
         ImportRun.__tablename__,
         ImportRunRow.__tablename__,
         ImportPartition.__tablename__,
@@ -349,10 +410,86 @@ def test_the_release_floor_is_the_kernel_that_allocated_the_schema() -> None:
     manifest = tomllib.loads(
         (PACKAGE.parents[1] / "pyproject.toml").read_text(encoding="utf-8")
     )
-    assert manifest["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a56"
+    assert manifest["tool"]["poetry"]["dependencies"]["dotmac-kernel"] == ">=0.1.0a115"
 
 
 def test_every_exported_name_resolves() -> None:
     for name in dotmac_imports.__all__:
         assert hasattr(dotmac_imports, name), name
     assert len(set(dotmac_imports.__all__)) == len(dotmac_imports.__all__)
+
+
+def test_no_page_or_api_gives_up_a_run() -> None:
+    """`give_up_run` asks nobody's right: only a background worker may call it."""
+    repo = PACKAGE.parents[3]
+    web_names = {"api", "web", "routes", "routers", "views", "endpoints", "pages"}
+    offenders = []
+    for root in (repo / "app", repo / "packages"):
+        assert root.is_dir()
+        for path in root.rglob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            if "give_up_run" not in source or path.is_relative_to(PACKAGE):
+                continue
+            parts = {*path.relative_to(repo).parts[:-1], path.stem}
+            if parts & web_names or "APIRouter" in source:
+                offenders.append(str(path.relative_to(repo)))
+    assert offenders == []
+    # The module's own routes are in web.py alone, and name no giving up.
+    for path in PACKAGE.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        assert path.name == "web.py" or "APIRouter" not in source, path
+        if path.name in ("web.py", "pages.py"):
+            assert "give_up_run" not in source and "fail_run" not in source, path
+
+
+def test_every_setting_is_on_the_imports_settings_page() -> None:
+    """The page check covers this module: without the page a setting is loose."""
+    limits = (ATOMIC_MAX_ROWS, GOOD_ROWS_MAX_ROWS, NO_PROGRESS_MINUTES)
+    numbers = (*limits, KEEP_FILE_DAYS, UNMATCHED_DAYS)
+    refs = [
+        (str(spec.domain), spec.key) for spec in (*numbers, DATE_ORDER, DECIMAL_SIGN)
+    ]
+    # The uploaded file's rules live in the files area, declared by its use.
+    refs += [
+        ("files", f"imports.source.{name}")
+        for name in ("extensions", "max_bytes", "csv_refuse_formulas", "csv_encodings")
+    ]
+    assert module.settings_exempt == ()
+    assert undeclared_settings([module], set(refs)) == []
+    bare = dataclasses.replace(module, settings_pages=())
+    assert sorted(undeclared_settings([bare], set(refs))) == sorted(refs)
+    # The files module lends its area; its own page is not this test's subject.
+    files_area = dataclasses.replace(
+        files_module, settings_pages=(), settings_exempt=()
+    )
+    pages = validate_settings_pages(
+        [files_area, module],
+        groups=None,
+        permissions=PermissionCatalogue.from_manifests((files_module, module)),
+        flags=FlagCatalogue.from_manifests((files_module, module)),
+        registered_settings=set(refs),
+    )
+    (page,) = (p for p in pages.pages() if p.code == "imports.general")
+    widgets = ["number"] * len(numbers) + ["choice", "choice"]
+    widgets += ["list_of_values", "number", "switch", "list_of_values"]
+    assert [(f.ref, f.widget) for f in page.fields] == list(
+        zip(refs, widgets, strict=True)
+    )
+    # The bounds are the setting's own; a page field declares none.
+    for spec in limits[:2]:
+        assert (spec.min_value, spec.max_value) == (1, DEFAULT_MAX_ROWS)
+    assert (NO_PROGRESS_MINUTES.min_value, NO_PROGRESS_MINUTES.max_value) == (1, 1440)
+    assert [spec.default for spec in limits] == [300, 5000, 10]
+
+
+def test_stored_rows_are_reloaded_in_one_place() -> None:
+    """A reload drops changes that were not written yet, and the Kernel's
+    sessions write none by themselves. `stored` writes them first."""
+    package = pathlib.Path(dotmac_imports.__file__).parent
+    reloads = re.compile(r"populate_existing|\.refresh\(")
+    elsewhere = sorted(
+        path.name
+        for path in package.glob("*.py")
+        if path.name != "stored.py" and reloads.search(path.read_text("utf-8"))
+    )
+    assert elsewhere == []

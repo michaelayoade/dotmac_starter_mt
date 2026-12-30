@@ -10,6 +10,8 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
+from dotmac_kernel import source_applications
+from dotmac_kernel.config import settings
 from dotmac_kernel.migrations.configuration import (
     select_migration_database_url,
     set_alembic_database_url,
@@ -81,7 +83,8 @@ def _run_reference_adapter(
     run_migrations = Mock()
     if engine_factory is None:
         engine_factory = MagicMock()
-    connection = object()
+    # A stand-in that, like a real connection, can carry attributes.
+    connection = SimpleNamespace()
     engine_factory.return_value.connect.return_value.__enter__.return_value = connection
     monkeypatch.setattr(context, "config", config, raising=False)
     monkeypatch.setattr(context, "configure", configure)
@@ -97,6 +100,10 @@ def _run_reference_adapter(
     monkeypatch.setattr(
         context, "get_head_revisions", lambda: ("head-a",), raising=False
     )
+    monkeypatch.setattr(context, "get_x_argument", lambda **_: {}, raising=False)
+    monkeypatch.setattr(
+        context, "script", SimpleNamespace(get_heads=lambda: []), raising=False
+    )
     monkeypatch.setattr("sqlalchemy.engine_from_config", engine_factory)
 
     # Model registration and bindings are product concerns. Retain their call
@@ -106,16 +113,21 @@ def _run_reference_adapter(
         "dotmac_kernel.entitlements": {},
         "dotmac_kernel.idempotency_models": {},
         "dotmac_kernel.models_platform": {},
+        "dotmac_kernel.places": {},
+        "dotmac_kernel.migrations.draft": {"draft_review": lambda *args: None},
         "dotmac_kernel.settings_models": {},
         "dotmac_kernel.messaging.models": {},
         "dotmac_kernel.models": {"Base": SimpleNamespace(metadata=object())},
         "app.assembly": {
             "assembly": SimpleNamespace(
-                module_planes=(), modules=(), disabled_modules=frozenset()
+                name="made-up company",
+                module_planes=(),
+                modules=(),
+                disabled_modules=frozenset(),
+                prerequisite_bindings=(),
             )
         },
         "app.features.custom_fields.models": {},
-        "app.migration_bindings": {"ASSEMBLY_PREREQUISITE_BINDINGS": ()},
     }
     for name, attrs in imports.items():
         module = ModuleType(name)
@@ -166,6 +178,34 @@ def test_reference_adapter_uses_selected_material_on_both_paths(
     else:
         assert result.engine_factory.call_args.args[0]["sqlalchemy.url"] == expected
         assert result.configure.call_args.kwargs["connection"] is result.connection
+
+
+@pytest.mark.parametrize(
+    ("configured", "said"), [("", "made_up_company"), ("made_up_erp", "made_up_erp")]
+)
+def test_an_upgrade_says_which_application_it_is(
+    monkeypatch: pytest.MonkeyPatch, configured: str, said: str
+) -> None:
+    """D-2547: the line a step leaves in the history had no application."""
+    monkeypatch.setenv("DATABASE_URL", FALLBACK_URL)
+    monkeypatch.setattr(settings, "source_application", configured)
+    source_applications.clear_host_application()
+    _run_reference_adapter(monkeypatch, offline=False)
+    assert source_applications.host_application_or_none() == said
+
+
+def test_a_bad_name_stops_an_upgrade_before_it_connects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", FALLBACK_URL)
+    monkeypatch.setattr(settings, "source_application", "Not A Name")
+    source_applications.clear_host_application()
+    engine_factory = MagicMock()
+    with pytest.raises(source_applications.InvalidSourceApplicationError):
+        _run_reference_adapter(
+            monkeypatch, offline=False, engine_factory=engine_factory
+        )
+    engine_factory.assert_not_called()
 
 
 @pytest.mark.parametrize("offline", [True, False])

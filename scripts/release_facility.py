@@ -70,6 +70,9 @@ import zipfile
 from pathlib import Path
 from typing import Any, Final
 
+# git here never fetches what this partial clone lacks (D-1369)
+os.environ["GIT_NO_LAZY_FETCH"] = "1"
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import version_binding_guard

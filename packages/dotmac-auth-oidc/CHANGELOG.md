@@ -6,6 +6,12 @@ public-surface stability policy. Pre-1.0 (`0.x`, incl. this alpha) the surface i
 still settling — a `0.MINOR` bump may carry breaking changes, each called out
 here.
 
+## Unreleased
+
+- `start_login(prompt=...)`.
+- Breaking: `HttpxTransport` is gone and a `transport` must be given. Outside
+  connections go through the integrator (its sign-in connector) (not tested).
+
 ## 0.1.0a2 — 2026-08-27 (unreleased)
 
 Additive server-side support for an ID token issued to a public native client.

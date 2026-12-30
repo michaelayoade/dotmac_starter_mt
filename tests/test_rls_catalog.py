@@ -27,6 +27,8 @@ Requires real Postgres (`make test-db-up` / `make test-integration`).
 from __future__ import annotations
 
 from dotmac_kernel.migrations.catalog import TENANT_COLUMN, catalog_queries
+from dotmac_kernel.models import Base
+from dotmac_kernel.models_platform import PLATFORM_CATALOGUE
 from sqlalchemy import text
 
 # ---------------------------------------------------------------------------
@@ -40,6 +42,16 @@ from sqlalchemy import text
 _PLATFORM_READABLE = {
     "tenants",
     "tenant_domains",
+    # Kernel 0042: key id, check value and public half of the app's main key.
+    # No key material; the online start check reads it, only app_admin writes.
+    "app_key_checks",
+    # Kernel 0080: when this database was put back and the highest document
+    # numbers. The application reads it; only app_admin writes.
+    "app_restores",
+    # Kernel 0051: one row per module of this installation and whether it is on.
+    # No company's: the start and the guard of every table read it before any
+    # company is known. The application reads it; only app_admin writes.
+    "module_states",
 }
 
 # Platform catalog tables app_user must not even SELECT: credential /
@@ -60,6 +72,14 @@ _PLATFORM_PRIVATE = {
 
 # Bookkeeping, invisible to the app roles entirely.
 _INFRA_TABLES = {"alembic_version"}
+
+# Tables the kernel itself declares as platform-wide catalogues.
+_DECLARED_PRIVATE = {
+    table.name
+    for table in Base.metadata.tables.values()
+    if table.info.get(PLATFORM_CATALOGUE) == "private"
+}
+_PLATFORM_PRIVATE |= _DECLARED_PRIVATE
 
 _PLATFORM_TABLES = _PLATFORM_READABLE | _PLATFORM_PRIVATE | _INFRA_TABLES
 
@@ -302,7 +322,6 @@ def test_metadata_matches_live_tables(admin_engine) -> None:
         settings_models,
     )
     from dotmac_kernel.messaging import models as messaging_models  # noqa: F401
-    from dotmac_kernel.models import Base
 
     from app.features.custom_fields import models as custom_fields  # noqa: F401
 
@@ -322,6 +341,49 @@ def test_metadata_matches_live_tables(admin_engine) -> None:
         not missing_migrations
     ), f"models with no live table (missing migration?): {missing_migrations}"
     assert not unmodelled, f"live tables with no model: {unmodelled}"
+
+
+def test_declared_catalogues_hold_names_only_and_no_login_reaches_them(
+    admin_engine,
+) -> None:
+    columns = {
+        "record_removal_tables": {
+            "record_schema",
+            "record_table",
+            "child_schema",
+            "child_table",
+            "child_column",
+            "via_table",
+            "via_column",
+            "step",
+            "number_column",
+        },
+        "record_removal_guards": {"guard_schema", "guard_function"},
+        "claimed_event_prefixes": {"prefix"},
+    }
+    assert set(columns) == _DECLARED_PRIVATE
+    with admin_engine.connect() as conn:
+        for table, expected in columns.items():
+            live = conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = :t"
+                ),
+                {"t": table},
+            ).scalars()
+            assert set(live) == expected, table
+            for role in ("app_user", "platform_api", "outbox_dispatcher"):
+                for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                    held = conn.execute(
+                        text("SELECT has_table_privilege(:r, :t, :p)"),
+                        {"r": role, "t": f"public.{table}", "p": privilege},
+                    ).scalar_one()
+                    assert not held, f"{role} holds {privilege} on {table}"
+                    if privilege != "DELETE":
+                        assert not conn.execute(
+                            text("SELECT has_any_column_privilege(:r, :t, :p)"),
+                            {"r": role, "t": f"public.{table}", "p": privilege},
+                        ).scalar_one(), f"{role} holds a column {privilege}"
 
 
 def test_audit_flags_a_broken_table(admin_engine) -> None:

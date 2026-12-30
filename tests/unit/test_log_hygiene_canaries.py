@@ -30,6 +30,7 @@ import pytest
 import uvicorn
 from dotmac_kernel.logging import setup_logging
 from dotmac_kernel.middleware.observability import ObservabilityMiddleware
+from dotmac_kernel.monitoring.logs import uninstall_logging
 
 from app.runtime import APP, BIND_ADDRESS, main, uvicorn_options
 
@@ -166,8 +167,18 @@ def test_a_query_canary_reaches_no_logger_through_the_launcher_options(
 def test_control_with_the_access_log_on_the_canary_is_captured(
     capture: _Capture,
 ) -> None:
+    # The kernel's log set-up refuses console handlers; the control removes it.
+    uninstall_logging()
     _serve_and_get(capture, access_log=True)
     assert capture.saw(CANARY), "the capture cannot see uvicorn's access log"
+
+
+def test_the_log_set_up_keeps_the_access_log_off_when_asked_for(
+    capture: _Capture,
+) -> None:
+    setup_logging()
+    _serve_and_get(capture, access_log=True)
+    assert not capture.saw(CANARY)
 
 
 # ── 3. outbound HTTP clients ─────────────────────────────────────────────

@@ -58,10 +58,18 @@ from dotmac_integration.conformance import (
     fake_plugin,
     fake_registry,
 )
+from dotmac_integration.sealed_store import ConnectorSecret
+from dotmac_integration.spi import InvalidManifestError
 from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
 from dotmac_kernel.models_platform import PlatformAdmin, PlatformAuditEvent
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+
+from tests.integration_engine_reader import with_reader
+from tests.integration_secret_rows import list_stored
+from tests.record_app_key import record_app_key
+
+invoke = with_reader(invoke)
 
 OTHER_CAPABILITY = "ticket.observation.v1"
 
@@ -83,6 +91,7 @@ def db() -> Session:
     )
     for model in (
         ConnectorInstallation,
+        ConnectorSecret,
         ConnectorConfigRevision,
         CapabilityBinding,
         DeliveryAttempt,
@@ -92,6 +101,7 @@ def db() -> Session:
     # `release_quarantine` write to it.
     PlatformAdmin.__table__.create(engine)
     PlatformAuditEvent.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 
@@ -313,7 +323,7 @@ def test_binding_an_undeclared_capability_is_refused(db: Session, registry) -> N
     installation = create_draft(
         db, registry=registry, connector_key="conformance_fake", name="primary"
     )
-    with pytest.raises(Exception, match="does not declare capability"):
+    with pytest.raises(InvalidManifestError, match="does not declare capability"):
         add_binding(db, installation, registry=registry, capability_id=OTHER_CAPABILITY)
 
 
@@ -511,12 +521,13 @@ def _enabled(db: Session, registry) -> tuple:
     binding = add_binding(
         db, installation, registry=registry, capability_id=FAKE_CAPABILITY
     )
+    list_stored(db, installation, "x-token")
     put_config_revision(
         db,
         installation,
         registry=registry,
         config={"a": 1},
-        secret_refs={"token": "bao://kv/x#t"},
+        secret_refs={"token": "x-token"},
     )
     enable(db, installation, registry=registry)
     set_binding_enabled(db, installation, binding, registry=registry, enabled=True)
