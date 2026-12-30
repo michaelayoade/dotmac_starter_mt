@@ -1,6 +1,9 @@
 services:
   postgres:
     image: postgres:16
+    # All steps of the application of everything stand in one transaction, and each
+    # table, index and constraint takes a lock: 64, the default, is not enough.
+    command: [postgres, -c, max_locks_per_transaction=1024]
     environment:
       POSTGRES_USER: ${TEST_DB_ADMIN_USER:-postgres}
       POSTGRES_PASSWORD: ${TEST_DB_ADMIN_PASSWORD:-postgres}

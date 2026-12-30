@@ -197,3 +197,165 @@ def test_a_fresh_session_is_not_primed_before_it_has_a_transaction(
             assert not db.in_transaction()
     finally:
         db.close()
+
+
+# ── the request boundary: commit for the response, once ─────────────────────
+
+
+def _counting_runtime(tmp_path):
+    """File SQLite runtime plus a list that records every commit attempt."""
+    from sqlalchemy import event, text
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'b.db'}")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE items (name TEXT)"))
+    runtime = DatabaseRuntime(engine=engine)
+    commits: list[int] = []
+    event.listen(
+        runtime.session_factory, "before_commit", lambda s: commits.append(id(s))
+    )
+    return runtime, commits
+
+
+def test_commit_for_response_commits_once_and_the_end_does_not_commit_again(
+    tmp_path,
+) -> None:
+    from dotmac_kernel.session_runtime import commit_request_session
+    from sqlalchemy import text
+
+    runtime, commits = _counting_runtime(tmp_path)
+    gen = runtime.request_session()
+    db = next(gen)
+    db.execute(text("INSERT INTO items VALUES ('x')"))
+    commit_request_session(db)
+    commit_request_session(db)  # a second call is a no-op
+    assert len(commits) == 1
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert len(commits) == 1  # the end of the request did not commit again
+
+
+def test_a_direct_call_still_commits_at_the_end(tmp_path) -> None:
+    from sqlalchemy import text
+
+    runtime, commits = _counting_runtime(tmp_path)
+    gen = runtime.request_session()
+    db = next(gen)
+    db.execute(text("INSERT INTO items VALUES ('x')"))
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert len(commits) == 1
+
+
+def test_final_commit_does_not_expire_loaded_values_and_restores_the_flag(
+    tmp_path,
+) -> None:
+    from sqlalchemy import Integer, String, text
+    from sqlalchemy.orm import declarative_base, mapped_column
+
+    base = declarative_base()
+
+    class Row(base):
+        __tablename__ = "rows"
+        id = mapped_column(Integer, primary_key=True)
+        name = mapped_column(String)
+
+    runtime, _ = _counting_runtime(tmp_path)
+    base.metadata.create_all(runtime.engine)
+    gen = runtime.request_session()
+    db = next(gen)
+    row = Row(name="kept")
+    db.add(row)
+    db.flush()
+    from dotmac_kernel.session_runtime import commit_request_session
+
+    commit_request_session(db)
+    assert db.expire_on_commit is True  # restored
+    assert "name" in row.__dict__  # not expired: readable with no new query
+    with pytest.raises(StopIteration):
+        next(gen)
+    _ = text
+
+
+def test_a_failed_commit_is_never_retried_and_the_end_refuses(tmp_path) -> None:
+    from dotmac_kernel.session_runtime import (
+        RequestCommitError,
+        commit_request_session,
+    )
+    from sqlalchemy import event, text
+
+    runtime, commits = _counting_runtime(tmp_path)
+
+    def refuse(_session) -> None:
+        raise RuntimeError("refused")
+
+    event.listen(runtime.session_factory, "before_commit", refuse)
+    gen = runtime.request_session()
+    db = next(gen)
+    db.execute(text("INSERT INTO items VALUES ('x')"))
+    with pytest.raises(RuntimeError, match="refused"):
+        commit_request_session(db)
+    # another dependency hid the error; the end of the request must not commit
+    with pytest.raises(RequestCommitError):
+        next(gen)
+    assert len(commits) == 1
+    with runtime.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM items")).scalar_one() == 0
+
+
+def test_an_aborted_request_rolls_back_and_a_late_commit_call_does_nothing(
+    tmp_path,
+) -> None:
+    from dotmac_kernel.session_runtime import (
+        abort_request_session,
+        commit_request_session,
+    )
+    from sqlalchemy import text
+
+    runtime, commits = _counting_runtime(tmp_path)
+    gen = runtime.request_session()
+    db = next(gen)
+    db.execute(text("INSERT INTO items VALUES ('x')"))
+    abort_request_session(db)
+    commit_request_session(db)  # the stack closed on an error: nothing to commit
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert commits == []
+    with runtime.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM items")).scalar_one() == 0
+
+
+def test_o9_the_commit_callback_after_the_session_finished_does_nothing(
+    tmp_path,
+) -> None:
+    from dotmac_kernel.session_runtime import commit_request_session
+    from sqlalchemy import text
+
+    runtime, commits = _counting_runtime(tmp_path)
+    gen = runtime.request_session()
+    db = next(gen)
+    db.execute(text("INSERT INTO items VALUES ('x')"))
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert len(commits) == 1
+    commit_request_session(db)  # a scope mix-up: the session is closed
+    assert len(commits) == 1
+
+
+def test_late_work_after_the_response_commit_is_committed_at_the_end(
+    tmp_path, caplog
+) -> None:
+    from dotmac_kernel.session_runtime import commit_request_session
+    from sqlalchemy import text
+
+    runtime, commits = _counting_runtime(tmp_path)
+    gen = runtime.request_session()
+    db = next(gen)
+    db.execute(text("INSERT INTO items VALUES ('x')"))
+    commit_request_session(db)
+    db.execute(text("INSERT INTO items VALUES ('late')"))  # a stream, say
+    with pytest.raises(StopIteration):
+        next(gen)
+    assert len(commits) == 2
+    with runtime.engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM items")).scalar_one() == 2

@@ -8,21 +8,40 @@ finalize and reverse; no synthetic second actor is needed.
 from __future__ import annotations
 
 import inspect
+from collections.abc import Iterator
 from uuid import uuid4
 
 import pytest
+from dotmac_kernel.audit_record import _steps_by_action
 from dotmac_kernel.money import Money
 from dotmac_payroll import (
     PayrollRuleViolation,
     approve_payroll_run,
     finalize_payroll_run,
-    record_liability_settlement,
-    reverse_liability_settlement,
 )
+from dotmac_payroll.models import PayrollRun
+from dotmac_payroll.records import Loan, Payslip
 
+from tests.payroll_road import record_liability_settlement, reverse_liability_settlement
 from tests.unit.test_payroll_a4 import _calc, _liabilities, _run, _setup
 from tests.unit.test_payroll_a5 import db as _db_fixture
-from tests.unit.test_payroll_service import NGN, NOW, _tenant
+from tests.unit.test_payroll_service import NGN, NOW, _tenant, paid_from
+
+
+@pytest.fixture(autouse=True)
+def _as_an_action() -> Iterator[None]:
+    """A status changes by its actions only. These tests are of the functions
+    the actions run, so the command road is stood in for."""
+    tables = [PayrollRun.__table__, Loan.__table__, Payslip.__table__]
+    with _steps_by_action(tables, tables):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _books_not_under_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run's entry has its own test; these are not about the ledger."""
+    monkeypatch.setattr("dotmac_payroll.books.run_final", lambda *a, **k: None)
+
 
 db = _db_fixture  # the shared in-memory payroll database fixture
 
@@ -116,6 +135,7 @@ def _settled(db):
     settlement = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of(str(net.amount), NGN),
         settlement_ref="PAY-1",
@@ -175,6 +195,7 @@ def test_a_non_bool_policy_is_refused_and_changes_nothing(db, bad) -> None:
     settlement = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=net.id,
         amount=Money.of(str(net.amount), NGN),
         settlement_ref="PAY-1",

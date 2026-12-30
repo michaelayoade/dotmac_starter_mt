@@ -36,7 +36,7 @@ Starter supplies ten independent, tenant-plane packages:
 2. `dotmac-service-catalog` owns technical service specifications, plan
    families, characteristic definitions and eligibility-input definitions.
    Subscriptions owns commercial offers, prices, contracts, cadence and fixed
-   recurring rating.
+   recurring rating. *(Amended 2026-12-27, below: retired from composition.)*
 3. `dotmac-qualification` owns time-bounded serviceability evidence and the
    qualification decision. Positioning and network owners publish observations.
 4. `dotmac-services` owns a customer's service instance and its activation,
@@ -140,3 +140,21 @@ extraction dossier recorded no contract consumer; the D2 release owner must
 refresh both facts before publication. Sub adoption still requires an exact
 released pin, stable-id backfill, complete shadow comparison and retirement of
 the offer-owned technical writers.
+
+## Amendment — 2026-12-27: the technical service catalogue is retired
+
+Product owner's decision. Point 2 above no longer holds.
+
+- Plan families, plans and offers, pricing and effective dates belong to
+  `dotmac-subscriptions`. Recurring billing belongs to Subscriptions and Money
+  Flows. Network provisioning belongs to Network Control.
+- Technical service specifications are **deferred**. No module owns them now.
+  They are reconsidered when a real consumer needs technical specifications with
+  versions of their own, and `dotmac-service-catalog` is not rebuilt by itself.
+- `dotmac-service-catalog` leaves the active composition, the dependencies and
+  the release list. Its published `0.1.0a1`, its `sc_0001` step and its schema,
+  revision prefix, branch and module code stay reserved. No table is dropped
+  until the data is shown absent or safely preserved and the owner decides
+  (`packages/dotmac-service-catalog/README.md`).
+- Subscriptions' plan families are unchanged.
+- The sections above that describe the catalogue are the record of 2026.

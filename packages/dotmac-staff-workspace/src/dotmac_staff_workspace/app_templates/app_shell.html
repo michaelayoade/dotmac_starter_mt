@@ -1,0 +1,31 @@
+{# The staff page in an app that still has pages of its own (`install_app_page`).
+   Module pages extend it and fill `admin_content`; one with a side panel fills
+   `quick_view` with its dialog. #}
+{% from "dotmac_ui/components/shell_parts.html" import shell_frame %}
+{% set own = staff_app_page(request) %}
+{% set principal = request.state.facet_principal %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"defaultSwapStyle":"innerHTML","historyCacheSize":0,"refreshOnHistoryMiss":true}'>
+<link rel="icon" href="data:,">
+<title>{% block title %}{{ [page_title, own.name]|select|join(" · ") }}{% endblock %}</title>
+{% for href in extra_stylesheets %}<link rel="stylesheet" href="{{ href }}">
+{% endfor %}
+{% block head %}{% endblock %}
+</head>
+<body>
+{% call shell_frame(own.menu, none, message_words={}, sign_out_link=own.sign_out_path, brand_name=own.name, user_name=principal.subject.display_name if principal else none) %}{% block admin_content %}{% endblock %}{% endcall %}
+{% block quick_view %}{% endblock %}
+<script src="{{ static_asset_url('/static/js/htmx.min.js') }}"></script>
+<script src="{{ static_asset_url('/static/js/csrf.js') }}" data-cookie="{{ request.state.csrf_cookie_name }}"></script>
+{% if own.renewal %}<script src="{{ static_asset_url('/static/dotmac-ui/js/sign-in-renewal.js') }}" data-renew-url="{{ own.renewal.path }}" data-renew-cookie="{{ own.renewal.token_cookie }}" data-seconds-left="{{ own.renewal.seconds_left }}"></script>
+{% endif %}<script src="{{ static_asset_url('/static/dotmac-ui/js/workspace-menu.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/quick-view.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/filter-form.js') }}" defer></script>
+<script src="{{ static_asset_url('/static/dotmac-ui/js/messages.js') }}" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

@@ -41,6 +41,8 @@ FIELDS = {
         "body_md",
         "source_hash",
         "order_index",
+        "deleted_at",
+        "bin_entry_id",
     },
     "question_banks": {
         "course_id",
@@ -85,7 +87,7 @@ FIELDS = {
     "chapter_notes": {"person_id", "course_id", "chapter_id", "body"},
 }
 UNIQUES = {
-    "chapters": {("tenant_id", "course_id", "number")},
+    "chapters": set(),
     "question_banks": {("tenant_id", "id")},
     "question_bank_versions": {
         ("tenant_id", "id"),
@@ -121,6 +123,7 @@ def test_exact_curriculum_metadata_and_kernel_tenancy():
             "updated_at",
         }
         assert {c.name for c in table.c if c.nullable} == {
+            "chapters": {"deleted_at", "bin_entry_id"},
             "question_banks": {"chapter_number", "current_version_id"},
             "question_bank_versions": {
                 "version_no",
@@ -153,6 +156,7 @@ def test_exact_curriculum_metadata_and_kernel_tenancy():
         assert {tuple(c.name for c in ix.columns) for ix in table.indexes} == {
             (c,) for c in INDEXES[name]
         } | {
+            "chapters": {("tenant_id", "course_id", "number")},
             "question_banks": {("tenant_id", "course_id", "chapter_number", "kind")},
             "question_bank_versions": {("tenant_id", "bank_id")},
         }.get(name, set())

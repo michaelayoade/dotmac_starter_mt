@@ -6,8 +6,10 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
+from dotmac_fx_policy import service
 from dotmac_fx_policy.contracts import (
     Conflict,
     CreateRateType,
@@ -24,8 +26,10 @@ from dotmac_fx_policy.service import (
     register_rate_source,
     set_selection_policy,
 )
+from dotmac_kernel import display
 from dotmac_kernel.cache import TenantScope
-from dotmac_kernel.models import Tenant
+from dotmac_kernel.models import Party, Tenant
+from dotmac_kernel.settings_models import DomainSetting, DomainSettingHistory
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
@@ -39,7 +43,8 @@ def db() -> Iterator[Session]:
         "sqlite:///:memory:",
         execution_options={"schema_translate_map": {"mod_fx_policy": None}},
     )
-    Tenant.__table__.create(engine)
+    for table in (Tenant, Party, DomainSetting, DomainSettingHistory):
+        table.__table__.create(engine)
     from dotmac_fx_policy import models
 
     for name in TENANT_TABLES:
@@ -199,3 +204,88 @@ def test_nonpositive_observation_and_missing_policy_fail_closed(db: Session) -> 
             scope=scope,
             command=DetermineRate("quote:missing", "USD", "NGN", "SPOT", NOW),
         )
+
+
+def test_a_rate_older_than_the_setting_is_refused_with_its_date(db: Session) -> None:
+    scope, rate_type, source = _configured(db)
+    set_selection_policy(
+        db,
+        scope=scope,
+        command=SetSelectionPolicy(
+            rate_type.id,
+            "USD",
+            "NGN",
+            NOW - timedelta(days=30),
+            preferred_source_id=source.id,
+        ),
+    )
+    record_rate_observation(
+        db,
+        scope=scope,
+        command=RecordRateObservation(
+            rate_type.id,
+            source.id,
+            "USD",
+            "NGN",
+            Decimal("1500"),
+            NOW - timedelta(days=8),
+            NOW - timedelta(days=8),
+            "manual:old",
+        ),
+    )
+    with pytest.raises(Conflict, match="older than 7 days"):
+        determine_rate(
+            db,
+            scope=scope,
+            command=DetermineRate("quote:old", "USD", "NGN", "SPOT", NOW),
+        )
+
+
+@pytest.mark.parametrize(
+    ("greatest", "age", "taken"), [(7, 7, True), (7, 8, False), (0, 0, True)]
+)
+def test_in_lagos_a_rate_s_age_counts_the_day_it_is_kept_on(
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    greatest: int,
+    age: int,
+    taken: bool,
+) -> None:
+    lagos = SimpleNamespace(timezone=display.zone_named("Africa/Lagos"))
+    monkeypatch.setattr(display, "load_display", lambda db, tenant: lagos)
+    monkeypatch.setattr(service, "resolve_strict", lambda *a, **k: greatest)
+    scope, rate_type, source = _configured(db)
+    set_selection_policy(
+        db,
+        scope=scope,
+        command=SetSelectionPolicy(
+            rate_type.id,
+            "USD",
+            "NGN",
+            NOW - timedelta(days=30),
+            preferred_source_id=source.id,
+        ),
+    )
+    kept = NOW - timedelta(days=age)
+    record_rate_observation(
+        db,
+        scope=scope,
+        command=RecordRateObservation(
+            rate_type.id,
+            source.id,
+            "USD",
+            "NGN",
+            Decimal("1500"),
+            kept,
+            kept,
+            "manual:kept",
+        ),
+    )
+    # 23:30 world time: already the next day in Lagos
+    asked = NOW + timedelta(hours=23, minutes=30)
+    command = DetermineRate("quote:lagos", "USD", "NGN", "SPOT", asked)
+    if taken:
+        assert determine_rate(db, scope=scope, command=command).rate == 1500
+        return
+    with pytest.raises(Conflict, match="older than 7 days"):
+        determine_rate(db, scope=scope, command=command)

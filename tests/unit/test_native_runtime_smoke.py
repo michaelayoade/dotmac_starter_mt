@@ -46,7 +46,9 @@ def test_runtime_smoke_installs_only_retained_wheels_and_isolates_imports(
         "--no-cache-dir",
     )
     assert set(install.args[6:]) == {str(target), str(kernel)}
-    assert probe.args[:3] == (qualification.sys.executable, "-I", "-c")
+    # The built wheels are probed in a clean interpreter, not in this tree.
+    assert probe.args[0] == qualification.sys.executable
+    assert probe.args[1:3] == ("-I", "-c")
     assert probe.args[-1] == "dotmac_imports"
     assert "ExtensionFileLoader" in probe.args[3]
     assert "site-packages" in probe.args[3]

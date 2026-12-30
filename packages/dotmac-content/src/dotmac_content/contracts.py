@@ -107,7 +107,7 @@ class ContentCreativeReferenceV1:
 @dataclass(frozen=True, slots=True)
 class ContentSnapshotV1:
     content_item_id: UUID
-    content_plan_id: UUID
+    content_plan_id: UUID | None
     title: str
     body: str
     state: ContentItemState

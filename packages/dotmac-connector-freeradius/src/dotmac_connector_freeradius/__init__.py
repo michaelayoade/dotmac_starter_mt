@@ -6,7 +6,6 @@ from dotmac_connector_freeradius.plugin import (
     MANIFEST,
     OBSERVATION_CAPABILITY,
     PLUGIN,
-    SECRET_FETCH_TOKEN,
     FreeRadiusConnector,
 )
 from dotmac_connector_freeradius.polling import (
@@ -25,7 +24,7 @@ from dotmac_connector_freeradius.render import (
     rows_match,
 )
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 
 __all__ = [
     "CONNECTOR_KEY",
@@ -35,7 +34,6 @@ __all__ = [
     "OBSERVATION_CAPABILITY",
     "PLUGIN",
     "PROJECTION_CAPABILITY",
-    "SECRET_FETCH_TOKEN",
     "FreeRadiusConnector",
     "FreeRadiusPollError",
     "FreeRadiusPollHandler",

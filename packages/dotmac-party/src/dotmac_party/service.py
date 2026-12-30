@@ -9,7 +9,7 @@ or infers identity from a contact value.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TypeVar
 from uuid import UUID
 
@@ -24,21 +24,15 @@ from dotmac_party.contracts import (
     AssignPartyRole,
     ContactConsentStatus,
     ContactVerificationStatus,
-    CreatePartyMembership,
-    MembershipStatus,
     PartyConflict,
     PartyInvariantError,
     PartyNotFound,
     RecordExternalReference,
-    RelatePartyRoles,
-    RelationshipStatus,
     RoleStatus,
 )
 from dotmac_party.models import (
     PartyContactPoint,
     PartyExternalReference,
-    PartyMembership,
-    PartyRelationship,
     PartyRole,
 )
 from dotmac_party.vocabulary import (
@@ -47,6 +41,37 @@ from dotmac_party.vocabulary import (
 )
 
 _Model = TypeVar("_Model")
+
+#: An address somebody only said is theirs: it recognises a sender, and nothing
+#: is sent to it, and nothing is opened by it, until it is confirmed.
+CLAIMED = ContactVerificationStatus.PENDING.value
+#: A press on a link for offers: somebody reads that mailbox. It lifts a claim
+#: and is no confirmation: nothing with a code goes there because of it.
+BY_OFFERS = "offers_link"
+
+
+def forget_uncounted_yes(
+    point: PartyContactPoint, *, source: str, new_value: bool = False
+) -> bool:
+    """The one rule for an old yes to offers. Call it BEFORE a way changes.
+
+    A yes that did not count (the way was ended, or only claimed and nobody
+    pressed for offers) must not begin to count because somebody brings the way
+    into use or confirms it: it becomes "unknown". With ``new_value`` the way
+    gets another value, and no yes was said for that one. A "no" always stays,
+    and a yes given or repeated by the holder afterwards counts. Whether it
+    was taken."""
+    if point.consent_status != ContactConsentStatus.OPTED_IN.value:
+        return False
+    counted = point.is_active and (
+        point.verification_status != CLAIMED or point.verification_source == BY_OFFERS
+    )
+    if counted and not new_value:
+        return False
+    point.consent_status = ContactConsentStatus.UNKNOWN.value
+    point.consent_source = source
+    point.consent_captured_at = datetime.now(UTC)
+    return True
 
 
 def _tenant(scope: TenantScope) -> UUID:
@@ -122,30 +147,6 @@ def _contact_point(
         ),
         db,
         f"PartyContactPoint {contact_point_id} was not found in tenant {tenant_id}",
-    )
-
-
-def _relationship(
-    db: Session, tenant_id: UUID, relationship_id: UUID
-) -> PartyRelationship:
-    return _one(
-        select(PartyRelationship).where(
-            PartyRelationship.tenant_id == tenant_id,
-            PartyRelationship.id == relationship_id,
-        ),
-        db,
-        f"PartyRelationship {relationship_id} was not found in tenant {tenant_id}",
-    )
-
-
-def _membership(db: Session, tenant_id: UUID, membership_id: UUID) -> PartyMembership:
-    return _one(
-        select(PartyMembership).where(
-            PartyMembership.tenant_id == tenant_id,
-            PartyMembership.id == membership_id,
-        ),
-        db,
-        f"PartyMembership {membership_id} was not found in tenant {tenant_id}",
     )
 
 
@@ -239,205 +240,6 @@ def transition_role(
     role.status = status.value
     db.flush()
     return role
-
-
-def relate_roles(
-    db: Session,
-    *,
-    scope: TenantScope,
-    vocabulary: PartyVocabularyRegistry,
-    command: RelatePartyRoles,
-) -> PartyRelationship:
-    tenant_id = _tenant(scope)
-    if command.subject_role_id == command.object_role_id:
-        raise PartyInvariantError("a PartyRole cannot relate to itself")
-    subject = _role(db, tenant_id, command.subject_role_id)
-    object_ = _role(db, tenant_id, command.object_role_id)
-    _party(db, tenant_id, subject.party_id)
-    _party(db, tenant_id, object_.party_id)
-    if (
-        subject.status == RoleStatus.ENDED.value
-        or object_.status == RoleStatus.ENDED.value
-    ):
-        raise PartyInvariantError("an ended PartyRole cannot receive a relationship")
-    spec = _declared(lambda: vocabulary.relationship_type(command.relationship_type))
-    relationship_key = _required(command.relationship_key, "relationship_key").lower()
-    if subject.role_type not in spec.subject_role_types:
-        raise PartyInvariantError(
-            f"relationship type {spec.code!r} rejects subject role type "
-            f"{subject.role_type!r}"
-        )
-    if object_.role_type not in spec.object_role_types:
-        raise PartyInvariantError(
-            f"relationship type {spec.code!r} rejects object role type "
-            f"{object_.role_type!r}"
-        )
-    if spec.key_required and relationship_key == "default":
-        raise PartyInvariantError(
-            f"relationship type {spec.code!r} requires an explicit key"
-        )
-    if not spec.key_required and relationship_key != "default":
-        raise PartyInvariantError(
-            f"relationship type {spec.code!r} requires relationship_key='default'"
-        )
-    _window(command.valid_from, command.valid_until)
-    existing = db.scalar(
-        select(PartyRelationship.id).where(
-            PartyRelationship.tenant_id == tenant_id,
-            PartyRelationship.subject_role_id == subject.id,
-            PartyRelationship.object_role_id == object_.id,
-            PartyRelationship.relationship_type == spec.code,
-            PartyRelationship.relationship_key == relationship_key,
-        )
-    )
-    if existing is not None:
-        raise PartyConflict("the exact PartyRole relationship already exists")
-    return _flush_new(
-        db,
-        PartyRelationship(
-            tenant_id=tenant_id,
-            subject_role_id=subject.id,
-            object_role_id=object_.id,
-            relationship_type=spec.code,
-            relationship_key=relationship_key,
-            status=command.status.value,
-            valid_from=command.valid_from,
-            valid_until=command.valid_until,
-            source=(command.source or "").strip() or None,
-            metadata_=dict(command.metadata) or None,
-        ),
-        detail="PartyRole relationship conflicts",
-    )
-
-
-_RELATIONSHIP_TRANSITIONS: dict[RelationshipStatus, frozenset[RelationshipStatus]] = {
-    RelationshipStatus.PENDING: frozenset(
-        {
-            RelationshipStatus.ACTIVE,
-            RelationshipStatus.INACTIVE,
-            RelationshipStatus.ENDED,
-        }
-    ),
-    RelationshipStatus.ACTIVE: frozenset(
-        {RelationshipStatus.INACTIVE, RelationshipStatus.ENDED}
-    ),
-    RelationshipStatus.INACTIVE: frozenset(
-        {RelationshipStatus.ACTIVE, RelationshipStatus.ENDED}
-    ),
-    RelationshipStatus.ENDED: frozenset(),
-}
-
-
-def transition_relationship(
-    db: Session,
-    *,
-    scope: TenantScope,
-    relationship_id: UUID,
-    status: RelationshipStatus,
-) -> PartyRelationship:
-    relationship = _relationship(db, _tenant(scope), relationship_id)
-    current = RelationshipStatus(relationship.status)
-    if current is status:
-        return relationship
-    if status not in _RELATIONSHIP_TRANSITIONS[current]:
-        terminal = " terminal" if current is RelationshipStatus.ENDED else ""
-        raise PartyInvariantError(
-            f"PartyRelationship {relationship_id} is in{terminal} status "
-            f"{current.value!r}; transition to {status.value!r} is not allowed"
-        )
-    relationship.status = status.value
-    db.flush()
-    return relationship
-
-
-def create_membership(
-    db: Session,
-    *,
-    scope: TenantScope,
-    vocabulary: PartyVocabularyRegistry,
-    command: CreatePartyMembership,
-) -> PartyMembership:
-    tenant_id = _tenant(scope)
-    person = _typed_party(db, tenant_id, command.person_party_id, PartyType.person)
-    organization = _typed_party(
-        db, tenant_id, command.organization_party_id, PartyType.organization
-    )
-    spec = _declared(lambda: vocabulary.membership_type(command.membership_type))
-    membership_key = _required(command.membership_key, "membership_key").lower()
-    if spec.key_required and membership_key == "default":
-        raise PartyInvariantError(
-            f"membership type {spec.code!r} requires an explicit key"
-        )
-    if not spec.key_required and membership_key != "default":
-        raise PartyInvariantError(
-            f"membership type {spec.code!r} requires membership_key='default'"
-        )
-    access_scope = _declared(lambda: spec.normalize_access_scope(command.access_scope))
-    _window(command.valid_from, command.valid_until)
-    existing = db.scalar(
-        select(PartyMembership.id).where(
-            PartyMembership.tenant_id == tenant_id,
-            PartyMembership.person_party_id == person.id,
-            PartyMembership.organization_party_id == organization.id,
-            PartyMembership.membership_type == spec.code,
-            PartyMembership.membership_key == membership_key,
-        )
-    )
-    if existing is not None:
-        raise PartyConflict("the exact Party membership already exists")
-    return _flush_new(
-        db,
-        PartyMembership(
-            tenant_id=tenant_id,
-            person_party_id=person.id,
-            organization_party_id=organization.id,
-            membership_type=spec.code,
-            membership_key=membership_key,
-            status=command.status.value,
-            access_scope=access_scope,
-            valid_from=command.valid_from,
-            valid_until=command.valid_until,
-            source=(command.source or "").strip() or None,
-            metadata_=dict(command.metadata) or None,
-        ),
-        detail="Party membership conflicts",
-    )
-
-
-_MEMBERSHIP_TRANSITIONS: dict[MembershipStatus, frozenset[MembershipStatus]] = {
-    MembershipStatus.INVITED: frozenset(
-        {MembershipStatus.ACTIVE, MembershipStatus.ENDED}
-    ),
-    MembershipStatus.ACTIVE: frozenset(
-        {MembershipStatus.SUSPENDED, MembershipStatus.ENDED}
-    ),
-    MembershipStatus.SUSPENDED: frozenset(
-        {MembershipStatus.ACTIVE, MembershipStatus.ENDED}
-    ),
-    MembershipStatus.ENDED: frozenset(),
-}
-
-
-def transition_membership(
-    db: Session,
-    *,
-    scope: TenantScope,
-    membership_id: UUID,
-    status: MembershipStatus,
-) -> PartyMembership:
-    membership = _membership(db, _tenant(scope), membership_id)
-    current = MembershipStatus(membership.status)
-    if current is status:
-        return membership
-    if status not in _MEMBERSHIP_TRANSITIONS[current]:
-        terminal = " terminal" if current is MembershipStatus.ENDED else ""
-        raise PartyInvariantError(
-            f"PartyMembership {membership_id} is in{terminal} status "
-            f"{current.value!r}; transition to {status.value!r} is not allowed"
-        )
-    membership.status = status.value
-    db.flush()
-    return membership
 
 
 def add_contact_point(
@@ -535,6 +337,8 @@ def set_contact_active(
     point = _contact_point(db, _tenant(scope), contact_point_id)
     if point.is_active is active:
         return point
+    if active:
+        forget_uncounted_yes(point, source="brought into use")
     point.is_active = active
     if not active:
         point.is_primary = False
@@ -554,6 +358,8 @@ def set_primary_contact(
     point = _contact_point(db, tenant_id, contact_point_id)
     if not point.is_active:
         raise PartyInvariantError("an inactive contact point cannot be primary")
+    if point.verification_status == ContactVerificationStatus.PENDING.value:
+        raise PartyInvariantError("confirm it before it becomes the main one")
     current = db.scalar(
         select(PartyContactPoint)
         .where(
@@ -590,6 +396,7 @@ def set_contact_verification(
     occurred_at: datetime,
 ) -> PartyContactPoint:
     point = _contact_point(db, _tenant(scope), contact_point_id)
+    forget_uncounted_yes(point, source="confirmed")
     point.verification_status = status.value
     point.verification_source = _required(source, "verification source")
     point.verified_at = (
@@ -657,14 +464,10 @@ def record_external_reference(
 __all__ = [
     "add_contact_point",
     "assign_role",
-    "create_membership",
     "record_external_reference",
-    "relate_roles",
     "set_contact_active",
     "set_contact_consent",
     "set_primary_contact",
     "set_contact_verification",
-    "transition_membership",
-    "transition_relationship",
     "transition_role",
 ]

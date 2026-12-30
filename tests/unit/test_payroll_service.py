@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+from dotmac_kernel.audit_record import _steps_by_action
 from dotmac_kernel.models import Base, Tenant
 from dotmac_kernel.money import Currency, Money
 from dotmac_payroll import (
@@ -25,16 +27,36 @@ from dotmac_payroll import (
     finalize_payroll_run,
     publish_pay_structure_revision,
     read_payroll_run_totals,
-    record_liability_settlement,
     update_pay_component,
 )
 from dotmac_payroll.models import (
     TENANT_MODELS,
     PayrollCalculationLine,
     PayrollLiability,
+    PayrollPayment,
+    PayrollRun,
 )
+from dotmac_payroll.records import Loan, Payslip
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
+
+from tests.payroll_road import record_liability_settlement, the_road
+
+
+@pytest.fixture(autouse=True)
+def _as_an_action() -> Iterator[None]:
+    """A status changes by its actions only. These tests are of the functions
+    the actions run, so the command road is stood in for."""
+    tables = [PayrollRun.__table__, Loan.__table__, Payslip.__table__]
+    with _steps_by_action(tables, tables):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def _books_not_under_test(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run's entry has its own test; these are not about the ledger."""
+    monkeypatch.setattr("dotmac_payroll.books.run_final", lambda *a, **k: None)
+
 
 NGN = Currency("NGN", 2)
 NOW = datetime(2026, 8, 19, 12, tzinfo=UTC)
@@ -56,6 +78,31 @@ def db() -> Session:
     finally:
         session.close()
         engine.dispose()
+
+
+def paid_from(db: Session, tenant_id: UUID) -> UUID:
+    """A payment for a settlement made without the bank to name."""
+    row = PayrollPayment(
+        tenant_id=tenant_id,
+        kind="salaries",
+        account_ref="",
+        beneficiary_ref="",
+        bank_account_id=uuid4(),
+        cash_account_id=uuid4(),
+        currency_code="NGN",
+        minor_units=2,
+        paid_on=date(2026, 8, 5),
+        amount=Decimal("0"),
+        unused=Decimal("0"),
+        reference="REF",
+        request_key="key",
+        status="recorded",
+        recorded_by_id=uuid4(),
+        recorded_at=NOW,
+    )
+    with the_road(db):
+        db.add(row)
+    return row.id
 
 
 def _tenant(db: Session) -> Tenant:
@@ -344,6 +391,7 @@ def test_finalization_creates_employee_and_external_liabilities_and_settles_part
     settlement = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=employee_liability.id,
         amount=Money.of("400", NGN),
         settlement_ref="payment:1",
@@ -356,6 +404,7 @@ def test_finalization_creates_employee_and_external_liabilities_and_settles_part
     replay = record_liability_settlement(
         db,
         tenant_id=tenant.id,
+        payment_id=paid_from(db, tenant.id),
         liability_id=employee_liability.id,
         amount=Money.of("400", NGN),
         settlement_ref="payment:1",
@@ -370,6 +419,7 @@ def test_finalization_creates_employee_and_external_liabilities_and_settles_part
         record_liability_settlement(
             db,
             tenant_id=tenant.id,
+            payment_id=paid_from(db, tenant.id),
             liability_id=employee_liability.id,
             amount=Money.of("399", NGN),
             settlement_ref="payment:1",

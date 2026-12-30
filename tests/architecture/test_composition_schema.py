@@ -1520,7 +1520,7 @@ def test_current_schema_payload_with_all_dimensions_present_is_accepted():
 
 def test_stateless_module_payload_with_not_applicable_lineage_is_accepted():
     """The live case, through the real ingestion path. A
-    `dotmac-document-rendering` payload recording `migration_lineage:
+    `dotmac-config-layers` payload recording `migration_lineage:
     "not_applicable"` must be ACCEPTED (not refused) and, once registered,
     must derive `fully_composed` — the two outcomes the ruling exists to
     restore, reached this time by `composition_record_from_payload`, not by
@@ -1532,7 +1532,7 @@ def test_stateless_module_payload_with_not_applicable_lineage_is_accepted():
     payload = {
         "schema_version": schema.CURRENT_SCHEMA_VERSION,
         "product": "starter",
-        "distribution": "dotmac-document-rendering",
+        "distribution": "dotmac-config-layers",
         "classification": "optional-module",
         "installation": "true",
         "module_registration": "true",
@@ -1546,7 +1546,7 @@ def test_stateless_module_payload_with_not_applicable_lineage_is_accepted():
 
 def test_stateless_module_payload_with_false_lineage_no_longer_derives_invalid():
     """Companion to the test above, pinning the OTHER outcome the ruling
-    eliminates: a `dotmac-document-rendering` payload that (incorrectly, by
+    eliminates: a `dotmac-config-layers` payload that (incorrectly, by
     the old classification-only rule) recorded `migration_lineage: "false"`
     used to derive `invalid` once registered. Since lineage does not apply
     to this distribution at all, `false` is now refused the same way `true`
@@ -1555,7 +1555,7 @@ def test_stateless_module_payload_with_false_lineage_no_longer_derives_invalid()
     payload = {
         "schema_version": schema.CURRENT_SCHEMA_VERSION,
         "product": "starter",
-        "distribution": "dotmac-document-rendering",
+        "distribution": "dotmac-config-layers",
         "classification": "optional-module",
         "installation": "true",
         "module_registration": "true",
@@ -2605,18 +2605,14 @@ def test_package_dossier_holds_only_distribution_and_classification():
 # ---------------------------------------------------------------------------
 
 
-def test_document_rendering_real_manifest_declares_no_lineage_by_ast():
-    """The live shape driving this ruling: `dotmac-document-rendering`
-    (classification `optional-module`) declares only `code`, `version`,
-    `core` in its real `ModuleManifest(...)` call — no `short_code`, no
-    `migration_prefix`, no `tables`, no `platform_tables`, no
-    `migration_branch`. Its own source even carries the comment
-    "Deliberately no short_code, migration prefix, tables or plane
-    declaration" — a substring search for `short_code` would match that
-    COMMENT and wrongly conclude the keyword is present; this asserts the
-    AST-derived answer is the honest one: lineage does not apply."""
+def test_a_real_stateless_manifest_declares_no_lineage_by_ast():
+    """The live shape driving this ruling: `dotmac-config-layers`
+    (classification `optional-module`) declares no `short_code`, no
+    `migration_prefix`, no `tables`, no `platform_tables` and no
+    `migration_branch`, so lineage does not apply. The answer comes from the
+    AST, not from a substring search that a comment could satisfy."""
     result = derive_migration_lineage_applicability_from_manifest(
-        REPO_PACKAGES_ROOT, "dotmac-document-rendering"
+        REPO_PACKAGES_ROOT, "dotmac-config-layers"
     )
     assert result is False
 
@@ -2702,6 +2698,8 @@ def test_no_distribution_name_or_hard_coded_count_governs_lineage_applicability(
     forbidden_names = (
         "document-rendering",
         "document_rendering",
+        "config-layers",
+        "config_layers",
         "dotmac-billing",
         "dotmac_billing",
     )

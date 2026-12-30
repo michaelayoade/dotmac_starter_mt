@@ -24,11 +24,13 @@ from dotmac_sales import (
     SalesSubjectRef,
     SalesSubjectSnapshot,
     accept_quote,
+    answered,
     author_quote,
     create_lead,
     create_pipeline,
     create_stage,
 )
+from dotmac_sales.models import LeadEnquiry
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -38,6 +40,7 @@ KERNEL_VERSIONS = ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/ve
 ASSEMBLY_VERSIONS = ROOT / "alembic/versions"
 SALES_VERSIONS = ROOT / "packages/dotmac-sales/src/dotmac_sales/migrations/versions"
 TABLES = (
+    "lead_sources",
     "pipelines",
     "pipeline_stages",
     "leads",
@@ -45,6 +48,11 @@ TABLES = (
     "quotes",
     "quote_lines",
     "quote_discount_revisions",
+    "sales_orders",
+    "sales_order_lines",
+    "order_payments",
+    "lead_enquiries",
+    "lead_moments",
 )
 ACTOR = SalesActorRef("staff", "integration-actor")
 
@@ -192,7 +200,7 @@ def _quote(app_url: str, tenant_id: uuid.UUID) -> uuid.UUID:
                 quote_id=uuid.uuid4(),
                 actor=ACTOR,
                 lead_id=lead.id,
-                status=QuoteStatus.DRAFT,
+                status=QuoteStatus.SENT,
                 currency="NGN",
                 lines=(QuoteLineDraft("Internet", Decimal("1"), Decimal("100")),),
                 tax_rate=Decimal("7.5"),
@@ -331,7 +339,7 @@ def test_acceptance_is_exactly_once_and_stages_one_owner_output(
         count = db.execute(
             text(
                 "SELECT count(*) FROM public.outbox_events "
-                "WHERE event_type='sales.accepted-quote.v1' AND id=:id"
+                "WHERE event_type='sales.accepted-quote.v2' AND id=:id"
             ),
             {"id": first.event_id},
         ).scalar_one()
@@ -372,12 +380,81 @@ def test_concurrent_acceptance_converges_on_one_event(
             db.execute(
                 text(
                     "SELECT count(*) FROM public.outbox_events "
-                    "WHERE event_type='sales.accepted-quote.v1' AND id=:id"
+                    "WHERE event_type='sales.accepted-quote.v2' AND id=:id"
                 ),
                 {"id": event_ids[0]},
             ).scalar_one()
             == 1
         )
+    engine.dispose()
+
+
+def test_an_order_takes_its_customer_once_and_keeps_it(
+    migrated_sales: tuple[str, str, str],
+) -> None:
+    admin_url, _, _ = migrated_sales
+    engine = create_engine(admin_url)
+    with engine.connect() as conn:
+        assert conn.execute(
+            text(
+                "SELECT has_column_privilege('app_user', "
+                "'mod_sales.sales_orders', 'customer_ref', 'UPDATE')"
+            )
+        ).scalar_one()
+        assert not conn.execute(
+            text(
+                "SELECT has_column_privilege('app_user', "
+                "'mod_sales.sales_orders', 'total', 'UPDATE')"
+            )
+        ).scalar_one()
+        assert conn.execute(
+            text(
+                "SELECT count(*) FROM pg_trigger "
+                "WHERE tgname = 'sales_orders_keep_customer'"
+            )
+        ).scalar_one()
+    engine.dispose()
+
+
+def test_staff_say_an_orders_customer_once_and_the_second_time_is_refused(
+    migrated_sales: tuple[str, str, str],
+) -> None:
+    admin_url, app_url, _ = migrated_sales
+    tenant_id = _tenant(admin_url)
+    quote_id = _quote(app_url, tenant_id)
+    engine = create_engine(app_url)
+    with Session(engine) as db, db.begin():
+        _set_tenant(db, tenant_id)
+        accept_quote(
+            db,
+            AcceptQuoteCommand(tenant_id, uuid.uuid4(), quote_id, ACTOR),
+            actor_port=ActorPort(),
+            subject_port=SubjectPort(),
+            clock=Clock(),
+        )
+    say = text(
+        "UPDATE mod_sales.sales_orders SET customer_ref = :who "
+        "WHERE quote_id = :quote"
+    )
+    first = uuid.uuid4()
+    with Session(engine) as db, db.begin():
+        _set_tenant(db, tenant_id)
+        assert db.execute(say, {"who": first, "quote": quote_id}).rowcount == 1
+    for other in (uuid.uuid4(), None):
+        with (
+            pytest.raises(DBAPIError, match="an order keeps its customer"),
+            Session(engine) as db,
+            db.begin(),
+        ):
+            _set_tenant(db, tenant_id)
+            db.execute(say, {"who": other, "quote": quote_id})
+    with Session(engine) as db, db.begin():
+        _set_tenant(db, tenant_id)
+        kept = db.execute(
+            text("SELECT customer_ref FROM mod_sales.sales_orders WHERE quote_id=:q"),
+            {"q": quote_id},
+        ).scalar_one()
+        assert kept == first
     engine.dispose()
 
 
@@ -421,4 +498,53 @@ def test_raw_sql_cannot_mutate_accepted_quote_or_lines(
                 {"id": quote_id},
             )
         transaction.rollback()
+    engine.dispose()
+
+
+def test_two_at_once_count_one_inbox_answer(
+    migrated_sales: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job and a press together: the lead is locked, so it counts once."""
+    admin_url, app_url, _ = migrated_sales
+    tenant_id = _tenant(admin_url)
+    _quote(app_url, tenant_id)
+    engine = create_engine(app_url)
+    with Session(engine) as db, db.begin():
+        _set_tenant(db, tenant_id)
+        lead_id = db.execute(text("SELECT id FROM mod_sales.leads")).scalars().first()
+        db.add(
+            LeadEnquiry(
+                tenant_id=tenant_id,
+                lead_id=lead_id,
+                name="Ada",
+                method="inbox",
+                source_kind="conversation",
+                source_ref="c-1",
+                conversation_ref="c-1",
+                received_at=datetime.now(UTC),
+            )
+        )
+    said = (uuid.uuid4(), uuid.uuid4(), datetime.now(UTC))
+    monkeypatch.setattr(answered, "_asked", lambda: object())
+    monkeypatch.setattr(answered, "said", lambda *a: (None, said))
+
+    def note(_: int) -> bool:
+        with Session(engine) as db, db.begin():
+            _set_tenant(db, tenant_id)
+            return answered.note(db, tenant_id, lead_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(note, range(2))) == [False, True]
+    with Session(engine) as db, db.begin():
+        _set_tenant(db, tenant_id)
+        assert (
+            db.execute(
+                text(
+                    "SELECT count(*) FROM mod_sales.lead_moments "
+                    "WHERE lead_id=:id AND moment='contacted'"
+                ),
+                {"id": lead_id},
+            ).scalar_one()
+            == 1
+        )
     engine.dispose()

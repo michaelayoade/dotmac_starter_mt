@@ -15,8 +15,10 @@ from typing import cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from dotmac_kernel import table_words
 from dotmac_kernel.models import Base, Tenant, TimestampMixin, uuid_pk
 from dotmac_kernel.namespaces import module_schema, schema_table_args
+from dotmac_kernel.party_held import ignored, says
 from sqlalchemy import (
     DateTime,
     ForeignKey,
@@ -201,6 +203,20 @@ def metadata_table(name: str) -> sa.Table:
     return _TABLES[name]
 
 
+# -- the register: tables that are no record (docs/RELATIONSHIP_WORDS.md) ------
+
+table_words.say(
+    ServiceOrderReadinessCheck,
+    written_by=("dotmac_service_orders.service:_append",),
+    shown=False,
+)
+
+table_words.say(
+    ServiceOrderReadinessDecision,
+    written_by=("dotmac_service_orders.service:_append",),
+    shown=False,
+)
+
 __all__ = [
     "SCHEMA",
     "TENANT_TABLES",
@@ -210,3 +226,10 @@ __all__ = [
     "ServiceOrderReadinessDecision",
     "metadata_table",
 ]
+
+
+# what a merge and a retiring do with each column that may name a person
+says(
+    ServiceOrder.customer_reference,
+    ignored("a customer account, which a merge never changes"),
+)

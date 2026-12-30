@@ -175,6 +175,9 @@ class Element {
   hasAttribute(name) { return Object.hasOwn(this.attributes, name); }
 }
 const document = new Target();
+const browserButton = {hidden: true};
+document.querySelectorAll = (selector) =>
+  selector === '[data-dmui-browser-action][hidden]' ? [browserButton] : [];
 document.body = new Target();
 const window = new Target();
 const factories = {};
@@ -197,6 +200,7 @@ const context = {
 vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), context);
 document.dispatchEvent({type: 'alpine:init'});
 document.dispatchEvent({type: 'DOMContentLoaded'});
+assert.equal(browserButton.hidden, false, 'a button that needs the script appears');
 let submissions = 0;
 const form = {submit() { submissions++; }};
 const select = new Element({'data-submit-on-change': ''}, form);
@@ -214,6 +218,10 @@ for (const type of ['htmx:responseError', 'htmx:sendError']) {
   }
 }
 assert.equal(notices.length, 4);
+document.body.dispatchEvent({type: 'htmx:responseError', detail: {xhr: {
+  getResponseHeader: (name) => (name === 'X-Error-Code' ? 'signed_out' : null)
+}}});
+assert.equal(notices.at(-1).message, 'You are signed out. Nothing was sent.');
 document.body.dispatchEvent({
   type: 'htmx:afterRequest',
   detail: {xhr: {getResponseHeader() {

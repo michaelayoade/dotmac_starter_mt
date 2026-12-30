@@ -234,6 +234,9 @@ class IssueCreditNote:
     #: Set only by a governed opening-variance resolution (W-V2): the credit
     #: note's own transaction appends the resolution event.
     resolves_variance_ref: OpeningVarianceResolutionRefV1 | None = None
+    #: The line of the invoice this takes off; none: the invoice as a whole.
+    credits_line_id: UUID | None = None
+    ticket_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +255,8 @@ class ApplyAvailableCreditCommand:
     amount: Money
     occurred_at: datetime
     source_ref: str
+    #: The money just received names this invoice and covers all still to pay.
+    named_payment: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -13,7 +13,13 @@ from sqlalchemy import create_engine, text
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
 VERSIONS = ROOT / "packages/dotmac-services/src/dotmac_services/migrations/versions"
-TABLES = ("service_instances", "service_lifecycle_events")
+CUSTOMERS = ROOT / "packages/dotmac-customers/src/dotmac_customers/migrations/versions"
+TABLES = (
+    "service_instances",
+    "service_lifecycle_events",
+    "service_causes",
+    "service_outages",
+)
 
 
 def _url(base: str, database: str, user: str | None = None) -> str:
@@ -49,7 +55,7 @@ def migrated() -> Iterator[tuple[str, str]]:
 
         cfg = Config(str(ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(ROOT / "alembic"))
-        cfg.set_main_option("version_locations", f"{KERNEL} {VERSIONS}")
+        cfg.set_main_option("version_locations", f"{KERNEL} {CUSTOMERS} {VERSIONS}")
         os.environ["MIGRATION_DATABASE_URL"] = admin
         command.upgrade(cfg, "heads")
         yield admin, _url(superuser, name, "app_user")
@@ -98,6 +104,28 @@ def test_all_service_rows_are_cross_tenant_isolated(
                     "now(), 'accepted')"
                 ),
                 {"id": uuid.uuid4(), "tenant": tenant, "service": service},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO mod_services.service_causes "
+                    "(id, tenant_id, service_id, kind, source, source_ref, "
+                    "raised_by, since) VALUES (:id, :tenant, :service, 'fault', "
+                    "'staff', 'fault', 'person:1', now())"
+                ),
+                {"id": uuid.uuid4(), "tenant": tenant, "service": service},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO mod_services.service_outages "
+                    "(id, tenant_id, incident_id, service_id, summary, started_at) "
+                    "VALUES (:id, :tenant, :incident, :service, 'down', now())"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "incident": uuid.uuid4(),
+                    "service": service,
+                },
             )
     admin.dispose()
     app = create_engine(app_url)

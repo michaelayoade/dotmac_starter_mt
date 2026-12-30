@@ -707,6 +707,7 @@ def _security_lines(security: Security, level: int) -> list[str]:
     devices = sorted(exc.value for exc in security.exceptions if exc.kind == "device")
     lines.extend(_list_block(level, "devices", [_scalar(v) for v in devices]))
     lines.append(_line(level, f"user: {_scalar(security.user)}"))
+    lines.extend(_list_block(level, "group_add", [_scalar(v) for v in security.groups]))
     tmpfs = sorted(set(security.tmpfs) | set(security.writable_paths))
     lines.extend(_list_block(level, "tmpfs", [_scalar(v) for v in tmpfs]))
     if security.privileged:

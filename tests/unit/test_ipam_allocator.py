@@ -18,6 +18,7 @@ from dotmac_ipam import (
     AllocateManagementAddress,
     AssignAddress,
     Cooldown,
+    HandOverSubject,
     IpamConflict,
     IpamError,
     MarkPrimary,
@@ -34,6 +35,8 @@ from dotmac_ipam import (
     allocate_address,
     allocate_management_address,
     assign_address,
+    hand_over_subject,
+    mark_held,
     mark_primary,
     move_assignment,
     release_assignment,
@@ -697,3 +700,54 @@ def test_parity_doc_declares_the_ordering_difference_and_every_sub_file() -> Non
         "test_ipv4_on_demand_allocator.py",
     ):
         assert sub_file in doc
+
+
+def test_a_hand_over_gives_the_same_address_to_the_other_subject(env) -> None:
+    db, tenant = env
+    pool = seed_pool(db, tenant, cidr="192.0.2.0/24")
+    hold, service, subscriber = uuid4(), uuid4(), uuid4()
+    for address, subject in (("192.0.2.60", service), ("192.0.2.61", hold)):
+        assign_address(
+            db,
+            tenant_id=tenant,
+            command=AssignAddress(address, subject, subscriber, pool_id=pool),
+        )
+    said = hand_over_subject(
+        db,
+        tenant_id=tenant,
+        command=HandOverSubject(hold, service, subscriber, "moved", now=T0),
+    )
+    assert said == ("192.0.2.61",)
+    active = db.scalars(
+        select(IPAssignment).where(
+            IPAssignment.tenant_id == tenant, IPAssignment.is_active.is_(True)
+        )
+    ).all()
+    assert [row.subscription_id for row in active] == [service]
+
+
+def test_a_hold_says_until_when_and_letting_go_clears_it(env) -> None:
+    db, tenant = env
+    pool = seed_pool(db, tenant, cidr="192.0.2.0/24")
+    hold, subscriber = uuid4(), uuid4()
+    assign_address(
+        db,
+        tenant_id=tenant,
+        command=AssignAddress("192.0.2.70", hold, subscriber, pool_id=pool),
+    )
+    mark_held(db, tenant_id=tenant, subscription_id=hold, until=T0)
+    row = db.scalar(select(IPv4Address).where(IPv4Address.address == "192.0.2.70"))
+    assert row.held_until is not None
+    release_for_subject(
+        db,
+        tenant_id=tenant,
+        command=ReleaseForSubject(reason="withdrawn", subscription_id=hold, now=T0),
+    )
+    assert row.held_until is None
+
+
+def test_a_hand_over_with_nothing_held_is_refused(env) -> None:
+    db, tenant = env
+    command = HandOverSubject(uuid4(), uuid4(), uuid4(), "moved", now=T0)
+    with pytest.raises(IpamError):
+        hand_over_subject(db, tenant_id=tenant, command=command)

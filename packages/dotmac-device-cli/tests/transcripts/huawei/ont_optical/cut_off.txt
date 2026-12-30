@@ -1,0 +1,6 @@
+{command}
+  -----------------------------------------------------------------------------
+  ONU NNI port ID                        : 0
+  Rx optical power(dBm)                  : -20.13
+
+lab-olt(config-if-gpon-0/2)#

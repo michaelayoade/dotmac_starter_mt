@@ -36,17 +36,26 @@ accounting alone resolves accounts, period, date and numbering from posting
 rules held as `accounting.posting.*` settings. This package publishes the
 contract, never the engine: `posting_contract` (typed message, canonical digest,
 JSON schema, pinned `SCHEMA_DIGEST_V1`, `PostingIntake` Protocol),
-`posting_catalogue` (producer role catalogues are registered data),
-`posting_settings` (declarations and fail-closed defaults; registered by the
-adopting assembly, not at import), `posting_config` (governed
+`posting_catalogue` (producer role catalogues are registered data), `total_check`
+(what another application's daily total may name, asked before it is booked),
+`posting_settings` (declarations and fail-closed defaults; registered at
+import, `rules.<owner>` and `enabled.<owner>` at composing), `posting_config` (governed
 `save_posting_rules`, `schedule_output_tax_timing`, `withdraw_output_tax_timing`
 and their validators), and `posting_conformance` (the kit a producer runs
 against the pinned digest). `ac_0005_posting_intake` adds the append-only
 `posting_intake_rows` and `posting_intake_windows` evidence tables. Neither
 side imports the other: a producer pins the digest in its own repository.
 
+The records are defined on their tables (`models`, `doctype.existing`), with
+forms off: lists and record pages come from the definition, and only `service`,
+`ledger` and the intake write. The statuses of months and journals are not
+declared as actions yet: a declared action is then the only road that may write
+the status, `audit_record.acting` opens that road only inside a money command,
+and the posting intake, the month job and direct service calls are none.
+
 `ac_0003_draft_void` adds the governed void of a never-posted DRAFT journal
-(`void_draft_journal`): reason, requester, a distinct approver and an approval
+(`void_draft_journal`): reason, requester, approver (the same person unless a
+setting asks for another) and an approval
 reference are appended as an immutable `JOURNAL_VOID` period event, and the
 database refuses DRAFT -> VOID without it. A posted or reversed journal is
 never voided; it is corrected only by `reverse_journal`. A void has no ledger

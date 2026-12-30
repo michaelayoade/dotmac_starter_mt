@@ -11,6 +11,12 @@ from dotmac_kernel.namespaces import MIGRATION_OWNER_LEDGER, SURVEYS_MIGRATION_O
 from dotmac_surveys import models, service
 from dotmac_surveys.manifest import module
 
+from tests.architecture.module_lineage import (
+    created_tables,
+    lineage,
+    unprotected,
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE_ROOT = REPO_ROOT / "packages/dotmac-surveys"
 MODULE_ROOT = Path(inspect.getfile(service)).parent
@@ -27,7 +33,7 @@ def test_manifest_matches_the_immutable_namespace_allocation() -> None:
 
 def test_the_module_is_tenant_only_and_declares_every_owned_table() -> None:
     assert module.tables == models.TENANT_TABLES
-    assert module.tables == ("surveys", "survey_invitations", "survey_responses")
+    assert created_tables(lineage(MIGRATION.parent)) == set(module.tables)
     assert module.platform_tables == ()
 
 
@@ -38,9 +44,9 @@ def test_every_table_is_tenant_scoped_and_every_internal_fk_carries_tenant() -> 
         for constraint in model.__table__.foreign_key_constraints:
             targets = {element.target_fullname for element in constraint.elements}
             if any(target.startswith(f"{models.SCHEMA}.") for target in targets):
-                assert (
-                    "tenant_id" in constraint.column_keys
-                ), f"{model.__name__}.{constraint.name} omits tenant_id"
+                assert "tenant_id" in constraint.column_keys, (
+                    f"{model.__name__}.{constraint.name} omits tenant_id"
+                )
 
 
 def test_product_subjects_and_delivery_do_not_leak_into_the_shared_schema() -> None:
@@ -85,18 +91,41 @@ def test_the_package_imports_no_product_or_sibling_module() -> None:
         "dotmac_inbox",
         "dotmac_integration",
     }
+    links: set[str] = set()
+    imported: set[str] = set()
     for path in MODULE_ROOT.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        # a link says the modules it joins and runs only where all of them do:
+        # it may import those, and nothing may import it
+        joined = {
+            f"dotmac_{name.value}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.keyword)
+            and node.arg == "joins"
+            and isinstance(node.value, ast.Tuple)
+            for name in node.value.elts
+            if isinstance(name, ast.Constant)
+        }
+        if joined:
+            links.add(path.stem)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                roots = {alias.name.split(".")[0] for alias in node.names}
+                names = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.module:
-                roots = {node.module.split(".")[0]}
+                names = [node.module]
+                if node.module.startswith("dotmac_surveys"):
+                    names += [f"{node.module}.{alias.name}" for alias in node.names]
             else:
                 continue
-            assert (
-                not roots & forbidden_roots
-            ), f"{path.name}: {roots & forbidden_roots}"
+            roots = {name.split(".")[0] for name in names}
+            leaked = (roots & forbidden_roots) - joined
+            assert not leaked, f"{path.name}: {leaked}"
+            imported |= {
+                name.split(".")[-1]
+                for name in names
+                if name.startswith("dotmac_surveys.")
+            }
+    assert not links & imported, f"a link is imported: {links & imported}"
 
 
 def test_services_flush_but_never_own_transactions_or_delivery() -> None:
@@ -116,15 +145,14 @@ def test_services_flush_but_never_own_transactions_or_delivery() -> None:
 
 
 def test_the_migration_enables_and_forces_rls_on_every_table() -> None:
-    source = MIGRATION.read_text(encoding="utf-8")
+    chain = lineage(MIGRATION.parent)
     for table in models.TENANT_TABLES:
-        qualified = f"mod_surveys.{table}"
-        assert f"ALTER TABLE {qualified} ENABLE ROW LEVEL SECURITY;" in source
-        assert f"ALTER TABLE {qualified} FORCE ROW LEVEL SECURITY;" in source
-        assert f"ON {qualified}" in source
+        assert unprotected(chain, "mod_surveys", table) == [], table
+    # The root's three may be deleted from; rating settings, added later, not.
+    for table in ("surveys", "survey_invitations", "survey_responses"):
         assert (
-            f"GRANT SELECT, INSERT, UPDATE, DELETE ON {qualified} TO app_user;"
-            in source
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON mod_surveys.{table} TO app_user;"
+            in chain[0]
         )
 
 
@@ -137,7 +165,18 @@ def test_the_root_revision_declares_and_verifies_its_prerequisites() -> None:
         and isinstance(node.targets[0], ast.Name)
         and node.targets[0].id == "REQUIRES"
     )
-    assert requires == module.requires
+    # The module asks for what all its revisions ask for.
+    declared = {
+        name
+        for path in MIGRATION.parent.glob("sv_*.py")
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "REQUIRES"
+        for name in ast.literal_eval(node.value)
+    }
+    assert declared == set(module.requires)
+    assert set(requires) <= declared
     source = MIGRATION.read_text(encoding="utf-8")
     assert "depends_on = resolve_depends_on(REQUIRES)" in source
     assert "require_prerequisites(op.get_bind(), REQUIRES)" in source

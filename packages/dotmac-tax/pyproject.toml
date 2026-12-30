@@ -13,7 +13,12 @@ include = [
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
 dotmac-kernel = ">=0.1.0a98"
+dotmac-durable-timers = ">=0.1.0a6"
+dotmac-customers = { version = ">=0.1.0a5", optional = true }
 sqlalchemy = "^2.0"
+
+[tool.poetry.extras]
+tax_customers_had = ["dotmac-customers"]
 
 [build-system]
 requires = ["poetry-core>=2.0.0"]

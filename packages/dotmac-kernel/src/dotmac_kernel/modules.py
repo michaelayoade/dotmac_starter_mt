@@ -47,27 +47,52 @@ declare no dependencies. Same manifests in, same order out, every boot.
 
 from __future__ import annotations
 
+import importlib
+import logging
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Final
 
 from fastapi import APIRouter
+from sqlalchemy import PrimaryKeyConstraint, UniqueConstraint
 
+from dotmac_kernel.app_health import HealthSection
+from dotmac_kernel.contributions import (
+    Contribution,
+    ContributionError,
+    ContributionRegistry,
+    EventHandlerSpec,
+    ExtensionPoint,
+    Follower,
+    LoadedModules,
+    hold_handler,
+)
 from dotmac_kernel.features import FeatureManifest, NavItem
 from dotmac_kernel.jobs import (
     JobSpec,
     JobSpecError,
+    RunFailed,
+    TaskSpec,
     handler_package,
+    resolve_declared_handler,
     resolve_job_handler,
+    resolve_task_handler,
 )
 from dotmac_kernel.namespaces import (
     HOST_SCHEMA,
+    MIGRATION_OWNER_LEDGER,
     MigrationOwner,
     NamespaceRegistry,
     module_schema,
     validate_branch_label,
     validate_migration_prefix,
     validate_short_code,
+)
+from dotmac_kernel.open_pages import OpenPage
+from dotmac_kernel.outbox_event_types import (
+    KERNEL_EVENT_TYPES,
+    OutboxEventTypeRegistry,
 )
 from dotmac_kernel.permissions import PermissionSpec
 from dotmac_kernel.planes import (
@@ -79,11 +104,20 @@ from dotmac_kernel.planes import (
 from dotmac_kernel.planes import (
     supported_plane_sets as _supported_plane_sets,
 )
-from dotmac_kernel.prerequisites import validate_prerequisites
+from dotmac_kernel.prerequisites import (
+    DuplicatePrerequisiteError,
+    validate_prerequisite_name,
+    validate_prerequisites,
+)
 from dotmac_kernel.product_database_catalog import (
     ModuleDatabaseCatalogContributionV1,
 )
-from dotmac_kernel.web_surfaces import WebSurfaceContribution
+from dotmac_kernel.public_probes import PublicProbe, ReadinessCheck
+from dotmac_kernel.public_routes import PublicRouter
+from dotmac_kernel.status_vocabulary import StatusVocabularySpec
+from dotmac_kernel.web_surfaces import LocalizedText, WebSurfaceContribution
+
+_LOG = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     # Type-only: `capabilities` imports THIS module for `AnyManifest`, so a
@@ -91,9 +125,20 @@ if TYPE_CHECKING:
     # (`from __future__ import annotations`), so the name is only ever
     # needed by a type-checker.
     from dotmac_kernel.capabilities import CapabilitySpec
+    from dotmac_kernel.dataset_query import AddedFields
+    from dotmac_kernel.datasets import Dataset, FileFeed, FileKind
     from dotmac_kernel.flags import FeatureFlagSpec
+    from dotmac_kernel.lists import FigureSpec, ListSpec
+    from dotmac_kernel.records import RecordButton, RecordSpec, RelationSpec
     from dotmac_kernel.setting_scopes import ScopeKindSpec
     from dotmac_kernel.setting_value_types import ValueTypeSpec
+    from dotmac_kernel.settings_pages import (
+        SettingsExempt,
+        SettingsGroup,
+        SettingsPageSpec,
+    )
+    from dotmac_kernel.settings_resolver import SettingSpec
+    from dotmac_kernel.wording import ColumnCatalogueSpec
 
 # The module-contract generation this kernel implements. A module declares the
 # generation it was BUILT against (`ModuleManifest.contract_version`); the
@@ -150,6 +195,132 @@ class UnknownModuleError(KeyError):
     """A module code was looked up that is not registered."""
 
 
+MONEY_STATUSES = frozenset({"road", "open", "reference"})
+TABLE_KINDS = frozenset({"money", "quantity", "reference", "log"})
+
+
+@dataclass(frozen=True)
+class MoneyTable:
+    """One table of a module that holds money or stock.
+
+    ``kind`` is what it holds: ``money``, ``quantity``, ``reference`` or ``log``
+    (what happened, added to and not rewritten). ``status`` is who writes it:
+    ``road``, through commands only, and through the doors its ``writers`` name,
+    each as ``"module:door"`` (`command_guard.told`);
+    ``open``, still past them by the ``writers`` named; ``reference`` (that kind
+    only), no amount and no command writes it, for ``reason``.
+    """
+
+    table: str
+    status: str
+    writers: tuple[str, ...] = ()
+    reason: str = ""
+    kind: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind not in TABLE_KINDS or (
+            (self.kind == "reference") != (self.status == "reference")
+        ):
+            raise ModuleRegistryError(
+                f"money table {self.table!r}: state its kind (money, quantity, "
+                "reference or log); only a reference table has the status "
+                "reference"
+            )
+        missing = (
+            self.status not in MONEY_STATUSES
+            or (self.status == "open" and not self.writers)
+            # a road table's writer is a door: whose command, and its name
+            or (self.status == "road" and any(":" not in w for w in self.writers))
+            or (self.status == "reference" and not self.reason.strip())
+        )
+        if missing:
+            raise ModuleRegistryError(
+                f"money table {self.table!r}: a status is road, open with its "
+                'writers (a road table\'s as "module:door"), or reference with a '
+                "reason"
+            )
+
+
+#: What a link does outside its own tables; each needs a setting that starts off.
+LINK_EFFECTS = frozenset({"sends_outside", "gives_access", "moves_money"})
+
+
+@dataclass(frozen=True)
+class OpenWork:
+    """What of a module is still open where no kind's running status says so:
+    the rows of ``table`` matching ``where``, a condition on its columns written
+    by the module. ``reason`` says it in words, with what ends it."""
+
+    table: str
+    where: str
+    reason: str
+    #: While such a row stands the module is not switched off either: only it
+    #: could end what it did to somebody (a stop of an unpaid account).
+    keeps_on: bool = False
+    #: A column expression of ``table`` that names a row to a person; the
+    #: refusals name the first five by it, in place of the id.
+    named_by: str = ""
+    #: The point whose givers end it, where the module needs a link for that:
+    #: they stay on with the module while such a row stands.
+    ended_by: str = ""
+
+    def __post_init__(self) -> None:
+        if self.ended_by and not self.keeps_on:
+            raise ModuleRegistryError(
+                f"open work of {self.table!r}: only what keeps its module on "
+                "names the point that ends it"
+            )
+        if ";" in self.named_by or "%" in self.named_by:
+            raise ModuleRegistryError(f"open work of {self.table!r}: one name")
+        if ";" in self.where or "%" in self.where:
+            raise ModuleRegistryError(f"open work of {self.table!r}: one condition")
+        # written into a database function too, which is given no values
+        if re.search(r"(?<!:):[a-z_]", self.where):
+            raise ModuleRegistryError(
+                f"open work of {self.table!r}: a condition takes no value"
+            )
+
+
+@dataclass(frozen=True)
+class LinkRef:
+    """A link a module owns, as text, so that nothing is imported before every
+    module it joins is in the application's list. ``target`` is
+    ``"pkg.file:attribute"`` naming a manifest with the same ``joins``."""
+
+    target: str
+    joins: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "joins", tuple(self.joins))
+        module, _, attribute = self.target.partition(":")
+        if not module or not attribute or len(set(self.joins)) < 2:
+            raise ModuleRegistryError(
+                f"link {self.target!r}: 'pkg.file:name' and two modules or more"
+            )
+
+
+def _check_names_once(names: Sequence[str]) -> None:
+    seen: set[str] = set()
+    for name in names:
+        validate_prerequisite_name(name)
+        if name in seen:
+            raise DuplicatePrerequisiteError(
+                f"prerequisite {name!r} is declared twice in one list"
+            )
+        seen.add(name)
+
+
+def _unique_rules(table: Any) -> set[str]:
+    """The names of a table's unique constraints and unique indexes."""
+    constraints = (
+        str(found.name)
+        for found in table.constraints
+        if isinstance(found, UniqueConstraint | PrimaryKeyConstraint) and found.name
+    )
+    indexes = (str(found.name) for found in table.indexes if found.unique)
+    return {*constraints, *indexes}
+
+
 @dataclass(frozen=True)
 class ModuleManifest:
     """One installed module's declaration (module control-plane directive).
@@ -164,9 +335,19 @@ class ModuleManifest:
     code: str
     version: str
     contract_version: int = _INFER_MODULE_CONTRACT_VERSION
+    # What this module lets somebody without an account open by a link
+    # (`access_links.LinkPurpose`).
+    link_purposes: Sequence[Any] = field(default_factory=tuple)
+    # Grounds on which another module's command may run without its right
+    # (`contributions.CommandGround`).
+    command_grounds: Sequence[Any] = field(default_factory=tuple)
     # Module codes that must be installed (and, at mount time, enabled) for this
     # module to work. Edges, not imports: modules still never import each other.
     dependencies: Sequence[str] = field(default_factory=tuple)
+    # Modules only the TENANT plane needs: an assembly that selects that plane
+    # must hold them, one that runs the platform plane alone need not. Where one
+    # is installed it comes first, and what is contributed to it counts.
+    tenant_dependencies: Sequence[str] = field(default_factory=tuple)
     # JSON API routers — mounted for every enabled module, always (`web_enabled`
     # has no say). Named per the directive; `routers` below is the compat alias.
     api_routers: Sequence[APIRouter] = field(default_factory=tuple)
@@ -200,6 +381,9 @@ class ModuleManifest:
     # kernel carries declarations but does not enumerate their members.
     charge_models: Sequence[str] = field(default_factory=tuple)
     obligation_sources: Sequence[str] = field(default_factory=tuple)
+    # Status vocabularies this module owns: stored status code -> label + tone.
+    # Read by the `status_of` template global; see `dotmac_kernel.status_vocabulary`.
+    status_vocabularies: Sequence[StatusVocabularySpec] = field(default_factory=tuple)
     # Setting domains this module declares and owns. Enforced when a spec is
     # registered and at the write; see `dotmac_kernel.setting_domains`.
     setting_domains: Sequence[str] = field(default_factory=tuple)
@@ -264,8 +448,29 @@ class ModuleManifest:
     supported_plane_sets: Sequence[Sequence[ModulePlane | str]] = field(
         default_factory=tuple
     )
+    # Money (`dotmac_kernel.commands`): the order this module's rows are locked
+    # in, a status for every table, and the names of its commands. A module that
+    # declares either of the last two answers for every table.
+    lock_order: Sequence[str] = field(default_factory=tuple)
+    money_tables: Sequence[MoneyTable] = field(default_factory=tuple)
+    commands: Sequence[str] = field(default_factory=tuple)
+    # (command, table, unique rule) for each command whose repeats the owner's
+    # own functions hold (`Command.owner_repeats`): the rule in the database
+    # that stops a second booking. The start refuses where it isn't there.
+    repeat_rules: Sequence[tuple[str, str, str]] = field(default_factory=tuple)
     core: bool = True
     enabled_by_default: bool = True
+    #: Why an installation cannot switch this module off; empty: it can
+    #: (`module_choice`). What a module that stays on needs stays on too.
+    stays_on: str = ""
+    #: The module keeps money. Until it says which of its tables hold it
+    #: (`money_tables`), it cannot be switched off: nobody can tell it is empty.
+    keeps_money: bool = False
+    #: Open work the lifecycles don't show: it keeps the module from being taken
+    #: out of the application (`module_facts`). None: not said, and a module that
+    #: ``keeps_money`` or has ``money_tables`` can then not be taken off. ``()``:
+    #: the lifecycles show it all.
+    still_open: Sequence[OpenWork] | None = None
     seed: Callable[[], None] | None = None
     # Optional, fully structural release-catalogue contribution. `tables` and
     # `platform_tables` above remain the one owner of table identity and plane;
@@ -294,6 +499,134 @@ class ModuleManifest:
     # convention `dotmac_<code>`; set it only for a module whose package does not
     # follow it. Never inferred from another module's router or seed.
     job_package: str | None = None
+    # What a tenant may set, grouped into pages: `dotmac_kernel.settings_pages`.
+    # Validated at start-up by `create_app`. Appended last to preserve every
+    # positional constructor.
+    settings_pages: Sequence[SettingsPageSpec] = field(default_factory=tuple)
+    # Groups this module's pages sit in. The app may relabel, reorder or merge
+    # them; two modules declaring one code must agree on its default title.
+    settings_groups: Sequence[SettingsGroup] = field(default_factory=tuple)
+    # Registered settings of this module with no page, and why (person choice or
+    # system). A test lists any setting with neither.
+    settings_exempt: Sequence[SettingsExempt] = field(default_factory=tuple)
+    # The settings area (one module) offers its frame (menu, search, filters) to
+    # pages other modules draw themselves: called as provider(request, db, tenant,
+    # party, active_page_code) and returns the template context. Stored on
+    # ``app.state.settings_workspace``; at most one module declares it.
+    settings_workspace: Callable[..., Any] | None = None
+    # Labels a tenant may rename, one `LocalizedText` each (the labels of status
+    # values and columns are renameable without being listed again). See
+    # `dotmac_kernel.wording`.
+    words: Sequence[LocalizedText] = field(default_factory=tuple)
+    # Column catalogues of this module's lists: key, label, default, required.
+    column_catalogues: Sequence[ColumnCatalogueSpec] = field(default_factory=tuple)
+    # Lists and figures this module declares once: `dotmac_kernel.lists`.
+    # Validated at start-up by `create_app`; both optional.
+    lists: Sequence[ListSpec] = field(default_factory=tuple)
+    figures: Sequence[FigureSpec] = field(default_factory=tuple)
+    # What can be exported and reported on, each under this module's code:
+    # `dotmac_kernel.datasets`. Read back with `installed_datasets()`.
+    datasets: Sequence[Dataset] = field(default_factory=tuple)
+    # Files outside parties take, and which data feeds each. Checked together
+    # at start-up.
+    file_kinds: Sequence[FileKind] = field(default_factory=tuple)
+    file_feeds: Sequence[FileFeed] = field(default_factory=tuple)
+    # Fields on a data object of this module or of one it depends on, there
+    # while this module is loaded (`dataset_query.AddedFields`).
+    added_fields: Sequence[AddedFields] = field(default_factory=tuple)
+    # What of this module's records a person may name on a record of their own,
+    # without the right to read them: ``Partner("module.kind", names)`` where
+    # ``names(db, tenant_id, person_id, ids=())`` gives ``(id, name)`` of theirs.
+    own_choices: Sequence[Any] = field(default_factory=tuple)
+    # What choosing a record in a form says about it: `choice_says.ChoiceSays`.
+    choice_says: Sequence[Any] = field(default_factory=tuple)
+    # Public, read-only routes (GET/HEAD, exact paths) open before sign-in; the
+    # assembly opts in path by path. See `dotmac_kernel.public_routes`.
+    public_routes: Sequence[PublicRouter] = field(default_factory=tuple)
+    # Pages open without signing in that take a form or a parameter: what the
+    # kernel applies to each. See `dotmac_kernel.open_pages`.
+    open_pages: Sequence[OpenPage] = field(default_factory=tuple)
+    #: Routes with no sign-in that answer only ok or not ok, each with its
+    #: reason. Mounted by the monitoring set-up. See `dotmac_kernel.public_probes`.
+    public_probes: Sequence[PublicProbe] = field(default_factory=tuple)
+    #: Checks `/health/ready` requires while this module is enabled, such as the
+    #: columns its sign-in reads.
+    readiness_checks: Sequence[ReadinessCheck] = field(default_factory=tuple)
+    #: Lines for the administrator's health page. See `dotmac_kernel.app_health`.
+    health_sections: Sequence[HealthSection] = field(default_factory=tuple)
+    # Records this module declares once, and the relations whose link it owns
+    # (a reference it holds itself): `dotmac_kernel.records`. Validated at start-up.
+    records: Sequence[RecordSpec] = field(default_factory=tuple)
+    relations: Sequence[RelationSpec] = field(default_factory=tuple)
+    #: Buttons on records of this module or of ones it reaches. The one way to
+    #: put something on another module's page; a contribution to a module in
+    #: ``works_with`` is a check or an object, never something shown.
+    record_buttons: Sequence[RecordButton] = field(default_factory=tuple)
+    # The `outbox_event_types` this module's OWN consumer claims (for example
+    # its own relay runner). The application's event-handler relay refuses a
+    # handler for them. Appended last to preserve positional constructors.
+    claimed_event_types: Sequence[str] = field(default_factory=tuple)
+    # Whole families the module's own consumer claims, e.g. one type per lane:
+    # every type starting with a prefix is owned and claimed by this module.
+    # A prefix lies under the module's code and ends with a dot.
+    claimed_event_prefixes: Sequence[str] = field(default_factory=tuple)
+    # On-demand tasks this module owns. Declaration only, like `jobs`.
+    tasks: Sequence[TaskSpec] = field(default_factory=tuple)
+    # Lists other modules may add to, what this module adds to theirs, and its
+    # event consumers: `dotmac_kernel.contributions`.
+    extension_points: Sequence[ExtensionPoint] = field(default_factory=tuple)
+    contributions: Sequence[Contribution] = field(default_factory=tuple)
+    event_handlers: Sequence[EventHandlerSpec] = field(default_factory=tuple)
+    #: The signals this module calls its followers with (``"module.signal"``).
+    #: A follower of a signal that is not declared would never be called.
+    signals: Sequence[str] = field(default_factory=tuple)
+    # Further named groups of this module's words: (code, words). Each group has
+    # its own `<code>.words` setting row and its own entry on the Words page, so a
+    # module that took over another's screens keeps the names a tenant saved.
+    # A word listed here is owned by the group. Appended last, as above.
+    word_sets: Sequence[tuple[str, Sequence[LocalizedText]]] = field(
+        default_factory=tuple
+    )
+
+    # What an application gives up by installing this module on a plane, said
+    # once when the application is composed with that plane selected.
+    plane_notices: Sequence[tuple[ModulePlane, str]] = field(default_factory=tuple)
+
+    #: Module codes used when they are there: what they add is left out while
+    #: they are off. Never imported, never a database key; reached by
+    #: contribution, event or command name only.
+    works_with: Sequence[str] = field(default_factory=tuple)
+    #: The commands of other modules that this module's actions run
+    #: (``action(..., asks=)``); `module_manifest` collects them.
+    asks: Sequence[str] = field(default_factory=tuple)
+    #: ``{own command: (commands of other modules)}``: what may be run in that
+    #: command's ``then`` for somebody without the other module's right, where
+    #: that module agrees from its own rows (``Command.consequence``).
+    consequences: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    #: Its records hold staff's pay: every one of its kinds is marked so
+    #: (``doctype.never_outward``).
+    holds_staff_money: bool = False
+    #: This module is the books: an app that has it binds its ledger
+    #: (``booking.bind_ledger``); an app without it keeps what is to be booked.
+    keeps_books: bool = False
+    #: The link manifests this module owns (`LinkRef`). Each is loaded where all
+    #: it joins are in the application's list.
+    links: Sequence[LinkRef] = field(default_factory=tuple)
+    #: Set on a link only: the modules it connects. It runs exactly while all of
+    #: them run, owns no table, is not offered on the Modules page and is
+    #: needed by nothing.
+    joins: Sequence[str] = field(default_factory=tuple)
+    #: A link says what it does: names from `LINK_EFFECTS`, or ``"none"``.
+    effects: Sequence[str] = field(default_factory=tuple)
+    #: For a link with an effect: the yes/no setting, off at first, that its own
+    #: code reads before doing it. The preview of switching on names it.
+    switch: SettingSpec[bool] | None = None
+    #: A link only: what works today that this connection takes over. Its switch
+    #: then starts on. The links that may say so are a reviewed list.
+    replaces: str = ""
+    #: What this module does after something else happened, while it runs
+    #: (`contributions.Follower`).
+    followers: Sequence[Follower] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         if not self.code:
@@ -315,6 +648,7 @@ class ModuleManifest:
             )
         for name in (
             "dependencies",
+            "tenant_dependencies",
             "api_routers",
             "web_routers",
             "nav",
@@ -326,6 +660,7 @@ class ModuleManifest:
             "provisioning_participants",
             "charge_models",
             "obligation_sources",
+            "status_vocabularies",
             "setting_domains",
             "setting_value_types",
             "scope_kinds",
@@ -337,9 +672,104 @@ class ModuleManifest:
             "platform_requires",
             "jobs",
             "runtime_requires",
+            "settings_pages",
+            "settings_groups",
+            "words",
+            "column_catalogues",
+            "lists",
+            "figures",
+            "datasets",
+            "file_kinds",
+            "file_feeds",
+            "added_fields",
+            "own_choices",
+            "choice_says",
+            "public_routes",
+            "open_pages",
+            "public_probes",
+            "readiness_checks",
+            "health_sections",
+            "records",
+            "relations",
+            "claimed_event_types",
+            "claimed_event_prefixes",
+            "tasks",
+            "extension_points",
+            "contributions",
+            "event_handlers",
+            "word_sets",
+            "lock_order",
+            "money_tables",
+            "commands",
+            "works_with",
+            "asks",
+            "repeat_rules",
+            "record_buttons",
+            "links",
+            "joins",
+            "effects",
+            "followers",
+            "signals",
         ):
             object.__setattr__(self, name, tuple(getattr(self, name)))
+        if self.still_open is not None:
+            object.__setattr__(self, "still_open", tuple(self.still_open))
+            # a mistyped name would be counted as nothing open
+            named = {item.table for item in self.still_open}
+            if stray := sorted(named - {*self.tables, *self.platform_tables}):
+                raise ModuleRegistryError(
+                    f"module {self.code!r}: still_open names no table of it: "
+                    f"{', '.join(stray)}"
+                )
+        self._validate_link()
+        if both := sorted(set(self.works_with) & {*self.dependencies, self.code}):
+            raise ModuleRegistryError(
+                f"module {self.code!r}: works_with {both} is itself or required"
+            )
+        reached = {*self.works_with, *self.dependencies, *self.joins}
+        if stray := [a for a in self.asks if a.split(".", 1)[0] not in reached]:
+            raise ModuleRegistryError(
+                f"module {self.code!r}: asks {stray} of a module it neither "
+                "depends on nor works with"
+            )
+        if stray := [s for s in self.signals if s.partition(".")[0] != self.code]:
+            raise ModuleRegistryError(
+                f"module {self.code!r}: {stray} is not a signal under its own code"
+            )
+        for follower in self.followers:
+            owner, _, signal = follower.on.partition(".")
+            if signal and owner not in (self.code, *reached):
+                raise ModuleRegistryError(
+                    f"module {self.code!r}: follows {follower.on!r} of a module it "
+                    "neither depends on nor works with"
+                )
+        if stray := [
+            one
+            for one, then in self.consequences.items()
+            if one not in self.commands
+            or any(other.split(".", 1)[0] not in reached for other in then)
+        ]:
+            raise ModuleRegistryError(
+                f"module {self.code!r}: consequences {stray} are not its own "
+                "commands followed by ones of a module it reaches"
+            )
+        self._validate_money()
+        self._validate_repeat_rules()
+        unowned = sorted(set(self.claimed_event_types) - set(self.outbox_event_types))
+        if unowned:
+            raise ModuleRegistryError(
+                f"module {self.code!r} claims event types it does not declare in "
+                f"`outbox_event_types`: {', '.join(unowned)}"
+            )
+        for prefix in self.claimed_event_prefixes:
+            if not (prefix.startswith(f"{self.code}.") and prefix.endswith(".")):
+                raise ModuleRegistryError(
+                    f"module {self.code!r} may claim only prefixes under its own "
+                    f"code ending in a dot, got {prefix!r}"
+                )
         self._validate_jobs()
+        self._validate_tasks()
+        self._validate_contribution_types()
         if self.web_surfaces and (self.web_routers or self.nav):
             raise ModuleRegistryError(
                 f"module {self.code!r} declares both legacy and v2 web surfaces; "
@@ -361,10 +791,15 @@ class ModuleManifest:
             "supported_plane_sets",
             tuple(tuple(planes) for planes in self.supported_plane_sets),
         )
-        validate_prerequisites(self.requires)
-        validate_prerequisites(self.tenant_requires)
-        validate_prerequisites(self.platform_requires)
-        validate_prerequisites(self.runtime_requires)
+        # Only the names' shape here: whether each is registered is asked when
+        # the app is put together, so the order of imports doesn't matter.
+        for names in (
+            self.requires,
+            self.tenant_requires,
+            self.platform_requires,
+            self.runtime_requires,
+        ):
+            _check_names_once(names)
         prerequisite_lists = {
             "requires": set(self.requires),
             "tenant_requires": set(self.tenant_requires),
@@ -387,6 +822,16 @@ class ModuleManifest:
                 f"module {self.code!r} declares `tenant_requires` but owns no "
                 "tenant tables — the list names what the TENANT PLANE needs, so "
                 "a module without one has nothing to condition on"
+            )
+        if self.tenant_dependencies and not self.tables:
+            raise ModuleRegistryError(
+                f"module {self.code!r} declares `tenant_dependencies` but owns no "
+                "tenant tables"
+            )
+        if set(self.tenant_dependencies) & set(self.dependencies):
+            raise ModuleRegistryError(
+                f"module {self.code!r} names a dependency for every plane and for "
+                "the tenant plane alone"
             )
         if self.platform_requires and not self.platform_tables:
             raise ModuleRegistryError(
@@ -439,6 +884,193 @@ class ModuleManifest:
             object.__setattr__(self, "supported_plane_sets", supported)
         self._validate_namespace()
         self._validate_database_catalog()
+        # Last: what a kind with steps and no money gets from its definition.
+        from dotmac_kernel.record_defaults import declare
+
+        declare(self)
+
+    def _validate_link(self) -> None:
+        if not self.joins:
+            if self.effects or self.switch is not None or self.replaces:
+                raise ModuleRegistryError(
+                    f"module {self.code!r}: only a link says effects and a switch"
+                )
+            return
+        refused = [
+            name
+            for name in (
+                "dependencies",
+                "tenant_dependencies",
+                "works_with",
+                "links",
+                "extension_points",
+                "tables",
+                "platform_tables",
+                "money_tables",
+                "keeps_money",
+                "keeps_books",
+                "short_code",
+                "migration_prefix",
+                "migration_branch",
+                "stays_on",
+                "requires",
+                "tenant_requires",
+                "platform_requires",
+            )
+            if getattr(self, name)
+        ]
+        if refused or not self.enabled_by_default:
+            raise ModuleRegistryError(
+                f"link {self.code!r} has no tables and no choice of its own: "
+                f"{', '.join(refused) or 'enabled_by_default'}"
+            )
+        if len(set(self.joins)) != len(self.joins) or len(self.joins) < 2:
+            raise ModuleRegistryError(f"link {self.code!r} joins two modules or more")
+        if self.code in self.joins:
+            raise ModuleRegistryError(f"link {self.code!r} joins itself")
+        effects = set(self.effects)
+        if not effects or effects - LINK_EFFECTS - {"none"}:
+            raise ModuleRegistryError(
+                f"link {self.code!r} says its effects: "
+                f"{', '.join(sorted(LINK_EFFECTS))}, or 'none'"
+            )
+        if effects == {"none"}:
+            if self.replaces:
+                raise ModuleRegistryError(
+                    f"link {self.code!r}: replaces is for a link with a switch"
+                )
+            return
+        if "none" in effects or self.switch is None:
+            raise ModuleRegistryError(
+                f"link {self.code!r} {', '.join(sorted(effects))}: it names the "
+                "setting that switches that on"
+            )
+        starts_on = bool(self.replaces.strip())
+        if self.switch.value_type != "boolean" or self.switch.default is not starts_on:
+            raise ModuleRegistryError(
+                f"link {self.code!r}: the switch is a yes/no setting that starts "
+                f"{'on' if starts_on else 'off'}"
+            )
+        self._hold_back()
+
+    def _hold_back(self) -> None:
+        """What the switch holds back. ``after_rollback`` and a platform job
+        have no organisation whose setting could be read."""
+        silent = [
+            name
+            for name, held in (
+                *((f"a follower of {f.on!r}", f) for f in self.followers),
+                *((h.name, h) for h in self.event_handlers),
+                *((f"job {j.code!r}", j) for j in self.jobs),
+                *(
+                    (f"task {t.code!r}", t)
+                    for t in self.tasks
+                    if isinstance(t, TaskSpec)
+                ),
+            )
+            if not held.even_off and not held.held_because.strip()
+        ]
+        if silent:
+            raise ModuleRegistryError(
+                f"link {self.code!r}: {', '.join(silent)}: say even_off (it ends "
+                "or takes back) or held_because"
+            )
+        unreadable = [
+            "an after_rollback follower"
+            for f in self.followers
+            if f.on == "after_rollback" and not f.even_off
+        ] + [
+            f"the platform job {j.code!r}"
+            for j in self.jobs
+            if j.plane == ModulePlane.PLATFORM and not j.even_off
+        ]
+        if unreadable:
+            raise ModuleRegistryError(
+                f"link {self.code!r}: {', '.join(unreadable)} can't read the "
+                "switch; say even_off, or declare it otherwise"
+            )
+        for handler in self.event_handlers:
+            if not handler.even_off:
+                hold_handler(handler.name, self.switch)
+        object.__setattr__(
+            self,
+            "tasks",
+            tuple(
+                t
+                if not isinstance(t, TaskSpec) or t.even_off
+                else replace(t, held_by=self.switch)
+                for t in self.tasks
+            ),
+        )
+        object.__setattr__(
+            self,
+            "jobs",
+            tuple(
+                j if j.even_off else replace(j, held_by=self.switch) for j in self.jobs
+            ),
+        )
+
+    def _validate_repeat_rules(self) -> None:
+        if not self.repeat_rules:
+            return
+        # The kernel's own repeat record is one of the rules a module may name.
+        from dotmac_kernel import idempotency_models  # noqa: F401
+        from dotmac_kernel.models import Base
+
+        named = [command for command, _, _ in self.repeat_rules]
+        if len(named) != len(set(named)) or set(named) - set(self.commands):
+            raise ModuleRegistryError(
+                f"module {self.code!r}: repeat_rules names each of its commands "
+                "at most once"
+            )
+        for command, table, rule in self.repeat_rules:
+            if not any(
+                rule in _unique_rules(found)
+                for found in Base.metadata.tables.values()
+                if found.name == table
+            ):
+                raise ModuleRegistryError(
+                    f"command {command!r}: table {table!r} has no unique rule {rule!r}"
+                )
+
+    def _validate_money(self) -> None:
+        """A table without a status stops the start, for a money module."""
+        from dotmac_kernel.record_defaults import default_names
+
+        # A command given by a definition makes no module a money module.
+        if not (self.money_tables or set(self.commands) - default_names(self)):
+            return
+        owned = {*self.tables, *self.platform_tables}
+        stated = [item.table for item in self.money_tables]
+        if unset := sorted(owned - set(stated)):
+            raise ModuleRegistryError(
+                f"module {self.code!r} handles money and states no status for: "
+                f"{', '.join(unset)}"
+            )
+        if len(stated) != len(set(stated)) or set(stated) - owned:
+            raise ModuleRegistryError(
+                f"module {self.code!r} states a money status twice, or for a "
+                "table it does not own"
+            )
+        platform = set(self.platform_tables)
+        if tenantless := sorted(
+            platform
+            & {
+                *self.lock_order,
+                *(item.table for item in self.money_tables if item.status == "road"),
+            }
+        ):
+            raise ModuleRegistryError(
+                f"module {self.code!r}: {', '.join(tenantless)} is a platform table "
+                "without tenant_id; the command road locks and reads by tenant, so "
+                "it can be neither a road table nor in lock_order"
+            )
+        if set(self.lock_order) - owned or len(self.lock_order) != len(
+            set(self.lock_order)
+        ):
+            raise ModuleRegistryError(
+                f"module {self.code!r}: lock_order names each of its tables once"
+            )
 
     def _validate_jobs(self) -> None:
         if not self.jobs:
@@ -478,6 +1110,72 @@ class ModuleManifest:
                     f"module {self.code!r} job {job.code!r} runs on the TENANT "
                     "plane but the module owns only platform tables"
                 )
+
+    def _validate_contribution_types(self) -> None:
+        for name, kind in (
+            ("extension_points", ExtensionPoint),
+            ("contributions", Contribution),
+            ("event_handlers", EventHandlerSpec),
+        ):
+            for item in getattr(self, name):
+                if not isinstance(item, kind):
+                    raise ModuleRegistryError(
+                        f"module {self.code!r} `{name}` entries must be "
+                        f"{kind.__name__}, got {type(item).__name__}"
+                    )
+
+    def _validate_tasks(self) -> None:
+        if not self.tasks:
+            return
+        if self.contract_version < 2:
+            raise ModuleRegistryError(
+                f"module {self.code!r} uses module contract "
+                f"{self.contract_version}; `tasks` requires contract 2"
+            )
+        declared = declared_planes(self)
+        if declared and ModulePlane.TENANT not in declared:
+            raise ModuleRegistryError(
+                f"module {self.code!r} declares tasks, which run on the TENANT "
+                "plane, but owns only platform tables"
+            )
+        seen: set[str] = set()
+        for task in self.tasks:
+            if not isinstance(task, TaskSpec):
+                raise ModuleRegistryError(
+                    f"module {self.code!r} `tasks` entries must be TaskSpec, "
+                    f"got {type(task).__name__}"
+                )
+            if task.code in seen:
+                raise ModuleRegistryError(
+                    f"module {self.code!r} declares task {task.code!r} twice"
+                )
+            seen.add(task.code)
+        by_code = {task.code: task for task in self.tasks}
+        for task in self.tasks:
+            if task.on_failed is not None:
+                self._validate_on_failed(task, by_code.get(task.on_failed))
+
+    def _validate_on_failed(self, task: TaskSpec, target: TaskSpec | None) -> None:
+        name = f"module {self.code!r} task {task.code!r} on_failed {task.on_failed!r}"
+        if target is None:
+            raise ModuleRegistryError(f"{name} is not a task of this module")
+        if target.on_failed is not None:
+            raise ModuleRegistryError(f"{name} has an on_failed of its own")
+        if target.args_model is not RunFailed:
+            raise ModuleRegistryError(f"{name} must take RunFailed as its args_model")
+        if not target.safe_to_repeat:
+            raise ModuleRegistryError(f"{name} must be safe to repeat")
+        # Nothing follows a signal that fails or is cancelled, so neither may
+        # happen lightly.
+        if Exception not in target.retry_on or target.max_attempts < 2:
+            raise ModuleRegistryError(
+                f"{name} must retry any failure: retry_on=(Exception,)"
+            )
+        if target.cancel != "owner":
+            raise ModuleRegistryError(f"{name} must declare cancel='owner'")
+        # The key is filled in the save that ends the run: it must stay short.
+        if "{args" in (target.concurrency_key or ""):
+            raise ModuleRegistryError(f"{name} cannot key on the failed run's args")
 
     def _validate_namespace(self) -> None:
         """Stateful and stateless are the only two coherent shapes (D1).
@@ -668,6 +1366,8 @@ class ModuleManifest:
             tables=tables,
             platform_tables=platform_tables,
             api_routers=manifest.routers,
+            links=manifest.links,
+            job_package=manifest.job_package,
             web_routers=manifest.web_routers,
             nav=manifest.nav,
             capabilities=manifest.capabilities,
@@ -683,6 +1383,7 @@ class ModuleManifest:
             scope_kinds=manifest.scope_kinds,
             core=manifest.core,
             enabled_by_default=manifest.enabled_by_default,
+            stays_on=manifest.stays_on,
             seed=manifest.seed,
         )
 
@@ -726,6 +1427,16 @@ class ModuleInventoryEntry:
         }
 
 
+def _held_time(manifest: ModuleManifest, job: JobSpec) -> JobSpec:
+    """A job of a module that holds money or stock keeps the time it declares,
+    until it says in which hours it may be moved (``change_hours``)."""
+    if job.change_hours is not None:
+        return job
+    if any(t.kind in ("money", "quantity") for t in manifest.money_tables):
+        return replace(job, pausable=False)
+    return job
+
+
 class ModuleRegistry:
     """The validated set of installed modules, in deterministic startup order.
 
@@ -743,7 +1454,13 @@ class ModuleRegistry:
     registered at all.
     """
 
-    __slots__ = ("_by_code", "_namespaces", "_order")
+    __slots__ = (
+        "_by_code",
+        "_contributions",
+        "_namespaces",
+        "_order",
+        "left_out_links",
+    )
 
     def __init__(
         self,
@@ -755,15 +1472,129 @@ class ModuleRegistry:
             m if isinstance(m, ModuleManifest) else ModuleManifest.from_feature(m)
             for m in manifests
         ]
+        declared = self._with_links(declared)
+        #: ``(joined modules, those of them not listed)`` of each link left out.
+        self.left_out_links = self._left_out(declared)
+        for joins, missing in self.left_out_links:
+            _LOG.info(
+                "link of %s left out: %s not installed",
+                " and ".join(joins),
+                ", ".join(missing),
+            )
         self._check_unique_codes(declared)
         self._check_contract_versions(declared, supported_contract_versions)
         self._check_dependencies_installed(declared)
+        self._check_prerequisites(declared)
         self._check_job_handlers(declared)
+        self._check_lock_ranks(declared)
         self._namespaces: NamespaceRegistry = NamespaceRegistry.from_manifests(declared)
         self._order: tuple[ModuleManifest, ...] = self._topological_order(declared)
         self._by_code: dict[str, ModuleManifest] = {m.code: m for m in self._order}
+        try:
+            self._contributions = ContributionRegistry(self._order)
+        except ContributionError as exc:
+            raise ModuleRegistryError(str(exc)) from exc
+        self._check_event_handlers(self._order)
+        self._check_asked(self._order)
+        self._check_needed_modules(self._order)
+        from dotmac_kernel.command_guard import close_to_rules
+
+        close_to_rules(self._order)
+        if any(manifest.money_tables for manifest in self._order):
+            # Only then: the guard is a hook on every engine.
+            from dotmac_kernel.command_guard import guard
+
+            guard(self._order)
 
     # ── Validation ──────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _left_out(
+        declared: Sequence[ModuleManifest],
+    ) -> tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]:
+        listed = {m.code for m in declared if not m.joins}
+        return tuple(
+            dict.fromkeys(
+                (ref.joins, missing)
+                for owner in declared
+                for ref in owner.links
+                if (missing := tuple(sorted(set(ref.joins) - listed)))
+            )
+        )
+
+    @staticmethod
+    def _with_links(declared: list[ModuleManifest]) -> list[ModuleManifest]:
+        """The listed manifests and, of the links they own, those whose modules
+        are all listed. One whose module isn't is not even imported."""
+        listed = {m.code for m in declared if not m.joins}
+        found = list(declared)
+        for owner in declared:
+            package = owner.job_package or f"dotmac_{owner.code}"
+            for ref in owner.links:
+                if owner.code not in ref.joins:
+                    raise ModuleRegistryError(
+                        f"module {owner.code!r} owns a link it is not part of: "
+                        f"{ref.target!r}"
+                    )
+                if not set(ref.joins) <= listed:
+                    continue
+                name, _, attribute = ref.target.partition(":")
+                if not name.startswith(f"{package}."):
+                    raise ModuleRegistryError(
+                        f"link {ref.target!r} is not a file of {owner.code!r}"
+                    )
+                try:
+                    link = getattr(importlib.import_module(name), attribute)
+                except (ImportError, AttributeError) as exc:
+                    raise ModuleRegistryError(
+                        f"link {ref.target!r} can't be loaded: {exc}"
+                    ) from exc
+                if not isinstance(link, ModuleManifest) or set(link.joins) != set(
+                    ref.joins
+                ):
+                    raise ModuleRegistryError(
+                        f"link {ref.target!r} does not join {sorted(ref.joins)}"
+                    )
+                if link not in found:
+                    found.append(link)
+        for link in found:
+            if missing := sorted(set(link.joins) - listed):
+                raise MissingModuleDependencyError(
+                    f"link {link.code!r} joins modules that are not listed: "
+                    f"{', '.join(missing)}"
+                )
+        return found
+
+    @staticmethod
+    def _check_prerequisites(manifests: Sequence[ModuleManifest]) -> None:
+        for manifest in manifests:
+            validate_prerequisites(manifest.requires)
+            validate_prerequisites(manifest.tenant_requires)
+            validate_prerequisites(manifest.platform_requires)
+            validate_prerequisites(manifest.runtime_requires)
+
+    @staticmethod
+    def _check_lock_ranks(manifests: Sequence[ModuleManifest]) -> None:
+        """A module with commands says where its rows come when several modules'
+        are locked together: its own ledger row, app-owned modules too."""
+        ranked = {
+            owner.owner
+            for owner in MIGRATION_OWNER_LEDGER
+            if owner.lock_rank is not None
+        }
+        from dotmac_kernel.record_defaults import default_names
+
+        # A definition's own actions are ordered by parents and links.
+        if missing := sorted(
+            m.code
+            for m in manifests
+            if set(m.commands) - default_names(m) and m.code not in ranked
+        ):
+            raise ModuleRegistryError(
+                f"module(s) {', '.join(missing)} declare commands and have no lock "
+                "rank: give each one's row in "
+                "dotmac_kernel.namespaces.MIGRATION_OWNER_LEDGER one"
+            )
 
     @staticmethod
     def _check_unique_codes(manifests: Sequence[ModuleManifest]) -> None:
@@ -825,11 +1656,15 @@ class ModuleRegistry:
         effective = {
             manifest.code: manifest.job_package or f"dotmac_{manifest.code}"
             for manifest in manifests
+            if not manifest.joins
         }
         for manifest in manifests:
-            expected = effective[manifest.code]
+            expected = manifest.job_package or f"dotmac_{manifest.code}"
             declared = manifest.job_package
-            if declared is not None and (
+            # A link lives in the package of one of the modules it joins.
+            if manifest.joins and declared in {effective[c] for c in manifest.joins}:
+                expected = declared
+            elif declared is not None and (
                 declared == "dotmac_kernel"
                 or (
                     declared.startswith("dotmac_")
@@ -846,18 +1681,26 @@ class ModuleRegistry:
                     f"module {manifest.code!r}: job_package {declared!r} belongs "
                     "to the kernel or to another module"
                 )
-            for job in manifest.jobs:
+            declarations: list[tuple[str, JobSpec | TaskSpec]] = [
+                *(("job", job) for job in manifest.jobs),
+                *(("task", task) for task in manifest.tasks),
+            ]
+            for kind, declaration in declarations:
                 try:
-                    resolve_job_handler(job)
+                    if isinstance(declaration, TaskSpec):
+                        resolve_task_handler(declaration)
+                    else:
+                        resolve_job_handler(declaration)
                 except JobSpecError as exc:
                     raise ModuleRegistryError(
                         f"module {manifest.code!r}: {exc}"
                     ) from exc
-                package = handler_package(job.handler)
+                package = handler_package(declaration.handler)
                 if package != expected:
                     raise ModuleRegistryError(
-                        f"module {manifest.code!r}: job {job.code!r} handler "
-                        f"{job.handler!r} is in package {package!r}, expected "
+                        f"module {manifest.code!r}: {kind} {declaration.code!r} "
+                        f"handler {declaration.handler!r} is in package "
+                        f"{package!r}, expected "
                         f"{expected!r} (set `job_package` only if the module's "
                         "package does not follow `dotmac_<code>`)"
                     )
@@ -871,11 +1714,17 @@ class ModuleRegistry:
         dependencies are all already emitted; if none qualifies, what remains
         contains a cycle."""
         remaining = list(manifests)
+        installed = {m.code for m in manifests}
         emitted: set[str] = set()
         order: list[ModuleManifest] = []
         while remaining:
             for index, manifest in enumerate(remaining):
-                if all(dep in emitted for dep in manifest.dependencies):
+                after = (
+                    *manifest.dependencies,
+                    *(d for d in manifest.tenant_dependencies if d in installed),
+                    *manifest.joins,
+                )
+                if all(dep in emitted for dep in after):
                     order.append(manifest)
                     emitted.add(manifest.code)
                     del remaining[index]
@@ -895,7 +1744,7 @@ class ModuleRegistry:
         Deterministic: nodes are visited in declaration order and each node's
         edges in declared order, so the same graph always names the same cycle.
         """
-        deps = {m.code: m.dependencies for m in manifests}
+        deps = {m.code: (*m.dependencies, *m.tenant_dependencies) for m in manifests}
         path: list[str] = []
         on_path: set[str] = set()
         settled: set[str] = set()
@@ -952,15 +1801,172 @@ class ModuleRegistry:
     def is_installed(self, code: str) -> bool:
         return code in self._by_code
 
+    @property
+    def contributions(self) -> ContributionRegistry:
+        return self._contributions
+
+    def event_handlers(
+        self, disabled: Set[str] = frozenset()
+    ) -> tuple[tuple[str, EventHandlerSpec], ...]:
+        """`(module code, spec)` for every handler of an enabled module, and the
+        ``even_off`` ones of a module switched off."""
+        from dotmac_kernel.module_choice import still_owes
+
+        enabled = self.enabled_codes(disabled)
+        return tuple(
+            (m.code, spec)
+            for m in self._order
+            for spec in m.event_handlers
+            if m.code in enabled or (spec.even_off and still_owes(m))
+        )
+
+    @staticmethod
+    def _check_needed_modules(manifests: Sequence[ModuleManifest]) -> None:
+        """An action or section that is there only with another module names one
+        its owner knows of, so a typing mistake can't remove it unsaid."""
+        for manifest in manifests:
+            known = {
+                *manifest.works_with,
+                *manifest.dependencies,
+                *manifest.tenant_dependencies,
+                *manifest.joins,
+                *(code for link in manifest.links for code in link.joins),
+            }
+            named = [a for spec in manifest.lists for a in spec.actions]
+            # the History section every defined kind has is the kernel's own, so
+            # no module is asked to know of it; what a module names still is
+            named += [
+                s
+                for spec in manifest.records
+                for s in spec.sections
+                if (getattr(s, "key", ""), getattr(s, "needs_module", ""))
+                != ("trail", "audit_history")
+            ]
+            for part in named:
+                needed = getattr(part, "needs_module", "")
+                if needed and needed not in known:
+                    raise ModuleRegistryError(
+                        f"module {manifest.code!r}: needs_module {needed!r} is not "
+                        "a module it works with, needs or links"
+                    )
+
+    @staticmethod
+    def _check_asked(manifests: Sequence[ModuleManifest]) -> None:
+        """A command another module's action asks for is one its owner has."""
+        installed = {m.code: m for m in manifests}
+        for manifest in manifests:
+            for asked in getattr(manifest, "asks", ()):
+                owner = installed.get(asked.split(".", 1)[0])
+                # a create is the kind's own form, not a named command; the
+                # action's check refuses a kind without one
+                if asked.endswith(".create"):
+                    continue
+                if owner is not None and asked not in owner.commands:
+                    raise ModuleRegistryError(
+                        f"module {manifest.code!r} asks {asked!r}, which "
+                        f"{owner.code!r} does not have"
+                    )
+
+    @staticmethod
+    def _check_event_handlers(manifests: Sequence[ModuleManifest]) -> None:
+        """A handler listens to its own events or a dependency's, is its own
+        module's function, and is named under the module's code."""
+        if not any(m.event_handlers for m in manifests):
+            return
+        vocabulary = OutboxEventTypeRegistry.from_manifests(manifests)
+        seen: set[tuple[str, str]] = set()
+        for manifest in manifests:
+            package = manifest.job_package or f"dotmac_{manifest.code}"
+            for spec in manifest.event_handlers:
+                where = f"module {manifest.code!r}: event handler {spec.name!r}"
+                if not spec.name.startswith(f"{manifest.code}."):
+                    raise ModuleRegistryError(
+                        f"{where} must be named under the module's code"
+                    )
+                if (spec.event_type, spec.name) in seen:
+                    raise ModuleRegistryError(f"{where} is declared twice")
+                seen.add((spec.event_type, spec.name))
+                if spec.event_type not in KERNEL_EVENT_TYPES:
+                    owner = vocabulary.owner(spec.event_type)
+                    works = (*manifest.works_with, *manifest.joins)
+                    if owner is None and spec.event_type.split(".", 1)[0] in works:
+                        owner = None  # its module is not installed: nothing comes
+                    elif owner is None:
+                        raise ModuleRegistryError(
+                            f"{where}: no installed module declares {spec.event_type!r}"
+                        )
+                    if owner not in (
+                        None,
+                        manifest.code,
+                        *manifest.dependencies,
+                        *works,
+                    ):
+                        raise ModuleRegistryError(
+                            f"{where} listens to {owner!r}, which the module does "
+                            "not depend on"
+                        )
+                    claimant = vocabulary.claimant(spec.event_type)
+                    if claimant is not None and owner is not None:
+                        raise ModuleRegistryError(
+                            f"{where}: {spec.event_type!r} is claimed by module "
+                            f"{claimant!r}"
+                        )
+                jobs = {job.code for job in manifest.jobs}
+                if spec.after_absence not in (
+                    "",
+                    "nothing",
+                    *jobs,
+                ) and not spec.after_absence.startswith("nothing: "):
+                    raise ModuleRegistryError(
+                        f"{where}: after_absence names a job of the module, "
+                        "or 'nothing'"
+                    )
+                # Answering makes the job due: it may not pass the hours of a
+                # job that moves money, nor act for a person.
+                if any(
+                    job.code == spec.after_absence
+                    and (job.change_hours is not None or job.acts_for)
+                    for job in manifest.jobs
+                ):
+                    raise ModuleRegistryError(
+                        f"{where}: a catch-up job has no change_hours and acts "
+                        "for nobody"
+                    )
+                if spec.task:
+                    module_code, _, code = spec.task.partition(":")
+                    if module_code != manifest.code or code not in {
+                        task.code for task in manifest.tasks
+                    }:
+                        raise ModuleRegistryError(
+                            f"{where}: {spec.task!r} is no task of the module"
+                        )
+                for path in (spec.handler, spec.dead_letter):
+                    if not path:
+                        continue
+                    try:
+                        resolve_declared_handler(
+                            "event", spec.name, path, "(event, tenant_db)"
+                        )
+                    except JobSpecError as exc:
+                        raise ModuleRegistryError(
+                            f"module {manifest.code!r}: {exc}"
+                        ) from exc
+                    if handler_package(path) != package:
+                        raise ModuleRegistryError(
+                            f"{where} {path!r} is not in package {package!r}"
+                        )
+
     def enabled_codes(self, disabled: Set[str] = frozenset()) -> frozenset[str]:
         """Installed AND deployment-enabled: not in `disabled`, and not opted out
         via `enabled_by_default=False`. This is the single definition of
         "enabled" the mount/seed/inventory paths all read."""
-        return frozenset(
-            m.code
-            for m in self._order
-            if m.code not in disabled and m.enabled_by_default
-        )
+        return LoadedModules.of(self._order, disabled).codes
+
+    def loaded(self, disabled: Set[str] = frozenset()) -> LoadedModules:
+        """The one set of this deployment, refused as :meth:`enabled_order`
+        refuses it. Its ``codes`` are what the start check takes."""
+        self.enabled_order(disabled)
+        return LoadedModules.of(self._order, disabled)
 
     def enabled_order(
         self, disabled: Set[str] = frozenset()
@@ -1002,6 +2008,8 @@ class ModuleRegistry:
         installed tenant-only yields no platform job). Without it every declared
         plane is assumed installed.
         """
+        from dotmac_kernel.module_choice import still_owes
+
         enabled = self.enabled_codes(disabled)
         selected: dict[str, frozenset[ModulePlane]] = {}
         if module_planes is not None:
@@ -1010,10 +2018,10 @@ class ModuleRegistry:
                     ModulePlane(plane) for plane in selection.planes
                 )
         return tuple(
-            (m.code, job)
+            (m.code, _held_time(m, job))
             for m in self._order
-            if m.code in enabled
             for job in m.jobs
+            if (m.code in enabled or (job.even_off and still_owes(m)))
             if m.code not in selected or ModulePlane(job.plane) in selected[m.code]
         )
 
@@ -1081,8 +2089,11 @@ __all__ = [
     "KERNEL_MODULE_CONTRACT_VERSION",
     "SUPPORTED_MODULE_CONTRACT_VERSIONS",
     "UNVERSIONED",
+    "OpenWork",
     "AnyManifest",
     "DuplicateModuleError",
+    "LINK_EFFECTS",
+    "LinkRef",
     "MissingModuleDependencyError",
     "ModuleContractVersionError",
     "ModuleDependencyCycleError",

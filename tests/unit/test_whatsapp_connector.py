@@ -70,7 +70,7 @@ def _delivery_request(relative: str, key: str = "primary") -> IngressRequest:
 def test_the_distribution_and_plugin_satisfy_the_released_spi() -> None:
     assert __version__ == "0.1.0a4"
     assert MANIFEST.version == __version__
-    assert str(MANIFEST.spi_range) == ">=1.4,<2.0"
+    assert str(MANIFEST.spi_range) == ">=1.6,<2.0"
     assert_plugin_conforms(PLUGIN)
 
 
@@ -78,12 +78,21 @@ def test_the_connector_adds_delivery_without_losing_ingress() -> None:
     assert MANIFEST.capability_ids == {
         "messaging.receive.v1",
         "messaging.send.v1",
+        "messaging.templates.list.v1",
         "messaging.templates.read.v1",
+        "messaging.media.fetch.v1",
     }
     assert PLUGIN.modes == frozenset(
-        {ConnectorMode.INGRESS, ConnectorMode.POLL, ConnectorMode.DELIVERY}
+        {
+            ConnectorMode.INGRESS,
+            ConnectorMode.POLL,
+            ConnectorMode.DELIVERY,
+            ConnectorMode.REQUEST,
+        }
     )
-    assert MANIFEST.egress == EgressDeclaration(hosts=("graph.facebook.com",))
+    assert MANIFEST.egress == EgressDeclaration(
+        hosts=("graph.facebook.com", "lookaside.fbsbx.com")
+    )
     assert tuple(item.name for item in MANIFEST.secret_bindings or ()) == (
         "webhook_signing_secret",
         "webhook_signing_previous_secret",
@@ -111,12 +120,15 @@ def test_the_current_manifest_is_the_complete_runtime_policy() -> None:
             name="access_token",
             required=False,
             description=(
-                "Graph API access token; required when messaging.send.v1 or "
-                "messaging.templates.read.v1 is bound."
+                "Graph API access token; required when messaging.send.v1, "
+                "messaging.templates.read.v1 or messaging.media.fetch.v1 is "
+                "bound."
             ),
         ),
     )
-    assert MANIFEST.egress == EgressDeclaration(hosts=("graph.facebook.com",))
+    assert MANIFEST.egress == EgressDeclaration(
+        hosts=("graph.facebook.com", "lookaside.fbsbx.com")
+    )
     assert MANIFEST.capabilities[0].config_schema == {
         "type": "object",
         "additionalProperties": False,
@@ -149,7 +161,7 @@ def test_the_current_manifest_is_the_complete_runtime_policy() -> None:
 
     policy = derive_runtime_policy(ConnectorRegistry((PLUGIN,)))
 
-    assert policy.egress_hosts == ("graph.facebook.com",)
+    assert policy.egress_hosts == ("graph.facebook.com", "lookaside.fbsbx.com")
     assert policy.secret_bindings == (
         ("meta_whatsapp", "access_token", False),
         ("meta_whatsapp", "webhook_signing_previous_secret", False),

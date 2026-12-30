@@ -1,0 +1,68 @@
+{#
+  dotmac-ui component: map_playback
+  Contract: dotmac_ui.components.MAP_PLAYBACK. Arguments and data:
+  dotmac_ui.playback_parts.
+
+  One day of one thing's movement. Choosing the thing and the day is a plain GET
+  form. The trips, stops and gaps are tables that work without script; with
+  map-playback.js a map, play and pause, and a time slider are added.
+
+  Stock Jinja only. Every word comes from `words`.
+#}
+{% from "dotmac_ui/components/map_frame.html" import map_frame %}
+{% macro map_playback(map_id, label, words, units, action, unit=none, day=none, track=none, background=none, options=none, time_zone="UTC") %}
+<div class="dmui-map dmui-playback" id="{{ map_id }}" data-dmui-playback
+     data-background-kind="{{ background.kind if background else 'none' }}"
+     data-background-url="{{ background.url if background else '' }}"
+     data-background-credit="{{ background.credit if background else '' }}"
+     data-time-zone="{{ time_zone }}"
+     data-word-no-data="{{ words.no_data }}" data-word-stopped="{{ words.stopped }}" data-word-moving="{{ words.moving }}"
+     {% if options %}data-map-options='{{ options|tojson }}'{% endif %}
+     {% if track %}data-track='{{ {"positions": track.positions, "parts": track.parts, "stops": track.stops}|tojson }}'{% endif %}>
+    <form class="dmui-playback__choose" method="get" action="{{ action }}">
+        <label class="dmui-field"><span class="dmui-field__label">{{ words.unit }}</span>
+            <select class="dmui-field__control" name="unit" required>
+                {% for unit_id, unit_label in units %}<option value="{{ unit_id }}"{% if unit_id == unit %} selected{% endif %}>{{ unit_label }}</option>{% endfor %}
+            </select></label>
+        <label class="dmui-field"><span class="dmui-field__label">{{ words.day }}</span>
+            <input class="dmui-field__control" type="date" name="day" value="{{ day or '' }}" required></label>
+        <button type="submit" class="dmui-button">{{ words.show }}</button>
+    </form>
+    {% if track and track.positions %}
+    <div class="dmui-map__surface" data-map-surface hidden>
+        {{ map_frame(canvas_id=map_id ~ "-canvas", label=label) }}
+        <p class="dmui-map__note" data-map-no-background hidden>{{ words.no_background }}</p>
+        <p class="dmui-map__failed" role="status" data-map-file-missing hidden>{{ words.file_missing }}</p>
+        <div class="dmui-playback__controls">
+            <button type="button" class="dmui-button" data-playback-toggle data-word-play="{{ words.play }}" data-word-pause="{{ words.pause }}">{{ words.play }}</button>
+            <input class="dmui-playback__slider" type="range" data-playback-slider aria-label="{{ words.time }}" step="1">
+            <output class="dmui-playback__now" data-playback-now></output>
+        </div>
+    </div>
+    <div class="dmui-map__list">
+        {% for name, rows in (("trips", track.trips), ("stops", track.stops), ("gaps", track.gaps)) %}
+        {% if rows %}
+        <table class="dmui-map__table">
+            <caption class="dmui-playback__caption">{{ words[name] }}</caption>
+            <thead><tr>
+                <th scope="col">{{ words.from_ }}</th><th scope="col">{{ words.to }}</th>
+                <th scope="col">{{ words.distance if name == "trips" else words.duration }}</th>
+            </tr></thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    <th scope="row" data-label="{{ words.from_ }}"><button type="button" class="dmui-map__show" data-playback-at="{{ row.i }}" data-playback-kind="{{ name }}">{{ row.from }}</button></th>
+                    <td data-label="{{ words.to }}">{{ row.to }}</td>
+                    <td data-label="{{ words.distance if name == 'trips' else words.duration }}">{% if name == "trips" %}{{ words.kilometres.replace("{count}", row.km|string) }}{% else %}{{ words.minutes.replace("{count}", row.minutes|string) }}{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% endif %}
+        {% endfor %}
+    </div>
+    {% elif track is not none %}
+    <p class="dmui-map__empty">{{ words.empty }}</p>
+    {% endif %}
+</div>
+{% endmacro %}

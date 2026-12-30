@@ -1,0 +1,31 @@
+[tool.poetry]
+name = "dotmac-reporting"
+version = "0.1.0a1"
+description = "Tenant report definitions, stored periods and files, with optional classification and filing steps"
+authors = ["DotMac"]
+readme = "README.md"
+packages = [{ include = "dotmac_reporting", from = "src" }]
+include = [
+  { path = "src/dotmac_reporting/py.typed", format = ["sdist", "wheel"] },
+  { path = "src/dotmac_reporting/migrations/**/*", format = ["sdist", "wheel"] },
+]
+
+[tool.poetry.dependencies]
+python = ">=3.11,<3.14"
+# a113 is the first kernel with `tenant_settings.v1`, which exports need. The files
+# floor is the release carrying DeclaredFileStore.
+dotmac-kernel = ">=0.1.0a115"
+dotmac-files = ">=0.1.0a8"
+dotmac-durable-timers = ">=0.1.0a6"
+# The screens draw only shared components.
+dotmac-ui = ">=0.1.0a9"
+dotmac-template-studio = { version = ">=0.2.0a5", optional = true }
+pydantic = ">=2.0"
+sqlalchemy = "^2.0"
+
+[tool.poetry.extras]
+sending = ["dotmac-template-studio"]
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

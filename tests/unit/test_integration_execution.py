@@ -44,8 +44,11 @@ from dotmac_integration import (
     retry_delay_seconds,
     scope_for,
 )
+from dotmac_integration.polling import _cursor
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+
+from tests.record_app_key import record_app_key
 
 
 @pytest.fixture()
@@ -62,6 +65,7 @@ def db() -> Session:
         PollingCheckpoint,
     ):
         model.__table__.create(engine)
+    record_app_key(engine)
     with Session(engine) as session:
         yield session
 
@@ -601,3 +605,9 @@ def test_trusted_no_config_context_is_recorded_without_inventing_a_revision(
     assert receipt.verification_config_revision_id is None
     with pytest.raises(FrozenInstanceError):
         origin.config_revision_id = uuid.uuid4()
+
+
+@pytest.mark.parametrize("envelope", [{"cursor": "p2"}, {"cursor": "p2", "more": True}])
+def test_a_list_read_in_pages_keeps_its_cursor(envelope) -> None:
+    """D-1795, G1: "more" behind a page stops no later poll. Not run."""
+    assert _cursor(dict(envelope)) == "p2"

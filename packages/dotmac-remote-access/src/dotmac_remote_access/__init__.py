@@ -1,5 +1,6 @@
 """Public surface for ``dotmac-remote-access``."""
 
+from dotmac_remote_access import restored as _restored  # noqa: F401
 from dotmac_remote_access.contracts import RemoteAccessIntent, RemoteAccessRequestInput
 from dotmac_remote_access.manifest import module
 from dotmac_remote_access.migrations import versions_dir

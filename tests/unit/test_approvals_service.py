@@ -31,7 +31,9 @@ from dotmac_approvals.contracts import (
     PolicyRevision,
     PolicyVersionExists,
     RequestNotPending,
+    SelfApprovalRefused,
     SoDRule,
+    SoDViolation,
     WithdrawalReferenceConflict,
     WithdrawalRefused,
 )
@@ -466,7 +468,7 @@ def test_sod_across_levels_is_enforced_against_persisted_history(
         action=DecisionAction.APPROVE,
         content_digest=DIGEST,
     )
-    with pytest.raises(Exception, match="earlier level"):
+    with pytest.raises(SoDViolation, match="earlier level"):
         record_tenant_decision(
             db,
             tenant_id=TENANT,
@@ -541,7 +543,7 @@ def test_the_platform_plane_refuses_self_approval_and_cancels_by_requester(
         requested_by=REQUESTER,
         idempotency_key="plan-78",
     )
-    with pytest.raises(Exception, match="does not permit the requester"):
+    with pytest.raises(SelfApprovalRefused, match="does not permit the requester"):
         record_platform_decision(
             db,
             request_id=opened.request_id,
@@ -874,3 +876,12 @@ def test_an_approved_row_without_an_approve_decision_is_not_held(db: Session) ->
             content_digest=DIGEST,
         )
     assert refused.value.code is ApprovalHoldRefusal.NO_APPROVE_DECISION
+
+
+def test_the_model_binds_a_vote_to_its_requests_tenant() -> None:
+    """A schema built from the models must carry the rule `ap_0006` adds."""
+    links = {
+        constraint.name: [column.name for column in constraint.columns]
+        for constraint in ApprovalDecision.__table__.foreign_key_constraints
+    }
+    assert links["fk_approval_decisions_request"] == ["tenant_id", "request_id"]

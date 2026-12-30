@@ -1,0 +1,86 @@
+{#
+  dotmac-ui component: map_view
+  Contract: dotmac_ui.components.MAP_VIEW. Arguments and data shape:
+  dotmac_ui.map_parts.
+
+  Points, lines and areas on a map, with the same items as a sortable list.
+  The list and the position fields work without script and without a map.
+  With map-view.js (and Leaflet) the map is drawn, rows move it, and
+  `data_url` is reread without redrawing what did not move.
+
+  Stock Jinja only. Every word comes from `words`.
+
+  Usage:
+    {% from "dotmac_ui/components/map_view.html" import map_view %}
+    {{ map_view(map_id="sites", label="Sites", words=words,
+                features=features, background=background) }}
+#}
+{% from "dotmac_ui/components/map_frame.html" import map_frame %}
+{% macro map_view(map_id, label, words, features, background=none, data_url=none, refresh_seconds=30, choose=none, options=none) %}
+<div class="dmui-map" id="{{ map_id }}" data-dmui-map
+     data-map-features='{{ features|tojson }}'
+     {% if options %}data-map-options='{{ options|tojson }}'{% endif %}
+     data-background-kind="{{ background.kind if background else 'none' }}"
+     data-background-url="{{ background.url if background else '' }}"
+     data-background-credit="{{ background.credit if background else '' }}"
+     {% if data_url %}data-url="{{ data_url }}" data-refresh-seconds="{{ refresh_seconds }}"{% endif %}
+     data-word-show-map="{{ words.show_map }}" data-word-hide-map="{{ words.hide_map }}"
+     data-word-show-on-map="{{ words.show_on_map }}" data-word-points="{{ words.points }}"
+     data-word-empty="{{ words.empty }}">
+    <button type="button" class="dmui-button dmui-map__toggle" data-map-toggle
+            aria-controls="{{ map_id }}-surface" aria-expanded="false" hidden>{{ words.show_map }}</button>
+    <div class="dmui-map__surface" id="{{ map_id }}-surface" data-map-surface hidden>
+        {{ map_frame(canvas_id=map_id ~ "-canvas", label=label) }}
+        <p class="dmui-map__note" data-map-no-background hidden>{{ words.no_background }}</p>
+        <p class="dmui-map__failed" role="status" data-map-file-missing hidden>{{ words.file_missing }}</p>
+    </div>
+    {% if choose %}
+    <fieldset class="dmui-map__choose">
+        <legend class="dmui-map__legend">{{ choose.label }}</legend>
+        <label class="dmui-field"><span class="dmui-field__label">{{ words.latitude }}</span>
+            <input class="dmui-field__control" type="number" step="any" min="-90" max="90"
+                   name="{{ choose.lat_name }}" value="{{ choose.lat if choose.lat is not none else '' }}" data-map-lat></label>
+        <label class="dmui-field"><span class="dmui-field__label">{{ words.longitude }}</span>
+            <input class="dmui-field__control" type="number" step="any" min="-180" max="180"
+                   name="{{ choose.lng_name }}" value="{{ choose.lng if choose.lng is not none else '' }}" data-map-lng></label>
+        <button type="button" class="dmui-button" data-map-use-centre hidden>{{ words.use_centre }}</button>
+    </fieldset>
+    {% endif %}
+    <p class="dmui-map__failed" role="status" data-map-failed hidden>{{ words.refresh_failed }}</p>
+    <div class="dmui-map__list">
+        <table class="dmui-map__table">
+            <caption class="dmui-map__caption">{{ label }}</caption>
+            <thead>
+                <tr>
+                    {% for key in ("label", "state", "detail") %}
+                    <th scope="col"><button type="button" class="dmui-map__sort" data-map-sort="{{ key }}">{{ words[key] }}</button></th>
+                    {% endfor %}
+                    <th scope="col">{{ words.position }}</th>
+                </tr>
+            </thead>
+            <tbody data-map-rows data-label-state="{{ words.state }}" data-label-detail="{{ words.detail }}" data-label-position="{{ words.position }}">
+                {% for kind, items in (("points", features.points), ("lines", features.lines), ("areas", features.areas)) %}
+                {% for item in items or () %}
+                <tr data-map-key="{{ kind }}:{{ item.id }}">
+                    <th scope="row" data-map-cell="label">{% if item.href is defined and item.href %}<a href="{{ item.href }}">{{ item.label }}</a>{% else %}<span>{{ item.label }}</span>{% endif %}</th>
+                    <td data-map-cell="state" data-label="{{ words.state }}">{{ item.state_label if item.state_label is defined and item.state_label else "" }}</td>
+                    <td data-map-cell="detail" data-label="{{ words.detail }}">{{ item.detail if item.detail is defined and item.detail else "" }}</td>
+                    <td data-map-cell="position" data-label="{{ words.position }}">
+                        <span data-map-position>{% if kind == "points" %}{% if item.lat is not none and item.lng is not none %}{{ "%.5f"|format(item.lat) }}, {{ "%.5f"|format(item.lng) }}{% endif %}{% elif kind == "lines" %}{% set ns = namespace(total=0) %}{% for part in item.parts %}{% set ns.total = ns.total + part|length %}{% endfor %}{{ words.points.replace("{count}", ns.total|string) }}{% else %}{{ words.points.replace("{count}", item.ring|length|string) }}{% endif %}</span>
+                    </td>
+                </tr>
+                {% endfor %}
+                {% endfor %}
+            </tbody>
+        </table>
+        <p class="dmui-map__empty" data-map-empty{% if features.points or features.lines or features.areas %} hidden{% endif %}>{{ words.empty }}</p>
+    </div>
+    {#- What the script draws with. #}
+    <template data-map-parts>
+        <button type="button" class="dmui-map__show"></button>
+        {% for shape in ("circle", "square", "diamond", "ring") %}<span class="dmui-map__pin dmui-map__pin--{{ shape }}"></span>{% endfor %}
+        {% for tone in ("neutral", "info", "positive", "warning", "negative") %}<span class="dmui-map__pin--{{ tone }} dmui-map__shape dmui-map__shape--{{ tone }}"></span>{% endfor %}
+        <span class="dmui-map__shape--line"></span>
+    </template>
+</div>
+{% endmacro %}

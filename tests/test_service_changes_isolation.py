@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import IntegrityError
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNEL = ROOT / "packages/dotmac-kernel/src/dotmac_kernel/migrations/versions"
@@ -16,6 +17,7 @@ VERSIONS = (
     ROOT
     / "packages/dotmac-service-changes/src/dotmac_service_changes/migrations/versions"
 )
+CUSTOMERS = ROOT / "packages/dotmac-customers/src/dotmac_customers/migrations/versions"
 TABLES = ("service_change_requests", "service_change_checkpoints")
 
 
@@ -52,7 +54,7 @@ def migrated() -> Iterator[tuple[str, str]]:
 
         cfg = Config(str(ROOT / "alembic.ini"))
         cfg.set_main_option("script_location", str(ROOT / "alembic"))
-        cfg.set_main_option("version_locations", f"{KERNEL} {VERSIONS}")
+        cfg.set_main_option("version_locations", f"{KERNEL} {CUSTOMERS} {VERSIONS}")
         os.environ["MIGRATION_DATABASE_URL"] = admin
         command.upgrade(cfg, "heads")
         yield admin, _url(superuser, name, "app_user")
@@ -128,3 +130,44 @@ def test_all_service_changes_rows_are_cross_tenant_isolated(
                     assert set(connection.execute(text(query)).scalars()) == {tenant}
     finally:
         app.dispose()
+
+
+def test_one_open_request_for_a_service(migrated: tuple[str, str]) -> None:
+    admin_url, _ = migrated
+    tenant, service = uuid.uuid4(), uuid.uuid4()
+    admin = create_engine(admin_url)
+    insert = text(
+        "INSERT INTO mod_servicechanges.service_change_requests "
+        "(id, tenant_id, subject_reference, confirmation_key, change_type, "
+        "status, requested_at, service_id) VALUES (:id, :tenant, 's', :key, "
+        "'PLAN_CHANGE', :status, now(), :service)"
+    )
+
+    def add(status: str) -> None:
+        with admin.begin() as connection:
+            connection.execute(
+                insert,
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "key": str(uuid.uuid4()),
+                    "status": status,
+                    "service": service,
+                },
+            )
+
+    try:
+        with admin.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO public.tenants (id, slug, name) "
+                    "VALUES (:id, 'once', 'once')"
+                ),
+                {"id": tenant},
+            )
+        add("CANCELLED")
+        add("PENDING")
+        with pytest.raises(IntegrityError):
+            add("APPROVED")
+    finally:
+        admin.dispose()

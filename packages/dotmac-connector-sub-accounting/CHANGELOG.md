@@ -2,6 +2,8 @@
 
 ## 0.1.0a1 — unreleased
 
+- The connection test reads one invoice of the feed and keeps nothing, so a
+  connection can be switched on (D-1867; not tested).
 Not published; no release run, no peeled tag. Not pinned into
 `dotmac_integrator`'s dependencies.
 

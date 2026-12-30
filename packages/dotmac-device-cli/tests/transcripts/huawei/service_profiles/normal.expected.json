@@ -1,0 +1,23 @@
+{
+  "result": {
+    "status": "ok",
+    "rows": [
+      {
+        "kind": "DeviceProfileRow",
+        "profile_id": 1,
+        "name": "Default",
+        "bindings": 0
+      },
+      {
+        "kind": "DeviceProfileRow",
+        "profile_id": 2,
+        "name": "Plan-A",
+        "bindings": 12
+      }
+    ]
+  },
+  "sent": [
+    "{command}\n"
+  ],
+  "final_state": "privileged"
+}

@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from dotmac_kernel.migrations import gate
 from dotmac_kernel.migrations.gate import (
     run_gate,
     scan_revision_file,
@@ -35,7 +36,7 @@ from dotmac_kernel.namespaces import (
     module_schema,
 )
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
-from dotmac_kernel.prerequisites import PrerequisiteBinding
+from dotmac_kernel.prerequisites import PrerequisiteBinding, PrerequisiteSpec
 
 from app.assembly import assembly
 from app.migration_bindings import ASSEMBLY_PREREQUISITE_BINDINGS
@@ -170,9 +171,79 @@ def test_the_real_repo_composes() -> None:
     # 44 -> 45 (unreleased): `0035_outbox_typed_claim` on the kernel lineage.
     # 45 -> 46 (unreleased): `0036_typed_claim_grant` on the kernel lineage.
     # 46 -> 47 (unreleased): `0037_definer_search_path_pg_temp` on the kernel lineage.
-    assert len(report.revisions) == 47
+    # 47 -> 48 (unreleased): `tk_0002_ticket_core` on the Ticketing lineage (it
+    # was installed but not yet counted in this assembly).
+    # 48 -> 51 (unreleased): `tk_0003_idempotency_ledger`, `tk_0004_tenant_audit`
+    # and `tk_0005_outbox_relay`, DDL-free prerequisite assertions on Ticketing.
+    # Customers is not installed in this reference assembly and adds none here.
+    # 51 -> 49: `tk_0004` and `tk_0005` removed unpublished (recorder port).
+    # 49 -> 54 (unreleased): `tk_0006` to `tk_0010` on the installed Ticketing
+    # lineage (T0: categories, reasons and settings, people, links and relations,
+    # mentions, confirmations).
+    # 54 -> 55 (unreleased): `tk_0011_close_count`.
+    # 55 -> 56 (unreleased): `tk_0012_quiet_numbers_settled`.
+    # 56 -> 57 (unreleased): `tk_0013_settled_never_deleted`.
+    # 57 -> 58 (unreleased): `tk_0014_priority_team_source`.
+    # 58 -> 59 (unreleased): `0038_outbox_relay_process` on the kernel lineage.
+    # 59 -> 62: the reference assembly composes brand_profiles (bp_0001..bp_0003).
+    # 62 -> 63 (unreleased): `ts_0006_notices` on the Template Studio lineage.
+    # 63 -> 64 (unreleased): `0039_role_rights` on the kernel lineage.
+    # Then the records, files and durable-timers lineages the reference app
+    # composes, `tk_0015`, `tk_0016` and kernel `0043`: 82 on the joined tree.
+    # Then `0042_app_key_check`: 83. (`ig_0020` is not composed here.)
+    # Then `dt_0006_task_retry_at` and `dt_0007_job_schedule`: 85.
+    # Then `fi_0008_record_files`: 86.
+    # Then `a005_report_audit_retention` (reads and reports, changes nothing): 87.
+    # Then `0045_platform_typed_claim` and `dt_0008_platform_runs`: 89.
+    # Then `dt_0009_task_failed_signal` and `0048_secret_setting_rows`: 91.
+    # Then `0049_public_schema_create`: 92.
+    # Then `0050_places`: 93.
+    # Then `0051_module_states`: 94.
+    # Then `0052_road_only`: 95.
+    # Then `0053_settle_save_mark`: 96.
+    # Then `0054_sessions` and `0055_second_step`: 98.
+    # Then `fi_0009_several_links` and `fi_0010_recycle_bin`: 100.
+    # Then `0057_page_drafts`: 101.
+    # Then `ts_0007_screen_messages`: 102.
+    # Then `0058_message_secret`: 103.
+    # Then `0059_booking_orders`: 104.
+    # Then `0060_company_calendar`: 105.
+    # Then `0061_link_sent`: 106.
+    # Then `0062_role_retired`: 107.
+    # Then `0063_access_links`: 108.
+    # Then `0064_regions`: 109.
+    # Then `0065_address_codes`: 110.
+    # Then `0067_role_rights`: 111.
+    # Then `0066_place_region`: 112.
+    # Then `0068_missing_notes`: 113.
+    # Then `0069_grant_history`: 114.
+    # Then `re_0007_company_needs`: 115.
+    # Then `re_0006_mentions`, which it now follows: 116.
+    # Then `0071_push_addresses`: 117.
+    # Then `oe_0004_levels`: 118.
+    # Then `oe_0005_start_and_faults`: 119.
+    # Then `lr_0015_attendance_completes`: 120.
+    # Then `0072_audit_record_time`: 121.
+    # Read from the tree on 27 December: 182, with staff_workspace, party,
+    # customers and numbering now installed lineages.
+    # Read from the tree on 29 December: 189, seven joined without this line. Then
+    # `0082_keys_name_the_company`: 190.
+    assert len(report.revisions) == 190
     owners = {a["owner"] for a in report.attribution.values()}
-    assert owners == {"kernel", "assembly", "template_studio", "ticketing"}
+    assert owners == {
+        "kernel",
+        "assembly",
+        "template_studio",
+        "ticketing",
+        "records",
+        "files",
+        "durable_timers",
+        "brand_profiles",
+        "staff_workspace",
+        "party",
+        "customers",
+        "numbering",
+    }
 
 
 def test_every_real_revision_is_attributed_to_exactly_one_owner() -> None:
@@ -522,7 +593,7 @@ def test_rejects_module_ddl_hidden_in_a_local_helper(tmp_path: Path) -> None:
         location,
         body="    _create_invoices()",
         extra=(
-            "\n\ndef _create_invoices() -> None:\n" '    op.create_table("invoices")\n'
+            '\n\ndef _create_invoices() -> None:\n    op.create_table("invoices")\n'
         ),
     )
     report = _gate(location)
@@ -752,6 +823,165 @@ def test_rejects_an_external_text_wrapper_even_with_qualified_input(
     assert "<uninspectable dynamic SQL>" in _messages(report)
 
 
+def _reads(tmp_path: Path, body: str, *, constants: str = "", helpers: str = "") -> str:
+    """What the gate says of a step that makes its table and then does ``body``."""
+    location = tmp_path / "billing"
+    _billing_root(
+        location,
+        body='    op.create_table("invoices", schema="mod_bill")\n' + body,
+        extra=f"\n\n{constants}\n{helpers}",
+    )
+    return _messages(_gate(location))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '    op.execute(f"ALTER TABLE {_S}.{_T} ENABLE ROW LEVEL SECURITY")',
+        '    op.execute(f"ALTER TABLE {_WHERE} ENABLE ROW LEVEL SECURITY")',
+        '    op.execute("ALTER TABLE {}.invoices FORCE ...".format(_S))',
+        '    op.execute("ALTER TABLE {s}.invoices FORCE ...".format(s=_S))',
+        "    op.execute(_TEXT)",
+        '    where = f"{_S}.{_T}"\n    op.execute(f"ALTER TABLE {where} FORCE")',
+        # one name for the turns of two lists
+        '    for t in _TABLES:\n        op.execute(f"ALTER TABLE {_S}.{t} FORCE")\n'
+        '    for t in ("x", "y"):\n        op.execute(f"GRANT SELECT ON {_S}.{t}")',
+        '    op.execute("DROP TABLE " + ", ".join(f"{_S}.{t}" for t in _TABLES))',
+        "    for one in stamping_trigger_ddl(_T, schema=_S):\n        op.execute(one)",
+        "    for line in road_table_statements(_S, _T):\n        op.execute(line)",
+        "    op.execute(\"SET LOCAL lock_timeout = '5s'\")",
+    ],
+)
+def test_reads_a_schema_that_is_a_constant_of_the_step(
+    tmp_path: Path, body: str
+) -> None:
+    said = _reads(tmp_path, body, constants=_CONSTANTS)
+    assert not said, said
+
+
+_CONSTANTS = """
+from dotmac_kernel.command_guard import road_table_statements
+from dotmac_kernel.resource_api import stamping_trigger_ddl
+
+_S, _T = "mod_bill", "invoices"
+_OTHER = "mod_people"
+_TABLES = ("invoices", "invoice_lines")
+_WHERE = f"{_S}.{_T}"
+_TEXT = f"ALTER TABLE {_WHERE} FORCE ROW LEVEL SECURITY"
+"""
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '    op.execute(f"ALTER TABLE {_OTHER}.{_T} FORCE ROW LEVEL SECURITY")',
+        '    op.execute("DELETE FROM {}.employees".format(_OTHER))',
+        '    for t in _TABLES:\n        op.execute(f"GRANT SELECT ON {_OTHER}.{t}")',
+        "    for line in road_table_statements(_OTHER, _T):\n        op.execute(line)",
+        '    op.execute("DROP TABLE " + ", ".join(f"{_OTHER}.{t}" for t in _TABLES))',
+        # a statement that only begins as a setting
+        "    op.execute(f\"SET LOCAL lock_timeout = '5s'; DELETE FROM {_OTHER}.x\")",
+    ],
+)
+def test_a_constant_that_names_another_modules_schema_is_found(
+    tmp_path: Path, body: str
+) -> None:
+    said = _reads(tmp_path, body, constants=_CONSTANTS)
+    assert "raw SQL never names 'mod_bill'" in said
+
+
+@pytest.mark.parametrize(
+    ("body", "helpers"),
+    [
+        ('    op.execute(f"ALTER TABLE {op.get_context()}.x FORCE")', ""),
+        ('    op.execute("ALTER TABLE {}.x FORCE".format(asked()))', ""),
+        # a parameter hides the constant of that name
+        ("    _go('x')", 'def _go(_S):\n    op.execute(f"ALTER TABLE {_S}.x FORCE")\n'),
+        # so does a name set again from something asked
+        ('    _S = asked()\n    op.execute(f"ALTER TABLE {_S}.x FORCE")', ""),
+        # one way out that can't be read makes the whole unread
+        ("    op.execute(_TEXT if asked() else asked())", ""),
+        # the turn of a list made elsewhere, though the name was plain before
+        (
+            '    t = "mod_bill.invoices"\n    for t in asked():\n'
+            '        op.execute(f"ALTER TABLE {t} FORCE")',
+            "",
+        ),
+        # changed between the turn and the statement
+        (
+            '    for t in ("mod_bill.invoices",):\n        t = asked(t)\n'
+            '        op.execute(f"ALTER TABLE {t} FORCE")',
+            "",
+        ),
+        # the kernel's function name, made here
+        (
+            "    for line in function_statements('mod_bill.f()', app=False):\n"
+            "        op.execute(line)",
+            "def function_statements(name, app):\n    return asked(name)\n",
+        ),
+    ],
+)
+def test_a_name_made_at_run_time_is_still_refused(
+    tmp_path: Path, body: str, helpers: str
+) -> None:
+    said = _reads(tmp_path, body, constants=_CONSTANTS, helpers=helpers)
+    assert "raw SQL never names 'mod_bill'" in said
+
+
+@pytest.mark.parametrize(
+    ("target", "refused"),
+    [
+        ('f"{_S}.customers.id"', False),
+        ('f"{_S}.{name}.id"', False),
+        ('f"{name}.id"', True),
+        ('"customers.id"', True),
+    ],
+)
+def test_a_foreign_keys_schema_may_be_a_constant(
+    tmp_path: Path, target: str, refused: bool
+) -> None:
+    said = _reads(
+        tmp_path,
+        "    _more(op.get_context())",
+        constants=_CONSTANTS,
+        helpers=(
+            "def _more(name):\n"
+            '    op.create_table("invoices", sa.ForeignKeyConstraint(["c"], '
+            f"[{target}]), schema=_S)\n"
+        ),
+    )
+    assert ("ForeignKeyConstraint(referent)" in said) is refused, said
+
+
+@pytest.mark.parametrize(
+    ("later", "refused"),
+    [
+        ('    op.drop_table("old_lines", schema="mod_bill")', False),
+        ('    op.execute("DROP TABLE mod_bill.old_lines, mod_bill.x")', False),
+        ('    op.drop_table("old_lines", schema=asked())', True),
+        (
+            '    op.drop_table("old_lines", schema="mod_bill")\n'
+            '    op.create_table("old_lines", schema="mod_bill")',
+            True,
+        ),
+    ],
+)
+def test_a_table_a_later_step_drops_needs_no_declaration(
+    tmp_path: Path, later: str, refused: bool
+) -> None:
+    location = tmp_path / "billing"
+    _billing_root(location, body='    op.create_table("old_lines", schema="mod_bill")')
+    _write(
+        location,
+        "bl_0002_no_lines",
+        revision="bl_0002_no_lines",
+        down_revision="bl_0001_invoices",
+        body=later,
+    )
+    said = _messages(_gate(location))
+    assert ("creates mod_bill.old_lines" in said) is refused, said
+
+
 def test_rejects_a_stateful_module_that_ships_no_lineage(tmp_path: Path) -> None:
     """A module owning a schema whose migrations are not in any selected
     location: its models would map to tables nothing creates."""
@@ -799,7 +1029,7 @@ def test_version_locations_are_read_from_the_alembic_config() -> None:
     """The gate reads the config the deployment actually uses — a location
     added to `alembic.ini` is automatically one the gate must attribute."""
     locations = version_locations_from_ini(REPO_ROOT / "alembic.ini")
-    assert len(locations) == 4
+    assert len(locations) == 12
     assert all(location.is_dir() for location in locations)
 
 
@@ -1274,3 +1504,21 @@ def test_a_module_owner_still_needs_its_declaration(tmp_path: Path) -> None:
     )
     assert not report.ok
     assert "does not declare" in _messages(report)
+
+
+def test_a_module_may_claim_an_effect_in_its_own_declaration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A module can't write into the kernel's ledger: the effect names its maker.
+    Another module's name there still supplies nothing."""
+    billing, kernel = tmp_path / "billing", tmp_path / "kernel"
+    _kernel_root(kernel)
+    _billing_root(billing)
+    bound = [PrerequisiteBinding(TENANT_SCOPE, "bl_0001_invoices", "billing")]
+    said = {}
+    for owner in ("billing", "people"):
+        spec = PrerequisiteSpec(name=TENANT_SCOPE, summary="made up", owner=owner)
+        monkeypatch.setattr(gate, "prerequisite", lambda _, spec=spec: spec)
+        said[owner] = _messages(_requiring_gate(billing, kernel, bindings=bound))
+    assert "does not declare" not in said["billing"]
+    assert "does not declare" in said["people"]

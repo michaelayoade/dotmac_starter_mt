@@ -11,10 +11,13 @@ from __future__ import annotations
 import calendar
 import hashlib
 import json
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Final
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from dotmac_kernel.keeping_times import Held, kept_as
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from dotmac_records.contracts import (
@@ -40,18 +43,19 @@ from dotmac_records.contracts import (
     TriggerResult,
 )
 from dotmac_records.models import (
-    CustodyTransfer,
     DispositionBatch,
     DispositionItem,
     LegalHoldCase,
     LegalHoldTarget,
-    PreservationCheck,
     Record,
     RecordEvent,
     RecordSeriesVersion,
     RecordTriggerObservation,
     RetentionScheduleVersion,
 )
+
+#: A record in one of these has had its disposition: nothing keeps it longer.
+FINAL_STATES = frozenset({"destroyed", "transferred", "retained_permanently"})
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -553,36 +557,270 @@ def release_hold_target(
     return row
 
 
-def _active_hold_count(db: Session, tenant_id: UUID, record: Record) -> int:
-    open_cases = set(
+#: A cohort snapshot's ``about`` when a hold covers all there is.
+EVERYTHING = "everything"
+
+
+def _covers(
+    target: LegalHoldTarget,
+    *,
+    about: frozenset[UUID] | None,
+    series: str | None,
+    series_version: int | None,
+    record_id: UUID | None,
+    same: Callable[[UUID], UUID] = lambda one: one,
+) -> bool | None:
+    """Whether this target covers the thing: True it names it, False it covers
+    it because it can't be told, None it doesn't."""
+    if target.record_id is not None:
+        return True if target.record_id == record_id else None
+    if target.series_code is not None:
+        named = target.series_code == series and series_version in (
+            None,
+            target.series_version,
+        )
+        return True if named else None
+    snapshot = target.cohort_snapshot or {}
+    people = snapshot.get("about")
+    if isinstance(people, list):
+        if about is None:
+            return False
+        # both sides through merges, however many
+        named = {same(UUID(str(one))) for one in people}
+        return True if {same(one) for one in about} & named else None
+    listed = snapshot.get("record_ids")
+    if isinstance(listed, list):
+        return True if str(record_id) in listed else None
+    return False  # everything, or a cohort nobody can read
+
+
+def _holds_covering(
+    db: Session,
+    tenant_id: UUID,
+    *,
+    about: frozenset[UUID] | None,
+    series: str | None = None,
+    series_version: int | None = None,
+    record_id: UUID | None = None,
+) -> list[Held]:
+    """One for each open case that stops this thing."""
+    found: list[Held] = []
+    cases = db.scalars(
+        select(LegalHoldCase)
+        .where(LegalHoldCase.tenant_id == tenant_id, LegalHoldCase.status == "open")
+        .order_by(LegalHoldCase.case_code)
+    ).all()
+    for case in cases:
+        targets = db.scalars(
+            select(LegalHoldTarget).where(
+                LegalHoldTarget.tenant_id == tenant_id,
+                LegalHoldTarget.case_id == case.id,
+            )
+        ).all()
+        name = case.case_code  # the reason is for those who may read holds
+        if not targets:  # opened and nothing named yet
+            found.append(Held(name, False))
+            continue
+        said = [
+            _covers(
+                target,
+                about=about,
+                series=series,
+                series_version=series_version,
+                record_id=record_id,
+                same=lambda one: kept_as(db, tenant_id, one),
+            )
+            for target in targets
+            if target.released_at is None
+        ]
+        if covering := [one for one in said if one is not None]:
+            found.append(Held(name, all(covering)))
+    return found
+
+
+_STOPS_ALL: Final = "Every removal by time, and the whole recycle bin"
+_STOPS_PEOPLE: Final = (
+    "What concerns those named, the whole recycle bin, and every removal that "
+    "can't say whom it is about"
+)
+
+
+def hold_stops(
+    db: Session, tenant_id: UUID, case_ids: Sequence[UUID]
+) -> dict[UUID, str]:
+    """In words, what each of these cases stops (the rule of ``_covers``)."""
+    open_ids: set[UUID] = set(
         db.scalars(
             select(LegalHoldCase.id).where(
-                LegalHoldCase.tenant_id == tenant_id, LegalHoldCase.status == "open"
+                LegalHoldCase.tenant_id == tenant_id,
+                LegalHoldCase.id.in_(case_ids),
+                LegalHoldCase.status == "open",
             )
         )
     )
-    targets = db.scalars(
+    targets: dict[UUID, list[LegalHoldTarget]] = {}
+    for target in db.scalars(
         select(LegalHoldTarget).where(
             LegalHoldTarget.tenant_id == tenant_id,
-            LegalHoldTarget.released_at.is_(None),
+            LegalHoldTarget.case_id.in_(case_ids),
+        )
+    ):
+        targets.setdefault(target.case_id, []).append(target)
+    return {
+        one: _stops(targets.get(one, [])) if one in open_ids else "Nothing"
+        for one in case_ids
+    }
+
+
+def _stops(targets: Sequence[LegalHoldTarget]) -> str:
+    if not targets:  # opened and nothing named yet
+        return _STOPS_ALL
+    said: dict[str, None] = {}
+    for target in targets:
+        if target.released_at is not None:
+            continue
+        snapshot = target.cohort_snapshot or {}
+        if target.record_id is not None:
+            said["The removal of the record it names"] = None
+        elif target.series_code is not None:
+            said["The removal of what is in that record series"] = None
+        elif isinstance(snapshot.get("about"), list):
+            said[_STOPS_PEOPLE] = None
+        elif isinstance(snapshot.get("record_ids"), list):
+            said["The removal of the records it lists"] = None
+        else:
+            return _STOPS_ALL
+    return "; ".join(said) or "Nothing: every part of it was released"
+
+
+def _about(record: Record) -> frozenset[UUID] | None:
+    people = (record.record_metadata or {}).get("about")
+    if not isinstance(people, list):
+        return None
+    return frozenset(UUID(str(one)) for one in people)
+
+
+def _kept_here(db: Session) -> bool:
+    """A database without the holds' tables holds nothing."""
+    connection = db.connection()
+    table = LegalHoldCase.__table__
+    schema = table.schema
+    mapped = connection.get_execution_options().get("schema_translate_map") or {}
+    return inspect(connection).has_table(table.name, schema=mapped.get(schema, schema))
+
+
+def holds_over(
+    db: Session,
+    tenant_id: UUID,
+    *,
+    about: frozenset[UUID] | None = None,
+    series: str | None = None,
+    file_id: UUID | None = None,
+) -> Held | None:
+    """The one question of every removal by time (`keeping_times`)."""
+    if not _kept_here(db):
+        return None
+    records: list[Record] = []
+    if file_id is not None:
+        records = list(
+            db.scalars(
+                select(Record).where(
+                    Record.tenant_id == tenant_id, Record.file_id == file_id
+                )
+            )
+        )
+    if records:
+        found = [
+            held
+            for record in records
+            for held in _holds_covering(
+                db,
+                tenant_id,
+                about=_about(record),
+                series=record.series_code,
+                series_version=record.series_version,
+                record_id=record.id,
+            )
+        ]
+    else:
+        found = _holds_covering(db, tenant_id, about=about, series=series)
+    return min(found, key=lambda one: one.told) if found else None
+
+
+def _active_hold_count(db: Session, tenant_id: UUID, record: Record) -> int:
+    return len(
+        _holds_covering(
+            db,
+            tenant_id,
+            about=_about(record),
+            series=record.series_code,
+            series_version=record.series_version,
+            record_id=record.id,
         )
     )
-    count = 0
-    for target in targets:
-        if target.case_id not in open_cases:
-            continue
-        applies = target.record_id == record.id
-        applies = applies or (
-            target.series_code == record.series_code
-            and target.series_version == record.series_version
+
+
+def find_schedule(
+    db: Session, tenant_id: UUID, code: str, version: int
+) -> RetentionScheduleVersion | None:
+    try:
+        return _schedule(db, tenant_id, code, version)
+    except RecordNotFound:
+        return None
+
+
+def find_series(
+    db: Session, tenant_id: UUID, code: str, version: int
+) -> RecordSeriesVersion | None:
+    try:
+        return _series(db, tenant_id, code, version)
+    except RecordNotFound:
+        return None
+
+
+def records_of_source(
+    db: Session, *, tenant_id: UUID, source_owner: str, source_ids: list[str]
+) -> dict[str, Record]:
+    """The records declared for these things of one owner, by their id there."""
+    return {
+        row.source_id: row
+        for row in db.scalars(
+            select(Record).where(
+                Record.tenant_id == tenant_id,
+                Record.source_owner == source_owner,
+                Record.source_id.in_(source_ids),
+            )
         )
-        if target.cohort_snapshot:
-            raw_record_ids = target.cohort_snapshot.get("record_ids", [])
-            record_ids = raw_record_ids if isinstance(raw_record_ids, list) else []
-            applies = applies or str(record.id) in record_ids
-        if applies:
-            count += 1
-    return count
+    }
+
+
+def disposals(
+    db: Session,
+    *,
+    tenant_id: UUID,
+    source_owner: str,
+    source_ids: list[str] | None = None,
+    waiting: bool = False,
+) -> list[tuple[Record, DispositionItem, DispositionBatch]]:
+    """Authorised disposals of one owner's records; ``waiting``: those whose
+    physical removal is not confirmed yet."""
+    query = (
+        select(Record, DispositionItem, DispositionBatch)
+        .join(DispositionItem, DispositionItem.record_id == Record.id)
+        .join(DispositionBatch, DispositionBatch.id == DispositionItem.batch_id)
+        .where(
+            Record.tenant_id == tenant_id,
+            Record.source_owner == source_owner,
+            DispositionItem.tenant_id == tenant_id,
+            DispositionBatch.tenant_id == tenant_id,
+            DispositionItem.authorization_id.is_not(None),
+        )
+    )
+    if source_ids is not None:
+        query = query.where(Record.source_id.in_(source_ids))
+    if waiting:
+        query = query.where(DispositionItem.executed_at.is_(None))
+    return [(row[0], row[1], row[2]) for row in db.execute(query)]
 
 
 def evaluate_disposition(
@@ -600,7 +838,7 @@ def evaluate_disposition(
     due = _as_utc(record.retention_due_at) if record.retention_due_at else None
     eligible = True
     reason = "eligible"
-    if record.state in {"destroyed", "transferred", "retained_permanently"}:
+    if record.state in FINAL_STATES:
         eligible, reason = False, "record is already in a final state"
     elif holds:
         eligible, reason = False, "one or more legal holds are active"
@@ -778,6 +1016,9 @@ def authorize_destruction(
         raise RecordNotFound(f"record {record_id} is not a member of batch {batch_id}")
     record = _record(db, tenant_id, record_id, lock=True)
     if item.authorization_id is not None:
+        # a hold placed since it was given stops the disposal all the same
+        if _active_hold_count(db, tenant_id, record):
+            raise DispositionBlocked("one or more legal holds are active")
         if (
             record.file_id is None
             or record.checksum_sha256 is None
@@ -851,7 +1092,7 @@ def confirm_destruction(
     *,
     tenant_id: UUID,
     confirmation: PhysicalDeletionConfirmation,
-    actor_id: UUID,
+    actor_id: UUID | None,
 ) -> Record:
     item = db.scalar(
         select(DispositionItem)
@@ -901,69 +1142,6 @@ def confirm_destruction(
     return record
 
 
-def record_preservation_check(
-    db: Session,
-    *,
-    tenant_id: UUID,
-    record_id: UUID,
-    source_owner: str,
-    source_observation_id: str,
-    observed_checksum_sha256: str | None,
-    physical_state: str,
-    storage_location_observation: str | None,
-    evidence: dict[str, object],
-    checked_at: datetime,
-) -> PreservationCheck:
-    record = _record(db, tenant_id, record_id)
-    if record.checksum_sha256 is None:
-        raise RecordsError("a byte-free record has no fixity check")
-    row = PreservationCheck(
-        tenant_id=tenant_id,
-        record_id=record.id,
-        source_owner=source_owner,
-        source_observation_id=source_observation_id,
-        expected_checksum_sha256=record.checksum_sha256,
-        observed_checksum_sha256=observed_checksum_sha256,
-        physical_state=physical_state,
-        storage_location_observation=storage_location_observation,
-        checked_at=checked_at,
-        evidence=dict(evidence),
-    )
-    db.add(row)
-    db.flush()
-    return row
-
-
-def record_custody_transfer(
-    db: Session,
-    *,
-    tenant_id: UUID,
-    record_id: UUID,
-    from_custodian: str,
-    to_custodian: str,
-    manifest_fingerprint: str,
-    manifest_file_id: UUID | None,
-    manifest_checksum_sha256: str | None,
-    actor_id: UUID,
-    transferred_at: datetime,
-) -> CustodyTransfer:
-    _record(db, tenant_id, record_id)
-    row = CustodyTransfer(
-        tenant_id=tenant_id,
-        record_id=record_id,
-        from_custodian=from_custodian,
-        to_custodian=to_custodian,
-        manifest_fingerprint=manifest_fingerprint,
-        manifest_file_id=manifest_file_id,
-        manifest_checksum_sha256=manifest_checksum_sha256,
-        transferred_by=actor_id,
-        transferred_at=transferred_at,
-    )
-    db.add(row)
-    db.flush()
-    return row
-
-
 __all__ = [
     "approve_disposition_batch",
     "authorize_destruction",
@@ -976,7 +1154,5 @@ __all__ = [
     "observe_retention_trigger",
     "open_hold_case",
     "place_hold",
-    "record_custody_transfer",
-    "record_preservation_check",
     "release_hold_target",
 ]

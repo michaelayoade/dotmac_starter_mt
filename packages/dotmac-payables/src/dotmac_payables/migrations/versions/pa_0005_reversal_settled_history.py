@@ -31,8 +31,7 @@ _APPROVED_EVIDENCE = (
     " AND approval_reference IS NOT NULL"
 )
 _RECORDED_EVIDENCE = (
-    "recorded_by IS NOT NULL AND recorded_at IS NOT NULL"
-    " AND bank_reference IS NOT NULL"
+    "recorded_by IS NOT NULL AND recorded_at IS NOT NULL AND bank_reference IS NOT NULL"
 )
 _NO_RECORDING = "recorded_by IS NULL AND recorded_at IS NULL AND bank_reference IS NULL"
 _NO_CANCEL = "cancelled_by IS NULL AND cancelled_at IS NULL AND cancel_reason IS NULL"

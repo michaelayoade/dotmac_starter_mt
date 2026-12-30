@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,6 +16,8 @@ from dotmac_platform_health import (
     health_observation_key,
     validate_health_observation,
 )
+
+from tests.tree_paths import isolated_python
 
 
 def command() -> HealthObservationInput:
@@ -165,7 +166,7 @@ else:
     raise AssertionError("unknown public name did not raise AttributeError")
 """
     subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", script, str(source)], check=True, timeout=30
+        isolated_python(script, str(source)), check=True, timeout=30
     )
 
 

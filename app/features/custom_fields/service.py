@@ -456,6 +456,11 @@ def set_values(
     return merged
 
 
+def values_row(db: Session, entity_type: str, entity_id: UUID) -> Any:
+    """The record the values are kept on: its version is the values' version."""
+    return _get_entity_row(db, entity_type, entity_id)
+
+
 def get_values(
     db: Session, tenant_id: UUID, entity_type: str, entity_id: UUID
 ) -> dict[str, Any]:

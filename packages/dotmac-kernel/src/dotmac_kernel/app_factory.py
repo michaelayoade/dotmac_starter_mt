@@ -23,10 +23,15 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-import re
+import os
 from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import asynccontextmanager
-from typing import Final
+from dataclasses import dataclass, replace
+from functools import partial
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Final
+from urllib.parse import parse_qs
 
 import fastapi
 import starlette
@@ -34,7 +39,20 @@ from fastapi import FastAPI
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
+from starlette.routing import WebSocketRoute
+from starlette.types import Scope
 
+from dotmac_kernel import (  # noqa: F401  (own kinds)
+    given_up,
+    party_held,
+    places,
+    record_kinds,
+    regions,
+)
+from dotmac_kernel import map_settings as _map_settings  # noqa: F401  (declares)
+from dotmac_kernel.access_links import check_link_purposes, settings_of_uncomposed
+from dotmac_kernel.action_preview import unaudited_previews
 from dotmac_kernel.api_documentation import (
     ApiDocumentationPolicyViolation,
     DocumentationExposure,
@@ -42,27 +60,69 @@ from dotmac_kernel.api_documentation import (
     documentation_arguments,
     mount_bearer_protected_document,
 )
+from dotmac_kernel.asked_actions import check_all as check_asked
+from dotmac_kernel._router_starts import start_side_by_side
 from dotmac_kernel.assembly import ProductAssemblySpec, StartupHook
 from dotmac_kernel.audit_actions import AuditActionRegistry, install_audit_actions
+from dotmac_kernel.audit_columns import check_copies
+from dotmac_kernel.audit_record import refuse_unrecorded_cascades
+from dotmac_kernel.booking import settle_ledger
+from dotmac_kernel.brand_identity import (
+    log_ignored_legacy_sources,
+    validate_brand_source,
+)
 from dotmac_kernel.capabilities import (
     CAPABILITY_CODE_ATTR,
     CapabilityCatalogue,
     UndeclaredCapabilityError,
     install_capabilities,
 )
-from dotmac_kernel.config import settings, validate_settings
+from dotmac_kernel.commands import grounded_commands
+from dotmac_kernel.config import (
+    keep_production,
+    resolve_own_mail,
+    resolve_production,
+    settings,
+    validate_attached_settings,
+    validate_settings,
+)
+from dotmac_kernel.contributions import check_lets_see, install_contributions
+from dotmac_kernel.database_errors import install_database_error_cleaning
+from dotmac_kernel.doctype import check_kinds, kind_permissions
+from dotmac_kernel.doctype_resource import check_narrowed_links, unanswered_switches
 from dotmac_kernel.effective_routes import iter_effective_routes
 from dotmac_kernel.errors import register_error_handlers
+from dotmac_kernel.exceptions import StartRefused
 from dotmac_kernel.features import mount_features
 from dotmac_kernel.flags import FlagCatalogue, install_flags
-from dotmac_kernel.logging import setup_logging
-from dotmac_kernel.middleware.csrf import CSRFMiddleware
+from dotmac_kernel.jobs import install_jobs
+from dotmac_kernel.lists import (
+    ACTION_WORDS,
+    DEFAULT_FIGURE_LEVELS,
+    FIELD_ERROR_WORDS,
+    LIST_SLOT_ATTR,
+    validate_list_slots,
+    validate_lists,
+)
+from dotmac_kernel.locked_reads import install_fresh_locked_reads
+from dotmac_kernel.logging import setup_attached_logging, setup_logging
+from dotmac_kernel.machine_auth import (
+    KeyRight,
+    hold_installation_secrets,
+    install_key_rights,
+)
+from dotmac_kernel.middleware.csrf import (
+    CSRF_PROTECTED_ATTR,
+    CSRFMiddleware,
+    require_csrf,
+)
 from dotmac_kernel.middleware.observability import (
     ObservabilityMiddleware,
     RequestEvidenceObserverMiddleware,
     _RequestEvidenceSnapshotMiddleware,
 )
 from dotmac_kernel.middleware.rate_limit import (
+    AccountAttemptLimit,
     AnonymousRateLimitConfigurationError,
     RateLimitMiddleware,
     anonymous_rate_limit_route_errors,
@@ -75,27 +135,79 @@ from dotmac_kernel.middleware.security_headers import (
     compose_content_security_policy,
 )
 from dotmac_kernel.middleware.tenant import TenantResolverMiddleware
+from dotmac_kernel.models import Base
 from dotmac_kernel.modules import AnyManifest, ModuleRegistry, ModuleRegistryError
+from dotmac_kernel.money_checks import refuse_unknown
+from dotmac_kernel.monitoring import setup_monitoring
+from dotmac_kernel.monitoring.schema import SchemaCheck
+from dotmac_kernel.needed_ports import check_ports
+from dotmac_kernel.needs_net import install_net
+from dotmac_kernel.never_out import check_never_out
+from dotmac_kernel.open_pages import (
+    OpenPagesMiddleware,
+    Table,
+    check_open_pages,
+)
 from dotmac_kernel.outbox_event_types import (
     OutboxEventTypeRegistry,
     install_outbox_event_types,
 )
-from dotmac_kernel.permission_provisioning import PermissionPlan
+from dotmac_kernel.outside_switches import with_switch_page
+from dotmac_kernel.page_addresses import set_sign_in_pages, unanswered_pages
+from dotmac_kernel.page_types import gathered
+from dotmac_kernel.permission_provisioning import PermissionPlan, catalogue_of_assembly
 from dotmac_kernel.permissions import (
     PERMISSION_CODE_ATTR,
     PermissionCatalogue,
     UndeclaredPermissionError,
     install_permissions,
 )
+from dotmac_kernel.person_now import install_person_source
 from dotmac_kernel.platform_auth import (
     PLATFORM_COOKIE,
     PLATFORM_COOKIE_AUTHENTICATION,
     platform_auth_router,
     require_platform_admin,
+    require_platform_web_auth,
 )
 from dotmac_kernel.platform_web import PLATFORM_WEB_SURFACE
+from dotmac_kernel.portal_auth import PORTAL_SIGNIN_SURFACE, PortalSource
 from dotmac_kernel.prerequisites import PrerequisiteBinding, installed_bindings
+from dotmac_kernel.public_routes import (
+    RESERVED_ROOTS as RESERVED_PUBLIC_ROOTS,
+)
+from dotmac_kernel.public_routes import (
+    PublicRoutesAddressMiddleware,
+    PublicRoutesTenantMiddleware,
+    mount_public_routes,
+    new_limiter,
+    plan_public_routes,
+    verify_public_routes,
+)
+from dotmac_kernel.record_actions import (
+    check_bulk,
+    check_even_off,
+    check_given,
+    check_statuses,
+    has_own,
+    wired_commands,
+)
+from dotmac_kernel.record_numbers import check_numbers
+from dotmac_kernel.record_own_fields import set_money_rows
+from dotmac_kernel.records import (
+    RECORD_PAGE_HANDLER_ATTR,
+    RECORD_SLOT_ATTR,
+    install_record_register,
+    validate_record_slots,
+    validate_records,
+)
 from dotmac_kernel.request_evidence import RequestEvidenceContextV1
+from dotmac_kernel.request_session_checks import (
+    check_fastapi_supported,
+    check_route_sessions,
+    run_save_timing_probe,
+)
+from dotmac_kernel.route_guards import may_answer_under, unguarded_routes
 from dotmac_kernel.setting_domains import (
     SettingDomainRegistry,
     install_setting_domains,
@@ -106,20 +218,28 @@ from dotmac_kernel.setting_value_types import (
     install_setting_value_types,
 )
 from dotmac_kernel.settings_models import SettingDomain
-from dotmac_kernel.source_applications import (
-    InvalidSourceApplicationError,
-    SourceApplicationRegistry,
-    install_host_application,
-    install_source_applications,
-    validate_source_application,
+from dotmac_kernel.settings_pages import (
+    merge_settings_groups,
+    validate_settings_pages,
 )
+from dotmac_kernel.settings_resolver import all_specs
+from dotmac_kernel.signed_in import HEADER_AUTHENTICATED_ATTR, READ_METHODS
+from dotmac_kernel.source_applications import (
+    declare_application,
+    declare_command_application,
+)
+from dotmac_kernel.status_vocabulary import StatusVocabularyRegistry
 from dotmac_kernel.templating import (
+    compose_static,
     compose_templates,
+    file_version,
     install_stylesheets,
     install_surface_globals,
     static_dir,
     validate_template_names,
 )
+from dotmac_kernel.viewer_rights import unnamed_rights
+from dotmac_kernel.web_deps import require_web_party
 from dotmac_kernel.web_runtime import mount_web_surfaces
 from dotmac_kernel.web_surfaces import (
     AuthenticationProfileBinding,
@@ -131,7 +251,9 @@ from dotmac_kernel.web_surfaces import (
     WebRouteRef,
     WebSurfaceRegistry,
     _route_shape,
+    qualified_route_name,
 )
+from dotmac_kernel.wording import ColumnSpec, WordingRegistry, register_wording_specs
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +280,40 @@ _PLATFORM_COMPATIBILITY_FACET = WebFacetMount(
 )
 
 
-class LayeredStaticFiles(StaticFiles):
+class VersionedStaticFiles(StaticFiles):
+    """Static files with a cache rule.
+
+    Kept for a year only when the link names the version of the bytes being SENT:
+    during a release a new page can reach an old server, and old bytes stored
+    under the new link would stay for that year. Any other version revalidates
+    (`no-cache`: asks again, 304 when unchanged), and a link with no version is
+    kept for `unversioned_max_age` seconds. The version is hashed from the file
+    Starlette already resolved, so a request cannot choose what is hashed.
+    """
+
+    unversioned_max_age = 3600
+
+    def file_response(
+        self,
+        full_path: Any,
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        query = parse_qs(scope.get("query_string", b""), keep_blank_values=True)
+        asked = query.get(b"v")
+        if asked is None:
+            rule = f"public, max-age={self.unversioned_max_age}"
+        elif asked == [file_version(os.path.realpath(full_path)).encode()]:
+            rule = "public, max-age=31536000, immutable"
+        else:
+            rule = "no-cache"
+        response.headers["Cache-Control"] = rule
+        return response
+
+
+class LayeredStaticFiles(VersionedStaticFiles):
     """Serve from an ordered list of directories, first match wins — so an
     assembly's own static file shadows the kernel's same-named one while
     un-overridden assets still come from the packaged kernel static."""
@@ -166,6 +321,18 @@ class LayeredStaticFiles(StaticFiles):
     def __init__(self, directories: Sequence[str]) -> None:
         super().__init__(directory=directories[0], check_dir=False)
         self.all_directories = list(directories)
+
+
+def _shells_off(manifests: Sequence[AnyManifest], off: Set[str]) -> frozenset[str]:
+    """The template namespaces only switched-off modules bring."""
+    gone: set[str] = set()
+    here: set[str] = set()
+    for manifest in manifests:
+        for surface in getattr(manifest, "web_surfaces", ()):
+            if surface.templates is not None:
+                found = gone if manifest.name in off else here
+                found.add(surface.templates.namespace)
+    return frozenset(gone - here)
 
 
 async def _run_enabled_seeds(
@@ -187,47 +354,56 @@ async def _run_enabled_seeds(
 def _tenancy_errors() -> list[str]:
     """Enforce `TENANCY=single`: exactly one tenant row, and bind to it.
 
-    Resolved through `resolve_database_runtime()` (kernel-runtime-composition
-    -seam) rather than importing `dotmac_kernel.db` directly, so a product
-    that sealed its own `DatabaseRuntime` binding is checked against ITS
-    tenant table. Absent a binding this falls back to the reference
-    assembly's, which is why the import stays function-local for the same
-    reason `_required_setting_errors` gives it: the fallback imports
-    `dotmac_kernel.db`, which builds the engine from DATABASE_URL, and
-    `create_app` must stay importable without a database.
-
-    An unreachable database returns no errors rather than a false one: it says
-    nothing about how many tenants exist, and `validate_settings` already covers
-    a missing DATABASE_URL.
+    The same `resolve_single_tenant` a worker or script calls. An unreadable
+    database is an error like any other: a deployment that cannot prove it
+    holds one tenant does not start. The one exception: a deployment that says
+    nothing about tenancy and has no organisation yet starts, unbound, so that
+    its first can be made.
     """
     from dotmac_kernel.config import settings as _settings
 
     if _settings.tenancy != "single":
         return []
 
-    from dotmac_kernel.models import Tenant
-    from dotmac_kernel.session_runtime import resolve_database_runtime
-    from dotmac_kernel.tenancy import bind_single_tenant
+    from dotmac_kernel.tenancy import (
+        NoTenant,
+        SingleTenantError,
+        resolve_single_tenant,
+    )
 
     try:
-        with resolve_database_runtime().resolver_session() as db:
-            slugs = [t.slug for t in db.query(Tenant).order_by(Tenant.slug).all()]
-    except Exception as exc:  # unreachable store: not a tenancy verdict
-        logger.warning("Tenancy check skipped: %s", exc)
-        return []
+        resolve_single_tenant()
+    except NoTenant as exc:
+        if "tenancy" not in _settings.model_fields_set:
+            return []
+        return [str(exc)]
+    except SingleTenantError as exc:
+        return [str(exc)]
+    return []
 
-    if len(slugs) == 1:
-        bind_single_tenant(slugs[0])
-        return []
-    if not slugs:
-        return [
-            "TENANCY=single but no tenant exists; the deployment has nothing to serve"
-        ]
-    return [
-        "TENANCY=single but this database holds "
-        f"{len(slugs)} tenants ({', '.join(slugs)}); "
-        "a single-tenant deployment must not carry another tenant's rows"
-    ]
+
+def _check_app_keys() -> None:
+    """Load and verify this process's app keys (`app_keys.start_check`).
+
+    A missing or wrong key raises in every environment. An unreachable database
+    is tolerated only where no key is expected: not production, and no key file.
+    """
+    from sqlalchemy.exc import InterfaceError, OperationalError
+    from sqlalchemy.exc import TimeoutError as SQLTimeoutError
+
+    from dotmac_kernel import app_keys
+    from dotmac_kernel.session_runtime import resolve_database_runtime
+
+    try:
+        with resolve_database_runtime().platform_session() as db:
+            app_keys.start_check("web", db)
+    except app_keys.AppKeyError as exc:
+        # Its messages carry ids and paths, never key material.
+        raise StartRefused(str(exc)) from exc
+    except (OperationalError, InterfaceError, SQLTimeoutError) as exc:
+        if app_keys.keys_expected():
+            raise
+        logger.warning("App key check skipped: %s", _defect_summary(exc))
 
 
 def _defect_summary(exc: BaseException) -> str:
@@ -369,9 +545,11 @@ def _referenced_codes(app: FastAPI, attr: str) -> list[tuple[str, str]]:
     return found
 
 
-def _product_startup_errors(spec: ProductAssemblySpec) -> list[str]:
+def _product_startup_errors(
+    spec: ProductAssemblySpec, *, production: bool
+) -> list[str]:
     errors: list[str] = []
-    if settings.is_production:
+    if production:
         for profile in spec.authentication_profiles:
             if profile.session is not None and not profile.session.secure_in_production:
                 errors.append(
@@ -486,52 +664,14 @@ def _validate_referenced_capabilities(
         )
 
 
-def _normalized_application_code(raw: str) -> str | None:
-    """Best-effort conversion of an assembly NAME into a source-application code.
-
-    An assembly name is prose-ish by contract (`ProductAssemblySpec.name`), and
-    plenty of real ones — `api-only-probe`, `dedicated-product` — differ from a
-    code only in punctuation. Converting those is honest: it is still this
-    application naming itself.
-
-    Returns None rather than inventing something when the name cannot be made
-    into a code (a single letter, an empty string). NOT installing a host
-    identity is the correct outcome there: the process genuinely has not said
-    who it is, `write_audit_event` says exactly that when something tries to
-    record an unattributed event, and the fix is to set SOURCE_APPLICATION.
-    Substituting `"app"` or `"system"` would turn a loud omission into a quiet
-    wrong answer in the one column meant to be trustworthy.
-    """
-    candidate = re.sub(r"[^a-z0-9_]+", "_", raw.strip().lower()).strip("_")
-    try:
-        return validate_source_application(candidate)
-    except InvalidSourceApplicationError:
+def _settings_group_codes(groups: Sequence[object] | None) -> list[str] | None:
+    """The group codes, or None. A repeated code is refused."""
+    if groups is None:
         return None
-
-
-def _install_attribution(spec: ProductAssemblySpec) -> None:
-    """Install the accepted-peer registry and, when resolvable, the host identity.
-
-    The host's own code is always in the accepted set. That is not a widening:
-    "this deployment accepts attribution from itself" is what a host identity
-    MEANS, and requiring an operator to also list it would make forgetting to
-    a silent way to break every locally originated audit write.
-    """
-    host = settings.source_application.strip() or _normalized_application_code(
-        spec.name
-    )
-    if host is not None and settings.source_application.strip():
-        # An explicitly configured code is never normalized. A typo there must
-        # fail at boot naming the variable, not be quietly reshaped into a
-        # different application's name.
-        validate_source_application(host)
-
-    accepted = set(settings.accepted_source_application_set)
-    if host is not None:
-        accepted.add(host)
-    install_source_applications(SourceApplicationRegistry(accepted))
-    if host is not None:
-        install_host_application(host)
+    codes = [str(getattr(group, "code", "")) for group in groups]
+    if len(set(codes)) != len(codes) or not all(codes):
+        raise ValueError("settings groups need unique, non-empty codes")
+    return codes
 
 
 def _install_profile_defaults(defaults: Mapping[str, object]) -> None:
@@ -571,6 +711,63 @@ def _install_profile_defaults(defaults: Mapping[str, object]) -> None:
     install_setting_defaults(defaults)
 
 
+def _bind_runtime(spec: ProductAssemblySpec) -> None:
+    from dotmac_kernel.session_runtime import bind_database_runtime
+
+    if spec.database_runtime is None and spec.require_database_runtime:
+        raise RuntimeError(
+            f"product assembly {spec.name!r} declares require_database_runtime=True "
+            "but supplies no database_runtime. Falling back to the reference "
+            "assembly's dotmac_kernel.db.runtime is refused for this deployment "
+            "— set ProductAssemblySpec.database_runtime."
+        )
+    if spec.database_runtime is not None:
+        bind_database_runtime(
+            spec.database_runtime, required=spec.require_database_runtime
+        )
+
+
+def _install_setting_words(
+    spec: ProductAssemblySpec, manifests: Sequence[AnyManifest]
+) -> None:
+    # Setting domains. Same installed-not-enabled rule: a stored setting row
+    # references a domain and outlives any deployment's enabled set.
+    install_setting_domains(SettingDomainRegistry.from_manifests(manifests))
+    # Setting value types: the kernel's built-ins plus any a module declares.
+    install_setting_value_types(SettingValueTypeRegistry.from_manifests(manifests))
+    # Scope kinds: the kernel's platform/tenant plus any level a module adds.
+    install_scope_kinds(ScopeKindRegistry.from_manifests(manifests))
+    # The deployment's declared defaults. Validated against the specs BEFORE
+    # installation: a default for a key nothing declares is how settings with
+    # no reader appear, and a default its own spec rejects would resolve to the
+    # module fallback anyway while looking configured on the settings screen.
+    _install_profile_defaults(spec.setting_defaults)
+
+
+def prepare_command(spec: ProductAssemblySpec | None) -> str:
+    """What a server command needs of the application it serves, before its first
+    session; returns the application's name in the history. The same words, rights,
+    setting defaults and database the web start installs, without building pages,
+    routes or anything that waits for a request.
+
+    ``spec`` None: the command was given no composition. `SOURCE_APPLICATION`
+    must then say the name, and only the kernel's own words are there.
+    `HostApplicationNotInstalledError`: nothing says it. Keys are not loaded."""
+    install_database_error_cleaning()
+    install_fresh_locked_reads()
+    name = declare_command_application("" if spec is None else spec.name)
+    if spec is None:
+        install_audit_actions(AuditActionRegistry.from_manifests(()))
+        return name
+    _bind_runtime(spec)
+    manifests = list(ModuleRegistry(spec.modules).startup_order())
+    install_permissions(catalogue_of_assembly(spec))
+    install_audit_actions(AuditActionRegistry.from_manifests(manifests))
+    install_outbox_event_types(OutboxEventTypeRegistry.from_manifests(manifests))
+    _install_setting_words(spec, manifests)
+    return name
+
+
 _RESERVED_SURFACE_ROOTS: Final[tuple[str, ...]] = (
     "/health",
     "/docs",
@@ -588,6 +785,15 @@ _RESERVED_API_ROOTS: Final[tuple[str, ...]] = (
     "/redoc",
     "/openapi.json",
     "/static",
+)
+
+
+#: Roots no variable segment may reach: a route answering one, or an address
+#: under it, is written under it. `/platform` joins them when that plane is on.
+_WRITTEN_ROOTS: Final[tuple[str, ...]] = (
+    "/modules",
+    "/admin",
+    *_RESERVED_SURFACE_ROOTS,
 )
 
 
@@ -648,6 +854,103 @@ def _module_api_keys(manifests: Sequence[object]) -> dict[tuple[str, str], str]:
     return keys
 
 
+def _check_list_scopes(
+    manifests: Sequence[object],
+    catalogue: PermissionCatalogue,
+    enabled: Sequence[object] | None = None,
+) -> None:
+    """A key carries only declared, non-sensitive rights: a published list whose
+    read scope is none of those could never be read.
+
+    Every installed module is checked. Installs the rights a key for a connection
+    may carry, from the enabled ones only (what is really served): those of the
+    published lists, and what another machine route declares of itself."""
+    served = {m.code for m in (manifests if enabled is None else enabled)}  # type: ignore[attr-defined]
+    rights: dict[str, KeyRight] = {}
+    for manifest in manifests:
+        for router in getattr(manifest, "api_routers", ()):
+            for route in iter_effective_routes(router.routes):
+                endpoint = getattr(route.original, "endpoint", None)
+                for scope in getattr(endpoint, "__dotmac_list_scopes__", ()):
+                    spec = catalogue.spec(scope)
+                    if spec is None or spec.sensitive:
+                        raise ValueError(
+                            f"module {manifest.code!r}: the published list "  # type: ignore[attr-defined]
+                            f"{route.path} is read with {scope!r}, which no key "
+                            "can carry: declare it as a right that is not sensitive"
+                        )
+                    if manifest.code not in served:  # type: ignore[attr-defined]
+                        continue
+                    name, apart = getattr(endpoint, "__dotmac_list__", ("", False))
+                    held = rights.get(scope, KeyRight())
+                    rights[scope] = KeyRight(
+                        apart=held.apart or apart,
+                        lists=(*held.lists, name) if name else held.lists,
+                    )
+                # asked now, when every module has said what may be found
+                declared = getattr(endpoint, "__dotmac_key_scopes__", None)
+                if manifest.code not in served:  # type: ignore[attr-defined]
+                    continue
+                for scope in declared() if declared else ():
+                    spec = catalogue.spec(scope)
+                    if spec is not None and not spec.sensitive:
+                        rights.setdefault(scope, KeyRight())
+    install_key_rights(rights)
+
+
+def _platform_page_problem(
+    route: Any,
+    *,
+    listed: bool,
+    kernel_segments: Set[str | None],
+    others: Set[str],
+) -> str | None:
+    """Why a module's page may not be served under ``/platform``, if it may not."""
+    if not listed:
+        return (
+            "is under a reserved root: /platform, which only pages of modules "
+            "listed in platform_web_modules may use"
+        )
+    # An own route class may answer without running the declared dependencies.
+    if type(route.original) is not APIRoute:
+        return "is under /platform with its own route class; only APIRoute may be"
+    calls = set(_dependant_calls(route.dependant))
+    if require_platform_web_auth not in calls:
+        return "is under /platform without the operator sign-in"
+    if set(route.methods or ()) - READ_METHODS and require_csrf not in calls:
+        return "changes something under /platform without the form-token check"
+    segment = _platform_first_segment(route.path)
+    if segment is None or "{" in segment or segment in kernel_segments:
+        return (
+            "is under /platform but does not start with a static segment the "
+            "kernel's platform routes leave free"
+        )
+    if others:
+        return (
+            "shares its first segment under /platform with module "
+            f"{', '.join(sorted(others))}"
+        )
+    return None
+
+
+def _module_page_owners(registry: WebSurfaceRegistry) -> dict[str, str]:
+    """``runtime route name -> module code`` for every page a module declares
+    (the kernel's built-in surfaces are not a module's)."""
+    return {
+        qualified_route_name(
+            surface.contribution.facet,
+            surface.owner,
+            surface.contribution.code,
+            route.name,
+        ): surface.owner
+        for surface in registry.surfaces
+        if not surface.built_in
+        for router in surface.contribution.routers
+        for route in router.routes
+        if isinstance(route, APIRoute)
+    }
+
+
 def _validate_route_collisions(
     app: FastAPI,
     *,
@@ -656,6 +959,8 @@ def _validate_route_collisions(
     built_in_prefixes: Sequence[str],
     module_api_keys: Mapping[tuple[str, str], str],
     platform_api_modules: Set[str] = frozenset(),
+    platform_web_modules: Set[str] = frozenset(),
+    module_page_owners: Mapping[str, str] = MappingProxyType({}),
 ) -> None:
     """Refuse silent shadowing across the whole composed app.
 
@@ -671,7 +976,14 @@ def _validate_route_collisions(
     module in ``platform_api_modules``, every such route carries
     ``require_platform_admin`` (matched by identity) and starts with a static
     first segment the kernel's own platform routes do not use. Under a ``/``
-    facet the facet prefix no longer shields module routes. Contract-1 and
+    facet the facet prefix no longer shields module routes. A module's page
+    enters ``/platform`` only when the module is in ``platform_web_modules``, the
+    route depends on ``require_platform_web_auth``, an unsafe method also depends
+    on ``require_csrf`` (both matched by identity), it is a plain ``APIRoute``,
+    and its static first segment is used neither by the kernel nor by another
+    module. No route written elsewhere may be able to answer a reserved root or
+    an address under it (``_WRITTEN_ROOTS``, and ``/platform`` with the plane
+    on), and no websocket sits under ``/platform``. Contract-1 and
     kernel built-in surfaces are exempt from (2) by their registered flags
     (``exempt_prefixes``), not by anything in a route name.
     """
@@ -690,12 +1002,39 @@ def _validate_route_collisions(
         for route in iter_effective_routes(app.routes)
         if isinstance(route.original, APIRoute)
     ]
+    written = _WRITTEN_ROOTS + (("/platform",) if platform_enabled else ())
+    for any_route in iter_effective_routes(app.routes):
+        path = getattr(any_route, "path", "")
+        if platform_enabled and _under(path, "/platform"):
+            if isinstance(any_route.original, APIWebSocketRoute | WebSocketRoute):
+                problems.append(
+                    f"websocket {path} is under /platform, where there is none"
+                )
+        for root in written:
+            if not _under(path, root) and may_answer_under(
+                any_route, root, itself=True
+            ):
+                problems.append(
+                    f"route {path!r} is not written under {root} but can answer "
+                    f"an address under it or {root} itself"
+                )
+    # Which modules use each first segment under /platform (pages and APIs).
+    segment_modules: dict[str | None, set[str]] = {}
     for route in api_routes:
-        if not any(
-            (method, route.path) in module_api_keys for method in route.methods or ()
-        ):
-            if _under(route.path, "/platform"):
-                kernel_segments.add(_platform_first_segment(route.path))
+        if not _under(route.path, "/platform"):
+            continue
+        users = {
+            module_api_keys[(method, route.path)]
+            for method in (route.methods or ())
+            if (method, route.path) in module_api_keys
+        }
+        if not users and route.name in module_page_owners:
+            users = {module_page_owners[route.name]}
+        segment = _platform_first_segment(route.path)
+        if users:
+            segment_modules.setdefault(segment, set()).update(users)
+        else:
+            kernel_segments.add(segment)
     for route in api_routes:
         shape = _route_shape(route.path)
         for method in sorted(route.methods or set()):
@@ -733,6 +1072,12 @@ def _validate_route_collisions(
                         "/platform, which only modules listed in "
                         "platform_api_modules may use"
                     )
+                elif type(route.original) is not APIRoute:
+                    # It may answer without running the declared dependencies.
+                    problems.append(
+                        f"module API route {route.path} ({route.name!r}) is under "
+                        "/platform with its own route class; only APIRoute may be"
+                    )
                 elif require_platform_admin not in set(
                     _dependant_calls(route.dependant)
                 ):
@@ -746,6 +1091,23 @@ def _validate_route_collisions(
                         "/platform but does not start with a static segment the "
                         "kernel's platform routes leave free"
                     )
+        elif (
+            platform_enabled
+            and route.name in module_page_owners
+            and _under(route.path, "/platform")
+        ):
+            owner = module_page_owners[route.name]
+            users = segment_modules.get(_platform_first_segment(route.path), set())
+            problem = _platform_page_problem(
+                route,
+                listed=owner in platform_web_modules,
+                kernel_segments=kernel_segments,
+                others=users - {owner},
+            )
+            if problem:
+                problems.append(
+                    f"surface route {route.path} ({route.name!r}) {problem}"
+                )
         elif route.name.startswith("web:"):
             # Legacy (contract-1) surfaces predate the reserved-root rule, but
             # not for `/platform`: only the kernel's built-in surface is exempt
@@ -767,6 +1129,120 @@ def _validate_route_collisions(
         )
 
 
+def _validate_person_source(
+    spec: ProductAssemblySpec, registry: WebSurfaceRegistry
+) -> None:
+    """With an app's sign-in bound, a tenant facet may not authenticate any
+    other way: the only provider is the kernel dependency that asks the source,
+    and the source must read the cookie the profile names."""
+    if spec.person_source is None:
+        return
+    for facet in registry.facets:
+        if facet.authentication_profile is None:
+            continue
+        profile = registry.authentication_profile(facet.authentication_profile)
+        if (
+            profile.security_plane is BrowserSecurityPlane.TENANT
+            and profile.provider is not None
+            and profile.provider.dependency is not require_web_party
+        ):
+            raise ValueError(
+                f"facet {facet.code!r}: with person_source bound, tenant profile "
+                f"{profile.code!r} must use TENANT_COOKIE_AUTHENTICATION (which "
+                "asks the source); a second way to sign in is refused"
+            )
+        if (
+            profile.security_plane is BrowserSecurityPlane.TENANT
+            and profile.session is not None
+            and profile.session.cookie_name not in spec.person_source.cookie_names
+        ):
+            raise ValueError(
+                f"facet {facet.code!r}: profile {profile.code!r} names cookie "
+                f"{profile.session.cookie_name!r}, which person_source.cookie_names "
+                "does not declare; form tokens would be bound to nothing"
+            )
+
+
+def _validate_attached_facets(
+    registry: WebSurfaceRegistry, *, operator_console: bool
+) -> None:
+    """An attached part adds no sign-in of its own."""
+    for facet in registry.facets:
+        if facet.login_route is not None or facet.entry_routes:
+            raise ValueError(
+                f"facet {facet.code!r} declares a login or entry route; an "
+                "attached part signs people in through the app's person_source"
+            )
+        if facet.authentication_profile is None or operator_console:
+            continue
+        profile = registry.authentication_profile(facet.authentication_profile)
+        if profile.security_plane is not BrowserSecurityPlane.TENANT:
+            raise ValueError(
+                f"facet {facet.code!r} uses the operator sign-in; pass "
+                "attach_modules(operator_console=True) to compose it on purpose"
+            )
+
+
+def _unprotected_changing_routes(app: FastAPI, *, platform_enabled: bool) -> list[str]:
+    """Changing routes a browser could be made to call: no form-token check and
+    no header-only guard."""
+    found: list[str] = []
+    for route in _effective_route_contexts(app):
+        dependant = getattr(route, "dependant", None)
+        if dependant is None:
+            continue
+        methods = sorted(set(getattr(route, "methods", None) or ()) - READ_METHODS)
+        path = getattr(route, "path", "?")
+        if not methods or (platform_enabled and _under(path, "/platform")):
+            continue
+        if not any(
+            getattr(call, CSRF_PROTECTED_ATTR, False)
+            or getattr(call, HEADER_AUTHENTICATED_ATTR, False)
+            or call is require_platform_admin
+            for call in _dependant_calls(dependant)
+        ):
+            found.append(f"{'/'.join(methods)} {path}")
+    return sorted(found)
+
+
+@dataclass(frozen=True)
+class _Attachment:
+    """`attach_modules`' differences from a whole application."""
+
+    prefix: str
+    csrf_cookie_name: str
+    operator_console: bool
+
+
+def _bound_cookie_names(
+    spec: ProductAssemblySpec, registry: WebSurfaceRegistry
+) -> tuple[str, ...]:
+    """Every cookie a form token is bound to: the profiles', and every one the
+    app's source reads a sign-in from."""
+    names = tuple(registry.session_cookie_names)
+    if spec.person_source is None:
+        return names
+    return tuple(sorted({*names, *spec.person_source.cookie_names}))
+
+
+def _check_way_in(catalogue: PermissionCatalogue) -> None:
+    """A right that stays under a suspension is never one a record is changed
+    with: refused at the start, naming both."""
+    stays = {c for c in catalogue.codes() if catalogue.require(c).way_in}
+    for mapper in Base.registry.mappers:
+        kind = getattr(mapper.class_, "__kind__", None)
+        if kind is None:
+            continue
+        changing = {kind.change} | {
+            a.right for a in (*kind.lifecycle.actions, *kind.record_actions)
+        }
+        if wrong := sorted(stays & changing):
+            raise StartRefused(
+                f"{', '.join(wrong)} says way_in and changes a {kind.name}: a "
+                "right that changes a record may not stay under a suspension"
+            )
+
+
 def create_app(spec: ProductAssemblySpec) -> FastAPI:
     """Compose a FastAPI application for `spec`. Behavior is identical to the
     pre-Task-3 `app/main.py` when given the reference spec; the spec's
@@ -780,6 +1256,24 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
 
     Raises `dotmac_kernel.modules.ModuleRegistryError` (a `ValueError`) if the
     module set is incoherent."""
+    app = _compose(spec, None, ModuleRegistry(spec.modules))[0]
+    # Last, so the request metrics wrap everything else.
+    setup_monitoring(app, default_service_name=spec.name)
+    return app
+
+
+def _compose(
+    spec: ProductAssemblySpec,
+    attached: _Attachment | None,
+    registry: ModuleRegistry,
+) -> tuple[FastAPI, list[tuple[str, StaticFiles, str]]]:
+    """The one composition, for a whole app and for `attach_modules`.
+
+    Returns the application and, when attached, the static mounts the HOST
+    application must serve (path, files, name)."""
+    host_mounts: list[tuple[str, StaticFiles, str]] = []
+    hold_installation_secrets()
+    asset_prefix = "" if attached is None else attached.prefix
     # FIRST, before anything else can read it: seal this process's database
     # runtime binding (kernel-runtime-composition-seam). A spec declaring
     # `database_runtime` makes every kernel-owned path — the startup checks
@@ -804,35 +1298,88 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
     # already sealed. There is no per-`create_app`-call reset: a second,
     # genuinely different application in this process is a configuration
     # conflict this seam surfaces, not a switch it performs quietly.
-    from dotmac_kernel.session_runtime import bind_database_runtime
+    _bind_runtime(spec)
 
-    if spec.database_runtime is None and spec.require_database_runtime:
-        raise RuntimeError(
-            f"product assembly {spec.name!r} declares require_database_runtime=True "
-            "but supplies no database_runtime. Falling back to the reference "
-            "assembly's dotmac_kernel.db.runtime is refused for this deployment "
-            "— set ProductAssemblySpec.database_runtime."
-        )
-    if spec.database_runtime is not None:
-        bind_database_runtime(
-            spec.database_runtime, required=spec.require_database_runtime
-        )
+    # Every environment: a FastAPI version on which a request session cannot
+    # commit before the answer is refused before anything is built.
+    check_fastapi_supported()
 
-    setup_logging()
+    if attached is None:
+        setup_logging()
+    else:
+        setup_attached_logging(spec.name)
+
+    production = resolve_production(spec.environment, attached=attached is not None)
+    keep_production(
+        production,
+        mail_reaches_nobody=resolve_own_mail(
+            spec.own_mail_reaches_nobody,
+            attached=attached is not None,
+            production=production,
+        ),
+    )
+    if spec.unguarded_routes and spec.person_source is None:
+        raise ValueError("unguarded_routes applies only with a person_source")
 
     disabled = set(spec.disabled_modules)
     web_enabled = spec.web_enabled
 
     # VALIDATE BEFORE ANYTHING IS MOUNTED (module control-plane directive step
-    # 2). Construction of the registry IS the validation — unique codes,
+    # 2). Construction of the registry (by the caller) IS the validation — unique codes,
     # supported contract versions, installed dependencies, no cycles — and
     # `enabled_order` additionally proves every enabled module's dependencies
     # are themselves enabled in THIS deployment. Any of those failing raises a
     # `ModuleRegistryError` here, before a single route exists, rather than
     # surfacing as a mystery 500 later.
-    registry = ModuleRegistry(spec.modules)
     manifests = list(registry.startup_order())
     enabled_manifests = list(registry.enabled_order(disabled))
+    # Attribution: which applications this deployment accepts, and which one it
+    # IS. From CONFIGURATION rather than from manifests, because a peer
+    # application is a fact about the deployment's topology and not something any
+    # composed module owns (`dotmac_kernel.source_applications`). Before the
+    # modules' points, as in the job runner: what Integration's modules ask of
+    # outside is installed under this application's name.
+    declare_application(spec.name)
+    install_contributions(registry.contributions, disabled)
+    books = next((m.code for m in enabled_manifests if m.keeps_books), None)
+    if said := settle_ledger(books, wired_commands()):
+        logger.warning(said)
+    check_narrowed_links()
+    check_copies()
+    check_asked(has_own)
+    check_ports(m.code for m in enabled_manifests)
+    check_numbers(enabled_manifests)
+    check_even_off()
+    install_net()
+    if unsaid := unanswered_switches():
+        logger.info("a switch with a check, no always_off: %s", ", ".join(unsaid))
+    if beside := check_statuses():
+        logger.info("status without a plain press: %s", "; ".join(beside))
+    set_money_rows(
+        {
+            table.table.rpartition(".")[2]
+            for manifest in manifests
+            for table in manifest.money_tables
+        }
+    )
+    check_given()
+    check_bulk(
+        {
+            table.table.rpartition(".")[2]
+            for manifest in manifests
+            for table in manifest.money_tables
+            if table.kind in ("money", "quantity")
+        }
+    )
+    for name, grounds in sorted(grounded_commands().items()):
+        logger.info("command runs on a ground too: %s (%s)", name, ", ".join(grounds))
+    for said in unaudited_previews():
+        logger.warning("no preview, a reached table has no audit: %s", said)
+    unnamed, unread = unnamed_rights()
+    for said in unnamed:
+        logger.warning("a right asked and never looked up, so always no: %s", said)
+    if unread:
+        logger.info("rights a start check can't read: %s", "; ".join(unread))
     # Facility use is not a surface: refuse an unbound `runtime_requires` on the
     # ENABLED set BEFORE surface selection strips anything.
     _refuse_unbound_runtime_requires(enabled_manifests, spec.prerequisite_bindings)
@@ -845,13 +1392,35 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
             "ProductAssemblySpec.platform_api_modules names modules that are not "
             f"installed: {', '.join(unknown_platform_api)}"
         )
+    uncomposed_platform_web = sorted(
+        set(spec.platform_web_modules)
+        - {manifest.code for manifest in enabled_manifests}
+    )
+    if uncomposed_platform_web:
+        raise ValueError(
+            "ProductAssemblySpec.platform_web_modules names modules that are not "
+            f"composed: {', '.join(uncomposed_platform_web)}"
+        )
+    if spec.platform_web_modules and not spec.platform_surface_enabled:
+        raise ValueError(
+            "ProductAssemblySpec.platform_web_modules needs "
+            "platform_surface_enabled: there is no operator plane to enter"
+        )
     # Assembly surface selection (fail-closed). Validated against every
     # INSTALLED manifest so an entry naming an absent module/surface refuses
     # the boot; applied to the enabled set so an unselected API router set or
     # web surface is never mounted. None = pre-selection compatibility mode,
     # allowed in development only.
+    lists_left_out: frozenset[str] = frozenset()
+    records_left_out: frozenset[str] = frozenset()
     if spec.surface_selection is not None:
         spec.surface_selection.validate_against(manifests)
+        lists_left_out = spec.surface_selection.unselected_slots(
+            enabled_manifests, LIST_SLOT_ATTR
+        )
+        records_left_out = spec.surface_selection.unselected_slots(
+            enabled_manifests, RECORD_SLOT_ATTR
+        )
         not_selected = spec.surface_selection.unselected(enabled_manifests)
         if not_selected:
             logger.info(
@@ -859,7 +1428,7 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
             )
         enabled_manifests = spec.surface_selection.apply(enabled_manifests)
     else:
-        _note_absent_surface_selection(spec.name, production=settings.is_production)
+        _note_absent_surface_selection(spec.name, production=production)
     logger.info(
         "Module startup order (%d of %d enabled): %s",
         len(enabled_manifests),
@@ -872,8 +1441,32 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
     # not turn a real permission code or audit action into an undeclared one for
     # whatever is still running. Installed BEFORE anything is mounted, because
     # both are read at request/write time by code the mount produces.
-    permission_catalogue = PermissionCatalogue.from_manifests(manifests)
+    # A record kind whose link names nothing would fail at the first save.
+    check_kinds(manifests)
+    check_never_out(enabled_manifests)
+    check_lets_see(manifests)
+    check_link_purposes(enabled_manifests)
+    # the page of what people outside can do, made from the declarations
+    manifests = with_switch_page(manifests, enabled_manifests)
+    if quiet := party_held.silent():
+        logger.warning(
+            "%d columns name a person or company and say nothing, so each holds "
+            "a merge and a retirement: %s",
+            len(quiet),
+            ", ".join(quiet),
+        )
+    # A kind on an existing public table may belong to a module: a right that
+    # module declares (with its default roles) is its own, not the kernel's.
+    of_modules = {p.code for m in manifests for p in getattr(m, "permissions", ())}
+    kernel_rights = tuple(p for p in kind_permissions() if p.code not in of_modules)
+    permission_catalogue = PermissionCatalogue.from_manifests(
+        manifests, kernel=kernel_rights
+    )
     install_permissions(permission_catalogue)
+    _check_list_scopes(manifests, permission_catalogue, enabled_manifests)
+    _check_way_in(permission_catalogue)
+    # A money check nobody could be shown would be a finding nobody sees.
+    refuse_unknown({m.code for m in manifests}, permission_catalogue.is_declared)
     # Storage-neutral and READ-ONLY. Product migrations may diff this plan
     # against their own persistence schema; application startup never writes,
     # creates a role, reactivates a permission, or changes authorization.
@@ -881,16 +1474,11 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         manifests,
         spec.role_grant_profiles,
         spec.role_definitions,
+        kernel=kernel_rights,
     )
     install_audit_actions(AuditActionRegistry.from_manifests(manifests))
-    # Attribution: which applications this deployment accepts, and which one it
-    # IS. Installed with the other declaration catalogues and for the same
-    # reason — both are read at request/write time by code the mount produces —
-    # but sourced from CONFIGURATION rather than from manifests, because a peer
-    # application is a fact about the deployment's topology and not something
-    # any composed module owns. See `dotmac_kernel.source_applications`.
-    _install_attribution(spec)
     install_outbox_event_types(OutboxEventTypeRegistry.from_manifests(manifests))
+    given_up.install_listeners(manifests, spec)
     # Capabilities join them (step 4). Same installed-not-enabled rule, and the
     # same reason it matters more here: a tenant's entitlement GRANT references a
     # capability code and outlives any deployment's enabled set, so a disabled
@@ -918,7 +1506,20 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         )
         if effective_ui_contract_version is None:
             effective_ui_contract_version = 1
+    # A portal whose sign-in module is switched off is not mounted, and no
+    # module's pages for it either; nor one whose shell is a template of a
+    # module that is off (its sign-in pages would have nothing to be drawn in).
+    off = {m.name for m in manifests} - {m.name for m in enabled_manifests}
+    shells = _shells_off(manifests, off)
+    closed = frozenset(
+        facet.code
+        for facet in effective_facets
+        if (facet.login_route is not None and facet.login_route.module in off)
+        or facet.shell.qualified_name.partition("/")[0] in shells
+    )
+    effective_facets = tuple(f for f in effective_facets if f.code not in closed)
     surface_registry = WebSurfaceRegistry(
+        closed_facets=closed,
         manifests=enabled_manifests if web_enabled else (),
         facets=effective_facets,
         authentication_profiles=effective_profiles,
@@ -930,6 +1531,17 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         ),
     )
     _validate_browser_document_runtime(bool(surface_registry.browser_document_policies))
+    _validate_person_source(spec, surface_registry)
+    if attached is not None:
+        _validate_attached_facets(
+            surface_registry, operator_console=attached.operator_console
+        )
+        if not settings.security_headers_enabled:
+            # The app's own headers step aside for these pages.
+            raise StartRefused(
+                "Starter's pages inside an app need their browser protection: "
+                "SECURITY_HEADERS_ENABLED is off"
+            )
     if (
         surface_registry.browser_document_policies
         and not settings.security_headers_enabled
@@ -940,22 +1552,88 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         )
     for facet in surface_registry.facets:
         if facet.admission_permission is not None:
-            permission_catalogue.require(facet.admission_permission)
+            entry = permission_catalogue.require(facet.admission_permission)
+            # outsiders hold their portal right otherwise; a suspension is staff's
+            if entry.audience == "staff" and not entry.way_in:
+                logger.warning(
+                    "%s asks %s to come in and that right does not say way_in: "
+                    "a suspended person is shut out of these pages entirely",
+                    facet.code,
+                    entry.code,
+                )
     # Feature flags (step 5). Same installed-not-enabled rule: an override row
     # references a flag code and outlives any deployment's enabled set.
-    install_flags(FlagCatalogue.from_manifests(manifests))
-    # Setting domains. Same installed-not-enabled rule: a stored setting row
-    # references a domain and outlives any deployment's enabled set.
-    install_setting_domains(SettingDomainRegistry.from_manifests(manifests))
-    # Setting value types: the kernel's built-ins plus any a module declares.
-    install_setting_value_types(SettingValueTypeRegistry.from_manifests(manifests))
-    # Scope kinds: the kernel's platform/tenant plus any level a module adds.
-    install_scope_kinds(ScopeKindRegistry.from_manifests(manifests))
-    # The deployment's declared defaults. Validated against the specs BEFORE
-    # installation: a default for a key nothing declares is how settings with
-    # no reader appear, and a default its own spec rejects would resolve to the
-    # module fallback anyway while looking configured on the settings screen.
-    _install_profile_defaults(spec.setting_defaults)
+    flag_catalogue = FlagCatalogue.from_manifests(manifests)
+    install_flags(flag_catalogue)
+    _install_setting_words(spec, manifests)
+    # Words, value lists and columns (kernel domain `wording`), the settings
+    # pages and the brand source. All three are refused at start when
+    # incoherent; none is read by anything that did not opt in.
+    figure_levels = tuple(spec.figure_levels or DEFAULT_FIGURE_LEVELS)
+    placeable = gathered(manifests)
+    wording_registry = WordingRegistry.from_manifests(
+        manifests,
+        extra_columns={
+            code: tuple(
+                ColumnSpec(key, part.label, default=False)
+                for key, part in parts.items()
+            )
+            for code, parts in placeable.items()
+        },
+        assembly_words=[
+            *(g.title for g in (spec.settings_groups or ()) if hasattr(g, "title")),
+            *(lv.label for lv in figure_levels),
+            *FIELD_ERROR_WORDS.values(),
+            *ACTION_WORDS.values(),
+            *(rel.label for rel in spec.relations),
+            *(
+                region.label
+                for facet in spec.web_facets
+                for region in facet.navigation_regions
+                if region.label is not None
+            ),
+        ],
+    )
+    register_wording_specs(wording_registry)
+    settings_group_codes = _settings_group_codes(spec.settings_groups)
+    settings_groups = merge_settings_groups(manifests, spec.settings_groups or ())
+    settings_page_registry = validate_settings_pages(
+        manifests,
+        groups=settings_group_codes,
+        permissions=permission_catalogue,
+        flags=flag_catalogue,
+        secret_settings={(str(s.domain), s.key) for s in all_specs() if s.is_secret},
+        registered_settings={(str(s.domain), s.key) for s in all_specs()}
+        - settings_of_uncomposed(manifests),
+        owned_settings={
+            (str(s.domain), s.key) for s in all_specs() if s.owned_by is not None
+        },
+        owned_settings_incomplete={
+            f"{s.domain}/{s.key}"
+            for s in all_specs()
+            if bool(s.owned_by) != bool(s.change_in)
+        },
+        wording=wording_registry,
+    )
+    list_registry = validate_lists(
+        manifests,
+        permissions=permission_catalogue,
+        catalogues=wording_registry.catalogue_map(),
+        levels=figure_levels,
+        enabled={m.name for m in enabled_manifests},
+    )
+    record_registry = validate_records(
+        manifests,
+        lists=list_registry,
+        permissions=permission_catalogue,
+        catalogues=wording_registry.catalogue_map(),
+        app_relations=spec.relations,
+        enabled={m.name for m in enabled_manifests},
+    )
+    brand_source = None
+    if spec.branding is not None:
+        brand_source = validate_brand_source(spec.branding)
+        log_ignored_legacy_sources()
 
     # Contract-v2 surface state is request-scoped. Reset the contract-v1 Jinja
     # fallback so a second app in the same process cannot inherit another
@@ -984,7 +1662,17 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
     # Built HERE, while the application is constructed, so a production process
     # configured for an unusable anonymous-route store never starts rather than
     # discovering it on the first login attempt.
-    anonymous_rate_limit = build_anonymous_rate_limit(settings)
+    # An attached app has no anonymous sign-in route of the kernel's: the host
+    # limits its own.
+    anonymous_rate_limit = (
+        build_anonymous_rate_limit(
+            settings.model_copy(
+                update={"environment": "production" if production else "test"}
+            )
+        )
+        if attached is None
+        else None
+    )
     if anonymous_rate_limit is not None and spec.request_evidence is None:
         message = (
             "anonymous rate limit is keyed on the transport peer: this assembly "
@@ -992,19 +1680,31 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
             "anonymous caller shares the proxy's bucket. Declare a "
             "RequestEvidenceConfigurationV1 with the trusted proxies."
         )
-        if settings.is_production:
+        if production:
             raise AnonymousRateLimitConfigurationError(message)
         logger.warning(message)
 
     @asynccontextmanager
     async def lifespan(app_: FastAPI):
-        for err in validate_settings(settings):
-            if settings.is_production:
-                raise RuntimeError(f"Configuration error: {err}")
+        # Proves the commit-before-answer order on the INSTALLED FastAPI with a
+        # tiny in-memory app, so a FastAPI change cannot silently undo it.
+        await run_save_timing_probe()
+        app_.state.judge_open_pages()  # routes added after composing
+        stated = settings.model_copy(
+            update={"environment": "production" if production else "test"}
+        )
+        validate = (
+            validate_attached_settings
+            if attached is not None and not attached.operator_console
+            else validate_settings
+        )
+        for err in validate(stated):
+            if production:
+                raise StartRefused(f"Configuration error: {err}")
             logger.warning("Config: %s", err)
-        for err in _product_startup_errors(spec):
-            if settings.is_production:
-                raise RuntimeError(f"Product configuration error: {err}")
+        for err in _product_startup_errors(spec, production=production):
+            if production:
+                raise StartRefused(f"Product configuration error: {err}")
             logger.warning("Product config: %s", err)
         if anonymous_rate_limit is not None:
             # Against the FINISHED route table: a rule that matches no route
@@ -1012,21 +1712,23 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
             for err in anonymous_rate_limit_route_errors(
                 anonymous_rate_limit[0], app_.routes
             ):
-                if settings.is_production:
+                if production:
                     raise AnonymousRateLimitConfigurationError(err)
                 logger.warning("Anonymous rate limit: %s", err)
+        # Before any hook or seed, which may write a secret.
+        await asyncio.to_thread(_check_app_keys)
         await _run_product_startup_hooks(spec.startup_hooks)
         if settings.seed_on_startup:
             await _run_enabled_seeds(enabled_manifests, disabled)
         for err in await asyncio.to_thread(_required_setting_errors):
-            if settings.is_production:
-                raise RuntimeError(f"Configuration error: {err}")
+            if production:
+                raise StartRefused(f"Configuration error: {err}")
             logger.warning("Config: %s", err)
         # After the seeds, so a deployment that seeds its first tenant on boot
         # is counted once that has happened rather than before it.
         for err in await asyncio.to_thread(_tenancy_errors):
-            if settings.is_production:
-                raise RuntimeError(f"Tenancy error: {err}")
+            if production:
+                raise StartRefused(f"Tenancy error: {err}")
             logger.warning("Tenancy: %s", err)
         yield
 
@@ -1050,6 +1752,41 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
             "ENVIRONMENT (which fails closed to production)"
         )
     documentation_policy = spec.api_documentation
+    # An attached part serves no operator-token document unless the app composes
+    # the operators' console: that token must open nothing there.
+    if (
+        attached is not None
+        and not attached.operator_console
+        and documentation_policy.document is DocumentationExposure.PLATFORM_BEARER
+    ):
+        documentation_policy = replace(
+            documentation_policy, document=DocumentationExposure.DISABLED
+        )
+
+    # Public read-only routes: declared by modules, opted in by the assembly path
+    # by path, refused at start on any fault (`dotmac_kernel.public_routes`).
+    public_plan = plan_public_routes(
+        enabled_manifests,
+        spec.public_route_paths,
+        switched_off=[m for m in manifests if m not in enabled_manifests],
+        production=production,
+        trusted_proxies_declared=(
+            spec.request_evidence is not None
+            and bool(spec.request_evidence.trusted_proxies.networks)
+        ),
+        reserved_roots=(
+            *RESERVED_PUBLIC_ROOTS,
+            *(
+                facet.url_prefix
+                for facet in surface_registry.facets
+                if getattr(facet, "url_prefix", "")
+            ),
+        ),
+    )
+    public_limiter = new_limiter(
+        window_seconds=settings.public_route_window_seconds,
+        max_keys=settings.public_route_max_keys,
+    )
 
     app = FastAPI(
         title=spec.name,
@@ -1069,24 +1806,102 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
     # step. A product composes `inventory_payload()` into whichever surface its
     # deployment profile permits.
     app.state.module_registry = registry
+    install_jobs(registry.jobs(disabled, module_planes=spec.module_planes))
+    app.state.assembly_spec = spec
     app.state.module_inventory = registry.inventory(disabled)
     app.state.permission_plan = permission_plan
+    if spec.migration_config is not None:
+        app.state.schema_check = SchemaCheck(
+            spec.migration_config, spec.prerequisite_bindings, spec.module_planes
+        )
+    # The per-account sign-in limit shares the strict limiter's store (shared in
+    # production), so the e-mail is only ever kept as an HMAC. No limit without it.
+    app.state.account_attempts = (
+        AccountAttemptLimit(
+            store=anonymous_rate_limit[1],
+            requests=settings.anonymous_rate_limit_account_requests,
+            window_seconds=settings.anonymous_rate_limit_account_window_seconds,
+            wide_requests=settings.anonymous_rate_limit_account_wide_requests,
+            wide_window_seconds=settings.anonymous_rate_limit_account_wide_window_seconds,
+            browser_requests=settings.anonymous_rate_limit_browser_requests,
+            browser_window_seconds=settings.anonymous_rate_limit_browser_window_seconds,
+        )
+        if anonymous_rate_limit is not None
+        else None
+    )
+    # Request-scoped by construction: read through `request.app.state`, never a
+    # process global, so two composed apps in one process keep their own.
+    app.state.gathered_parts = placeable
+    app.state.status_vocabulary_registry = StatusVocabularyRegistry.from_manifests(
+        manifests
+    )
+    app.state.wording_registry = wording_registry
+    app.state.settings_page_registry = settings_page_registry
+    app.state.settings_groups = settings_groups
+    providers = [m for m in manifests if getattr(m, "settings_workspace", None)]
+    if len(providers) > 1:
+        raise RuntimeError(
+            "only one module may provide the settings workspace: "
+            + ", ".join(m.name for m in providers)
+        )
+    app.state.settings_workspace = (
+        providers[0].settings_workspace if providers else None
+    )
+    app.state.brand_source = brand_source
+    app.state.person_source = spec.person_source
+    install_person_source(spec.person_source)
+    app.state.portal_source = (
+        PortalSource()
+        if spec.person_source is None
+        and any(
+            surface.contribution.code == PORTAL_SIGNIN_SURFACE
+            for surface in surface_registry.surfaces
+        )
+        else None
+    )
+    sign_in = surface_registry.login_paths()
+    set_sign_in_pages(
+        sign_in
+        | {
+            surface.contribution.audience: sign_in[surface.contribution.facet]
+            for surface in surface_registry.surfaces
+            if surface.contribution.code == PORTAL_SIGNIN_SURFACE
+            and surface.contribution.facet in sign_in
+        }
+    )
+    app.state.api_audiences = frozenset(spec.api_audiences)
+    app.state.facet_audiences = {
+        facet.code: frozenset(facet.accepted_audiences)
+        for facet in surface_registry.facets
+    }
+    app.state.asset_prefix = asset_prefix
+    app.state.list_registry = list_registry
 
     # FastAPI/Starlette runs the LAST added middleware first — order preserved
     # from the reference app (innermost CSRF → outermost SecurityHeaders).
+    # Added first, so it runs innermost; the table is filled once the routes
+    # are checked.
+    open_table: Table = []
+    app.add_middleware(OpenPagesMiddleware, table=open_table)
+
     app.add_middleware(
         CSRFMiddleware,
         enabled=settings.csrf_enabled,
         secret=settings.csrf_secret,
-        production=settings.is_production,
+        production=production,
         max_age_seconds=settings.csrf_token_ttl_seconds,
-        session_cookie_names=surface_registry.session_cookie_names,
+        session_cookie_names=_bound_cookie_names(spec, surface_registry),
+        **({} if attached is None else {"cookie_name": attached.csrf_cookie_name}),
     )
     app.add_middleware(
         RateLimitMiddleware,
+        exempt_paths=public_plan.paths,
         enabled=settings.rate_limit_enabled,
         requests=settings.rate_limit_requests,
         window_seconds=settings.rate_limit_window_seconds,
+        person_requests=settings.rate_limit_person_requests,
+        static_requests=settings.rate_limit_static_requests,
+        session_cookie_names=surface_registry.session_cookie_names,
         max_keys=settings.rate_limit_max_keys,
         anonymous_policy=(
             anonymous_rate_limit[0] if anonymous_rate_limit is not None else None
@@ -1094,13 +1909,30 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         anonymous_store=(
             anonymous_rate_limit[1] if anonymous_rate_limit is not None else None
         ),
-        production=settings.is_production,
+        production=production,
     )
     if spec.request_evidence is not None:
         # Inside the tenant resolver's BaseHTTPMiddleware task boundary, so
         # the snapshot observes actor binds in downstream async dependencies.
         app.add_middleware(_RequestEvidenceSnapshotMiddleware)
-    app.add_middleware(TenantResolverMiddleware)
+    if public_plan:
+        app.add_middleware(
+            PublicRoutesTenantMiddleware,
+            paths=public_plan.paths,
+            platform_paths=public_plan.platform_paths,
+            platform_root=settings.platform_root_domain,
+            limiter=public_limiter,
+            per_tenant_address=settings.public_route_limit_per_tenant_address,
+        )
+    app.add_middleware(TenantResolverMiddleware, attached=attached is not None)
+    if public_plan:
+        # Outside the tenant lookup: the per-address limit runs BEFORE it.
+        app.add_middleware(
+            PublicRoutesAddressMiddleware,
+            paths=public_plan.paths,
+            limiter=public_limiter,
+            per_address=settings.public_route_limit_per_address,
+        )
     if settings.trusted_hosts:
         hosts = [h.strip() for h in settings.trusted_hosts.split(",") if h.strip()]
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
@@ -1132,17 +1964,23 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         surface_registry.browser_document_policies,
     )
     # OUTERMOST: security headers + CSP on every response.
-    app.add_middleware(
-        SecurityHeadersMiddleware,
-        enabled=settings.security_headers_enabled,
-        content_security_policy=configured_csp,
-        browser_document_policies=compiled_document_policies,
-        browser_security_requirements=(surface_registry.browser_security_requirements),
-        cross_origin_opener_policy=(spec.security_policy.cross_origin_opener_policy),
-        cross_origin_resource_policy=(
+    security_headers: dict[str, Any] = {
+        "enabled": settings.security_headers_enabled,
+        "content_security_policy": configured_csp,
+        "browser_document_policies": compiled_document_policies,
+        "browser_security_requirements": (
+            surface_registry.browser_security_requirements
+        ),
+        "cross_origin_opener_policy": (spec.security_policy.cross_origin_opener_policy),
+        "cross_origin_resource_policy": (
             spec.security_policy.cross_origin_resource_policy
         ),
-    )
+    }
+    if attached is None:
+        app.add_middleware(SecurityHeadersMiddleware, **security_headers)
+    else:
+        # Around the whole part, so an unhandled error's page has them too.
+        app.state.security_headers = security_headers
 
     register_error_handlers(app)
 
@@ -1153,13 +1991,20 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
     # vendoring the rest of it. Absent in API-only mode (web_enabled=False),
     # exactly like the reference app.
     if web_enabled:
+
+        def serve(path: str, files: StaticFiles, name: str) -> None:
+            if attached is None:
+                app.mount(path, files, name=name)
+            else:  # public files: the host serves them, outside our middleware
+                host_mounts.append((attached.prefix + path, files, f"modules:{name}"))
+
         for package in surface_registry.static_packages:
-            app.mount(
+            serve(
                 f"/static/{package.namespace}",
-                StaticFiles(directory=str(package.root)),
-                name=f"static:{package.namespace}",
+                VersionedStaticFiles(directory=str(package.root)),
+                f"static:{package.namespace}",
             )
-        static: StaticFiles
+        static: VersionedStaticFiles
         layers = [
             str(directory)
             for directory in (
@@ -1171,13 +2016,31 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         if layers:
             static = LayeredStaticFiles([*layers, str(static_dir())])
         else:
-            static = StaticFiles(directory=str(static_dir()))
-        app.mount("/static", static, name="static")
+            static = VersionedStaticFiles(directory=str(static_dir()))
+        static.unversioned_max_age = settings.static_unversioned_max_age_seconds
+        serve("/static", static, "static")
+        compose_static(
+            [
+                *(
+                    (f"/static/{package.namespace}/", (Path(str(package.root)),))
+                    for package in surface_registry.static_packages
+                ),
+                ("/static/", tuple(Path(d) for d in (*layers, str(static_dir())))),
+            ]
+        )
 
-    @app.get("/health")
-    def health() -> dict[str, str]:
-        """Liveness — does not touch DB."""
-        return {"status": "ok"}
+    if attached is None:  # an attached app keeps its own health route
+
+        @app.get("/health")
+        async def health() -> dict[str, str]:
+            """Liveness — does not touch DB.
+
+            `async def` on purpose: a plain `def` runs in the shared
+            worker-thread pool, so a burst of requests waiting on the database
+            (all threads held) would make the liveness probe queue behind them.
+            This does no I/O, so running it on the loop cannot block anything.
+            """
+            return {"status": "ok"}
 
     # Platform auth mounts DIRECTLY (not a feature manifest) — the platform
     # control plane must exist even with every feature disabled.
@@ -1191,13 +2054,45 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         web_enabled=False,
     )
 
+    mount_public_routes(app, public_plan)
+
     if web_enabled:
         mount_web_surfaces(
             app,
             registry=surface_registry,
             enabled_modules=frozenset(manifest.code for manifest in enabled_manifests),
-            stylesheets=tuple(spec.stylesheets),
+            stylesheets=tuple(
+                asset_prefix + href if href.startswith("/static/") else href
+                for href in spec.stylesheets
+            ),
         )
+
+    # After every router and mount: no other route may cover a public path, and
+    # no public route may carry a session-like dependency.
+    verify_public_routes(app, public_plan)
+    # Every other route a module opens to the world says so.
+    judge_open_pages = partial(
+        check_open_pages,
+        app,
+        enabled_manifests,
+        tuple(public_plan.paths),
+        registry=surface_registry if web_enabled else None,
+        web_enabled=web_enabled,
+        documentation=frozenset(
+            path
+            for path in (
+                app.docs_url,
+                app.redoc_url,
+                app.openapi_url,
+                app.swagger_ui_oauth2_redirect_url,
+            )
+            if path
+        ),
+        unguarded=frozenset(spec.unguarded_routes),
+    )
+    open_table.extend(judge_open_pages())
+    # asked again at start: for what the application adds after composing
+    app.state.judge_open_pages = judge_open_pages
 
     _validate_route_collisions(
         app,
@@ -1206,6 +2101,8 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
         built_in_prefixes=surface_registry.built_in_route_name_prefixes,
         module_api_keys=module_api_keys,
         platform_api_modules=spec.platform_api_modules,
+        platform_web_modules=spec.platform_web_modules,
+        module_page_owners=_module_page_owners(surface_registry),
     )
 
     # Inspect the effective, post-include dependency tree (including lazy
@@ -1241,6 +2138,31 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
     # permission codes. Fails the boot, before the app is ever returned.
     _validate_referenced_permissions(app, permission_plan)
     _validate_referenced_capabilities(app, capability_catalogue)
+    check_route_sessions(app)
+    refuse_unrecorded_cascades()
+    if spec.person_source is not None:
+        refused = unguarded_routes(
+            app,
+            attached=attached is not None,
+            operator_console=attached is not None and attached.operator_console,
+            module_api_keys=module_api_keys,
+            built_in_prefixes=tuple(surface_registry.built_in_route_name_prefixes),
+            declared=spec.unguarded_routes,
+            public_paths=public_plan.paths,
+        )
+        if refused:
+            raise ValueError(
+                "routes the signed-in person port cannot stand behind: "
+                + ", ".join(refused)
+            )
+        unprotected = _unprotected_changing_routes(
+            app, platform_enabled=spec.platform_surface_enabled
+        )
+        if unprotected:
+            raise ValueError(
+                "changing routes without the form-token check or a header-only "
+                "guard: " + ", ".join(unprotected)
+            )
     # The arguments above are what the assembly MEANT; this reads what it
     # actually serves, after every router is mounted. A policy nobody applied
     # fails here just as loudly as a policy applied wrongly, and a later
@@ -1252,7 +2174,43 @@ def create_app(spec: ProductAssemblySpec) -> FastAPI:
             "declared policy forbids: " + "; ".join(documentation_violations)
         )
 
-    return app
+    if spec.list_page_handler is not None:
+        app.state.list_page_handler = spec.list_page_handler
+    if spec.list_export_road is not None:
+        app.state.list_export_road = spec.list_export_road
+    if web_enabled:  # no web surface mounted, so no list or record page to find
+        # A module that is switched off mounts no page, so its lists and records
+        # have no slot to find. A module that is on is checked as before.
+        on = {m.name for m in enabled_manifests}
+        lists_left_out |= {
+            s.code
+            for s in list_registry.lists()
+            if list_registry.owner(s.code) not in on
+        }
+        records_left_out |= {
+            kind
+            for kind in record_registry.kinds()
+            if record_registry.owner(kind) not in on
+        }
+        validate_list_slots(app, list_registry, unselected=lists_left_out)
+        if record_registry:
+            if spec.record_page_handler is not None:
+                setattr(app.state, RECORD_PAGE_HANDLER_ATTR, spec.record_page_handler)
+            validate_record_slots(app, record_registry, unselected=records_left_out)
+        served = frozenset(
+            route.path
+            for route in iter_effective_routes(app.routes)
+            if "GET" in (getattr(route, "methods", None) or ())
+        )
+        pages = frozenset(record_registry.kinds()) - records_left_out
+        if lost := unanswered_pages(served, pages):
+            raise RuntimeError(f"no route answers: {', '.join(lost)}")
+    app.state.record_registry = record_registry
+    # for the roads that pass no register: the API, imports, automations
+    install_record_register(record_registry)
+    start_side_by_side(app)  # after the last router
+
+    return app, host_mounts
 
 
-__all__ = ["LayeredStaticFiles", "create_app"]
+__all__ = ["LayeredStaticFiles", "create_app", "prepare_command"]

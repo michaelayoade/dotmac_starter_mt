@@ -146,3 +146,7 @@ def test_delivery_deadline_expands_the_existing_immutable_revision() -> None:
     # The existing trigger compares the whole row, so the new column cannot
     # quietly escape snapshot immutability.
     assert "to_jsonb(NEW)" in MIGRATION_TEXT
+
+
+def test_campaigns_asks_party_for_the_persons_yes() -> None:
+    assert module.dependencies == ("party", "template_studio", "durable_timers")

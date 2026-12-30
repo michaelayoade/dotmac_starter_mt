@@ -1,0 +1,18 @@
+{# Declared notice types. Context: `notices` as (NoticeType, Rule) pairs. #}
+{% extends surface.shell or "layouts/admin.html" %}
+{% from "dotmac_ui/components/page_frame.html" import page_frame %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/entity_link.html" import record_link %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+
+{% block admin_content %}
+{% call page_frame("Notices", actions=[{"label": "My notices", "href": surface_url('preferences')}]) %}
+{% call(row) data_table([{"key": "notice", "label": "Notice"}, {"key": "state", "label": "State"}, {"key": "channels", "label": "Channels", "priority": 2}, {"key": "to", "label": "Sent to", "priority": 3}], notices, label="Notices", empty_title="No notice types") %}
+{% set notice, rule = row %}
+{% call data_cell("title") %}{{ record_link(surface_url('notice', code=notice.code), notice.label) }}{% endcall %}
+{% call data_cell() %}{{ status_badge("on", "positive") if rule.enabled else status_badge("off", "neutral") }}{% endcall %}
+{% call data_cell() %}{{ rule.channels | list | sort | join(", ") }}{% endcall %}
+{% call data_cell() %}{{ (rule.audiences | list + rule.roles | list) | join(", ") }}{% endcall %}
+{% endcall %}
+{% endcall %}
+{% endblock %}

@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import attempt_policy, scheduling
+from .activity_retiring import shown_to
 from .assessment_reads import (
     FeedbackRevealTerms,
     attempts_used_by_person,
@@ -181,13 +182,16 @@ def _chapters(db: Session, tenant_id: UUID, course_id: UUID) -> list[ChapterFact
     ]
 
 
-def _activities(db: Session, tenant_id: UUID, course_id: UUID) -> list[ActivityFact]:
+def _activities(
+    db: Session, tenant_id: UUID, person_id: UUID, course_id: UUID
+) -> list[ActivityFact]:
     return [
         _activity_fact(row)
         for row in db.scalars(
             select(Activity)
             .where(Activity.tenant_id == tenant_id)
             .where(Activity.course_id == course_id)
+            .where(shown_to(tenant_id, person_id))
             .order_by(Activity.chapter_number, Activity.type)
         ).all()
     ]
@@ -201,7 +205,7 @@ def _activities(db: Session, tenant_id: UUID, course_id: UUID) -> list[ActivityF
 
 
 def _activities_by_course(
-    db: Session, tenant_id: UUID, course_ids: Sequence[UUID]
+    db: Session, tenant_id: UUID, person_id: UUID, course_ids: Sequence[UUID]
 ) -> dict[UUID, list[ActivityFact]]:
     if not course_ids:
         return {}
@@ -209,6 +213,7 @@ def _activities_by_course(
         select(Activity)
         .where(Activity.tenant_id == tenant_id)
         .where(Activity.course_id.in_(course_ids))
+        .where(shown_to(tenant_id, person_id))
         .order_by(Activity.chapter_number, Activity.type)
     ).all()
     out: dict[UUID, list[ActivityFact]] = {}
@@ -377,7 +382,7 @@ def resume_chapter(
     bundle = _touch_bundle(db, tenant_id, person_id, [course_id])
     return _resume_from(
         chapters,
-        _activities(db, tenant_id, course_id),
+        _activities(db, tenant_id, person_id, course_id),
         best,
         bundle["read_numbers"].get(course_id, set()),
         bundle["last_touch"].get(course_id),
@@ -487,7 +492,9 @@ def _dashboard_context(
             ).all()
         },
         "next_session_by_cohort": next_session_by_cohort,
-        "activities_by_course": _activities_by_course(db, tenant_id, course_ids),
+        "activities_by_course": _activities_by_course(
+            db, tenant_id, person_id, course_ids
+        ),
         "best": best_scores_for_person(
             db, tenant_id=tenant_id, person_id=person_id, course_ids=course_ids
         ),
@@ -668,7 +675,7 @@ def progress_overview(
     offering_ids = [o.id for _, o in pairs]
 
     # Batched fan-out (roadmap review item 5).
-    activities_by_course = _activities_by_course(db, tenant_id, course_ids)
+    activities_by_course = _activities_by_course(db, tenant_id, person_id, course_ids)
     best = best_scores_for_person(
         db, tenant_id=tenant_id, person_id=person_id, course_ids=course_ids
     )

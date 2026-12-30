@@ -498,6 +498,34 @@ declared production target.
 """
 
 [[entrypoint]]
+name = "script:test_setup.sh"
+family = "script"
+path = "scripts/test_setup.sh"
+trigger = "manual"
+credential = "none"
+disposition = "not_an_executor"
+premise = """
+Installs the locked development dependencies on the machine it is run on and
+names the tools the unit suite needs that are missing. It refuses in CI. It
+downloads the locked packages from the package index; it reaches no
+deployment target and no production host.
+"""
+
+[[entrypoint]]
+name = "script:identity_local_tests.sh"
+family = "script"
+path = "scripts/identity_local_tests.sh"
+trigger = "manual"
+credential = "none"
+disposition = "non_production_executor"
+targets = ["throwaway-local-container"]
+premise = """
+Runs the identity database tests against a PostgreSQL container of its own run,
+removed when it ends, and refuses when a CI variable is set. Checked: it names
+no declared production target.
+"""
+
+[[entrypoint]]
 name = "script:collect_probe_evidence.sh"
 family = "script"
 path = "scripts/exposure-rehearsal/collect_probe_evidence.sh"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import uuid
 from collections.abc import Iterator
 from datetime import date, timedelta
 
@@ -31,6 +32,9 @@ from dotmac_accounting.service import (
     reverse_journal,
     update_account_flags,
 )
+from dotmac_kernel.audit import AuditEvent
+from dotmac_kernel.audit_record import set_audit_actor
+from dotmac_kernel.idempotency import IdempotencyConflict
 from dotmac_kernel.idempotency_models import IdempotencyRecord
 from dotmac_kernel.models import Tenant
 from sqlalchemy import create_engine, func, select
@@ -46,10 +50,13 @@ def db() -> Iterator[Session]:
         execution_options={"schema_translate_map": {"mod_accounting": None}},
     )
     Tenant.__table__.create(engine)
+    # the ledger's records are audited: every change says who made it
+    AuditEvent.__table__.create(engine)
     IdempotencyRecord.__table__.create(engine)
     for table_name in models.TABLES:
         models.metadata_table(table_name).create(engine)
     with Session(engine) as session:
+        set_audit_actor(session, actor_type="user", actor_id=str(uuid.uuid4()))
         session.add(Tenant(id=TENANT, slug="alpha", name="Alpha"))
         session.flush()
         yield session
@@ -182,7 +189,7 @@ def test_recode_keeps_identity_records_history_and_replays(db) -> None:
     with pytest.raises(InvalidAccount, match="equals the current code"):
         _recode(db, scope, cash, key="recode:2")
     # The same key with another payload is a kernel idempotency conflict.
-    with pytest.raises(Exception, match=r"(?i)idempot|different|fingerprint"):
+    with pytest.raises(IdempotencyConflict, match=r"(?i)idempot|different|fingerprint"):
         _recode(db, scope, cash, new_code="1200")
 
 
@@ -202,26 +209,12 @@ def test_recode_refuses_policy_mismatch_duplicates_and_blank_inputs(db) -> None:
     assert cash.code == "1000"
 
 
-def test_posted_lines_keep_their_code_and_reports_follow_the_account(db) -> None:
+def test_a_booked_account_keeps_its_code(db) -> None:
     scope, cash, capital = _setup(db)
-    first = _draft(db, scope, cash, capital, "JNL-1")
-    _post(db, scope, first)
-    _recode(db, scope, cash, "1100")
-    second = _draft(db, scope, cash, capital, "JNL-2")
-    _post(db, scope, second, key="post:2")
-    rows = list(
-        db.scalars(
-            select(PostedLedgerLine)
-            .where(PostedLedgerLine.account_id == cash.id)
-            .order_by(PostedLedgerLine.journal_number)
-        )
-    )
-    # History keeps the code posted under; the identity is the account id.
-    assert [(r.journal_number, r.account_code) for r in rows] == [
-        ("JNL-1", "1000"),
-        ("JNL-2", "1100"),
-    ]
-    assert {r.account_id for r in rows} == {cash.id}
+    _post(db, scope, _draft(db, scope, cash, capital, "JNL-1"))
+    with pytest.raises(InvalidAccount, match="keeps its code"):
+        _recode(db, scope, cash, "1100")
+    assert cash.code == "1000"
 
 
 def test_flag_update_corrects_control_flags_with_history(db) -> None:
@@ -290,7 +283,8 @@ def test_retire_and_activate_unused_account(db) -> None:
     with pytest.raises(InvalidAccount, match="already retired"):
         _retire(db, scope, spare, key="retire:2")
     # A retired account cannot be journalled.
-    with pytest.raises(InvalidAccount, match="not open for posting"):
+    said = "not open for posting: activate the account first"
+    with pytest.raises(InvalidAccount, match=said):
         _draft_on(db, scope, spare, capital)
     control = create_control(db, scope, cash)
     _retire(db, scope, control, key="retire:control")

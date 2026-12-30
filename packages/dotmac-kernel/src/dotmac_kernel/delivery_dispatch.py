@@ -62,16 +62,18 @@ is never rebuilt).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from datetime import datetime
-from typing import Literal
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import CursorResult, func, null, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.orm import Session
 
+from dotmac_kernel import settings_crypto
 from dotmac_kernel.delivery import DeliveryError
 from dotmac_kernel.delivery_models import (
     DISPATCH_DEAD,
@@ -82,7 +84,11 @@ from dotmac_kernel.delivery_models import (
     DISPATCH_SUPPRESSED,
     CommunicationDispatch,
 )
-from dotmac_kernel.delivery_providers import AttachmentRef, OutboundMessage
+from dotmac_kernel.delivery_providers import (
+    AttachmentRef,
+    OutboundMessage,
+    ProviderTemplate,
+)
 from dotmac_kernel.messaging.outbox import enqueue_event
 
 #: Outbox routing code for a dispatch. The payload is only `{"dispatch_id": ...}`.
@@ -110,6 +116,11 @@ class DispatchHistoryOnly(DispatchError):
 
 class DispatchRedacted(DispatchError):
     """Bodies were redacted after a terminal state; never rebuild from this."""
+
+
+class DispatchWithdrawn(DispatchError):
+    """A registered check says this must no longer be sent: too old, or what it
+    tells is no longer so. ``str()`` is the reason."""
 
 
 class DispatchIntegrityError(DispatchError):
@@ -150,6 +161,14 @@ def _check_key(key: str) -> str:
             f"{MAX_IDEMPOTENCY_KEY_LENGTH} characters"
         )
     return key
+
+
+#: Under this key of the stored headers a message's provider template is kept,
+#: so it is immutable and erased with the rest. It is never a header of the
+#: message.
+_TEMPLATE_KEY = "provider-template"
+#: Likewise the connection somebody chose.
+_CONNECTION_KEY = "chosen-connection"
 
 
 def _check_provenance(value: str, *, legacy: bool = False) -> str:
@@ -255,6 +274,10 @@ def create_dispatch(
     attachments: Sequence[AttachmentRef] = (),
     template_revision_id: UUID | None = None,
     requested_available_at: datetime | None = None,
+    secret_until: datetime | None = None,
+    secret: str = "",
+    provider_template: ProviderTemplate | None = None,
+    connection_id: UUID | None = None,
 ) -> DispatchResult:
     """Create a dispatch identity and enqueue its outbox event, in the caller's
     transaction (`add`/`flush` only, never commit).
@@ -265,10 +288,25 @@ def create_dispatch(
     decides: `"return_existing"` returns the existing dispatch,
     `"raise_if_different"` raises `DispatchConflict` for a history row or
     different content. `requested_available_at` must be timezone-aware.
+
+    ``provider_template`` sends in a template the provider approved; ``text`` is
+    what the message says.
+
+    A message that holds a one-time link or code passes `secret_until`, the
+    moment it stops working: its text is erased from storage as soon as it is
+    sent or given up, and it is not sent after that moment.
+
+    ``secret`` is the part that is the link or code itself: ``text`` says where
+    it goes with ``{secret}``. It is stored sealed, so nobody who reads stored
+    mail has it, and put in only when the message is loaded to be sent. Needs
+    ``secret_until`` and the app key: without one the call is refused, never
+    stored open. Once the message is finished only that part is replaced, by
+    "link sent"; the rest stays.
     """
     _check_key(idempotency_key)
     _check_provenance(template_provenance)
     _check_aware("requested_available_at", requested_available_at)
+    _check_aware("secret_until", secret_until)
     if on_conflict not in ("return_existing", "raise_if_different"):
         raise ValueError(
             "on_conflict must be 'return_existing' or 'raise_if_different'"
@@ -285,8 +323,18 @@ def create_dispatch(
         html=html,
         headers=headers,
         attachments=attachments,
+        template=provider_template,
+        connection=connection_id,
     )
     fingerprint = message.request_fingerprint
+    stored_text = message.text
+    if secret:
+        if secret_until is None or not text or SECRET_PART not in text:
+            raise ValueError("a secret part needs secret_until and {secret} in text")
+        sealed = settings_crypto.encrypt_value(
+            secret, place=_secret_place(tenant_id, dispatch_id)
+        )
+        stored_text = text.replace(SECRET_PART, f"{_SEALED_OPEN}{sealed}}}}}")
     values: dict[str, object] = {
         "dispatch_id": dispatch_id,
         "tenant_id": tenant_id,
@@ -295,9 +343,9 @@ def create_dispatch(
         "category": category,
         "address": address,
         "subject": message.subject,
-        "text_body": message.text,
+        "text_body": stored_text,
         "html_body": message.html,
-        "headers": dict(message.headers or {}),
+        "headers": _kept_headers(message),
         "attachments": [
             {
                 "kind": a.kind,
@@ -314,6 +362,8 @@ def create_dispatch(
     }
     if requested_available_at is not None:
         values["requested_available_at"] = requested_available_at
+    if secret_until is not None:
+        values["secret_until"] = secret_until
     if not _insert_ignoring_conflict(db, values):
         return _existing(db, tenant_id, idempotency_key, fingerprint, on_conflict)
 
@@ -457,6 +507,10 @@ def load_dispatch(db: Session, tenant_id: UUID, dispatch_id: UUID) -> LoadedDisp
         raise DispatchHistoryOnly(f"dispatch {dispatch_id} is history-only")
     if row.redacted_at is not None:
         raise DispatchRedacted(f"dispatch {dispatch_id} bodies were redacted")
+    text, secret = _unsealed(row)
+    headers: dict[str, object] = dict(row.headers or {})
+    held = headers.pop(_TEMPLATE_KEY, None)
+    chosen = headers.pop(_CONNECTION_KEY, None)
     try:
         message = OutboundMessage(
             dispatch_id=row.dispatch_id,
@@ -465,10 +519,14 @@ def load_dispatch(db: Session, tenant_id: UUID, dispatch_id: UUID) -> LoadedDisp
             body=None,
             category=row.category,
             subject=row.subject,
-            text=row.text_body,
+            text=text,
             html=row.html_body,
-            headers=row.headers or None,
+            headers={k: str(v) for k, v in headers.items()} or None,
             attachments=tuple(AttachmentRef(**a) for a in (row.attachments or ())),
+            template=ProviderTemplate(held[0], held[1], tuple(held[2]))
+            if isinstance(held, list)
+            else None,
+            connection=None if chosen is None else UUID(str(chosen)),
         )
     except (ValueError, TypeError) as exc:
         raise DispatchIntegrityError(
@@ -478,7 +536,94 @@ def load_dispatch(db: Session, tenant_id: UUID, dispatch_id: UUID) -> LoadedDisp
         raise DispatchIntegrityError(
             f"dispatch {dispatch_id} content does not match its fingerprint"
         )
+    if secret and message.text is not None:
+        # `body` is the old name of the text and would still hold the old one
+        whole = message.text.replace(SECRET_PART, secret)
+        message = replace(message, text=whole, body=None)
     return LoadedDispatch(dispatch=row, message=message)
+
+
+def _kept_headers(message: OutboundMessage) -> dict[str, object]:
+    kept: dict[str, object] = dict(message.headers or {})
+    if (template := message.template) is not None:
+        kept[_TEMPLATE_KEY] = [
+            template.name,
+            template.language,
+            list(template.values),
+        ]
+    if message.connection is not None:
+        kept[_CONNECTION_KEY] = str(message.connection)
+    return kept
+
+
+SECRET_PART = "{secret}"  # noqa: S105 -- a placeholder, not a password
+_SEALED_OPEN = "{{sealed:"
+_SEALED = re.compile(r"\{\{sealed:([^}]+)\}\}")
+#: What is kept in place of the sealed part of a finished message.
+LINK_SENT = "link sent"
+
+
+def require_secret_key(tenant_id: UUID) -> None:
+    """Refuse now, before anything is looked up, where a message with a sealed
+    part could not be stored: the answer then says nothing about who exists."""
+    if settings_crypto.keyring().active(tenant_id) is None:
+        raise settings_crypto.SettingsEncryptionError(
+            "a one-time link needs the app key (dotmac-app-key); it is never "
+            "stored open"
+        )
+
+
+def _secret_place(tenant_id: UUID, dispatch_id: UUID) -> settings_crypto.SettingPlace:
+    return settings_crypto.SettingPlace(
+        tenant_id, "record", dispatch_id, "communication_dispatches", "text_body"
+    )
+
+
+def _unsealed(row: CommunicationDispatch) -> tuple[str | None, str]:
+    """The stored text with its sealed part back to ``{secret}``, and the part."""
+    found = _SEALED.search(row.text_body or "")
+    if found is None:
+        return row.text_body, ""
+    opened = settings_crypto.decrypt_value(
+        found.group(1), place=_secret_place(row.tenant_id, row.dispatch_id)
+    )
+    if opened is None or opened == found.group(1):
+        raise DispatchIntegrityError(
+            f"dispatch {row.dispatch_id} secret part does not open"
+        )
+    assert row.text_body is not None
+    return _SEALED.sub(SECRET_PART, row.text_body), opened
+
+
+#: ``check(db, tenant_id, dispatch_id) -> reason | None``, asked in the save
+#: that sends. A check records its own reason. One that cannot tell raises
+#: ``DeliveryDeferred``: nothing is sent and it is asked again.
+SendCheck = Callable[[Session, UUID, UUID], "str | None"]
+_send_checks: list[SendCheck] = []
+
+
+def register_send_check(check: SendCheck) -> None:
+    """Add a check asked before every send; registering twice adds nothing."""
+    if check not in _send_checks:
+        _send_checks.append(check)
+
+
+def load_for_sending(db: Session, tenant_id: UUID, dispatch_id: UUID) -> LoadedDispatch:
+    """``load_dispatch`` for whoever is about to send: the checks are asked
+    first. Reading a dispatch for any other reason asks none of them."""
+    until = db.scalar(
+        select(CommunicationDispatch.secret_until).where(
+            CommunicationDispatch.tenant_id == tenant_id,
+            CommunicationDispatch.dispatch_id == dispatch_id,
+        )
+    )
+    if until is not None and _utc(until) <= datetime.now(UTC):
+        raise DispatchWithdrawn("too_old")
+    for check in tuple(_send_checks):
+        reason = check(db, tenant_id, dispatch_id)
+        if reason:
+            raise DispatchWithdrawn(reason)
+    return load_dispatch(db, tenant_id, dispatch_id)
 
 
 #: The terminal states the relay transport (K-8) may record from `pending`.
@@ -514,7 +659,87 @@ def settle_dispatch(
     row.status = status
     row.terminal_at = func.now()
     db.flush()
+    if _SEALED.search(row.text_body or ""):
+        # A second update: content changes only on an already finished row, and
+        # the database lets exactly this one through (0061).
+        db.execute(
+            update(CommunicationDispatch)
+            .where(
+                CommunicationDispatch.tenant_id == tenant_id,
+                CommunicationDispatch.dispatch_id == dispatch_id,
+            )
+            .values(text_body=_SEALED.sub(LINK_SENT, row.text_body or ""))
+        )
+    elif row.secret_until is not None:
+        # A second update: content changes only on an already finished row.
+        db.execute(
+            update(CommunicationDispatch)
+            .where(
+                CommunicationDispatch.tenant_id == tenant_id,
+                CommunicationDispatch.dispatch_id == dispatch_id,
+            )
+            .values(**_erased())
+        )
     return True
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _erased() -> dict[str, object]:
+    return {
+        "redacted_at": datetime.now(UTC),
+        "address": None,
+        "subject": None,
+        "text_body": None,
+        "html_body": None,
+        "headers": null(),
+        "attachments": null(),
+    }
+
+
+def expire_secrets(db: Session, tenant_id: UUID, *, limit: int = 500) -> int:
+    """Give up, and so erase, waiting messages whose link or code no longer
+    works; how many. Flush-only."""
+    due = db.scalars(
+        select(CommunicationDispatch.dispatch_id)
+        .where(
+            CommunicationDispatch.tenant_id == tenant_id,
+            CommunicationDispatch.status == DISPATCH_PENDING,
+            CommunicationDispatch.secret_until <= datetime.now(UTC),
+        )
+        .limit(limit)
+    ).all()
+    return sum(settle_dispatch(db, tenant_id, found, DISPATCH_FAILED) for found in due)
+
+
+def redact_dispatches(
+    db: Session, tenant_id: UUID, *, before: datetime, limit: int = 500
+) -> int:
+    """Erase the address and text of one tenant's finished messages that became
+    final before `before`; how many. The key, fingerprint, state and dates stay,
+    so a repeated key is still recognised. Flush-only; no way back."""
+    old = (
+        select(CommunicationDispatch.dispatch_id)
+        .where(
+            CommunicationDispatch.tenant_id == tenant_id,
+            CommunicationDispatch.status.in_(_SETTLE_TARGETS),
+            CommunicationDispatch.redacted_at.is_(None),
+            CommunicationDispatch.terminal_at < before,
+        )
+        .order_by(CommunicationDispatch.terminal_at)
+        .limit(limit)
+    )
+    found = db.execute(
+        update(CommunicationDispatch)
+        .where(
+            CommunicationDispatch.tenant_id == tenant_id,
+            CommunicationDispatch.dispatch_id.in_(old),
+        )
+        .values(**_erased())
+    )
+    return int(cast("CursorResult[Any]", found).rowcount)
 
 
 __all__ = [
@@ -526,8 +751,14 @@ __all__ = [
     "DispatchNotFound",
     "DispatchRedacted",
     "DispatchResult",
+    "DispatchWithdrawn",
     "LoadedDispatch",
+    "SendCheck",
+    "load_for_sending",
+    "redact_dispatches",
+    "register_send_check",
     "create_dispatch",
+    "expire_secrets",
     "find_dispatch_by_key",
     "import_history_key",
     "import_pending",

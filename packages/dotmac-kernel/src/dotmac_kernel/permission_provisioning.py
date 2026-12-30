@@ -15,12 +15,13 @@ desired role or permission, is an explicit conflict.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from dotmac_kernel.permissions import PermissionCatalogue
+from dotmac_kernel.permissions import PermissionCatalogue, PermissionSpec
 
 if TYPE_CHECKING:  # avoid a runtime cycle through manifest definitions
     from dotmac_kernel.modules import AnyManifest
@@ -238,10 +239,14 @@ class PermissionPlan:
         manifests: Iterable[AnyManifest],
         profiles: Iterable[RoleGrantProfile] = (),
         roles: Iterable[RoleDefinition] = (),
+        kernel: Iterable[PermissionSpec] = (),
     ) -> PermissionPlan:
-        """Compile module definitions and product profiles without persistence."""
+        """Compile module definitions and product profiles without persistence.
 
-        catalogue = PermissionCatalogue.from_manifests(manifests)
+        ``kernel`` are the rights of the kernel's own kinds, which no manifest
+        declares."""
+
+        catalogue = PermissionCatalogue.from_manifests(manifests, kernel=kernel)
         definitions: list[PermissionDefinition] = []
         for code in sorted(catalogue.codes()):
             spec = catalogue.require(code)
@@ -290,6 +295,9 @@ class PermissionPlan:
                         f"{existing_owner!r} and {profile.code!r}"
                     )
                 grant_owner[grant] = profile.code
+        for grant, held_by in list(grant_owner.items()):
+            for target in catalogue.require(grant.permission_code).opens:
+                grant_owner.setdefault(RoleGrant(grant.role_code, target), held_by)
 
         return cls(
             definitions=tuple(definitions),
@@ -367,6 +375,42 @@ class PermissionPlan:
         )
 
 
+def catalogue_of_assembly(assembly: object) -> PermissionCatalogue:
+    """The rights an app composes, for work outside the running app (a migration,
+    a server command): the same catalogue `create_app` installs. ``assembly`` is
+    the composition or its ``module.path:attribute``."""
+    from dotmac_kernel.doctype import kind_permissions
+    from dotmac_kernel.modules import ModuleRegistry
+
+    if isinstance(assembly, str):
+        path, _, name = assembly.partition(":")
+        assembly = getattr(importlib.import_module(path), name or "assembly")
+    manifests = tuple(ModuleRegistry(assembly.modules).startup_order())  # type: ignore[attr-defined]
+    of_modules = {p.code for m in manifests for p in getattr(m, "permissions", ())}
+    kernel = tuple(p for p in kind_permissions() if p.code not in of_modules)
+    return PermissionCatalogue.from_manifests(manifests, kernel=kernel)
+
+
+def start_grants(modules: Iterable[AnyManifest]) -> tuple[RoleGrant, ...]:
+    """The grants that the rights themselves state: each module's default roles,
+    and those of the kernel's own kinds. A right held by nobody starts with no
+    role, so it is in none. For an app whose roles start as the modules say,
+    instead of a second typed list."""
+    from dotmac_kernel.doctype import kind_permissions
+
+    declared = [p for m in modules for p in getattr(m, "permissions", ())]
+    of_modules = {p.code for p in declared}
+    specs = [*(p for p in kind_permissions() if p.code not in of_modules), *declared]
+    found = {
+        (r, p.code)
+        for p in specs
+        if not p.outsiders  # an app with resellers gets no such role in its plan
+        for r in p.default_roles
+        if r != p.code
+    }
+    return tuple(RoleGrant(*pair) for pair in sorted(found))
+
+
 __all__ = [
     "PERMISSION_PLAN_SCHEMA_VERSION",
     "PermissionDefinition",
@@ -378,4 +422,6 @@ __all__ = [
     "RoleDefinition",
     "RoleGrant",
     "RoleGrantProfile",
+    "catalogue_of_assembly",
+    "start_grants",
 ]

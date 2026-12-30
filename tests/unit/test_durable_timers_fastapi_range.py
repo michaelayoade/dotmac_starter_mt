@@ -77,6 +77,8 @@ def test_json_and_page_routes_are_analysed_by_the_installed_framework(
         ("POST", "/api/durable-timers/jobs/{module_code}/{job_code}/run"),
         ("POST", "/api/durable-timers/jobs/{module_code}/{job_code}/pause"),
         ("POST", "/api/durable-timers/jobs/{module_code}/{job_code}/resume"),
+        ("PUT", "/api/durable-timers/jobs/{module_code}/{job_code}/schedule"),
+        ("DELETE", "/api/durable-timers/jobs/{module_code}/{job_code}/schedule"),
         ("GET", "/admin/jobs"),
         ("POST", "/admin/jobs/{module_code}/{job_code}/run"),
         ("POST", "/admin/jobs/{module_code}/{job_code}/pause"),

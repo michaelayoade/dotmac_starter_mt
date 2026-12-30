@@ -53,6 +53,7 @@ SWEPT_FILES: tuple[Path, ...] = (
     KERNEL / "setting_scopes.py",
     KERNEL / "setting_domains.py",
     KERNEL / "setting_value_types.py",
+    KERNEL / "settings_pages.py",
     *sorted((REPO_ROOT / "app" / "features" / "settings").glob("*.py")),
 )
 

@@ -1321,9 +1321,9 @@ def test_a_writer_that_never_retires_is_refused() -> None:
             evidence_paths=["app/x.py"],
         )
     )
-    assert any(
-        "second permanent authority" in problem for problem in problems
-    ), problems
+    assert any("second permanent authority" in problem for problem in problems), (
+        problems
+    )
 
 
 def test_a_non_writer_with_retirement_work_is_refused() -> None:
@@ -1346,9 +1346,9 @@ def test_a_moving_revision_is_refused() -> None:
     """A claim measured against a branch is not a claim."""
 
     problems = _product_writer_problems(_writers(revision="main"))
-    assert any(
-        "immutable 40-character commit" in problem for problem in problems
-    ), problems
+    assert any("immutable 40-character commit" in problem for problem in problems), (
+        problems
+    )
 
 
 def test_a_writer_revision_that_differs_from_its_source_pin_is_refused() -> None:
@@ -1379,18 +1379,18 @@ def test_a_revalidated_writer_revision_uses_the_later_exact_pin() -> None:
 
 def test_an_untyped_writer_state_is_refused_rather_than_ignored() -> None:
     problems = _product_writer_problems(_writers(writer_state="probably fine"))
-    assert any(
-        "writer_state must be one of" in problem for problem in problems
-    ), problems
+    assert any("writer_state must be one of" in problem for problem in problems), (
+        problems
+    )
 
 
 def test_a_claim_about_an_uninventoried_product_is_refused() -> None:
     """A writer claim about a product nobody inventoried is a guess."""
 
     problems = _product_writer_problems(_writers(product="dotmac_crm"))
-    assert any(
-        "not in source_repositories" in problem for problem in problems
-    ), problems
+    assert any("not in source_repositories" in problem for problem in problems), (
+        problems
+    )
 
 
 # --------------------------------------------------------------------------
@@ -2669,26 +2669,16 @@ def test_a_real_adapter_is_refused_by_the_catalogue_checker() -> None:
     )
 
 
-def test_no_package_claims_the_catalogue_classification_yet() -> None:
-    """A check over an empty set passes for the wrong reason.
-
-    No `stateless-contract-catalogue` package exists on main: the seven
-    candidates are archive-only and floor on a kernel grammar that is not
-    published. This test records that emptiness DELIBERATELY, so the first real
-    catalogue to land flips it and the reviewer is made to look at the sweep
-    rather than inheriting a green that never measured anything.
-    """
-    claimed = [
-        package.name
+def test_every_package_that_claims_the_catalogue_classification_holds_it() -> None:
+    """The real sweep, over the packages that claim the word, by name."""
+    claimed = {
+        package.name: contract_catalogue_violations(package)
         for package in sorted(PACKAGES_DIR.iterdir())
         if (package / "EXTRACTION.toml").is_file()
         and _load_toml(package / "EXTRACTION.toml").get("classification")
         == CONTRACT_CATALOGUE
-    ]
-    assert claimed == [], (
-        f"{claimed} now claim the catalogue classification — delete this test "
-        "and assert the real sweep instead"
-    )
+    }
+    assert claimed == {"dotmac-posting-contracts": []}
 
 
 # --- `stateless-sql-adapter`: the narrowed fourth property ------------------

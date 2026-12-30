@@ -57,36 +57,14 @@ def _recode(db: Session, tenant: uuid.UUID, account: uuid.UUID, code: str, key: 
     )
 
 
-def test_service_recode_keeps_identity_and_posted_code(migrated_finance) -> None:
+def test_service_recode_refuses_a_booked_account(migrated_finance) -> None:
     admin_url, _ = migrated_finance
     evidence = _seed(admin_url, posted=True)
     engine = create_engine(admin_url)
     with engine.connect() as conn:
         account = _account_id(conn, evidence.tenant)
-    with Session(engine) as db, db.begin():
-        recoded = _recode(db, evidence.tenant, account, "1100", "recode:1")
-        assert recoded.id == account and recoded.code == "1100"
-    with Session(engine) as db, db.begin():  # replay
-        assert _recode(db, evidence.tenant, account, "1100", "recode:1").code == "1100"
-    with engine.connect() as conn:
-        rows = conn.execute(
-            text(
-                "SELECT change_kind, old_code, new_code, applied_txid IS NOT NULL "
-                "FROM mod_accounting.account_changes WHERE account_id=:a"
-            ),
-            {"a": account},
-        ).all()
-        assert rows == [("RECODE", "1000", "1100", True)]
-        # History: the posted ledger lines still carry the code they were posted
-        # under, and still point at the same account id.
-        posted = conn.execute(
-            text(
-                "SELECT DISTINCT account_code, account_id FROM "
-                "mod_accounting.posted_ledger_lines WHERE tenant_id=:t"
-            ),
-            {"t": evidence.tenant},
-        ).all()
-        assert posted == [("1000", account)]
+    with Session(engine) as db, pytest.raises(InvalidAccount), db.begin():
+        _recode(db, evidence.tenant, account, "1100", "recode:1")
     engine.dispose()
 
 

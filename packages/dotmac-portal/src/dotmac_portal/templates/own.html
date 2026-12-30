@@ -1,0 +1,36 @@
+{% extends "portal/shell.html" %}
+{% from "portal/_inputs.html" import inputs %}
+{% from "dotmac_ui/components/form_fields.html" import csrf_field %}
+{% block portal_content %}
+<h1 class="mb-3 text-xl font-semibold">{{ heading }}</h1>
+{% if saved %}<p role="status">{{ words.saved }}</p>{% endif %}
+{% if lines is not none %}
+{% if read_url %}
+<form class="mb-3" method="post" action="{{ read_url }}">
+  {{ csrf_field(csrf_token) }}
+  <button class="underline" type="submit">{{ words.mark_read }}</button>
+</form>
+{% endif %}
+<ul>
+  {% for line, moment in lines %}
+  <li class="mb-3 rounded border p-4">
+    <p class="font-semibold">{{ line.title }}{% if line.new %} ({{ words.new }}){% endif %}</p>
+    <p>{{ line.words }}</p>
+    <p class="text-sm">{{ moment }}</p>
+  </li>
+  {% else %}
+  <li>{{ words.none }}</li>
+  {% endfor %}
+</ul>
+{% if newer_url %}<p><a class="underline" href="{{ newer_url }}">{{ words.newer }}</a></p>{% endif %}
+{% if older_url %}<p><a class="underline" href="{{ older_url }}">{{ words.older }}</a></p>{% endif %}
+{% elif ticks %}
+<form method="post" action="{{ save_url }}">
+  {{ csrf_field(csrf_token) }}
+  {{ inputs(ticks) }}
+  <button class="mt-2 w-full rounded border p-3" type="submit">{{ words.save }}</button>
+</form>
+{% else %}
+<p>{{ words.none }}</p>
+{% endif %}
+{% endblock %}

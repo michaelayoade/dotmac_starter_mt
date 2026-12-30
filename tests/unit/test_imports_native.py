@@ -42,10 +42,14 @@ def test_blank_rows_do_not_consume_ceiling() -> None:
         decode_csv(b"a\nx\n \ny\n", max_rows=1)
 
 
-def test_legacy_csv_grammar_is_retained() -> None:
-    columns, rows = decode_csv(b'a,b\r\n"first\r\nsecond",0012\r\n"x"tail,z')
+def test_a_line_break_in_quotes_is_kept_and_text_after_them_is_refused() -> None:
+    columns, rows = decode_csv(b'a,b\r\n"first\r\nsecond",0012\r\n')
     assert columns == ("a", "b")
-    assert rows == ({"a": "first\r\nsecond", "b": "0012"}, {"a": "xtail", "b": "z"})
+    assert rows == ({"a": "first\r\nsecond", "b": "0012"},)
+    # Read as `xtail` until the readers became strict: the same reading let a
+    # stray quote swallow whole rows.
+    with pytest.raises(MalformedSource, match="line 2 .*quotation marks"):
+        decode_csv(b'a,b\r\n"x"tail,z')
 
 
 def test_first_invalid_row_precedes_later_parser_error() -> None:
@@ -82,7 +86,7 @@ def test_verified_source_mapping_is_fused_without_raw_row_dictionaries() -> None
     mapping = ColumnMapping((("account", "Code"), ("label", "Missing")))
     assert _decode_mapped(
         b"Code,Unused\n0012,discard\n", source=source, mapping=mapping, fields=fields
-    ) == ({"account": "0012", "label": ""},)
+    ) == (({"account": "0012", "label": ""},), (2,), ("Unused",))
     missing = ColumnMapping((("label", "Code"),))
     with pytest.raises(MalformedSource, match="row 2 has 3 cells"):
         _decode_mapped(

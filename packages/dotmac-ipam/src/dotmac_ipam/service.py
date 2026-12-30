@@ -11,6 +11,8 @@ from dotmac_ipam.allocator import (
     allocate_address,
     allocate_management_address,
     assign_address,
+    hand_over_subject,
+    mark_held,
     mark_primary,
     move_assignment,
     release_assignment,
@@ -42,6 +44,7 @@ from dotmac_ipam.prefixes import (
     delegated_prefix_for,
     release_delegated_prefix,
     retire_routed_prefix,
+    set_aside_delegated_prefix,
     upsert_routed_prefix,
 )
 from dotmac_ipam.queries import (
@@ -52,6 +55,7 @@ from dotmac_ipam.queries import (
     lookup_assignments,
     pools_for_site,
     primary_ipv4_for,
+    routed_prefixes_of,
 )
 from dotmac_ipam.repair import (
     apply_ipv6_link,
@@ -63,6 +67,9 @@ from dotmac_ipam.repair import (
 )
 
 __all__ = [
+    "mark_held",
+    "routed_prefixes_of",
+    "hand_over_subject",
     "IpamConflict",
     "IpamError",
     "IpamNotFound",
@@ -103,6 +110,7 @@ __all__ = [
     "retire_routed_prefix",
     "sweep_expired",
     "update_pool",
+    "set_aside_delegated_prefix",
     "upsert_routed_prefix",
     "utilization",
 ]

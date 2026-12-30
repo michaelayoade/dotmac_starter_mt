@@ -121,6 +121,14 @@ members cannot be subclassed, `ConnectorMode("invented")` raises, and
 `MODE_PROTOCOLS` cannot be written to — and each is proved to bite in
 `tests/unit/test_integration_spi_modes.py`.
 
+### What a failure means, and asking what became of a send
+
+A poll handler's exception may carry `engine_outcome`, a pair from
+`spi.OUTCOME_CODES`. A delivery handler may implement `spi.OutcomeFinder`. It
+answers "try again" only if the other side recognises the message's own key:
+"not found" just after a time-out is not certain, because the first message may
+still arrive.
+
 ### A declared mode is verified, both ways, at discovery
 
 `spi.verify_plugin_modes` runs inside `discovery.discover` and inside

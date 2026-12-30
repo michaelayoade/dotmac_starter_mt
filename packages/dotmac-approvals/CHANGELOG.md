@@ -1,12 +1,161 @@
 # Changelog — dotmac-approvals
 
+## Public names for another module's step (unreleased, not tested)
+
+- `APPROVAL_PROCESSES_V1` and `add_second_approver` are on the front.
+
+## Who sees what a record's owner explains (unreleased, not tested)
+
+- D-2286: the process point says that `explain` and `lowerable` are shown
+  through the approvals list, to who is asked to decide. Declaration only; the
+  relationship register can answer the links to `approvals.processes`.
+
+## ap_0004 can be read without a database (unreleased, not tested)
+
+- A constant `OFFLINE_ANSWERS` for `scripts/step_text.py`; the step does the same.
+
+## Unreleased (28 December 2026)
+
+- Removed: the approval policy record definition is gone (left over). The request
+  engine and its functions are unchanged. The table, its rows and its upgrade steps stay.
+
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: models.py. In a company
+  ahead of world time, between midnight and one o'clock: a date of today is
+  taken where it was refused as later than today (wider), and what ended
+  yesterday counts as ended (narrower). Stored moments and days already stored
+  stay as they are.
+
+## "Manager with authority" walks the whole line above (unreleased, not tested)
+
+- `LineManagerSource.line_above` and `People.line_above` replace
+  `line_manager`: the first is the line manager. D-1632: a post above held by
+  somebody from below no longer ends the search at "nobody further up".
+- `LineManagerSource.passed`: told after a run with a manager step starts.
+
+## Putting an item aside works (unreleased, not tested)
+
+- D-1802: "Put aside" and the waiting list ended in an error; both now ask for
+  today in the company's zone.
+
+## Reads for another module's pages (unreleased, not tested)
+
+- `approval_steps`, `run_fact`, `approval_switched_off`, `stuck_steps` and the decision's own names are given by `dotmac_approvals` itself. None of the reads asks a right: the caller does.
+
+## Rights a page looks up (unreleased, not tested)
+
+- D-1454: the Delegations page looks up the manage right, so who holds it sees and ends a colleague's.
+
 All notable changes to the `dotmac-approvals` distribution. This package follows
 [Semantic Versioning](https://semver.org). The `.github/release-modules.json`
 entry landed once the live Postgres migration and catalog gate passed;
-`0.1.0a1` through `0.1.0a9` have been published; `0.1.0a10` is the
-unreleased candidate.
+`0.1.0a1` through `0.1.0a10` have been published. What is listed as
+unreleased needs a new version before any build.
 
-## 0.1.0a10 — unreleased
+## Unreleased
+
+- Somebody who votes on an earlier version is told that whoever asked changed or took back the record, not to submit it again (D-1730, not tested).
+- `cancel_for_ended_subject`: a module ends the item of a thing it just ended (not tested).
+- Saving a record without changing it no longer ends its approval round: rows are read back as stored before they are compared (D-1057, not tested).
+- A round ends when its record goes back, is withdrawn or is changed, whichever road moved the record, and a vote for an older version is refused (D-1015, D-1002). `RegisteredProcess` requires `stands` and `watched`.
+- The health page also counts the roles of waiting steps of open runs, under the version they started with (D-1027; not tested).
+- Nobody further up may approve: the process's fallback approver is asked, never one of the item's own people or one on an earlier step.
+- A process may take a submission that nobody can approve (`waits_when_nobody`): it waits and says why. Who manages runs sees it in What waits for me and is told by message; `stuck_steps` reads them.
+- The module carries its screens, declared once: the items that concern a
+  person (waiting, submitted, decided), one item with its history, delegations
+  and each process's settings. Owning modules register processes with
+  `approvals.processes`.
+
+## 0.1.0a11 — unreleased (numbered in the tree for dependants)
+
+Grows the module into configurable processes (ADR-0081, proposed).
+
+A step may ask for a person named on the item (`WhoKind.CHOSEN`): the process
+declares `chosen_people` and the submission passes them to `start_run`.
+
+`PROCESS_SETTING_TEXT` gives the label and meaning of each process setting.
+
+Authority limits (`ap_0007`): per person or role, per item and per period, on
+the amount fact a declaration names as `limited_fact`; new permission
+`approvals.authority_limit.manage`. No limit set means no limit.
+
+A step may name `manager_with_authority`: the first manager up the chain whose
+limits cover the item. A submission is refused when there is none.
+
+With own approval off, a person can no longer reject or send back their own
+item either.
+
+**Behaviour changes for existing callers**
+
+- `Shown` also names the step (`position`); a resent vote cannot decide the
+  next one.
+- A line manager who is the person themselves, may not approve, is beyond their
+  limit or already decides an earlier step counts as no manager: the fallback
+  approver takes the step, or the submission is refused.
+- An item that was rejected or sent back never passes on an earlier approval.
+- `approved_by` names whose votes approved a run; empty unless it ended so.
+- A link takes only `{subject_id}` and no backslash or control character.
+- A request's `completed_at` is the database's clock, the one a withdrawal's
+  `effective_at` already comes from.
+- A process may declare the amount approved before (`approved_before_fact`):
+  with `skip_within_approved` on (off by default) an item within it needs no
+  second approval. Above it `above_approved` says approve again (default),
+  refuse, or allow (treat it like one within). `start_run(approval_asked=True)`
+  keeps a calling module's own approval rule in force.
+- `waiting_for` items carry a title, link, amount and age from what modules
+  declare (`ProcessDeclaration.title`, `link`; `start_run(title=)`).
+- A vote and a task name the item and what the person was shown (`Shown`);
+  anything else is refused with "this changed, look again".
+- Limits are per currency. A role holding a limit that no longer exists refuses
+  rather than unlimiting, and the blocked list says why.
+- Process settings `require_approver_limit` (off) and `fallback_approver`;
+  `approvers_without_limit`; `People.holders`.
+- A step for the manager is refused when there is none and no fallback is set.
+- Changing one's own limit is marked and also audited as
+  `approvals.own_limit_changed`; a first limit records `old` as none.
+- Decisions, cancellation and process commands lock the request row first, so
+  two simultaneous final votes can no longer leave a request pending.
+- `delegated_from` is refused unless the level allows delegation, the
+  delegation is recorded and active, and `Actor.delegator` identifies that
+  person. The control plane refuses every delegated vote.
+- Approving your own request (where the policy allows it) needs a `comment`.
+- A reused idempotency key must also match the subject and requester.
+- The online roles can no longer update or delete decisions, or delete
+  requests (which would cascade to them).
+- A level that needs a different person from earlier levels checks both the
+  person voting and the person voted for.
+- The tenant plane now requires `tenant_audit_log.v1` and `tenant_settings.v1`,
+  and the package requires `dotmac-kernel>=0.1.0a113` on every plane.
+
+**Required caller changes (Control Plane)**
+
+- Move the kernel to a113 or later together with the approvals pin; the vote
+  repair does not arrive without both.
+- Send a reason (`comment`) with a self-approval: add it to the decision route,
+  `RecordDecisionCommand` and the adapter.
+- Add a vendor revision depending on `ap_0005_delegations` that revokes UPDATE
+  and DELETE on platform decisions and DELETE on platform requests from
+  `platform_api` (`v013` grants them and is unordered against `ap_0005`).
+
+**Added**
+
+- `hold_tenant_approval`; delegation records; process declarations, settings,
+  versioned definitions, approval and task steps, cancel, reassign, clearance
+  and "waiting for me" (`ap_0005_delegations`, `ap_0006_processes`).
+- Amount limits on a typed `Money` fact, same currency only (ADR-0081).
+- Paths marked "no approval needed", and a per-process different-person setting.
+- Publish refuses unreachable or self-contradicting paths. Published versions
+  are fixed by row policy. An unused approval blocks a new run until cancelled.
+- Downgrade refuses while delegations, own-approval votes or runs exist.
+- Publishing names every path marked "no approval needed" in its notes and
+  audit line. `set_settings` returns `SettingsSaved` with warnings.
+- A request's permitted actions include what a recorded delegation allows
+  (`delegated_actions`).
+- `ap_0006` adds `tenant_id` to the vote's foreign key to its request and
+  refuses to upgrade while a vote points at another tenant's request.
+
+## 0.1.0a10
 
 **Database hardening; no behaviour or API change.** `0.1.0a9` is published and
 tagged; this source adds the `ap_0004_definer_pg_temp` migration, so it declares

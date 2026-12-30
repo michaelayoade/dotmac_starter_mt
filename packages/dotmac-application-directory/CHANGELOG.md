@@ -5,6 +5,12 @@ package follows [Semantic Versioning](https://semver.org). Pre-1.0 (`0.x`, incl.
 this alpha) the surface is still settling — a `0.MINOR` bump may carry breaking
 changes, each called out here.
 
+## Unreleased
+
+### Added
+- `screens.module`: the list of connected applications, with add and
+  disconnect, for administrators. `manifest.module` is unchanged.
+
 ## 0.1.0a3 — 2026-08-15
 
 Importing this module no longer requires a database.

@@ -351,7 +351,7 @@ PY
 
 echo "==> [8/8] Boot the consumer from the installed kernel and run the proof"
 cd "$WORKDIR"
-DATABASE_URL="$CONSUMER_DB_URL" REPO_ROOT="$REPO_ROOT" \
+DATABASE_URL="$CONSUMER_DB_URL" REPO_ROOT="$REPO_ROOT" ENVIRONMENT=test \
   REQUIRE_COMPILED_CSS="$REQUIRE_COMPILED_CSS" "$VPY" consumer_check.py
 
 echo

@@ -600,3 +600,34 @@ def test_the_squatter_rule_still_bites_after_disambiguation() -> None:
         "the squatter rule has stopped detecting anything"
     )
     assert not [v for v in permitted if "compatibility namespace" in v]
+
+
+@pytest.mark.parametrize(
+    ("columns", "scoped", "found"),
+    [
+        (("invoice_id",), True, "must be composite with tenant_id"),
+        (("tenant_id", "invoice_id"), True, ""),
+        (("tenant_id", "invoice_id"), False, "crosses"),
+    ],
+)
+def test_a_key_into_another_module_is_judged(
+    columns: tuple[str, ...], scoped: bool, found: str
+) -> None:
+    snapshot = _snapshot(
+        _compliant_table("invoice_lines"),
+        foreign_keys=(
+            ForeignKeyFacts(
+                table="invoice_lines",
+                name="fk_lines_other",
+                columns=columns,
+                referenced_table="invoice_lines",
+                referenced_schema="mod_other",
+                referenced_scoped=scoped,
+            ),
+        ),
+    )
+    violations = audit_snapshot(snapshot)
+    if found:
+        assert any(found in v for v in violations)
+    else:
+        assert violations == ()

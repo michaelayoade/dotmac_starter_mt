@@ -37,54 +37,16 @@ from dotmac_accounting.posting_settings import (
     timing_in_force,
 )
 from dotmac_kernel.settings_resolver import validate_spec_value
+from dotmac_posting_contracts import billing
 
-#: The design section 2.3 billing catalogue, as the DATA a producer publishes.
-BILLING_CATALOGUE = {
-    "owner": "billing",
-    "version": "1",
-    "roles": [
-        {"role": "receivable", "allowed_classes": ["ASSET"]},
-        {"role": "customer_credit", "allowed_classes": ["LIABILITY"]},
-        {"role": "prepaid_funding", "allowed_classes": ["LIABILITY"]},
-        {
-            "role": "revenue",
-            "mapping_keys": ["revenue_class"],
-            "allowed_classes": ["REVENUE"],
-            "wildcard_allowed": True,
-        },
-        {
-            "role": "output_tax_unsettled",
-            "mapping_keys": ["tax_code_id", "treatment_code"],
-            "required_keys": ["document_issued_on"],
-            "allowed_classes": ["LIABILITY"],
-            "tax_phase": "deferred",
-        },
-        {
-            "role": "output_tax_settled",
-            "mapping_keys": ["tax_code_id", "treatment_code"],
-            "required_keys": ["document_issued_on"],
-            "allowed_classes": ["LIABILITY"],
-            "tax_phase": "due",
-        },
-        {
-            "role": "withholding_receivable",
-            "mapping_keys": ["tax_code_id"],
-            "allowed_classes": ["ASSET"],
-        },
-        {
-            "role": "opening_clearing",
-            "mapping_keys": ["lane"],
-            "allowed_classes": ["ANY"],
-            "wildcard_allowed": True,
-        },
-        {
-            "role": "cash",
-            "mapping_keys": ["destination", "source"],
-            "allowed_classes": ["ASSET"],
-            "wildcard_allowed": True,
-        },
-    ],
-}
+#: The catalogue the contract package publishes: no second copy of it here.
+BILLING_CATALOGUE = billing.catalogue_data()
+
+
+def _role(data: dict, name: str) -> dict:
+    """By name: the order of a catalogue says nothing."""
+    (found,) = (role for role in data["roles"] if role["role"] == name)
+    return found
 
 
 def _catalogue() -> RoleCatalogue:
@@ -278,11 +240,11 @@ def test_catalogue_registry_refuses_a_conflicting_reregistration() -> None:
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda d: d["roles"].append(dict(d["roles"][0])),
-        lambda d: d["roles"][0].update(allowed_classes=["NOPE"]),
-        lambda d: d["roles"][0].update(wildcard_allowed=True),
-        lambda d: d["roles"][0].update(unknown=1),
-        lambda d: d["roles"][3].update(tax_phase="deferred"),
+        lambda d: d["roles"].append(dict(_role(d, "receivable"))),
+        lambda d: _role(d, "receivable").update(allowed_classes=["NOPE"]),
+        lambda d: _role(d, "receivable").update(wildcard_allowed=True),
+        lambda d: _role(d, "receivable").update(unknown=1),
+        lambda d: _role(d, "revenue").update(tax_phase="deferred"),
     ],
 )
 def test_malformed_catalogue_data_is_refused(mutate) -> None:
@@ -503,11 +465,13 @@ def test_instant_year_one_with_positive_offset_is_refused_not_crashing() -> None
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda d: d["roles"][4].update(required_keys=[]),  # tax role w/o issue date
-        lambda d: d["roles"][5].update(mapping_keys=["tax_code_id"]),  # keys differ
-        lambda d: d["roles"].append({**d["roles"][4], "role": "second_deferred"}),
-        lambda d: d["roles"][0].update(role="Bad-Name"),
-        lambda d: d["roles"][3].update(mapping_keys=["Bad Key"]),
+        lambda d: _role(d, "output_tax_unsettled").update(required_keys=[]),  # no date
+        lambda d: _role(d, "output_tax_settled").update(mapping_keys=["tax_code_id"]),
+        lambda d: d["roles"].append(
+            {**_role(d, "output_tax_unsettled"), "role": "second_deferred"}
+        ),
+        lambda d: _role(d, "receivable").update(role="Bad-Name"),
+        lambda d: _role(d, "revenue").update(mapping_keys=["Bad Key"]),
     ],
 )
 def test_catalogue_constraints_are_enforced(mutate) -> None:

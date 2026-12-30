@@ -185,7 +185,8 @@ def test_public_session_writer_keeps_add_flush_return_and_field_semantics():
         party,
     )
     assert event.source_application == "dotmac_erp" and event.actor_label == "Display"
-    assert event.occurred_at == occurred and event.details is details
+    # A copy: named private values are hidden without touching the caller's own.
+    assert event.occurred_at == occurred and event.details == details
     assert (event.request_id, event.status_code, event.is_success) == (
         "request",
         202,

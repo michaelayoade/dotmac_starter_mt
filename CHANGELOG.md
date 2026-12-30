@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Dotmac Books (`app/books`) is an application of its own: signing in, settings, history, files, numbers and the ledger, for one business, without connections or a mail server. What it shares with the ERP and the staff application stands once in `app/frame`; an application is a list and labels. The programs are now `python -m app.frame.start|jobs|relay app.erp`, the image `--target application --build-arg APPLICATION=erp`, the description `deploy/application.toml` (not tested).
+- An application without the Party module starts: a person's extra field values are a link of custom fields, parties and party; their rights are unchanged (D-2050; not tested).
+- Reference settings can't be switched off: it holds the only page of the sign-in and extra-field settings (D-2051; not tested).
+- A customer can pay, send a transfer proof, add money and use unused money on the portal, and staff can take one part of a payment for others back; the same transfer form sent twice keeps one proof. The start refuses an action's function that doesn't say it returns the Answer (D-2451; not tested).
+- A customer accepts a quote by the link sent to them, and a visitor's plan choice becomes an order; the start refuses a step's rule that says it gives None (D-2459; not tested).
+- Staff see the amount before they pay credit back or approve it: a total worked out before a press is a Decimal whose label names the currency, and the record refuses anything else (D-2456; not tested).
+- Bought data, extra data, a moving fee and a device not given back get their invoice: a charge without a contract line is named by its own source (D-2453; not tested).
+- A customer's own statement of account is made as a file, by both buttons (D-2452; not tested).
+- A list, page or file of leads may show 'Same address as' (D-2460; not tested).
+- A leaver's staff record opens, and their own details lead to the addresses for their final papers (D-2461; not tested).
+- Setting up the account of somebody without an e-mail address asks for one in words (D-2462; not tested).
+
 ### Security
 
 - Lane 3 can no longer be driven green on a fabricated authorization.

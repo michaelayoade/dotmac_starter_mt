@@ -18,8 +18,12 @@ and this is exactly the composition a Starter surface module will meet there.
 from __future__ import annotations
 
 import functools
+from pathlib import Path
 
+import dotmac_ui
 import pytest
+from dotmac_files import LocalDiskStorageProvider
+from dotmac_imports.host import ImportHost
 from dotmac_kernel import (
     SELECT_ALL,
     ModuleManifest,
@@ -29,6 +33,7 @@ from dotmac_kernel import (
     create_app,
 )
 from dotmac_kernel.api_documentation import api_documentation_policy
+from dotmac_kernel.contributions import Contribution
 from dotmac_kernel.planes import ModulePlane, ModulePlaneSelection
 from dotmac_kernel.testing.surface_conformance import assert_surface_conformance
 from dotmac_kernel.web_deps import TENANT_COOKIE_AUTHENTICATION
@@ -41,6 +46,8 @@ from dotmac_kernel.web_surfaces import (
     TemplateRef,
     WebFacetMount,
 )
+from dotmac_staff_workspace.list_routes import list_page_handler
+from dotmac_staff_workspace.record_routes import record_page_handler
 from dotmac_ui import UI_CONTRACT_VERSION
 from fastapi.routing import APIRoute
 
@@ -51,6 +58,17 @@ ADMISSION_PERMISSION = "erp.web.access"
 _ERP_LOCAL_PROBE = ModuleManifest(
     code="erp_local_probe",
     version="0.0.0",
+    dependencies=("imports",),
+    # Imports does not start without the application's connection.
+    contributions=(
+        Contribution(
+            "imports.host",
+            ImportHost(
+                storage=LocalDiskStorageProvider(Path(__file__).parent / "unused"),
+                start=lambda db, tenant_id, run_id: None,
+            ),
+        ),
+    ),
     permissions=(
         PermissionSpec(
             code=ADMISSION_PERMISSION,
@@ -91,7 +109,6 @@ def _erp_modules() -> tuple[ModuleManifest, ...]:
     from dotmac_durable_timers.manifest import module as durable_timers_module
     from dotmac_expenses.manifest import module as expenses_module
     from dotmac_files.manifest import module as files_module
-    from dotmac_finance.manifest import module as finance_module
     from dotmac_forms.manifest import module as forms_module
     from dotmac_imports.manifest import module as imports_module
     from dotmac_inbox.manifest import module as inbox_module
@@ -124,7 +141,6 @@ def _erp_modules() -> tuple[ModuleManifest, ...]:
         durable_timers_module,
         expenses_module,
         files_module,
-        finance_module,
         forms_module,
         imports_module,
         inbox_module,
@@ -198,6 +214,11 @@ def _erp_like_spec(
         ),
         browser_capabilities=(BrowserCapabilityProvision("htmx", 2),),
         surface_selection=selection if selection is not None else _explicit_selection(),
+        list_page_handler=list_page_handler,
+        record_page_handler=record_page_handler,
+        # Screens include `dotmac_ui/components/...`, as ERP's assembly layers it.
+        packaged_template_dirs=(dotmac_ui.template_dir(),),
+        packaged_static_dirs=(dotmac_ui.static_dir(),),
     )
 
 
@@ -219,6 +240,22 @@ def _names(app: object) -> set[str]:
         for route in app.routes  # type: ignore[attr-defined]
         if isinstance(route, APIRoute)
     }
+
+
+@pytest.fixture(autouse=True)
+def _accounting_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The adopting assembly registers accounting's per-producer settings. The
+    registry is process-wide, so take them back."""
+    from dotmac_accounting.posting_settings import register_posting_settings
+    from dotmac_kernel import settings_resolver
+
+    # Import first: a module registers its settings once, on import, so one
+    # imported inside the copy would lose them for every later test.
+    _composed()
+    monkeypatch.setattr(
+        settings_resolver, "_REGISTRY", dict(settings_resolver._REGISTRY)
+    )
+    register_posting_settings(["billing"])
 
 
 def test_erp_like_composition_boots_with_an_explicit_selection() -> None:
@@ -255,6 +292,7 @@ def test_surface_conformance_holds_inside_the_erp_like_composition() -> None:
         _template_studio(),
         prefixes=("/",),
         spec_for_prefix=lambda prefix: _erp_like_spec(prefix),
+        template_dirs=(dotmac_ui.template_dir(),),
     )
 
     assert report.routes_checked > 0
@@ -290,5 +328,5 @@ def test_a_root_facet_surface_cannot_shadow_a_product_route() -> None:
             api_routers={m.code for m in modules if m.api_routers},
         ),
     )
-    with pytest.raises(Exception, match="reserved root|mounted twice|claimed by"):
+    with pytest.raises(ValueError, match="reserved root|mounted twice|claimed by"):
         create_app(spec)

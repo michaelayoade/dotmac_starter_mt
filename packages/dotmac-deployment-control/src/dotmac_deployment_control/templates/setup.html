@@ -1,0 +1,23 @@
+{% extends "layouts/platform.html" %}
+{% from "deployment_control/_parts.html" import problem %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/form_fields.html" import text_field, csrf_field %}
+{% set page_title = "Setup" %}
+{% block platform_content %}
+{{ problem(error) }}
+{% call record_panel("Servers and orders") %}
+<form method="post" action="/platform/deployments/setup">
+{{ csrf_field(csrf_token) }}
+{{ text_field("environments", "Environments offered", value=environments, required=true) }}
+{{ text_field("agent_address", "Address servers connect to", value=agent_address, kind="url") }}
+{{ text_field("door_secret", "Secret the front door adds (" ~ ("Set" if door_set else "Not set") ~ ")", kind="password", autocomplete="new-password") }}
+{{ text_field("silent", "A server is silent after (minutes)", value=silent|string, kind="number", required=true) }}
+{{ text_field("disk", "Warn below (GB free)", value=disk|string, kind="number", required=true) }}
+{{ text_field("backup_hours", "Alarm when no backup result for (hours)", value=backup_hours|string, kind="number", required=true) }}
+<div class="dmui-form-actions"><button type="submit" class="dmui-button dmui-button--primary">Save</button></div>
+</form>
+{% endcall %}
+{% call record_panel("Order key") %}
+<p><code>{{ fingerprint or "Not made yet: start the signer" }}</code></p>
+{% endcall %}
+{% endblock %}

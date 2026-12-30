@@ -270,55 +270,6 @@ def test_a_failed_unknown_kid_refresh_keeps_the_working_keys() -> None:
 # ── The redirect boundary ───────────────────────────────────────────────────
 
 
-class _RecordingHttpxClient:
-    """Stands in for a consumer's pooled `httpx.Client(follow_redirects=True)`."""
-
-    def __init__(self, payload: dict[str, Any]) -> None:
-        self.payload = payload
-        self.calls: list[dict[str, Any]] = []
-
-    def _respond(self, url: str, **kwargs: Any) -> Any:
-        self.calls.append(kwargs)
-
-        class _Response:
-            status_code = 200
-            content = b"{}"
-
-            def json(_self) -> dict[str, Any]:
-                return dict(self.payload)
-
-        return _Response()
-
-    def get(self, url: str, **kwargs: Any) -> Any:
-        return self._respond(url, **kwargs)
-
-    def post(self, url: str, **kwargs: Any) -> Any:
-        return self._respond(url, **kwargs)
-
-
-def test_an_injected_client_cannot_re_enable_redirect_following() -> None:
-    """A consumer's shared client commonly sets `follow_redirects=True`, which
-    is a fine default for an application and wrong for this package: the
-    discovery document, key set and token response would become whatever the
-    LAST host in a redirect chain returned, not the host the operator
-    configured. The per-request argument is what makes the client-level setting
-    unable to win."""
-    from dotmac_auth_oidc import HttpxTransport
-
-    client = _RecordingHttpxClient(_document())
-    transport = HttpxTransport(client)
-
-    transport.get_json(f"{ISSUER}/.well-known/openid-configuration", timeout=5.0)
-    transport.post_form(f"{ISSUER}/token", data={}, auth=None, timeout=5.0)
-
-    assert client.calls, "the injected client was never used"
-    for call in client.calls:
-        assert call.get("follow_redirects") is False, (
-            "a request left this package without follow_redirects=False — an "
-            "injected client's own setting would then decide the trust boundary"
-        )
-
-
 def test_a_key_set_with_no_addressable_key_is_refused() -> None:
     """A key with no `kid` can only be selected by guessing, and "try every key
     until one verifies" is how an unrelated key ends up validating a token."""

@@ -1,0 +1,56 @@
+{% extends "layouts/platform.html" %}
+{% from "deployment_control/_parts.html" import post, problem %}
+{% from "dotmac_ui/components/data_table.html" import data_table, data_cell %}
+{% from "dotmac_ui/components/record_layout.html" import record_panel %}
+{% from "dotmac_ui/components/status_badge.html" import status_badge %}
+{% from "dotmac_ui/components/form_fields.html" import select_field, textarea_field, text_field %}
+{% set page_title = target.product_code ~ " / " ~ target.target_ref %}
+{% block platform_content %}
+{{ problem(error) }}
+{% set base = "/platform/deployments/" ~ target.id %}
+{% call record_panel("Now") %}
+<dl class="dmui-record-facts">
+{% for term, value in [("Environment", target.environment), ("Server", server.name if server else "None"), ("Version", version), ("State", state)] %}
+<div class="dmui-record-facts__row"><dt class="dmui-record-facts__term">{{ term }}</dt><dd class="dmui-record-facts__value">{{ value }}</dd></div>
+{% endfor %}
+</dl>
+{% if running is none %}
+{{ post(base ~ "/report", csrf_token, command, "Read running version", primary=true) }}
+{% else %}
+{{ post(base ~ "/go-back", csrf_token, command, "Go back") }}
+{% endif %}
+{% endcall %}
+{% if running is not none %}
+{% call record_panel("Deploy") %}
+{% call post(base ~ "/prepare", csrf_token, command, "Prepare", primary=true) %}
+{{ select_field("image", "Version", releases, required=true, blank_label="") }}
+{% endcall %}
+{% endcall %}
+{% endif %}
+{% call record_panel("Values") %}
+{% call post(base ~ "/values", csrf_token, command, "Save") %}
+{{ textarea_field("values", "NAME=value", value=values) }}
+{% endcall %}
+{% endcall %}
+{% call record_panel("Rules") %}
+{% call post(base ~ "/rules", csrf_token, command, "Save") %}
+{{ select_field("second_person", "A second person gives the go", [("no", "No"), ("yes", "Yes")], value="yes" if target.second_person else "no", required=true) }}
+{{ text_field("confirm_minutes", "Minutes to confirm a deploy (0: none)", value=target.confirm_minutes|string, kind="number", required=true) }}
+{% endcall %}
+{% endcall %}
+{% call record_panel("Remove installation") %}
+<p>Stops managing it. Nothing on the server is removed.</p>
+{% call post(base ~ "/remove", csrf_token, command, "Remove") %}
+{{ text_field("reason", "Reason", required=true) }}
+{{ text_field("name", "Type " ~ target.target_ref, required=true) }}
+{% endcall %}
+{% endcall %}
+{% set columns = [{"key": "when", "label": "Ordered"}, {"key": "what", "label": "Order"}, {"key": "version", "label": "Version"}, {"key": "result", "label": "Result"}] %}
+{% call(item) data_table(columns, history, label="History", empty_title="No orders") %}
+{% set row, label, when = item %}
+{% call data_cell("title") %}<a class="dmui-entity-link" href="/platform/deployments/runs/{{ row.id }}">{{ when or "Not started" }}</a>{% endcall %}
+{% call data_cell() %}{{ words.get(row.operation, row.operation) }}{% endcall %}
+{% call data_cell() %}{{ label if row.image else "" }}{% endcall %}
+{% call data_cell() %}{{ status_badge(words.get(row.status, row.status), tones.get(row.status, "neutral")) }}{% endcall %}
+{% endcall %}
+{% endblock %}

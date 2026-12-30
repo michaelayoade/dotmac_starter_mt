@@ -7,6 +7,66 @@ separate axis from the package version. Pre-1.0 (`0.x`, incl. this alpha) the
 surface is still settling — a `0.MINOR` bump may carry breaking changes, each
 called out here.
 
+## Unreleased (needed boxes)
+- `form-parts.js`: a box inside `data-needed-when` shows its "needed" mark while
+  its tests hold (the syntax of `data-shown-when`).
+
+## Unreleased (match names)
+- `match_names`: the choice stands beside its name, wide enough for a full name,
+  and under it on a narrow screen.
+- `list_tabs` draws tabs marked `Tab.more` under a "More" menu (`dmui-tabs-row`).
+- `bulk_bar(..., export_url=...)` draws CSV and Excel export of the chosen rows.
+- A field error that is a link target (`id`) scrolls clear of the sticky header.
+- `disclosure(label, note="", open=false, kind="")`: a closed part with a note of what is set inside.
+- `repeatable_rows(..., numbered=true)` shows each row's place; a row of several fields uses `dmui-repeat__fields`.
+  `data-shown-when` is renumbered with its row (every condition), and `name=one|two` holds for either value.
+- `page_frame(..., quiet_title=true)` keeps the heading for readers where the top bar already names the page.
+- `match_names(name, rows, options, words, editable, blank_rows)`: pair each name of one list with a choice from another; the caller may draw more fields per pair. No script needed.
+
+## Unreleased (file field)
+- `file_field(name, label, id, accept, required, disabled, hint, error)` in `form_fields.html`: a labelled native file input, its hint and error tied to it. `image_field` shares the input's attributes and draws the same markup.
+
+## Unreleased (map)
+- The side panel says "signed out" for the code `signed_out`, in the message host's words.
+- A live search that is a list's only filter is one field with a clear button: no Apply, chip or Reset; without script a `noscript` button submits it.
+- After an in-place refresh the list's form carries the new page's sort and page size; after anything but typing it carries the field values too.
+- Page numbers and row sizes are left out when everything fits in the smallest size; the total stays.
+- `confirm_dialog`: the confirming button carries the action's name.
+- Quick view on a narrow screen: "Open full record" is an icon with the same name, 44 px.
+- `messages.js` says "signed out" for the code `signed_out`; `sign-in-renewal.js` says it once and asks again only when the form is sent.
+- `edit_beside`: on a narrow screen the preview stands above the fields, not over them; a list's title link is easier to hit.
+- `shell_frame`: `sign_out_link` draws Sign out as a plain link; without `search_url` there is no search box.
+- `shell_frame`: `message_words` given, even empty, draws the message host, with words of its own. `messages.js` says there why a request of the page was refused or failed, from the status and the `X-Error-Code` header; the page keeps what was typed.
+- `action_section`: one action of a record with its form; of a group only the opened one shows. `row_menu` items take `peek` and open the side panel.
+- `change_preview`, `edit_beside`: what a change will do, beside its form.
+- `field_message` and `live=true` on `text_field`, `select_field`, `checkbox_field`: a field's message while typing. `shown_when(fields)`: fields shown only with the choice they belong to (`form-parts.js`).
+- `data_cell` takes `label`, drawn before the value where rows are cards.
+- `NavEntry.parent`: an entry beneath another one in the workspace menu.
+- The side panel takes forms: htmx, `actions.js` and `form-parts.js` see its content, messages show inside an open dialog, and `dotmac:list-changed` refreshes the list beneath it.
+- The message host stays in sight at every width; a refusal drawn in the page after a save is scrolled into view.
+- `map_view`: points, lines and areas on a map with the same items as a sortable list; choosing a point; positions reread without redrawing; background from an address the host passes, usable without one. `dotmac_ui.map_parts`, `js/map-view.js`, and Leaflet 1.9.4 and protomaps-leaflet 5.1.0 served from the package.
+- `map_view` takes `options` (colours, layers, start position; `map_options`) and reads a bare map file name from `files_url`.
+- `map_playback`: one day of one thing's movement with trips, stops, gaps and a time slider. `dotmac_ui.playback_parts` (`DayTrackSource`, `day_track`), `js/map-playback.js`.
+
+## Unreleased (blocks)
+- `preformatted_text(label, text, lines)` and `preview_frame(title, document)`: the frame's sandbox is empty and not configurable.
+
+## Unreleased (U2)
+- List parts: visible sort marks, `list_tabs`, row selection (`SelectionView`, `selection_banner`), rows-per-page links, Columns panel and `resolve_columns`, table or cards layout, one-line `list_toolbar`; every visible word has an id in `dotmac_ui.words`.
+
+## Unreleased
+
+`UI_CONTRACT_VERSION` stays **1**. Source after the published `0.1.0a9`; the
+tree is numbered `0.1.0a10` so dependants can lock it. Nothing is released.
+
+### Added
+
+- `status_badge(label, tone)`: an inert label-and-tone badge over the five
+  `--dmui-status-*` tone groups. An unknown tone renders neutral. The macro
+  carries no domain mapping (the owning module maps its stored status to a label
+  and tone), no `aria-label` naming the tone, no live region and no icon. New
+  `.dmui-status-badge*` classes in the regenerated stylesheet.
+
 ## 0.1.0a9 — 2026-10-17
 
 `UI_CONTRACT_VERSION` stays **1**. This additive release publishes the

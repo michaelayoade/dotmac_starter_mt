@@ -17,6 +17,7 @@ from dotmac_billing import BillingRuleViolation, OpenReceivableDocumentV1
 from dotmac_billing.contracts import DueDateBasisStatus
 from dotmac_kernel.cache import TenantScope
 from dotmac_kernel.money import Currency, Money
+from dotmac_kernel.testing.stand_ins import stand_in
 from dotmac_money_flows import (
     BalancePassFailed,
     DepositApplication,
@@ -32,6 +33,20 @@ NOW = datetime(2026, 11, 1, tzinfo=UTC)
 NGN = Currency("NGN", 2)
 ACCOUNT = uuid4()
 SCOPE = TenantScope(uuid4())
+
+
+@pytest.fixture(autouse=True)
+def _nothing_waits_to_be_credited(monkeypatch):
+    """What is still to pay is what is open, unless a case says otherwise."""
+    monkeypatch.setattr(
+        flows,
+        "still_to_pay",
+        lambda db, *, scope, document_id: (
+            flows.get_document_exposure(
+                db, scope=scope, document_id=document_id
+            ).collectible_receivable
+        ),
+    )
 
 
 def _money(amount: str) -> Money:
@@ -69,6 +84,9 @@ class _World:
         self.cash = kw.get("cash", [])  # (kind, credit amount, days after NOW)
         self.statements: list[SimpleNamespace] = []
         self.cap = kw.get("cap")  # Billing's statement size cap, when under test
+        # from when the company has had default terms
+        self.terms_from = kw.get("terms_from", NOW - timedelta(days=3650))
+        self.own_terms = kw.get("own_terms", False)  # the account says all
 
         def exposure(db, *, scope, document_id):
             self.calls.append("exposure")
@@ -109,6 +127,8 @@ class _World:
         def terms(db, *, scope, account_id, at):
             self.calls.append("terms")
             self.terms_at.append(at)
+            if self.terms_from is None and not self.own_terms:
+                raise BillingRuleViolation("terms_default_missing", "none")
             return SimpleNamespace(contract_type=SimpleNamespace(value=self.contract))
 
         def draw(db, *, scope, command):
@@ -127,9 +147,20 @@ class _World:
         monkeypatch.setattr(flows, "get_funding_availability", availability)
         monkeypatch.setattr(flows, "_walk_open_documents", listing)
         monkeypatch.setattr(flows, "get_effective_account_terms", terms)
+        monkeypatch.setattr(
+            flows, "first_default_terms_from", lambda db, *, scope: self.terms_from
+        )
         monkeypatch.setattr(dating, "get_account_statement", statement)
-        monkeypatch.setattr(flows, "apply_available_credit", draw)
-        monkeypatch.setattr(flows, "enqueue_event", no_event)
+
+        def billing(db, scope, name, command, **kwargs):
+            assert name == "billing.payment.spread"
+            draw(db, scope=scope, command=command)
+            return uuid4()
+
+        monkeypatch.setattr(flows, "run_billing", billing)
+        monkeypatch.setattr(
+            flows, "enqueue_event", stand_in(flows.enqueue_event, no_event)
+        )
 
     def run(self):
         reader = SimpleNamespace(read=lambda db, *, scope: self.policy)
@@ -509,3 +540,184 @@ def test_another_billing_refusal_on_the_statement_is_not_split(monkeypatch):
     with pytest.raises(BillingRuleViolation):
         world.run()
     assert len(seen) == 1
+
+
+def test_a_named_invoice_with_part_waiting_is_paid_what_is_asked(monkeypatch):
+    bound = uuid4()
+    paid: list[tuple[object, object]] = []
+    monkeypatch.setattr(
+        flows,
+        "get_document_exposure",
+        stand_in(
+            flows.get_document_exposure,
+            lambda *a, **k: SimpleNamespace(
+                billing_account_id=ACCOUNT, collectible_receivable=_money("100.00")
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        flows,
+        "still_to_pay",
+        stand_in(flows.still_to_pay, lambda *a, **k: _money("80.00")),
+    )
+    plan = SimpleNamespace(
+        policy=SettlePolicyV1(version="p", deposit_application=DepositApplication.NONE),
+        target=SimpleNamespace(bound_document_id=bound),
+        intent=SimpleNamespace(target_reference=None, requested=_money("80.00")),
+        cash=SimpleNamespace(confirmed=_money("80.00")),
+    )
+
+    flows.apply_money(
+        SimpleNamespace(
+            db=object(),
+            scope=SCOPE,
+            command=None,
+            plan=plan,
+            account_id=ACCOUNT,
+            settlement_id=uuid4(),
+            pay_whole=lambda document, owed: paid.append((document, owed)),
+        )
+    )
+
+    assert paid == [(bound, _money("80.00"))]
+
+
+def test_an_invoice_older_than_the_first_terms_is_judged_by_those(monkeypatch):
+    new = uuid4()
+    first = NOW + timedelta(days=10)
+    world = _World(
+        monkeypatch, trigger=new, documents=[_doc(new, "100.00")], terms_from=first
+    )
+    assert world.run().applied_document_ids == (new,)
+    assert world.terms_at == [first]
+
+
+def test_with_no_default_terms_at_all_the_pass_says_so(monkeypatch):
+    new = uuid4()
+    world = _World(
+        monkeypatch, trigger=new, documents=[_doc(new, "100.00")], terms_from=None
+    )
+    assert world.run().reason_code == "terms_missing"
+    assert "draw" not in world.calls
+
+
+def test_an_account_with_its_own_terms_needs_no_default(monkeypatch):
+    new = uuid4()
+    world = _World(
+        monkeypatch,
+        trigger=new,
+        documents=[_doc(new, "100.00")],
+        terms_from=None,
+        own_terms=True,
+    )
+    assert world.run().applied_document_ids == (new,)
+
+
+def test_received_money_pays_nothing_until_it_is_switched_on(monkeypatch):
+    monkeypatch.setattr(flows, "resolve", lambda db, spec, *, tenant_id: False)
+    outcome = flows.apply_balance_on_money_received(
+        object(),
+        scope=SCOPE,
+        billing_account_id=ACCOUNT,
+        settlement_id=uuid4(),
+        ports=SimpleNamespace(),
+    )
+    assert outcome.reason_code == "switched_off"
+    assert not flows.RECEIVED_MONEY_PAYS.default
+
+
+def _received(monkeypatch, documents, *, then, today, since=None):
+    """Money recorded ten days on: ``then(day)`` the terms of an invoice's day,
+    ``today`` those of the day it is recorded."""
+    recorded = NOW + timedelta(days=10)
+    world = _World(
+        monkeypatch,
+        trigger=documents[0].document_id,
+        documents=documents,
+        terms_from=since or NOW - timedelta(days=3650),
+    )
+
+    def terms(db, *, scope, account_id, at):
+        value = today if at == recorded else then
+        return SimpleNamespace(contract_type=SimpleNamespace(value=value))
+
+    monkeypatch.setattr(flows, "get_effective_account_terms", terms)
+    monkeypatch.setattr(flows, "resolve", lambda db, spec, *, tenant_id: True)
+    monkeypatch.setattr(
+        flows,
+        "settlement_recorded_at",
+        stand_in(flows.settlement_recorded_at, lambda *a, **k: recorded),
+    )
+    monkeypatch.setattr(
+        flows, "loose_goodwill", stand_in(flows.loose_goodwill, lambda *a, **k: [])
+    )
+    reader = SimpleNamespace(read=lambda db, *, scope: world.policy)
+    return flows.apply_balance_on_money_received(
+        object(),
+        scope=SCOPE,
+        billing_account_id=ACCOUNT,
+        settlement_id=uuid4(),
+        ports=SettlePorts(targets=SimpleNamespace(), policy=reader),
+    )
+
+
+@pytest.mark.parametrize(
+    ("then", "today", "paid"),
+    [
+        ("postpaid", "postpaid", True),
+        ("postpaid", "prepaid", True),
+        ("prepaid", "postpaid", True),
+        ("prepaid", "prepaid", False),
+    ],
+)
+def test_received_money_pays_after_use_then_or_today(
+    monkeypatch, then, today, paid
+) -> None:
+    invoice = uuid4()
+    outcome = _received(monkeypatch, [_doc(invoice, "100.00")], then=then, today=today)
+    assert outcome.applied_document_ids == ((invoice,) if paid else ())
+
+
+def test_received_money_never_guesses_for_an_invoice_before_the_first_terms(
+    monkeypatch,
+) -> None:
+    outcome = _received(
+        monkeypatch,
+        [_doc(uuid4(), "100.00")],
+        then="postpaid",
+        today="postpaid",
+        since=NOW + timedelta(days=5),
+    )
+    assert outcome.applied_document_ids == ()
+    assert outcome.reason_code == "invoice_before_first_terms"
+
+
+@pytest.mark.parametrize(("own", "paid"), [(True, True), (False, False)])
+def test_received_money_and_no_default_terms(monkeypatch, own, paid) -> None:
+    """D-708 on money received: an account with its own terms needs no default."""
+    invoice = uuid4()
+    world = _World(
+        monkeypatch,
+        trigger=invoice,
+        documents=[_doc(invoice, "100.00")],
+        terms_from=None,
+        own_terms=own,
+    )
+    monkeypatch.setattr(flows, "resolve", lambda db, spec, *, tenant_id: True)
+    monkeypatch.setattr(
+        flows,
+        "settlement_recorded_at",
+        stand_in(flows.settlement_recorded_at, lambda *a, **k: NOW),
+    )
+    monkeypatch.setattr(
+        flows, "loose_goodwill", stand_in(flows.loose_goodwill, lambda *a, **k: [])
+    )
+    reader = SimpleNamespace(read=lambda db, *, scope: world.policy)
+    outcome = flows.apply_balance_on_money_received(
+        object(),
+        scope=SCOPE,
+        billing_account_id=ACCOUNT,
+        settlement_id=uuid4(),
+        ports=SettlePorts(targets=SimpleNamespace(), policy=reader),
+    )
+    assert outcome.applied_document_ids == ((invoice,) if paid else ())

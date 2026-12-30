@@ -33,7 +33,7 @@ from dotmac_money_flows.manifest import INSTANCE_TABLE_ALLOWLIST
 from dotmac_money_flows.models import SettleInstance
 from dotmac_money_flows.settle import order_open_documents
 from dotmac_payments.contracts import ConfirmationSource, PaymentPurpose
-from sqlalchemy import create_engine, func, select, text
+from sqlalchemy import create_engine, event, func, select, text
 from sqlalchemy.exc import DBAPIError
 
 from tests.architecture.test_money_flows_module import schema_violations
@@ -252,16 +252,23 @@ def test_any_other_billing_refusal_at_the_draw_propagates(scratch, monkeypatch):
     from dotmac_billing import BillingRuleViolation
     from dotmac_money_flows import settle as settle_module
 
-    def refuse(*args, **kwargs):
-        raise BillingRuleViolation("account_held", "account is held")
+    real = settle_module.run_billing
+    refused: list[str] = []
 
-    monkeypatch.setattr(settle_module, "apply_available_credit", refuse)
+    def refuse(db, scope, command, value, **more):
+        if command == "billing.payment.spread":  # the draw; the receive is real
+            refused.append(command)
+            raise BillingRuleViolation("account_held", "account is held")
+        return real(db, scope, command, value, **more)
+
+    monkeypatch.setattr(settle_module, "run_billing", refuse)
     scope, account_id, (doc,), payment, targets = _bound(scratch, amount="120.00")
     outcome = assembly_settle(scratch, scope, payment.command(), make_ports(targets))
     # Not swallowed as a misfit: the whole transaction rolled back and the
     # refusal was recorded, so no cash is in the ledger.
     assert outcome.state is SettleState.REFUSED
     assert outcome.reason_code == "billing.account_held"
+    assert refused == ["billing.payment.spread"]
     with session(scratch, scope) as db:
         assert _count(db, billing_models.ConfirmedSettlement) == 0
         assert _collectible(db, scope, doc)[1] == 120
@@ -533,7 +540,13 @@ def test_an_owner_refusal_is_recorded_then_retried_to_settled(scratch):
     assert len(targets.calls) == calls
 
     ports_v2 = make_ports(targets, SettlePolicyV1(version="p2"))
+    statements: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest):
+        statements.append(statement)
+
     with session(scratch, scope) as db:
+        event.listen(db.connection(), "before_cursor_execute", record)
         retried = retry_settle(
             db,
             scope=scope,
@@ -544,6 +557,18 @@ def test_an_owner_refusal_is_recorded_then_retried_to_settled(scratch):
             ports=ports_v2,
         )
         db.commit()
+    # The Billing account is locked before the instance row, never after it.
+    account_lock = next(
+        i
+        for i, sql in enumerate(statements)
+        if sql.startswith("UPDATE mod_billing.billing_accounts")
+    )
+    row_lock = next(
+        i
+        for i, sql in enumerate(statements)
+        if "settle_instances" in sql and "FOR UPDATE" in sql
+    )
+    assert account_lock < row_lock
     assert retried.state is SettleState.SETTLED
     assert retried.version == refused.version + 1
     with session(scratch, scope) as db:

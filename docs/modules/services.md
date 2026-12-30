@@ -26,12 +26,11 @@
 - **Keep in mind:** It does not own warehouse stock or supplier payment execution.
 - **Details:** [Package guide](../../packages/dotmac-procurement/README.md) · [Source and contract](../../packages/dotmac-procurement/EXTRACTION.toml).
 
-## Service catalog (`dotmac-service-catalog`)
+## Service catalog (`dotmac-service-catalog`): retired
 
-- **What it does:** Defines technical service specifications, plan families and characteristics.
-- **Use it when:** Describing the technical service that can be offered.
-- **Keep in mind:** Commercial prices and a customer's live service instance are separate.
-- **Details:** [Package guide](../../packages/dotmac-service-catalog/README.md) · [Source and contract](../../packages/dotmac-service-catalog/EXTRACTION.toml).
+Retired on 27 December 2026. Plans, offers, prices and plan families are
+[Subscriptions](../../packages/dotmac-subscriptions/README.md); technical service
+specifications are deferred. See the [notice](../../packages/dotmac-service-catalog/README.md).
 
 ## Qualification (`dotmac-qualification`)
 

@@ -24,7 +24,7 @@ def test_forms_keeps_erp_seven_table_contract_in_one_tenant_lineage() -> None:
     assert module.db_schema == "mod_forms"
     assert module.platform_tables == ()
     assert set(module.tables) == set(models.TENANT_TABLES)
-    assert len(module.tables) == 7
+    assert len(module.tables) == 8
     for model in models.TENANT_MODELS:
         assert model.__table__.schema == "mod_forms"
         assert not model.__table__.columns.tenant_id.nullable

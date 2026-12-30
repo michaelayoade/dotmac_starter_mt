@@ -1,5 +1,23 @@
 # dotmac-publishing changelog
 
+## The day and the kobo are the company's (unreleased, not tested)
+
+- D-1874: a day is the company's, not the world's, in: _earlier. In a company
+  ahead of world time, between midnight and one o'clock: a date of today is
+  taken where it was refused as later than today (wider), and what ended
+  yesterday counts as ended (narrower). Stored moments and days already stored
+  stay as they are.
+
+## A refusal is said, not "something failed" (unreleased, not tested)
+
+D-1356: sentences for a person are a `Refused...`, a kernel refusal too; the
+module's other bare errors are faults and start "fault: ".
+
+## Delivery and attempt states say their record (unreleased, not tested)
+
+The class is named where a delivery or an attempt changes state, so the status
+check sees the declared mover. Nothing else changes.
+
 ## 0.1.0a1 — 2026-08-20
 
 Published, registry-verified and tagged from exact protected-main revision

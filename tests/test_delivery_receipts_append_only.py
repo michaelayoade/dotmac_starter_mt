@@ -22,6 +22,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tests.test_migration_split_rehearsals import (
+    KERNEL_HEAD,
     _both_locations,
     _downgrade,
     _upgrade,
@@ -33,7 +34,7 @@ TABLE = "communication_deliveries"
 REVISION = "0033_receipts_append_only"
 PREVIOUS = "0032_communication_dispatches"
 PLATFORM_REVISION = "0034_receipts_platform_ro"
-HEAD = "0037_definer_search_path_pg_temp"  # the kernel head those two sit beneath
+HEAD = KERNEL_HEAD  # the kernel head those two sit beneath
 
 
 @pytest.fixture(scope="module")

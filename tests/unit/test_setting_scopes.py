@@ -96,8 +96,10 @@ def test_database_schema_enforces_scope_and_tenant_alignment() -> None:
 
 
 def test_a_product_declares_its_own_levels(deep_registry) -> None:
-    """The strategic point: depth is declared, not fixed by the kernel."""
+    """The strategic point: depth is declared, not fixed by the kernel. The
+    kernel itself ships the `person` kind (personal choices only)."""
     assert [spec.kind for spec in deep_registry.kinds()] == [
+        "person",
         "user",
         "site",
         TENANT,
@@ -159,12 +161,12 @@ def test_the_platform_chain_is_just_itself(deep_registry) -> None:
 def test_a_finer_scope_overrides_its_tenant(db, tenant_row, deep_registry) -> None:
     site = uuid4()
     sr.upsert_by_key(
-        db, SettingDomain.audit, "retention_days", 30, tenant_id=tenant_row.id
+        db, SettingDomain.audit, "bulk_row_limit", 30, tenant_id=tenant_row.id
     )
     sr.upsert_by_key(
         db,
         SettingDomain.audit,
-        "retention_days",
+        "bulk_row_limit",
         7,
         scope=SettingScope(kind="site", tenant_id=tenant_row.id, scope_id=site),
     )
@@ -172,7 +174,7 @@ def test_a_finer_scope_overrides_its_tenant(db, tenant_row, deep_registry) -> No
     at_site = sr.resolve_with_source(
         db,
         SettingDomain.audit,
-        "retention_days",
+        "bulk_row_limit",
         scope=SettingScope(kind="site", tenant_id=tenant_row.id, scope_id=site),
     )
     assert at_site == (7, "site")
@@ -180,7 +182,7 @@ def test_a_finer_scope_overrides_its_tenant(db, tenant_row, deep_registry) -> No
     # The tenant's own value is untouched, and another site still gets it.
     assert (
         sr.resolve_value(
-            db, SettingDomain.audit, "retention_days", tenant_id=tenant_row.id
+            db, SettingDomain.audit, "bulk_row_limit", tenant_id=tenant_row.id
         )
         == 30
     )
@@ -188,7 +190,7 @@ def test_a_finer_scope_overrides_its_tenant(db, tenant_row, deep_registry) -> No
         sr.resolve_value(
             db,
             SettingDomain.audit,
-            "retention_days",
+            "bulk_row_limit",
             scope=SettingScope(kind="site", tenant_id=tenant_row.id, scope_id=uuid4()),
         )
         == 30
@@ -198,11 +200,11 @@ def test_a_finer_scope_overrides_its_tenant(db, tenant_row, deep_registry) -> No
 def test_a_site_with_no_value_falls_through_to_the_platform(
     db, tenant_row, deep_registry
 ) -> None:
-    sr.upsert_by_key(db, SettingDomain.audit, "retention_days", 90, tenant_id=None)
+    sr.upsert_by_key(db, SettingDomain.audit, "bulk_row_limit", 90, tenant_id=None)
     value, source = sr.resolve_with_source(
         db,
         SettingDomain.audit,
-        "retention_days",
+        "bulk_row_limit",
         scope=SettingScope(kind="site", tenant_id=tenant_row.id, scope_id=uuid4()),
     )
     assert (value, source) == (90, PLATFORM)
@@ -214,7 +216,7 @@ def test_naming_both_a_tenant_and_a_scope_is_an_error(db, tenant_row) -> None:
         sr.resolve_value(
             db,
             SettingDomain.audit,
-            "retention_days",
+            "bulk_row_limit",
             tenant_id=tenant_row.id,
             scope=SettingScope.tenant(tenant_row.id),
         )
@@ -225,7 +227,7 @@ def test_writing_to_an_undeclared_kind_is_refused(db, tenant_row) -> None:
         sr.upsert_by_key(
             db,
             SettingDomain.audit,
-            "retention_days",
+            "bulk_row_limit",
             1,
             scope=SettingScope(kind="warehouse", tenant_id=tenant_row.id),
         )
@@ -240,7 +242,7 @@ def test_isolation_is_still_a_stored_column(db, tenant_row, deep_registry) -> No
     sr.upsert_by_key(
         db,
         SettingDomain.audit,
-        "retention_days",
+        "bulk_row_limit",
         7,
         scope=SettingScope(kind="site", tenant_id=tenant_row.id, scope_id=site),
     )

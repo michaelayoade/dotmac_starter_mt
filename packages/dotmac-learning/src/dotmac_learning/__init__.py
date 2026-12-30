@@ -207,6 +207,7 @@ from dotmac_learning.curriculum_transfer_contracts import (
     SubtopicReadRowV2,
     VerificationObservationV2,
 )
+from dotmac_learning.departments import DEPARTMENT_POINT
 from dotmac_learning.entitlements import (
     CourseAccessDenied,
     CourseAccessState,
@@ -450,7 +451,7 @@ from dotmac_learning.transfer_contracts import (
     VerificationObservation,
 )
 
-__version__ = "0.1.0a6"
+__version__ = "0.1.0a6+dev"
 
 
 from dotmac_learning.account_contracts import (
@@ -802,6 +803,7 @@ from .curriculum import decoded_doc_from_db
 from .curriculum_contracts import BankDocumentHeader
 
 __all__ = [
+    "DEPARTMENT_POINT",
     "active_student_person_ids_select",
     "attempts_used_by_person",
     "CohortIntakePatch",

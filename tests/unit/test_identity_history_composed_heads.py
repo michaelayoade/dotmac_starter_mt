@@ -24,6 +24,7 @@ from dotmac_kernel.prerequisites import (
 
 from alembic.script import ScriptDirectory
 from alembic.util import CommandError
+from tests.test_migration_split_rehearsals import KERNEL_HEAD
 
 
 @pytest.fixture(autouse=True)
@@ -173,7 +174,7 @@ def learning_graph(tmp_path, installed_graph):
     from dotmac_learning.migrations import versions_dir as learning_versions
 
     head, _ = installed_graph
-    assert head == "0037_definer_search_path_pg_temp"
+    assert head == KERNEL_HEAD
     assert set(module.requires) == {
         TENANT_SCOPE_CATALOG_V1.name,
         MODULE_DATABASE_ROLES_V1.name,
@@ -368,9 +369,9 @@ def test_actual_reference_both_plane_graph_passes_without_global_mutation(
 ):
     reference = identity_reference_composition
     before = installed_bindings(), installed_module_plane_selections()
-    assert reference.planes and all(
-        len(selection.planes) == 2 for selection in reference.planes
-    )
+    # The reference app is a tenant product; one module still selects both
+    # planes, so the graph covers both.
+    assert any(len(selection.planes) == 2 for selection in reference.planes)
     _reference_coverage(reference)
     assert (installed_bindings(), installed_module_plane_selections()) == before
 
